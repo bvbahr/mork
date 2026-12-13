@@ -13,7 +13,7 @@ use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 use super::*;
 use crate::block::{test_block, test_shared};
 
-const ROOM: u32 = 2;
+const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2 };
 const OLD: Cut = Cut { game_ms: 123, stopped_at: None };
 const NEW: Cut = Cut { game_ms: 456, stopped_at: Some(0) };
 const PLACES: [VoxelPos; 2] = [VoxelPos::new(33, 100, -1), VoxelPos::new(-7, 100, 0)];
@@ -30,7 +30,7 @@ fn open(folder: &Path) -> (WorldFile, ChunkStore) {
     WorldFile::open(folder, test_shared(), ROOM, existing).expect("reopen")
 }
 
-fn refusal(folder: &Path, room: u32) -> String {
+fn refusal(folder: &Path, room: Room) -> String {
     WorldFile::open(folder, test_shared(), room, existing).err().expect("refused").to_string()
 }
 
@@ -82,7 +82,7 @@ fn a_cut_does_not_follow_edits_while_the_writer_has_it() {
     first(folder);
     let (mut file, mut store) = open(folder);
     let mut expected =
-        ChunkStore::new(seeds().terrain, test_shared().worldgen(), test_shared().table().kinds, ROOM as usize);
+        ChunkStore::new(seeds().terrain, test_shared().worldgen(), test_shared().table().kinds, ROOM.chunks as usize);
     change(&mut expected);
     file.capture(&mut store, OLD);
     change(&mut store);
@@ -160,6 +160,14 @@ fn incompatible_or_broken_worlds_stay_intact_but_tuning_loads() {
         let message = refuse(&bytes, ROOM, field);
         assert!(message.contains(&format!("saved {}, expected {expected}", expected ^ 1)));
         assert!(message.contains("matching server and content or a separate data folder"));
+        // If binding ever comes first, an occupied address masks the identity diagnosis.
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve address");
+        let mut options = crate::block::test_options(|_| {});
+        options.listen = socket.local_addr().expect("address");
+        let key = mork_core::net::trust::Credential::generate();
+        let error = crate::Server::start(options, test_shared(), &[], &key, folder).err().expect("refuse before bind");
+        assert_eq!(error.to_string(), message);
+        assert_eq!(fs::read(&path).expect("intact"), bytes);
     }
     refuse(&original[..original.len() - 1], ROOM, "truncated world save");
     let mut damaged = original.clone();
@@ -168,7 +176,7 @@ fn incompatible_or_broken_worlds_stay_intact_but_tuning_loads() {
     let mut extra = original.clone();
     extra.push(0);
     refuse(&extra, ROOM, "unexpected data");
-    refuse(&original, ROOM - 1, "Increase max_edited_chunks");
+    refuse(&original, Room { chunks: ROOM.chunks - 1, ..ROOM }, "Increase max_edited_chunks");
     let mut payload = test_shared().payload().to_vec();
     let tuning = b"\"game_time_factor\": 1";
     let offset = payload.windows(tuning.len()).position(|field| field == tuning).expect("test tuning");
@@ -210,10 +218,47 @@ fn the_last_two_versions_survive_and_the_next_change_cannot_wrap() {
 }
 
 #[test]
+fn the_complete_image_is_pinned_to_its_format() {
+    use crate::characters::{Character, Play};
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::net::trust::Fingerprint;
+    let mut image = Image::new(7, seeds(), ROOM);
+    image.cut = NEW;
+    image.used = 1;
+    image.chunks[0].pos = mork_core::world::ChunkPos::new(1, -2, 3);
+    image.chunks[0].version = 4;
+    image.chunks[0].blocks[0] = 1;
+    let position = MorkPosition { chunk: [2, 0, -1], offset: [0.25, 0.5, 0.75] };
+    let mut played = Play { seconds: 12, ..Play::ZERO };
+    played.fraction[0] = 17;
+    image.characters.rows.push(Character { player: Fingerprint([5; 32]), position, yaw: 37, played });
+    image.characters.items[..3].copy_from_slice(&[1, 0, 1]);
+    image.characters.hands[0] = 2;
+    image.mobs.push(SavedMob {
+        kind: 3,
+        state: ActorState {
+            position,
+            velocity: [1.0, -2.0, 3.0],
+            grounded: true,
+            yaw: 123,
+            pitch: -45,
+            ..ActorState::default()
+        },
+    });
+    let mut bytes = Vec::new();
+    codec::write(&mut bytes, &image, || {}).expect("fixture");
+    let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
+    let (body, trailer) = bytes.split_at(bytes.len() - 8);
+    let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
+    assert_eq!((format, body.len(), hash), (2, 8729, 0xc2bc_32ec_ce0e_85df));
+    assert_eq!(trailer, hash.to_le_bytes());
+}
+
+#[test]
 fn one_slot_per_chunk_and_no_heap_scratch() {
     let before = thread_live_bytes();
-    let image = Image::new(0, seeds(), ROOM as usize);
-    assert_eq!(usize::try_from(thread_live_bytes() - before).expect("allocated"), ROOM as usize * SavedChunk::BYTES);
+    let image = Image::new(0, seeds(), ROOM);
+    assert_eq!(usize::try_from(thread_live_bytes() - before).expect("allocated"), ROOM.bytes());
     drop(image);
     let dir = Scratch::new("world-bounds");
     let (mut file, mut store) = WorldFile::open(dir.path(), test_shared(), ROOM, seeds).expect("new");
@@ -222,8 +267,8 @@ fn one_slot_per_chunk_and_no_heap_scratch() {
         let before = thread_allocations();
         file.capture(&mut store, cut);
         codec::write(io::sink(), &file.image, || {}).expect("encode");
-        assert_eq!(thread_allocations(), before);
         file.publish().expect("publish");
+        assert_eq!(thread_allocations(), before);
     }
 }
 

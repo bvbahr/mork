@@ -5,13 +5,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use mork_core::content::SharedContent;
+use crate::characters::SavedCharacters;
+use mork_core::content::{ServerConfig, SharedContent};
 use mork_core::identity::MorkContentIdentity;
+use mork_core::movement::ActorState;
 use mork_core::world::store::{ChunkStore, SavedChunk};
 
 mod codec;
 #[cfg(test)]
 mod tests;
+pub(crate) mod writer;
 
 #[derive(Clone, Copy)]
 pub struct Seeds {
@@ -26,7 +29,40 @@ pub struct Cut {
     pub stopped_at: Option<u64>,
 }
 
-struct Image {
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    chunks: u32,
+    characters: usize,
+    slots: usize,
+    mobs: usize,
+}
+
+impl Room {
+    pub(crate) fn new(content: &ServerConfig, slots: usize) -> Self {
+        Self {
+            chunks: content.world.max_edited_chunks,
+            characters: content.capacity.characters as usize,
+            slots,
+            mobs: content.capacity.mob_room(),
+        }
+    }
+
+    pub(crate) fn bytes(self) -> usize {
+        self.chunks as usize * SavedChunk::BYTES
+            + SavedCharacters::bytes(self.characters, self.slots)
+            + self.mobs * size_of::<SavedMob>()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SavedMob {
+    pub(crate) kind: u8,
+    pub(crate) state: ActorState,
+}
+
+pub(crate) struct Image {
+    pub(crate) characters: SavedCharacters,
+    pub(crate) mobs: Vec<SavedMob>,
     structural: u64,
     seeds: Seeds,
     cut: Cut,
@@ -35,12 +71,18 @@ struct Image {
 }
 
 impl Image {
-    fn new(structural: u64, seeds: Seeds, capacity: usize) -> Self {
+    pub(crate) fn edited(&self) -> &[SavedChunk] {
+        &self.chunks[..self.used]
+    }
+
+    fn new(structural: u64, seeds: Seeds, room: Room) -> Self {
         Self {
+            characters: SavedCharacters::new(room.characters, room.slots),
+            mobs: Vec::with_capacity(room.mobs),
             structural,
             seeds,
             cut: Cut::default(),
-            chunks: (0..capacity).map(|_| SavedChunk::empty()).collect(),
+            chunks: (0..room.chunks).map(|_| SavedChunk::empty()).collect(),
             used: 0,
         }
     }
@@ -62,7 +104,8 @@ pub struct WorldFile {
     directory: File,
     committed: PathBuf,
     draft: PathBuf,
-    image: Image,
+    pub(crate) image: Image,
+    pub(crate) created: bool,
     #[cfg(test)]
     at: fn(&str),
 }
@@ -73,16 +116,16 @@ impl WorldFile {
     pub fn open(
         folder: &Path,
         shared: &SharedContent,
-        capacity: u32,
+        room: Room,
         create: impl FnOnce() -> Seeds,
     ) -> io::Result<(Self, ChunkStore)> {
-        Self::open_with(folder, shared, capacity, create, |path| File::open(path))
+        Self::open_with(folder, shared, room, create, |path| File::open(path))
     }
 
     fn open_with(
         folder: &Path,
         shared: &SharedContent,
-        capacity: u32,
+        room: Room,
         create: impl FnOnce() -> Seeds,
         reader: impl FnOnce(&Path) -> io::Result<File>,
     ) -> io::Result<(Self, ChunkStore)> {
@@ -98,31 +141,34 @@ impl WorldFile {
         let lock = WorldLock(lock);
         let committed = folder.join("world.save");
         let structural = MorkContentIdentity::of(shared).structural;
+        let created;
         let (image, store) = match fs::symlink_metadata(&committed) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
+                created = true;
                 let seeds = create();
-                let store = ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, capacity as usize);
-                (Image::new(structural, seeds, capacity as usize), store)
+                let store =
+                    ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, room.chunks as usize);
+                (Image::new(structural, seeds, room), store)
             }
             Err(error) => return Err(error),
             Ok(metadata) => {
+                created = false;
                 if !metadata.is_file() {
                     return Err(io::Error::other(format!("{} is not a regular save file", committed.display())));
                 }
-                reader(&committed).and_then(|file| codec::read(file, shared, structural, capacity)).map_err(
-                    |error| {
-                        let error = if error.kind() == ErrorKind::UnexpectedEof {
-                            io::Error::new(ErrorKind::InvalidData, "truncated world save")
-                        } else {
-                            error
-                        };
-                        io::Error::new(error.kind(), format!("Cannot load {}: {error}", committed.display()))
-                    },
-                )?
+                reader(&committed).and_then(|file| codec::read(file, shared, structural, room)).map_err(|error| {
+                    let error = if error.kind() == ErrorKind::UnexpectedEof {
+                        io::Error::new(ErrorKind::InvalidData, "truncated world save")
+                    } else {
+                        error
+                    };
+                    io::Error::new(error.kind(), format!("Cannot load {}: {error}", committed.display()))
+                })?
             }
         };
         let world = Self {
             _lock: lock,
+            created,
             #[cfg(unix)]
             directory: File::open(folder)?,
             committed,

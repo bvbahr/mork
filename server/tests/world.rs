@@ -22,10 +22,10 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::Server;
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
+use support::Server;
 use support::world::{self, Checks, Crowd, Opening, Viewer, phase};
 use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,

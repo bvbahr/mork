@@ -241,7 +241,7 @@ process_stop() {
 server_start() {
     server_pid=""
     log_fresh "$1"
-    server_start_data=$(server_data "$1")
+    server_start_data=$(server_data "$1") || return 1
     server_start_content=$(content_dir "${3:-base}") || return 1
     server_start_sessions=${4:-1}
     if [ -n "${2:-}" ]; then
@@ -276,10 +276,9 @@ server_end() {
     fi
 }
 
-# server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
-# a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
-# folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.
-server_data() { echo "${1%.log}-data"; }
+# A trial must not inherit another's saved play when its log name is reused. Keep every key and
+# world beside its log, with the suffix deploy.sh excludes from the returned bundle.
+server_data() { mktemp -d "${1%.log}-XXXXXX-data"; }
 player_folder() { echo "${1%.log}-player"; }
 
 # How long a headless player has to join, in seconds.

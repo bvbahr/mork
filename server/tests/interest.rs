@@ -13,9 +13,10 @@ use mork_capi::timings::MorkTiming;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::{Server, threads};
+use mork_server::threads;
 use mork_test_support::wall::{HangGuard, Stopwatch};
 use mork_test_support::{CountingAllocator, Group, GroupNames, group_allocations, name_groups, thread_allocations};
+use support::Server;
 use support::{ScriptedClient, start_server, wait_for};
 
 #[global_allocator]

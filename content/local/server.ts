@@ -31,6 +31,7 @@ export default {
     characters: 256,
   },
   world: {
+    checkpoint_s: 20,
     terrain_seed: 1618033988749,
     max_edited_chunks: 1024,
     view_distance: { horizontal_m: 128, vertical_m: 48 },

@@ -2,9 +2,12 @@
 //! accepts sessions on the network runtime. The sim keeps the tick rate, the generation threads
 //! build chunk answers, and the runtime's tasks only carry bytes between connections and lanes.
 
+use crate::storage::{Cut, Room, Seeds, WorldFile};
+use mork_core::content::SharedContent;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -85,7 +88,7 @@ pub struct ServerOptions {
 /// content's payload of `payload_bytes`, which the capacities and the payload's length alone
 /// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
 pub fn block_bytes(content: &ServerConfig, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
-    Block::bytes(content, spawn_kit, payload_bytes)
+    Block::bytes(content, spawn_kit, payload_bytes) + Room::new(content, spawn_kit.slots()).bytes()
 }
 
 pub struct Server {
@@ -95,14 +98,21 @@ pub struct Server {
     address: SocketAddr,
     accepting: tokio::task::JoinHandle<()>,
     threads: Vec<JoinHandle<()>>,
+    supervisor: JoinHandle<()>,
 }
 
 impl Server {
     /// Starts the server, which proves to every client that it holds `key`, and sends a client that
-    /// asks for its content `payload`, its shared content as `SharedContent::payload` gives it,
-    /// which the block keeps. Options the content's own checks refuse are refused here too, before
+    /// asks for its content the shared payload the block keeps. Open and validate the world in
+    /// `data` before binding; only creation uses the supplied seeds, time and spawns. Options the content's own checks refuse are refused here too, before
     /// anything starts: a palette, a worldgen or a habitus the code cannot run.
-    pub fn start(options: ServerOptions, payload: &[u8], spawns: &[MobSpawn], key: &Credential) -> io::Result<Self> {
+    pub fn start(
+        mut options: ServerOptions,
+        content: &SharedContent,
+        spawns: &[MobSpawn],
+        key: &Credential,
+        data: &Path,
+    ) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
@@ -119,7 +129,31 @@ impl Server {
                 return Err(refused(format!("mob spawn {i}: kind {} has no hunt/sight", spawn.kind)));
             }
         }
-        let Block { shared, sim, workshops } = Block::allocate(&options, payload, spawns);
+        let capacity = Room::new(&options.content, options.spawn_kit.slots());
+        let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
+            terrain: options.content.world.terrain_seed,
+            secret: options.secret_seed,
+        })?;
+        if !file.created {
+            (options.log)(format_args!(
+                "Restoring world in {}; seed overrides apply only to new worlds.",
+                data.display()
+            ));
+            options.content.world.terrain_seed = file.seeds().terrain;
+            options.secret_seed = file.seeds().secret;
+            options.game_time_at_start_ms = file.cut().game_ms;
+        }
+        let Block { shared, mut sim, workshops } =
+            Block::from_world(&options, content.payload(), spawns, store, (!file.created).then_some(&file.image))?;
+        if file.created {
+            sim.capture(&mut file, 0, Cut { game_ms: options.game_time_at_start_ms, stopped_at: None });
+            file.publish().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Cannot initialise world in {}: {error}. Check storage and permissions.", data.display()),
+                )
+            })?;
+        }
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)
@@ -130,16 +164,21 @@ impl Server {
             Listener::bind(options.listen, key, options.link, &options.content)?
         };
         let (address, link) = (listener.local_addr(), listener.link_counters());
-        let mut running = Vec::with_capacity(1 + workshops.len());
-        if let Err(error) = start_threads(&shared, sim, workshops, &mut running) {
+        let monitor = shared.clone();
+        let supervisor = spawn(threads::SUPERVISOR, move || monitor.saves.supervise(&monitor))?;
+        let mut running = Vec::with_capacity(2 + workshops.len());
+        if let Err(error) = start_threads(&shared, sim, file, workshops, &mut running) {
             shared.stop();
+            shared.saves.close();
+            shared.saves.finish();
+            let _ = supervisor.join();
             for thread in running {
                 drop(thread.join());
             }
             return Err(error);
         }
         let accepting = runtime.spawn(accept_sessions(listener, shared.clone()));
-        Ok(Self { runtime, shared, link, address, accepting, threads: running })
+        Ok(Self { runtime, shared, link, address, accepting, threads: running, supervisor })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -211,8 +250,8 @@ impl Server {
     }
 
     /// Stops accepting, ends the open sessions and the threads, and returns the final counters.
-    pub fn stop(self) -> ServerStats {
-        let Self { runtime, shared, link, accepting, threads, .. } = self;
+    pub fn stop(self) -> io::Result<ServerStats> {
+        let Self { runtime, shared, link, accepting, threads, supervisor, .. } = self;
         shared.stop();
         // A task that panicked has already aborted the process; there is nothing to report here.
         let _ = runtime.block_on(accepting);
@@ -221,7 +260,14 @@ impl Server {
         }
         let stats = snapshot(&shared, &link);
         runtime.shutdown_timeout(STOP_PATIENCE);
-        stats
+        let success = shared.saves.finish();
+        let _ = supervisor.join();
+        if !success {
+            return Err(io::Error::other(
+                "World checkpoint failed or timed out. Check storage before restarting from the last complete save.",
+            ));
+        }
+        Ok(stats)
     }
 }
 
@@ -234,15 +280,18 @@ fn snapshot(shared: &Shared, link: &LinkCounters) -> ServerStats {
 fn start_threads(
     shared: &Arc<Shared>,
     sim: Sim,
+    file: WorldFile,
     workshops: Vec<Workshop>,
     running: &mut Vec<JoinHandle<()>>,
 ) -> io::Result<()> {
-    let sim_shared = shared.clone();
-    running.push(spawn(threads::SIM, move || sim.run(&sim_shared))?);
+    let writer = shared.clone();
+    running.push(spawn(threads::WRITER, move || writer.saves.write(&writer))?);
     for (at, workshop) in workshops.into_iter().enumerate() {
         let shared = shared.clone();
         running.push(spawn(&format!("{}-{at}", threads::GENERATION), move || generation::work(&shared, workshop))?);
     }
+    let sim_shared = shared.clone();
+    running.push(spawn(threads::SIM, move || sim.run(&sim_shared, file))?);
     Ok(())
 }
 
@@ -362,9 +411,10 @@ mod tests {
 
     /// Why `options` do not start a server, which they must not.
     fn start_error(options: &ServerOptions) -> String {
-        let payload = crate::block::test_shared().payload();
-        let error =
-            Server::start(*options, payload, &[], &Credential::generate()).err().expect("the options are refused");
+        let folder = mork_test_support::Scratch::new("invalid-options");
+        let error = Server::start(*options, crate::block::test_shared(), &[], &Credential::generate(), folder.path())
+            .err()
+            .expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }

@@ -31,7 +31,6 @@ mod session;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod sim;
 pub mod stats;
-#[cfg(test)]
 mod storage;
 
 pub use actors::SearchTally;
@@ -42,6 +41,8 @@ pub use server::{Server, ServerOptions, block_bytes};
 /// The names of the threads the server starts, as prefixes: the generation threads are numbered.
 /// A test that judges what each kind of thread allocates tells the allocator these.
 pub mod threads {
+    pub const WRITER: &str = "mork-save";
+    pub const SUPERVISOR: &str = "mork-watch";
     pub const SIM: &str = "mork-sim";
     pub const GENERATION: &str = "mork-gen";
     /// Not the client core's runtime's name, so that a process that holds both can tell them apart.

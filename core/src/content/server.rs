@@ -133,6 +133,7 @@ pub struct MobSpawn {
 /// The runtime world settings, plain `Copy` data without the content's raw `mobs` map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerWorldConfig {
+    pub checkpoint_s: u32,
     pub terrain_seed: u64,
     pub max_edited_chunks: u32,
     pub view_distance: ExtentContent,
@@ -185,6 +186,8 @@ impl ServerWorldConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerWorldContent {
+    /// Seconds between requests for a checkpoint of the running world.
+    pub checkpoint_s: u32,
     /// Clients receive this one and generate terrain from it (D-FM5HROUS7T3JWQNK). The secret
     /// seed is not here: a secret in the repository is none, so the server takes it at start.
     pub terrain_seed: u64,
@@ -248,6 +251,7 @@ impl ServerWorldContent {
     /// The runtime world settings, without the raw `mobs` spawn map.
     pub fn config(&self) -> ServerWorldConfig {
         ServerWorldConfig {
+            checkpoint_s: self.checkpoint_s,
             terrain_seed: self.terrain_seed,
             max_edited_chunks: self.max_edited_chunks,
             view_distance: self.view_distance,
@@ -389,14 +393,6 @@ pub struct ServerPlayersContent {
     pub keep_character_after_s: u32,
 }
 
-impl ServerPlayersContent {
-    /// `keep_character_after_s` in ticks of `tick_hz`.
-    #[must_use]
-    pub fn keep_character_after_ticks(&self, tick_hz: u32) -> u64 {
-        u64::from(self.keep_character_after_s) * u64::from(tick_hz)
-    }
-}
-
 /// `server.json`: how this server runs (rates, threads, limits). Local: a client plays on a server
 /// of any tuning, and what the tuning makes of the world reaches it as chunks.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -507,7 +503,11 @@ impl Content for ServerContent {
     type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
+        const CHECKPOINT_SECONDS: std::ops::RangeInclusive<u32> = 10..=30;
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
+        if !CHECKPOINT_SECONDS.contains(&self.world.checkpoint_s) {
+            return Err(format!("world.checkpoint_s must be in {CHECKPOINT_SECONDS:?}"));
+        }
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
         between("join_patience_ms", self.join_patience_ms, MIN_JOIN_PATIENCE_MS, MAX_JOIN_PATIENCE_MS)?;
@@ -606,7 +606,7 @@ mod tests {
 
     fn world(edited: u32, view_distance_m: u32, digests: u32, kbit: u32) -> String {
         format!(
-            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited},
+            r#""world": {{"checkpoint_s": 20, "terrain_seed": 1, "max_edited_chunks": {edited},
                 "view_distance": {{"horizontal_m": {view_distance_m}, "vertical_m": 0}},
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
                 "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},

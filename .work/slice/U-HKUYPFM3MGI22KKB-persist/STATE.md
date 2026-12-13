@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-PLAN task 2: integrate the complete checkpoint through startup, periodic saves and clean stop, then prove restart and admission. No gameplay path yet uses the task 1 image.
+PLAN task 2: exercise the periodic crash pair, failure supervisor and controlled admission, then run the local gates. No demo handoff yet.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,6 +55,8 @@ PLAN task 2: integrate the complete checkpoint through startup, periodic saves a
 - Local gates, task 1: mise run check passed (29 s), mise run test passed (105 s unmeasured, nextest 977 passed, 11 skipped). [Gate and focused test summaries](http://10.11.1.21:8765/_/s/ossmhh5xda).
 - Task 1 review fixes: cargo test -p mork-server --lib storage:: passed (6). A complete distinct draft was ignored; reading the regular commit through a write-only handle failed without fallback. Both left committed bytes unchanged. Storage is private.
 
+- Task 2 integration: `cargo test -p mork-server --test night a_character_taken_up_again_keeps_its_kit_and_hand` passed. Stopped while seated and rejoined after a fresh start: same chunk hash/version and same-block no-op, moved position, yaw and changed hand; stranger at spawn with first hand. `cargo test -p mork-server --lib -- characters:: sim::tests::a_restart storage::` passed (19), including a non-spawn kit, active play projected repeatedly, all supported rates, complete format pin, two mob reloads (moved/removed/desk, then empty), zero allocations on capture/encode/publication here and all three startup refusals ahead of a deliberately occupied listen address. Server all-target clippy passed.
+
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
 - [ ] decision: Exclude competing world owners because atomic publication alone lets a stale server overwrite newer play or undo an operator removal.
@@ -62,6 +64,7 @@ PLAN task 2: integrate the complete checkpoint through startup, periodic saves a
 - [ ] decision: Keep live play accounting independent of saves because crediting elapsed play without ending the seat counts it again on release, while rebasing on a fallible save couples gameplay to I/O.
 - [ ] decision: Prefer a derived sorted index because waiting takeovers repeat far more often than row changes, and a second saved ordering could disagree with the rows.
 - [ ] learning: Explicit unlock matters even with close-on-exec: a concurrent process launch can inherit the open file description between fork and exec, transiently denying immediate reopen after close (server/src/storage.rs#WorldLock).
+- [ ] decision: Encode the exact fraction with prime-power mixed radices: their product divides time into the required common denominator, long division terminates for every supported tick rate and lexical order is duration order without a heap integer.
 - perf: task 1 checks exact slot bytes and zero heap allocation in capture and encoding. Integrated block and writer accounting (including platform file calls), capture cost, rewrite volume and lookup remain in PLAN.
 
 ## Log
@@ -71,3 +74,4 @@ PLAN task 2: integrate the complete checkpoint through startup, periodic saves a
 - 2026-12-13 phase initialize → execute
 - 2026-12-13 Task 1 complete: exercised the production storage boundary independently of gameplay. Parallel reopen failed intermittently with close alone; added explicit unlock and repeated the focused run.
 - 2026-12-13 owner (2026-12-13, sheet 2026-12-13-persist): mob-continuity=persist (live mobs survive a restart; content places mobs only in a new world); write-failure=retry-then-exit (one bounded retry inside the durable window, then stop play and exit unsuccessfully).
+- 2026-12-13 Task 2 integrated the full checkpoint: startup before bind, creation-only placement, one writer and supervisor, stop through final publication and isolated scenario worlds.

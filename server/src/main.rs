@@ -100,9 +100,10 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
 }
 
 /// The server's key from its data folder, made there on the first run.
-fn server_key(args: &[String]) -> Result<Credential, String> {
+fn server_key(args: &[String]) -> Result<(Credential, PathBuf), String> {
     let data = option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA));
-    Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())
+    let key = Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())?;
+    Ok((key, data))
 }
 
 /// The secret seed the environment names, for a server started where arguments are visible to others.
@@ -128,7 +129,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let key = match server_key(&args) {
+    let (key, data) = match server_key(&args) {
         Ok(key) => key,
         Err(why) => {
             eprintln!("mork-server: {why}");
@@ -144,7 +145,7 @@ fn main() -> ExitCode {
         shared.payload().len()
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
-    let server = match Server::start(options, shared.payload(), &mob_spawns, &key) {
+    let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot start on {}: {error}", options.listen);
@@ -157,8 +158,16 @@ fn main() -> ExitCode {
     }
     server.stop_on_ctrl_c();
     server.wait();
-    println!("{}", server.stop());
-    ExitCode::SUCCESS
+    match server.stop() {
+        Ok(stats) => {
+            println!("{stats}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("mork-server: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
