@@ -644,9 +644,9 @@ static void dig_event(const sapp_event *event)
     }
 }
 
-/* The player's part of the frame: the build it asked for, then the input that carries it, the walk
+/* The player's controls for the frame: the build it asked for, then the input that carries it, the walk
    having spent the turn the mouse asked for since the last frame, as the turn keys' is spent. */
-static bool play_step(MorkCore *core, const MorkView *view)
+static bool play_controls(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
         dig_rest(&app.dig);
@@ -663,6 +663,16 @@ static bool play_step(MorkCore *core, const MorkView *view)
     Turn turn = app.asked_turn;
     app.asked_turn = (Turn){};
     return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration());
+}
+
+/* The player's part of the frame. What it costs, the core's replay of the player's steps among it, is
+   charged to the system that drives the player's own actor. */
+static bool play_step(MorkCore *core, const MorkView *view)
+{
+    CpuScope scope = cpu_scope_begin();
+    bool stepped = play_controls(core, view);
+    cpu_scope_end(core, MorkTiming_ActorsScript, scope);
+    return stepped;
 }
 
 /* The world target's width over its height. */

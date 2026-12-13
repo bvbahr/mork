@@ -153,7 +153,6 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->switching = false;
         walk->facing_heard = false;
         walk->resets_seen = view->player.resets;
-        walk->sent_for = 0;
         await_first_input(walk);
         return true;
     }
@@ -164,10 +163,6 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         }
         walk->script_waits = false;
     }
-    uint64_t tick = view->clock_tick + 1;
-    if (tick <= walk->sent_for) {
-        return true;
-    }
     if (walk->choosing && walk->hand >= content->kit_slots) {
         fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
                 (unsigned)content->kit_slots);
@@ -177,29 +172,28 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
     int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
-    uint32_t seq = 0;
     uint32_t mode = (uint32_t)walk->mode;
-    MorkResult sent = mork_core_send_input(
-        core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
+    MorkWalked walked = {};
+    MorkResult result = mork_core_walk(
+        core, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
         axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch, walk->held[WALK_JUMP] ? 1 : 0,
         walk->held[WALK_DESCEND] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
-        walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &seq);
-    /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
-       hand, the build and the mode this one would have carried. */
-    if (sent == MorkResult_QueueFull) {
-        walk->sent_for = tick;
+        walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &walked);
+    if (result != MorkResult_Ok) {
+        fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)result);
+        return false;
+    }
+    /* No attempt this frame, or a full queue, the link's backlog: the input is skipped and a later frame's
+       goes, with the hand, the build and the mode this one would have carried, and the facing and keys of
+       that frame. */
+    if (walked.outcome != MorkWalkOutcome_Sent) {
         return true;
     }
     walk->building = false;
     walk->choosing = false;
     walk->switching = false;
-    if (sent != MorkResult_Ok) {
-        fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)sent);
-        return false;
-    }
-    walk->sent_for = tick;
     if (walk->first_seq == 0) {
-        walk->first_seq = seq;
+        walk->first_seq = walked.seq;
     }
     return true;
 }

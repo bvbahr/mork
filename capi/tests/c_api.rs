@@ -20,7 +20,7 @@ use mork_capi::profile::{MorkProfileCause, PROFILES};
 use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
+    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::{
@@ -34,7 +34,7 @@ use mork_capi::{
     mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
     mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
     mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_walk, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
@@ -54,7 +54,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 use mork_core::net::MorkFailure;
-use mork_core::net::server::{Listener, Ticker, Welcome};
+use mork_core::net::server::{Input, Listener, Ticker, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::{ActorWire, ActorsHeader, Message};
 use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
@@ -343,8 +343,10 @@ struct StubServer {
     key: Fingerprint,
     /// Sends datagrams to the client welcomed last.
     ticker: Arc<Mutex<Option<Ticker>>>,
-    /// The sequence number and placement of each input the clients welcomed made, in order.
-    inputs: Arc<Mutex<Vec<(u32, u32)>>>,
+    /// Each input the clients welcomed made, in order.
+    inputs: Arc<Mutex<Vec<Input>>>,
+    /// Whether the server reads the inputs: while it does not, the link backs up to the client's queue.
+    reading: tokio::sync::watch::Sender<bool>,
     _runtime: Runtime,
 }
 
@@ -360,6 +362,7 @@ impl StubServer {
         let address = CString::new(listener.local_addr().to_string()).expect("no NUL in an address");
         let ticker = Arc::new(Mutex::new(None));
         let inputs = Arc::new(Mutex::new(Vec::new()));
+        let (reading, read) = tokio::sync::watch::channel(true);
         let (told, heard) = (ticker.clone(), inputs.clone());
         runtime.spawn(async move {
             loop {
@@ -395,12 +398,12 @@ impl StubServer {
                             session.welcome(welcome).await.expect("a welcome");
                             *told.lock().expect("no test thread panics holding the lock") = Some(session.ticker());
                             let (mut inputs, heard) = (session.inputs(), heard.clone());
+                            let mut gate = read.clone();
                             tokio::spawn(async move {
-                                while let Ok(input) = inputs.next().await {
-                                    heard
-                                        .lock()
-                                        .expect("no test thread panics holding the lock")
-                                        .push((input.seq, input.placement));
+                                while gate.wait_for(|reading| *reading).await.is_ok()
+                                    && let Ok(input) = inputs.next().await
+                                {
+                                    heard.lock().expect("no test thread panics holding the lock").push(input);
                                 }
                             });
                             while session.next_message().await.is_ok() {}
@@ -411,7 +414,12 @@ impl StubServer {
                 }
             }
         });
-        Self { address, key: credential.fingerprint(), ticker, inputs, _runtime: runtime }
+        Self { address, key: credential.fingerprint(), ticker, inputs, reading, _runtime: runtime }
+    }
+
+    /// Reads the inputs again, or stops reading them.
+    fn read_inputs(&self, reading: bool) {
+        self.reading.send_replace(reading);
     }
 
     /// Sends the client welcomed last an actors frame of `header` and `actors`, as the server's tick would.
@@ -423,6 +431,11 @@ impl StubServer {
 
     /// The sequence number and placement of each input the clients made, in order.
     fn inputs(&self) -> Vec<(u32, u32)> {
+        self.heard().iter().map(|input| (input.seq, input.placement)).collect()
+    }
+
+    /// Each input the clients made, as the server read it.
+    fn heard(&self) -> Vec<Input> {
         self.inputs.lock().expect("no test thread panics holding the lock").clone()
     }
 
@@ -916,6 +929,146 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
         std::thread::sleep(Duration::from_millis(1)); // wall: pace
     }
     assert_eq!(server.inputs()[2], (1, 0), "made for the first placement of the new session");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// Sends inputs of no use until the queue to a server that does not read stays full: how many it took.
+fn send_until_the_queue_stays_full(core: *mut MorkCore) -> u32 {
+    let (mut sent_count, mut refused_in_a_row) = (0u32, 0u32);
+    while refused_in_a_row < 5000 {
+        assert!(sent_count < 5_000_000, "the link never backed up");
+        let mut seq = 0;
+        // SAFETY: the handle is live; the pointers are null or references.
+        let sent = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
+        if sent == MorkResult::QueueFull {
+            refused_in_a_row += 1;
+        } else {
+            assert_eq!(sent, MorkResult::Ok);
+            (sent_count, refused_in_a_row) = (sent_count + 1, 0);
+        }
+    }
+    sent_count
+}
+
+/// The walk is the core's: it stamps an input for the tick a round trip ahead of the clock it hears, once for each
+/// clock, and sends it; a frame without an attempt, or an attempt that meets a full queue, sends nothing and spends
+/// nothing but its own stamp, so that what the controls carried waits for the next input, whose facing and keys are
+/// its own frame's.
+#[test]
+fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_full_queue_sends_nothing() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let current = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let untouched = MorkWalked { outcome: MorkWalkOutcome::Full, seq: 99, tick: 99 };
+    let walk_with = |yaw: u16, jump: u8, hand: *const u8, build: *const MorkBuild, out: *mut MorkWalked| {
+        // SAFETY: the handle is live; the pointers are null or references.
+        unsafe { mork_core_walk(core, 127, 0, yaw, 0, jump, 0, hand, build, null(), out) }
+    };
+    let walk = |yaw: u16, hand: *const u8, build: *const MorkBuild| {
+        let mut out = untouched;
+        (walk_with(yaw, 0, hand, build, &raw mut out), out)
+    };
+    let frame = |tick: u64| {
+        let own =
+            ActorWire { id: 0, incarnation: 0, kind: 0, state: ActorState::default(), last_build: None, wielded: 0 };
+        server.send_actors(ActorsHeader { tick, applied_tick: tick, ..ActorsHeader::default() }, vec![own]);
+        pump_until(core, "the frame", |view| view.player.tick == tick && view.clock_tick >= tick);
+    };
+    let arrived = |count: usize| {
+        let guard = HangGuard::start();
+        while server.heard().len() < count {
+            guard.check("the inputs to reach the server");
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+        server.heard()
+    };
+
+    assert_eq!(walk(0, null(), null()), (MorkResult::BadState, untouched), "no server to walk for");
+    server.join(core);
+    assert_eq!(walk(0, null(), null()), (MorkResult::BadState, untouched), "the server has not said where it is");
+    frame(5);
+    let skipped = MorkWalked { outcome: MorkWalkOutcome::Skipped, seq: 0, tick: 0 };
+    assert_eq!(walk(0, null(), null()), (MorkResult::Ok, skipped), "no world is held yet, and nothing is spent");
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    assert_eq!(begun, MorkResult::Ok);
+
+    let mut out = untouched;
+    assert_eq!(walk_with(0, 2, null(), null(), &raw mut out), MorkResult::BadArgument, "a jump is 1 or 0");
+    assert_eq!(walk_with(0, 0, null(), null(), null_mut()), MorkResult::BadArgument, "nowhere to write");
+    let clock = current().clock_tick;
+    let (result, first) = walk(100, null(), null());
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!((first.outcome, first.seq), (MorkWalkOutcome::Sent, 1), "the first attempt of the clock goes");
+    assert!(
+        first.tick > clock && first.tick <= clock + u64::from(current().input_lead_ticks),
+        "a lead the server allows"
+    );
+    assert_eq!(pump(core), MorkResult::Ok);
+    let seen = current();
+    assert_eq!(first.tick, clock + u64::from(seen.prediction.lead_ticks), "the view says the lead");
+    assert!(seen.prediction.rtt_ns > 0, "and the round trip it is from");
+    assert_eq!(walk(100, null(), null()).1.outcome, MorkWalkOutcome::Skipped, "one attempt for a clock");
+
+    // What the controls carry is the caller's to hold across a skipped stamp: nothing is sent for it, and the next input
+    // that goes carries it whole with the facing of its own frame.
+    let build = MorkBuild { at: [1, 2, 3], block: 0, place: 0, look: [0, -1, 0] };
+    let hand = 2u8;
+    assert_eq!(walk(1000, &raw const hand, &raw const build).1.outcome, MorkWalkOutcome::Skipped);
+    frame(6);
+    let (result, second) = walk(2000, &raw const hand, &raw const build);
+    assert_eq!((result, second.outcome, second.seq), (MorkResult::Ok, MorkWalkOutcome::Sent, 2));
+    assert!(second.tick > first.tick, "a later tick");
+    let heard = arrived(2);
+    assert_eq!(heard.len(), 2, "the skipped frame sent nothing");
+    assert_eq!((heard[0].tick, heard[0].input.yaw, heard[0].build, heard[0].hand), (first.tick, 100, None, None));
+    assert_eq!(
+        (heard[1].seq, heard[1].tick, heard[1].input.yaw, heard[1].hand),
+        (2, second.tick, 2000, Some(2)),
+        "the facing of the frame it goes in"
+    );
+    assert_eq!(heard[1].build, build.checked(), "the build as it was asked for, once");
+
+    // A full queue: the server stops reading, the link backs up until the client's queue stays full, and the attempt
+    // is spent on it. The client hears nothing while it is backed up, so the clock it walks at is heard first.
+    frame(7);
+    server.read_inputs(false);
+    let flooded = send_until_the_queue_stays_full(core);
+    let (result, full) = walk(3000, &raw const hand, &raw const build);
+    assert_eq!((result, full.outcome, full.seq), (MorkResult::Ok, MorkWalkOutcome::Full, 0));
+    assert!(full.tick > second.tick, "the attempt was for a stamp");
+    assert_eq!(walk(3000, null(), null()).1.outcome, MorkWalkOutcome::Skipped, "and is spent");
+    server.read_inputs(true);
+    let heard = arrived(2 + flooded as usize);
+    assert!(heard.iter().all(|input| input.input.yaw != 3000), "nothing of the full frame was sent");
+    frame(8);
+    let fly = MorkMovementMode::Fly as u32;
+    let mut third = untouched;
+    // SAFETY: the handle is live; the pointers are references.
+    let result = unsafe {
+        mork_core_walk(core, 127, 0, 4000, 0, 0, 0, &raw const hand, &raw const build, &raw const fly, &raw mut third)
+    };
+    assert_eq!((result, third.outcome, third.seq), (MorkResult::Ok, MorkWalkOutcome::Sent, 3 + flooded));
+    let heard = arrived(3 + flooded as usize);
+    let last = heard.last().expect("an input");
+    assert_eq!((last.seq, last.input.yaw, last.hand, last.build), (3 + flooded, 4000, Some(2), build.checked()));
+    assert_eq!(last.mode, Some(MorkMovementMode::Fly), "the mode is asked for");
+    assert_eq!(pump(core), MorkResult::Ok);
+    assert_eq!(current().player.mode, MorkMovementMode::Walk, "and is the server's to grant: the view shows no wish");
+    assert_eq!(heard.iter().filter(|input| input.build.is_some()).count(), 2, "one input for each build asked for");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

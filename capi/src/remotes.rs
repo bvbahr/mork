@@ -96,6 +96,9 @@ struct Remote {
     own: bool,
     /// How far below `told` it is drawn from its eyes, if it is the player's own.
     step: StepLag,
+    /// Where the player's own is shown once the core predicts it (`Remotes::show_own`); `told` until then. The step
+    /// lag follows this pose, not the server's word, which comes after the climb was shown.
+    shown: Option<ActorState>,
 }
 
 impl Remote {
@@ -104,17 +107,24 @@ impl Remote {
         self.incarnation == wire.incarnation && self.kind == wire.kind
     }
 
-    /// Hears the own actor, of `habitus`, told to be at `to` `seconds` after it was last told, which the step lag
+    /// Hears the own actor, of `habitus`, move from `from` to `to` `seconds` after it was there, which the step lag
     /// follows: a step up it walked, on the ground at both ends, no higher than its step and no farther across than
     /// it moves, lags by the rise, for `step_seconds`; a move it could not have made, farther across or higher up
     /// from the ground at once, is a teleport, and ends the lag; any other, a walk, a jump, a flight or a fall,
     /// leaves it as it is, so the view moves with the actor. How far it moves is its kind's fastest, its flight's
     /// when it has one, whatever its mode: a flier that lands coasts at its flight's speed until the air slows it.
-    fn hear_step(&mut self, habitus: &MorkHabitus, to: &ActorState, seconds: f32, step_seconds: f32) {
-        let [x, rise, z] = self.told.position.to(&to.position);
+    fn hear_step(
+        &mut self,
+        habitus: &MorkHabitus,
+        from: &ActorState,
+        to: &ActorState,
+        seconds: f32,
+        step_seconds: f32,
+    ) {
+        let [x, rise, z] = from.position.to(&to.position);
         let fastest = habitus.flight().map_or(habitus.walk_speed, |flight| flight.speed.max(habitus.walk_speed));
         let moved = x.hypot(z) <= fastest * seconds + MOVE_ROUNDING_METRES;
-        let grounded = self.told.grounded && to.grounded;
+        let grounded = from.grounded && to.grounded;
         if !moved || (grounded && rise > habitus.step_height) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
@@ -191,6 +201,18 @@ impl Remotes {
         own.then_some(wire.state)
     }
 
+    /// The player's own actor is shown at `pose`, which `seconds` have passed since the last shown: the core's
+    /// prediction of where the server has it by the tick it is stamped for, or the server's word where it
+    /// cannot. The step lag follows it (`Remote::hear_step`), so that a climb is lagged once, as it is shown.
+    pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
+        let step_seconds = self.easing.step_seconds;
+        let Some(remote) = self.entries.iter_mut().find(|remote| remote.own) else { return };
+        let Some(habitus) = self.habitus.of(remote.kind) else { return };
+        let from = remote.shown.unwrap_or(remote.told);
+        remote.hear_step(habitus, &from, pose, seconds, step_seconds);
+        remote.shown = Some(*pose);
+    }
+
     /// The player's own actor in the table, once the server has told of it and it has room there.
     pub fn own(&self) -> Option<MorkActorHandle> {
         self.entries.iter().find(|remote| remote.own).map(|remote| remote.handle)
@@ -219,6 +241,7 @@ impl Remotes {
         let striking = self.own_build.take().is_some();
         if let Some(remote) = self.entries.iter_mut().find(|remote| remote.own) {
             remote.step = StepLag::default();
+            remote.shown = None;
             if striking {
                 // The handle is the table's own.
                 let _ = table.cut_action(remote.handle);
@@ -264,7 +287,9 @@ impl Remotes {
         let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
         let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
         let (told, told_tick, step) = (wire.state, self.heard.tick, StepLag::default());
-        let entry = Remote { id, incarnation, kind, handle, told, told_tick, age: 0.0, named: true, own: false, step };
+        let shown = None;
+        let entry =
+            Remote { id, incarnation, kind, handle, told, told_tick, age: 0.0, named: true, own: false, step, shown };
         self.entries.push(entry);
         Some(self.entries.len() - 1)
     }
@@ -276,11 +301,14 @@ impl Remotes {
         let (tick, tick_seconds, step_seconds) = (self.heard.tick, self.tick_seconds, self.easing.step_seconds);
         let remote = &mut self.entries[at];
         match self.habitus.of(wire.kind).filter(|_| own) {
+            // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
+            Some(_) if remote.shown.is_some() => {}
             Some(habitus) => {
                 // Ticks between two words the client heard, a few at most.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
                 let seconds = (tick.saturating_sub(remote.told_tick) as f64 * tick_seconds) as f32;
-                remote.hear_step(habitus, &wire.state, seconds, step_seconds);
+                let from = remote.told;
+                remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds);
             }
             None => remote.step = StepLag::default(),
         }
@@ -335,14 +363,18 @@ impl Remotes {
             remote.age = (remote.age + dt).min(self.easing.carry_seconds);
             if remote.own && from_its_eyes {
                 // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
-                let lagging = remote.told.position.moved([0.0, -remote.step.metres, 0.0]);
-                let _ = table.place(remote.handle, lagging.unwrap_or(remote.told.position));
+                let pose = remote.shown.unwrap_or(remote.told).position;
+                let lagging = pose.moved([0.0, -remote.step.metres, 0.0]);
+                let _ = table.place(remote.handle, lagging.unwrap_or(pose));
                 remote.step.advance(dt);
                 continue;
             }
             remote.step.advance(dt);
-            let ahead = remote.told.velocity.map(|speed| speed * remote.age);
-            let Some(goal) = remote.told.position.moved(ahead) else { continue };
+            // What is shown is the pose at the horizon already: it is not carried on by its velocity.
+            let ahead =
+                if remote.shown.is_some() { [0.0; 3] } else { remote.told.velocity.map(|speed| speed * remote.age) };
+            let goal_from = remote.shown.unwrap_or(remote.told).position;
+            let Some(goal) = goal_from.moved(ahead) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };
             let gap = here.to(&goal);
             // A gap too long to ease, or to take a step across, is a teleport: the actor goes there.

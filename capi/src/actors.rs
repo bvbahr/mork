@@ -534,6 +534,13 @@ impl Actors {
         }
     }
 
+    /// The player's own actor is shown at `pose`, `seconds` after it was last (`Remotes::show_own`).
+    pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.show_own(pose, seconds);
+        }
+    }
+
     /// Metres the player's own actor, seen from its eyes, and the eye with it, lag below where the server has it as
     /// it rises up a step (`Remotes::own_step_lag`); 0 with no table to show it in.
     pub fn own_step_lag(&self) -> f32 {

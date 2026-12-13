@@ -10,9 +10,11 @@
 #include "unit_test.h"
 #include "walk.h"
 
-/* What the walk last told the core, in place of the core. */
+/* What the walk last offered the core, in place of the core, which says what came of it: `outcome`, as the
+   test sets it. `calls` counts the inputs sent; `offers` every offer. */
 static struct {
     int calls;
+    int offers;
     int8_t forward;
     uint16_t yaw;
     int16_t pitch;
@@ -20,26 +22,30 @@ static struct {
     bool build;
     bool mode;
     uint32_t seq;
+    MorkWalkOutcome outcome;
 } sent;
 
-MorkResult mork_core_send_input(struct MorkCore *core, uint64_t tick, int8_t forward, int8_t strafe, uint16_t yaw,
-                                int16_t pitch, uint8_t jump, uint8_t descend, const uint8_t *hand,
-                                const struct MorkBuild *build, const uint32_t *mode, uint32_t *seq)
+MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, uint16_t yaw, int16_t pitch,
+                          uint8_t jump, uint8_t descend, const uint8_t *hand, const struct MorkBuild *build,
+                          const uint32_t *mode, struct MorkWalked *out)
 {
     (void)core;
-    (void)tick;
     (void)strafe;
     (void)jump;
     (void)descend;
-    sent.calls++;
+    sent.offers++;
     sent.forward = forward;
     sent.yaw = yaw;
     sent.pitch = pitch;
     sent.hand = hand != nullptr;
     sent.build = build != nullptr;
     sent.mode = mode != nullptr;
-    sent.seq++;
-    *seq = sent.seq;
+    *out = (MorkWalked){ .outcome = sent.outcome };
+    if (sent.outcome == MorkWalkOutcome_Sent) {
+        sent.calls++;
+        sent.seq++;
+        out->seq = sent.seq;
+    }
     return MorkResult_Ok;
 }
 
@@ -86,7 +92,9 @@ static void a_newer_placement_bars_the_walk_until_it_is_published(void)
     walk_build(&walk, &build);
     walk_hand(&walk, 2);
     walk_mode(&walk, MorkMovementMode_Fly);
+    sent.outcome = MorkWalkOutcome_Skipped;
     step(&walk, &view, 2);
+    sent.outcome = MorkWalkOutcome_Sent;
     check(sent.calls == 2 && walk.building && walk.choosing && walk.switching, "they wait");
 
     /* The server's header of a newer placement is heard, and the view still shows the last publication. A turn is
@@ -186,8 +194,41 @@ static void a_join_after_a_session_begins_as_the_first_did(void)
     check(walk.script_waits && walk.first_seq == sent.seq, "a script waits for the new session's first input");
 }
 
+static void what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next_input(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f);
+    MorkView view = connected(10, 0);
+    memset(&sent, 0, sizeof sent);
+    step(&walk, &view, 1);
+    MorkBuild build = { .place = 1, .look = { 1, 2, 3 } };
+    walk_build(&walk, &build);
+    walk_hand(&walk, 2);
+    walk_mode(&walk, MorkMovementMode_Fly);
+    walk_key_event(&walk, WALK_FORWARD, true, false);
+
+    MorkWalkOutcome spent[] = { MorkWalkOutcome_Skipped, MorkWalkOutcome_Full, MorkWalkOutcome_Skipped };
+    for (size_t at = 0; at < sizeof spent / sizeof spent[0]; at++) {
+        sent.outcome = spent[at];
+        float before = walk.turns;
+        check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f), "the walk takes a step");
+        check(near(walk.turns, before + 0.01f), "the player turns whatever came of the attempt");
+        check(sent.calls == 1 && walk.building && walk.choosing && walk.switching,
+              "the build, the hand and the mode wait: attempt %zu", at);
+        check(walk.build.look[0] == 1 && walk.build.look[1] == 2 && walk.build.look[2] == 3 && walk.build.place == 1,
+              "the build is as it was asked, not aimed anew");
+    }
+    sent.outcome = MorkWalkOutcome_Sent;
+    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f), "the walk takes a step");
+    check(sent.calls == 2 && sent.hand && sent.build && sent.mode, "the next input that goes carries all three, once");
+    check(sent.yaw == (uint16_t)(uint32_t)(walk.turns * (float)MORK_YAW_STEPS), "and the facing of its own frame: %u",
+          (unsigned)sent.yaw);
+    check(!walk.building && !walk.choosing && !walk.switching, "and they are spent");
+}
+
 void walk_checks(void)
 {
+    what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next_input();
     a_newer_placement_bars_the_walk_until_it_is_published();
     a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgement_heard_while_barred();
     a_published_placement_starts_the_walk_over_once();

@@ -25,8 +25,10 @@ pub const REPLAY_RING_TICKS: u32 = 2 * MAX_INPUT_LEAD_TICKS;
 pub const REPLAY_RING: usize = REPLAY_RING_TICKS as usize;
 
 /// The bins of the histogram of how far a replay was from what was shown: the first through one offset
-/// quantum, each next twice as far as the one before, the last everything beyond.
+/// quantum, each next twice as far as the one before, the last everything beyond. A literal in
+/// `MorkPredictionCounts::distances`, which the header takes it as, and held to it here.
 pub const DISTANCE_BINS: usize = 32;
+const _: () = assert!(DISTANCE_BINS == 32);
 
 /// The lead an input is stamped with, in ticks: the first boundary strictly beyond a round trip, so that
 /// on a link with none an input is one tick ahead, and no more than the server allows. `rtt_ns` is the
@@ -59,6 +61,11 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    /// A schedule that has made no attempt.
+    pub const fn new() -> Self {
+        Self { last: None, clipped: 0, lead: 0 }
+    }
+
     /// The attempt for `clock`, which is spent by being claimed, whether the input that follows is
     /// queued or not: a full queue is the link's backlog, and the next clock's input goes instead.
     pub fn claim(&mut self, clock: u64, allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> Stamp {
@@ -196,7 +203,7 @@ pub enum Shown {
 /// What the replays came to: counts, saturating, and no trace.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
-pub struct Counts {
+pub struct MorkPredictionCounts {
     /// Fresh bases chosen for replay, before the replay was tried; seeds and resets are apart.
     pub eligible: u64,
     /// Seeds: the first base after a reset or a join, which has nothing shown to compare with.
@@ -231,10 +238,10 @@ pub struct Counts {
     /// The farthest a correction moved the player, in metres, and the sum of them.
     pub distance_max: f32,
     pub distance_sum: f64,
-    pub distances: [u32; DISTANCE_BINS],
+    pub distances: [u32; 32],
 }
 
-impl Counts {
+impl MorkPredictionCounts {
     const NONE: Self = Self {
         eligible: 0,
         seeds: 0,
@@ -276,7 +283,7 @@ impl Counts {
     }
 }
 
-impl Default for Counts {
+impl Default for MorkPredictionCounts {
     fn default() -> Self {
         Self::NONE
     }
@@ -329,7 +336,7 @@ pub struct Predictor {
     published: Option<(ActorState, bool)>,
     /// Whether the next base is the first since a reset.
     seeding: bool,
-    counts: Counts,
+    counts: MorkPredictionCounts,
 }
 
 impl Default for Predictor {
@@ -351,11 +358,11 @@ impl Predictor {
             shown: None,
             published: None,
             seeding: true,
-            counts: Counts::NONE,
+            counts: MorkPredictionCounts::NONE,
         }
     }
 
-    pub fn counts(&self) -> &Counts {
+    pub fn counts(&self) -> &MorkPredictionCounts {
         &self.counts
     }
 
@@ -860,7 +867,7 @@ mod tests {
         for (metres, bin) in bins {
             assert_eq!(distance_bin(metres), bin, "{metres} m");
         }
-        let mut counts = Counts::default();
+        let mut counts = MorkPredictionCounts::default();
         counts.distances[0] = 90;
         counts.distances[3] = 10;
         assert_eq!((counts.distance_percentile_quanta(50), counts.distance_percentile_quanta(95)), (1, 8));
@@ -986,7 +993,7 @@ mod tests {
         assert_eq!((counts.resets, counts.seeds, counts.eligible, counts.unmatched_unshown), (1, 2, 0, 0));
         assert_eq!(counts.comparable, 0, "what was shown before the reset is no comparison");
         predictor.begin_session();
-        assert_eq!(*predictor.counts(), Counts::default());
+        assert_eq!(*predictor.counts(), MorkPredictionCounts::default());
     }
 
     #[test]

@@ -352,6 +352,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert!(remotes.own_build.is_none(), "nothing left to hear of it");
 
         rises_up_a_step_from_its_eyes(rigs, &mut remotes, table, own, &from_its_eyes);
+        a_climb_shown_ahead_of_the_word_lags_the_eye_once(rigs, other, own);
 
         // An own actor of a mob's kind, whose content names nothing to hide from its eyes, is drawn from outside and
         // not at all from its eyes, inside which the camera stands.
@@ -365,6 +366,33 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert_eq!(other.rows(), 0, "seen from its eyes, none of it is");
         assert_eq!(other.position_of(remotes.own().expect("an entry")), Ok(CAMERA), "it stands where told");
     });
+}
+
+/// A climb the core shows ahead of the server's word lags the eye by its rise, and the word that tells of the same climb
+/// later adds none: the lag follows the pose shown, once for each rise. A pose shown that the player could not have
+/// walked to, a teleport, ends the lag; and a reset forgets what was shown, so that the word is heard as it was.
+#[allow(clippy::float_cmp)] // lags set exactly
+fn a_climb_shown_ahead_of_the_word_lags_the_eye_once(rigs: &Rigs<'_>, table: &mut Table<'_>, own: ActorWire) {
+    let mut remotes = eased(TICK_HZ);
+    let at =
+        |metres: [f32; 3]| ActorState { position: CAMERA.moved(metres).expect("near"), grounded: true, ..own.state };
+    let word = |tick, metres| snapshot(tick, &[ActorWire { state: at(metres), ..own }]);
+    let up = [0.0, VOXEL_METRES, 0.2];
+    receive(&mut remotes, rigs, table, &word(8, [0.0; 3]));
+    assert_eq!(remotes.own_step_lag(), 0.0);
+    remotes.show_own(&at(up), 0.1);
+    assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "the climb shown is lagged");
+    receive(&mut remotes, rigs, table, &word(9, up));
+    remotes.show_own(&at(up), 0.05);
+    assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "its echo adds none");
+    remotes.show_own(&at([0.0, 3.0 * VOXEL_METRES, 20.0]), 0.05);
+    assert_eq!(remotes.own_step_lag(), 0.0, "a teleport is not a climb");
+
+    remotes.reset_own(table);
+    receive(&mut remotes, rigs, table, &word(10, [0.0; 3]));
+    receive(&mut remotes, rigs, table, &word(11, up));
+    assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "a word with nothing shown before it is heard as told");
+    receive(&mut remotes, rigs, table, &snapshot(12, &[]));
 }
 
 /// The own actor `own`, standing at `CAMERA` as last told at tick 8 and seen `from_its_eyes`, up a step it walked a

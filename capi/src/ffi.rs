@@ -62,8 +62,8 @@ use crate::lights::MorkLightSlots;
 use crate::profile::MorkProfileCause;
 use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
 use crate::state::{
-    self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
-    MorkTerrain, MorkView,
+    self, Controls, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint,
+    MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 
@@ -1339,6 +1339,57 @@ pub unsafe extern "C" fn mork_core_send_input(
                 None => None,
             };
             deliver(seq, api.send_input(tick, input, hand.as_ref().copied(), build, mode))
+        })
+    }
+}
+
+/// The player's walk for this frame, which the client makes once a frame with what the player holds: the
+/// core stamps the input with the tick a round trip ahead of the client's clock (the view's `prediction`
+/// has the round trip and the lead), sends it, and shows the player where the server will say it stands by
+/// then: the view's player `position`. The controls are `mork_core_send_input`'s, but no `tick`. `out`'s
+/// `outcome` says what came of it: `MorkWalkOutcome_Sent`, with the input's `seq` and `tick`;
+/// `MorkWalkOutcome_Skipped`, when this frame has no attempt left or no world is held yet, which spends
+/// nothing; or `MorkWalkOutcome_Full`, when the queue to the server was full: the attempt is spent, and the
+/// client offers the hand, the build and the mode again with the next frame's. `MorkResult_BadState`
+/// until the server has said where the player is, and while the player is barred (`MorkPlayer::barred`).
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `hand`, `build` and `mode` null or valid;
+/// `out` null or valid for a write.
+#[must_use = "an error means the walk was not made"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_walk(
+    core: *mut MorkCore,
+    forward: i8,
+    strafe: i8,
+    yaw: u16,
+    pitch: i16,
+    jump: u8,
+    descend: u8,
+    hand: *const u8,
+    build: *const MorkBuild,
+    mode: *const u32,
+    out: *mut MorkWalked,
+) -> MorkResult {
+    let (Some(jump), Some(descend)) = (flag(jump), flag(descend)) else { return MorkResult::BadArgument };
+    if !pitch_is_valid(pitch) || out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend };
+    // SAFETY: as `mork_core_send_input`, and `out` is valid for a write.
+    unsafe {
+        enter(core, |api| {
+            let build = match build.as_ref().map(MorkBuild::checked) {
+                Some(None) => return MorkResult::BadArgument,
+                Some(build) => build,
+                None => None,
+            };
+            let mode = match mode.as_ref().map(|&value| MorkMovementMode::of(value)) {
+                Some(None) => return MorkResult::BadArgument,
+                Some(mode) => mode,
+                None => None,
+            };
+            deliver(out, api.walk(Controls { input, hand: hand.as_ref().copied(), build, mode }))
         })
     }
 }

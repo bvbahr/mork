@@ -52,8 +52,6 @@ typedef struct Walk {
     /* How far the movement keys push, as a share of the way: 1 at the keyboard, which pushes them all
        the way; less walks slower, as a scripted player that walks rather than runs is driven. */
     float pace;
-    /* The last server tick an input was sent for. */
-    uint64_t sent_for;
     /* The sequence number of the first input sent, 0 until one is: once the server says it applied
        it, the server steps the player. */
     uint32_t first_seq;
@@ -125,8 +123,9 @@ void walk_hand(Walk *walk, uint8_t slot);
 void walk_mode(Walk *walk, MorkMovementMode mode);
 
 /* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
-   over `dt` seconds, and tells the server what the player wants for the tick after the last one
-   heard, if it has not been told that yet. Nothing until the server has said where the player is. A
+   over `dt` seconds, and offers the core what the player wants (mork_core_walk), which stamps and sends
+   it when the frame has an attempt left, and holds the build, the hand and the mode asked for until an
+   input goes with them. Nothing until the server has said where the player is. A
    choice of hand past the kit of `content`, the joined world's, is dropped, said on stderr: a key, a
    script or a choice made before the join named a slot this world's kit does not have, and the hand
    stays as it was. When the server has put the player somewhere or faced it (the view's player
