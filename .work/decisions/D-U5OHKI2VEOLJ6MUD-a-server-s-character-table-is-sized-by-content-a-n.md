@@ -24,6 +24,6 @@ A server keeps a character for each player who joined it (D-PGXHPDFUMPM7NPDX), i
 Capacity is a value an operator may want different, so it is content. Replacing only characters that were barely played turns a flood of fresh keys from seconds into hours of play on every seat, and the least played go first so the players who stayed longest keep theirs. At 256 the table is searched whole at a join for nothing worth measuring, so an index waits.
 
 ## Consequences
-- A table full of kept characters declines every new player until slice 11b adds a way out (B-DE4D5UEPTLYUSUCU).
-- A character's lookup index waits for 11b or a larger capacity (B-DE4D5UEPTLYUSUCU).
+- A table full of kept characters declines every new player until an offline operator removes one by its full fingerprint (D-AIXRXJX4NO3ATFTB). Slice persist kept the capacity at 256 for LAN play.
+- Lookups go through a sorted index (D-L57USXSFP6PPXDAT), so a larger capacity weighs only the replacement scan.
 - An operator allowlist is the longer-term bound on who may make a character (B-5WCZVCAMZCNGNNJI).

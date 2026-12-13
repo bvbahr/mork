@@ -1,0 +1,22 @@
+---
+status: accepted
+date: 2026-12-13
+read_if:
+  - you add a recurring filesystem call to a frozen thread
+refs:
+  - core/src/publication.rs#Publication
+---
+
+# D-7FNYE4TVK7R6ZEBQ Publication paths are prepared as native strings at startup
+
+## Context
+Static allocation (D-PSG42SGCEEZ762OS) holds for the sim and the writer after startup. Capture and encoding were already allocation-free.
+
+## Decision
+The draft and committed paths are converted to the platform's native strings once, at startup, and their bytes are counted in the server block.
+
+## Why
+The standard library converts a path to its native form on each filesystem call, which can allocate, so each periodic publication would allocate though nothing it writes does. Preparing the names once moves that into the frozen footprint, and keeping the system calls in one core type keeps the platform split in one place.
+
+## Consequences
+A new recurring file operation on a frozen thread goes through a prepared name too.

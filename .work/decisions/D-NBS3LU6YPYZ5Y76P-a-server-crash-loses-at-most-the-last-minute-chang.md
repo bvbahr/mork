@@ -5,6 +5,7 @@ read_if:
   - you persist world or character state, or change when it reaches disk
   - you change how the server stops or recovers
 refs:
+  - server/src/storage/writer.rs#Saves
 ---
 
 # D-NBS3LU6YPYZ5Y76P A server crash loses at most the last minute: changed chunks and characters are flushed periodically, off the tick, by atomic writes
@@ -19,4 +20,4 @@ A crash may lose the changes of the last flush period and no more. The server fl
 Writing before acknowledging puts disk latency in the tick, and losing everything since a clean shutdown is wrong for a server that aborts on panic. A bounded period keeps disk work off the 8 ms tick (D-CBCY4M2MH23FPM7A) while a crash costs the players at most a minute.
 
 ## Consequences
-Slice 11b builds it. The flush's snapshot is a copy out of the server block (D-NQZOY45L24TQMRQ7), so its size is a declared capacity, and the period is content.
+Slice persist built it as one whole image replaced in one step (D-AFK5LZ6EBNA5JZ4Z), paced and bounded as D-7QZAPFZY7MAYPD4P says, with one retry before an unsuccessful exit (D-XAZFWHP645BUTII7). The flush's snapshot is a copy out of the server block (D-NQZOY45L24TQMRQ7), so its size is a declared capacity, and the period is content.
