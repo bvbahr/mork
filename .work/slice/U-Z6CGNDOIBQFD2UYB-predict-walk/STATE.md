@@ -19,11 +19,11 @@ success_criteria:
 Own movement predicted on the client against voxel collision and reconciled to the server (shared-world PLAN slice 8), so walking feels immediate over a real link.
 
 ## Scope
-In: TODO
-Out: TODO
+In: portable shared step, RTT-based input stamps, own walk and flight against replica voxels, server-authoritative replay and resets, correction evidence and impaired play.
+Out: remote or mob prediction, new movement modes or teleport controls, save changes, predicted edits, denial and rollback (shared-world slice 9).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+After persist in the frontier order. The server steps from a reliable ordered input stream; the client hears quantised post-step actors unreliably. Preserve the actor floor, single heard clock, local mouse facing, server grants, character re-entry rules and frozen blocks. DESIGN.md covers the boundaries; PLAN.md orders tracer, hardening and acceptance.
 
 ### Origin
 Promoted from backlog: B-WCS5BNFSZN6HY5B6 Before prediction: portable step maths and inputs stamped by latency
@@ -38,19 +38,18 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Design (astra) from the direction review of 2026-12-13 (mork.direction-review-persist.01M9R133RXC32MP89RSW7D5AXM.6.md, recommendation 1); the acceptance impairment waits on sheet question prediction-latency (/opt/coding/share/mork/drive-calls/2026-12-13-owner-calls/).
+Independent design review, then open PLAN task 1, the playable tracer. The only open experiment input gates task 3, not implementation:
+- [Owner sheet](http://10.11.1.21:8765/_/s/invtepbk4i) `prediction-latency`: is 100 ms round trip or each way? Recommend `rtt-100`, 50 ms added per sender and 2% loss per direction, matching a nearby server. `each-way-100` adds 200 ms round trip. Record the answer before acceptance; the owner judges feel on the measured build.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold.
+- [ ] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery.
+- [ ] perf: Design bounds replay, session storage and wire growth. No code measured yet; verify frozen footprints, high-water, correction coverage, bandwidth, client frame and server tick in PLAN tasks 1–3.
 
 ## Log
 - 2026-12-13 initialized
 - 2026-12-13 phase initialize → execute
+- 2026-12-13 DESIGN and tracer-first PLAN drafted from direction-review-persist recommendation 1; both latency presets specified, acceptance pending the existing sheet.
