@@ -97,3 +97,4 @@ Task 2 re-review fixes passed local gates. Lead: verify fixes independently and 
 - 2026-12-13 Task 2 review: isolated failure reporting, checked expiry across capture, separated drain from play and exercised terminal scheduling through the server's stop result. Corrected creation and restart comments.
 - 2026-12-13 Task 2 re-review: restricted the drain allowance to ordinary writes, including when a retry crosses into shutdown.
 - 2026-12-13 Task 2 re-review: kept the supervisor armed until terminal failure reporting completes or the process exits.
+- 2026-12-13 tasks 1–2 merged to main at 7697d78e after the second re-review (merge-ready); merged check 38 s, suite 153 s unmeasured on the build host
