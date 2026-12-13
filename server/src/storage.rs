@@ -76,6 +76,16 @@ impl WorldFile {
         capacity: u32,
         create: impl FnOnce() -> Seeds,
     ) -> io::Result<(Self, ChunkStore)> {
+        Self::open_with(folder, shared, capacity, create, |path| File::open(path))
+    }
+
+    fn open_with(
+        folder: &Path,
+        shared: &SharedContent,
+        capacity: u32,
+        create: impl FnOnce() -> Seeds,
+        reader: impl FnOnce(&Path) -> io::Result<File>,
+    ) -> io::Result<(Self, ChunkStore)> {
         let lock =
             OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join("world.lock"))?;
         lock.try_lock().map_err(|error| {
@@ -99,7 +109,7 @@ impl WorldFile {
                 if !metadata.is_file() {
                     return Err(io::Error::other(format!("{} is not a regular save file", committed.display())));
                 }
-                File::open(&committed).and_then(|file| codec::read(file, shared, structural, capacity)).map_err(
+                reader(&committed).and_then(|file| codec::read(file, shared, structural, capacity)).map_err(
                     |error| {
                         let error = if error.kind() == ErrorKind::UnexpectedEof {
                             io::Error::new(ErrorKind::InvalidData, "truncated world save")

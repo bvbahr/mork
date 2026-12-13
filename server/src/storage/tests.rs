@@ -107,13 +107,26 @@ fn lock_survives_replacement_and_no_draft_is_a_commit() {
         file.publish().expect("replace");
         assert!(refusal(folder, ROOM).contains("Cannot lock"));
     }
-    fs::write(&file.draft, b"ignored").expect("stale");
+    let committed = fs::read(&file.committed).expect("commit");
+    file.image.cut = NEW;
+    codec::write(File::create(&file.draft).expect("draft"), &file.image, || {}).expect("complete draft");
+    assert_ne!(fs::read(&file.draft).expect("draft"), committed);
     drop(file);
     let (file, store) = open(folder);
     assert_eq!(store.edited_chunks(), 0);
     assert_eq!(file.cut(), Cut::default());
     drop(file);
     let path = folder.join("world.save");
+    assert_eq!(fs::read(&path).expect("original"), committed);
+    // Open the regular file successfully but deny reads, independently of user privileges.
+    let error = WorldFile::open_with(folder, test_shared(), ROOM, existing, |path| {
+        Ok(OpenOptions::new().write(true).open(path).expect("write-only handle"))
+    })
+    .err()
+    .expect("read must fail");
+    assert!(error.to_string().contains("Cannot load"));
+    assert_ne!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(fs::read(&path).expect("original"), committed);
     fs::remove_file(&path).expect("remove fixture");
     fs::create_dir(&path).expect("unreadable as file");
     assert!(refusal(folder, ROOM).contains("not a regular save"));
