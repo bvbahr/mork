@@ -118,3 +118,4 @@ PLAN task 1 is under way on `task/predict-walk`: commits 1 (shared step), 2 (res
 - 2026-12-13 DESIGN and tracer-first PLAN drafted from direction-review-persist recommendation 1; both latency presets specified, acceptance pending the existing sheet.
 - 2026-12-13 Revised DESIGN and PLAN after review: collision readiness, atomic generation change, preserved click targets, portable maths oracle, explicit bounds, six tracer commits, moving coverage and a separate drawn frame-walk measurement. No new owner call.
 - 2026-12-13 design reviewed (revise first, then proceed: mork.predict-walk-design-rereview.01M9R4KDQQMEMZ6MYGTWZ8RM3W.5.md) and merged; task 1 waits for the coder's quota
+- 2026-12-13 owner 2026-12-13: prediction is judged and played at the 100 ms round trip (rtt-100: 50 ms and 2 % loss each way); impaired play now on a second demo server beside the clean one (impaired-play: second-server)

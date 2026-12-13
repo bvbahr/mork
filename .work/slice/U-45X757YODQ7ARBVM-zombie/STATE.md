@@ -123,3 +123,4 @@ Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server 
 - 2026-12-12 task/zombie-sight merged (5dd55a9c): content, line of sight and core perception; steps 4-8 next
 - 2026-12-12 demo set content/sets/demo-zombie.content.ts (base plus two zombie_1, 10 m and 17 m off the spawn) for the owner's play; a screenshot of a visit shows 3 actors, a zombie in view. Server content's spawn failures are silent (`spawn_content_mobs` drops the error), so the shot, not the log, is the proof
 - 2026-12-13 chase stance hidden while walking (walk replaces the idle above 0.3 m/s): asked as chase-stance-moving on the owner sheet 2026-12-13-owner-calls, carbon-reviewed; non-blocking for tasks 2-3
+- 2026-12-13 owner 2026-12-13 (chase-stance-moving: speed-tells): speed and pauses tell hunting while moving: task 3 wanders slowly with slack pauses, chase stays 3.0 m/s; judge in play, ask skelly-assets only if it under-reads
