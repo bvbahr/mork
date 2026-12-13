@@ -53,7 +53,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
    - Alternative: stop play and exit unsuccessfully on the first write error.
 
 ## Next
-Start PLAN task 1, the independent storage tracer. Record both answers and update affected criteria before task 2; neither holds task 1.
+Start PLAN task 1, the independent storage tracer. The owner's two calls (mob continuity, write failure) are on /opt/coding/share/mork/drive-calls/2026-12-13-persist/2026-12-13-persist.ask.json; record both answers and update affected criteria before task 2; neither holds task 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
