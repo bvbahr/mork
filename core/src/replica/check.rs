@@ -42,7 +42,8 @@ pub const EDGE_MARGIN: f64 = 0.01;
 pub const ACTOR_SAMPLE: f32 = 2.0;
 
 /// What terrain's fragment stage adds to its brightness where the face is meshed coarse: a coarse
-/// face is drawn from the brightest of the cells it stands for, so it is judged by the brightest.
+/// face is lit by its front cell and by the open voxels of its own cell reached from the face
+/// without crossing an opaque block, so it is judged against the brighter open voxel adjoining it.
 pub const COARSE_SAMPLE: f32 = 4.0;
 
 /// What a pixel shows, as the mark added to its brightness says.
@@ -50,7 +51,8 @@ pub const COARSE_SAMPLE: f32 = 4.0;
 enum Surface {
     /// A fine face of terrain, lit from the voxel in front of it.
     Fine,
-    /// A face of terrain meshed coarse, lit from the brightest cell on either side.
+    /// A face of terrain meshed coarse, lit by its front cell and the open voxels of its own cell
+    /// reached from the face without crossing an opaque block.
     Coarse,
     /// A surface inside an actor's voxel.
     Actor,
@@ -449,7 +451,8 @@ impl Replica {
 
 /// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
 /// side, the open voxel in front of it, or, for a face meshed coarse, the brighter of the two open ones
-/// on either side, as it is drawn from the brightest of the cells on both sides (`Mesher::mesh_coarse`);
+/// on either side, as it is lit by its front cell and by the open voxels of its own cell reached from
+/// the face without crossing an opaque block (`Mesher::mesh_coarse`);
 /// each has the level the beams give it from its side. Inside a voxel, as an actor's surface is, that
 /// voxel's. A side seen edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
 /// rasterizer still gives it carry its corners' values extrapolated, its point and its light alike,
@@ -498,8 +501,9 @@ fn judge(
         }
     };
     let coarse = sample.surface() == Surface::Coarse;
-    // A fine face is lit from the voxel in front of it alone; a coarse one is drawn from the brightest
-    // light that reaches the cells it stands for, so no darker than the brighter of the two sides.
+    // A fine face is lit from the voxel in front of it alone; a coarse one is lit by its front cell
+    // and by the open voxels of its own cell reached from the face without crossing an opaque block,
+    // so no darker than the brighter open voxel immediately adjoining either side.
     let reads = if coarse { 2 } else { 1 };
     let open = candidates.into_iter().take(reads).flatten().filter_map(|(voxel, beam)| {
         let v = check.volume.index_of(voxel)?;
