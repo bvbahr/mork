@@ -485,4 +485,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: predict-build task 1 sub-step 1 merged (61a73bab), CI 49173442748 pending; merge 1 of 3 since the review at d1cd4de2. Criterion-4 call raised (drive-calls/2026-12-13-review45)
 - 2026-12-14 drive: predict-walk task 2 merged (d0e41cac), suite 126 s of 151; merge 2 of 3 since review 45; delegation now agy Sonnet coders and Opus reviewers (the owner)
 - 2026-12-14 drive: both demo servers (clean, and impaired rtt-100) now run main d0e41cac with predicted walk, same worlds and demo-zombie content; predict-walk task 3 (measure) started on agy Sonnet
-- 2026-12-14 drive: review 45 fixes merged (e85552ff), suite 109 s of 151; merge 3 of 3 since review 45, so the next overarching review is due
+- 2026-12-14 drive: review 45 fixes merged (e85552ff), suite 109 s of 151; a review-fix merge, so not counted (still 2 of 3 since the review at d1cd4de2)
