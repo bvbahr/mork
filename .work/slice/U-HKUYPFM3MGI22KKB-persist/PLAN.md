@@ -1,6 +1,6 @@
 # Plan
 
-The storage and playable tracers are complete locally; CI and independent review precede handoff. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
+Tasks 1–2 merged at `7697d78e` after CI and independent review; tasks 3–5 remain. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
 
 ## Steps
 

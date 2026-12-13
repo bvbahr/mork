@@ -36,17 +36,17 @@ Out: migration, backups, paging beyond declared capacities, client caches, key r
 Promoted from backlog: B-DE4D5UEPTLYUSUCU Slice 11b's character table: kept characters released, live play counted, a lookup by player
 
 ### Why
-A character played past players.keep_character_after_s is kept for good, so a table full of kept characters declines every new player for ever, and honest use alone can bring a server there. The owner kept the full-table rule and asked for a way out in slice 11b (owner, sheet 2026-12-07-identity-content). A character's play time counts a session only when it ends, so a periodic flush that wrote it as it stands would lose the live session's ticks on a crash, and a long session would never count toward keeping its character. While a takeover waits, the sim scans the whole table every tick, which costs nothing at 256 characters and would at MAX_CHARACTERS.
+A character played past players.keep_character_after_s is kept for good, so a table full of kept characters declines every new player for ever, and honest use alone can bring a server there. The owner kept the full-table rule and asked for a way out in slice 11b (owner, sheet 2026-12-07-identity-content). Historical (before task 2): a character's play time counted a session only when it ended, so a periodic flush that wrote it as it stood would have lost the live session's ticks on a crash and a long session would never have counted toward keeping its character; `Characters::capture` now projects active duration into checkpoints and `let_go` commits it to the live row (`server/src/characters.rs`), while indexing and operator release remain open. While a takeover waits, the sim scans the whole table every tick, which costs nothing at 256 characters and would at MAX_CHARACTERS.
 
 ### Notes
 For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Merged from B-3MWPGZSHA3KFFB6N and B-XRNK5LCMMLDOPWP2.
-- Keep D-U5OHKI2VEOLJ6MUD: LAN capacity 256, no automatic eviction of kept characters. An offline operator can remove one by full fingerprint. The characters that pile up first are the orphans: a player who lost or changed their key has no way back to the old character (no recovery, D-PGXHPDFUMPM7NPDX), so it is never played again. Keyed in server/src/characters.rs#Characters.
-- A flush (D-NBS3LU6YPYZ5Y76P) adds the ticks since the seat took the character up; play time counts only at server/src/characters.rs#let_go today.
-- perf: index the characters by player instead of scanning per tick while a takeover waits (server/src/sim.rs#admit, server/src/characters.rs#find). The owner kept capacity at 256 for LAN play and set the index to wait for slice 11b (owner, 2026-12-07); build it with 11b's character work, or when capacity grows.
+- Keep D-U5OHKI2VEOLJ6MUD: LAN capacity 256, no automatic eviction of kept characters. An offline operator can remove one by full fingerprint (still open, PLAN task 4). The characters that pile up first are the orphans: a player who lost or changed their key has no way back to the old character (no recovery, D-PGXHPDFUMPM7NPDX), so it is never played again. Keyed in server/src/characters.rs#Characters.
+- Historical (before task 2): play time counted only at `server/src/characters.rs#let_go`. Now `Characters::capture` projects active play duration into checkpoints without mutating the live row, and `let_go` commits it when the seat ends (`server/src/characters.rs`, landed in task 2; task 4 covers rate-change and pressure proof).
+- perf: index the characters by player instead of scanning per tick while a takeover waits (server/src/sim.rs#admit, server/src/characters.rs#find). Still open (PLAN task 4): the owner kept capacity at 256 for LAN play and set the index to wait for slice 11b (owner, 2026-12-07); build it with 11b's character work, or when capacity grows.
 
 
 ## Next
-Task 2 re-review fixes passed local gates. Lead: verify fixes independently and inspect branch CI and suite-time comparison before demo/manual and direction review. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
+Task 3: complete restoration and fault proof. Tasks 4–5 retain character pressure and measured capture. Record the playable handoff separately.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
