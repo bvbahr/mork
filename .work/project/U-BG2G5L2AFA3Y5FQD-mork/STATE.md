@@ -476,3 +476,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: persist task 5 merged (967237a8): repeated saves allocate nothing, a fully dirty cut measured within budgets on the reference machine; slice to finalize
 - 2026-12-13 drive: slice/persist closed (12 decisions, 3 learnings, 2 backlog; records reviewed)
 - 2026-12-13 drive: predict-walk task 1 merged (94509a84): the player walks before the echo; own light stays at the server's pose (accept-tracer)
+- 2026-12-13 drive: demo server redeployed at cdd98eaa (persist + predicted walk), world restored; predict-walk task 2 started
