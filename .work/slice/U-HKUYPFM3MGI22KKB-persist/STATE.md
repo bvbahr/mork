@@ -7,6 +7,8 @@ owner:
 created: 2026-12-13
 success_criteria:
   - Tracer scenario edits terrain, moves, turns and changes hand, stops cleanly, restarts on the same data and rejoins by key; chunk blocks and version, character position, yaw, kit and hand return, another key gets none of that character.
+  - Content places mobs only at creation. Restart restores live kinds and movement states including desk additions and removals, even with no survivors.
+  - Periodic failure permits one retry inside the unchanged durable window; a second failure or expiry stops play and exits unsuccessfully.
   - Restart scenarios recover both seeds, untouched terrain, rebuilt skylight and advancing game time without offline catch-up; tuning alone still loads.
   - Three scenario variants change save format, worldgen or structural content identity alone; each refuses startup before listening, names the difference and remedy, logs saved and expected values and leaves the save intact.
   - A parent kills a server mid-periodic-write and restarts it; the previous complete cut returns, never a mixture. After publication the new cut returns. Controlled deadlines show at most 60 seconds of play at risk even with a busy writer; clean stop commits the final boundary or reports failure.
@@ -23,7 +25,7 @@ The world survives a restart: the server saves and restores with save-format, wo
 ## Scope
 In: one authoritative world per server data folder, startup, periodic and clean-stop checkpoints, operator diagnostics, crash proof, all three character-table items below. Tracer first; its playable path already honours identity, allocation and crash contracts.
 
-Out: migration, backups, paging beyond declared capacities, client caches, key recovery, allowlists and new game spawn rules. Mob continuity is an open scope call (DESIGN), not silently assumed either way.
+Out: migration, backups, paging beyond declared capacities, client caches, key recovery, allowlists and new game spawn rules.
 
 ## Context & constraints
 - Shared-world 11b follows 5b, 10 and 11a. `server/src/main.rs` already owns the data folder and persistent server key. `Server::start` and `Block::allocate` must agree on restored options before threads or welcomes.
@@ -43,17 +45,8 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 - perf: index the characters by player instead of scanning per tick while a takeover waits (server/src/sim.rs#admit, server/src/characters.rs#find). The owner kept capacity at 256 for LAN play and set the index to wait for slice 11b (owner, 2026-12-07); build it with 11b's character work, or when capacity grows.
 
 
-## Open owner questions
-
-1. **Should live mobs survive restart?** Zombie STATE assigns continuity to 11b, but the milestone names only edits and characters. Content placement starts fresh, undoing removals and losing desk additions.
-   - Recommended: persist live mobs, including movement state and an empty population; content spawns initialise new worlds only.
-   - Alternative: respawn from content on every restart and defer continuity.
-2. **Should a periodic write error end play immediately?** The minute runs from the confirmed cut; a failed write buys no extra time. One transient fault need not end a session if there is still time to publish.
-   - Recommended: allow one bounded retry inside the existing durable window, then stop play and exit unsuccessfully on failure or expiry.
-   - Alternative: stop play and exit unsuccessfully on the first write error.
-
 ## Next
-Record the owner’s mob continuity and write failure answers from the persist sheet, then update criteria and start PLAN task 2. No gameplay path yet uses the task 1 image.
+PLAN task 2: integrate the complete checkpoint through startup, periodic saves and clean stop, then prove restart and admission. No gameplay path yet uses the task 1 image.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
