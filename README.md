@@ -25,6 +25,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The server's key.** On the first join you are asked to trust the server's key, which is then pinned in the
   `--player` folder. A server whose key changed is declined and leads to Known servers, where you can forget it; the
   next join asks again.
+- **Keeping a saved world.** Reuse the same `--player` folder when you return to a server so you get your character
+  back (where you stood, your kit and what you held), because that folder holds your player key; a different folder
+  starts a fresh character. To keep a world across restarts, run the server with the same `--data` folder: it keeps
+  block edits, characters and surviving mobs as they were left, along with the server's key, while a fresh `--data`
+  folder creates a new world. Stopped time does not advance play, so the world resumes at the same point in the day
+  rather than catching up over offline hours.
 - **The content cache.** The client keeps the content it plays in a cache under your user cache folder, bounded by
   `content_cache_entries` (`content/local/client.ts`); `--cache` puts it elsewhere. A cache that cannot be
   written stops the start with a message on screen, and the client's output names the folder and the system's error.
