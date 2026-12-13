@@ -20,8 +20,8 @@ use mork_capi::actors::ContentFailure;
 use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
-    self, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer,
-    MorkResult, MorkSessionState, MorkView,
+    self, Controls, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline,
+    MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -443,6 +443,38 @@ impl ScriptedClient {
     pub fn walk(&mut self, input: MoveInput) -> u32 {
         let tick = self.view().clock_tick + 1;
         self.send_input(tick, input)
+    }
+
+    /// What the player wants this frame, offered to the core as the C client's walk offers it: the core stamps it
+    /// from the clock and the round trip and sends it, or spends the frame's attempt. The client must hold a world,
+    /// which a walk is predicted over.
+    pub fn play(&mut self, input: MoveInput) -> MorkWalked {
+        let walked = self.core().walk(Controls { input, hand: None, build: None, mode: None });
+        let walked = walked.expect("a player the server has placed is walked");
+        if walked.outcome == MorkWalkOutcome::Sent {
+            self.unapplied.push_back((walked.seq, Stopwatch::start()));
+        }
+        walked
+    }
+
+    /// Stands still a tick at a time, as `play` does, until the replays of what it sent are of the world the client
+    /// holds: steps replayed, none stalled for `CALM_TICKS` ticks running. The chunks a client holds are not ready to
+    /// predict over until the server's word of each has come, which is later than the chunks on a slow host or link,
+    /// and a walk begun before that begins on the server's pose.
+    pub fn stand_until_predicting(&mut self) {
+        const CALM_TICKS: u32 = 3;
+        let mut calm = 0;
+        let mut guard = HangGuard::start();
+        while calm < CALM_TICKS {
+            let before = self.core().view().prediction.counts;
+            let heard = self.view().last_server_tick;
+            self.pump_until("the next tick", |view| view.last_server_tick > heard);
+            self.play(MoveInput::default());
+            let after = self.core().view().prediction.counts;
+            calm = if after.steps > before.steps && after.stalls == before.stalls { calm + 1 } else { 0 };
+            guard.saw((u64::from(calm), u64::from(CALM_TICKS)));
+            guard.check("the replays to be of the world held");
+        }
     }
 
     /// The player once the sim steps it: a new player stands from the first word of it and steps

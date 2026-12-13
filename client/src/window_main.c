@@ -322,6 +322,11 @@ static void draw_state(ScreenText *text, const MorkView *view)
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    const MorkPrediction *walk = &view->prediction;
+    screen_text_line(text, "walk       : round trip %" PRIu64 " ms, inputs %" PRIu32 " ticks ahead, %" PRIu64
+                     " replays compared, %" PRIu64 " corrected, the server's pose shown %" PRIu64 " times",
+                     walk->rtt_ns / NANOS_PER_MILLI, walk->lead_ticks, walk->counts.comparable,
+                     walk->counts.corrections, walk->counts.fallbacks_entered);
 }
 
 /* Lines as the cadence last made them. */

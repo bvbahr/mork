@@ -185,7 +185,8 @@ pub enum Why {
     Fenced,
     /// The base is further behind the target than the ring holds.
     TooFar,
-    /// The base is at or past the tick that would be shown.
+    /// The base is past the tick that would be shown; at it, the server has said all there is to replay and the
+    /// replay of no steps is shown.
     Overtaken,
     /// The replay asked for what the client cannot vouch for.
     Missing,
@@ -446,7 +447,7 @@ impl Predictor {
         }
         self.fence = 0;
         let target = target.max(shown.map_or(0, |shown| shown.tick));
-        if target <= base.tick {
+        if target < base.tick {
             if shown.is_some() {
                 self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
             }
@@ -802,6 +803,28 @@ mod tests {
         assert_eq!((counts.seeds, counts.eligible, counts.comparable, counts.unmatched_overtaken), (1, 1, 0, 1));
         let behind = predictor.rebase(&base(S + 12, standing(), 1), S + 9, &rules, &scene);
         assert_eq!(behind, Shown::Authority(Why::Overtaken), "a base past the target is shown as it is");
+    }
+
+    #[test]
+    fn a_base_at_what_was_shown_is_compared_with_it_and_is_what_the_next_input_goes_on_from() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &scene);
+        // The word of the very tick shown, which applied the input: nothing is left to replay.
+        let after_one = stepped(standing(), &[FORWARD], 1);
+        let mut applied = Held::facing(0, 0);
+        applied.apply(FORWARD);
+        let caught_up = Base { tick: S + 1, state: after_one, held: applied, applied_seq: 1, refused_seq: 0 };
+        let shown = predictor.rebase(&caught_up, S + 1, &rules, &scene);
+        assert_eq!(shown, Shown::Predicted(after_one), "the pose told is the replay of no steps");
+        assert_eq!((predictor.counts().comparable, predictor.counts().corrections), (1, 0));
+        // The next input goes on from it, whatever the server has yet to say.
+        predictor.record(sent(2, S + 2, FORWARD));
+        let next = predictor.extend(S + 2, &rules, &scene).expect("a base to go on from");
+        assert_eq!(next, Shown::Predicted(stepped(standing(), &[FORWARD], 2)));
+        assert_eq!(predictor.counts().fallbacks_entered, 0);
     }
 
     #[test]

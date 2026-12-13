@@ -5,13 +5,15 @@
 
 use crate::support::Server;
 use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
-use mork_capi::state::MorkPlayer;
+use mork_capi::state::{MorkPlayer, MorkWalkOutcome, MorkWalked};
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::DevtoolsGrant;
 use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
+use mork_core::net::LinkConditions;
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::VoxelPos;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
+use mork_core::world::{ChunkPos, VoxelPos};
+use std::time::Duration;
 
 const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
@@ -21,6 +23,9 @@ const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
+/// The session of a player that walks the wall's way ahead of the server's word: room for the chunks it walks in.
+const WAY_SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 16, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))
@@ -61,6 +66,112 @@ fn hold(client: &mut ScriptedClient, input: MoveInput, ticks: u64) {
     }
 }
 
+/// How far a replay of the server's word may differ from what the server said next, in metres: the wire's position
+/// quantum is the least a replay from a told pose cannot know of the server's own.
+const AGREE_METRES: f32 = 0.01;
+
+/// What the player was shown, and told, at the moment the core sent one of its inputs.
+struct Played {
+    walked: MorkWalked,
+    player: MorkPlayer,
+}
+
+/// Asks the core to walk the player with `input` once for each of the next `ticks` ticks heard, as the C client's
+/// frame does, over a world the client holds. What each walk was shown as, before the server could answer it, is
+/// returned; each must have been sent, as one attempt a tick is what a clock gives it.
+fn play(client: &mut ScriptedClient, input: MoveInput, ticks: u64) -> Vec<Played> {
+    (0..ticks)
+        .map(|_| {
+            let heard = client.view().last_server_tick;
+            client.pump_until("the next tick", |view| view.last_server_tick > heard);
+            let walked = client.play(input);
+            assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "the walk for the tick after {heard} was not sent");
+            Played { walked, player: client.core().view().player }
+        })
+        .collect()
+}
+
+/// How far, in metres along z, the pose shown was ahead of the server's last word of it, at most.
+fn most_ahead(played: &[Played]) -> f64 {
+    played
+        .iter()
+        .map(|played| metres(&played.player.position)[2] - metres(&played.player.told_position)[2])
+        .fold(f64::MIN, f64::max)
+}
+
+/// Pumps until the server has told the player's state of the tick the last of `played` was sent for, which says
+/// what every input of them did: from then the pose shown is what the server reports, unless the shown is wrong.
+fn settle(client: &mut ScriptedClient, played: &[Played]) -> MorkPlayer {
+    let through = played.last().expect("a walk").walked.tick;
+    client.pump_until("the server to tell the state after the last input", |view| view.player.tick >= through);
+    client.player()
+}
+
+/// `play` and `settle`: the player once the server has told the state after the last of the walk.
+fn play_and_settle(client: &mut ScriptedClient, input: MoveInput, ticks: u64) -> MorkPlayer {
+    let played = play(client, input, ticks);
+    settle(client, &played)
+}
+
+/// The flat way ahead of a player standing in `start`, a voxel, ending at a wall across it.
+struct Way {
+    start: [i32; 3],
+    wall_z: i32,
+}
+
+impl Way {
+    /// A wall across the way ahead, a voxel thick, from below the feet to above the head, over ground made flat up to
+    /// it, so that the player meets its face rather than a slope past it.
+    fn lay(server: &Server, standing: &MorkPosition) -> Self {
+        let [vx, vy, vz] = voxel_of(standing);
+        let wall_z = vz + 8;
+        support::level(server, vx + WALL_X.start()..=vx + WALL_X.end(), vz - 1..=wall_z, vy - 1, headroom());
+        let wall: Vec<VoxelPos> =
+            WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, wall_z))).collect();
+        support::fill(server, &wall, support::lamp());
+        Self { start: [vx, vy, vz], wall_z }
+    }
+
+    /// Where the wall's face is, in metres along z.
+    fn front(&self) -> f64 {
+        f64::from(self.wall_z) * voxel()
+    }
+
+    /// The chunks the player can walk, fly and fall in on the way, ceiling and wall included.
+    fn chunks(&self) -> Vec<ChunkPos> {
+        let [vx, vy, vz] = self.start;
+        let low = VoxelPos::new(vx + WALL_X.start(), vy - 2, vz - 2).chunk();
+        let high = VoxelPos::new(vx + WALL_X.end(), vy + headroom() + 1, self.wall_z + 1).chunk();
+        (low.x..=high.x)
+            .flat_map(|x| (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| ChunkPos::new(x, y, z))))
+            .collect()
+    }
+
+    /// Has the client hold the chunks of the way, as the server has them now, which a walk is predicted over.
+    fn open(&self, server: &Server, client: &mut ScriptedClient) {
+        client.begin_world(&WAY_SPEC);
+        for pos in self.chunks() {
+            client.want(pos);
+        }
+        self.hold_as_the_server_has_them(server, client);
+        client.stand_until_predicting();
+    }
+
+    /// Pumps until the client holds every chunk of the way as the server holds it, edits so far included.
+    fn hold_as_the_server_has_them(&self, server: &Server, client: &mut ScriptedClient) {
+        let chunks = self.chunks();
+        let truth = support::read_together(&chunks, |&pos| (pos, server.chunk_state(pos)));
+        wait_for(
+            "the client to hold the way as the server has it",
+            || {
+                client.view();
+                truth.iter().all(|&(pos, state)| client.held(pos) == Some((state, state.hash)))
+            },
+            |&held| held,
+        );
+    }
+}
+
 #[test]
 fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let server = start_server(TICK_HZ, None);
@@ -75,30 +186,41 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     assert_eq!(metres(&start.position), metres(&spawned.position), "the player moved from where it spawned");
     assert!(start.grounded != 0 && start.velocity[1] == 0.0, "a player on the ground has no vertical speed");
 
-    // A wall across the way ahead, a voxel thick, from below the feet to above the head, over
-    // ground made flat up to it, so that the player meets its face rather than a slope past it.
     let radius = f64::from(support::player_habitus().radius);
-    let [vx, vy, vz] = voxel_of(&start.position);
-    let wall_z = vz + 8;
-    support::level(&server, vx + WALL_X.start()..=vx + WALL_X.end(), vz - 1..=wall_z, vy - 1, headroom());
-    let wall: Vec<VoxelPos> = WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, wall_z))).collect();
-    support::fill(&server, &wall, support::lamp());
+    let way = Way::lay(&server, &start.position);
+    way.open(&server, &mut client);
+    let ready = client.view().prediction.counts;
 
-    hold(&mut client, FORWARD, 75);
-    let player = client.player();
-    let (from, to) = (metres(&start.position), metres(&player.position));
-    let front = f64::from(wall_z) * voxel();
+    // It walks ahead of the server's word of each step, and no pose it is shown is past the wall.
+    let played = play(&mut client, FORWARD, 75);
+    let front = way.front();
+    let ahead = most_ahead(&played);
+    assert!(ahead > 0.05, "the player was shown {ahead} m ahead of the server's word at most, before any answer");
+    for played in &played {
+        let at = metres(&played.player.position)[2];
+        assert!(at <= front - radius + 1e-3, "the player was shown at z {at} past the wall's face at {front}");
+    }
+    let stopped = settle(&mut client, &played);
+    let (from, to) = (metres(&start.position), metres(&stopped.position));
     assert!(to[2] - from[2] > 2.0, "the player walked {} m toward the wall", to[2] - from[2]);
-    assert!(to[2] <= front - radius + 1e-3, "the player is at z {} past the wall's face at {front}", to[2]);
     assert!(to[2] >= front - radius - 0.5, "the player stopped {} m short of the wall", front - radius - to[2]);
-    assert!(player.grounded != 0, "a player at a wall stands on the ground");
+    assert!(stopped.grounded != 0, "a player at a wall stands on the ground");
+    assert_eq!(metres(&stopped.position), metres(&stopped.told_position), "what is shown is what the server says");
+    assert!(to[2] <= front - radius + 1e-3, "the server has the player at z {} past the wall's face", to[2]);
+    let counts = client.view().prediction.counts;
+    println!("prediction after the wall: {counts:?}");
+    assert!(counts.comparable > 0, "no replay was compared with what was shown: {counts:?}");
+    assert!(counts.distance_max < AGREE_METRES, "a replay of the server's word differed by {} m", counts.distance_max);
+    let (stalls, jumps) = (counts.stalls - ready.stalls, counts.fallback_jumps - ready.fallback_jumps);
+    assert_eq!((stalls, jumps), (0, 0), "the world held was not enough to predict the walk: {counts:?}");
 
     // It stands where it stopped once it stops asking to walk.
-    hold(&mut client, STILL, 15);
-    let rest = client.player();
+    let played = play(&mut client, STILL, 15);
+    let rest = settle(&mut client, &played);
     assert_eq!(metres(&rest.position), to, "the player moved with nothing asked of it");
+    assert_eq!(metres(&rest.position), metres(&rest.told_position), "what is shown is what the server says");
 
-    fly_under_a_ceiling_and_land(&server, &mut client, [vx, vy, vz], wall_z);
+    fly_under_a_ceiling_and_land(&server, &mut client, &way);
     server.stop();
 }
 
@@ -106,17 +228,21 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
 /// up until a ceiling placed over it stops it, hangs there, flies back the way it came at that
 /// height, and lands once it walks again. The flight itself is the core's tests'; this holds that the
 /// mode asked for over the wire is the one the sim steps and the snapshot tells.
-fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, [vx, vy, vz]: [i32; 3], wall_z: i32) {
+fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, way: &Way) {
     const RISE: MoveInput = MoveInput { jump: true, ..STILL };
     const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
     let admitted = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
     assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode to the base's player");
 
-    // The cleared room's top layer, over the way the player walked: some way above its head.
+    // The cleared room's top layer, over the way the player walked: some way above its head. The client holds it
+    // before it flies, as it holds the ground, for the flight it shows ahead of the server's word.
+    let ([vx, vy, vz], wall_z) = (way.start, way.wall_z);
     let ceiling_y = vy + headroom() - 1;
     let ceiling: Vec<VoxelPos> =
         WALL_X.flat_map(|x| (vz - 1..wall_z).map(move |z| VoxelPos::new(vx + x, ceiling_y, z))).collect();
     support::fill(server, &ceiling, support::lamp());
+    way.hold_as_the_server_has_them(server, client);
+    client.stand_until_predicting();
 
     let ground = metres(&client.player().position);
     assert_eq!(
@@ -124,8 +250,7 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, [v
         MorkMovementMode::Fly,
         "the player flies once it asks to"
     );
-    hold(client, RISE, 30);
-    let hung = client.player();
+    let hung = play_and_settle(client, RISE, 30);
     let height = f64::from(support::player_habitus().height);
     let under = f64::from(ceiling_y) * voxel() - height;
     let at = metres(&hung.position);
@@ -141,9 +266,8 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, [v
     assert!(hung.grounded == 0, "a flier under a ceiling is not on the ground");
 
     // Few enough ticks that it stops short of where the ground was levelled from, then until it hangs.
-    hold(client, BACK, 6);
-    hold(client, STILL, 15);
-    let across = metres(&client.player().position);
+    play(client, BACK, 6);
+    let across = metres(&play_and_settle(client, STILL, 15).position);
     assert!(at[2] - across[2] > 0.5, "the player flew {} m back", at[2] - across[2]);
     assert!((across[1] - at[1]).abs() < 1e-3, "a flier moving across fell or rose {} m", across[1] - at[1]);
 
@@ -152,14 +276,70 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, [v
         MorkMovementMode::Walk,
         "the player walks once it asks to"
     );
-    hold(client, STILL, 30);
-    let landed = client.player();
+    let landed = play_and_settle(client, STILL, 30);
     assert!(landed.grounded != 0, "a walker falls to the ground");
     let down = metres(&landed.position);
     assert!(
         (down[1] - ground[1]).abs() < 1e-3,
         "the player landed at {down:?}, off the floor it rose from at {ground:?}"
     );
+}
+
+/// The two impairments the owner's `prediction-latency` sheet offers, as what each end adds to what it sends: `rtt-100`
+/// puts 50 ms on each (100 ms round trip), `each-way-100` 100 ms (200 ms), both with 2% loss each way.
+const IMPAIRMENTS: [(&str, u64); 2] = [("rtt-100", 50), ("each-way-100", 100)];
+const IMPAIRED_LOSS: f64 = 0.02;
+
+#[test]
+fn a_player_predicted_over_each_impaired_link_walks_to_the_wall_and_settles_where_the_server_says() {
+    for (name, added_ms) in IMPAIRMENTS {
+        let link = |seed| LinkConditions::new(Duration::from_millis(added_ms), IMPAIRED_LOSS, seed);
+        let server = start_server(TICK_HZ, link(1));
+        let mut client = ScriptedClient::start(link(2));
+        client.enter(server.local_addr());
+        let start = client.stepping();
+        let way = Way::lay(&server, &start.position);
+        way.open(&server, &mut client);
+
+        let radius = f64::from(support::player_habitus().radius);
+        let played = play(&mut client, FORWARD, 75);
+        for played in &played {
+            let at = metres(&played.player.position)[2];
+            assert!(at <= way.front() - radius + 1e-3, "{name}: shown at z {at} past the wall's face");
+        }
+        let lead = most_ahead(&played);
+        // Standing on, whatever was lost on the way, until the server's word covers the last input.
+        let flush = 2 * u64::from(client.view().prediction.lead_ticks) + 15;
+        let rest = play_and_settle(&mut client, STILL, flush);
+        let walked = metres(&rest.position)[2] - metres(&start.position)[2];
+        assert!(walked > 2.0, "{name}: the player walked {walked} m toward the wall");
+        assert_eq!(
+            metres(&rest.position),
+            metres(&rest.told_position),
+            "{name}: what is shown is what the server says"
+        );
+        assert!(metres(&rest.position)[2] <= way.front() - radius + 1e-3, "{name}: the server has it past the wall");
+        let view = client.view();
+        let (stamps, counts) = (view.prediction, view.prediction.counts);
+        println!(
+            "{name}: rtt {} ms, lead {} ticks (clipped {}), shown up to {lead:.2} m ahead; {} comparable, {} corrected \
+             (largest {} m, {} on the wire), {} fallbacks entered, {} jumps, {} holes, {} fenced; {counts:?}",
+            stamps.rtt_ns / 1_000_000,
+            stamps.lead_ticks,
+            stamps.clipped,
+            counts.comparable,
+            counts.corrections,
+            counts.distance_max,
+            counts.corrections_on_wire,
+            counts.fallbacks_entered,
+            counts.fallback_jumps,
+            counts.holes,
+            counts.fenced,
+        );
+        assert!(lead > 0.05, "{name}: the player was shown {lead} m ahead of the server's word at most");
+        assert!(stamps.lead_ticks > 1, "{name}: inputs were stamped for the next tick over a slow link");
+        server.stop();
+    }
 }
 
 #[test]
