@@ -60,6 +60,7 @@ Record the owner’s mob continuity and write failure answers from the persist s
 - Task 1 store: cargo test -p mork-core --lib world::store passed (8). Sentinel slots prove clean captures skip copying, including after a refused change at MAX.
 - Task 1: server/src/storage/tests.rs passed ten consecutive parallel runs (6 tests each). Reopened two edits, then both back to seed; compared ordered positions, all blocks, versions and rebuilt hashes across cuts. Reloaded MAX-2, MAX-1 and MAX. Verified lock exclusion across replacement, release, ignored drafts, read refusal, separate identity errors with unchanged bytes, tuning, truncation, checksum, trailing bytes and insufficient capacity. Pipe barriers and kill/reap at partial draft and immediately after rename returned the complete old then new cut. No server or client started.
 - Local gates, task 1: mise run check passed (29 s), mise run test passed (105 s unmeasured, nextest 977 passed, 11 skipped). [Gate and focused test summaries](http://10.11.1.21:8765/_/s/ossmhh5xda).
+- Task 1 review (astra): fix first. Must: draft and read-error tests need a valid abandoned image and a real read failure. Should: scope the crash evidence to the two sampled boundaries. Nit: storage need not be pub.
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
@@ -76,3 +77,4 @@ Record the owner’s mob continuity and write failure answers from the persist s
 - Revised after independent design review: separated storage proof from playable handoff, retained the kept-table rule and scoped the two remaining owner gates to later work.
 - 2026-12-13 phase initialize → execute
 - 2026-12-13 Task 1 complete: exercised the production storage boundary independently of gameplay. Parallel reopen failed intermittently with close alone; added explicit unlock and repeated the focused run.
+- 2026-12-13 owner (2026-12-13, sheet 2026-12-13-persist): mob-continuity=persist (live mobs survive a restart; content places mobs only in a new world); write-failure=retry-then-exit (one bounded retry inside the durable window, then stop play and exit unsuccessfully).
