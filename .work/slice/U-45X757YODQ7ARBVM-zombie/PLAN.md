@@ -66,7 +66,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   5. **Mobs table, hunt and spawning.**
      - `server/src/mobs.rs` holds a fixed table keyed by actor slot, and the per-tick light table (DESIGN, Scratch). The perception scratch is made with the block. `heap_bytes` and the block's size test count the mobs table, the light table, the scratch and the tops.
      - `Sim::spawn_mob` stands a mob from a generalised `spawn_state`, within the mobs' room (`capacity.actors` less `capacity.players`). It is called:
-       - for `world.mobs` at start, in sorted-key order;
+       - for `world.mobs` on world creation only, in sorted-key order (restoration instead registers saved survivors without standing-position search or respawning removed mobs, `server/src/block.rs:187–191`);
        - from the desk (`Server::spawn_mob`, `Server::despawn_mob`). These are two new desk `Request`s with typed replies, under the desk's existing queue contract and its `desk_requests_per_tick` cap (DESIGN, The desk's mob requests).
      - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks freezes where it stands, counted as a stall (`mobs_stalled`), and is neither despawned nor given residency (owner, 2026-12-11). Perception is counted as DESIGN, What perception counts, says:
        - `hunt_ticks` (every completed tick with a mob in the table) and `perception_lights` (successful evaluations) are published as one `u64`, 32 bits each, wrapping, read by wrapping differences;

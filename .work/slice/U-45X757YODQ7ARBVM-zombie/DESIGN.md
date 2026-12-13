@@ -8,8 +8,10 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
 ### What the server simulates, and where perception lives
 - **A mob is an actor.** It is spawned into the same `ActorTable` and stepped by the same `movement::step` from a `MoveInput`, which its brain writes where a pilot writes a player's (D-PEN2IMC2LDAPWBO2, all actors play by the same rules). What a mob has beyond an actor lives in a server mobs table keyed by actor slot and sized from `capacity.actors`: its kind's sight and hunt values, and its brain's state (target id and incarnation, last seen position, ticks since seen). Why: D-JVZKFAZKHJMQBQBJ's plain data in fixed mechanism tables keyed by actor handle. The horde adds tiers and flow-field steering as more tables and systems, not as a rewrite.
 - **One way to spawn a mob, two callers.** `Sim::spawn_mob(kind, column, heading)` stands the mob as `spawn_state` stands a player. Its callers are:
-  - the server content's spawns, at start, which is how a played world gets its zombie;
+  - the server content's spawns, on world creation only, which is how a new played world gets its zombie;
   - the operator desk, which is how a scenario phase places a mob when it needs one and removes it after.
+
+  On restart, restoration registers saved survivors directly from the checkpoint without standing-position search or respawning removed mobs (`server/src/block.rs:187–191`, `Sim::restore`).
 - **The desk's mob requests keep the desk's contract.**
   - They are two more `Request`s, queued and served like the edits:
     - oldest first;
