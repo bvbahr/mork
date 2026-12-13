@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-Task 2 complete locally. Lead: independent review, dispatched CI and suite-time comparison before demo/manual and direction review. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
+Resolve task 2 review: checkpoint failure delivery, dispatch and drain deadlines, production scheduler and child exit proof. Reverify before demo. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,6 +62,8 @@ Task 2 complete locally. Lead: independent review, dispatched CI and suite-time 
 - Task 2 frozen path: `storage::writer::tests::the_playable_block_and_repeated_worker_handoffs_stay_frozen` measured exact declared block plus native paths and no sim or writer allocations across three synthetic periods and final publication in a long directory. All 11 storage/restart tests passed. Windows GNU `cargo check -p mork-server` passed with the project's Zig wrappers; Windows execution awaits CI.
 
 - Final task 2 gates: `mise run check` passed (33 s; earlier attempts 68 s and 76 s exceeded 60 s under concurrent load, unchanged budget); `mise run test` passed (117 s unmeasured, 229 s with builds; 985 passed, 11 skipped); `dp check` passed. Windows GNU cargo check passed; an extra cross-target clippy with warnings denied stopped at the pre-existing `core/src/net/trust.rs#owner_only` unnecessary-wraps warning. [Focused tests and local gate summaries](http://10.11.1.21:8765/_/s/ss5pe3dkhr).
+
+- Review: a shell probe with a stub server checked the explicit play folder retained its sentinel, two trials with the same log received distinct folders and both temporary folders disappeared at exit. No interactive client played.
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
@@ -85,3 +87,4 @@ Task 2 complete locally. Lead: independent review, dispatched CI and suite-time 
 - 2026-12-13 Added event-controlled child proof in the server library so controls stay out of shipped builds; the test ledger now includes library tests.
 - 2026-12-13 Kept native publication paths inside the frozen allocation, with the system calls isolated in the core.
 - 2026-12-13 Task 2 complete locally. The world lock survives the worker join; stop reports failure and last confirmed game time before waiting on a blocked writer. Added capture CPU, writer time, confirmed game time, bytes, failures and periodic result age to server counters.
+- 2026-12-13 Task 2 review: restored interactive play's stable server folder; temporary trial worlds are owned by the calling script's exit cleanup.
