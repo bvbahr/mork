@@ -34,9 +34,11 @@ use std::time::Duration;
 
 mod beams;
 mod check;
+mod collision;
 mod lights;
 pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
+pub use collision::Collision;
 pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
@@ -2459,6 +2461,101 @@ mod tests {
         assert_eq!((replica.heard(at), replica.block(at)), (None, Some(block)), "the chunk held has it");
         assert_eq!(replica.block(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// What a prediction reads is the server's word, or nothing: the chunk stays held through every
+    /// state it is in, and answers only where it is exactly what the server last told.
+    #[test]
+    fn a_prediction_reads_a_chunk_only_where_it_is_what_the_server_told() {
+        use super::Collision::{Block, Outside, Unready};
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let (at, beside) = (VoxelPos::new(0, 0, 0), VoxelPos::new(1, 0, 0));
+        let (was, by) = (blocks[at.index()], blocks[beside.index()]);
+        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
+        let edit = |version, at: VoxelPos, block, blocks: &Blocks| {
+            Event::Edit(EditEvent {
+                pos: ORIGIN,
+                version,
+                index: u16::try_from(at.index()).expect("a voxel index"),
+                block,
+                hash: hash(blocks),
+            })
+        };
+        let held = |replica: &Replica| replica.chunk(ORIGIN).is_some();
+
+        replica.want(ORIGIN).expect("room");
+        assert_eq!(replica.collision(at), Unready, "a chunk not yet held");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: hash(&blocks) },
+            parcel: None,
+        });
+        advance_until(&mut replica, "the chunk to be held", |replica| held(replica));
+        assert_eq!(replica.collision(at), Block(was), "a chunk the server told is read");
+        assert_eq!(replica.collision(VoxelPos::new(0, 0, -1)), Unready, "a chunk not held is not ground");
+        let below = VoxelPos::new(0, crate::world::coords::MIN_Y - 1, 0);
+        assert_eq!(replica.collision(below), Outside, "past the world's floor, as the server's residency says");
+
+        // Edits that follow each other are read at once, in flight, queued or built in.
+        blocks[at.index()] = other(was);
+        replica.on_event(edit(1, at, other(was), &blocks));
+        blocks[beside.index()] = other(by);
+        replica.on_event(edit(2, beside, other(by), &blocks));
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Block(other(was)), Block(other(by))));
+        advance_until(&mut replica, "both edits to be held", |replica| replica.stats().edits_applied == 2);
+        assert_eq!(replica.collision(at), Block(other(was)));
+
+        // A gap: the edit between is missed, so nothing the edits say is what the server judges by.
+        blocks[at.index()] = was;
+        replica.on_event(edit(4, at, was, &blocks));
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Unready, Unready), "behind the server's word");
+        assert!(held(&replica), "the chunk is not let go while it waits for its repair");
+        // The repair is the whole chunk, read once it is installed and not before.
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let state = ChunkState { version: 4, hash: hash(&blocks) };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        assert_eq!(replica.collision(at), Unready, "a chunk sent and not yet installed is not what is held");
+        advance_until(&mut replica, "the repair to be installed", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
+        });
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(other(by))));
+
+        // A hash that does not match what the server tells: the chunk is wrong, whatever its edits say.
+        replica.on_event(Event::Digest { pos: ORIGIN, state: ChunkState { version: 4, hash: !state.hash } });
+        assert_eq!(replica.collision(at), Unready, "a failed hash is not read");
+        assert!(held(&replica), "and the chunk is kept");
+        // A chunk sent that does not build is no repair, and says nothing either.
+        let wrong = ChunkState { version: 5, hash: 1 };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: wrong, parcel: Some(parcel) });
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        advance_until(&mut replica, "the failed install", |replica| {
+            let entry = entry(replica);
+            entry.inflight.is_none() && entry.parcel.is_none() && entry.server.is_none()
+        });
+        assert!(held(&replica), "the chunk is kept through a failed install");
+        assert_eq!(replica.collision(at), Unready);
+        // The repair that verifies, and the chunk is read again, with no unloading between.
+        blocks[beside.index()] = by;
+        bytes.clear();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let state = ChunkState { version: 6, hash: hash(&blocks) };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "the verified repair", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
+        });
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(by)));
+        assert_eq!(replica.stats().chunks_resident, 1, "never unloaded");
 
         pool.stop();
         worker.join().expect("the worker ends");

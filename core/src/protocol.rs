@@ -176,6 +176,8 @@ const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte"
 /// An offset in a chunk is sent in this many steps a metre, a velocity in steps of its own:
 /// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
 const OFFSET_STEPS_PER_METRE: f32 = 8192.0;
+/// The finest distance a snapshot tells apart, which a prediction's differences are measured in.
+pub const OFFSET_QUANTUM_METRES: f32 = 1.0 / OFFSET_STEPS_PER_METRE;
 const VELOCITY_STEPS_PER_METRE: f32 = 256.0;
 
 /// Why a connection was closed, as the closer says it: the code travels in the QUIC close frame.

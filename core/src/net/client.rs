@@ -227,6 +227,7 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
     answers.end(shared).await;
+    shared.clear_rtt();
     shared.emit(outcome?).await;
     Ok(())
 }
@@ -462,6 +463,7 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
     };
     // Opened before the player can move, so that every input has it.
     let inputs = connection.open_uni().await?;
+    shared.publish_rtt(connection.rtt());
     shared.emit(connected).await;
     Ok(Some(Joined { connection, send, recv, inputs, scratch }))
 }
@@ -565,7 +567,12 @@ async fn serve(
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
-                Ok(bytes) => on_datagram(shared, &bytes, &mut newest_actors).await?,
+                Ok(bytes) => {
+                    // Before the datagram's events, so that what a frame lets the client do is judged by a
+                    // round trip as new as the frame.
+                    shared.publish_rtt(connection.rtt());
+                    on_datagram(shared, &bytes, &mut newest_actors).await?;
+                }
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
                         Some(CloseCode::Done) => Ok(Event::Closed),
