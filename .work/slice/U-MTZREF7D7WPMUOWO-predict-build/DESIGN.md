@@ -232,9 +232,8 @@ missed, entry and shown-slot high water.
 
 ### Measured acceptance
 
-Both presets of predict-walk (`rtt-100`, `each-way-100`, 2 % loss per direction) are run; the
-owner's `prediction-latency` answer picks which one gates and is played, and until it comes both
-gate. Each run records `MorkBuildCounts`, `Builds` bytes per tick, tick time, and frame time with
+predict-walk's `rtt-100` preset (50 ms and 2 % loss each way) gates and is played, the owner's
+`prediction-latency` answer. Each run records `MorkBuildCounts`, `Builds` bytes per tick, tick time, and frame time with
 overlay jobs charged. No wall-time assertions.
 
 ## Alternatives considered

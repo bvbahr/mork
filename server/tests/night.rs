@@ -18,7 +18,7 @@ use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkActorLight;
 use mork_core::content::LightShape;
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::test_peers::join_with_inputs;
 use mork_core::protocol::{ActorWire, CloseCode, Message};
 use mork_core::replica::LitActor;
@@ -191,17 +191,63 @@ fn a_character_taken_up_again_keeps_its_kit_and_hand() {
     );
     let stop = first.walk(MoveInput { yaw, ..MoveInput::default() });
     first.pump_until("at rest", |v| v.player.applied_seq >= stop && v.player.velocity.iter().all(|s| s.abs() < 1e-3));
-    let saved = first.player();
-    assert_eq!(saved.yaw, yaw);
-    server.stop(); // still seated
+    let ground = first.player();
+    assert_eq!(ground.yaw, yaw);
+    assert!(ground.grounded != 0, "stopped on the ground before lifting off");
+    // Give the first session the state that must not survive across a restart: pitch, Fly, and upward velocity.
+    // Hovering vertically leaves horizontal (x, z) pinned to `ground.position`.
+    assert_eq!(first.choose_mode(MorkMovementMode::Fly).mode, MorkMovementMode::Fly);
+    let rise = MoveInput { yaw, pitch: -1000, jump: true, ..MoveInput::default() };
+    let saved = wait_for(
+        "pitched vertical flight",
+        || {
+            first.walk_once_a_tick(rise);
+            first.player()
+        },
+        |p| {
+            p.mode == MorkMovementMode::Fly
+                && p.pitch == -1000
+                && p.velocity[1] > 3.0
+                && ground.position.to(&p.position)[1] > 0.5
+        },
+    );
+    let [dx, _, dz] = ground.position.to(&saved.position);
+    assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "vertical flight did not drift horizontally: ({dx}, {dz})");
+    server.stop(); // still seated in pitched upward flight
     drop(first);
     let server = support::restartable(TICK_HZ, &key, data);
     let state = server.chunk_state(at.chunk());
     assert_eq!((state.version, state.hash), (edit.version, edit.hash));
     assert_eq!(server.edit(at, block), Ok(None), "same block is already there");
     let mut again = entered(&player, server.local_addr());
-    assert_eq!(again.player().position, saved.position);
-    assert_eq!(again.player().yaw, saved.yaw);
+    // At rest, walking, facing as left, with nothing of the old session's pitch, flight or upward momentum:
+    // a restored player is placed afresh in the first placement, held by no barrier, and lands on the ground below.
+    let returned = again.player();
+    let [dx, _, dz] = ground.position.to(&returned.position);
+    assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "restored at different (x, z): ({dx}, {dz})");
+    assert_eq!(returned.yaw, saved.yaw);
+    assert_eq!((returned.pitch, returned.mode), (0, MorkMovementMode::Walk), "restored upright and walking");
+    assert_eq!((returned.velocity[0], returned.velocity[2]), (0.0, 0.0), "restored with no horizontal momentum");
+    assert!(returned.velocity[1] <= 0.0, "restored without upward flight velocity: {:?}", returned.velocity);
+    assert_eq!((returned.placement, returned.barred, returned.resets), (0, 0, 0), "restored in the first placement");
+    assert_eq!(returned.told_position, returned.position, "what is shown is what the server told");
+    let rest = again.walk(MoveInput { yaw, ..MoveInput::default() });
+    again.pump_until("landed at rest", |view| {
+        view.player.applied_seq >= rest
+            && view.player.grounded != 0
+            && view.player.velocity.iter().all(|s| s.abs() < 1e-3)
+    });
+    let stood = again.player();
+    let [dx, dy, dz] = ground.position.to(&stood.position);
+    assert!(
+        dx.abs() < 1e-3 && dy.abs() < 1e-3 && dz.abs() < 1e-3,
+        "the restored player landed at {:?}, off the ground at {:?}",
+        stood.position,
+        ground.position
+    );
+    assert_eq!((stood.yaw, stood.pitch, stood.mode), (saved.yaw, 0, MorkMovementMode::Walk));
+    assert!(stood.grounded != 0, "and is on the ground");
+    assert_eq!(stood.velocity, [0.0; 3], "and at rest");
     assert_eq!(again.player().wielded, spawn_item(OTHER_LIGHT), "the hand chosen in the first session");
     assert_eq!(server.stats().characters_replaced, 0, "the character was taken up again, not made anew");
     leave(&mut again);

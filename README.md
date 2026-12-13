@@ -43,12 +43,11 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   enough ahead to cover the link's round trip, and shows where the server will say you stand by then, from the world
   it holds. The server alone decides what happens: where you stand, which mode you move in, what you dig or place.
   Where the client cannot be sure (the chunks around you are not yet verified, or an input was lost) it shows the
-  server's pose until it can, so right after a join you may be held for a moment. To feel a slow link on a single
+  server's pose until it can: you are not held, you are shown where the server last placed you. To feel a slow link on a single
   machine, impair both ends, each adding what it sends: the server with `--link-latency-ms` and `--link-loss-permille`
-  (`mork-server`), the client with `--latency-ms` and `--loss-permille`, with the same numbers at each end. The two
-  settings the owner compares: 50 ms and 20 permille at each end (a round trip of 100 ms), and 100 ms and 20 permille
-  at each end (200 ms). F3's state lines say the round trip, how far ahead inputs are stamped and how often the
-  client had to show the server's pose instead.
+  (`mork-server`), the client with `--latency-ms` and `--loss-permille`, with the same numbers at each end. The
+  setting the owner plays: 50 ms and 20 permille at each end (a 100 ms round trip). F3's state lines say the round trip,
+  how far ahead inputs are stamped and how often the client had to show the server's pose instead.
 - **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
   frame's figures in two lines, then with the figures' table, then the two lines alone, then nothing. F9 writes a profile of the recent
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play

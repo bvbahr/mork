@@ -59,7 +59,8 @@ The core attaches the current placement generation; a prepared plan belongs only
 Both real and scripted walks use the production operation. Pump events first, prepare the stamp and
 pre-step pose, aim, submit, then publish the pose for drawing that frame. Do not retain a borrowed view
 across a mutating call. Without a placed own actor there is no walk. Script startup still waits for
-real applied input and real ground, not a prediction.
+real applied input and real ground, not a prediction. Without a world held there is no walk: `CoreApi::walk`
+answers skipped and sends nothing, while `send_input` with an explicit stamp is unchanged.
 
 Preserve `dig_step` → `walk_build` semantics. Resolve each valid click **once**, before spending
 that frame's turn, with the click's look and the prepared pre-step origin (on a skipped stamp, the
@@ -217,10 +218,11 @@ reasons and correction statistics; publish moving totals and comparable/eligible
 Require eligible and comparable samples in every moving phase on both runs. Flag sparse coverage and
 repeat with longer phases rather than generalise from isolated matches or pool in idle time.
 
-Run the same moving script clean and conditioned, then offer the same impaired settings in play.
-`prediction-latency` in STATE is the only pending experiment input. Parameterise the **two sending
-endpoints** (`core/src/net/conditioner.rs`): `rtt-100` adds 50 ms each, `each-way-100` adds 100 ms each;
-both lose 2% independently per direction. Record both seeds, settings, commit, content, rate, actual
+Run the same moving script clean and conditioned, then offer the same impaired settings in play on a
+second demo server beside the clean one (`impaired-play: second-server`, owner 2026-12-13).
+`prediction-latency` is settled as `rtt-100` (owner 2026-12-13): parameterise the **two sending
+endpoints** (`core/src/net/conditioner.rs`) with 50 ms added each (100 ms round trip) and 2% loss
+independently per direction. Record both seeds, settings, commit, content, rate, actual
 sample window and counts. Pump continuously through warm-up; require own authority current against a
 sampled server tick, ground, local collision data and applied input before counting. Require ticked
 server observations, not just scheduled keys: travel, changed yaw and direction, blocked advance

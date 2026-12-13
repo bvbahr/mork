@@ -883,6 +883,11 @@ impl ScriptedClient {
         self.core().ignore_ticks(ignore);
     }
 
+    /// Drops every `Actors` datagram the core hears from now on, or no more of them, as if each were lost.
+    pub fn ignore_actors(&mut self, ignore: bool) {
+        self.core().ignore_actors(ignore);
+    }
+
     pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }

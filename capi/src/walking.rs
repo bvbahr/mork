@@ -70,6 +70,14 @@ impl Walking {
         self.shown_tick = None;
     }
 
+    /// The world session ended while the connection stays up: drop what belongs to that world's replay,
+    /// keeping the connection's schedule, actor kind, rules and counts.
+    pub fn end_world(&mut self) {
+        self.predictor.end_world();
+        self.told = None;
+        self.shown_tick = None;
+    }
+
     /// The session ended: nothing is replayed or stamped until the next welcome.
     pub fn end_session(&mut self) {
         *self = Self::new();

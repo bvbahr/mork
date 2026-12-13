@@ -176,6 +176,13 @@ pub struct Shared {
     /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
     #[cfg(feature = "test-hooks")]
     ignore_ticks: std::sync::atomic::AtomicBool,
+    /// Whether `Actors` datagrams are dropped as they arrive, so a test loses them alone.
+    #[cfg(feature = "test-hooks")]
+    ignore_actors: std::sync::atomic::AtomicBool,
+    /// The highest `Actors` frame tick whose events are all queued in `events`, so a test can wait for a burst of
+    /// frames to sit in the queue before one pump takes them.
+    #[cfg(feature = "test-hooks")]
+    actors_queued_tick: AtomicU64,
     /// What the server last announced, for the event that follows it: the ring's slots are small,
     /// and an announcement is read once per join.
     announcement: Mutex<MorkAnnouncement>,
@@ -207,6 +214,10 @@ impl Shared {
             rtt_ns: AtomicU64::new(0),
             #[cfg(feature = "test-hooks")]
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            ignore_actors: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            actors_queued_tick: AtomicU64::new(0),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
             server: Mutex::new(None),
@@ -284,6 +295,8 @@ impl Shared {
     /// API thread: a new session starts counting afresh.
     pub fn reset_ticks(&self) {
         *self.ticks.lock().expect("no thread panics while holding the lock") = (0, 0);
+        #[cfg(feature = "test-hooks")]
+        self.actors_queued_tick.store(0, Relaxed);
     }
 
     /// Runtime: the connection's smoothed round trip, as the transport has it.
@@ -359,6 +372,38 @@ impl Shared {
     #[cfg(feature = "test-hooks")]
     pub fn ignore_ticks(&self, ignore: bool) {
         self.ignore_ticks.store(ignore, Relaxed);
+    }
+
+    /// Runtime: whether an `Actors` datagram is dropped as it arrives, as if lost; only a test asks for it.
+    #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))] // the flag is a test build's
+    pub fn ignores_actors(&self) -> bool {
+        #[cfg(feature = "test-hooks")]
+        let ignores = self.ignore_actors.load(Relaxed);
+        #[cfg(not(feature = "test-hooks"))]
+        let ignores = false;
+        ignores
+    }
+
+    /// API thread: drops every `Actors` datagram from now on, or no more of them, so that a test of
+    /// a client's walk loses the server's word and nothing else; no shipped build has it.
+    #[cfg(feature = "test-hooks")]
+    pub fn ignore_actors(&self, ignore: bool) {
+        self.ignore_actors.store(ignore, Relaxed);
+    }
+
+    /// Runtime: notes that every event of the `Actors` frame for `tick` is now queued in `events`.
+    #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))] // the counter is a test build's
+    pub fn record_actors_queued(&self, tick: u64) {
+        #[cfg(feature = "test-hooks")]
+        self.actors_queued_tick.store(tick, std::sync::atomic::Ordering::Release);
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = tick;
+    }
+
+    /// API thread: the highest `Actors` frame tick whose events are all queued in `events`.
+    #[cfg(feature = "test-hooks")]
+    pub fn actors_queued_tick(&self) -> u64 {
+        self.actors_queued_tick.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

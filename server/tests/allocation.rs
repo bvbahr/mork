@@ -13,12 +13,13 @@ use std::collections::BTreeMap;
 use std::sync::Once;
 use std::time::Duration;
 
-use mork_capi::state::MorkConnState;
+use mork_capi::state::{MorkConnState, MorkResult};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want, want_content};
+use mork_core::predict::REPLAY_RING;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
@@ -75,6 +76,9 @@ const MESHED_SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 27, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
+/// Inputs sent with no word of the player coming back: past the replay ring, which holds `REPLAY_RING`, twice over,
+/// since a lost ring starts to fill again.
+const OVERFILLING_INPUTS: usize = 2 * REPLAY_RING + 64;
 
 /// Names the server's groups of threads, which is once per process.
 fn name_server_groups() {
@@ -795,9 +799,30 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     for _ in 0..REMESH_PUMPS {
         pump(&mut client);
     }
+    // The walk's replay ring, filled and overfilled while no word of the player comes back (the actors are lost),
+    // sends and pumps among it: what the ring does at its bound, fencing the replay, takes nothing the session
+    // did not size with it.
+    client.stepping();
+    client.ignore_actors(true);
+    let told = client.view().player.tick;
+    let overflows = client.view().prediction.counts.ring_overflows;
+    let first = client.view().last_server_tick + 1;
+    for tick in (first..).take(OVERFILLING_INPUTS) {
+        let before = thread_allocations();
+        while client.core().send_input(tick, MoveInput::default(), None, None, None) == Err(MorkResult::QueueFull) {
+            client.core().pump();
+        }
+        client.view();
+        allocations += thread_allocations() - before;
+    }
+    let counts = client.view().prediction.counts;
+    assert_eq!(client.view().player.tick, told, "the server's word of the player came while the actors were lost");
+    assert!(counts.ring_overflows > overflows, "the ring never overflowed: {counts:?}");
     println!(
-        "the client meshed {} chunks and an edit over {pumped} pumps, which made {allocations} allocations",
-        held.len()
+        "the client meshed {} chunks and an edit over {pumped} pumps, and sent {OVERFILLING_INPUTS} inputs \
+         ({} ring overflows) with no word back, which made {allocations} allocations",
+        held.len(),
+        counts.ring_overflows - overflows
     );
     assert_eq!(allocations, 0, "the client's pumps allocated");
 }

@@ -537,14 +537,15 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
         }
         Some(Tag::Actors) => {
             let (header, actors) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
-            // A snapshot that overtook this one on the way already said what is newer.
-            if header.tick > *newest_actors {
+            // A snapshot that overtook this one on the way already said what is newer; one a test loses is gone.
+            if header.tick > *newest_actors && !shared.ignores_actors() {
                 *newest_actors = header.tick;
                 let count = u8::try_from(actors.len()).expect("a datagram holds at most MAX_ACTORS");
                 shared.emit(Event::ActorsFrame { header, count }).await;
                 for actor in actors {
                     shared.emit(Event::Actor(actor)).await;
                 }
+                shared.record_actors_queued(header.tick);
             }
         }
         _ => match Message::decode(bytes) {

@@ -18,6 +18,8 @@ use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
 use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
+#[cfg(feature = "test-inputs")]
+use mork_capi::state::CoreApi;
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView, MorkWalkOutcome, MorkWalked,
@@ -1065,6 +1067,126 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     assert_eq!(pump(core), MorkResult::Ok);
     assert_eq!(current().player.mode, MorkMovementMode::Walk, "and is the server's to grant: the view shows no wish");
     assert_eq!(heard.iter().filter(|input| input.build.is_some()).count(), 2, "one input for each build asked for");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// Several actors frames queued before one pump coalesce to one replay from the newest frame, never an earlier one.
+#[cfg(feature = "test-inputs")]
+#[test]
+fn many_actors_frames_in_one_pump_make_one_replay_from_the_newest() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    server.join(core);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let current = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let pose = |z: f32, yaw: u16| ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, z] },
+        grounded: true,
+        yaw,
+        ..ActorState::default()
+    };
+    let send_frame = |tick: u64, state: ActorState| {
+        let own = ActorWire { state, ..ActorWire::default() };
+        server.send_actors(ActorsHeader { tick, applied_tick: tick, ..ActorsHeader::default() }, vec![own]);
+    };
+
+    // Seed the predictor with the first word.
+    send_frame(5, pose(0.5, 10));
+    pump_until(core, "the seed frame", |view| view.player.tick == 5);
+    let before = current().prediction.counts;
+    assert_eq!(before.seeds, 1, "first frame seeded prediction");
+
+    // Queue four frames with distinct poses in order, waiting on the queue counter (no pump) after each so every
+    // frame sits in Shared's event ring before the single pump below.
+    let newest = pose(4.5, 400);
+    let burst = [(6, pose(1.5, 100)), (7, pose(2.5, 200)), (8, pose(3.5, 300)), (9, newest)];
+    for (tick, state) in burst {
+        send_frame(tick, state);
+        let guard = HangGuard::start();
+        // SAFETY: `core` is live on this thread and only read for the test-hook counter.
+        while unsafe { CoreApi::of(std::ptr::NonNull::new(core).expect("live core")) }.actors_queued_tick() < tick {
+            guard.check("the frame to be queued in Shared");
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+    }
+
+    assert_eq!(pump(core), MorkResult::Ok);
+    let view = current();
+    let replays = view.prediction.counts.eligible - before.eligible;
+    assert_eq!(replays, 1, "four queued frames in one pump must coalesce to one replay, not {replays}");
+    assert_eq!(view.player.tick, 9, "newest frame tick published");
+    assert_eq!(view.player.position, newest.position, "newest frame pose shown");
+    assert_eq!(view.player.told_position, newest.position, "newest frame pose told");
+    assert_eq!(view.player.yaw, newest.yaw, "newest frame yaw published");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// Ending a world session while staying connected drops the world-dependent ring and sequence high-water so inputs
+/// sent before opening another world session never leave a false hole or stale pending count.
+#[test]
+fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    server.join(core);
+    let current = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let send = |tick: u64| {
+        let mut seq = 0;
+        // SAFETY: the handle is live; the pointers are null or references.
+        let sent = unsafe { mork_core_send_input(core, tick, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
+        (sent, seq)
+    };
+
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(send(1), (MorkResult::Ok, 1));
+    assert_eq!(send(2), (MorkResult::Ok, 2));
+    assert_eq!(pump(core), MorkResult::Ok);
+    assert_eq!(current().prediction.pending, 2, "two inputs recorded in the first world session");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(current().prediction.pending, 0, "ending the world session clears the ring");
+
+    // An input sent without a world is not recorded; opening a new world session afterwards starts clean.
+    assert_eq!(send(3), (MorkResult::Ok, 3));
+    assert_eq!(pump(core), MorkResult::Ok);
+    assert_eq!(current().prediction.pending, 0);
+
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(send(4), (MorkResult::Ok, 4));
+    assert_eq!(pump(core), MorkResult::Ok);
+    let prediction = current().prediction;
+    assert_eq!(prediction.pending, 1, "new world session records its first input cleanly");
+    assert_eq!((prediction.counts.holes, prediction.counts.fenced), (0, 0), "no false hole across the worldless gap");
 
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);

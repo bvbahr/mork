@@ -47,7 +47,7 @@ use crate::gate::{Full, Gate};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, steer_towards};
-use crate::pilot::{Pilot, Received};
+use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::stats::HuntWord;
 
@@ -1097,6 +1097,21 @@ impl Sim {
         shared.stats.followed(followed(|client| client.len), followed(|client| client.column_len));
     }
 
+    /// Puts the seat's player where and as `state` says, through the pilot's one relocation: what was in flight
+    /// for the old placement is dropped and the client is told the new one with the next frame. At the last
+    /// placement the seat is left as it was and the caller ends the session. Nothing places a player yet: the
+    /// first producer is a respawn or a teleport, and until it exists only a test does.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn place(&mut self, seat: usize, state: ActorState) -> Result<(), Exhausted> {
+        let client = &mut self.clients[seat];
+        let Some(actor) = client.actor.and_then(|id| self.actors.get_mut(id)) else {
+            return Ok(());
+        };
+        client.pilot.relocate(state.yaw, state.pitch)?;
+        actor.state = state;
+        Ok(())
+    }
+
     /// Applies the inputs due at this tick to the client's player, which takes the hand they choose,
     /// builds what they say, takes the movement mode they ask for if the server admits it, and
     /// steps, where the chunks around it are held: an actor does not move through what the sim
@@ -1835,6 +1850,72 @@ mod tests {
         }
         assert!(sim_stats(&shared).steps_stalled < JOIN_TICKS, "the actor took steps, so facing was tested");
         assert_eq!(sim.clients[0].pilot.placement(), 0);
+    }
+
+    /// An input made for the placement a player was moved from, which reaches the sim only after the
+    /// move, is dropped whole: it neither turns the player nor moves it, and the server counts it neither late
+    /// nor refused. The next the player makes, for the new placement, is applied.
+    #[test]
+    fn an_input_made_before_a_relocation_that_arrives_after_it_is_dropped_whole() {
+        const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        assert!(shared.gates[0].claim(Fingerprint([5; 32])));
+        let mut tick = 0;
+        let mut run = |sim: &mut Sim, ticks: u64| {
+            for _ in 0..ticks {
+                tick += 1;
+                sim.run_tick(&shared, tick);
+                while shared.lanes[0].outbox.pop().is_some() {}
+                while let Some(Job::Load { slot }) = shared.jobs.take() {
+                    shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+                }
+            }
+            tick
+        };
+        let now = run(&mut sim, JOIN_TICKS);
+        let actor = sim.clients[0].actor.expect("admitted");
+        let state = |sim: &Sim| sim.actors.get(actor).expect("the actor stays").state;
+        let before = state(&sim);
+        assert_eq!(sim.clients[0].pilot.placement(), 0);
+
+        let placed = ActorState { yaw: 12_345, ..before };
+        assert_eq!(sim.place(0, placed), Ok(()));
+        assert_eq!(sim.clients[0].pilot.placement(), 1);
+
+        // The old placement's input, stamped for a tick after the move, which the move overtook on the way.
+        let old = Input { seq: 1, placement: 0, tick: now + 2, input: FORWARD, hand: None, build: None, mode: None };
+        assert!(shared.lanes[0].inputs.push(old));
+        let now = run(&mut sim, 6);
+        let after = state(&sim);
+        assert_eq!(
+            (after.position, after.yaw),
+            (placed.position, 12_345),
+            "the dropped input moved or turned the player"
+        );
+        let counted = sim_stats(&shared);
+        assert_eq!((counted.inputs_late, counted.inputs_refused), (0, 0), "a superseded input is neither");
+
+        let new = Input { seq: 2, placement: 1, tick: now + 2, input: MoveInput { yaw: 20_000, ..FORWARD }, ..old };
+        assert!(shared.lanes[0].inputs.push(new));
+        run(&mut sim, 6);
+        let after = state(&sim);
+        assert_eq!(after.yaw, 20_000, "the input for the new placement turns the player");
+        assert_ne!(after.position, placed.position, "the input for the new placement moves the player");
+
+        // A vacant seat has no actor, so placing it leaves its pilot untouched.
+        assert_eq!(sim.clients[1].actor, None);
+        assert_eq!(sim.place(1, placed), Ok(()));
+        assert_eq!(sim.clients[1].pilot.placement(), 0, "placing a vacant seat does not advance its pilot");
+
+        // Exhausting placement leaves the actor's state and the pilot's placement untouched.
+        sim.clients[0].pilot.set_placement(u32::MAX);
+        let untouched = state(&sim);
+        let elsewhere = ActorState { yaw: 1234, ..before };
+        assert_eq!(sim.place(0, elsewhere), Err(Exhausted));
+        assert_eq!(state(&sim), untouched, "exhausted relocation leaves actor state untouched");
+        assert_eq!(sim.clients[0].pilot.placement(), u32::MAX);
     }
 
     /// A player who joins over a building, on whose roof an edit has built, stands on what was built

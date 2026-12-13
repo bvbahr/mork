@@ -236,6 +236,12 @@ impl Pilot {
         self.placement
     }
 
+    /// Moves the placement directly for tests of placement exhaustion.
+    #[cfg(test)]
+    pub(crate) fn set_placement(&mut self, placement: u32) {
+        self.placement = placement;
+    }
+
     /// Takes an input that reached the sim as tick `now` begins. One too far ahead, or that finds no
     /// room, is refused and its number told; one that is not newer than what was seen is a
     /// repeat, which the ordered stream does not make, and is dropped, as is one made for another

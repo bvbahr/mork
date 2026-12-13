@@ -394,6 +394,13 @@ fn a_climb_shown_ahead_of_the_word_lags_the_eye_once(rigs: &Rigs<'_>, table: &mu
     receive(&mut remotes, rigs, table, &word(9, up));
     remotes.show_own(&at(up), 0.05);
     assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "its echo adds none");
+    // A second climb before the first is risen adds its own lag, once, and so does the word that tells of it.
+    let up_again = [0.0, 2.0 * VOXEL_METRES, 0.4];
+    remotes.show_own(&at(up_again), 0.05);
+    assert_eq!(remotes.own_step_lag(), 2.0 * VOXEL_METRES, "the second climb is lagged by its own rise");
+    receive(&mut remotes, rigs, table, &word(10, up_again));
+    remotes.show_own(&at(up_again), 0.05);
+    assert_eq!(remotes.own_step_lag(), 2.0 * VOXEL_METRES, "neither word adds more");
     remotes.show_own(&at([0.0, 3.0 * VOXEL_METRES, 20.0]), 0.05);
     assert_eq!(remotes.own_step_lag(), 0.0, "a teleport is not a climb");
 

@@ -10,7 +10,9 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::DevtoolsGrant;
 use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
+use mork_core::predict::MorkPredictionCounts;
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::block::AIR;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use mork_core::world::{ChunkPos, VoxelPos};
 use std::time::Duration;
@@ -82,13 +84,22 @@ struct Played {
 fn play(client: &mut ScriptedClient, input: MoveInput, ticks: u64) -> Vec<Played> {
     (0..ticks)
         .map(|_| {
-            let heard = client.view().last_server_tick;
-            client.pump_until("the next tick", |view| view.last_server_tick > heard);
+            // The clock is what a walk claims on, and either datagram of the tick moves it.
+            let heard = client.view().clock_tick;
+            client.pump_until("the next tick", |view| view.clock_tick > heard);
             let walked = client.play(input);
             assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "the walk for the tick after {heard} was not sent");
             Played { walked, player: client.core().view().player }
         })
         .collect()
+}
+
+/// How far, in metres along y, the pose shown was above the server's last word of it, at most.
+fn most_ahead_up(played: &[Played]) -> f64 {
+    played
+        .iter()
+        .map(|played| metres(&played.player.position)[1] - metres(&played.player.told_position)[1])
+        .fold(f64::MIN, f64::max)
 }
 
 /// How far, in metres along z, the pose shown was ahead of the server's last word of it, at most.
@@ -125,11 +136,16 @@ impl Way {
     fn lay(server: &Server, standing: &MorkPosition) -> Self {
         let [vx, vy, vz] = voxel_of(standing);
         let wall_z = vz + 8;
-        support::level(server, vx + WALL_X.start()..=vx + WALL_X.end(), vz - 1..=wall_z, vy - 1, headroom());
-        let wall: Vec<VoxelPos> =
-            WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, wall_z))).collect();
-        support::fill(server, &wall, support::lamp());
-        Self { start: [vx, vy, vz], wall_z }
+        support::level(server, vx + WALL_X.start()..=vx + WALL_X.end(), vz - 1..=wall_z + 6, vy - 1, headroom());
+        let way = Self { start: [vx, vy, vz], wall_z };
+        support::fill(server, &way.wall(), support::lamp());
+        way
+    }
+
+    /// The voxels of the wall across the way.
+    fn wall(&self) -> Vec<VoxelPos> {
+        let [vx, vy, _] = self.start;
+        WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, self.wall_z))).collect()
     }
 
     /// Where the wall's face is, in metres along z.
@@ -137,11 +153,11 @@ impl Way {
         f64::from(self.wall_z) * voxel()
     }
 
-    /// The chunks the player can walk, fly and fall in on the way, ceiling and wall included.
+    /// The chunks the player can walk, fly and fall in on the way, ceiling, wall and run-out included.
     fn chunks(&self) -> Vec<ChunkPos> {
         let [vx, vy, vz] = self.start;
         let low = VoxelPos::new(vx + WALL_X.start(), vy - 2, vz - 2).chunk();
-        let high = VoxelPos::new(vx + WALL_X.end(), vy + headroom() + 1, self.wall_z + 1).chunk();
+        let high = VoxelPos::new(vx + WALL_X.end(), vy + headroom() + 1, self.wall_z + 6).chunk();
         (low.x..=high.x)
             .flat_map(|x| (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| ChunkPos::new(x, y, z))))
             .collect()
@@ -218,6 +234,9 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     assert_eq!(metres(&rest.position), metres(&rest.told_position), "what is shown is what the server says");
 
     fly_under_a_ceiling_and_land(&server, &mut client, &way);
+    lose_each_stream_of_the_tick(&mut client, &server, "whole link");
+    walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, "whole link", true);
+    end_world_returns_shown_pose_to_authority(&mut client);
     server.stop();
 }
 
@@ -240,13 +259,18 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
     support::fill(server, &ceiling, support::lamp());
     way.hold_as_the_server_has_them(server, client);
 
+    let before = client.view().prediction.counts;
     let ground = metres(&client.player().position);
     assert_eq!(
         client.choose_mode(MorkMovementMode::Fly).mode,
         MorkMovementMode::Fly,
         "the player flies once it asks to"
     );
-    let hung = play_and_settle(client, RISE, 30);
+    let risen = play(client, RISE, 30);
+    let ahead_up = most_ahead_up(&risen);
+    assert!(ahead_up > 0.05, "flight was shown {ahead_up} m above the server's word at most");
+    let hung = settle(client, &risen);
+    assert_eq!(client.view().prediction.counts.stalls, before.stalls, "flight stalled on held chunks");
     let height = f64::from(support::player_habitus().height);
     let under = f64::from(ceiling_y) * voxel() - height;
     let at = metres(&hung.position);
@@ -281,61 +305,212 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
     );
 }
 
-/// The two impairments the owner's `prediction-latency` sheet offers, as what each end adds to what it sends: `rtt-100`
-/// puts 50 ms on each (100 ms round trip), `each-way-100` 100 ms (200 ms), both with 2% loss each way.
-const IMPAIRMENTS: [(&str, u64); 2] = [("rtt-100", 50), ("each-way-100", 100)];
+/// Ticks of each walk while a stream of the server's is lost: a second's worth or less at the scenarios' rate.
+const LOST_TICKS: u64 = 12;
+
+/// The server's tick reaches the client in two datagrams, a `Tick` and the actors frame, which also carries the
+/// server's word of the player: the walk goes on when either is lost, shows ahead of the word when only the actors
+/// are lost and meets it again when they return, and claims nothing while both are lost, since no tick is heard.
+/// The player starts at rest, ends at rest, and what is shown is then what the server says. Each loss is the
+/// test hook's, on top of whatever the link loses of its own.
+fn lose_each_stream_of_the_tick(client: &mut ScriptedClient, server: &Server, name: &str) {
+    const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
+    let counts = |client: &mut ScriptedClient| client.view().prediction.counts;
+    let before = counts(client);
+
+    // No `Tick`: the actors frames carry the clock, and the walk is as on a whole link.
+    client.ignore_ticks(true);
+    let heard = client.view().ticks_received;
+    let played = play(client, BACK, LOST_TICKS);
+    let (first, last) = (metres(&played[0].player.position)[2], metres(&played[played.len() - 1].player.position)[2]);
+    assert!(first - last > 0.3, "{name}: shown {} m back with no Tick", first - last);
+    let back = settle(client, &played);
+    assert_eq!(client.view().ticks_received, heard, "{name}: a Tick was heard while they were lost");
+    assert_eq!(metres(&back.position), metres(&back.told_position), "{name}: shown is told with no Tick");
+    client.ignore_ticks(false);
+
+    // No actors: the clock goes on and the walk is shown ahead of a word that does not come.
+    client.ignore_actors(true);
+    let told = client.view().player.tick;
+    let played = play(client, FORWARD, LOST_TICKS);
+    // Ahead in whichever way the replay of the keys goes: over a slow link the first of them is the held `BACK` still.
+    let apart = played
+        .iter()
+        .map(|played| (metres(&played.player.position)[2] - metres(&played.player.told_position)[2]).abs())
+        .fold(0.0, f64::max);
+    assert!(apart > 0.05, "{name}: shown {apart} m from a word that did not come");
+    assert_eq!(client.view().player.tick, told, "{name}: the server's word of the player came while actors were lost");
+    client.ignore_actors(false);
+    let forth = settle(client, &played);
+    assert_eq!(metres(&forth.position), metres(&forth.told_position), "{name}: shown is told once actors return");
+
+    // Neither: no tick is heard, so no input is claimed, however long the server goes on.
+    client.ignore_ticks(true);
+    client.ignore_actors(true);
+    let frozen = client.view().clock_tick;
+    // The tick last heard is claimed, so that what follows is not the attempt it gives.
+    client.play(STILL);
+    let ticked = server.stats().ticks;
+    wait_for("the server to tick on", || server.stats().ticks, |&ticks| ticks >= ticked + LOST_TICKS);
+    assert_eq!(client.view().clock_tick, frozen, "{name}: the clock moved with no tick heard");
+    for _ in 0..3 {
+        assert_eq!(client.play(BACK).outcome, MorkWalkOutcome::Skipped, "{name}: an input went with no tick heard");
+        client.view();
+    }
+    client.ignore_ticks(false);
+    client.ignore_actors(false);
+    let played = play(client, STILL, LOST_TICKS);
+    let rest = settle(client, &played);
+    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told once both return");
+
+    // A word that was late or lost is no hole in what was sent, and no stall of the replay: nothing was given up.
+    let after = counts(client);
+    let given_up = |counts: &MorkPredictionCounts| (counts.stalls, counts.holes, counts.fenced, counts.ring_overflows);
+    assert_eq!(given_up(&after), given_up(&before), "{name}: {after:?}");
+}
+
+/// The mode asked for goes over the link as an input does, and the server's grant is the word the player is shown
+/// in: it flies when granted, predicted ahead of the server's word, and walks down when it asks to walk.
+fn fly_and_land_over_the_link(client: &mut ScriptedClient, name: &str) {
+    const RISE: MoveInput = MoveInput { jump: true, ..STILL };
+    let ground_y = metres(&client.player().position)[1];
+    assert_eq!(client.choose_mode(MorkMovementMode::Fly).mode, MorkMovementMode::Fly, "{name}: the grant was not told");
+    let played = play(client, RISE, LOST_TICKS);
+    let ahead_up = most_ahead_up(&played);
+    assert!(ahead_up > 0.05, "{name}: flight was shown {ahead_up} m above the server's word at most");
+    let flown = settle(client, &played);
+    assert!(flown.mode == MorkMovementMode::Fly && flown.grounded == 0, "{name}: the flier is {flown:?}");
+    let climbed = metres(&flown.position)[1] - ground_y;
+    assert!(climbed > 0.3, "{name}: the flier rose only {climbed} m");
+    assert_eq!(metres(&flown.position), metres(&flown.told_position), "{name}: shown is told in flight");
+    assert_eq!(client.choose_mode(MorkMovementMode::Walk).mode, MorkMovementMode::Walk, "{name}: walking was not told");
+    let landed = play_and_settle(client, STILL, 4 * LOST_TICKS);
+    assert!(landed.mode == MorkMovementMode::Walk && landed.grounded != 0, "{name}: the walker is {landed:?}");
+    assert_eq!(metres(&landed.position), metres(&landed.told_position), "{name}: shown is told on landing");
+}
+
+/// The wall is taken down by the server while the player stands at it: on a lossless link live contiguous `Edit`
+/// datagrams reach the replay during active walking with no stall; on a lossy link edits are held before walking so
+/// dropped edit datagrams do not mask prediction. Both prove predicted movement ahead of the server's word past the
+/// breached wall face, and exact settlement once the server's word covers the last input.
+fn walk_through_a_wall_taken_down_while_replaying(
+    client: &mut ScriptedClient,
+    server: &Server,
+    way: &Way,
+    name: &str,
+    lossless: bool,
+) {
+    let radius = f64::from(support::player_habitus().radius);
+    let held = play(client, FORWARD, 5 * LOST_TICKS);
+    let stopped = settle(client, &held);
+    let at_the_wall = metres(&stopped.position)[2];
+    assert!(at_the_wall <= way.front() - radius + 1e-3, "{name}: the wall did not stop the walk at z {at_the_wall}");
+    assert!(at_the_wall >= way.front() - radius - 0.5, "{name}: stopped short of the wall at z {at_the_wall}");
+
+    let before = client.view().prediction.counts;
+    let through = if lossless {
+        support::fill(server, &way.wall(), AIR);
+        play(client, FORWARD, LOST_TICKS)
+    } else {
+        let flush = 2 * u64::from(client.view().prediction.lead_ticks) + 10;
+        play_and_settle(client, STILL, flush);
+        support::fill(server, &way.wall(), AIR);
+        way.hold_as_the_server_has_them(server, client);
+        play(client, FORWARD, LOST_TICKS)
+    };
+    let ahead_past = through
+        .iter()
+        .filter(|played| metres(&played.player.position)[2] > way.front())
+        .map(|played| metres(&played.player.position)[2] - metres(&played.player.told_position)[2])
+        .fold(f64::MIN, f64::max);
+    assert!(
+        ahead_past > 0.05,
+        "{name}: shown {ahead_past} m ahead of the server's word past the removed wall at {}",
+        way.front()
+    );
+    let rest = settle(client, &through);
+    if lossless {
+        assert_eq!(client.view().prediction.counts.stalls, before.stalls, "{name}: live wall edits stalled replay");
+    }
+    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told after the edit");
+    let at = metres(&rest.position)[2];
+    assert!(at > way.front(), "{name}: the player stayed at z {at}, short of the gap in the wall at {}", way.front());
+}
+
+/// Ending a world session while the shown pose is predicted ahead of authority returns `view.player.position` to
+/// `told_position` even when no `Actors` frame arrives before the session reaches `Absent`.
+fn end_world_returns_shown_pose_to_authority(client: &mut ScriptedClient) {
+    const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
+    client.ignore_actors(true);
+    let _ = play(client, BACK, 4);
+    let ahead = client.core().view().player;
+    assert!(
+        (metres(&ahead.position)[2] - metres(&ahead.told_position)[2]).abs() > 0.05,
+        "the walk was not shown ahead of authority before ending the world: {ahead:?}"
+    );
+    client.end_world();
+    let ended = client.core().view().player;
+    assert_eq!(
+        ended.position, ended.told_position,
+        "ending a world without a new actors frame must return the shown pose to authority"
+    );
+    client.ignore_actors(false);
+}
+
+/// The owner's `prediction-latency: rtt-100` impairment, as what each sending endpoint adds: 50 ms each way
+/// (100 ms round trip) and 2% loss each way.
+const IMPAIRED_NAME: &str = "rtt-100";
+const IMPAIRED_ADDED_MS: u64 = 50;
 const IMPAIRED_LOSS: f64 = 0.02;
 
 #[test]
-fn a_player_predicted_over_each_impaired_link_walks_to_the_wall_and_settles_where_the_server_says() {
-    for (name, added_ms) in IMPAIRMENTS {
-        let link = |seed| LinkConditions::new(Duration::from_millis(added_ms), IMPAIRED_LOSS, seed);
-        let server = start_server(TICK_HZ, link(1));
-        let mut client = ScriptedClient::start(link(2));
-        client.enter(server.local_addr());
-        let start = client.stepping();
-        let way = Way::lay(&server, &start.position);
-        way.open(&server, &mut client);
+fn a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says() {
+    let name = IMPAIRED_NAME;
+    let link = |seed| LinkConditions::new(Duration::from_millis(IMPAIRED_ADDED_MS), IMPAIRED_LOSS, seed);
+    let server = start_server(TICK_HZ, link(1));
+    let mut client = ScriptedClient::start(link(2));
+    client.enter(server.local_addr());
+    let start = client.stepping();
+    let way = Way::lay(&server, &start.position);
+    way.open(&server, &mut client);
 
-        let radius = f64::from(support::player_habitus().radius);
-        let played = play(&mut client, FORWARD, 75);
-        for played in &played {
-            let at = metres(&played.player.position)[2];
-            assert!(at <= way.front() - radius + 1e-3, "{name}: shown at z {at} past the wall's face");
-        }
-        let lead = most_ahead(&played);
-        // Standing on, whatever was lost on the way, until the server's word covers the last input.
-        let flush = 2 * u64::from(client.view().prediction.lead_ticks) + 15;
-        let rest = play_and_settle(&mut client, STILL, flush);
-        let walked = metres(&rest.position)[2] - metres(&start.position)[2];
-        assert!(walked > 2.0, "{name}: the player walked {walked} m toward the wall");
-        assert_eq!(
-            metres(&rest.position),
-            metres(&rest.told_position),
-            "{name}: what is shown is what the server says"
-        );
-        assert!(metres(&rest.position)[2] <= way.front() - radius + 1e-3, "{name}: the server has it past the wall");
-        let view = client.view();
-        let (stamps, counts) = (view.prediction, view.prediction.counts);
-        println!(
-            "{name}: rtt {} ms, lead {} ticks (clipped {}), shown up to {lead:.2} m ahead; {} comparable, {} corrected \
-             (largest {} m, {} on the wire), {} fallbacks entered, {} jumps, {} holes, {} fenced; {counts:?}",
-            stamps.rtt_ns / 1_000_000,
-            stamps.lead_ticks,
-            stamps.clipped,
-            counts.comparable,
-            counts.corrections,
-            counts.distance_max,
-            counts.corrections_on_wire,
-            counts.fallbacks_entered,
-            counts.fallback_jumps,
-            counts.holes,
-            counts.fenced,
-        );
-        assert!(lead > 0.05, "{name}: the player was shown {lead} m ahead of the server's word at most");
-        assert!(stamps.lead_ticks > 1, "{name}: inputs were stamped for the next tick over a slow link");
-        server.stop();
+    let radius = f64::from(support::player_habitus().radius);
+    let played = play(&mut client, FORWARD, 75);
+    for played in &played {
+        let at = metres(&played.player.position)[2];
+        assert!(at <= way.front() - radius + 1e-3, "{name}: shown at z {at} past the wall's face");
     }
+    let lead = most_ahead(&played);
+    // Standing on, whatever was lost on the way, until the server's word covers the last input.
+    let flush = 2 * u64::from(client.view().prediction.lead_ticks) + 15;
+    let rest = play_and_settle(&mut client, STILL, flush);
+    let walked = metres(&rest.position)[2] - metres(&start.position)[2];
+    assert!(walked > 2.0, "{name}: the player walked {walked} m toward the wall");
+    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: what is shown is what the server says");
+    assert!(metres(&rest.position)[2] <= way.front() - radius + 1e-3, "{name}: the server has it past the wall");
+    let view = client.view();
+    let (stamps, counts) = (view.prediction, view.prediction.counts);
+    println!(
+        "{name}: rtt {} ms, lead {} ticks (clipped {}), shown up to {lead:.2} m ahead; {} comparable, {} corrected \
+         (largest {} m, {} on the wire), {} fallbacks entered, {} jumps, {} holes, {} fenced; {counts:?}",
+        stamps.rtt_ns / 1_000_000,
+        stamps.lead_ticks,
+        stamps.clipped,
+        counts.comparable,
+        counts.corrections,
+        counts.distance_max,
+        counts.corrections_on_wire,
+        counts.fallbacks_entered,
+        counts.fallback_jumps,
+        counts.holes,
+        counts.fenced,
+    );
+    assert!(lead > 0.05, "{name}: the player was shown {lead} m ahead of the server's word at most");
+    assert!(stamps.lead_ticks > 1, "{name}: inputs were stamped for the next tick over a slow link");
+    lose_each_stream_of_the_tick(&mut client, &server, name);
+    fly_and_land_over_the_link(&mut client, name);
+    walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, name, false);
+    server.stop();
 }
 
 #[test]
@@ -518,6 +693,10 @@ fn the_same_inputs_take_every_seat_to_the_same_place() {
             client.player()
         })
         .collect();
+    // These clients hold no world: nothing is predicted over, so the inputs they stamped themselves wait in no ring.
+    for client in &mut clients {
+        assert_eq!(client.view().prediction.pending, 0, "an input sent with no world held waits for a replay");
+    }
     let stats = server.stats();
     assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input missed its tick or was sent too early");
     let walked = metres(&rests[0].position)[2] - start;

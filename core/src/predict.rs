@@ -20,6 +20,8 @@ use crate::replica::{Collision, Replica};
 use crate::world::VoxelPos;
 use crate::world::block::MorkBlockTable;
 
+pub mod evidence;
+
 /// The inputs a client keeps for replay: one longest lead and one longest run of missing actor frames.
 pub const REPLAY_RING_TICKS: u32 = 2 * MAX_INPUT_LEAD_TICKS;
 pub const REPLAY_RING: usize = REPLAY_RING_TICKS as usize;
@@ -287,6 +289,40 @@ impl MorkPredictionCounts {
         }
         0
     }
+
+    /// What was counted since `earlier`, a copy of these counts taken before: every count and the histogram are
+    /// their differences. `distance_max` is zero when no correction happened in the window; otherwise the two
+    /// high-waters, which no difference says, are the most up to now.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        let by = |now: u64, before: u64| now.saturating_sub(before);
+        let corrections = by(self.corrections, earlier.corrections);
+        Self {
+            eligible: by(self.eligible, earlier.eligible),
+            seeds: by(self.seeds, earlier.seeds),
+            resets: by(self.resets, earlier.resets),
+            comparable: by(self.comparable, earlier.comparable),
+            corrections,
+            corrections_on_wire: by(self.corrections_on_wire, earlier.corrections_on_wire),
+            state_corrections: by(self.state_corrections, earlier.state_corrections),
+            unmatched_unshown: by(self.unmatched_unshown, earlier.unmatched_unshown),
+            unmatched_overtaken: by(self.unmatched_overtaken, earlier.unmatched_overtaken),
+            stalls: by(self.stalls, earlier.stalls),
+            fallbacks_entered: by(self.fallbacks_entered, earlier.fallbacks_entered),
+            fallbacks_exited: by(self.fallbacks_exited, earlier.fallbacks_exited),
+            fallback_jumps: by(self.fallback_jumps, earlier.fallback_jumps),
+            ring_overflows: by(self.ring_overflows, earlier.ring_overflows),
+            holes: by(self.holes, earlier.holes),
+            fenced: by(self.fenced, earlier.fenced),
+            too_far: by(self.too_far, earlier.too_far),
+            refusals: by(self.refusals, earlier.refusals),
+            steps: by(self.steps, earlier.steps),
+            steps_high_water: self.steps_high_water,
+            distance_max: if corrections > 0 { self.distance_max } else { 0.0 },
+            distance_sum: (self.distance_sum - earlier.distance_sum).max(0.0),
+            distances: std::array::from_fn(|bin| self.distances[bin].saturating_sub(earlier.distances[bin])),
+        }
+    }
 }
 
 impl Default for MorkPredictionCounts {
@@ -401,6 +437,24 @@ impl Predictor {
     /// A new session: nothing of the last is kept, the counts included.
     pub fn begin_session(&mut self) {
         *self = Self::new();
+    }
+
+    /// The world session ended while the connection stays up: drop the ring, cursor and sequence high-water so a
+    /// world opened later starts its ring afresh without a false hole across inputs sent without a world.
+    pub fn end_world(&mut self) {
+        self.first = 0;
+        self.len = 0;
+        self.last_seq = 0;
+        self.fence = 0;
+        self.cursor = None;
+        self.shown = None;
+        self.published = None;
+        self.seeding = true;
+    }
+
+    /// Clears the counters and high-waters at the start of a measured window, keeping the ring and horizon intact.
+    pub fn clear_counts(&mut self) {
+        self.counts = MorkPredictionCounts::NONE;
     }
 
     /// An input the server was sent, in the order it was sent.
@@ -622,28 +676,30 @@ impl Predictor {
 mod tests {
     use super::*;
     use crate::actors::position::MorkPosition;
+    use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
 
     const DT: f32 = 1.0 / 30.0;
     const STALE: u32 = 8;
     /// The first tick a base is after, with room before it for an input stamped long ago.
     const S: u64 = 100;
 
-    /// A floor whose top face is at 4 m, everywhere, which can be taken away: a world the client has not
-    /// got, where every query is a gap.
+    /// A floor whose top face is at 4 m, everywhere, which can be taken away whole (`absent`) or from a
+    /// spatial seam onward (`seam_z`): a world or neighbour chunk the client has not got, where any query is a gap.
     struct Scene {
         absent: Cell<bool>,
+        seam_z: Cell<Option<i32>>,
         gap: Cell<bool>,
     }
 
     impl Scene {
         fn new() -> Self {
-            Self { absent: Cell::new(false), gap: Cell::new(false) }
+            Self { absent: Cell::new(false), seam_z: Cell::new(None), gap: Cell::new(false) }
         }
     }
 
     impl Solids for Scene {
         fn solid(&self, voxel: [i32; 3]) -> bool {
-            if self.absent.get() {
+            if self.absent.get() || self.seam_z.get().is_some_and(|seam| voxel[2] >= seam) {
                 self.gap.set(true);
                 return true;
             }
@@ -708,6 +764,60 @@ mod tests {
         for (allowed, hz, rtt, lead, clipped) in cases {
             assert_eq!(lead_ticks(allowed, hz, rtt), (lead, clipped), "{allowed} allowed, {hz} Hz, {rtt:?}");
         }
+    }
+
+    #[test]
+    fn the_predictor_is_its_ring_and_its_counts_and_a_few_hundred_bytes() {
+        let (ring, counts) = (std::mem::size_of::<[Sent; REPLAY_RING]>(), std::mem::size_of::<MorkPredictionCounts>());
+        let whole = std::mem::size_of::<Predictor>();
+        // 12856 bytes when recorded: a ring of 512 inputs of 24 bytes, counts of 296 and 272 of its own.
+        assert!(whole <= ring + counts + 512, "{whole} bytes for a ring of {ring} and counts of {counts}");
+    }
+
+    #[test]
+    fn a_server_at_its_largest_welcome_limits_is_covered_by_the_ring() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: MAX_STALE_AFTER_TICKS };
+        // The largest lead is as far as the clock may be ahead of what the server has applied, and the ring holds
+        // twice: one maximum lead plus one maximum window of missing actor frames ahead of `base_tick`.
+        assert_eq!(lead_ticks(MAX_INPUT_LEAD_TICKS, MAX_TICK_HZ, Some(u64::MAX)), (MAX_INPUT_LEAD_TICKS, true));
+        let base_tick: u64 = 1000;
+        let max_lead = u64::from(MAX_INPUT_LEAD_TICKS);
+        let full_window = 2 * max_lead;
+        let first_clock = base_tick + 1 - max_lead;
+        let mut schedule = Schedule::default();
+        let mut predictor = Predictor::new();
+        let mut stamps = Vec::with_capacity(usize::try_from(full_window).expect("bounded"));
+        for i in 0..full_window {
+            let Stamp::At(tick) = schedule.claim(first_clock + i, MAX_INPUT_LEAD_TICKS, MAX_TICK_HZ, Some(u64::MAX))
+            else {
+                panic!("clock {} was skipped", first_clock + i);
+            };
+            stamps.push(tick);
+            let seq = u32::try_from(i + 1).expect("fits");
+            predictor.record(sent(seq, tick, FORWARD));
+        }
+        assert_eq!(stamps.len(), usize::try_from(full_window).expect("bounded"));
+        assert!(stamps.windows(2).all(|pair| pair[0] < pair[1]), "stamps rise");
+        let horizon = schedule.horizon().expect("stamps claimed");
+        assert_eq!(horizon, base_tick + full_window);
+        let shown = predictor.rebase(&base(base_tick, standing(), 0), horizon, &rules, &scene);
+        assert!(matches!(shown, Shown::Predicted(_)), "full 2*MAX_INPUT_LEAD_TICKS window replays: {shown:?}");
+        assert_eq!(
+            (predictor.counts().ring_overflows, predictor.counts().too_far),
+            (0, 0),
+            "ring covers maximum lead plus maximum missing-frame window"
+        );
+        assert_eq!(predictor.counts().steps_high_water, 2 * MAX_INPUT_LEAD_TICKS);
+
+        // A held intent lasts the longest stale limit and then goes neutral, however far the replay goes.
+        let mut stale = Predictor::new();
+        stale.record(sent(1, S + 1, FORWARD));
+        let steps = MAX_STALE_AFTER_TICKS as usize + 8;
+        let shown = stale.rebase(&base(S, standing(), 0), S + steps as u64, &rules, &scene);
+        let mut intents = vec![FORWARD; 1 + MAX_STALE_AFTER_TICKS as usize];
+        intents.push(NO_INPUT);
+        assert_eq!(predicted(shown), stepped(standing(), &intents, steps));
     }
 
     #[test]
@@ -873,6 +983,91 @@ mod tests {
         assert!(counts.distance_max > 0.2 && counts.distance_max < 0.3, "{}", counts.distance_max);
         assert_eq!(counts.distances.iter().map(|&count| u64::from(count)).sum::<u64>(), 1);
         assert_eq!(counts.distances[distance_bin(counts.distance_max)], 1);
+    }
+
+    /// The base a server that applied the one input at its first tick tells at `ticks` after `S`.
+    fn told_at(ticks: usize) -> Base {
+        let mut held = Held::facing(0, 0);
+        held.apply(FORWARD);
+        Base {
+            tick: S + ticks as u64,
+            state: stepped(standing(), &[FORWARD], ticks),
+            held,
+            applied_seq: 1,
+            refused_seq: 0,
+        }
+    }
+
+    /// A trace of the server's words, one a tick for `LENGTH` ticks, each replayed `LEAD` ticks on, and what the
+    /// counters come to: the exact counts of what a run of a kind of trace must count.
+    const LENGTH: usize = 6;
+    const LEAD: u64 = 3;
+
+    fn traced(predictor: &mut Predictor, scene: &Scene, tell: impl Fn(usize) -> Base) -> MorkPredictionCounts {
+        let habitus = crate::content::tests_support::test_habitus();
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let before = *predictor.counts();
+        for ticks in 1..=LENGTH {
+            let word = tell(ticks);
+            predictor.rebase(&word, word.tick + LEAD, &rules, scene);
+        }
+        predictor.counts().since(&before)
+    }
+
+    fn started() -> Predictor {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + LEAD, &rules, &scene);
+        predictor
+    }
+
+    #[test]
+    fn a_clean_trace_counts_every_word_compared_and_no_correction() {
+        let scene = Scene::new();
+        let counts = traced(&mut started(), &scene, told_at);
+        // The first word of the trace is of the tick the seed was for, past it: no word to compare is overtaken.
+        assert_eq!((counts.eligible, counts.comparable, counts.corrections), (6, 6, 0));
+        assert_eq!((counts.distance_max.to_bits(), counts.distance_sum.to_bits()), (0, 0));
+        assert_eq!((counts.fallbacks_entered, counts.stalls, counts.holes, counts.fenced), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn a_trace_off_by_less_than_the_wire_shows_is_one_correction_none_on_it() {
+        let scene = Scene::new();
+        let nudge = |ticks| {
+            let word = told_at(ticks);
+            let position = word.state.position.moved([OFFSET_QUANTUM_METRES / 8.0, 0.0, 0.0]).expect("a nudge");
+            Base { state: ActorState { position, ..word.state }, ..word }
+        };
+        let counts = traced(&mut started(), &scene, nudge);
+        // The replay goes on from the nudged word, so the nudge is one correction, not one for each word.
+        assert_eq!((counts.comparable, counts.corrections, counts.corrections_on_wire), (6, 1, 0));
+        assert_eq!(counts.distances[0], 1, "in the first bin");
+        assert!(counts.distance_max > 0.0 && counts.distance_max < OFFSET_QUANTUM_METRES, "{}", counts.distance_max);
+    }
+
+    #[test]
+    fn a_trace_that_loses_its_coverage_compares_nothing_and_counts_the_stalls() {
+        let scene = Scene::new();
+        let mut predictor = started();
+        scene.absent.set(true);
+        let counts = traced(&mut predictor, &scene, told_at);
+        assert_eq!((counts.comparable, counts.corrections, counts.stalls), (0, 0, 6));
+        assert_eq!((counts.fallbacks_entered, counts.fallbacks_exited), (1, 0), "entered once, however long it lasts");
+        scene.absent.set(false);
+        let back = traced(&mut predictor, &scene, |ticks| told_at(ticks + LENGTH));
+        assert_eq!((back.fallbacks_exited, back.stalls), (1, 0), "the first word with data leaves the fallback");
+    }
+
+    #[test]
+    fn a_trace_of_refusals_is_fenced_until_the_server_applies_past_them() {
+        let scene = Scene::new();
+        let refused = |ticks| Base { refused_seq: 1, applied_seq: 0, ..told_at(ticks) };
+        let counts = traced(&mut started(), &scene, refused);
+        assert_eq!((counts.refusals, counts.fenced, counts.comparable), (1, 6, 0), "one refusal, told six times");
+        assert_eq!((counts.fallbacks_entered, counts.fallback_jumps), (1, 1), "one entry to the server's pose");
     }
 
     #[test]
@@ -1069,6 +1264,56 @@ mod tests {
         assert_eq!(predictor.extend(S + 6, &rules, &scene), Some(Shown::Authority(Why::Missing)));
         assert_eq!(predictor.published, Some((standing(), true)), "the server's pose, as it was told");
         assert_eq!(predictor.counts().stalls, 1);
+    }
+
+    #[test]
+    fn a_walk_that_meets_an_unloaded_seam_falls_back_to_the_server_and_never_steps_into_it() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        // One metre short of chunk z = 1 (voxel z = 16, at 8.0 m): the starting box sits in valid terrain.
+        let near_seam =
+            ActorState { position: MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 7.0] }, ..standing() };
+        scene.seam_z.set(Some(16));
+
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        // One tick stays short of the seam and predicts normally.
+        let before_seam = predicted(predictor.rebase(&base(S, near_seam, 0), S + 1, &rules, &scene));
+        assert!(before_seam.position.offset[2] > 7.0 && before_seam.position.chunk[2] == 0);
+        assert_eq!(predictor.counts().stalls, 0);
+
+        // Extending across the seam hits the unready neighbour chunk: partial steps are discarded back to
+        // `base.state`, never publishing a pose inside or stopped against an invented wall at the seam.
+        assert_eq!(predictor.extend(S + 15, &rules, &scene), Some(Shown::Authority(Why::Missing)));
+        assert_eq!(predictor.published, Some((near_seam, true)), "discarded back to base, not stopped at the seam");
+        assert_eq!((predictor.counts().stalls, predictor.counts().fallbacks_entered), (1, 1));
+
+        // Rebasing directly across the seam likewise fails closed to `base.state`.
+        let crossed = predictor.rebase(&base(S + 1, near_seam, 0), S + 16, &rules, &scene);
+        assert_eq!(crossed, Shown::Authority(Why::Missing));
+        assert_eq!(predictor.published, Some((near_seam, true)));
+        assert_eq!(predictor.counts().stalls, 2);
+
+        // Once the neighbour chunk is ready, replay resumes cleanly across the chunk boundary.
+        scene.seam_z.set(None);
+        let resumed = predicted(predictor.rebase(&base(S + 2, near_seam, 0), S + 17, &rules, &scene));
+        assert!(resumed.position.chunk[2] >= 1, "crossed into the loaded neighbour chunk: {:?}", resumed.position);
+        assert_eq!((predictor.counts().stalls, predictor.counts().fallbacks_exited), (2, 1));
+    }
+
+    #[test]
+    fn clearing_counts_resets_high_waters_without_dropping_the_ring_or_horizon() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene);
+        let off = ActorState { position: standing().position.moved([0.0, 0.0, -0.25]).expect("nudge"), ..standing() };
+        predictor.rebase(&base(S + 1, off, 0), S + 5, &rules, &scene);
+        assert!(predictor.counts().distance_max > 0.2 && predictor.counts().steps_high_water > 0);
+        predictor.clear_counts();
+        assert_eq!(*predictor.counts(), MorkPredictionCounts::default());
+        assert_eq!((predictor.pending(), predictor.horizon()), (1, Some(S + 5)));
     }
 
     #[test]

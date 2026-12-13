@@ -1203,6 +1203,9 @@ impl CoreApi {
     pub fn end_session(&mut self) {
         // Only this thread touches the actors' table, so it is let go at once.
         self.actors.end_session();
+        self.walking.end_world();
+        self.own_word = None;
+        self.view.player.position = self.view.player.told_position;
         if let Some(replica) = &mut self.replica {
             replica.begin_end();
             self.view.session = MorkSessionState::Ending;
@@ -1353,7 +1356,11 @@ impl CoreApi {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
-        self.walking.record(Sent { seq, stamp: tick, input, builds: build.is_some() });
+        // Only a held world is predicted over, and only a heard word rebased over it retires an input: with none, the
+        // ring would fill and fence for nothing. A world held later starts its ring at its first input.
+        if self.replica.as_ref().is_some_and(|replica| !replica.is_ending()) {
+            self.walking.record(Sent { seq, stamp: tick, input, builds: build.is_some() });
+        }
         // The player's own build plays as it is asked for, not when the server's word on it comes back.
         if let Some(build) = build {
             self.actors.start_own_action(build.kind(), seq, tick);
@@ -1456,6 +1463,20 @@ impl CoreApi {
     #[cfg(feature = "test-inputs")]
     pub fn ignore_ticks(&self, ignore: bool) {
         self.shared.ignore_ticks(ignore);
+    }
+
+    /// Drops every `Actors` datagram from now on, or no more of them, so that a test of
+    /// a client's walk loses the server's word and nothing else.
+    #[cfg(feature = "test-inputs")]
+    pub fn ignore_actors(&self, ignore: bool) {
+        self.shared.ignore_actors(ignore);
+    }
+
+    /// The highest `Actors` frame tick whose events are all queued in `Shared`, so a test can wait for a burst of
+    /// frames to sit in the queue before one pump takes them.
+    #[cfg(feature = "test-inputs")]
+    pub fn actors_queued_tick(&self) -> u64 {
+        self.shared.actors_queued_tick()
     }
 
     /// The actors of the last frame received from the server, with its tick.

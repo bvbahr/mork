@@ -80,7 +80,7 @@ A wait added to make a test pass is a bug report, not a fix.
   and the capacity edges (table full, no shown slot, outcome ring overflow, stall dropping a whole
   lead's builds, a burst of refusals). The lossy dig scenario asserts the missed count and its
   rollbacks against DESIGN's rate. The impaired walk scenario
-  (`scenarios::walk::a_player_predicted_over_each_impaired_link_walks_to_the_wall_and_settles_where_the_server_says`)
+  (`scenarios::walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says`)
   gains a second client on the same impaired server and a building phase: both break and place,
   a pillar jump (jump and place under oneself, own box and chain), one contested voxel, and settle to
   the server's chunks with no entry or shown slot left (its servers.txt reason updated: still one
@@ -92,8 +92,8 @@ A wait added to make a test pass is a bug report, not a fix.
   Measured: both impairment presets, `MorkBuildCounts` per run.
 
 - [ ] **4. Measure and play.**
-  Once `prediction-latency` is answered, record its id; run DESIGN's measured acceptance on the
-  reference machine from one commit, both presets, two players building; the answer's preset gates.
+  Run DESIGN's measured acceptance on the reference machine from one commit, `rtt-100`, two
+  players building.
   `scenario-world` for tick and bandwidth; `frame-eyes`' builder, or predict-walk's `frame-walk`
   variant given the builder's script if it has landed, for frame time. Reject runs with no predicted
   build in the timed window. Owner plays the measured build under the answered preset through dert
@@ -109,7 +109,7 @@ None: four tasks on branches off this slice, in order.
 - Scenario tests cover acknowledge, deny and roll back: the dig scenario's clean, contested and
   drawn phases (task 1), drawn settle (task 2), full matrix and loss (task 3).
 - Two players building under impairment stay in sync: the impaired walk scenario's building phase
-  under both presets (task 3) and the measured runs (task 4).
+  under `rtt-100` (task 3) and the measured runs (task 4).
 - Owner judges the feel: task 4's play on the measured build, verdict in STATE.
 
 Gates throughout: module tests first, then extend a shared scenario; any new server start justified

@@ -59,8 +59,9 @@ records; recheck wire ceiling, API agreements and both CI hosts.
 
 ## 3. Measure and play
 
-Once `prediction-latency` is answered, record its id and the two endpoint settings. Run DESIGN's clean
-and impaired route from the same commit using the production walk. Reuse the optimised world scenario
+With `prediction-latency: rtt-100` (50 ms and 2% loss at each sending endpoint, 100 ms round trip)
+and `impaired-play: second-server` settled (owner 2026-12-13), run DESIGN's clean and `rtt-100`
+impaired route from the same commit using the production walk. Reuse the optimised world scenario
 and its scripted players where possible; if its fixed link/route cannot answer this question, use a
 focused parameterised world run via `mise run deploy predict-walk world` with the exact test filter,
 not a second suite. Keep acceptance traffic separate from standing baseline comparisons. Record the

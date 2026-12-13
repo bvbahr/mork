@@ -10,16 +10,20 @@ use crate::support::{
 };
 use mork_capi::state::{MorkConnState, MorkDecline, MorkPlayer, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::test_peers::join_and_stall;
 use mork_core::net::trust::{Credential, Fingerprint, Judgement};
+use mork_core::predict::MorkPredictionCounts;
 use mork_core::protocol::CloseCode;
+use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::CHUNK_EDGE_METRES;
 
 const TICK_HZ: u32 = 30;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
+const SPEC: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))
@@ -48,14 +52,69 @@ fn standing(client: &mut ScriptedClient) -> MorkPlayer {
     client.stepping()
 }
 
-/// Walks the player away from where it stood and stops; where it then stands.
+/// The facing a player is left with, a quarter turn from the one it joins with, and a nonzero pitch that must not
+/// survive into the next session.
+const LEFT_FACING: u16 = 0x4000;
+const LEFT_PITCH: i16 = -1000;
+
+/// Walks the player away from where it stood, turned a quarter, stops on the ground, then lifts straight up in Fly
+/// with a nonzero pitch and upward velocity so nothing of pitch, mode or momentum may survive into the next session;
+/// returns the ground pose beneath it (exact horizontal x, z and saved yaw).
 fn walk_away(client: &mut ScriptedClient) -> MorkPlayer {
     let stood = standing(client);
-    hold(client, FORWARD, 30);
-    hold(client, STILL, 10);
-    let stands = client.player();
-    assert!(distance(&stood.position, &stands.position) > 2.0, "the player did not walk away");
-    stands
+    hold(client, MoveInput { yaw: LEFT_FACING, ..FORWARD }, 30);
+    hold(client, MoveInput { yaw: LEFT_FACING, ..STILL }, 10);
+    let ground = client.player();
+    assert!(distance(&stood.position, &ground.position) > 2.0, "the player did not walk away");
+    assert_eq!(ground.yaw, LEFT_FACING, "the player was left facing the way it walked");
+    assert!(ground.grounded != 0, "stopped on the ground before lifting off");
+
+    assert_eq!(client.choose_mode(MorkMovementMode::Fly).mode, MorkMovementMode::Fly);
+    let rise = MoveInput { yaw: LEFT_FACING, pitch: LEFT_PITCH, jump: true, ..STILL };
+    let hovering = wait_for(
+        "pitched vertical flight",
+        || {
+            hold(client, rise, 1);
+            client.player()
+        },
+        |p| {
+            p.mode == MorkMovementMode::Fly
+                && p.pitch == LEFT_PITCH
+                && p.velocity[1] > 3.0
+                && ground.position.to(&p.position)[1] > 0.5
+        },
+    );
+    let [dx, _, dz] = ground.position.to(&hovering.position);
+    assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "vertical flight drifted horizontally: ({dx}, {dz})");
+    ground
+}
+
+/// What the server tells of a player taken up again before the player has sent an input: over where it was left,
+/// facing as left, upright and walking, with nothing of the old session's pitch, flight, upward momentum or placement.
+fn restored(client: &mut ScriptedClient, left: &MorkPlayer) {
+    client.pump_until("the first word of the player", |view| view.player.tick > 0);
+    let back = client.player();
+    let [dx, _, dz] = left.position.to(&back.position);
+    assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "the player came back elsewhere horizontally: ({dx}, {dz})");
+    assert_eq!(
+        (back.yaw, back.pitch, back.mode),
+        (left.yaw, 0, MorkMovementMode::Walk),
+        "not facing as left, or not upright and walking"
+    );
+    assert_eq!((back.velocity[0], back.velocity[2]), (0.0, 0.0), "horizontal momentum survived");
+    assert!(back.velocity[1] <= 0.0, "upward flight momentum survived: {:?}", back.velocity);
+    assert_eq!((back.placement, back.barred, back.told_position), (0, 0, back.position), "{back:?}");
+}
+
+/// Stands still in Walk until the returning player has landed at rest on the ground beneath where it was left.
+fn landed_at_rest(client: &mut ScriptedClient, yaw: u16) -> MorkPlayer {
+    let rest = client.walk(MoveInput { yaw, ..STILL });
+    client.pump_until("the returning player to land at rest", |view| {
+        view.player.applied_seq >= rest
+            && view.player.grounded != 0
+            && view.player.velocity.iter().all(|s| s.abs() < 1e-3)
+    });
+    client.player()
 }
 
 fn leave(client: &mut ScriptedClient) {
@@ -81,16 +140,24 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
     let server = start_server(TICK_HZ, None);
     let mut first = ScriptedClient::start(None);
     first.enter(server.local_addr());
+    // Hold a world in the first session so prediction accumulates history that an in-process rejoin must clear.
+    first.begin_world(&SPEC);
     let left = walk_away(&mut first);
+    assert!(first.view().prediction.counts.eligible > 0, "first session ran prediction before leaving");
+    first.end_world();
     leave(&mut first);
-    let player = first.player_folder();
-    // The client is gone too, as when the game is quit: only the player's folder remains.
-    drop(first);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
-    let mut back = ScriptedClient::start_as(&player, None);
-    back.enter(server.local_addr());
-    let returned = standing(&mut back);
+    // Rejoin in-process on the same client: prediction state starts clean, and the character lands where left.
+    first.enter(server.local_addr());
+    let prediction = first.view().prediction;
+    assert_eq!(
+        (prediction.lead_ticks, prediction.clipped, prediction.pending, prediction.counts),
+        (0, 0, 0, MorkPredictionCounts::default()),
+        "in-process rejoin did not clear prediction history: {prediction:?}"
+    );
+    restored(&mut first, &left);
+    let returned = landed_at_rest(&mut first, left.yaw);
     assert!(
         distance(&returned.position, &left.position) < 1e-3,
         "the player came back at {:?}, not where they left at {:?}",
@@ -115,7 +182,8 @@ fn a_player_who_joins_from_a_second_client_takes_their_character_over() {
     let mut second = ScriptedClient::start_as(&first.player_folder(), None);
     second.enter(server.local_addr());
     first.pump_until("the first session to be told it was replaced", |view| view.state == MorkConnState::Replaced);
-    let taken = standing(&mut second);
+    restored(&mut second, &left);
+    let taken = landed_at_rest(&mut second, left.yaw);
     assert!(distance(&taken.position, &left.position) < 1e-3, "the character was not taken over where it stood");
 
     let stats = wait_for("the first session to be counted", || server.stats(), |stats| stats.sessions_replaced == 1);

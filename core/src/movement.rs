@@ -308,7 +308,7 @@ fn horner(series: &[f64], squared: f64) -> f64 {
 /// The sine and cosine of a heading, the same bits on every host: no host trigonometry (D-276Z5EFVMZJ73CIW).
 /// The yaw is reduced by quadrant and reflection into the first eighth of a turn as integers, the
 /// polynomials run in `f64` and the result is rounded once to `f32`. A zero is positive.
-fn heading_sin_cos(yaw: u16) -> (f32, f32) {
+pub(crate) fn heading_sin_cos(yaw: u16) -> (f32, f32) {
     let quadrant = yaw / QUADRANT_STEPS;
     let within = yaw % QUADRANT_STEPS;
     let reflected = within > QUADRANT_STEPS / 2;
@@ -334,6 +334,11 @@ fn heading_sin_cos(yaw: u16) -> (f32, f32) {
 /// that order; the axes are bounded, so there is nothing for a general `hypot` to guard against.
 fn key_strength(forward: f32, strafe: f32) -> f32 {
     (forward * forward + strafe * strafe).sqrt().max(1.0)
+}
+
+/// The horizontal wish vector of `input` at unit speed, in the same axes as `ActorState::velocity` (`[x, z]`).
+pub(crate) fn wish_direction(input: MoveInput) -> [f32; 2] {
+    wanted_velocity(1.0, input)
 }
 
 /// The horizontal velocity an input asks for at `speed`, in metres a second.
@@ -999,13 +1004,50 @@ mod tests {
             height: 1.8,
             eye_height: 1.6,
             reach: 4.0,
-            flight: MorkFlight::default(),
+            // A flier of its own speeds, which only an actor in the fly mode takes: the walkers' trajectories
+            // below keep their bits with it.
+            flight: MorkFlight { able: 1, speed: 9.0, climb_speed: 6.0, acceleration: 30.0 },
         }
     }
 
-    /// The actor's state after each step of each trajectory, all written out here: a diagonal into a
-    /// wall, then a jump beside it and a stop, and a turn under a strafe in the open.
-    fn pinned_trajectories() -> Vec<Vec<ActorState>> {
+    /// The actor's state after each step of each pinned trajectory, all written out here. The first two
+    /// are the step's tracer pin; the others add what a replay must also get right on every host.
+    struct Pinned {
+        /// A diagonal into a wall, then a jump beside it and a stop.
+        walled: Vec<ActorState>,
+        /// A turn under a strafe in the open.
+        turning: Vec<ActorState>,
+        /// Forward, then back at once, a strafe each way: a reversal under the speed held.
+        reversing: Vec<ActorState>,
+        /// Onto a ledge of a voxel, along it and off its end to a landing on the floor.
+        ledge: Vec<ActorState>,
+        /// A running jump and its landing.
+        jumping: Vec<ActorState>,
+        /// West across the chunk edge into the negative chunks, and south.
+        westward: Vec<ActorState>,
+        /// A flier's climb, cruise into a wall and a slide along it, and its sink.
+        flying: Vec<ActorState>,
+        /// A walker the server lets fly, running, and let walk again in the air.
+        switching: Vec<ActorState>,
+    }
+
+    impl Pinned {
+        /// In the order the digest takes them.
+        fn all(self) -> [Vec<ActorState>; 8] {
+            [
+                self.walled,
+                self.turning,
+                self.reversing,
+                self.ledge,
+                self.jumping,
+                self.westward,
+                self.flying,
+                self.switching,
+            ]
+        }
+    }
+
+    fn pinned_trajectories() -> Pinned {
         let habitus = pinned_habitus();
         let mut walled = floor();
         walled.solid.push(([-64, 8, 12], [64, 12, 12]));
@@ -1023,23 +1065,122 @@ mod tests {
                 })
                 .collect()
         };
-        vec![
-            walk(
+
+        let ahead = MoveInput { yaw: 12_345, ..FORWARD };
+        let back = MoveInput { forward: -127, ..ahead };
+        let left = MoveInput { forward: 0, strafe: 127, ..ahead };
+        let right = MoveInput { strafe: -127, ..left };
+
+        // A ledge a voxel high across z from 6 m to 8 m, so that a walker goes up it and off its far end.
+        let mut ledged = floor();
+        ledged.solid.push(([-64, 8, 12], [64, 8, 15]));
+
+        let running = MoveInput { jump: true, ..FORWARD };
+        let west = MoveInput { forward: 127, strafe: 60, yaw: 49_152, ..FORWARD };
+        let south = MoveInput { yaw: 32_768, ..FORWARD };
+
+        // A wall over the flier's reach, from the floor to well above it, across z at 6 m.
+        let mut screened = floor();
+        screened.solid.push(([-64, 8, 12], [64, 30, 12]));
+        let rise = MoveInput { forward: 0, jump: true, ..FORWARD };
+        let sink = MoveInput { forward: 0, descend: true, ..FORWARD };
+        let aslant = MoveInput { forward: 127, strafe: -127, ..FORWARD };
+        let flier = |state: ActorState| ActorState { mode: MorkMovementMode::Fly, ..state };
+
+        // The server grants flight to a runner and takes it back in the air, each time at the velocity and
+        // the ground it has said, which is what a client's replay goes on from.
+        let mut switching = walk(standing_at(3.0, 3.0), &floor(), &[(FORWARD, 20)]);
+        let granted = flier(*switching.last().expect("steps"));
+        switching.push(granted);
+        switching.extend(walk(granted, &floor(), &[(rise, 10), (FORWARD, 20)]));
+        let revoked = ActorState { mode: MorkMovementMode::Walk, ..*switching.last().expect("steps") };
+        switching.push(revoked);
+        switching.extend(walk(revoked, &floor(), &[(FORWARD, 40)]));
+
+        let lifted = walk(flier(standing_at(4.0, 4.0)), &screened, &[(rise, 10)]);
+        let mut flying = lifted.clone();
+        flying.extend(walk(*lifted.last().expect("steps"), &screened, &[(FORWARD, 40), (aslant, 40), (sink, 60)]));
+
+        Pinned {
+            walled: walk(
                 standing_at(4.0, 4.0),
                 &walled,
                 &[(diagonal, 40), (jumping, 3), (diagonal, 40), (MoveInput::default(), 20)],
             ),
-            walk(standing_at(3.0, 3.0), &floor(), &[(around, 30), (turned, 30)]),
-        ]
+            turning: walk(standing_at(3.0, 3.0), &floor(), &[(around, 30), (turned, 30)]),
+            reversing: walk(standing_at(3.0, 3.0), &floor(), &[(ahead, 20), (back, 20), (left, 15), (right, 15)]),
+            ledge: walk(standing_at(4.0, 4.0), &ledged, &[(FORWARD, 70), (MoveInput::default(), 30)]),
+            jumping: walk(standing_at(2.0, 2.0), &floor(), &[(FORWARD, 10), (running, 3), (FORWARD, 30)]),
+            westward: walk(standing_at(1.0, 1.0), &floor(), &[(west, 30), (south, 40), (MoveInput::default(), 20)]),
+            flying,
+            switching,
+        }
     }
 
     #[test]
-    fn the_pinned_trajectories_meet_a_wall_and_leave_the_ground() {
-        let [walled, open] = <[_; 2]>::try_from(pinned_trajectories()).expect("two trajectories");
+    fn the_pinned_trajectories_do_what_each_is_pinned_for() {
+        let pinned = pinned_trajectories();
+        let (walled, open) = (&pinned.walled, &pinned.turning);
         assert!(walled.iter().any(|state| state.velocity[Z] == 0.0 && state.grounded), "stopped by the wall, standing");
         assert!(walled.iter().any(|state| !state.grounded), "the jump leaves the ground");
         assert!(walled.last().expect("steps").velocity.iter().all(|speed| speed.abs() < 1e-3), "and comes to rest");
         assert!(open.iter().map(|state| state.yaw).collect::<std::collections::BTreeSet<_>>().len() == 2, "a turn");
+
+        // The velocity along the facing's forward and its left, the axes the keys are of.
+        let (sin, cos) = heading_sin_cos(12_345);
+        let forward = |state: &ActorState| state.velocity[X] * sin + state.velocity[Z] * cos;
+        let leftward = |state: &ActorState| state.velocity[X] * cos - state.velocity[Z] * sin;
+        let reversing = &pinned.reversing;
+        assert!(forward(&reversing[19]) > 4.9, "up to speed ahead");
+        assert!(forward(&reversing[39]) < -4.9, "and back at it, past the stop between");
+        assert!(reversing[20..39].iter().any(|state| forward(state).abs() < 1.0), "through a stop in between");
+        assert!(reversing[40..].iter().any(|state| leftward(state) > 4.9), "a strafe to the left");
+        assert!(reversing.last().is_some_and(|state| leftward(state) < -1.0), "and back across to the right");
+
+        let ledge = &pinned.ledge;
+        let height = |state: &ActorState| metres(state)[Y];
+        assert!(
+            ledge.iter().any(|state| state.grounded && (height(state) - (FLOOR_Y + 0.5 + SKIN)).abs() < 1e-3),
+            "on"
+        );
+        assert!(ledge.iter().any(|state| !state.grounded), "off its far end it falls");
+        let landed = ledge.last().expect("steps");
+        assert!(landed.grounded && (height(landed) - (FLOOR_Y + SKIN)).abs() < 1e-3, "and lands on the floor");
+
+        let jumping = &pinned.jumping;
+        assert!(jumping.iter().any(|state| !state.grounded && height(state) > FLOOR_Y + 0.5), "the jump leaves it");
+        assert!(jumping.last().expect("steps").grounded, "and it lands");
+
+        let westward = &pinned.westward;
+        assert!(westward.iter().any(|state| state.position.chunk[X] < 0), "into a negative chunk");
+        assert!(westward.iter().any(|state| state.position.chunk[Z] < 0), "and another");
+        assert!(westward.iter().any(|state| state.position.chunk[X] == 0), "from where it started");
+
+        let flying = &pinned.flying;
+        assert!(flying.iter().all(|state| state.mode == MorkMovementMode::Fly && !state.grounded), "a flier flies");
+        assert!(flying.iter().any(|state| height(state) > FLOOR_Y + 2.0), "it climbed");
+        assert!(flying.iter().any(|state| state.velocity[Z] == 0.0 && state.velocity[X] != 0.0), "slid on the wall");
+        assert!(height(flying.last().expect("steps")) < FLOOR_Y + 0.1, "and sank to the floor");
+
+        let switching = &pinned.switching;
+        let modes: Vec<_> = switching.iter().map(|state| state.mode).collect();
+        assert_eq!(modes.first(), Some(&MorkMovementMode::Walk));
+        assert!(modes.contains(&MorkMovementMode::Fly), "granted");
+        assert_eq!(modes.last(), Some(&MorkMovementMode::Walk), "and taken back");
+        let at = modes.iter().position(|&mode| mode == MorkMovementMode::Fly).expect("granted");
+        assert_eq!(switching[at].position, switching[at - 1].position, "a grant moves no one");
+        assert_eq!(switching[at].velocity, switching[at - 1].velocity, "and keeps its speed");
+        assert!(switching[at + 1].velocity[Z] > 3.0, "the runner's speed carried into the first flight step");
+        assert!(switching[at + 1].velocity[Y] > 0.0 && !switching[at + 1].grounded, "the flier rose on its first step");
+        let revoked_at =
+            at + modes[at..].iter().position(|&mode| mode == MorkMovementMode::Walk).expect("revoked back to walk");
+        assert!(
+            !switching[revoked_at].grounded && height(&switching[revoked_at]) > FLOOR_Y + 0.5,
+            "flight was revoked while airborne"
+        );
+        assert!(switching[revoked_at + 1].velocity[Z] > 4.0, "the flier's speed carried into the first walk step");
+        assert!(switching[revoked_at + 1].velocity[Y] < 0.0, "gravity pulled the walker down on its first step");
+        assert!(switching.last().expect("steps").grounded, "the walker came down to land");
     }
 
     /// One digest, FNV-1a over the little-endian bytes, of what must come out the same on every host
@@ -1059,7 +1200,7 @@ mod tests {
                 bytes.extend(strength.to_bits().to_le_bytes());
             }
         }
-        for state in pinned_trajectories().into_iter().flatten() {
+        for state in pinned_trajectories().all().into_iter().flatten() {
             bytes.extend(state.position.chunk.into_iter().flat_map(i32::to_le_bytes));
             let floats = state.position.offset.into_iter().chain(state.velocity);
             bytes.extend(floats.flat_map(|float| float.to_bits().to_le_bytes()));
@@ -1069,6 +1210,6 @@ mod tests {
             bytes.extend((state.mode as u32).to_le_bytes());
         }
         let digest = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(digest, 1_107_721_702_230_030_142);
+        assert_eq!(digest, 16_766_201_874_696_182_323);
     }
 }

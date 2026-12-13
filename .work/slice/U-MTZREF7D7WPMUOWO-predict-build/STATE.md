@@ -64,3 +64,4 @@ Task 1 sub-step 1 (*Server and wire*) and its review fixes are merged on main: `
 - 2026-12-13 task 1 sub-step 1 (server and wire) implemented and verified locally
 - 2026-12-13 task 1 sub-step 1 review fixes applied (`MIN_OUTBOX` 7 + outbox floor test, `Landed` version 0 refused, client malformed-entry check, `pilot.rs` module doc)
 - 2026-12-13 task 1 sub-step 1 merged on main; wire pin re-taken with zombie's chase flag; B-HDOSFV24TISTWNTZ closed
+- 2026-12-14 PLAN and DESIGN name rtt-100 alone and the renamed impaired walk test, as predict-walk dropped each-way-100
