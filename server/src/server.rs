@@ -104,8 +104,8 @@ pub struct Server {
 impl Server {
     /// Starts the server, which proves to every client that it holds `key`, and sends a client that
     /// asks for its content the shared payload the block keeps. Open and validate the world in
-    /// `data` before binding; only creation uses the supplied seeds, time and spawns. Options the content's own checks refuse are refused here too, before
-    /// anything starts: a palette, a worldgen or a habitus the code cannot run.
+    /// `data` before binding; only creation uses the supplied seeds, time and spawns. Refuse
+    /// a palette, worldgen or habitus the code cannot run before starting anything.
     pub fn start(
         mut options: ServerOptions,
         content: &SharedContent,
@@ -154,6 +154,12 @@ impl Server {
                 )
             })?;
         }
+        Self::serve(Block { shared, sim, workshops }, file, key)
+    }
+
+    pub(crate) fn serve(block: Block, file: WorldFile, key: &Credential) -> io::Result<Self> {
+        let Block { shared, sim, workshops } = block;
+        let options = &shared.options;
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)

@@ -275,18 +275,31 @@ fn one_slot_per_chunk_and_no_heap_scratch() {
 const CHILD_FOLDER: &str = "MORK_TEST_PUBLISH_FOLDER";
 const CHILD_PHASE: &str = "MORK_TEST_PUBLISH_PHASE";
 
-fn hold(phase: &str) {
-    if std::env::var(CHILD_PHASE).expect("phase") == phase {
-        println!("\nheld:{phase}");
-        io::stdout().flush().expect("signal parent");
-        let _ = io::stdin().read_exact(&mut [0]);
-        panic!("parent went away");
+pub(crate) fn child_folder() -> Option<PathBuf> {
+    std::env::var_os(CHILD_FOLDER).map(PathBuf::from)
+}
+
+pub(crate) fn child_phase() -> String {
+    std::env::var(CHILD_PHASE).expect("phase")
+}
+
+pub(crate) fn hold(phase: &str) {
+    if child_phase() == phase {
+        block_writer(phase, || {});
     }
 }
 
-fn kill_at(folder: &Path, phase: &'static str) {
+pub(crate) fn block_writer(phase: &str, at_barrier: impl FnOnce()) {
+    println!("\nheld:{phase}");
+    io::stdout().flush().expect("signal parent");
+    at_barrier();
+    let _ = io::stdin().read_exact(&mut [0]);
+    panic!("parent went away");
+}
+
+pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bool) {
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "storage::tests::crash_at_publication", "--nocapture"])
+        .args(["--exact", test, "--nocapture"])
         .env(CHILD_FOLDER, folder)
         .env(CHILD_PHASE, phase)
         .stdin(Stdio::piped())
@@ -299,24 +312,32 @@ fn kill_at(folder: &Path, phase: &'static str) {
         let marker = format!("held:{phase}");
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             if line == marker {
-                send.send(()).expect("notify");
-                break;
+                let _ = send.send(());
             }
         }
     });
-    let held = receive.recv_timeout(Duration::from_secs(30));
-    let killed = child.kill();
+    let held = receive.recv_timeout(Duration::from_secs(30)); // wall: guard
+    // EOF without a parent kill proves that a blocked writer cannot keep the process alive.
+    let ended =
+        !kill && matches!(receive.recv_timeout(Duration::from_secs(30)), Err(mpsc::RecvTimeoutError::Disconnected)); // wall: guard
+    if !ended {
+        let _ = child.kill();
+    }
     let status = child.wait().expect("reap writer");
     reader.join().expect("reader");
     held.expect("writer reached its barrier");
-    killed.expect("killed");
-    assert!(!status.success());
+    if kill {
+        assert!(!status.success());
+    } else {
+        assert!(ended);
+        assert_eq!(status.code(), Some(1));
+    }
 }
 
 #[test]
 fn crash_at_publication() {
-    if let Some(folder) = std::env::var_os(CHILD_FOLDER) {
-        let (mut file, mut store) = open(Path::new(&folder));
+    if let Some(folder) = child_folder() {
+        let (mut file, mut store) = open(&folder);
         change(&mut store);
         file.capture(&mut store, NEW);
         file.at = hold;
@@ -327,9 +348,9 @@ fn crash_at_publication() {
     let folder = dir.path();
     first(folder);
     let (_, mut expected) = open(folder);
-    kill_at(folder, "partial");
+    run_child(folder, "storage::tests::crash_at_publication", "partial", true);
     compare(folder, &expected, OLD);
     change(&mut expected);
-    kill_at(folder, "replaced");
+    run_child(folder, "storage::tests::crash_at_publication", "replaced", true);
     compare(folder, &expected, NEW);
 }

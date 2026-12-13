@@ -12,6 +12,9 @@ use crate::sim::Sim;
 const WINDOW: Duration = Duration::from_secs(60);
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 struct Slot {
     file: Option<WorldFile>,
@@ -26,6 +29,8 @@ pub(crate) struct Exchange {
     changed: Condvar,
     watch: Mutex<Watch>,
     alarm: Condvar,
+    #[cfg(test)]
+    pub(crate) first_period_elapsed: bool,
 }
 
 #[derive(Default)]
@@ -96,6 +101,13 @@ impl Exchange {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn expire(&self) {
+        // Advance through both the deadline and the emergency cleanup grace, without sleeping.
+        let now = Instant::now(); // wall: synthetic
+        assert!(self.arm(now.checked_sub(EXIT_GRACE).expect("synthetic expiry")));
+    }
+
     pub(crate) fn fail(&self) {
         self.watch.lock().expect("watch").failed = true;
         self.alarm.notify_one();
@@ -113,13 +125,17 @@ impl Exchange {
         let mut watch = self.watch.lock().expect("watch");
         while !watch.finished {
             if watch.failed || watch.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                let now = Instant::now();
+                let exit = watch.deadline.unwrap_or(now).min(now) + EXIT_GRACE;
                 watch.failed = true;
                 drop(watch);
                 // No I/O, runtime waits or joins on this path. Even a stuck cleanup must exit.
                 shared.signal_stop();
                 let watch = self.watch.lock().expect("watch");
-                let (watch, _) =
-                    self.alarm.wait_timeout_while(watch, EXIT_GRACE, |watch| !watch.finished).expect("watch");
+                let (watch, _) = self
+                    .alarm
+                    .wait_timeout_while(watch, exit.saturating_duration_since(Instant::now()), |watch| !watch.finished)
+                    .expect("watch");
                 if !watch.finished {
                     std::process::exit(1);
                 }
@@ -150,8 +166,12 @@ impl Schedule {
         now.max(due) < self.deadline()
     }
 
+    fn in_time(&self, now: Instant) -> bool {
+        now < self.deadline()
+    }
+
     fn complete(&mut self, now: Instant, success: bool) -> bool {
-        if now >= self.deadline() || (!success && self.retry) {
+        if !self.in_time(now) || (!success && self.retry) {
             return false;
         }
         self.retry = !success;
@@ -175,7 +195,15 @@ pub(crate) struct Saves<'a> {
 impl<'a> Saves<'a> {
     pub(crate) fn launch(shared: &'a Shared, file: WorldFile, start: Instant) -> Self {
         let period = Duration::from_secs(shared.options.content.world.checkpoint_s.into());
-        let schedule = Schedule { confirmed: start, captured: start, period, retry: false };
+        #[cfg(not(test))]
+        let captured = start;
+        #[cfg(test)]
+        let captured = if shared.saves.first_period_elapsed {
+            start.checked_sub(period).expect("synthetic period")
+        } else {
+            start
+        };
+        let schedule = Schedule { confirmed: start, captured, period, retry: false };
         assert!(shared.saves.arm(schedule.deadline()));
         Self { shared, schedule, file: Some(file) }
     }
@@ -204,7 +232,7 @@ impl<'a> Saves<'a> {
     }
 
     pub(crate) fn in_time(&self, now: Instant) -> bool {
-        now < self.schedule.deadline()
+        self.schedule.in_time(now)
     }
 
     fn capture(&mut self, sim: &mut Sim, tick: u64, stopped_at: Option<u64>) -> bool {

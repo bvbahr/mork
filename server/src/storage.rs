@@ -13,7 +13,7 @@ use mork_core::world::store::{ChunkStore, SavedChunk};
 
 mod codec;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) mod writer;
 
 #[derive(Clone, Copy)]
@@ -107,7 +107,7 @@ pub struct WorldFile {
     pub(crate) image: Image,
     pub(crate) created: bool,
     #[cfg(test)]
-    at: fn(&str),
+    pub(crate) at: fn(&str),
 }
 
 impl WorldFile {

@@ -1500,6 +1500,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 }
 
 #[cfg(test)]
+mod restart;
+
+#[cfg(test)]
 mod tests {
     use std::pin::pin;
     use std::sync::atomic::AtomicBool;
