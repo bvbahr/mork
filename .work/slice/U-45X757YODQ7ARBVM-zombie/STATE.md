@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777 runs main ccc26dd1 with the one-fixed zombie and a kept world; build the client from ccc26dd1 and load content/sets/demo-zombie so the hash matches. One-fixed is where the zombie is placed when the world is created; a restart keeps where it went, it does not reset it. Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
+Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server gpc21:7777 runs main cdd98eaa with content set demo-zombie and a kept world; build the client from cdd98eaa and load content/sets/demo-zombie so the hash matches. Meanwhile tasks 2-4 (engineering, not owner-gated) proceed: task 2 started.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
