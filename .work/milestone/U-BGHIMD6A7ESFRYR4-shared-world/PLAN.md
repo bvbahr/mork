@@ -48,7 +48,7 @@ Done when: conformance holds in CI; a client draws composed humanoids within bud
 ### 4. world — the server streams one world [1] (after 0 and 1)
 Headless. The server generates from the terrain seed (D-FM5HROUS7T3JWQNK, D-BRJGP6EVDI7UABQI) and streams seed
 plus edits to clients, with hash checks and refetch after a gap (D-X64KZJS6PXJEYSZI). Edits are stored as the
-save will hold them: an edited chunk whole, versioned (D-XKHGXTMKAA3T5NQO), so slice 11 only serialises. Until
+save holds them: an edited chunk whole, versioned (D-XKHGXTMKAA3T5NQO). Until
 slice 5's announcement lands, the session block is sized from a stub announcement.
 Done when: scripted clients agree on every chunk hash after edits, also under loss.
 
@@ -153,8 +153,9 @@ screen, with shots.
 
 ### 11b. persist — the world survives a restart [8] (after 5b, 10 and 11a)
 The server saves and restores with save-format, worldgen and structural content identity (D-D6P6OYIFXHKOTV7Z,
-D-2SMYAVH65PNJUJ37) and refuses a mismatch with a message saying why; changed chunks and characters are flushed
-periodically, so a crash loses at most the last minute (D-NBS3LU6YPYZ5Y76P).
+D-2SMYAVH65PNJUJ37), validating and restoring before serving and refusing a mismatch with a message saying why. It
+publishes one bounded checkpoint image—edited chunks, characters, live mobs and game time—periodically and on stop,
+enforcing the confirmed-cut deadline so a crash loses at most the last minute (D-NBS3LU6YPYZ5Y76P).
 Done when: scenario tests cover restore, each identity mismatch, a crash mid-flush and a restart.
 
 ### 12. zombie — one zombie hunts [6] (after 3, 6 and 10)
