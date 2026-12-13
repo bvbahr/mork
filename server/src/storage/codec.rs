@@ -24,10 +24,12 @@ type Scratch = [u8; size_of::<Blocks>()];
 struct Stream<T> {
     file: T,
     checksum: u64,
+    bytes: u64,
 }
 
 impl<T> Stream<T> {
     fn include(&mut self, bytes: &[u8]) {
+        self.bytes += bytes.len() as u64;
         self.checksum = bytes.iter().copied().fold(self.checksum, fnv1a_step);
     }
 }
@@ -79,8 +81,8 @@ impl<T: Read> Stream<T> {
     }
 }
 
-pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce()) -> io::Result<()> {
-    let mut out = Stream { file, checksum: OFFSET_BASIS };
+pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce()) -> io::Result<u64> {
+    let mut out = Stream { file, checksum: OFFSET_BASIS, bytes: 0 };
     out.put(MAGIC)?;
     out.put(&FORMAT.to_le_bytes())?;
     out.put(&WORLDGEN_VERSION.to_le_bytes())?;
@@ -128,7 +130,9 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce()) -> 
         out.put(&state.pitch.to_le_bytes())?;
         out.put(&(state.mode as u32).to_le_bytes())?;
     }
-    out.file.write_all(&out.checksum.to_le_bytes())
+    let trailer = out.checksum.to_le_bytes();
+    out.file.write_all(&trailer)?;
+    Ok(out.bytes + trailer.len() as u64)
 }
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -153,7 +157,7 @@ pub(super) fn read(
     structural: u64,
     room: Room,
 ) -> io::Result<(Image, ChunkStore)> {
-    let mut input = Stream { file, checksum: OFFSET_BASIS };
+    let mut input = Stream { file, checksum: OFFSET_BASIS, bytes: 0 };
     if &input.take()? != MAGIC {
         return Err(invalid("not a world save"));
     }

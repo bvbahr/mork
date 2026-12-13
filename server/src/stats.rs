@@ -84,6 +84,14 @@ pub struct ServerStats {
     /// A generation thread's CPU on each job it built (`thread_cpu::CLOCK`). A job whose CPU the
     /// system would not tell is not counted, so this may count fewer than `generation_jobs`.
     pub generation_work: Distribution,
+    /// Running and final cuts only. Startup publication precedes the scheduler.
+    pub checkpoint_capture_cpu: Distribution,
+    pub checkpoint_writer_wall: Distribution,
+    pub checkpoint_bytes: u64,
+    pub checkpoint_failures: u64,
+    /// Age of the previous confirmed boundary as each periodic result reached the sim.
+    pub checkpoint_age: Distribution,
+    pub confirmed_game_ms: u64,
     pub sessions_started: u64,
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
@@ -207,6 +215,12 @@ pub(crate) struct Counters {
     busy_wall: Histogram,
     jobs: AtomicU64,
     work: Histogram,
+    checkpoint_capture_cpu: Histogram,
+    checkpoint_writer_wall: Histogram,
+    checkpoint_age: Histogram,
+    checkpoint_bytes: AtomicU64,
+    checkpoint_failures: AtomicU64,
+    confirmed_game_ms: AtomicU64,
     want_pushbacks: AtomicU64,
     input_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
@@ -258,6 +272,12 @@ impl Default for Counters {
             busy_wall: Histogram::default(),
             jobs: AtomicU64::default(),
             work: Histogram::default(),
+            checkpoint_capture_cpu: Histogram::default(),
+            checkpoint_writer_wall: Histogram::default(),
+            checkpoint_age: Histogram::default(),
+            checkpoint_bytes: AtomicU64::default(),
+            checkpoint_failures: AtomicU64::default(),
+            confirmed_game_ms: AtomicU64::default(),
             want_pushbacks: AtomicU64::default(),
             input_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
@@ -301,6 +321,33 @@ impl Default for Counters {
 }
 
 impl Counters {
+    pub(crate) fn captured(&self, cpu: Option<Duration>) {
+        if let Some(cpu) = cpu {
+            self.checkpoint_capture_cpu.record(cpu);
+        }
+    }
+
+    pub(crate) fn published(&self, wall: Duration, bytes: Option<u64>) {
+        self.checkpoint_writer_wall.record(wall);
+        if let Some(bytes) = bytes {
+            self.checkpoint_bytes.fetch_add(bytes, Relaxed);
+        } else {
+            self.checkpoint_failures.fetch_add(1, Relaxed);
+        }
+    }
+
+    pub(crate) fn checkpoint_age(&self, age: Duration) {
+        self.checkpoint_age.record(age);
+    }
+
+    pub(crate) fn confirm(&self, game_ms: u64) {
+        self.confirmed_game_ms.store(game_ms, Relaxed);
+    }
+
+    pub(crate) fn confirmed_game_ms(&self) -> u64 {
+        self.confirmed_game_ms.load(Relaxed)
+    }
+
     /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU, or
     /// its clock ran back.
     pub(crate) fn record_tick(&self, lateness: Duration, busy_cpu: Option<Duration>, busy_wall: Duration, missed: u64) {
@@ -463,6 +510,12 @@ impl Counters {
             busy_wall: self.busy_wall.snapshot(),
             generation_jobs: self.jobs.load(Relaxed),
             generation_work: self.work.snapshot(),
+            checkpoint_capture_cpu: self.checkpoint_capture_cpu.snapshot(),
+            checkpoint_writer_wall: self.checkpoint_writer_wall.snapshot(),
+            checkpoint_age: self.checkpoint_age.snapshot(),
+            checkpoint_bytes: self.checkpoint_bytes.load(Relaxed),
+            checkpoint_failures: self.checkpoint_failures.load(Relaxed),
+            confirmed_game_ms: self.confirmed_game_ms(),
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
@@ -517,6 +570,14 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
         writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
         writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.generation_jobs, self.generation_work)?;
+        writeln!(
+            f,
+            "checkpoints: bytes {} failures {} confirmed game ms {}",
+            self.checkpoint_bytes, self.checkpoint_failures, self.confirmed_game_ms
+        )?;
+        writeln!(f, "checkpoint capture [{}]: {}", thread_cpu::CLOCK, self.checkpoint_capture_cpu)?;
+        writeln!(f, "checkpoint writer [{}]: {}", clock::WALL, self.checkpoint_writer_wall)?;
+        writeln!(f, "checkpoint age at periodic result [{}]: {}", clock::WALL, self.checkpoint_age)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",

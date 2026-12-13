@@ -1,6 +1,6 @@
 # Plan
 
-The independent storage tracer is complete. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
+The storage and playable tracers are complete locally; CI and independent review precede handoff. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
 
 ## Steps
 
@@ -13,7 +13,7 @@ The independent storage tracer is complete. The owner chose mob continuity and o
 
   Done when: a real edit survives reopen, all checks above pass and the crash pair returns exactly the old then the new image, never mixed. No alternate codec, temporary gameplay mode or demo handoff.
 
-- [ ] **2. Playable tracer — build, stop, restart, rejoin.** Size and pin the complete format including live mobs. Place content mobs only on creation. Wire the storage path through validated startup before listening, both seeds, clock, sky rebuild, live character projection with exact duration and kit, periodic worker and final stop. Isolate test and trial worlds. Extend the kit/rejoin scenario with a real edit and restart. Test a valid non-spawn kit in-module.
+- [x] **2. Playable tracer — build, stop, restart, rejoin.** Size and pin the complete format including live mobs. Place content mobs only on creation. Wire the storage path through validated startup before listening, both seeds, clock, sky rebuild, live character projection with exact duration and kit, periodic worker and final stop. Isolate test and trial worlds. Extend the kit/rejoin scenario with a real edit and restart. Test a valid non-spawn kit in-module.
 
   Done when: a clean restart returns edited blocks and version, changed position, yaw, kit and hand to the same key; another key starts fresh. Prove mob continuity: move a content mob, remove another and create one at the desk; repeat with zero survivors. Persistence returns exactly the saved population and movement states, no duplicate or resurrected spawn. Exercise the three identity refusals before listening. Check frozen storage and allocation on the playable path.
 

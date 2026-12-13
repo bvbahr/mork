@@ -260,6 +260,12 @@ impl Server {
     pub fn stop(self) -> io::Result<ServerStats> {
         let Self { runtime, shared, link, accepting, threads, supervisor, .. } = self;
         shared.stop();
+        if !shared.saves.drained() {
+            (shared.options.log)(format_args!(
+                "Checkpoint failed or expired; last confirmed game time {} ms. Play stopped. Check storage before restarting.",
+                shared.stats.confirmed_game_ms()
+            ));
+        }
         // A task that panicked has already aborted the process; there is nothing to report here.
         let _ = runtime.block_on(accepting);
         for thread in threads {

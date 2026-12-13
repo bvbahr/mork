@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-PLAN task 2: finish terminal diagnostics, then rerun the gates before handoff.
+Task 2 complete locally. Lead: independent review, dispatched CI and suite-time comparison before demo/manual and direction review. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -60,6 +60,8 @@ PLAN task 2: finish terminal diagnostics, then rerun the gates before handoff.
 - Task 2 pre-demo proof: `cargo test -p mork-server --lib -- storage:: sim::restart` passed (10). The child ran the serving threads with a seated actor and the initial request period already elapsed. Kills at partial draft and just after replacement recovered respectively the old and new roof/version, character position, hand and play. Expiring the independent supervisor at a held partial draft, in play and at final stop, exited 1 without a parent kill; each retained the old cut. Synthetic instants covered equality, late wake, overrun and late result. Making the draft name a directory exercised retry success, repeated failure, final failure and the last confirmed cut. First full check and unmeasured test passed before the synthetic grace adjustment (984 passed, 11 skipped).
 
 - Task 2 frozen path: `storage::writer::tests::the_playable_block_and_repeated_worker_handoffs_stay_frozen` measured exact declared block plus native paths and no sim or writer allocations across three synthetic periods and final publication in a long directory. All 11 storage/restart tests passed. Windows GNU `cargo check -p mork-server` passed with the project's Zig wrappers; Windows execution awaits CI.
+
+- Final task 2 gates: `mise run check` passed (33 s; earlier attempts 68 s and 76 s exceeded 60 s under concurrent load, unchanged budget); `mise run test` passed (117 s unmeasured, 229 s with builds; 985 passed, 11 skipped); `dp check` passed. Windows GNU cargo check passed; an extra cross-target clippy with warnings denied stopped at the pre-existing `core/src/net/trust.rs#owner_only` unnecessary-wraps warning. [Focused tests and local gate summaries](http://10.11.1.21:8765/_/s/ss5pe3dkhr).
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
@@ -82,3 +84,4 @@ PLAN task 2: finish terminal diagnostics, then rerun the gates before handoff.
 - 2026-12-13 Task 2 integrated the full checkpoint: startup before bind, creation-only placement, one writer and supervisor, stop through final publication and isolated scenario worlds.
 - 2026-12-13 Added event-controlled child proof in the server library so controls stay out of shipped builds; the test ledger now includes library tests.
 - 2026-12-13 Kept native publication paths inside the frozen allocation, with the system calls isolated in the core.
+- 2026-12-13 Task 2 complete locally. The world lock survives the worker join; stop reports failure and last confirmed game time before waiting on a blocked writer. Added capture CPU, writer time, confirmed game time, bytes, failures and periodic result age to server counters.

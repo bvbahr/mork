@@ -67,6 +67,7 @@ fn the_playable_block_and_repeated_worker_handoffs_stay_frozen() {
         assert_eq!(thread_allocations(), before);
         assert_eq!(worker.join().expect("writer"), 0);
     });
+    assert!(shared.saves.finish());
 }
 
 #[test]
@@ -108,6 +109,7 @@ fn a_periodic_error_retries_once_but_final_publication_is_required() {
             }
             shared.saves.close();
         });
+        assert!(shared.saves.finish());
         let (file, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert_eq!(file.cut().stopped_at.is_some(), repair && !fail_stop);
         let tick = if fail_stop { 2 } else { 3 };

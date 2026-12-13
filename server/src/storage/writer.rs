@@ -1,6 +1,6 @@
 //! One image moves between sim and writer. Neither capture nor publication holds the exchange
 //! lock. The supervisor never needs that lock, even if a thread stops making progress.
-use std::io;
+use mork_core::thread_cpu;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -19,7 +19,7 @@ mod tests;
 struct Slot {
     file: Option<WorldFile>,
     requested: bool,
-    error: Option<io::Error>,
+    success: bool,
     closed: bool,
 }
 
@@ -37,6 +37,7 @@ pub(crate) struct Exchange {
 struct Watch {
     deadline: Option<Instant>,
     failed: bool,
+    sim_done: bool,
     finished: bool,
 }
 
@@ -53,7 +54,9 @@ impl Exchange {
             let mut file = slot.file.take().expect("request owns the image");
             slot.requested = false;
             drop(slot);
+            let started = Instant::now();
             let result = file.publish();
+            shared.stats.published(started.elapsed(), result.as_ref().ok().copied());
             if let Err(error) = &result {
                 (shared.options.log)(format_args!(
                     "Cannot save {}: {error}. Check storage and permissions.",
@@ -61,7 +64,7 @@ impl Exchange {
                 ));
             }
             let mut slot = self.slot.lock().expect("exchange");
-            slot.error = result.err();
+            slot.success = result.is_ok();
             slot.file = Some(file);
             self.changed.notify_one();
         }
@@ -83,12 +86,21 @@ impl Exchange {
             }
             slot = self.changed.wait(slot).expect("exchange");
         }
-        Some((slot.file.take().expect("returned"), slot.error.take().is_none()))
+        Some((slot.file.take().expect("returned"), slot.success))
     }
 
     pub(crate) fn close(&self) {
         self.slot.lock().expect("exchange").closed = true;
         self.changed.notify_all();
+        self.watch.lock().expect("watch").sim_done = true;
+        self.alarm.notify_all();
+    }
+
+    /// The process owner can report expiry even when the writer cannot return to its join.
+    pub(crate) fn drained(&self) -> bool {
+        let watch = self.watch.lock().expect("watch");
+        let watch = self.alarm.wait_while(watch, |watch| !watch.failed && !watch.sim_done).expect("watch");
+        !watch.failed
     }
 
     fn arm(&self, deadline: Instant) -> bool {
@@ -97,7 +109,7 @@ impl Exchange {
             return false;
         }
         watch.deadline = Some(deadline);
-        self.alarm.notify_one();
+        self.alarm.notify_all();
         true
     }
 
@@ -110,11 +122,14 @@ impl Exchange {
 
     pub(crate) fn fail(&self) {
         self.watch.lock().expect("watch").failed = true;
-        self.alarm.notify_one();
+        self.alarm.notify_all();
     }
 
     /// Remain armed through shutdown, including runtime cleanup and worker joins.
     pub(crate) fn finish(&self) -> bool {
+        // The writer is joined. Release the world outside the mutex, still under supervision.
+        let file = self.slot.lock().expect("exchange").file.take();
+        drop(file);
         let mut watch = self.watch.lock().expect("watch");
         watch.finished = true;
         self.alarm.notify_one();
@@ -128,6 +143,7 @@ impl Exchange {
                 let now = Instant::now();
                 let exit = watch.deadline.unwrap_or(now).min(now) + EXIT_GRACE;
                 watch.failed = true;
+                self.alarm.notify_all();
                 drop(watch);
                 // No I/O, runtime waits or joins on this path. Even a stuck cleanup must exit.
                 shared.signal_stop();
@@ -192,6 +208,15 @@ pub(crate) struct Saves<'a> {
     file: Option<WorldFile>,
 }
 
+impl Drop for Saves<'_> {
+    fn drop(&mut self) {
+        // If the writer owns the file it returns it to this same slot on completion.
+        if let Some(file) = self.file.take() {
+            self.shared.saves.slot.lock().expect("exchange").file = Some(file);
+        }
+    }
+}
+
 impl<'a> Saves<'a> {
     pub(crate) fn launch(shared: &'a Shared, file: WorldFile, start: Instant) -> Self {
         let period = Duration::from_secs(shared.options.content.world.checkpoint_s.into());
@@ -204,6 +229,7 @@ impl<'a> Saves<'a> {
             start
         };
         let schedule = Schedule { confirmed: start, captured, period, retry: false };
+        shared.stats.confirm(file.cut().game_ms);
         assert!(shared.saves.arm(schedule.deadline()));
         Self { shared, schedule, file: Some(file) }
     }
@@ -212,12 +238,18 @@ impl<'a> Saves<'a> {
         if self.file.is_none()
             && let Some((file, success)) = self.shared.saves.receive(drain)
         {
+            let game_ms = file.cut().game_ms;
             self.file = Some(file);
-            if !self.schedule.complete(Instant::now(), success) {
+            let now = Instant::now();
+            self.shared.stats.checkpoint_age(now.saturating_duration_since(self.schedule.confirmed));
+            if !self.schedule.complete(now, success) {
                 return false;
             }
-            if !drain && success && !self.shared.saves.arm(self.schedule.deadline()) {
-                return false;
+            if success {
+                if !drain && !self.shared.saves.arm(self.schedule.deadline()) {
+                    return false;
+                }
+                self.shared.stats.confirm(game_ms);
             }
         }
         true
@@ -243,7 +275,9 @@ impl<'a> Saves<'a> {
             return false;
         };
         let mut file = self.file.take().expect("capture owns the image");
+        let started = thread_cpu::used();
         sim.capture(&mut file, tick, Cut { game_ms, stopped_at });
+        self.shared.stats.captured(thread_cpu::since(started));
         self.shared.saves.send(file);
         true
     }
@@ -266,6 +300,14 @@ impl<'a> Saves<'a> {
         let Ok(stamp) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
             return false;
         };
-        self.capture(sim, tick, Some(stamp.as_secs())) && self.shared.saves.receive(true).is_some_and(|(_, ok)| ok)
+        if !self.capture(sim, tick, Some(stamp.as_secs())) {
+            return false;
+        }
+        let (file, success) = self.shared.saves.receive(true).expect("drained");
+        if success {
+            self.shared.stats.confirm(file.cut().game_ms);
+        }
+        self.file = Some(file);
+        success
     }
 }

@@ -202,9 +202,9 @@ impl WorldFile {
     }
 
     /// Writer only. A directory sync failure is a failure even though the name has changed.
-    pub fn publish(&mut self) -> io::Result<()> {
+    pub fn publish(&mut self) -> io::Result<u64> {
         let mut file = self.publication.create_draft()?;
-        codec::write(&mut file, &self.image, || {
+        let bytes = codec::write(&mut file, &self.image, || {
             #[cfg(test)]
             (self.at)("partial");
         })?;
@@ -215,6 +215,6 @@ impl WorldFile {
         (self.at)("replaced");
         #[cfg(unix)]
         self.directory.sync_all()?;
-        Ok(())
+        Ok(bytes)
     }
 }
