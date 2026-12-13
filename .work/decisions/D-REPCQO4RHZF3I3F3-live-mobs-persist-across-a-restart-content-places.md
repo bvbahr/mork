@@ -7,6 +7,7 @@ read_if:
 refs:
   - server/src/block.rs#from_world
   - server/src/sim.rs#spawn_content_mobs
+  - server/src/sim.rs#restore
 ---
 
 # D-REPCQO4RHZF3I3F3 Live mobs persist across a restart; content places mobs only in a new world
@@ -18,7 +19,7 @@ Before slice persist, content placed mobs at every start. The owner chose their 
 Content places mobs only when a world is created. A restart restores the live mobs, their kinds and movement states, desk additions and removals included, and an empty saved set restores none.
 
 ## Why
-A world that survives a restart should not reroll what lives in it: placing content mobs again on each start would bring back the ones players killed and duplicate the rest. Restoring the saved set makes a restart invisible to play.
+The rejected option was to respawn mobs from content on each start. That would bring back the mobs players killed and lose the ones the desk added at runtime. Persisting the live set keeps both the kills and the moves, so a restart is invisible to play.
 
 ## Consequences
 Changing content's mob placement affects new worlds only; mob room is part of the save's declared capacities.

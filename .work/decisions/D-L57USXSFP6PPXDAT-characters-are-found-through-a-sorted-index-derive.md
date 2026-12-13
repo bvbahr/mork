@@ -18,7 +18,8 @@ While a takeover waits, the sim looks a player's character up every tick; rows c
 Characters are found through a sorted vector of row ids ordered by full fingerprint, sized with the table and counted in its bytes. It is derived: kept through creation and replacement, rebuilt from the rows on load, never saved.
 
 ## Why
-Lookups outnumber row changes by far, so moving part of the index at a creation buys a bisection on every probe, with no hash growth or tombstones in a frozen block. Saving a second ordering would give the save two truths that could disagree; rebuilding from the rows keeps the rows the only one. At MAX_CHARACTERS (4096) a probe takes at most 13 comparisons, and churn through repeated saves allocates nothing.
+Lookups outnumber row changes by far, so moving part of the index at a creation buys a bisection on every probe, with no hash growth or tombstones in a frozen block. Saving a second ordering would give the save two truths that could disagree; rebuilding from the rows keeps the rows the only one.
 
 ## Consequences
+The tests hold the bound: at MAX_CHARACTERS (4096) a probe takes at most 13 comparisons, and churn through repeated saves allocates nothing.
 A replacement still scans the table once for the least played row, for strangers only; that scan, not lookup, is what a larger capacity would weigh.

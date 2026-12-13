@@ -7,6 +7,7 @@ read_if:
 refs:
   - server/src/storage/writer.rs#Schedule
   - server/src/storage/writer.rs#finish
+  - server/src/server.rs#stop_and_report
 ---
 
 # D-XAZFWHP645BUTII7 A failed periodic save gets one retry inside its window, then play stops and the server exits unsuccessfully

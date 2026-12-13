@@ -19,7 +19,7 @@ D-NBS3LU6YPYZ5Y76P bounds a crash's loss to the last flush and asks for atomic w
 Every checkpoint is one image of the whole saved world, published by a single atomic replacement of one file. No part is replaced on its own.
 
 ## Why
-Independent replacements, a file per chunk or per character, can each be atomic and still restore a character and its terrain from different moments: a roof without the character who built it. One commit point restores exactly one boundary of play and leaves no orphans to collect. The price is rewriting unchanged data each period. On the reference machine a fully dirty cut at base capacity (1024 chunks, 8.4 MB) took 26.6 ms of writer wall time off the sim and 2.3 ms of capture on it; the shared world's ordinary cuts copied at most 260 chunks in at most 0.3 ms of capture. A 10 to 30 s period absorbs that.
+Independent replacements, a file per chunk or per character, can each be atomic and still restore a character and its terrain from different moments: a roof without the character who built it. One commit point restores exactly one boundary of play and leaves no orphans to collect. The price is rewriting unchanged data each period: a fully dirty cut at base capacity costs tens of ms off the sim and a few ms on it, which a 10 to 30 s period absorbs.
 
 ## Consequences
 Paging beyond the declared capacities, incremental saves or backups need a commit point of their own rather than per-part files. The capture's cost grows with the edited-chunk capacity and is outside the tick figures, so a larger capacity must be measured again.

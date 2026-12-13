@@ -7,6 +7,7 @@ read_if:
 refs:
   - server/src/storage/writer.rs#Schedule
   - server/src/storage/writer.rs#Saves
+  - server/src/storage/writer.rs#supervise
 ---
 
 # D-7QZAPFZY7MAYPD4P Checkpoints are paced from capture, and play at risk is judged from the last confirmed cut

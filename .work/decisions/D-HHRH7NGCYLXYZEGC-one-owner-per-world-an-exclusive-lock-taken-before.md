@@ -6,6 +6,7 @@ read_if:
 refs:
   - server/src/storage.rs#WorldLock
   - server/src/operator.rs#remove_character
+  - server/src/storage.rs#WorldFile
 ---
 
 # D-HHRH7NGCYLXYZEGC One owner per world: an exclusive lock taken before reading and held until the writer stops
