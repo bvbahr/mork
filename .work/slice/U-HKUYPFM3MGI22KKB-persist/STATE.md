@@ -53,10 +53,11 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
    - Alternative: stop play and exit unsuccessfully on the first write error.
 
 ## Next
-Start PLAN task 1, the independent storage tracer. The owner's two calls (mob continuity, write failure) are on /opt/coding/share/mork/drive-calls/2026-12-13-persist/2026-12-13-persist.ask.json; record both answers and update affected criteria before task 2; neither holds task 1.
+Finish task 1 with the locked codec, disk round trips and controlled publication crashes. Record both owner rulings before task 2.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Task 1 store: cargo test -p mork-core --lib world::store passed (8). Sentinel slots prove clean captures skip copying, including after a refused change at MAX.
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.

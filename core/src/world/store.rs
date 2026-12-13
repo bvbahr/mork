@@ -40,6 +40,8 @@ pub enum EditError {
     UnknownBlock,
     /// Every buffer holds an edited chunk already; the edit is refused, never the store grown.
     StoreFull,
+    /// A successor would wrap to the reserved version of untouched terrain.
+    VersionExhausted,
 }
 
 thread_local! {
@@ -87,7 +89,34 @@ fn topmost_below(from: i32, seed_top: i32, edited: impl Fn(i32) -> bool, mut is:
     NO_TOP
 }
 
+/// The persistent part of an edited slot. The position index and hash follow from these fields.
+#[derive(Clone)]
+pub struct SavedChunk {
+    pub pos: ChunkPos,
+    pub version: u32,
+    pub blocks: Box<Blocks>,
+}
+
+impl SavedChunk {
+    pub fn empty() -> Self {
+        Self { pos: ChunkPos::new(0, 0, 0), version: 0, blocks: air() }
+    }
+
+    pub const BYTES: usize = size_of::<Self>() + size_of::<Blocks>();
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestoreError {
+    InvalidPosition,
+    DuplicatePosition,
+    ZeroVersion,
+    UnknownBlock,
+    StoreFull,
+}
+
 struct Edited {
+    pos: ChunkPos,
+    dirty: bool,
     version: u32,
     hash: u64,
     blocks: Box<Blocks>,
@@ -114,7 +143,9 @@ impl ChunkStore {
             worldgen,
             kinds,
             index: PosTable::new(capacity),
-            chunks: (0..capacity).map(|_| Edited { version: 0, hash: 0, blocks: air() }).collect(),
+            chunks: (0..capacity)
+                .map(|_| Edited { pos: ChunkPos::new(0, 0, 0), dirty: false, version: 0, hash: 0, blocks: air() })
+                .collect(),
             used: 0,
         }
     }
@@ -134,6 +165,46 @@ impl ChunkStore {
 
     pub fn edited_chunks(&self) -> usize {
         self.used
+    }
+
+    /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
+    /// mark the next cut even if the worker has not finished writing this one.
+    pub fn capture(&mut self, image: &mut [SavedChunk]) -> usize {
+        let slots = &mut image[..self.used];
+        for (chunk, saved) in self.chunks.iter_mut().zip(slots) {
+            if chunk.dirty {
+                saved.pos = chunk.pos;
+                saved.version = chunk.version;
+                saved.blocks.copy_from_slice(&*chunk.blocks);
+                chunk.dirty = false;
+            }
+        }
+        self.used
+    }
+
+    /// Append in image order at startup. The image already holds this slot, so it starts clean.
+    pub fn restore(&mut self, saved: &SavedChunk) -> Result<(), RestoreError> {
+        if !saved.pos.in_world() {
+            return Err(RestoreError::InvalidPosition);
+        }
+        if self.index.get(saved.pos).is_some() {
+            return Err(RestoreError::DuplicatePosition);
+        }
+        if saved.version == 0 {
+            return Err(RestoreError::ZeroVersion);
+        }
+        if saved.blocks.iter().any(|&block| u32::from(block) >= self.kinds) {
+            return Err(RestoreError::UnknownBlock);
+        }
+        let chunk = self.chunks.get_mut(self.used).ok_or(RestoreError::StoreFull)?;
+        let slot = u32::try_from(self.used).map_err(|_| RestoreError::StoreFull)?;
+        self.index.insert(saved.pos, slot).map_err(|_| RestoreError::StoreFull)?;
+        chunk.pos = saved.pos;
+        chunk.version = saved.version;
+        chunk.blocks.copy_from_slice(&*saved.blocks);
+        chunk.hash = chunk_hash(chunk.blocks.iter().copied());
+        self.used += 1;
+        Ok(())
     }
 
     fn edited(&self, pos: ChunkPos) -> Option<&Edited> {
@@ -211,7 +282,10 @@ impl ChunkStore {
             let slot = self.used;
             let buffer = self.chunks.get_mut(slot).ok_or(EditError::StoreFull)?;
             unedited(&mut buffer.blocks);
-            buffer.hash = chunk_hash(buffer.blocks.iter().copied());
+            if buffer.blocks[index] == block {
+                return Ok(None);
+            }
+            buffer.pos = pos;
             let tabled = u32::try_from(slot).map_err(|_| EditError::StoreFull)?;
             self.index.insert(pos, tabled).map_err(|_| EditError::StoreFull)?;
             self.used += 1;
@@ -221,8 +295,9 @@ impl ChunkStore {
         if chunk.blocks[index] == block {
             return Ok(None);
         }
+        chunk.version = chunk.version.checked_add(1).ok_or(EditError::VersionExhausted)?;
         chunk.blocks[index] = block;
-        chunk.version += 1;
+        chunk.dirty = true;
         chunk.hash = chunk_hash(chunk.blocks.iter().copied());
         let index = u16::try_from(index).expect("a chunk has fewer than 65536 voxels");
         Ok(Some(EditEvent { pos, version: chunk.version, index, block, hash: chunk.hash }))
@@ -276,6 +351,30 @@ mod tests {
         let next = VoxelPos::new(4, 4, 5);
         let again = store.edit(next, changing(next), |_| panic!("the chunk is in the store")).expect("room");
         assert_eq!(again.map(|event| event.version), Some(2));
+    }
+
+    #[test]
+    fn capture_refreshes_only_changes_and_exhaustion_is_clean() {
+        let mut store = store(2);
+        let mut image = [SavedChunk::empty(), SavedChunk::empty()];
+        let at = VoxelPos::new(0, 0, 0);
+        image[0].version = u32::MAX;
+        store.restore(&image[0]).expect("last version loads");
+        assert_eq!(store.restore(&image[0]), Err(RestoreError::DuplicatePosition));
+        let before = store.edited_state(at.chunk());
+        assert_eq!(edit(&mut store, at, AIR), Ok(None));
+        assert_eq!(edit(&mut store, at, test_block("stone")), Err(EditError::VersionExhausted));
+        assert_eq!(store.block(at), AIR);
+        assert_eq!(store.edited_state(at.chunk()), before);
+        let other = VoxelPos::new(-1, 0, 0);
+        edit(&mut store, other, changing(other)).expect("second slot");
+        image[0].version = 0; // A sentinel: capture must leave clean slots alone.
+        assert_eq!(store.capture(&mut image), 2);
+        assert_eq!(image[0].version, 0);
+        assert_eq!(image[1].version, 1);
+        image[1].version = 0;
+        store.capture(&mut image);
+        assert_eq!(image[1].version, 0);
     }
 
     #[test]

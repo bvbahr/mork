@@ -118,7 +118,7 @@ pub struct ServerStats {
     pub placings_applied: u64,
     /// Builds of players the rules every actor builds by denied, counted by reason (`Denied::index`).
     pub builds_denied: [u64; DENIALS],
-    /// Builds the rules allowed that found no room in the store for another edited chunk.
+    /// Builds the rules allowed but the store refused for lack of a slot or a successor version.
     pub builds_unstored: u64,
     /// Builds made while their player was stalled, as the sim cannot see what they would build on.
     pub builds_stalled: u64,

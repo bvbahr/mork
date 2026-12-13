@@ -1068,7 +1068,7 @@ impl Sim {
         let judged = judge(habitus, &options.blocks, build, actor, |at| residency.block(at), standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
             Err(denied) => shared.stats.build_denied(denied),
-            Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
+            Ok(Err(EditError::StoreFull | EditError::VersionExhausted)) => shared.stats.build_unstored(),
             // The rules allowed a change of a voxel the sim holds to a block the world has.
             Ok(Ok(Some(_))) => {
                 shared.stats.build_applied(build);
