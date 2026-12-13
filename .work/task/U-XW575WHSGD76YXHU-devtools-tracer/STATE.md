@@ -101,3 +101,4 @@ Awaiting the owner: judge the panel's position, words, keyboard cursor, return t
 - 2026-12-12 owner (2026-12-12, chat): tried the devtools; they work, but must be fully keyboard driven, each tool with its own key while the panel is open: task/devtools-keys (U-NXHPJVAQTWXE5BMW)
 - 2026-12-13 owner: flight descends on C, not Left Shift; Shift is for sprint (D-Q444HUINPIEZKE4O); branch task/descend-c
 - 2026-12-13 flight descend moved from Left Shift to C across held keys, windowed client, tests, README and unit docs; check and suite passed
+- 2026-12-13 flight descends on C merged at 6b84889d (CI 49128416419; merged check 36 s, suite 118 s)
