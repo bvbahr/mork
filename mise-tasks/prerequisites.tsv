@@ -31,6 +31,7 @@ node	cmd:node>=26.12	evaluates the TypeScript content (tools/content) and runs s
 typescript	cmd:tsc	type-checks the content and JavaScript	mise
 node types	tool:npm:@types/node	types the evaluator and fixture scripts use	mise
 cmake	cmd:cmake>=3.31	builds Luau's analyzer, which checks the UI mods	mise
+uv	cmd:uv	installs clang-tidy's Python package where the machine has no pipx	mise
 clang-tidy	cmd:clang-tidy	checks the client's C	mise
 shellcheck	cmd:shellcheck	checks the scripts	mise
 jactionlint	cmd:jactionlint	checks the CI workflow	mise
