@@ -181,6 +181,11 @@ impl Remotes {
         }
     }
 
+    /// Whether the frame under way has an actor yet to come: one past its count is ignored (`on_actor`).
+    pub const fn awaits_actor(&self) -> bool {
+        self.expecting > 0
+    }
+
     /// One actor of the frame, the player's own being `own`: its state is returned, and it is drawn as the others.
     pub fn on_actor(
         &mut self,

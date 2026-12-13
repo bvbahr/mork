@@ -3,9 +3,9 @@
 //! controls come in once a frame; whether an input goes with them, and the pose that follows, are the
 //! core's to say, so that no second sender or second replay is made anywhere.
 
-use mork_core::content::MorkHabitus;
+use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
-use mork_core::movement::{ActorState, Solids};
+use mork_core::movement::{ActorState, step_seconds};
 use mork_core::predict::{Base, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain};
 use mork_core::protocol::ActorsHeader;
 
@@ -36,6 +36,8 @@ pub struct Walking {
     predictor: Predictor,
     schedule: Schedule,
     stale_after_ticks: u32,
+    /// The kind of actor the player is, as the server last told it.
+    kind: Option<u8>,
     /// What the server last said of the player, the pose to show where it cannot be predicted from.
     told: Option<ActorState>,
     /// The tick the pose shown last is for.
@@ -48,6 +50,7 @@ impl Walking {
             predictor: Predictor::new(),
             schedule: Schedule::new(),
             stale_after_ticks: 0,
+            kind: None,
             told: None,
             shown_tick: None,
         }
@@ -55,34 +58,36 @@ impl Walking {
 
     /// A join, whose server lets an intent go on for `stale_after_ticks` steps: nothing of the last session is kept.
     pub fn begin_session(&mut self, stale_after_ticks: u32) {
-        self.predictor.begin_session();
-        self.schedule = Schedule::new();
-        self.stale_after_ticks = stale_after_ticks;
-        self.told = None;
-        self.shown_tick = None;
+        *self = Self { stale_after_ticks, ..Self::new() };
     }
 
     /// The server put the player somewhere or faced it: what was sent is of a place left, and no input is
-    /// stamped for a tick before the clock of the new placement.
+    /// stamped for a tick before the send horizon of the new placement, though one attempt for a clock holds still.
     pub fn restart(&mut self) {
         self.predictor.reset();
-        self.schedule = Schedule::new();
+        self.schedule.restart();
         self.told = None;
         self.shown_tick = None;
     }
 
     /// The session ended: nothing is replayed or stamped until the next welcome.
     pub fn end_session(&mut self) {
-        self.begin_session(0);
+        *self = Self::new();
     }
 
-    /// The rules of a step for a player of `habitus` on a server ticking at `tick_hz`.
-    pub fn rules<'a>(&self, habitus: &'a MorkHabitus, tick_hz: u32) -> Rules<'a> {
-        Rules {
-            habitus,
-            step_seconds: 1.0 / f32::from(u16::try_from(tick_hz).unwrap_or(u16::MAX).max(1)),
+    /// The server tells the player is an actor of `kind`, whose habitus its steps are of.
+    pub fn hear_kind(&mut self, kind: u8) {
+        self.kind = Some(kind);
+    }
+
+    /// The rules of a step for the player, on a server ticking at `tick_hz`; none until the server has told what
+    /// kind of actor the player is, nor for a kind the content has no habitus for.
+    pub fn rules<'a>(&self, habitus: &'a MorkHabitusTable, tick_hz: u32) -> Option<Rules<'a>> {
+        Some(Rules {
+            habitus: habitus.of(self.kind?)?,
+            step_seconds: step_seconds(tick_hz),
             stale_after_ticks: self.stale_after_ticks,
-        }
+        })
     }
 
     /// The attempt for `clock` (`Schedule::claim`).
@@ -147,23 +152,6 @@ impl Walking {
             counts: *self.predictor.counts(),
         }
     }
-}
-
-/// No world held: nothing is vouched for, and a replay that reads it stalls.
-pub struct Unheld;
-
-impl Solids for Unheld {
-    fn solid(&self, _voxel: [i32; 3]) -> bool {
-        true
-    }
-}
-
-impl Terrain for Unheld {
-    fn gap(&self) -> bool {
-        true
-    }
-
-    fn clear_gap(&self) {}
 }
 
 impl Default for Walking {

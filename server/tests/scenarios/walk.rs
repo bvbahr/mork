@@ -154,7 +154,6 @@ impl Way {
             client.want(pos);
         }
         self.hold_as_the_server_has_them(server, client);
-        client.stand_until_predicting();
     }
 
     /// Pumps until the client holds every chunk of the way as the server holds it, edits so far included.
@@ -189,7 +188,6 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let radius = f64::from(support::player_habitus().radius);
     let way = Way::lay(&server, &start.position);
     way.open(&server, &mut client);
-    let ready = client.view().prediction.counts;
 
     // It walks ahead of the server's word of each step, and no pose it is shown is past the wall.
     let played = play(&mut client, FORWARD, 75);
@@ -211,8 +209,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     println!("prediction after the wall: {counts:?}");
     assert!(counts.comparable > 0, "no replay was compared with what was shown: {counts:?}");
     assert!(counts.distance_max < AGREE_METRES, "a replay of the server's word differed by {} m", counts.distance_max);
-    let (stalls, jumps) = (counts.stalls - ready.stalls, counts.fallback_jumps - ready.fallback_jumps);
-    assert_eq!((stalls, jumps), (0, 0), "the world held was not enough to predict the walk: {counts:?}");
+    assert_eq!((counts.stalls, counts.fallback_jumps), (0, 0), "the world held was not enough to predict: {counts:?}");
 
     // It stands where it stopped once it stops asking to walk.
     let played = play(&mut client, STILL, 15);
@@ -242,7 +239,6 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
         WALL_X.flat_map(|x| (vz - 1..wall_z).map(move |z| VoxelPos::new(vx + x, ceiling_y, z))).collect();
     support::fill(server, &ceiling, support::lamp());
     way.hold_as_the_server_has_them(server, client);
-    client.stand_until_predicting();
 
     let ground = metres(&client.player().position);
     assert_eq!(

@@ -65,7 +65,7 @@ use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
-use crate::walking::{MorkPrediction, Showing, Unheld, Walking};
+use crate::walking::{MorkPrediction, Showing, Walking};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -761,7 +761,7 @@ pub struct CoreApi {
     walking: Walking,
     /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
     /// shown at is made from.
-    own_word: Option<(ActorsHeader, ActorWire)>,
+    own_word: Option<(ActorsHeader, ActorState)>,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
     skipping: u8,
     /// The actors of the last frame received from the server, for scripted-client tests (zero heap).
@@ -1327,9 +1327,11 @@ impl CoreApi {
             Err(error) => return Err(error),
         };
         let content = self.actors.content().expect("a connected player holds its content");
-        let rules = self.walking.rules(content.habitus.player(), tick_hz);
         let replica = self.replica.as_ref().expect("checked above");
-        if let Some(showing) = self.walking.extend(tick, &rules, &ReplicaTerrain::new(replica, &content.blocks)) {
+        let rules = self.walking.rules(&content.habitus, tick_hz);
+        let showing =
+            rules.and_then(|rules| self.walking.extend(tick, &rules, &ReplicaTerrain::new(replica, &content.blocks)));
+        if let Some(showing) = showing {
             self.show(&showing);
         }
         Ok(MorkWalked { outcome: MorkWalkOutcome::Sent, seq, tick })
@@ -1816,7 +1818,8 @@ impl CoreApi {
         }
         self.light_actor(wire, &wire.state);
         let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
-        let commit = if wire.id == own { self.own.commit() } else { None };
+        // Only an actor the frame still counts is heard, and the own actor's word with it (`Actors::on_actor`).
+        let commit = if wire.id == own && self.actors.awaits_actor() { self.own.commit() } else { None };
         if commit.is_some_and(|commit| commit.reset) {
             self.actors.reset_own();
             self.walking.restart();
@@ -1828,7 +1831,8 @@ impl CoreApi {
             (header.tick, state.position, state.velocity, u8::from(state.grounded), state.yaw, wire.wielded);
         player.told_position = state.position;
         // The pose it is shown at is made once for the pump, from the newest word (`show_own_word`).
-        self.own_word = Some((header, *wire));
+        self.own_word = Some((header, state));
+        self.walking.hear_kind(wire.kind);
         player.pitch = state.pitch;
         player.mode = state.mode;
         (player.applied_seq, player.applied_tick, player.refused_seq) =
@@ -1921,9 +1925,8 @@ impl CoreApi {
 
 impl CoreApi {
     /// Tells the light slots of an actor of the frame: its body from its kind's habitus, standing at `state`, and
-    /// the light of what it wields. The server's word of where an actor stands is the state of each but the
-    /// client's own, whose light is told again at the pose it is shown at (`show_own_word`), so that what it
-    /// carries lights the world where the player sees itself.
+    /// the light of what it wields. A frame tells of each actor once, at the pose the server says: the replica
+    /// counts the actors of the frame down, and one told twice would use up the place of another.
     fn light_actor(&mut self, wire: &ActorWire, state: &ActorState) {
         let Some(replica) = &mut self.replica else { return };
         // A session's replica needs the content held, and the content cannot be released under it.
@@ -1939,18 +1942,17 @@ impl CoreApi {
     /// Shows the player where the core predicts it by the tick of the inputs it has sent, from the newest word of the
     /// server on it heard since the last pump: once, however many frames the pump merged.
     fn show_own_word(&mut self) {
-        let Some((header, wire)) = self.own_word.take() else { return };
-        let Some(content) = self.actors.content() else { return };
-        let rules = self.walking.rules(content.habitus.player(), self.view.server_tick_hz);
-        let showing = match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
-            Some(replica) => {
-                let terrain = ReplicaTerrain::new(replica, &content.blocks);
-                self.walking.heard(&header, wire.state, &rules, &terrain)
-            }
-            None => self.walking.heard(&header, wire.state, &rules, &Unheld),
+        let Some((header, told)) = self.own_word.take() else { return };
+        let (Some(content), Some(replica)) = (self.actors.content(), self.replica.as_ref()) else { return };
+        // With no world held, or one being let go, the player is shown where the server says, as heard.
+        let Some(rules) =
+            self.walking.rules(&content.habitus, self.view.server_tick_hz).filter(|_| !replica.is_ending())
+        else {
+            return;
         };
+        let terrain = ReplicaTerrain::new(replica, &content.blocks);
+        let showing = self.walking.heard(&header, told, &rules, &terrain);
         self.show(&showing);
-        self.light_actor(&wire, &showing.pose);
     }
 
     /// The player is shown at `showing`: by the camera, by its own body and by what it aims from.

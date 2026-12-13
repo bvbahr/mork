@@ -29,7 +29,9 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::content::{
+    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkPumpLimits, ServerContent, SharedContent,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::{MorkMovementMode, MoveInput};
@@ -236,18 +238,32 @@ impl ScriptedClient {
     /// A client of a new player whose cache is `other`'s, as two clients of one user's install
     /// share it, holding the content as `start` does.
     pub fn start_sharing_cache(other: &Self) -> Self {
-        let mut client = Self::start_on_cache(&Player::new(), None, Some(other.cache.clone()));
+        let mut client = Self::start_on_cache(&Player::new(), None, Some(other.cache.clone()), None);
+        client.load_content(None);
+        client
+    }
+
+    /// A client of a new player whose pump takes `events` events of the session's stream and no more, so that a
+    /// pump ends wherever the stream is cut: between the header of an actors frame and its actors.
+    pub fn start_taking_events(events: u32) -> Self {
+        let mut client = Self::start_on_cache(&Player::new(), None, None, Some(events));
         client.load_content(None);
         client
     }
 
     /// A client of `player` whose core holds no content yet: what `start_as` makes before its load.
     pub fn start_holding_nothing(player: &Player, link: Option<LinkConditions>) -> Self {
-        Self::start_on_cache(player, link, None)
+        Self::start_on_cache(player, link, None, None)
     }
 
-    /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own.
-    fn start_on_cache(player: &Player, link: Option<LinkConditions>, shared: Option<PathBuf>) -> Self {
+    /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own, taking `events`
+    /// events a pump when given, else as many as the client's content lets.
+    fn start_on_cache(
+        player: &Player,
+        link: Option<LinkConditions>,
+        shared: Option<PathBuf>,
+        events: Option<u32>,
+    ) -> Self {
         ledger::hold_the_running_test();
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass. Under the suite each test has a
@@ -273,7 +289,7 @@ impl ScriptedClient {
             player_dir: folder.as_ptr(),
             cache_dir: cache_dir.as_ptr(),
             remote_easing: client.world.remote_easing,
-            pump: client.pump,
+            pump: events.map_or(client.pump, |events| MorkPumpLimits { events, ..client.pump }),
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,
@@ -455,26 +471,6 @@ impl ScriptedClient {
             self.unapplied.push_back((walked.seq, Stopwatch::start()));
         }
         walked
-    }
-
-    /// Stands still a tick at a time, as `play` does, until the replays of what it sent are of the world the client
-    /// holds: steps replayed, none stalled for `CALM_TICKS` ticks running. The chunks a client holds are not ready to
-    /// predict over until the server's word of each has come, which is later than the chunks on a slow host or link,
-    /// and a walk begun before that begins on the server's pose.
-    pub fn stand_until_predicting(&mut self) {
-        const CALM_TICKS: u32 = 3;
-        let mut calm = 0;
-        let mut guard = HangGuard::start();
-        while calm < CALM_TICKS {
-            let before = self.core().view().prediction.counts;
-            let heard = self.view().last_server_tick;
-            self.pump_until("the next tick", |view| view.last_server_tick > heard);
-            self.play(MoveInput::default());
-            let after = self.core().view().prediction.counts;
-            calm = if after.steps > before.steps && after.stalls == before.stalls { calm + 1 } else { 0 };
-            guard.saw((u64::from(calm), u64::from(CALM_TICKS)));
-            guard.check("the replays to be of the world held");
-        }
     }
 
     /// The player once the sim steps it: a new player stands from the first word of it and steps

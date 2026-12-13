@@ -459,6 +459,34 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     server.stop();
 }
 
+/// A frame of the actors names each actor once and the light slots count them down, so a client that takes the
+/// frame in pieces, a pump ending between two of its actors, still lights every one: the own player's, which the
+/// client shows at a pose of its own, as much as the other's. Taking one event a pump, the stream is cut at every
+/// place a frame has.
+#[test]
+fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut own = ScriptedClient::start_taking_events(1);
+    own.enter(server.local_addr());
+    own.load_actors();
+    own.begin_world(&WATCHER);
+    let mut other = entered(&Player::new(), server.local_addr());
+    let ids = [own.view().player_actor, other.view().player_actor];
+    let lit = |own: &mut ScriptedClient| {
+        let slots = own.light_slots();
+        let live = |at: &usize| slots.live & 1 << at != 0;
+        let mut told: Vec<u32> = (0..slots.slots.len()).filter(live).map(|at| slots.slots[at].actor).collect();
+        told.sort_unstable();
+        told
+    };
+    own.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |own| lit(own) == ids);
+    for frame in 0..FRAMES_WITHIN / 10 {
+        assert_eq!(lit(&mut own), ids, "a light went out in frame {frame}");
+    }
+    server.stop();
+}
+
 /// Yaw pointing due east (+X) and due west (-X) in wire units.
 const YAW_EAST: u16 = 16_384;
 const YAW_WEST: u16 = 49_152;

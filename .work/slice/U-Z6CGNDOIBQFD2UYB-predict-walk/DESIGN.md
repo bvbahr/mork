@@ -151,10 +151,16 @@ not once per queued snapshot. A skipped render tick isn't a skipped simulation s
 blend: a smoothed collision could put the eye through a wall. Keep the existing visual ledge rise in
 `capi/src/remotes.rs` only for actual predicted climbs, once per newly traversed rise, never again on
 its echo or replay; cancel on discontinuity. Feed the same predicted own pose to camera, own body,
-carried light, interest and aim (use `told_position` for build origin before the input step as
-`Sim::step_player` does). Preserve local continuous mouse facing for eye, body and aim; an ordinary
+interest and aim. Preserve local continuous mouse facing for eye, body and aim; an ordinary
 input echo never drags it back. Keep raw actor frames, script gates, mode display, build judgement,
-remote presentation and server light authoritative. No predicted edits, grants or denials here.
+remote presentation and server light authoritative: the own actor's carried light is lit at the
+server's pose, as before (own-light-lag, accept-tracer); a predicted light is the owner's to ask for.
+No predicted edits, grants or denials here.
+
+Deviation, deliberate for task 1: aim and dig take the shown pose as their origin, not the pose just
+before the new target's step (`told_position` before the input step, as `Sim::step_player` judges a
+build). The two differ by at most one step of the walk, and the server still judges every build; an
+exact origin belongs with predicted edits, which are not here.
 
 On session end clear predictor, RTT, schedule, pending actions and local turn state. Start each join
 from its first own sample, including after server restart: `Character::state` restores position and

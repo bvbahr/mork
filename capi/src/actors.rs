@@ -562,6 +562,15 @@ impl Actors {
         }
     }
 
+    /// Whether the next actor told of is one of the frame (`on_actor` returns the player's own state for it); where
+    /// no table shows the actors, every one is.
+    pub fn awaits_actor(&self) -> bool {
+        match (&self.remotes, &self.table, self.content.as_ref().and_then(|held| held.rigs.as_ref())) {
+            (Some(remotes), Some(_), Some(_)) => remotes.awaits_actor(),
+            _ => true,
+        }
+    }
+
     /// An actor of the frame, `own` being the player's: the player's own state is returned.
     pub fn on_actor(&mut self, wire: &ActorWire, own: u16) -> Option<ActorState> {
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
