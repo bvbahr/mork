@@ -54,3 +54,4 @@ Verify the design revisions independently, then open PLAN task 1 as one playable
 - 2026-12-13 phase initialize → execute
 - 2026-12-13 DESIGN and tracer-first PLAN drafted from direction-review-persist recommendation 1; both latency presets specified, acceptance pending the existing sheet.
 - 2026-12-13 Revised DESIGN and PLAN after review: collision readiness, atomic generation change, preserved click targets, portable maths oracle, explicit bounds, six tracer commits, moving coverage and a separate drawn frame-walk measurement. No new owner call.
+- 2026-12-13 design reviewed (revise first, then proceed: mork.predict-walk-design-rereview.01M9R4KDQQMEMZ6MYGTWZ8RM3W.5.md) and merged; task 1 waits for the coder's quota
