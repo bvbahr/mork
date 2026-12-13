@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-05
 read_if:
   - you change input queueing, the lead window or the late count

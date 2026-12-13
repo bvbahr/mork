@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you change a structural content type or what feeds the structural identity

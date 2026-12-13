@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-07
 read_if:
   - you change what the server checks before a block is broken or placed

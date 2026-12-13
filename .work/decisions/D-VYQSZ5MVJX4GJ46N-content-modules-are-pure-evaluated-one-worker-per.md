@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-12
 read_if:
   - you write or change a content module, the evaluator or the content typecheck

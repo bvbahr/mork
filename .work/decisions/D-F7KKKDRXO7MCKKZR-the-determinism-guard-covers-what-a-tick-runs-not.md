@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-12
 read_if:
   - adding or moving code a sim tick runs
