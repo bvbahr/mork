@@ -183,6 +183,10 @@ impl WorldFile {
         Ok((world, store))
     }
 
+    pub(crate) fn take_log_path(&mut self) -> Box<Path> {
+        std::mem::replace(&mut self.committed, Box::from(Path::new("")))
+    }
+
     pub(crate) fn path_bytes(&self) -> usize {
         self.committed.as_os_str().len() + self.publication.bytes()
     }

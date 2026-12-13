@@ -536,10 +536,12 @@ impl Sim {
                 break;
             }
             let (tick, lateness) = clock.begin(started);
+            #[cfg(test)]
+            shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
-            let finished = Instant::now();
+            let finished = saves.finished();
             if !saves.in_time(finished) {
                 healthy = false;
                 break;
@@ -735,7 +737,7 @@ impl Sim {
         });
     }
 
-    /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at server start.
+    /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
     pub(crate) fn spawn_content_mobs(&mut self, shared: &Shared) {
         for spawn in shared.mob_spawns.as_slice() {
             let _ = self.spawn_mob(shared, spawn.kind, spawn.x, spawn.z, spawn.heading_deg);

@@ -3,9 +3,10 @@
 //! `mork-server [--content DIR] [--data DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
 //!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
 //!
-//! The secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED` gives it.
+//! At creation the secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED`
+//! gives it. On restart both seeds come from the saved world.
 //!
-//! The data folder holds what the server keeps across its runs: its key, made on the first run,
+//! The data folder holds the saved world and the server's key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
 //! Prints what it is (its key, build, content and block) as it starts, `listening ADDR` once it
@@ -158,16 +159,7 @@ fn main() -> ExitCode {
     }
     server.stop_on_ctrl_c();
     server.wait();
-    match server.stop() {
-        Ok(stats) => {
-            println!("{stats}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("mork-server: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    server.stop_and_report()
 }
 
 #[cfg(test)]

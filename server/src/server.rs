@@ -57,8 +57,7 @@ pub struct ServerOptions {
     /// Each hunting actor kind's hunt parameters.
     pub hunt_table: HuntTable,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
-    /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
-    /// keeps the game time (slice 11b).
+    /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,
     /// The day cycle from shared content, which perception reads for `SkyLevels` at each tick.
     pub day: Day,
@@ -70,9 +69,8 @@ pub struct ServerOptions {
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
     pub stop_after_sessions: Option<u64>,
-    /// Never leaves the server: loot, spawns and container contents are to be placed from it, and
-    /// nothing reads it yet. It is not content, because content is shared; the one who starts the
-    /// server gives it, or lets it be drawn at random.
+    /// The world's private seed for loot, spawns and container contents. Supplied or drawn at
+    /// creation and restored from the save; never shared with clients.
     pub secret_seed: u64,
     /// What the server tells every client that joins about its build and content; the world's
     /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
@@ -173,7 +171,7 @@ impl Server {
         let (address, link) = (listener.local_addr(), listener.link_counters());
         let monitor = shared.clone();
         let supervisor = spawn(threads::SUPERVISOR, move || monitor.saves.supervise(&monitor))?;
-        let mut running = Vec::with_capacity(2 + workshops.len());
+        let mut running = Vec::with_capacity(3 + workshops.len());
         if let Err(error) = start_threads(&shared, sim, file, workshops, &mut running) {
             shared.stop();
             shared.saves.close();
@@ -256,6 +254,20 @@ impl Server {
         self.runtime.block_on(self.shared.stopped());
     }
 
+    /// The standalone server's shutdown: report the final counters only on a clean stop.
+    pub fn stop_and_report(self) -> std::process::ExitCode {
+        match self.stop() {
+            Ok(stats) => {
+                println!("{stats}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("mork-server: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    }
+
     /// Stops accepting, ends the open sessions and the threads, and returns the final counters.
     pub fn stop(self) -> io::Result<ServerStats> {
         let Self { runtime, shared, link, accepting, threads, supervisor, .. } = self;
@@ -289,14 +301,17 @@ fn snapshot(shared: &Shared, link: &LinkCounters) -> ServerStats {
     shared.stats.snapshot(link.snapshot(), connections)
 }
 
-/// Starts the sim thread and the generation threads, each with the parts of the block it owns.
+/// Starts each worker with the parts of the block it owns.
 fn start_threads(
     shared: &Arc<Shared>,
     sim: Sim,
-    file: WorldFile,
+    mut file: WorldFile,
     workshops: Vec<Workshop>,
     running: &mut Vec<JoinHandle<()>>,
 ) -> io::Result<()> {
+    let reporter = shared.clone();
+    let path = file.take_log_path();
+    running.push(spawn(threads::SAVE_LOG, move || reporter.saves.diagnostics(&reporter, &path))?);
     let writer = shared.clone();
     running.push(spawn(threads::WRITER, move || writer.saves.write(&writer))?);
     for (at, workshop) in workshops.into_iter().enumerate() {

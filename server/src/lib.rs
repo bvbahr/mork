@@ -42,6 +42,7 @@ pub use server::{Server, ServerOptions, block_bytes};
 /// A test that judges what each kind of thread allocates tells the allocator these.
 pub mod threads {
     pub const WRITER: &str = "mork-save";
+    pub const SAVE_LOG: &str = "mork-save-log";
     pub const SUPERVISOR: &str = "mork-watch";
     pub const SIM: &str = "mork-sim";
     pub const GENERATION: &str = "mork-gen";

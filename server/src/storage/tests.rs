@@ -291,7 +291,7 @@ pub(crate) fn hold(phase: &str) {
 }
 
 pub(crate) fn block_writer(phase: &str, at_barrier: impl FnOnce()) {
-    println!("\nheld:{phase}");
+    println!("\nreached:{phase}");
     io::stdout().flush().expect("signal parent");
     at_barrier();
     let _ = io::stdin().read_exact(&mut [0]);
@@ -310,7 +310,7 @@ pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bo
     let output = child.stdout.take().expect("pipe");
     let (send, receive) = mpsc::channel();
     let reader = std::thread::spawn(move || {
-        let marker = format!("held:{phase}");
+        let marker = format!("reached:{phase}");
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             if line == marker {
                 let _ = send.send(());
@@ -326,7 +326,7 @@ pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bo
     }
     let status = child.wait().expect("reap writer");
     reader.join().expect("reader");
-    held.expect("writer reached its barrier");
+    held.expect("child reached its expected barrier or failed stop");
     if kill {
         assert!(!status.success());
     } else {

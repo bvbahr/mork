@@ -1,7 +1,7 @@
 //! Kill the whole serving process, not a substitute publisher. Stage a seated actor before
-//! launch and advance the first request only; ticks, capture, exchange and writing are real.
+//! launch. Control scheduler samples and writer barriers, not the tick or the stop decision.
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Barrier, OnceLock};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::net::trust::Credential;
@@ -12,11 +12,23 @@ use crate::Server;
 use crate::block::{Block, test_block, test_options, test_shared};
 use crate::characters::Play;
 use crate::storage::tests::{block_writer, child_folder, child_phase, hold, run_child};
+use crate::storage::writer::TickProbe;
 use crate::storage::{Cut, Room, Seeds, WorldFile};
 
 const AT: VoxelPos = VoxelPos::new(1, 100, -1);
 const PLAYER: Fingerprint = Fingerprint([9; 32]);
 static BLOCKED: OnceLock<Arc<Shared>> = OnceLock::new();
+static LOG: Barrier = Barrier::new(2);
+static LOGGED: OnceLock<()> = OnceLock::new();
+
+fn delayed_log(line: std::fmt::Arguments<'_>) {
+    let line = line.to_string();
+    if line.starts_with("Cannot save ") && LOGGED.set(()).is_ok() {
+        assert!(line.contains("world.save:") && line.contains("Check storage and permissions"));
+        // This output cannot complete until the sim has stopped of its own accord.
+        LOG.wait();
+    }
+}
 
 fn open(folder: &Path) -> (WorldFile, Block) {
     let mut options = test_options(|content| content.world.max_edited_chunks = 2);
@@ -43,7 +55,19 @@ fn child(folder: &Path) {
     let (mut file, mut block) = open(folder);
     let phase = child_phase();
     let stopping = phase == "stop";
-    Arc::get_mut(&mut block.shared).expect("before launch").saves.first_period_elapsed = !stopping;
+    let launch = Arc::get_mut(&mut block.shared).expect("before launch");
+    let control = &mut launch.saves.control;
+    control.first_period_elapsed = !stopping;
+    control.probe = match phase.as_str() {
+        "overrun" => TickProbe::Overrun,
+        "late" => TickProbe::LateWake,
+        "repeat" => {
+            std::fs::create_dir(folder.join("world.tmp")).expect("refuse both draft writes");
+            launch.options.log = delayed_log;
+            TickProbe::AwaitPublication
+        }
+        _ => TickProbe::Normal,
+    };
     let shared = &block.shared;
     let sim = &mut block.sim;
     sim.edit(AT, 0, shared).expect("room").expect("take down roof");
@@ -64,9 +88,32 @@ fn child(folder: &Path) {
     } else {
         file.at = hold;
     }
+    let counters = shared.clone();
     let server = Server::serve(block, file, &Credential::generate()).expect("serve");
     if !stopping {
         server.wait();
+    }
+    if matches!(phase.as_str(), "late" | "overrun" | "repeat") {
+        let stats = server.stats();
+        if phase == "repeat" {
+            assert_eq!(stats.checkpoint_failures, 2);
+            assert_eq!(stats.ticks, 2, "no tick admitted after collecting the second error");
+            LOG.wait();
+        } else {
+            assert_eq!(stats.ticks, 0, "neither a late wake nor an overrun completes a boundary");
+        }
+        let exit = server.stop_and_report();
+        let begun = counters.saves.control.begun.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            begun,
+            match phase.as_str() {
+                "late" => 0,
+                "overrun" => 1,
+                _ => 2,
+            }
+        );
+        println!("\nreached:{phase}");
+        std::process::exit(i32::from(exit == std::process::ExitCode::FAILURE));
     }
     let _ = server.stop();
     panic!("the writer should still be blocked");
@@ -87,13 +134,16 @@ fn periodic_publication_and_blocked_exit() {
         block.sim.capture(&mut file, 0, Cut::default());
         file.publish().expect("old cut");
     }
-    for phase in ["busy", "stop", "partial", "replaced"] {
+    for phase in ["late", "overrun", "repeat", "busy", "stop", "partial", "replaced"] {
         run_child(
             folder,
             "sim::restart::periodic_publication_and_blocked_exit",
             phase,
             matches!(phase, "partial" | "replaced"),
         );
+        if phase == "repeat" {
+            std::fs::remove_dir(folder.join("world.tmp")).expect("repair draft");
+        }
         let (file, block) = open(folder);
         let new = phase == "replaced";
         let sim = block.sim;

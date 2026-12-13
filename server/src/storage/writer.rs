@@ -20,6 +20,7 @@ struct Slot {
     file: Option<WorldFile>,
     requested: bool,
     success: bool,
+    diagnostic: Option<std::io::Error>,
     closed: bool,
 }
 
@@ -27,10 +28,32 @@ struct Slot {
 pub(crate) struct Exchange {
     slot: Mutex<Slot>,
     changed: Condvar,
+    report: Condvar,
     watch: Mutex<Watch>,
     alarm: Condvar,
     #[cfg(test)]
+    pub(crate) control: Control,
+}
+
+#[cfg(test)]
+#[derive(Default, PartialEq)]
+pub(crate) enum TickProbe {
+    #[default]
+    Normal,
+    LateWake,
+    Overrun,
+    AwaitPublication,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Control {
     pub(crate) first_period_elapsed: bool,
+    pub(crate) probe: TickProbe,
+    pub(crate) begun: std::sync::atomic::AtomicUsize,
+    now: Mutex<Option<Instant>>,
+    after_capture: Option<Instant>,
+    after_receive: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -42,6 +65,30 @@ struct Watch {
 }
 
 impl Exchange {
+    #[cfg_attr(not(test), allow(clippy::unused_self, reason = "only tests override the clock per exchange"))]
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = *self.control.now.lock().expect("test clock") {
+            return now;
+        }
+        Instant::now()
+    }
+
+    /// Keep only the latest pending detail if the output stalls. Neither the sim nor the writer
+    /// waits for the log, even when the next publication is an immediate retry.
+    pub(crate) fn diagnostics(&self, shared: &Shared, path: &std::path::Path) {
+        loop {
+            let slot = self.slot.lock().expect("exchange");
+            let mut slot = self.report.wait_while(slot, |s| s.diagnostic.is_none() && !s.closed).expect("exchange");
+            let Some(error) = slot.diagnostic.take() else { return };
+            drop(slot);
+            (shared.options.log)(format_args!(
+                "Cannot save {}: {error}. Check storage and permissions.",
+                path.display()
+            ));
+        }
+    }
+
     pub(crate) fn write(&self, shared: &Shared) {
         loop {
             let mut slot = self.slot.lock().expect("exchange");
@@ -57,25 +104,15 @@ impl Exchange {
             let started = Instant::now();
             let result = file.publish();
             shared.stats.published(started.elapsed(), result.as_ref().ok().copied());
-            if let Err(error) = &result {
-                (shared.options.log)(format_args!(
-                    "Cannot save {}: {error}. Check storage and permissions.",
-                    file.committed.display()
-                ));
-            }
             let mut slot = self.slot.lock().expect("exchange");
             slot.success = result.is_ok();
             slot.file = Some(file);
-            self.changed.notify_one();
+            if let Err(error) = result {
+                slot.diagnostic = Some(error);
+                self.report.notify_one();
+            }
+            self.changed.notify_all();
         }
-    }
-
-    fn send(&self, file: WorldFile) {
-        let mut slot = self.slot.lock().expect("exchange");
-        assert!(slot.file.is_none());
-        slot.file = Some(file);
-        slot.requested = true;
-        self.changed.notify_one();
     }
 
     fn receive(&self, drain: bool) -> Option<(WorldFile, bool)> {
@@ -92,6 +129,7 @@ impl Exchange {
     pub(crate) fn close(&self) {
         self.slot.lock().expect("exchange").closed = true;
         self.changed.notify_all();
+        self.report.notify_one();
         self.watch.lock().expect("watch").sim_done = true;
         self.alarm.notify_all();
     }
@@ -105,7 +143,7 @@ impl Exchange {
 
     fn arm(&self, deadline: Instant) -> bool {
         let mut watch = self.watch.lock().expect("watch");
-        if watch.failed || watch.deadline.is_some_and(|old| Instant::now() >= old) {
+        if watch.failed || watch.deadline.is_some_and(|old| self.now() >= old) {
             return false;
         }
         watch.deadline = Some(deadline);
@@ -186,8 +224,8 @@ impl Schedule {
         now < self.deadline()
     }
 
-    fn complete(&mut self, now: Instant, success: bool) -> bool {
-        if !self.in_time(now) || (!success && self.retry) {
+    fn complete(&mut self, now: Instant, success: bool, drain: Option<Instant>) -> bool {
+        if now >= drain.unwrap_or_else(|| self.deadline()) || (!success && self.retry) {
             return false;
         }
         self.retry = !success;
@@ -223,7 +261,7 @@ impl<'a> Saves<'a> {
         #[cfg(not(test))]
         let captured = start;
         #[cfg(test)]
-        let captured = if shared.saves.first_period_elapsed {
+        let captured = if shared.saves.control.first_period_elapsed {
             start.checked_sub(period).expect("synthetic period")
         } else {
             start
@@ -234,19 +272,35 @@ impl<'a> Saves<'a> {
         Self { shared, schedule, file: Some(file) }
     }
 
-    fn collect(&mut self, drain: bool) -> bool {
+    /// Stage a completed publication before the next scheduler sample. Collection itself stays
+    /// nonblocking, just as when the worker finishes between two real wakes.
+    #[cfg(test)]
+    fn await_result(&self) {
+        if self.file.is_none() {
+            let exchange = &self.shared.saves;
+            let slot = exchange.slot.lock().expect("exchange");
+            drop(exchange.changed.wait_while(slot, |s| s.requested || s.file.is_none()).expect("exchange"));
+        }
+    }
+
+    fn collect(&mut self, drain: Option<Instant>) -> bool {
+        let exchange = &self.shared.saves;
         if self.file.is_none()
-            && let Some((file, success)) = self.shared.saves.receive(drain)
+            && let Some((file, success)) = exchange.receive(drain.is_some())
         {
             let game_ms = file.cut().game_ms;
             self.file = Some(file);
-            let now = Instant::now();
+            #[cfg(test)]
+            if let Some(now) = exchange.control.after_receive {
+                *exchange.control.now.lock().expect("test clock") = Some(now);
+            }
+            let now = exchange.now();
             self.shared.stats.checkpoint_age(now.saturating_duration_since(self.schedule.confirmed));
-            if !self.schedule.complete(now, success) {
+            if !self.schedule.complete(now, success, drain) {
                 return false;
             }
             if success {
-                if !drain && !self.shared.saves.arm(self.schedule.deadline()) {
+                if drain.is_none() && !self.shared.saves.arm(self.schedule.deadline()) {
                     return false;
                 }
                 self.shared.stats.confirm(game_ms);
@@ -256,54 +310,95 @@ impl<'a> Saves<'a> {
     }
 
     pub(crate) fn admit(&mut self, due: Instant) -> Option<Instant> {
-        if !self.collect(false) {
+        #[cfg(test)]
+        if self.shared.saves.control.probe == TickProbe::AwaitPublication {
+            self.await_result();
+        }
+        if !self.collect(None) {
             return None;
         }
-        let now = Instant::now();
+        let now = self.shared.saves.now();
+        #[cfg(test)]
+        let now = if self.shared.saves.control.probe == TickProbe::LateWake {
+            self.schedule.deadline() + self.schedule.period
+        } else {
+            now
+        };
         self.schedule.admit(now, due).then_some(now)
+    }
+
+    pub(crate) fn finished(&self) -> Instant {
+        #[cfg(test)]
+        if self.shared.saves.control.probe == TickProbe::Overrun {
+            return self.schedule.deadline();
+        }
+        self.shared.saves.now()
     }
 
     pub(crate) fn in_time(&self, now: Instant) -> bool {
         self.schedule.in_time(now)
     }
 
-    fn capture(&mut self, sim: &mut Sim, tick: u64, stopped_at: Option<u64>) -> bool {
+    fn capture(&mut self, sim: &mut Sim, tick: u64, stopped_at: Option<u64>, deadline: Instant) -> bool {
+        let exchange = &self.shared.saves;
+        if exchange.now() >= deadline {
+            return false;
+        }
         let options = &self.shared.options;
         let Ok(game_ms) =
             u64::try_from(options.day.game_ms(options.game_time_at_start_ms, options.content.tick_hz, tick))
         else {
             return false;
         };
-        let mut file = self.file.take().expect("capture owns the image");
+        let file = self.file.as_mut().expect("capture owns the image");
         let started = thread_cpu::used();
-        sim.capture(&mut file, tick, Cut { game_ms, stopped_at });
+        sim.capture(file, tick, Cut { game_ms, stopped_at });
         self.shared.stats.captured(thread_cpu::since(started));
-        self.shared.saves.send(file);
+        #[cfg(test)]
+        if let Some(now) = exchange.control.after_capture {
+            *exchange.control.now.lock().expect("test clock") = Some(now);
+        }
+        // A copy or either lock acquisition can consume the retry's remaining time. Serialize
+        // the handoff with expiry and sample again only once both locks are ours.
+        let mut slot = exchange.slot.lock().expect("exchange");
+        let watch = exchange.watch.lock().expect("watch");
+        if watch.failed || exchange.now() >= deadline {
+            return false;
+        }
+        assert!(slot.file.is_none());
+        slot.file = self.file.take();
+        slot.requested = true;
+        exchange.changed.notify_one();
         true
     }
 
     pub(crate) fn boundary(&mut self, sim: &mut Sim, tick: u64, boundary: Instant) -> bool {
-        if !self.collect(false) {
+        if !self.collect(None) {
             return false;
         }
         if self.file.is_some() && self.schedule.requested(boundary) {
             self.schedule.captured = boundary;
-            return self.capture(sim, tick, None);
+            return self.capture(sim, tick, None, self.schedule.deadline());
         }
         true
     }
 
     pub(crate) fn stop(mut self, sim: &mut Sim, tick: u64) -> bool {
-        if !self.shared.saves.arm(Instant::now() + WINDOW) || !self.collect(true) {
+        let exchange = &self.shared.saves;
+        let drain = exchange.now() + WINDOW;
+        if !exchange.arm(drain) || !self.collect(Some(drain)) {
             return false;
         }
         let Ok(stamp) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
             return false;
         };
-        if !self.capture(sim, tick, Some(stamp.as_secs())) {
+        // A final cut replacing a failed periodic attempt is still its one bounded retry.
+        let deadline = if self.schedule.retry { drain.min(self.schedule.deadline()) } else { drain };
+        if !self.capture(sim, tick, Some(stamp.as_secs()), deadline) {
             return false;
         }
-        let (file, success) = self.shared.saves.receive(true).expect("drained");
+        let (file, success) = exchange.receive(true).expect("drained");
+        let success = success && exchange.now() < drain;
         if success {
             self.shared.stats.confirm(file.cut().game_ms);
         }
