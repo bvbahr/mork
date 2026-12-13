@@ -11,6 +11,7 @@ use super::*;
 use crate::Server;
 use crate::block::{Block, test_block, test_options, test_shared};
 use crate::characters::Play;
+use crate::server::{ServerOptions, restoring};
 use crate::storage::tests::{block_writer, child_folder, child_phase, hold, run_child};
 use crate::storage::writer::TickProbe;
 use crate::storage::{Cut, Room, Seeds, WorldFile};
@@ -31,16 +32,20 @@ fn delayed_log(line: std::fmt::Arguments<'_>) {
 }
 
 fn open(folder: &Path) -> (WorldFile, Block) {
+    open_with(folder, |_| {})
+}
+
+/// Start as `Server::start` does, with the content's options as `change` leaves them.
+fn open_with(folder: &Path, change: impl FnOnce(&mut ServerOptions)) -> (WorldFile, Block) {
     let mut options = test_options(|content| content.world.max_edited_chunks = 2);
+    change(&mut options);
     let capacity = Room::new(&options.content, options.spawn_kit.slots());
     let (file, store) = WorldFile::open(folder, test_shared(), capacity, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    if !file.created {
-        options.game_time_at_start_ms = file.cut().game_ms;
-    }
+    restoring(&file, &mut options, folder);
     let block =
         Block::from_world(&options, test_shared().payload(), &[], store, (!file.created).then_some(&file.image))
             .expect("block");
@@ -99,6 +104,7 @@ fn child(folder: &Path) {
             if stage == "partial" {
                 block_writer(&child_phase(), || BLOCKED.get().expect("server").saves.expire());
             }
+            Ok(())
         };
     } else {
         file.at = hold;
@@ -178,4 +184,115 @@ fn periodic_publication_and_blocked_exit() {
         assert_eq!(sim.characters.get(row).played > Play::ZERO, new);
         assert_eq!(sim.characters.kit(row).wielded_slot, u8::from(new));
     }
+}
+
+/// Options whose seeds and day start are never the ones a world was saved with, for each `n`.
+fn other_content(n: u64) -> impl FnOnce(&mut ServerOptions) {
+    move |options| {
+        options.content.world.terrain_seed = 1000 + n;
+        options.secret_seed = 2000 + n;
+        options.game_time_at_start_ms += n * 3_600_000;
+    }
+}
+
+/// Restart on content that disagrees with the save: the save decides.
+fn reopen(folder: &Path, n: u64) -> (WorldFile, Block) {
+    let (file, block) = open_with(folder, other_content(n));
+    assert!(!file.created);
+    let options = &block.shared.options;
+    assert_eq!(
+        (options.content.world.terrain_seed, options.secret_seed, options.game_time_at_start_ms),
+        (file.seeds().terrain, file.seeds().secret, file.cut().game_ms),
+        "a restored world runs on its saved seeds and clock"
+    );
+    assert_eq!(block.sim.store.terrain_seed(), file.seeds().terrain);
+    (file, block)
+}
+
+/// A world created, kept empty, roofed across a chunk boundary, edited again after a restart and
+/// restarted once more: each reopening agrees with the world as it was published.
+#[test]
+fn restarts_agree_on_seeds_terrain_light_versions_and_the_clock() {
+    use mork_core::world::sky::UNTOUCHED;
+    const KEPT: VoxelPos = VoxelPos::new(-1, 100, 0);
+    const REMOVED: VoxelPos = VoxelPos::new(0, 100, 0);
+    let dir = Scratch::new("restart-agreement");
+    let folder = dir.path();
+    let stone = test_block("stone");
+    let hz = test_options(|_| {}).content.tick_hz;
+
+    // Creation defaults: the content's seeds and day start, no edits, no clean stop.
+    let (mut file, block) = open_with(folder, other_content(0));
+    assert!(file.created);
+    let (day, start) = (block.shared.options.day, block.shared.options.game_time_at_start_ms);
+    let game_ms = |tick| u64::try_from(day.game_ms(start, hz, tick)).expect("fits");
+    let (seeds, mut sim) = (seeds_of(&file), block.sim);
+    assert_eq!(seeds, (1000, 2000), "creation takes the content's seeds");
+    sim.capture(&mut file, 0, Cut { game_ms: start, stopped_at: None });
+    file.publish().expect("created");
+    drop((file, sim));
+
+    // Empty running time: nothing was edited and the clock resumes where it stopped.
+    let (file, block) = reopen(folder, 1);
+    assert_eq!((seeds_of(&file), file.cut()), (seeds, Cut { game_ms: start, stopped_at: None }));
+    assert_eq!(block.shared.options.game_time_at_start_ms, start);
+    assert_eq!((block.sim.store.edited_chunks(), block.sim.sky.len()), (0, 0));
+    drop((file, block));
+
+    // A roof across a chunk boundary, then a clean stop some running time later.
+    assert_ne!(KEPT.chunk(), REMOVED.chunk());
+    let (mut file, block) = reopen(folder, 2);
+    let mut sim = block.sim;
+    for at in [KEPT, REMOVED] {
+        sim.edit(at, stone, &block.shared).expect("room").expect("roof");
+    }
+    let stopped = Cut { game_ms: game_ms(600), stopped_at: Some(1_700_000_000) };
+    sim.capture(&mut file, 600, stopped);
+    file.publish().expect("stopped");
+    let live = |sim: &Sim, at: VoxelPos| {
+        let column = at.chunk().column();
+        (sim.store.edited_state(at.chunk()), sim.sky.state(column))
+    };
+    let roofed = [live(&sim, KEPT), live(&sim, REMOVED)];
+    assert!(roofed.iter().all(|(chunk, sky)| chunk.is_some() && *sky != UNTOUCHED));
+    drop((file, sim));
+
+    let (file, block) = reopen(folder, 3);
+    let mut sim = block.sim;
+    assert_eq!((seeds_of(&file), file.cut()), (seeds, stopped));
+    assert_eq!(block.shared.options.game_time_at_start_ms, stopped.game_ms);
+    let levels = day.sky_at(start, hz, 600).sim_levels();
+    assert_eq!(Sim::sky_levels(&block.shared, 0), levels, "light follows the clock across the restart");
+    assert_eq!([live(&sim, KEPT), live(&sim, REMOVED)], roofed, "versions and rebuilt sky agree");
+    let kept = live(&sim, KEPT);
+    assert_eq!(sim.sky.heights(KEPT.chunk().column()).expect("rebuilt")[KEPT.column_index()], KEPT.y);
+
+    // A subsequent edit advances versions past the restored ones, and survives another restart.
+    let mut file = file;
+    sim.edit(REMOVED, 0, &block.shared).expect("room").expect("roof removed");
+    let (chunk, sky) = live(&sim, REMOVED);
+    assert_eq!(chunk.expect("edited").version, roofed[1].0.expect("edited").version + 1);
+    assert_eq!(sky.version, roofed[1].1.version + 1);
+    let later = Cut { game_ms: game_ms(1200), stopped_at: None };
+    sim.capture(&mut file, 1200, later);
+    file.publish().expect("later");
+    let after = live(&sim, REMOVED);
+    drop((file, sim));
+
+    let (file, block) = reopen(folder, 4);
+    let sim = block.sim;
+    assert_eq!(file.cut(), later);
+    assert_eq!(block.shared.options.game_time_at_start_ms, later.game_ms);
+    assert_eq!(sim.store.block(REMOVED), 0);
+    assert_eq!(sim.store.block(KEPT), stone);
+    assert_eq!(live(&sim, KEPT), kept, "the roof still standing is as before");
+    assert_eq!(live(&sim, REMOVED).0, after.0, "the removal keeps its chunk version");
+    assert!(
+        sim.sky.heights(REMOVED.chunk().column()).is_none_or(|heights| heights[REMOVED.column_index()] < REMOVED.y),
+        "light no longer stops at the removed roof"
+    );
+}
+
+fn seeds_of(file: &WorldFile) -> (u64, u64) {
+    (file.seeds().terrain, file.seeds().secret)
 }

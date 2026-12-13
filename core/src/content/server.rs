@@ -765,6 +765,8 @@ mod tests {
         assert!(with("answers_per_tick", 2) && with("answers_per_tick", MAX_QUEUE_DEPTH));
         assert!(!with("answers_per_tick", 1), "every seat starts an answer a tick");
         assert!(!with("answers_per_tick", MAX_QUEUE_DEPTH + 1));
+        assert!(with("checkpoint_s", 10) && with("checkpoint_s", 30));
+        assert!(!with("checkpoint_s", 9) && !with("checkpoint_s", 31));
     }
 
     #[test]

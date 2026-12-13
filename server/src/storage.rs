@@ -108,7 +108,7 @@ pub struct WorldFile {
     pub(crate) image: Image,
     pub(crate) created: bool,
     #[cfg(test)]
-    pub(crate) at: fn(&str),
+    pub(crate) at: fn(&str) -> io::Result<()>,
 }
 
 impl WorldFile {
@@ -178,7 +178,7 @@ impl WorldFile {
             committed: committed.into_boxed_path(),
             image,
             #[cfg(test)]
-            at: |_| {},
+            at: |_| Ok(()),
         };
         Ok((world, store))
     }
@@ -210,15 +210,23 @@ impl WorldFile {
         let mut file = self.publication.create_draft()?;
         let bytes = codec::write(&mut file, &self.image, || {
             #[cfg(test)]
-            (self.at)("partial");
+            (self.at)("partial")?;
+            Ok(())
         })?;
         file.sync_all()?;
         drop(file);
         self.publication.replace()?;
         #[cfg(test)]
-        (self.at)("replaced");
+        (self.at)("replaced")?;
         #[cfg(unix)]
         self.directory.sync_all()?;
         Ok(bytes)
+    }
+
+    /// Read the committed save without taking the world lock, for verifying disk state mid-run.
+    #[cfg(test)]
+    pub(crate) fn inspect(folder: &Path, shared: &SharedContent, room: Room) -> io::Result<(Image, ChunkStore)> {
+        let structural = MorkContentIdentity::of(shared).structural;
+        codec::read(File::open(folder.join("world.save"))?, shared, structural, room)
     }
 }

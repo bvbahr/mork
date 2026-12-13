@@ -110,7 +110,8 @@ fn lock_survives_replacement_and_no_draft_is_a_commit() {
     }
     let committed = fs::read(&file.committed).expect("commit");
     file.image.cut = NEW;
-    codec::write(File::create(folder.join("world.tmp")).expect("draft"), &file.image, || {}).expect("complete draft");
+    codec::write(File::create(folder.join("world.tmp")).expect("draft"), &file.image, || Ok(()))
+        .expect("complete draft");
     assert_ne!(fs::read(folder.join("world.tmp")).expect("draft"), committed);
     drop(file);
     let (file, store) = open(folder);
@@ -247,7 +248,7 @@ fn the_complete_image_is_pinned_to_its_format() {
         },
     });
     let mut bytes = Vec::new();
-    codec::write(&mut bytes, &image, || {}).expect("fixture");
+    codec::write(&mut bytes, &image, || Ok(())).expect("fixture");
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
@@ -267,7 +268,7 @@ fn one_slot_per_chunk_and_no_heap_scratch() {
         change(&mut store);
         let before = thread_allocations();
         file.capture(&mut store, cut);
-        codec::write(io::sink(), &file.image, || {}).expect("encode");
+        codec::write(io::sink(), &file.image, || Ok(())).expect("encode");
         file.publish().expect("publish");
         assert_eq!(thread_allocations(), before);
     }
@@ -284,10 +285,12 @@ pub(crate) fn child_phase() -> String {
     std::env::var(CHILD_PHASE).expect("phase")
 }
 
-pub(crate) fn hold(phase: &str) {
+#[allow(clippy::unnecessary_wraps, reason = "it stands in for the world file's failable hook")]
+pub(crate) fn hold(phase: &str) -> io::Result<()> {
     if child_phase() == phase {
         block_writer(phase, || {});
     }
+    Ok(())
 }
 
 pub(crate) fn block_writer(phase: &str, at_barrier: impl FnOnce()) {
@@ -360,4 +363,273 @@ fn crash_at_publication() {
     change(&mut expected);
     run_child(folder, "storage::tests::crash_at_publication", "replaced", true);
     compare(folder, &expected, NEW);
+}
+
+#[test]
+fn publish_failures_before_and_after_replacement_preserve_a_complete_cut() {
+    let dir = Scratch::new("world-publish-faults");
+    let folder = dir.path();
+    first(folder);
+    let (_, original) = open(folder);
+
+    // Failure before replacement leaves the partial draft behind and the committed old cut intact.
+    let (mut file, mut store) = open(folder);
+    change(&mut store);
+    file.capture(&mut store, NEW);
+    file.at = |stage| {
+        if stage == "partial" { Err(io::Error::other("injected write error before replace")) } else { Ok(()) }
+    };
+    let error = file.publish().expect_err("partial write must fail");
+    assert!(error.to_string().contains("before replace"), "{error}");
+    assert!(folder.join("world.tmp").is_file(), "partial draft was created before failure");
+    drop(file);
+    compare(folder, &original, OLD);
+
+    // Failure after replacement still returns an error, while the committed name holds the complete new cut.
+    let (mut file, mut store) = open(folder);
+    change(&mut store);
+    file.capture(&mut store, NEW);
+    file.at = |stage| {
+        if stage == "replaced" { Err(io::Error::other("injected dir sync error after replace")) } else { Ok(()) }
+    };
+    let error = file.publish().expect_err("post-replace sync must fail");
+    assert!(error.to_string().contains("after replace"), "{error}");
+    drop(file);
+    compare(folder, &store, NEW);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // full fault matrix of malformed sections, duplicates, fields and capacities
+fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay_intact() {
+    use crate::characters::{Character, Play};
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::movement::{MAX_PITCH, MorkMovementMode};
+    use mork_core::net::trust::Fingerprint;
+    use mork_core::world::ChunkPos;
+
+    let dir = Scratch::new("world-fault-matrix");
+    let folder = dir.path();
+    let path = folder.join("world.save");
+    let shared = test_shared();
+    let slots = shared.items().spawn_kit().slots();
+    let room = Room { chunks: 2, characters: 2, slots, mobs: 2 };
+    let hunter = shared.actors().hunting_kind().expect("one hunting kind");
+    let stone = test_block("stone");
+    let structural = MorkContentIdentity::of(shared).structural;
+
+    let valid_image = || {
+        let mut image = Image::new(structural, seeds(), room);
+        image.cut = Cut { game_ms: 500, stopped_at: Some(1_700_000_000) };
+        image.used = 2;
+        for (slot, at) in PLACES.into_iter().enumerate() {
+            image.chunks[slot].pos = at.chunk();
+            image.chunks[slot].version = u32::try_from(slot).expect("few") + 1;
+            image.chunks[slot].blocks[at.index()] = stone;
+        }
+        let pos0 = MorkPosition { chunk: [1, 2, -1], offset: [0.25, 0.5, 0.75] };
+        let pos1 = MorkPosition { chunk: [-2, 0, 3], offset: [1.5, 2.0, 3.5] };
+        let mut play0 = Play { seconds: 10, ..Play::ZERO };
+        play0.fraction[0] = 511; // Largest valid base-512 digit for prime 2.
+        let play1 = Play { seconds: 25, ..Play::ZERO };
+        image.characters.rows.push(Character { player: Fingerprint([1; 32]), position: pos0, yaw: 100, played: play0 });
+        image.characters.rows.push(Character { player: Fingerprint([2; 32]), position: pos1, yaw: 200, played: play1 });
+        let spawn = shared.items().spawn_kit();
+        image.characters.items[..slots].copy_from_slice(spawn.items());
+        image.characters.items[slots..2 * slots].copy_from_slice(spawn.items());
+        image.characters.hands[0] = 0;
+        image.characters.hands[1] = u8::try_from(slots - 1).expect("few");
+        image.mobs.push(SavedMob {
+            kind: hunter,
+            state: ActorState {
+                position: pos0,
+                velocity: [1.0, -2.0, 0.5],
+                grounded: true,
+                yaw: 123,
+                pitch: MAX_PITCH,
+                mode: MorkMovementMode::Walk,
+            },
+        });
+        image.mobs.push(SavedMob {
+            kind: hunter,
+            state: ActorState {
+                position: pos1,
+                velocity: [0.0, 0.0, 0.0],
+                grounded: false,
+                yaw: 456,
+                pitch: -MAX_PITCH,
+                mode: MorkMovementMode::Fly,
+            },
+        });
+        image
+    };
+
+    let encode = |image: &Image| {
+        let mut bytes = Vec::new();
+        codec::write(&mut bytes, image, || Ok(())).expect("encode");
+        bytes
+    };
+    let resign = |bytes: &mut [u8]| {
+        let len = bytes.len();
+        let (body, trailer) = bytes.split_at_mut(len - size_of::<u64>());
+        let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
+        trailer.copy_from_slice(&hash.to_le_bytes());
+    };
+    let refuse = |bytes: &[u8], test_room: Room, reason: &str| {
+        fs::write(&path, bytes).expect("write fixture");
+        let error = WorldFile::open(folder, shared, test_room, existing).err().expect("must refuse");
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        let message = error.to_string();
+        assert!(message.contains(reason), "expected {reason:?} in {message:?}");
+        assert_eq!(fs::read(&path).expect("intact"), bytes, "bad save must stay intact on disk");
+    };
+
+    // Baseline fixture loads cleanly.
+    let baseline = encode(&valid_image());
+    fs::write(&path, &baseline).expect("baseline");
+    let (loaded, chunks) = WorldFile::open(folder, shared, room, existing).expect("baseline loads");
+    assert_eq!(loaded.cut(), Cut { game_ms: 500, stopped_at: Some(1_700_000_000) });
+    assert_eq!(chunks.edited_chunks(), 2);
+    assert_eq!(loaded.image.characters.rows.len(), 2);
+    assert_eq!(loaded.image.mobs.len(), 2);
+    drop(loaded);
+
+    // Bad magic and malformed clean-stop timestamp.
+    let mut bad_magic = baseline.clone();
+    bad_magic[0] ^= 0xff;
+    resign(&mut bad_magic);
+    refuse(&bad_magic, room, "not a world save");
+
+    // Prefix layout: magic(8) + format(4) + worldgen(4) + structural(8) + seeds(16) + game_ms(8) = 48.
+    let stopped_flag_at = 48;
+    for (flag, stamp) in [(0_u8, 1_u64), (2_u8, 0_u64)] {
+        let mut bad_stop = baseline.clone();
+        bad_stop[stopped_flag_at] = flag;
+        bad_stop[stopped_flag_at + 1..stopped_flag_at + 9].copy_from_slice(&stamp.to_le_bytes());
+        resign(&mut bad_stop);
+        refuse(&bad_stop, room, "invalid clean stop timestamp");
+    }
+
+    // Truncations inside header, chunk section, character section, mob section and trailer.
+    let header_len = stopped_flag_at + 9 + 12; // flag + stamp + 3 section counts
+    let chunk_bytes = 16 + size_of::<mork_core::world::chunk::Blocks>();
+    let char_bytes = 32 + 24 + 2 + 8 + 168 * 2 + slots + 1;
+    let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4;
+    let chunks_end = header_len + 2 * chunk_bytes;
+    let chars_end = chunks_end + 2 * char_bytes;
+    let mobs_end = chars_end + 2 * mob_bytes;
+    assert_eq!(mobs_end + 8, baseline.len());
+    for cut_at in [10, header_len + 20, chunks_end + 10, chars_end + 10, mobs_end + 4] {
+        refuse(&baseline[..cut_at], room, "truncated world save");
+    }
+
+    // Insufficient capacities for each section independently.
+    refuse(&baseline, Room { chunks: 1, ..room }, "Increase max_edited_chunks");
+    refuse(&baseline, Room { characters: 1, ..room }, "Increase character or actor capacity");
+    refuse(&baseline, Room { mobs: 1, ..room }, "Increase character or actor capacity");
+
+    // Malformed chunk section fields.
+    for (bad_pos, label) in [
+        (ChunkPos::new(0, 64, 0), "InvalidPosition"),
+        (ChunkPos::new(0, -65, 0), "InvalidPosition"),
+        (ChunkPos::new(1 << 27, 0, 0), "InvalidPosition"),
+    ] {
+        let mut img = valid_image();
+        img.chunks[0].pos = bad_pos;
+        refuse(&encode(&img), room, label);
+    }
+    {
+        let mut img = valid_image();
+        img.chunks[1].pos = img.chunks[0].pos;
+        refuse(&encode(&img), room, "DuplicatePosition");
+    }
+    {
+        let mut img = valid_image();
+        img.chunks[0].version = 0;
+        refuse(&encode(&img), room, "ZeroVersion");
+    }
+    {
+        let mut img = valid_image();
+        img.chunks[0].blocks[0] = u16::try_from(shared.table().kinds).expect("small palette");
+        refuse(&encode(&img), room, "UnknownBlock");
+    }
+
+    // Malformed character rows: duplicate fingerprint, invalid positions, duration digit, item, hand.
+    {
+        let mut img = valid_image();
+        img.characters.rows[1].player = img.characters.rows[0].player;
+        refuse(&encode(&img), room, "duplicate saved character");
+    }
+    for bad_pos in [
+        MorkPosition { chunk: [0, 0, 0], offset: [f32::NAN, 0.0, 0.0] },
+        MorkPosition { chunk: [0, 0, 0], offset: [-0.01, 0.0, 0.0] },
+        MorkPosition { chunk: [0, 0, 0], offset: [8.0, 0.0, 0.0] },
+        MorkPosition { chunk: [0, 64, 0], offset: [0.5, 0.5, 0.5] },
+    ] {
+        let mut img = valid_image();
+        img.characters.rows[0].position = bad_pos;
+        refuse(&encode(&img), room, "invalid actor position");
+    }
+    {
+        let mut img = valid_image();
+        img.characters.rows[0].played.fraction[0] = 512; // Out of range for prime-2 radix 512.
+        refuse(&encode(&img), room, "invalid duration");
+    }
+    {
+        // Item 0 is empty, so the last kind's number is the last valid item and the next is not.
+        let mut img = valid_image();
+        img.characters.items[0] = u8::try_from(shared.items().kinds.len()).expect("few items");
+        fs::write(&path, encode(&img)).expect("write fixture");
+        drop(WorldFile::open(folder, shared, room, existing).expect("the last item kind is valid"));
+        img.characters.items[0] += 1;
+        refuse(&encode(&img), room, "invalid character kit or hand");
+    }
+    {
+        let mut img = valid_image();
+        img.characters.hands[0] = u8::try_from(slots).expect("few slots");
+        refuse(&encode(&img), room, "invalid character kit or hand");
+    }
+
+    // Malformed mob fields: unknown kind, non-hunter kind, position, velocity, footing, pitch, mode.
+    {
+        let mut img = valid_image();
+        img.mobs[0].kind = u8::try_from(shared.actors().kinds.len()).expect("few kinds");
+        refuse(&encode(&img), room, "unknown mob kind");
+    }
+    {
+        let mut img = valid_image();
+        img.mobs[0].kind = shared.actors().player_kind();
+        refuse(&encode(&img), room, "no hunt or sight");
+    }
+    for bad_pos in [
+        MorkPosition { chunk: [0, 0, 0], offset: [0.0, f32::NAN, 0.0] },
+        MorkPosition { chunk: [0, -65, 0], offset: [0.5, 0.5, 0.5] },
+    ] {
+        let mut img = valid_image();
+        img.mobs[0].state.position = bad_pos;
+        refuse(&encode(&img), room, "invalid actor position");
+    }
+    for bad_speed in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut img = valid_image();
+        img.mobs[0].state.velocity[1] = bad_speed;
+        refuse(&encode(&img), room, "invalid mob velocity");
+    }
+    for bad_pitch in [MAX_PITCH + 1, -MAX_PITCH - 1] {
+        let mut img = valid_image();
+        img.mobs[0].state.pitch = bad_pitch;
+        refuse(&encode(&img), room, "invalid mob pitch");
+    }
+    // Patch invalid grounded byte (2) and invalid movement mode (99) directly in the encoded mob record.
+    {
+        let mut bad_footing = baseline.clone();
+        bad_footing[chars_end + 1 + 24 + 12] = 2;
+        resign(&mut bad_footing);
+        refuse(&bad_footing, room, "invalid mob footing");
+    }
+    {
+        let mut bad_mode = baseline.clone();
+        let mode_at = chars_end + 1 + 24 + 12 + 1 + 2 + 2;
+        bad_mode[mode_at..mode_at + 4].copy_from_slice(&99_u32.to_le_bytes());
+        resign(&mut bad_mode);
+        refuse(&bad_mode, room, "invalid mob mode");
+    }
 }

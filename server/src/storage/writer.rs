@@ -295,7 +295,12 @@ impl<'a> Saves<'a> {
         if self.file.is_none() {
             let exchange = &self.shared.saves;
             let slot = exchange.slot.lock().expect("exchange");
-            drop(exchange.changed.wait_while(slot, |s| s.requested || s.file.is_none()).expect("exchange"));
+            let (slot, timeout) = exchange
+                .changed
+                .wait_timeout_while(slot, mork_test_support::wall::HANG_GUARD, |s| s.requested || s.file.is_none()) // wall: guard
+                .expect("exchange");
+            drop(slot);
+            assert!(!timeout.timed_out(), "the writer never returned the image");
         }
     }
 
@@ -411,7 +416,7 @@ impl<'a> Saves<'a> {
             return false;
         }
         let (file, success) = exchange.receive(true).expect("drained");
-        let success = success && exchange.now() < deadline;
+        let success = success && exchange.now() < deadline && !exchange.watch.lock().expect("watch").failed;
         if success {
             self.shared.stats.confirm(file.cut().game_ms);
         }

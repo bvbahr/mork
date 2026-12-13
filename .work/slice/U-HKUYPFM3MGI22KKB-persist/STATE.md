@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-Task 3: complete restoration and fault proof. Tasks 4–5 retain character pressure and measured capture. Record the playable handoff separately.
+Tasks 1–3 are merged. Next implementation: PLAN task 4, character-table pressure. The measured workload and index still belong to tasks 4–5; this is not slice closure.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -70,6 +70,12 @@ Task 3: complete restoration and fault proof. Tasks 4–5 retain character press
 - Re-review: `shutdown_does_not_extend_an_outstanding_or_final_retry` staged a first failure and sampled successful worker receipt at the original deadline during stop. Both an outstanding retry and a final cut serving as the retry returned failure without advancing confirmed game time; the watch retained the original deadline. Before the fix the outstanding case returned success. All six writer tests passed after the fix.
 - Re-review: `periodic_publication_and_blocked_exit` added a late-wake library-test child with a thread holding stderr and writing to a pipe left unread until exit. It signalled before `stop_and_report`, exited 1 without a parent kill and retained the old cut. Before the fix the parent had to kill it. Focused storage and restart tests passed (14). `mise run check` passed (23 s); `mise run test` passed (112 s unmeasured, 153 s with builds; 988 passed, 11 skipped); `dp check` passed. [Regression probes and gate summaries](http://10.11.1.21:8765/_/s/jdfv54ybqm).
 
+- Task 3 saves: `storage::tests::malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay_intact` refuses bad magic and clean-stop stamps, five truncation points, each capacity alone, bad chunk positions, versions and blocks, duplicate chunks and characters, bad positions, durations, kits and hands, and bad mob kinds, positions, velocities, pitch, footing and mode; every refusal names its cause and leaves the bytes unchanged. Only the mob pitch was unvalidated before. The codec refuses an unknown or non-hunting mob kind at open, before the sim's restore; the sim keeps its own check because the desk's mob spawn shares it. `publish_failures_before_and_after_replacement_preserve_a_complete_cut` returns the old cut after a failure at the partial draft and the new one after a failure past replacement.
+- Task 3 restart: `sim::restart::restarts_agree_on_seeds_terrain_light_versions_and_the_clock` creates a world, restarts it empty, roofs two chunks across their boundary, stops cleanly, restarts, removes one roof and restarts again; seeds, chunk versions, rebuilt sky, clean-stop stamp and the clock-driven sky levels agree each time. Each reopening starts on content with other seeds and another day start, through the same `restoring` step as `Server::start`, and asserts the saved seeds and clock run; deleting the seed override made it fail (seeds 1001/2001 against saved 1000/2000), and skipping the sky rebuild made it fail too. `restore_column_rebuilds_roofs_across_chunks_and_leaves_unchanged_columns_untouched` (core) holds the rebuild itself, and that a column whose edits change no height gets no record.
+- Task 3 writer: tests under controlled time cover the shortest and longest period, a skipped period, busy coalescing, edits made while a cut is written (they travel in the next cut or retry), failures before and after replacement with the retry limit per window, stop at every writer phase, and a final cut that lands after the supervisor gave up (not a clean stop; before the fix to `Saves::stop` it was). Each test holds the exchange in a guard that closes it and releases the gate if the body panics.
+- Task 3 hang: `cargo test -p mork-server --lib -- storage::writer` hung for 50 minutes. The periods test failed an assertion (it expected a coalesced boundary due before 50 s, which the 30 s period does not reach), the panic skipped the explicit close, and the scope's join waited for ever on the writer. A test fault now fails the test; the periods test is timed from the completion.
+- Task 3 gates: `mise run check` passed (24 s); `timeout 10m mise run test` passed (165 s with builds, 111 s unmeasured suite; 997 passed, 11 skipped); `dp check` passed.
+
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
 - [ ] decision: Exclude competing world owners because atomic publication alone lets a stale server overwrite newer play or undo an operator removal.
@@ -80,6 +86,8 @@ Task 3: complete restoration and fault proof. Tasks 4–5 retain character press
 - [ ] decision: Encode the exact fraction with prime-power mixed radices: their product divides time into the required common denominator, long division terminates for every supported tick rate and lexical order is duration order without a heap integer.
 - [ ] decision: Prepare native path strings at startup because recurring filesystem path conversions can allocate even when capture and encoding do not (core/src/publication.rs#Publication).
 - [ ] decision: Keep diagnostic I/O off both the writer and the sim because blocked output must neither conceal a failed publication nor prevent its bounded retry. Prefer a bounded latest pending detail plus a count over an unbounded error queue. Terminal reporting needs the same supervision as cleanup because a full stderr pipe can otherwise prevent unsuccessful exit.
+- [ ] learning: A test that runs a worker in a thread scope must close the worker from a guard, not a trailing call, because an assertion that unwinds past the call leaves the scope's join waiting for ever (server/src/storage/writer/tests.rs#Serving).
+- [ ] decision: Rebuild a column's sky only when its edits change a height, because history is not restored: a column gets a record only if a height differs from the seed's, while the live store keeps its record after a height returns to the seed's, so live and restored stores may differ there (core/src/world/sky.rs#restore_column).
 - perf: task 2 accounts for the complete block and prepared paths, checking repeated capture, handoff and real writer allocation locally. Index churn, capture cost and rewrite volume under the measured world workload remain in PLAN.
 
 ## Log
@@ -98,4 +106,5 @@ Task 3: complete restoration and fault proof. Tasks 4–5 retain character press
 - 2026-12-13 Task 2 re-review: restricted the drain allowance to ordinary writes, including when a retry crosses into shutdown.
 - 2026-12-13 Task 2 re-review: kept the supervisor armed until terminal failure reporting completes or the process exits.
 - 2026-12-13 tasks 1–2 merged to main at 7697d78e after the second re-review (merge-ready); merged check 38 s, suite 153 s unmeasured on the build host
-- 2026-12-13 task 3 WIP saved on task/persist (neon quota hit; a storage::writer test hung 50+ min and was killed); resume after the quota resets
+- 2026-12-13 Task 3 complete locally: the fault matrix of saves, restarts and the writer; the pitch of a saved mob is now validated at the codec, which also refuses a mob kind the content cannot hunt with.
+- 2026-12-13 Task 3 merged to main after three independent reviews (the last: merge) and branch CI on each round.

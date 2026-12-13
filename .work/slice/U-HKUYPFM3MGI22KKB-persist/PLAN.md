@@ -1,6 +1,6 @@
 # Plan
 
-Tasks 1–2 merged at `7697d78e` after CI and independent review; tasks 3–5 remain. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
+The storage and playable tracers are merged; the rest of the slice builds on them. The owner chose mob continuity and one bounded periodic retry before unsuccessful exit. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
 
 ## Steps
 
@@ -19,7 +19,7 @@ Tasks 1–2 merged at `7697d78e` after CI and independent review; tasks 3–5 re
 
   **Before demo:** run the child crash pair on real periodic cuts with terrain and a still-seated character changing together (including play and hand). Under controlled time prove refusal at equality and after a late wake with a low tick number, terminal overrun, no extension by pending I/O or late acknowledgement, one retry within the unchanged deadline then terminal failure and bounded unsuccessful process exit with a blocked writer, including on stop. Require final publication for clean success. Only then hand off for demo, manual and direction review; this is not slice closure.
 
-- [ ] **3. Extend restoration and fault proof (after 2).** Vary creation defaults, empty running time, stopped time, a roof across chunk boundaries, a subsequent edit and another restart. Exercise malformed sections, duplicate rows, invalid fields, insufficient capacities and mob restoration. Cover period extremes, skipped periods, busy coalescing, edits during write, failures before and after replacement, retry limits, and stop during each writer phase.
+- [x] **3. Extend restoration and fault proof (after 2).** Vary creation defaults, empty running time, stopped time, a roof across chunk boundaries, a subsequent edit and another restart. Exercise malformed sections, duplicate rows, invalid fields, insufficient capacities and mob restoration. Cover period extremes, skipped periods, busy coalescing, edits during write, failures before and after replacement, retry limits, and stop during each writer phase.
 
   Done when: tuning loads; seeds, regenerated terrain, light, advancing versions and clock agree. Bad saves stay intact. No admitted play exceeds the minute from the confirmed cut; errors never claim a newer cut or a successful final stop without confirmation. Restart always sees one complete publication.
 

@@ -99,6 +99,18 @@ pub struct Server {
     supervisor: JoinHandle<()>,
 }
 
+/// A world that already exists runs on the seeds and the clock it was saved with; the options'
+/// seeds and day start are for creating one. A world just created is left as the options say.
+pub(crate) fn restoring(file: &WorldFile, options: &mut ServerOptions, data: &Path) {
+    if file.created {
+        return;
+    }
+    (options.log)(format_args!("Restoring world in {}; seed overrides apply only to new worlds.", data.display()));
+    options.content.world.terrain_seed = file.seeds().terrain;
+    options.secret_seed = file.seeds().secret;
+    options.game_time_at_start_ms = file.cut().game_ms;
+}
+
 impl Server {
     /// Starts the server, which proves to every client that it holds `key`, and sends a client that
     /// asks for its content the shared payload the block keeps. Open and validate the world in
@@ -133,15 +145,7 @@ impl Server {
             secret: options.secret_seed,
         })?;
         (options.log)(format_args!("checkpoint paths {} bytes in addition to the capacity block", file.path_bytes()));
-        if !file.created {
-            (options.log)(format_args!(
-                "Restoring world in {}; seed overrides apply only to new worlds.",
-                data.display()
-            ));
-            options.content.world.terrain_seed = file.seeds().terrain;
-            options.secret_seed = file.seeds().secret;
-            options.game_time_at_start_ms = file.cut().game_ms;
-        }
+        restoring(&file, &mut options, data);
         let Block { shared, mut sim, workshops } =
             Block::from_world(&options, content.payload(), spawns, store, (!file.created).then_some(&file.image))?;
         if file.created {

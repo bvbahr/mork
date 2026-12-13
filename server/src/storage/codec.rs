@@ -13,7 +13,7 @@ use mork_core::world::worldgen::WORLDGEN_VERSION;
 use super::{Cut, Image, Room, SavedMob, Seeds};
 use crate::characters::{Character, Play};
 use mork_core::actors::position::MorkPosition;
-use mork_core::movement::{ActorState, MorkMovementMode};
+use mork_core::movement::{ActorState, MorkMovementMode, pitch_is_valid};
 use mork_core::net::trust::Fingerprint;
 
 const MAGIC: &[u8; 8] = b"MORKSAVE";
@@ -81,7 +81,7 @@ impl<T: Read> Stream<T> {
     }
 }
 
-pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce()) -> io::Result<u64> {
+pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> io::Result<()>) -> io::Result<u64> {
     let mut out = Stream { file, checksum: OFFSET_BASIS, bytes: 0 };
     out.put(MAGIC)?;
     out.put(&FORMAT.to_le_bytes())?;
@@ -96,7 +96,7 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce()) -> 
     let characters = &image.characters;
     out.put(&u32::try_from(characters.rows.len()).expect("bounded rows").to_le_bytes())?;
     out.put(&u32::try_from(image.mobs.len()).expect("bounded actors").to_le_bytes())?;
-    partial();
+    partial()?;
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
     for chunk in &image.chunks[..image.used] {
         for axis in [chunk.pos.x, chunk.pos.y, chunk.pos.z] {
@@ -212,7 +212,7 @@ pub(super) fn read(
     }
     read_characters(&mut input, &mut image.characters, rows, shared)?;
     for _ in 0..mobs {
-        image.mobs.push(read_mob(&mut input)?);
+        image.mobs.push(read_mob(&mut input, shared)?);
     }
     let mut trailer = [0; size_of::<u64>()];
     input.file.read_exact(&mut trailer)?;
@@ -255,8 +255,14 @@ fn read_characters(
     Ok(())
 }
 
-fn read_mob(input: &mut Stream<impl Read>) -> io::Result<SavedMob> {
+fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent) -> io::Result<SavedMob> {
     let [kind] = input.take()?;
+    let Some(actor) = shared.actors().kinds.values().nth(usize::from(kind)) else {
+        return Err(invalid("unknown mob kind"));
+    };
+    if actor.hunt.is_none() || actor.sight.is_none() {
+        return Err(invalid("saved mob kind has no hunt or sight"));
+    }
     let position = input.position()?;
     let mut velocity = [0.0; 3];
     for speed in &mut velocity {
@@ -272,6 +278,9 @@ fn read_mob(input: &mut Stream<impl Read>) -> io::Result<SavedMob> {
     };
     let yaw = u16::from_le_bytes(input.take()?);
     let pitch = i16::from_le_bytes(input.take()?);
+    if !pitch_is_valid(pitch) {
+        return Err(invalid("invalid mob pitch"));
+    }
     let mode = MorkMovementMode::of(u32::from_le_bytes(input.take()?)).ok_or_else(|| invalid("invalid mob mode"))?;
     Ok(SavedMob { kind, state: ActorState { position, velocity, grounded, yaw, pitch, mode } })
 }

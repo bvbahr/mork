@@ -186,22 +186,32 @@ impl SkyStore {
     }
 
     /// Rebuild against the complete restored store, once per edited chunk column. A new
-    /// session needs no history of the deltas that produced this summary.
+    /// session needs no history of the deltas that produced this summary. Only a column with a
+    /// height that differs from the seed's gets a record, so a live store that kept one after a
+    /// height returned to the seed's may differ from the restored one there.
     pub fn restore_column(&mut self, column: ColumnPos, world: &ChunkStore) {
         if self.index.get(column.key()).is_some() {
             return;
         }
-        let slot = self.take(column);
-        let record = &mut self.records[slot];
         let opaque = |block| self.table.opaque(block);
-        for (index, height) in record.heights.iter_mut().enumerate() {
+        let mut changed = false;
+        // The next free record is the scratch: it only becomes the column's if a height differs.
+        let spare = self.records.get_mut(self.used).expect("every column with a record holds an edited chunk");
+        let heights = &mut spare.heights;
+        for (index, height) in heights.iter_mut().enumerate() {
             let (x, z) = column.voxel_column(index);
             let seed = world.seed_top(x, z, opaque);
             let top = world.topmost_below_seeded(VoxelPos::new(x, MAX_Y, z), seed, opaque);
             if top != seed {
                 *height = top;
+                changed = true;
             }
         }
+        if !changed {
+            return;
+        }
+        let slot = self.take(column);
+        let record = &mut self.records[slot];
         record.version = 1;
         record.hash = heights_hash(&record.heights);
     }
@@ -379,5 +389,46 @@ mod tests {
             let record = rig.sky.heights(column).expect("a listed column has a record");
             assert_eq!(rig.sky.state(column).hash, heights_hash(record));
         }
+    }
+
+    #[test]
+    fn restore_column_rebuilds_roofs_across_chunks_and_leaves_unchanged_columns_untouched() {
+        let mut rig = Rig::new();
+        let roof_voxels = [
+            VoxelPos::new(-1, surface_height(SEED, -1, -1) + 40, -1),
+            VoxelPos::new(0, surface_height(SEED, 0, -1) + 40, -1),
+            VoxelPos::new(-1, surface_height(SEED, -1, 0) + 40, 0),
+            VoxelPos::new(0, surface_height(SEED, 0, 0) + 40, 0),
+        ];
+        // Also place a lower solid block in one roofed column and a non-opaque edit in a separate column.
+        let lower = VoxelPos::new(0, surface_height(SEED, 0, 0) + 20, 0);
+        let glass = VoxelPos::new(20, surface_height(SEED, 20, 20) + 20, 20);
+        let stone = test_block("stone");
+        for at in roof_voxels {
+            rig.set(at, stone);
+        }
+        rig.set(lower, stone);
+        rig.set(glass, test_block("glass"));
+
+        let mut restored = SkyStore::new(SEED, worldgen(), rig.table, 16);
+        for at in roof_voxels.into_iter().chain([lower, glass]) {
+            restored.restore_column(at.chunk().column(), &rig.world);
+        }
+        // Columns with roofs get fresh version 1 and heights matching a full scan; glass column stays untouched.
+        assert_eq!(restored.state(glass.chunk().column()), UNTOUCHED);
+        assert_eq!(restored.heights(glass.chunk().column()), None);
+        for at in roof_voxels {
+            let col = at.chunk().column();
+            assert_eq!(restored.state(col).version, 1);
+            let heights = restored.heights(col).expect("roofed column has a record");
+            assert_eq!(heights[at.column_index()], at.y);
+            assert_eq!(restored.state(col).hash, heights_hash(heights));
+        }
+        // Subsequent removal of the roof at (0, 0) drops the restored column to the lower block and bumps version to 2.
+        let removed = rig.world.edit(roof_voxels[3], AIR, |_| unreachable!()).expect("room").expect("removed");
+        assert!(removed.version >= 2);
+        let change = restored.edit(roof_voxels[3], stone, AIR, &rig.world).expect("height lowered");
+        assert_eq!((change.version, change.top), (2, lower.y));
+        assert_eq!(restored.heights(lower.chunk().column()).expect("record")[lower.column_index()], lower.y);
     }
 }

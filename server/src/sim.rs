@@ -861,6 +861,17 @@ impl Sim {
         )
     }
 
+    /// `edit`, for the storage tests outside this module.
+    #[cfg(test)]
+    pub(crate) fn edit_for_test(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
+        self.edit(at, block, shared)
+    }
+
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
     /// heights of its column. The first edit of a chunk the sim holds copies it rather than
     /// generate it, so that only the desk's edits, which it caps, generate on the tick
