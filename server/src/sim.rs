@@ -19,7 +19,10 @@ use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
 use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, step, step_seconds};
 use mork_core::net::trust::Fingerprint;
-use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
+use mork_core::protocol::{
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal,
+    told_position,
+};
 use mork_core::thread_cpu;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
@@ -1099,21 +1102,21 @@ impl Sim {
     /// steps, where the chunks around it are held: an actor does not move through what the sim
     /// cannot see, nor build on it.
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
-        let client = &mut self.clients[seat];
-        let Some(id) = client.actor else { return };
+        let Some(id) = self.clients[seat].actor else { return };
         let Some(&Actor { kind, state, .. }) = self.actors.get(id) else { return };
         let habitus =
             shared.options.habitus_table.of(kind).expect("an actor is only spawned of a kind the content has");
         let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            shared.stats.builds_stalled(client.pilot.stall(tick));
+            shared.stats.builds_stalled(self.clients[seat].pilot.stall(tick));
             shared.stats.step_stalled();
             return;
         }
-        let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
+        let due = self.clients[seat].pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
         let wielded = due.hand.map(|slot| {
-            let character = client.character.expect("a seat holds its actor and its character together (admit)");
+            let character =
+                self.clients[seat].character.expect("a seat holds its actor and its character together (admit)");
             self.characters.wield(character, slot);
             self.characters.kit(character).wielded()
         });
@@ -1121,9 +1124,11 @@ impl Sim {
         // at begins, which is where its client aimed from when the input came in time and the
         // frame of the tick it heard last reached it; a late input, or a lost frame, aims from
         // elsewhere.
-        let built = due.build.filter(|&build| {
+        let built = due.build.and_then(|(seq, build)| {
             let told = ActorState { position: told_position(&state.position), ..state };
-            self.build(habitus, &told, build, shared)
+            let outcome = self.build(habitus, &told, seq, build, shared);
+            self.clients[seat].pilot.record_outcome(tick, outcome);
+            matches!(outcome, BuildOutcome::Landed { .. }).then_some(build)
         });
         let mode = match due.mode.map(|mode| (mode, admission(shared.options.content.devtools.grant, habitus, mode))) {
             Some((mode, MorkModeAdmission::Admitted)) => mode,
@@ -1146,9 +1151,16 @@ impl Sim {
     }
 
     /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
-    /// allow it and the store has room, and says whether it did; what changes nothing is counted, by
-    /// its reason.
-    fn build(&mut self, habitus: &MorkHabitus, actor: &ActorState, build: Build, shared: &Shared) -> bool {
+    /// allow it and the store has room, and returns its outcome; what changes nothing is counted,
+    /// by its reason.
+    fn build(
+        &mut self,
+        habitus: &MorkHabitus,
+        actor: &ActorState,
+        seq: u32,
+        build: Build,
+        shared: &Shared,
+    ) -> BuildOutcome {
         let options = &shared.options;
         let standing = self.actors.iter().map(|(_, _, other)| {
             let habitus =
@@ -1158,16 +1170,21 @@ impl Sim {
         let residency = &self.residency;
         let judged = judge(habitus, &options.blocks, build, actor, |at| residency.block(at), standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
-            Err(denied) => shared.stats.build_denied(denied),
-            Ok(Err(EditError::StoreFull | EditError::VersionExhausted)) => shared.stats.build_unstored(),
+            Err(denied) => {
+                shared.stats.build_denied(denied);
+                BuildOutcome::Denied { seq, reason: denied }
+            }
+            Ok(Err(EditError::StoreFull | EditError::VersionExhausted)) => {
+                shared.stats.build_unstored();
+                BuildOutcome::Unstored { seq }
+            }
             // The rules allowed a change of a voxel the sim holds to a block the world has.
-            Ok(Ok(Some(_))) => {
+            Ok(Ok(Some(event))) => {
                 shared.stats.build_applied(build);
-                return true;
+                BuildOutcome::Landed { seq, version: event.version }
             }
             Ok(unexpected) => unreachable!("an allowed build made {unexpected:?}"),
         }
-        false
     }
 
     /// Takes back the answer slots the network task has delivered, noting what they learned of
@@ -1351,7 +1368,8 @@ impl Sim {
         }
     }
 
-    /// Puts this tick, the actors in the client's interest and its digests in its outbox.
+    /// Puts this tick, any active build outcomes, the actors in the client's interest, and its
+    /// digests and column digests in its outbox.
     fn tell(&mut self, seat: usize, shared: &Shared, tick: u64, tick_datagram: &Datagram) {
         let client = &mut self.clients[seat];
         if client.seat != Seat::Occupied {
@@ -1359,6 +1377,11 @@ impl Sim {
         }
         let lane = &shared.lanes[seat];
         let mut queued = send(lane, shared, tick_datagram);
+        let mut outcomes = [BuildOutcome::Unstored { seq: 1 }; BUILD_OUTCOME_RING];
+        let count = client.pilot.outcomes_for(tick, &mut outcomes);
+        if count > 0 {
+            queued |= send(lane, shared, &Datagram::of_builds(&outcomes[..count]));
+        }
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
             let nearby = self.interest.select(
@@ -3266,5 +3289,248 @@ mod tests {
             assert!(sim.mobs.is_mob(slot));
             assert_eq!(sim.actors.incarnation(slot), Some(2));
         }
+    }
+
+    /// Pops every datagram from `lane`'s outbox, returning the `Builds` outcomes (if any) and
+    /// verifying that any `Builds` datagram precedes `Actors`.
+    fn drain_builds_before_actors(lane: &Lane) -> Option<Vec<BuildOutcome>> {
+        use mork_core::protocol::{Tag, builds_in};
+
+        let mut builds = None;
+        let mut saw_actors = false;
+        while let Some(datagram) = lane.outbox.pop() {
+            let bytes = datagram.as_slice();
+            match bytes.first().copied().and_then(Tag::from_byte) {
+                Some(Tag::Builds) => {
+                    assert!(!saw_actors, "Builds datagram must be queued before Actors");
+                    assert!(builds.is_none(), "at most one Builds datagram per tick");
+                    builds = Some(builds_in(bytes).expect("valid Builds datagram").collect());
+                }
+                Some(Tag::Actors) => saw_actors = true,
+                _ => {}
+            }
+        }
+        assert!(saw_actors, "seated player receives an Actors datagram each tick");
+        builds
+    }
+
+    #[test]
+    fn build_outcomes_travel_before_actors_for_landed_denied_and_unstored_and_repeat_for_r_ticks() {
+        use mork_core::protocol::BUILD_OUTCOME_REPEATS;
+
+        let mut builders = Builders::stepping(1);
+        // No outcomes on a tick with no recent builds.
+        builders.tick += 1;
+        builders.sim.run_tick(&builders.shared, builders.tick);
+        assert_eq!(drain_builds_before_actors(&builders.shared.lanes[0]), None);
+
+        // Landed break carries the chunk's new version, rides R ticks, then stops.
+        let ground = builders.ground();
+        let landed_tick = builders.tick + 1;
+        let landed_seq = u32::try_from(landed_tick).expect("few");
+        let break_ground = builders.breaking(ground);
+        builders.tick = landed_tick;
+        assert!(builders.shared.lanes[0].inputs.push(Input {
+            seq: landed_seq,
+            placement: 0,
+            tick: landed_tick,
+            input: MoveInput::default(),
+            hand: None,
+            build: Some(break_ground),
+            mode: None,
+        }));
+        builders.sim.run_tick(&builders.shared, landed_tick);
+        let version = builders.sim.store.edited_state(ground.chunk()).expect("edited chunk").version;
+        let expected = BuildOutcome::Landed { seq: landed_seq, version };
+        assert_eq!(drain_builds_before_actors(&builders.shared.lanes[0]), Some(vec![expected]));
+        for offset in 1..u64::from(BUILD_OUTCOME_REPEATS) {
+            builders.tick += 1;
+            builders.sim.run_tick(&builders.shared, builders.tick);
+            assert_eq!(
+                drain_builds_before_actors(&builders.shared.lanes[0]),
+                Some(vec![expected]),
+                "repeats at tick +{offset}"
+            );
+        }
+        builders.tick += 1;
+        builders.sim.run_tick(&builders.shared, builders.tick);
+        assert_eq!(drain_builds_before_actors(&builders.shared.lanes[0]), None, "silent after R ticks");
+
+        // Denied break of the now-empty ground voxel carries Denied::Empty.
+        let denied_tick = builders.tick + 1;
+        let denied_seq = u32::try_from(denied_tick).expect("few");
+        builders.tick = denied_tick;
+        assert!(builders.shared.lanes[0].inputs.push(Input {
+            seq: denied_seq,
+            placement: 0,
+            tick: denied_tick,
+            input: MoveInput::default(),
+            hand: None,
+            build: Some(break_ground),
+            mode: None,
+        }));
+        builders.sim.run_tick(&builders.shared, denied_tick);
+        assert_eq!(
+            drain_builds_before_actors(&builders.shared.lanes[0]),
+            Some(vec![BuildOutcome::Denied { seq: denied_seq, reason: Denied::Empty }])
+        );
+
+        // Unstored: fill the single edited-chunk slot elsewhere, then break an unedited held chunk.
+        let options = test_options(|content| {
+            content.players.spawn_spacing_voxels = 0;
+            content.world.max_edited_chunks = 1;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let mut tick = 0u64;
+        while !sim.residency.is_settled() {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        }
+        let feet = sim.actors.get(actor).expect("actor").state.position;
+        let [fx, fy, fz] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
+        let target = (0..4)
+            .map(|down| VoxelPos::new(fx, fy - down, fz))
+            .find(|&at| is_solid(sim.store.block(at)))
+            .expect("ground");
+        // Occupy the only edited-chunk slot in a chunk far from the player.
+        let far = VoxelPos::new(target.x + 40 * 16, target.y, target.z);
+        assert!(sim.edit(far, block("brick"), &shared).expect("first edited chunk").is_some());
+        assert_eq!(sim.store.edited_state(target.chunk()), None);
+        let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
+        let centre = MorkPosition::of_voxel_centre([target.x, target.y, target.z]);
+        let look = Look::along(eye.to(&centre)).expect("a direction");
+        tick += 1;
+        let seq = u32::try_from(tick).expect("few");
+        assert!(shared.lanes[0].inputs.push(Input {
+            seq,
+            placement: 0,
+            tick,
+            input: MoveInput::default(),
+            hand: None,
+            build: Some(Build::Break { at: target, look }),
+            mode: None,
+        }));
+        sim.run_tick(&shared, tick);
+        assert_eq!(drain_builds_before_actors(&shared.lanes[0]), Some(vec![BuildOutcome::Unstored { seq }]));
+        assert_eq!(sim_stats(&shared).builds_unstored, 1);
+    }
+
+    #[test]
+    fn stalled_and_refused_builds_reach_the_outbox_as_spans_before_actors() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+
+        let look = Look::new([0, -1, 0]).expect("a look");
+        let breaking = |seq: u32, tick: u64| Input {
+            seq,
+            placement: 0,
+            tick,
+            input: MoveInput::default(),
+            hand: None,
+            build: Some(Build::Break { at: VoxelPos::new(i32::try_from(seq).expect("few"), 0, 0), look }),
+            mode: None,
+        };
+        let too_far = 1 + u64::from(options.content.players.input_lead_ticks) + 10;
+        // Two due builds (dropped by stall before residency holds) and two past the lead (refused on receipt).
+        for input in [breaking(1, 1), breaking(2, 1), breaking(3, too_far), breaking(4, too_far + 1)] {
+            assert!(shared.lanes[0].inputs.push(input));
+        }
+        sim.run_tick(&shared, 1);
+        assert_eq!(
+            drain_builds_before_actors(&shared.lanes[0]),
+            Some(vec![BuildOutcome::Refused { first: 3, last: 4 }, BuildOutcome::Dropped { first: 1, last: 2 }])
+        );
+        let counted = sim_stats(&shared);
+        assert_eq!((counted.builds_stalled, counted.inputs_refused), (2, 2));
+    }
+
+    #[test]
+    fn a_tick_with_every_datagram_and_a_height_changing_edit_drops_nothing_at_min_outbox() {
+        use mork_core::content::MIN_OUTBOX;
+        use mork_core::protocol::Tag;
+
+        let options = test_options(|content| {
+            content.players.spawn_spacing_voxels = 0;
+            content.capacity.outbox = MIN_OUTBOX;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+
+        let mut tick = 0u64;
+        while !sim.residency.is_settled() {
+            assert!(tick < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        }
+
+        let feet = sim.actors.get(actor).expect("actor").state.position;
+        let [fx, fy, fz] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
+        let ground = (0..4)
+            .map(|down| VoxelPos::new(fx, fy - down, fz))
+            .find(|&at| is_solid(sim.store.block(at)))
+            .expect("ground");
+
+        // Follow the edited chunk and its column so the tick queues Edit, ColumnEdit, Digests and
+        // ColumnDigests alongside Tick, Builds and Actors.
+        sim.clients[0].follow(ground.chunk()).expect("follow chunk");
+        sim.clients[0].follow_column(ground.chunk().column()).expect("follow column");
+
+        let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
+        let centre = MorkPosition::of_voxel_centre([ground.x, ground.y, ground.z]);
+        let look = Look::along(eye.to(&centre)).expect("a direction");
+        tick += 1;
+        let seq = u32::try_from(tick).expect("few");
+        assert!(shared.lanes[0].inputs.push(Input {
+            seq,
+            placement: 0,
+            tick,
+            input: MoveInput::default(),
+            hand: None,
+            build: Some(Build::Break { at: ground, look }),
+            mode: None,
+        }));
+
+        sim.run_tick(&shared, tick);
+
+        assert_eq!(sim_stats(&shared).datagrams_dropped, 0, "MIN_OUTBOX holds all seven datagrams without dropping");
+        let tags: Vec<_> = std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+            .map(|datagram| datagram.as_slice().first().copied().and_then(Tag::from_byte))
+            .collect();
+        assert_eq!(
+            tags,
+            vec![
+                Some(Tag::Edit),
+                Some(Tag::ColumnEdit),
+                Some(Tag::Tick),
+                Some(Tag::Builds),
+                Some(Tag::Actors),
+                Some(Tag::Digests),
+                Some(Tag::ColumnDigests),
+            ]
+        );
     }
 }

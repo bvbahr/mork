@@ -449,9 +449,10 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
 /// show it what it missed, and it holds the server's chunk all the same.
 #[test]
 fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
-    const EDITS_TOGETHER: usize = 6;
+    const EDITS_TOGETHER: usize = MIN_OUTBOX as usize + 2;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        // A tick sends its tick, its actors and its digests; the edits made in it are the rest of the room.
+        // A tick sends its tick, its build outcomes, its actors, its digests and its column
+        // digests, and an edit up to two (its chunk edit and its column edit).
         content.capacity.outbox = MIN_OUTBOX;
         content
     });

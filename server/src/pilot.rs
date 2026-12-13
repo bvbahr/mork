@@ -14,12 +14,81 @@
 //! waiting and what was held, faces the pilot as the actor now does and forgets what it told of
 //! inputs applied, and from then on an input made for an earlier placement is dropped whole, still
 //! counted in the session's sequence, as it was made before its player could see the move.
+//!
+//! Each seat also holds a fixed ring of its recent build outcomes — judged builds, due builds
+//! dropped by a stall, and builds refused on receipt — repeated on `Builds` datagrams over a fixed
+//! window of ticks. The ring survives `Pilot::relocate` (and `Pilot::restart`) and is cleared on
+//! `Pilot::reset`.
 
 use mork_core::build::Build;
 use mork_core::held::{Held, applied_at};
 use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::server::Input;
-use mork_core::protocol::HeldIntent;
+use mork_core::protocol::{BUILD_OUTCOME_REPEATS, BUILD_OUTCOME_RING, BuildOutcome, HeldIntent};
+
+/// One entry in a seat's outcome ring, stamped with the server tick it was made on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RecordedOutcome {
+    tick: u64,
+    outcome: BuildOutcome,
+}
+
+const EMPTY_OUTCOME: RecordedOutcome = RecordedOutcome { tick: 0, outcome: BuildOutcome::Unstored { seq: 1 } };
+
+/// Fixed-capacity per-seat ring of recent build outcomes (`2 * BUILD_OUTCOME_REPEATS`). Entries
+/// ride their tick's `Builds` datagram and the next `R - 1` ticks'; overflow evicts the oldest.
+struct OutcomeRing {
+    entries: [RecordedOutcome; BUILD_OUTCOME_RING],
+    head: usize,
+    len: usize,
+}
+
+impl OutcomeRing {
+    const fn new() -> Self {
+        Self { entries: [EMPTY_OUTCOME; BUILD_OUTCOME_RING], head: 0, len: 0 }
+    }
+
+    fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
+    fn prune(&mut self, tick: u64) {
+        while self.len > 0 && tick.saturating_sub(self.entries[self.head].tick) >= u64::from(BUILD_OUTCOME_REPEATS) {
+            self.head = (self.head + 1) % BUILD_OUTCOME_RING;
+            self.len -= 1;
+        }
+    }
+
+    fn push(&mut self, tick: u64, outcome: BuildOutcome) {
+        self.prune(tick);
+        if self.len < BUILD_OUTCOME_RING {
+            let at = (self.head + self.len) % BUILD_OUTCOME_RING;
+            self.entries[at] = RecordedOutcome { tick, outcome };
+            self.len += 1;
+        } else {
+            self.entries[self.head] = RecordedOutcome { tick, outcome };
+            self.head = (self.head + 1) % BUILD_OUTCOME_RING;
+        }
+    }
+
+    fn last_mut(&mut self) -> Option<&mut RecordedOutcome> {
+        if self.len == 0 {
+            None
+        } else {
+            let at = (self.head + self.len - 1) % BUILD_OUTCOME_RING;
+            Some(&mut self.entries[at])
+        }
+    }
+
+    fn active(&mut self, tick: u64, out: &mut [BuildOutcome; BUILD_OUTCOME_RING]) -> usize {
+        self.prune(tick);
+        for (at, slot) in out.iter_mut().take(self.len).enumerate() {
+            *slot = self.entries[(self.head + at) % BUILD_OUTCOME_RING].outcome;
+        }
+        self.len
+    }
+}
 
 /// How the sim applies one player's inputs, and what it tells the player of them.
 pub(crate) struct Pilot {
@@ -35,6 +104,10 @@ pub(crate) struct Pilot {
     applied_seq: u32,
     applied_tick: u64,
     refused_seq: u32,
+    /// The seat's recent build outcomes; survives `restart`, cleared by `reset`.
+    outcomes: OutcomeRing,
+    /// Whether a refused build this tick may extend the newest `Refused` span in `outcomes`.
+    refusal_open: bool,
 }
 
 /// What became of an input that reached the sim.
@@ -60,7 +133,7 @@ pub(crate) struct Due {
     pub(crate) intent: MoveInput,
     /// The kit slot the player takes into the hand, if it chose one.
     pub(crate) hand: Option<u8>,
-    pub(crate) build: Option<Build>,
+    pub(crate) build: Option<(u32, Build)>,
     /// The movement mode the player asks to move in, if it chose one; the sim grants it or not.
     pub(crate) mode: Option<MorkMovementMode>,
 }
@@ -85,6 +158,8 @@ impl Pilot {
             applied_seq: 0,
             applied_tick: 0,
             refused_seq: 0,
+            outcomes: OutcomeRing::new(),
+            refusal_open: false,
         }
     }
 
@@ -97,6 +172,7 @@ impl Pilot {
         self.restart(0, 0);
         self.placement = 0;
         self.newest_seq = 0;
+        self.outcomes.clear();
     }
 
     /// Seats a player whose actor enters the world facing as given, so that the first step before any
@@ -117,13 +193,42 @@ impl Pilot {
     }
 
     /// Drops what waits, holds the keys neutral at the facing given and forgets what was told of inputs,
-    /// keeping the session's sequence high-water so that no input is taken twice.
+    /// keeping the session's sequence high-water so that no input is taken twice and the seat's recent
+    /// build outcomes so builds judged before the relocation still reach the client.
     fn restart(&mut self, yaw: u16, pitch: i16) {
         self.len = 0;
         self.held = Held::facing(yaw, pitch);
         self.applied_seq = 0;
         self.applied_tick = 0;
         self.refused_seq = 0;
+        self.refusal_open = false;
+    }
+
+    /// Records a build outcome made on `tick`, closing any open refusal span from receipt.
+    pub(crate) fn record_outcome(&mut self, tick: u64, outcome: BuildOutcome) {
+        self.refusal_open = false;
+        self.outcomes.push(tick, outcome);
+    }
+
+    /// Writes this seat's outcomes still active on `tick` (made within `BUILD_OUTCOME_REPEATS`
+    /// ticks) into `out` in order, pruning older ones, and returns how many.
+    pub(crate) fn outcomes_for(&mut self, tick: u64, out: &mut [BuildOutcome; BUILD_OUTCOME_RING]) -> usize {
+        self.outcomes.active(tick, out)
+    }
+
+    /// Records a build refused on receipt at `tick`, extending this tick's open refused span when
+    /// no input was accepted since the previous refusal.
+    fn record_refused_build(&mut self, tick: u64, seq: u32) {
+        if self.refusal_open
+            && let Some(RecordedOutcome { tick: at, outcome: BuildOutcome::Refused { last, .. } }) =
+                self.outcomes.last_mut()
+            && *at == tick
+        {
+            *last = seq;
+            return;
+        }
+        self.outcomes.push(tick, BuildOutcome::Refused { first: seq, last: seq });
+        self.refusal_open = true;
     }
 
     /// Which placement of the player's actor the pilot takes inputs for.
@@ -154,11 +259,13 @@ impl Pilot {
             && last.tick <= now
             && last.build.is_none()
         {
+            self.refusal_open = false;
             *last = folded(&[*last, input]);
             return waiting;
         }
         match self.waiting.get_mut(self.len) {
             Some(place) if !too_far => {
+                self.refusal_open = false;
                 *place = input;
                 self.len += 1;
                 waiting
@@ -166,6 +273,9 @@ impl Pilot {
             // Its build and its choices go with it (the module's doc).
             _ => {
                 self.refused_seq = input.seq;
+                if input.build.is_some() {
+                    self.record_refused_build(now, input.seq);
+                }
                 Received::Refused
             }
         }
@@ -186,7 +296,7 @@ impl Pilot {
         let (mut hand, mut build, mut mode) = (None, None, None);
         if taken > 0 {
             let last = folded(&self.waiting[..taken]);
-            (hand, build, mode) = (last.hand, last.build, last.mode);
+            (hand, build, mode) = (last.hand, last.build.map(|build| (last.seq, build)), last.mode);
             self.held.apply(last.input);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
             self.waiting.copy_within(taken..self.len, 0);
@@ -211,8 +321,18 @@ impl Pilot {
     pub(crate) fn stall(&mut self, tick: u64) -> usize {
         let due = self.due(tick);
         let mut dropped = 0;
+        let mut span: Option<(u32, u32)> = None;
         for input in &mut self.waiting[..due] {
-            dropped += usize::from(input.build.take().is_some());
+            if input.build.take().is_some() {
+                dropped += 1;
+                span = Some(match span {
+                    None => (input.seq, input.seq),
+                    Some((first, _)) => (first, input.seq),
+                });
+            }
+        }
+        if let Some((first, last)) = span {
+            self.record_outcome(tick, BuildOutcome::Dropped { first, last });
         }
         if due > 1 {
             self.waiting[due - 1] = folded(&self.waiting[..due]);
@@ -367,7 +487,7 @@ mod tests {
         let mut pilot = Pilot::new(8);
         pilot.receive(breaking(1, 12), 10, LEAD);
         assert_eq!(pilot.apply_due(11, LEAD).build, None);
-        assert_eq!(pilot.apply_due(12, LEAD).build, Some(build(1)));
+        assert_eq!(pilot.apply_due(12, LEAD).build, Some((1, build(1))));
         let after = pilot.apply_due(13, LEAD);
         assert_eq!((after.intent.forward, after.build), (127, None), "the intent stands and the build does not");
     }
@@ -380,9 +500,9 @@ mod tests {
             assert_eq!(pilot.receive(input, 12, LEAD), Received::Late);
         }
         assert_eq!(pilot.len, 3, "one walk folded into the first build, the second build, and the walks after it");
-        assert_eq!(pilot.apply_due(12, LEAD).build, Some(build(3)));
+        assert_eq!(pilot.apply_due(12, LEAD).build, Some((3, build(3))));
         assert_eq!(pilot.acknowledgement().applied_seq, 3, "the inputs behind the build wait");
-        assert_eq!(pilot.apply_due(13, LEAD).build, Some(build(4)));
+        assert_eq!(pilot.apply_due(13, LEAD).build, Some((4, build(4))));
         assert_eq!(pilot.apply_due(14, LEAD).build, None);
         assert_eq!(pilot.acknowledgement(), Acknowledgement { applied_seq: 6, applied_tick: 14, refused_seq: 0 });
     }
@@ -469,7 +589,7 @@ mod tests {
         assert_eq!(pilot.stall(5), 2, "the two whose tick had come");
         assert_eq!(pilot.len, 2, "folded as inputs that only walk are");
         assert_eq!(pilot.stall(6), 0);
-        assert_eq!(pilot.apply_due(7, LEAD).build, Some(build(3)), "one whose tick comes after the stall is kept");
+        assert_eq!(pilot.apply_due(7, LEAD).build, Some((3, build(3))), "one whose tick comes after the stall is kept");
         assert_eq!(pilot.acknowledgement().applied_seq, 3);
     }
 
@@ -573,5 +693,109 @@ mod tests {
         assert_eq!(pilot.receive(forward(3, 7), 5, LEAD), Received::Refused);
         assert_eq!(pilot.acknowledgement().refused_seq, 3, "no room for the third");
         assert_eq!(pilot.len, 2, "the repeat took none");
+    }
+
+    fn active(pilot: &mut Pilot, tick: u64) -> Vec<BuildOutcome> {
+        let mut out = [BuildOutcome::Unstored { seq: 1 }; BUILD_OUTCOME_RING];
+        let count = pilot.outcomes_for(tick, &mut out);
+        out[..count].to_vec()
+    }
+
+    #[test]
+    fn outcome_ring_repeats_for_r_ticks_and_evicts_oldest_on_overflow() {
+        let mut pilot = Pilot::new(8);
+        let landed = BuildOutcome::Landed { seq: 1, version: 7 };
+        pilot.record_outcome(10, landed);
+        for tick in 10..10 + u64::from(BUILD_OUTCOME_REPEATS) {
+            assert_eq!(active(&mut pilot, tick), vec![landed], "active at tick {tick}");
+        }
+        assert_eq!(active(&mut pilot, 10 + u64::from(BUILD_OUTCOME_REPEATS)), Vec::new(), "expired after R ticks");
+
+        // Overflow evicts the oldest entries in FIFO order.
+        let total = u32::try_from(BUILD_OUTCOME_RING).expect("small") + 2;
+        for seq in 1..=total {
+            pilot.record_outcome(20, BuildOutcome::Landed { seq, version: seq });
+        }
+        let expected: Vec<_> = (3..=total).map(|seq| BuildOutcome::Landed { seq, version: seq }).collect();
+        assert_eq!(active(&mut pilot, 20), expected);
+    }
+
+    #[test]
+    fn stalled_builds_collapse_into_one_dropped_span() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(breaking(1, 5), 5, LEAD);
+        pilot.receive(forward(2, 5), 5, LEAD);
+        pilot.receive(breaking(3, 5), 5, LEAD);
+        pilot.receive(breaking(4, 7), 5, LEAD);
+        assert_eq!(pilot.stall(5), 2);
+        assert_eq!(active(&mut pilot, 5), vec![BuildOutcome::Dropped { first: 1, last: 3 }]);
+        assert_eq!(pilot.stall(6), 0);
+        assert_eq!(active(&mut pilot, 6), vec![BuildOutcome::Dropped { first: 1, last: 3 }], "no empty drop added");
+        assert_eq!(active(&mut pilot, 5 + u64::from(BUILD_OUTCOME_REPEATS)), Vec::new());
+    }
+
+    #[test]
+    fn refused_builds_extend_one_span_per_tick_and_split_around_accepted_inputs() {
+        let mut pilot = Pilot::new(8);
+        // Refused walk-only input creates no build outcome.
+        assert_eq!(pilot.receive(forward(1, 20), 10, LEAD), Received::Refused);
+        assert_eq!(active(&mut pilot, 10), Vec::new());
+
+        // Rising refused builds (with a refused walk between them) collapse into one span on tick 10.
+        assert_eq!(pilot.receive(breaking(2, 21), 10, LEAD), Received::Refused);
+        assert_eq!(pilot.receive(forward(3, 22), 10, LEAD), Received::Refused);
+        assert_eq!(pilot.receive(breaking(4, 23), 10, LEAD), Received::Refused);
+        assert_eq!(active(&mut pilot, 10), vec![BuildOutcome::Refused { first: 2, last: 4 }]);
+
+        // An accepted input between refusals starts a second span so the accepted seq is never covered.
+        assert_eq!(pilot.receive(breaking(5, 10), 10, LEAD), Received::Waiting);
+        assert_eq!(pilot.receive(breaking(6, 24), 10, LEAD), Received::Refused);
+        assert_eq!(
+            active(&mut pilot, 10),
+            vec![BuildOutcome::Refused { first: 2, last: 4 }, BuildOutcome::Refused { first: 6, last: 6 }]
+        );
+
+        // A refusal on the next tick starts its own span with its own expiry tick.
+        assert_eq!(pilot.receive(breaking(7, 25), 11, LEAD), Received::Refused);
+        assert_eq!(
+            active(&mut pilot, 11),
+            vec![
+                BuildOutcome::Refused { first: 2, last: 4 },
+                BuildOutcome::Refused { first: 6, last: 6 },
+                BuildOutcome::Refused { first: 7, last: 7 },
+            ]
+        );
+        assert_eq!(
+            active(&mut pilot, 10 + u64::from(BUILD_OUTCOME_REPEATS)),
+            vec![BuildOutcome::Refused { first: 7, last: 7 }],
+            "tick 10 spans expired; tick 11 span still rides"
+        );
+    }
+
+    #[test]
+    fn outcome_ring_survives_restart_and_is_cleared_by_reset() {
+        let mut pilot = Pilot::new(8);
+        let outcome = BuildOutcome::Landed { seq: 4, version: 2 };
+        pilot.record_outcome(10, outcome);
+        assert_eq!(pilot.receive(breaking(5, 20), 10, LEAD), Received::Refused);
+
+        // Restart (via relocate) preserves the seat's outcome ring and closes the open refusal span.
+        pilot.relocate(123, -45).expect("a placement left");
+        assert_eq!(
+            active(&mut pilot, 11),
+            vec![outcome, BuildOutcome::Refused { first: 5, last: 5 }],
+            "ring survives Pilot::restart"
+        );
+        // A later refusal on the same tick does not merge across restart.
+        let after_restart = Input { placement: 1, ..breaking(6, 21) };
+        assert_eq!(pilot.receive(after_restart, 10, LEAD), Received::Refused);
+        assert_eq!(
+            active(&mut pilot, 11),
+            vec![outcome, BuildOutcome::Refused { first: 5, last: 5 }, BuildOutcome::Refused { first: 6, last: 6 }]
+        );
+
+        // Reset (next player in seat) clears the ring.
+        pilot.reset();
+        assert_eq!(active(&mut pilot, 11), Vec::new(), "Pilot::reset clears the outcome ring");
     }
 }

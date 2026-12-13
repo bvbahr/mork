@@ -21,10 +21,12 @@
 //!   may ask for a movement mode, which the `Welcome` said the server admits or why not: one it
 //!   does not admit is denied and the session goes on, while a mode the wire does not name is
 //!   malformed and ends it;
-//! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
-//!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
-//!   `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height in a column
-//!   it wants, and `ColumnDigests` of the columns it wants whose heights an edit has changed.
+//! - datagrams (unreliable), server to client: a `Tick` per server tick, `Builds` carrying the
+//!   client's recent build outcomes (repeated for `BUILD_OUTCOME_REPEATS` ticks), an `Actors`
+//!   snapshot per tick of the actors near the client, an `Edit` per edit of a chunk the client
+//!   wants, and `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height
+//!   in a column it wants, and `ColumnDigests` of the columns it wants whose heights an edit has
+//!   changed.
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
@@ -49,7 +51,7 @@ use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
-use crate::build::{Build, BuildKind, Look};
+use crate::build::{Build, BuildKind, Denied, Look};
 use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid};
@@ -172,6 +174,27 @@ const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 +
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
 const _: () = assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram");
 const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte");
+
+/// The bytes of a `Builds` before its outcomes: the tag and the count.
+const BUILDS_HEADER_BYTES: usize = 1 + 1;
+/// One build outcome in a `Builds`: its sequence number (or span start), outcome code, and value
+/// (chunk version when landed, span end for a dropped or refused span, 0 otherwise).
+const BUILD_OUTCOME_BYTES: usize = 4 + 1 + 4;
+
+/// How many ticks' `Builds` datagrams carry each build outcome: the tick it was made and the next
+/// `R - 1` ticks'. Both ends agree on it so a client knows when a silent outcome was missed.
+pub const BUILD_OUTCOME_REPEATS: u32 = 4;
+
+/// The per-seat ring of recent build outcomes: an honest client makes at most two entries a tick
+/// (one judged build or dropped span from the step, and one refused span from receipt), kept for
+/// `BUILD_OUTCOME_REPEATS` ticks.
+pub const BUILD_OUTCOME_RING: usize = 2 * BUILD_OUTCOME_REPEATS as usize;
+
+/// The most build outcomes one `Builds` datagram carries: what fits a datagram.
+pub const MAX_BUILD_OUTCOMES: usize = (MAX_DATAGRAM_BYTES - BUILDS_HEADER_BYTES) / BUILD_OUTCOME_BYTES;
+const _: () = assert!(MAX_BUILD_OUTCOMES <= u8::MAX as usize, "a build outcome count is a byte");
+const _: () = assert!(BUILD_OUTCOME_REPEATS >= 1, "each build outcome rides at least its own tick");
+const _: () = assert!(BUILD_OUTCOME_RING <= MAX_BUILD_OUTCOMES, "a seat's outcome ring fits one Builds datagram");
 
 /// An offset in a chunk is sent in this many steps a metre, a velocity in steps of its own:
 /// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
@@ -391,6 +414,25 @@ pub struct ChunkDigest {
 pub struct ColumnDigest {
     pub column: ColumnPos,
     pub state: ColumnState,
+}
+
+/// What became of a client's build (or a span of them) on the server, as `Builds` tells the client
+/// privately (D-X64KZJS6PXJEYSZI). Each variant's wire code is written explicitly in this module,
+/// which `PROTOCOL_DIGEST` covers (unlike `build.rs`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BuildOutcome {
+    /// The build changed the world; the edited chunk is at `version` after it.
+    Landed { seq: u32, version: u32 },
+    /// The build rules denied the build.
+    Denied { seq: u32, reason: Denied },
+    /// The build rules allowed the build, but the chunk store refused the edit.
+    Unstored { seq: u32 },
+    /// Every build of seq `first..=last` that the pilot held was dropped by a stalled step and is
+    /// not built.
+    Dropped { first: u32, last: u32 },
+    /// Every build of seq `first..=last` that the pilot held was refused on receipt and is not
+    /// built.
+    Refused { first: u32, last: u32 },
 }
 
 /// One actor as the server tells it.
@@ -613,6 +655,8 @@ pub enum Message {
         header: ActorsHeader,
         actors: Vec<ActorWire>,
     },
+    /// The client's recent build outcomes, repeated for `BUILD_OUTCOME_REPEATS` ticks.
+    Builds(Vec<BuildOutcome>),
 }
 
 /// A `ChunkState` read in place, so that a reader holding the bytes need not copy the payload.
@@ -657,6 +701,7 @@ pub enum Tag {
     UnwantColumn = 21,
     ContentWant = 22,
     SharedContent = 23,
+    Builds = 24,
 }
 
 impl Tag {
@@ -685,6 +730,7 @@ impl Tag {
             Self::UnwantColumn,
             Self::ContentWant,
             Self::SharedContent,
+            Self::Builds,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -696,7 +742,7 @@ impl Tag {
             Self::Bye | Self::Join | Self::ContentWant => 0,
             Self::SharedContent => SHARED_CONTENT_LEN_BYTES,
             Self::Hello | Self::Tick => 8,
-            Self::Digests | Self::ColumnDigests => 1,
+            Self::Digests | Self::ColumnDigests | Self::Builds => 1,
             Self::Declined => 1 + MORK_DECLINE_DETAIL_BYTES,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
             Self::Unwant => CHUNK_POS_BYTES,
@@ -737,6 +783,10 @@ impl Tag {
             Self::Actors => {
                 let count = usize::from(*body.get(Self::Actors.fixed_body_len() - 1)?);
                 (count <= MAX_ACTORS).then_some(count * ACTOR_BYTES)
+            }
+            Self::Builds => {
+                let count = usize::from(*body.first()?);
+                (count <= MAX_BUILD_OUTCOMES).then_some(count * BUILD_OUTCOME_BYTES)
             }
             Self::SharedContent => {
                 let len = u32::from_le_bytes(body.get(..SHARED_CONTENT_LEN_BYTES)?.try_into().ok()?);
@@ -920,6 +970,25 @@ impl<'a> Reader<'a> {
 
     fn state(&mut self) -> Option<ChunkState> {
         Some(ChunkState { version: self.u32()?, hash: self.u64()? })
+    }
+
+    /// One build outcome entry: `seq` counts from 1, a landed `version` is non-zero, unused
+    /// `value` bytes are zero, and a span's end is at least its start.
+    fn build_outcome(&mut self) -> Option<BuildOutcome> {
+        let (seq, code, value) = (self.u32()?, self.u8()?, self.u32()?);
+        if seq == 0 {
+            return None;
+        }
+        match code {
+            OUTCOME_LANDED => (value != 0).then_some(BuildOutcome::Landed { seq, version: value }),
+            OUTCOME_UNSTORED => (value == 0).then_some(BuildOutcome::Unstored { seq }),
+            OUTCOME_DROPPED => (value >= seq).then_some(BuildOutcome::Dropped { first: seq, last: value }),
+            OUTCOME_REFUSED => (value >= seq).then_some(BuildOutcome::Refused { first: seq, last: value }),
+            other => {
+                let reason = denied_of_code(other)?;
+                (value == 0).then_some(BuildOutcome::Denied { seq, reason })
+            }
+        }
     }
 
     /// An announcement a peer may send: `None` for one that is cut short or not well formed.
@@ -1168,6 +1237,83 @@ pub fn actors_in(bytes: &[u8]) -> Option<(ActorsHeader, impl ExactSizeIterator<I
     Some((header, (0..count).map(move |_| reader.actor().expect("the actors were checked"))))
 }
 
+/// Wire codes for `BuildOutcome`, written explicitly in this module because `build.rs` is not in
+/// `PROTOCOL_SOURCES`: adding a `Denied` variant refuses to compile here until it is given a code,
+/// moving `PROTOCOL_DIGEST`.
+const OUTCOME_LANDED: u8 = 1;
+const OUTCOME_UNSTORED: u8 = 2;
+const OUTCOME_DROPPED: u8 = 3;
+const OUTCOME_REFUSED: u8 = 4;
+const OUTCOME_DENIED_UNPLACEABLE: u8 = 5;
+const OUTCOME_DENIED_OUT_OF_REACH: u8 = 6;
+const OUTCOME_DENIED_NOT_HELD: u8 = 7;
+const OUTCOME_DENIED_EMPTY: u8 = 8;
+const OUTCOME_DENIED_TAKEN: u8 = 9;
+const OUTCOME_DENIED_OCCUPIED: u8 = 10;
+const OUTCOME_DENIED_FLOATING: u8 = 11;
+const OUTCOME_DENIED_UNSEEN: u8 = 12;
+
+const fn denied_code(reason: Denied) -> u8 {
+    match reason {
+        Denied::Unplaceable => OUTCOME_DENIED_UNPLACEABLE,
+        Denied::OutOfReach => OUTCOME_DENIED_OUT_OF_REACH,
+        Denied::NotHeld => OUTCOME_DENIED_NOT_HELD,
+        Denied::Empty => OUTCOME_DENIED_EMPTY,
+        Denied::Taken => OUTCOME_DENIED_TAKEN,
+        Denied::Occupied => OUTCOME_DENIED_OCCUPIED,
+        Denied::Floating => OUTCOME_DENIED_FLOATING,
+        Denied::Unseen => OUTCOME_DENIED_UNSEEN,
+    }
+}
+
+const fn denied_of_code(code: u8) -> Option<Denied> {
+    match code {
+        OUTCOME_DENIED_UNPLACEABLE => Some(Denied::Unplaceable),
+        OUTCOME_DENIED_OUT_OF_REACH => Some(Denied::OutOfReach),
+        OUTCOME_DENIED_NOT_HELD => Some(Denied::NotHeld),
+        OUTCOME_DENIED_EMPTY => Some(Denied::Empty),
+        OUTCOME_DENIED_TAKEN => Some(Denied::Taken),
+        OUTCOME_DENIED_OCCUPIED => Some(Denied::Occupied),
+        OUTCOME_DENIED_FLOATING => Some(Denied::Floating),
+        OUTCOME_DENIED_UNSEEN => Some(Denied::Unseen),
+        _ => None,
+    }
+}
+
+fn put_build_outcome(out: &mut impl BufMut, outcome: BuildOutcome) {
+    let (seq, code, value) = match outcome {
+        BuildOutcome::Landed { seq, version } => (seq, OUTCOME_LANDED, version),
+        BuildOutcome::Denied { seq, reason } => (seq, denied_code(reason), 0),
+        BuildOutcome::Unstored { seq } => (seq, OUTCOME_UNSTORED, 0),
+        BuildOutcome::Dropped { first, last } => (first, OUTCOME_DROPPED, last),
+        BuildOutcome::Refused { first, last } => (first, OUTCOME_REFUSED, last),
+    };
+    out.put_u32_le(seq);
+    out.put_u8(code);
+    out.put_u32_le(value);
+}
+
+/// Writes a `Builds` message of `outcomes`, which must not be more than `MAX_BUILD_OUTCOMES`.
+pub fn encode_builds(out: &mut impl BufMut, outcomes: &[BuildOutcome]) {
+    out.put_u8(Tag::Builds as u8);
+    out.put_u8(u8::try_from(outcomes.len()).expect("a datagram carries at most MAX_BUILD_OUTCOMES"));
+    for &outcome in outcomes {
+        put_build_outcome(out, outcome);
+    }
+}
+
+/// The outcomes of a `Builds` message, read in place; `None` unless `bytes` is exactly one.
+pub fn builds_in(bytes: &[u8]) -> Option<impl ExactSizeIterator<Item = BuildOutcome> + '_> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::Builds).then_some(())?;
+    let count = usize::from(reader.u8()?);
+    (count <= MAX_BUILD_OUTCOMES && reader.0.len() == count * BUILD_OUTCOME_BYTES).then_some(())?;
+    // Checked whole before any is read, so that what is returned never ends in the middle.
+    let mut check = Reader(reader.0);
+    (0..count).try_for_each(|_| check.build_outcome().map(drop))?;
+    Some((0..count).map(move |_| reader.build_outcome().expect("the outcomes were checked")))
+}
+
 /// Writes a `Digests` message of `digests`, which must not be more than `MAX_DIGESTS`.
 pub fn encode_digests(out: &mut impl BufMut, digests: &[ChunkDigest]) {
     out.put_u8(Tag::Digests as u8);
@@ -1226,6 +1372,7 @@ impl Message {
             Self::ColumnDigests(_) => Tag::ColumnDigests,
             Self::Input { .. } => Tag::Input,
             Self::Actors { .. } => Tag::Actors,
+            Self::Builds(_) => Tag::Builds,
         }
     }
 
@@ -1235,6 +1382,7 @@ impl Message {
             Self::Digests(digests) => return encode_digests(out, digests),
             Self::ColumnDigests(digests) => return encode_column_digests(out, digests),
             Self::Actors { header, actors } => return encode_actors(out, header, actors),
+            Self::Builds(outcomes) => return encode_builds(out, outcomes),
             Self::SharedContent { payload } => {
                 encode_shared_content_header(out, payload.len());
                 return out.put_slice(payload);
@@ -1249,7 +1397,8 @@ impl Message {
             | Self::SharedContent { .. }
             | Self::Digests(_)
             | Self::ColumnDigests(_)
-            | Self::Actors { .. } => {}
+            | Self::Actors { .. }
+            | Self::Builds(_) => {}
             Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
             Self::Unwant { pos } => put_pos(out, *pos),
             Self::ColumnState { column, state, payload } => {
@@ -1389,6 +1538,7 @@ impl Message {
                 let (header, actors) = actors_in(bytes)?;
                 return Some(Self::Actors { header, actors: actors.collect() });
             }
+            Tag::Builds => return Some(Self::Builds(builds_in(bytes)?.collect())),
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
             Tag::ContentWant => Self::ContentWant,
@@ -1621,7 +1771,25 @@ mod tests {
             Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
             Message::ColumnDigests(Vec::new()),
+            Message::Builds(all_build_outcomes().into_iter().cycle().take(MAX_BUILD_OUTCOMES).collect()),
+            Message::Builds(Vec::new()),
         ]
+    }
+
+    /// One sample of every `BuildOutcome` variant, including every `Denied` reason, so the wire
+    /// digest pin covers each explicit code.
+    fn all_build_outcomes() -> Vec<BuildOutcome> {
+        let mut outcomes = vec![
+            BuildOutcome::Landed { seq: 1, version: u32::MAX },
+            BuildOutcome::Unstored { seq: 2 },
+            BuildOutcome::Dropped { first: 3, last: 5 },
+            BuildOutcome::Refused { first: 6, last: u32::MAX },
+        ];
+        for (at, reason) in Denied::all().into_iter().enumerate() {
+            let seq = u32::try_from(at).expect("few reasons") + 7;
+            outcomes.push(BuildOutcome::Denied { seq, reason });
+        }
+        outcomes
     }
 
     fn column() -> ColumnPos {
@@ -1759,6 +1927,7 @@ mod tests {
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
+            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES]),
         ];
         for message in fullest {
             let bytes = message.encode();
@@ -1767,9 +1936,89 @@ mod tests {
         let one_more = [
             Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS + 1] },
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS + 1]),
+            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES + 1]),
         ];
         for message in one_more {
             assert!(message.encode().len() > MAX_DATAGRAM_BYTES, "a datagram would carry one more: {message:?}");
+        }
+    }
+
+    #[test]
+    fn builds_read_in_place_pin_their_layout_and_refuse_what_is_malformed() {
+        let all = all_build_outcomes();
+        let bytes = Message::Builds(all.clone()).encode();
+        assert_eq!(bytes[0], 24, "Builds tag");
+        assert_eq!(usize::from(bytes[1]), all.len());
+        assert_eq!(bytes.len(), 2 + all.len() * 9);
+        assert_eq!(builds_in(&bytes).expect("valid builds").collect::<Vec<_>>(), all);
+        assert!(builds_in(&bytes[..bytes.len() - 1]).is_none(), "truncated");
+        assert!(builds_in(&[bytes.as_slice(), &[0]].concat()).is_none(), "trailing byte");
+        assert!(builds_in(&Message::Tick { tick: 1 }.encode()).is_none(), "wrong tag");
+
+        // Pin exact wire bytes for a landed entry, a denied entry, and a dropped span.
+        let pin = Message::Builds(vec![
+            BuildOutcome::Landed { seq: 0x0102_0304, version: 0x0506_0708 },
+            BuildOutcome::Denied { seq: 9, reason: Denied::Taken },
+            BuildOutcome::Dropped { first: 10, last: 12 },
+        ])
+        .encode();
+        // Tag 24, count 3; then {seq u32 LE, code u8, value u32 LE} for Landed, Denied::Taken, and Dropped 10..=12.
+        let mut expected = vec![24, 3];
+        expected.extend_from_slice(&[4, 3, 2, 1, OUTCOME_LANDED, 8, 7, 6, 5]);
+        expected.extend_from_slice(&[9, 0, 0, 0, OUTCOME_DENIED_TAKEN, 0, 0, 0, 0]);
+        expected.extend_from_slice(&[10, 0, 0, 0, OUTCOME_DROPPED, 12, 0, 0, 0]);
+        assert_eq!(pin, expected);
+
+        // Full datagram and malformed count pins.
+        let full = Message::Builds(vec![BuildOutcome::Unstored { seq: 1 }; MAX_BUILD_OUTCOMES]).encode();
+        assert_eq!((MAX_BUILD_OUTCOMES, full.len()), (127, 2 + 127 * 9));
+        assert!(full.len() <= MAX_DATAGRAM_BYTES);
+        assert!(builds_in(&full).is_some());
+        let mut too_many = Message::Builds(Vec::new()).encode();
+        too_many[1] = u8::try_from(MAX_BUILD_OUTCOMES + 1).expect("fits u8");
+        assert_eq!(Tag::Builds.trailing_len(&too_many[1..]), None);
+        assert!(builds_in(&too_many).is_none());
+        assert_eq!(Message::decode(&too_many), None);
+        let over_full = Message::Builds(vec![BuildOutcome::Unstored { seq: 1 }; MAX_BUILD_OUTCOMES + 1]).encode();
+        assert!(over_full.len() > MAX_DATAGRAM_BYTES);
+        assert!(builds_in(&over_full).is_none());
+        assert_eq!(Message::decode(&over_full), None);
+
+        // Every unknown outcome code (0 and 13..=255) is refused.
+        let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_UNSEEN;
+        for byte in 0..=u8::MAX {
+            let value = u32::from(matches!(byte, OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED));
+            let mut raw = vec![24, 1];
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.push(byte);
+            raw.extend_from_slice(&value.to_le_bytes());
+            assert_eq!(builds_in(&raw).is_some(), valid_codes.contains(&byte), "outcome code {byte}");
+        }
+
+        // seq == 0 is refused.
+        let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        zero_seq[2..6].fill(0);
+        assert!(builds_in(&zero_seq).is_none(), "seq 0 is refused");
+
+        // Landed with version == 0 is refused (version 0 is reserved for untouched seed terrain).
+        let mut zero_version = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        zero_version[7..11].fill(0);
+        assert!(builds_in(&zero_version).is_none(), "landed version 0 is refused");
+
+        // Non-zero value on Denied or Unstored is refused.
+        for outcome in [BuildOutcome::Unstored { seq: 1 }, BuildOutcome::Denied { seq: 1, reason: Denied::Empty }] {
+            let mut nonzero = Message::Builds(vec![outcome]).encode();
+            nonzero[7] = 1;
+            assert!(builds_in(&nonzero).is_none(), "non-zero value on {outcome:?}");
+        }
+
+        // Inverted span (last < first) on Dropped or Refused is refused.
+        for code in [OUTCOME_DROPPED, OUTCOME_REFUSED] {
+            let mut inverted = vec![24, 1];
+            inverted.extend_from_slice(&5u32.to_le_bytes());
+            inverted.push(code);
+            inverted.extend_from_slice(&4u32.to_le_bytes());
+            assert!(builds_in(&inverted).is_none(), "inverted span for code {code}");
         }
     }
 
@@ -2282,7 +2531,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 130_812_933_500_046_314, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 2_144_861_785_256_376_170, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

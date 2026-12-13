@@ -56,9 +56,10 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
-/// The fewest datagrams an outbox must hold: a tick sends its tick, its actors and its digests, and
-/// an edit another.
-pub const MIN_OUTBOX: u32 = 4;
+/// The fewest datagrams an outbox must hold: a tick sends its tick, its build outcomes, its
+/// actors, its digests and its column digests, and an edit up to two, its chunk edit and its
+/// column edit.
+pub const MIN_OUTBOX: u32 = 7;
 
 /// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
 pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
@@ -688,7 +689,7 @@ mod tests {
         assert!(checked("joins_in_flight", 1) && !checked("joins_in_flight", 0));
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
-        assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
+        assert!(checked("outbox", 7) && !checked("outbox", 6), "a tick sends five datagrams and an edit up to two");
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
         assert!(!checked("answers_in_flight", 1), "fewer answers than may carry blocks");

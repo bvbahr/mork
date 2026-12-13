@@ -10,8 +10,8 @@ use std::sync::{Mutex, MutexGuard};
 use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal, encode_actors,
-    encode_column_digests, encode_digests,
+    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal,
+    encode_actors, encode_builds, encode_column_digests, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
@@ -74,6 +74,11 @@ impl Datagram {
     /// An `Actors` message of at most `MAX_ACTORS` actors.
     pub(crate) fn of_actors(header: &ActorsHeader, actors: &[ActorWire]) -> Self {
         Self::encoded(|out| encode_actors(out, header, actors))
+    }
+
+    /// A `Builds` message of at most `MAX_BUILD_OUTCOMES` build outcomes.
+    pub(crate) fn of_builds(outcomes: &[BuildOutcome]) -> Self {
+        Self::encoded(|out| encode_builds(out, outcomes))
     }
 
     pub(crate) fn as_slice(&self) -> &[u8] {

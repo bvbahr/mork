@@ -25,8 +25,8 @@ use crate::announcement::MorkAnnouncement;
 use crate::content::{CacheNotes, ContentCache, ContentOrigin, SharedContent};
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
-    CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Tag, actors_in, chunk_answer_in, column_answer_in,
-    column_digests_in, digests_in, shared_content_in,
+    CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Tag, actors_in, builds_in, chunk_answer_in,
+    column_answer_in, column_digests_in, digests_in, shared_content_in,
 };
 use crate::shared::{Command, Event, Shared};
 
@@ -531,6 +531,10 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
                 shared.emit(Event::ColumnDigest { column: digest.column, state: digest.state }).await;
             }
         }
+        Some(Tag::Builds) => {
+            // Validated on arrival and ignored for now; matched to predicted builds in sub-step 3.
+            let _ = builds_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+        }
         Some(Tag::Actors) => {
             let (header, actors) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
             // A snapshot that overtook this one on the way already said what is newer.
@@ -746,5 +750,41 @@ mod tests {
         });
         let free = std::iter::from_fn(|| shared.inbox.put(&[0])).count();
         assert_eq!(free, INBOX_BUFFERS, "every buffer is free once the session has ended");
+    }
+
+    #[test]
+    fn builds_datagram_decodes_cleanly_ignoring_unknown_seqs_and_refuses_malformed() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        use crate::build::Denied;
+        use crate::protocol::BuildOutcome;
+
+        let shared = Shared::new();
+        let mut newest_actors = 0;
+        let run = |bytes: &[u8], newest: &mut u64| {
+            let mut fut = std::pin::pin!(on_datagram(&shared, bytes, newest));
+            match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(result) => result,
+                Poll::Pending => panic!("Builds datagram handling never awaits"),
+            }
+        };
+
+        let valid = Message::Builds(vec![
+            BuildOutcome::Landed { seq: 9999, version: 3 },
+            BuildOutcome::Denied { seq: 10000, reason: Denied::Taken },
+            BuildOutcome::Dropped { first: 10001, last: 10005 },
+        ])
+        .encode();
+        assert!(run(&valid, &mut newest_actors).is_ok(), "unknown seqs are ignored cleanly");
+        assert!(shared.poll_event().is_none(), "no failure or unexpected event emitted");
+
+        let mut malformed = valid;
+        malformed[1] = 200; // past MAX_BUILD_OUTCOMES
+        assert!(matches!(run(&malformed, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
+
+        let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        zero_seq[2..6].fill(0);
+        assert!(matches!(run(&zero_seq, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
     }
 }
