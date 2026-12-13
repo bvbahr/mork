@@ -53,11 +53,13 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
    - Alternative: stop play and exit unsuccessfully on the first write error.
 
 ## Next
-Finish task 1 with the locked codec, disk round trips and controlled publication crashes. Record both owner rulings before task 2.
+Record the owner’s mob continuity and write failure answers from the persist sheet, then update criteria and start PLAN task 2. No gameplay path yet uses the task 1 image.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Task 1 store: cargo test -p mork-core --lib world::store passed (8). Sentinel slots prove clean captures skip copying, including after a refused change at MAX.
+- Task 1: server/src/storage/tests.rs passed ten consecutive parallel runs (6 tests each). Reopened two edits, then both back to seed; compared ordered positions, all blocks, versions and rebuilt hashes across cuts. Reloaded MAX-2, MAX-1 and MAX. Verified lock exclusion across replacement, release, ignored drafts, read refusal, separate identity errors with unchanged bytes, tuning, truncation, checksum, trailing bytes and insufficient capacity. Pipe barriers and kill/reap at partial draft and immediately after rename returned the complete old then new cut. No server or client started.
+- Local gates, task 1: mise run check passed (29 s), mise run test passed (105 s unmeasured, nextest 977 passed, 11 skipped). [Gate and focused test summaries](http://10.11.1.21:8765/_/s/ossmhh5xda).
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
@@ -65,10 +67,12 @@ Finish task 1 with the locked codec, disk round trips and controlled publication
 - [ ] decision: Pace requests from capture because waiting for completion adds storage latency to every period; judge risk from the confirmed cut because neither pending work nor a late acknowledgement makes the saved play newer.
 - [ ] decision: Keep live play accounting independent of saves because crediting elapsed play without ending the seat counts it again on release, while rebasing on a fallible save couples gameplay to I/O.
 - [ ] decision: Prefer a derived sorted index because waiting takeovers repeat far more often than row changes, and a second saved ordering could disagree with the rows.
-- perf: design only. Capture cost, rewrite volume, frozen bytes and indexed lookup remain to prove in PLAN.
+- [ ] learning: Explicit unlock matters even with close-on-exec: a concurrent process launch can inherit the open file description between fork and exec, transiently denying immediate reopen after close (server/src/storage.rs#WorldLock).
+- perf: task 1 checks exact slot bytes and zero heap allocation in capture and encoding. Integrated block and writer accounting (including platform file calls), capture cost, rewrite volume and lookup remain in PLAN.
 
 ## Log
 - 2026-12-13 initialized
 - Designed 11b from the milestone, character backlog and current server.
 - Revised after independent design review: separated storage proof from playable handoff, retained the kept-table rule and scoped the two remaining owner gates to later work.
 - 2026-12-13 phase initialize → execute
+- 2026-12-13 Task 1 complete: exercised the production storage boundary independently of gameplay. Parallel reopen failed intermittently with close alone; added explicit unlock and repeated the focused run.

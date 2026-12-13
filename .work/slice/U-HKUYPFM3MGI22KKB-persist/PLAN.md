@@ -1,10 +1,10 @@
 # Plan
 
-Task 1 starts now. The two open decisions in STATE gate only the work named below. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
+The independent storage tracer is complete. The two open decisions in STATE gate only the work named below. Each task proves its own path; a later fault matrix is not permission to hand off a weaker playable tracer.
 
 ## Steps
 
-- [ ] **1. Storage tracer — edit, publish, reopen (neither answer).** Exercise the production storage boundary directly, without enabling partial saves in a serving server. Leave final image sizing, format pin, characters, mobs, scheduling and failure response to integration.
+- [x] **1. Storage tracer — edit, publish, reopen (neither answer).** Exercise the production storage boundary directly, without enabling partial saves in a serving server. Leave final image sizing, format pin, characters, mobs, scheduling and failure response to integration.
 
   - Lock an isolated data folder. Prove a second opener loses even across replacement, release permits reopen, and stale drafts and read errors cannot replace a commit.
   - Build the bounded codec prefix, identity checks, checksum and atomic publisher. Round-trip a minimal fixture; vary format, worldgen and structural identity separately and prove distinct refusals with remedy, saved/expected values and unchanged bytes. Tuning alone passes. Reject truncation, checksum damage and excess counts.
