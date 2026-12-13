@@ -38,7 +38,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-PLAN task 1 is under way on `task/predict-walk`: commits 1 (shared step) and 2 (restart data) are done; commit 3 (own publication) is next. The only open experiment input gates task 3, not implementation:
+PLAN task 1 is under way on `task/predict-walk`: commits 1 (shared step), 2 (restart data) and 3 (own publication) are done; commit 4 (prediction) is next. The only open experiment input gates task 3, not implementation:
 - [Owner sheet](http://10.11.1.21:8765/_/s/invtepbk4i) `prediction-latency`: is 100 ms round trip or each way? Recommend `rtt-100`, 50 ms added per sender and 2% loss per direction, matching a nearby server. `each-way-100` adds 200 ms round trip. Record the answer before acceptance; the owner judges feel on the measured build.
 
 ## Evidence
@@ -57,11 +57,19 @@ PLAN task 1 is under way on `task/predict-walk`: commits 1 (shared step) and 2 (
 - The C client echoes the last placement it heard in each input (`capi/src/state.rs`); barrier staging comes in commit 3.
 - `mise run check` 28 s of 60 s; `mise run test` 111 s of 151 s (unmeasured host).
 
+### Task 1, commit 3: own publication
+- `capi/src/own.rs` stages the actors header and publishes it with the own actor alone: acknowledgement, pose, placement and reset count reach the view in one step, never an acknowledgement beside an older pose. A header of a newer placement bars input from the header on (`MorkPlayer.barred`): `send_input` and `aim` refuse with `BadState`, the C walk spends the turn and sends and gates nothing, the dig step aims nothing. The own actor of that placement resets once (`MorkPlayer.resets`, the pending own action cut, the step lag dropped) before its acknowledgements are read, then publishes. A frame without the own actor keeps the bar; the next header takes its staged place. An older placement than one heard is let go whole (the transport already drops older ticks, so this guards reordering only the unit test reaches).
+- `client/src/walk.c` restarts once per reset: facing and pitch from the server, no build, hand or mode waiting, the turn asked in the old placement dropped, a scripted player's keys waiting for a first input of its own again. It also starts a rejoin afresh (sequence, tick, facing, script gate), which an in-process second join lacked.
+- Tests, each seen to fail with its guarantee broken: `own::tests` (state machine: barrier at the header, one reset, skipped generation, missing own actor, superseded frame); `a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_and_a_rejoin_starts_afresh` (c_api, one event a pump so a pump ends just after the header, through a real client and a stub server that reads the inputs' placements; failed with `barred` ignored: an input went out; with the header's acknowledgement published at the header: 77 shown beside the old pose; with the session's `Own` not cleared at the welcome: the rejoined input carried placement 2); `walk_test.c` (no send or gate while barred, one restart with facing, dropped choices and a fresh gate, a rejoin; failed with the barred return broken: an input was made while barred); a remotes test that a pending own build is cut at the reset.
+- Not shown by a test: a forced placement delivered by a running server end to end. The sim's `relocate` has no producer; PLAN task 2 tests it through the same transition without a shipped test command. The frame-level test above stands in for the wire.
+- `mise run check` 33 s of 60 s; `mise run test` 122 s of 151 s (unmeasured host). A first run failed `serving_content_allocates_nothing…` (network runtime kept 41273 bytes against a limit of 37984) while the host was loaded; it passed alone and on the rerun, and nothing here touches the content path. Watch whether it recurs.
+
 ## Harvest
 - [ ] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold.
 - [ ] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery.
 - [ ] learning: A trig-free heading needs no table: reduce the integer yaw by quadrant and reflection into the first eighth, evaluate fixed-order Taylor in f64, round once; at 1e-14 truncation every one of the 65536 headings is correctly rounded to f32, so an oracle at 256 bits agrees bit for bit.
 - [ ] learning: A pilot that zeroed its facing on seating silently overwrote a restored character's yaw at its first step; any state a transition must keep belongs in the one restart that seats, places and faces, not in a reset that forgets everything.
+- [ ] learning: The wall check reads any `.age(` in test code as a wall statistic; a step counter's method is named for what it does (`go_quiet`).
 - [ ] perf: Design bounds replay, session storage and wire growth. No code measured yet; verify frozen footprints, high-water, correction coverage, bandwidth, client frame and server tick in PLAN tasks 1–3.
 
 ## Log

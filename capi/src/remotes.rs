@@ -212,6 +212,20 @@ impl Remotes {
         }
     }
 
+    /// The server put the player's own actor somewhere or faced it, so that what the player was doing is of a place it
+    /// has left: its build that plays from the click, waiting to be told whether it took effect, is dropped and
+    /// its strike cut short, and a step it was rising is let go.
+    pub fn reset_own(&mut self, table: &mut Table<'_>) {
+        let striking = self.own_build.take().is_some();
+        if let Some(remote) = self.entries.iter_mut().find(|remote| remote.own) {
+            remote.step = StepLag::default();
+            if striking {
+                // The handle is the table's own.
+                let _ = table.cut_action(remote.handle);
+            }
+        }
+    }
+
     /// Hears in the frame being read, whose word on the own actor `handle` says its last build is `last_build`,
     /// whether the own build that plays from the click took effect. It did if the last build landed no earlier than
     /// the tick its input was stamped for, as an input applies at that tick or, late, after it; it did not if the

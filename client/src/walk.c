@@ -100,6 +100,30 @@ static void spend_turn(Walk *walk, Turn turn)
     walk_pitch(walk, walk->pitch_turns + turn.pitch_turns);
 }
 
+/* A scripted player's keys wait, as at a join, for the server to apply an input of its own, which
+   is the first the walk sends from here. */
+static void await_first_input(Walk *walk)
+{
+    walk->first_seq = 0;
+    if (walk->scripted_keys != 0) {
+        memset(walk->held, 0, sizeof walk->held);
+        walk->script_waits = true;
+    }
+}
+
+/* Starts the walk over for the player's new placement: it faces and looks as the server has it, and
+   what it was about to do is of the place it left. */
+static void restart(Walk *walk, const MorkView *view)
+{
+    walk->resets_seen = view->player.resets;
+    walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
+    walk_pitch(walk, (float)view->player.pitch / (float)MORK_YAW_STEPS);
+    walk->building = false;
+    walk->choosing = false;
+    walk->switching = false;
+    await_first_input(walk);
+}
+
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt)
 {
     /* A server that has not said where the player is has not put it in the world. */
@@ -108,12 +132,29 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
         walk->facing_heard = true;
     }
+    /* Before the turn is spent, so that the turn asked in the placement the server left is not spent in the
+       one it put the player in. */
+    if (placed && view->player.resets != walk->resets_seen) {
+        restart(walk, view);
+        asked = (Turn){};
+    }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
+    /* The server has told of a newer placement than the player's state is of: what the walk would
+       gate on or send is of the old one. */
+    if (placed && view->player.barred != 0) {
+        return true;
+    }
     /* A build or a mode asked for while the player is not placed was asked of a world it is not in,
-       before it joined or after it left, so it is dropped, not carried into the next. */
+       before it joined or after it left, so it is dropped, not carried into the next; and the next
+       join counts its inputs and its ticks afresh, takes the server's facing and has a script wait
+       again. */
     if (!placed) {
         walk->building = false;
         walk->switching = false;
+        walk->facing_heard = false;
+        walk->resets_seen = view->player.resets;
+        walk->sent_for = 0;
+        await_first_input(walk);
         return true;
     }
     bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;

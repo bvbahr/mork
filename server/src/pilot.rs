@@ -193,7 +193,7 @@ impl Pilot {
             self.waiting.copy_within(taken..self.len, 0);
             self.len -= taken;
         } else {
-            self.held.age(stale_after);
+            self.held.go_quiet(stale_after);
         }
         Due { intent: self.held.intent(), hand, build, mode }
     }

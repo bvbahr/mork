@@ -34,7 +34,7 @@ impl Held {
 
     /// A step with no input to apply: one more quiet step, and past `stale_after` of them the keys turn
     /// neutral, the facing and pitch kept.
-    pub fn age(&mut self, stale_after: u32) {
+    pub fn go_quiet(&mut self, stale_after: u32) {
         self.quiet_ticks = self.quiet_ticks.saturating_add(1);
         if self.quiet_ticks > stale_after {
             self.intent = Self::facing(self.intent.yaw, self.intent.pitch).intent;
@@ -86,7 +86,7 @@ mod tests {
     fn held_after(quiet: u32) -> Held {
         let mut held = Held::facing(0, 0);
         held.apply(forward());
-        (0..quiet).for_each(|_| held.age(STALE));
+        (0..quiet).for_each(|_| held.go_quiet(STALE));
         held
     }
 
@@ -117,8 +117,8 @@ mod tests {
             let mut server = server;
             for step in 0..STALE + 3 {
                 assert_eq!(client.intent(), server.intent(), "{quiet} quiet, then {step} steps on");
-                client.age(STALE);
-                server.age(STALE);
+                client.go_quiet(STALE);
+                server.go_quiet(STALE);
             }
         }
     }

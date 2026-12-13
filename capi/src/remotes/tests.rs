@@ -342,6 +342,15 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         receive(&mut remotes, rigs, table, &told(ActorsHeader { refused_seq: 3, ..applied(8, 2) }, &[own]));
         assert_eq!(playing(table).and_then(|action| action.cut), Some(0.0625), "cut as its refusal comes");
 
+        // A build that waits for the server's word when the server puts the player somewhere else is cut where it was,
+        // and nothing the new placement says of inputs is read as that build's word.
+        remotes.start_own_action(table, BuildKind::Break, 4, 50);
+        from_its_eyes(&mut remotes, table, 0.0625);
+        assert_eq!(playing(table).and_then(|action| action.cut), None, "swinging");
+        remotes.reset_own(table);
+        assert_eq!(playing(table).and_then(|action| action.cut), Some(0.0625), "cut at the placement");
+        assert!(remotes.own_build.is_none(), "nothing left to hear of it");
+
         rises_up_a_step_from_its_eyes(rigs, &mut remotes, table, own, &from_its_eyes);
 
         // An own actor of a mob's kind, whose content names nothing to hide from its eyes, is drawn from outside and

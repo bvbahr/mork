@@ -527,6 +527,13 @@ impl Actors {
         }
     }
 
+    /// The server put the player's own actor somewhere or faced it (`Remotes::reset_own`).
+    pub fn reset_own(&mut self) {
+        if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
+            remotes.reset_own(table);
+        }
+    }
+
     /// Metres the player's own actor, seen from its eyes, and the eye with it, lag below where the server has it as
     /// it rises up a step (`Remotes::own_step_lag`); 0 with no table to show it in.
     pub fn own_step_lag(&self) -> f32 {

@@ -7,6 +7,7 @@ pub mod actors;
 pub mod beams;
 mod ffi;
 pub mod lights;
+mod own;
 pub mod profile;
 mod remotes;
 pub mod settings;
