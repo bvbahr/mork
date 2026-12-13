@@ -75,6 +75,7 @@ Tasks 1–3 are merged. Next implementation: PLAN task 4, character-table pressu
 - Task 3 writer: tests under controlled time cover the shortest and longest period, a skipped period, busy coalescing, edits made while a cut is written (they travel in the next cut or retry), failures before and after replacement with the retry limit per window, stop at every writer phase, and a final cut that lands after the supervisor gave up (not a clean stop; before the fix to `Saves::stop` it was). Each test holds the exchange in a guard that closes it and releases the gate if the body panics.
 - Task 3 hang: `cargo test -p mork-server --lib -- storage::writer` hung for 50 minutes. The periods test failed an assertion (it expected a coalesced boundary due before 50 s, which the 30 s period does not reach), the panic skipped the explicit close, and the scope's join waited for ever on the writer. A test fault now fails the test; the periods test is timed from the completion.
 - Task 3 gates: `mise run check` passed (24 s); `timeout 10m mise run test` passed (165 s with builds, 111 s unmeasured suite; 997 passed, 11 skipped); `dp check` passed.
+- Task 3 merged at 5ce0bdbf: branch CI passed on 462eb7f0, d4856a88 and 1c691914 (Windows included); on main, mise run check and mise run test passed (suite 105 s unmeasured).
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.

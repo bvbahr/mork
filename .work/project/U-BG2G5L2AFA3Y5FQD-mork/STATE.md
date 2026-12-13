@@ -471,3 +471,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: persist tasks 1–2 merged (7697d78e); flight descends on C (D-Q444HUINPIEZKE4O) reviewed, merging after CI; task roof-glow opened from the owner's drop; four owner calls drafted for a sheet, in review
 - 2026-12-13 drive: demo redeployed at ccc26dd1 (kept world, C descends); tracer-persist note; predict-walk design, records tidy, roof-glow follow-ups and persist task 3 in flight
 - 2026-12-13 drive: roof-glow merged (d3bf1596) and closed; L-G56MHJOWLCUEHUWH, B-2UCBQM7BGHF5YQMI
+- 2026-12-13 drive: persist task 3 merged (5ce0bdbf) after three Opus reviews; task 4 next
