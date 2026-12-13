@@ -737,6 +737,7 @@ const EMPTY_WIRE: ActorWire = ActorWire {
         mode: MorkMovementMode::Walk,
     },
     last_build: None,
+    chasing: false,
     wielded: 0,
 };
 

@@ -20,7 +20,7 @@ use mork_core::actors::table::MorkActorLight;
 use mork_core::content::LightShape;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::join_with_inputs;
-use mork_core::protocol::{CloseCode, Message};
+use mork_core::protocol::{ActorWire, CloseCode, Message};
 use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
@@ -552,7 +552,20 @@ fn fresh_actor_pos(
     min_tick: u64,
     what: &str,
 ) -> (u64, mork_core::actors::position::MorkPosition) {
-    let (tick, wire) = wait_for(
+    let (tick, wire) = fresh_actor(client, other, id, min_tick, what);
+    (tick, wire.state.position)
+}
+
+/// Waits until `client` holds an actors frame at or after `min_tick` containing `id`, and returns
+/// `(frame_tick, the actor as told)`.
+fn fresh_actor(
+    client: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    id: u16,
+    min_tick: u64,
+    what: &str,
+) -> (u64, ActorWire) {
+    wait_for(
         what,
         || {
             let _ = other.view();
@@ -560,8 +573,7 @@ fn fresh_actor_pos(
         },
         Option::is_some,
     )
-    .expect("actor in fresh frame");
-    (tick, wire.state.position)
+    .expect("actor in fresh frame")
 }
 
 type VerdictCheck<'a> = (ActorHandle, &'a str, fn(PerceptionState) -> bool);
@@ -581,8 +593,10 @@ fn hold_dark_interval(
 ) {
     let end_tick = start_tick + WATCHED_TICKS;
     let hunt_before = server.stats().hunt;
-    let (t_start_frame, h_start) =
-        fresh_actor_pos(primary, other, hunter.id, start_tick, &format!("{phase}: hunter start frame"));
+    let (t_start_frame, start_wire) =
+        fresh_actor(primary, other, hunter.id, start_tick, &format!("{phase}: hunter start frame"));
+    let h_start = start_wire.state.position;
+    assert!(!start_wire.chasing, "{phase}: hunter told chasing with nothing seen");
 
     let mut last_tick = start_tick;
     let mut distinct_ticks = 0u64;
@@ -615,8 +629,10 @@ fn hold_dark_interval(
     let hunt_diff = server.stats().hunt.since(hunt_before);
     assert!(hunt_diff.hunt_ticks > 0, "{phase}: hunter did not tick during hold");
 
-    let (t_end_frame, h_end) =
-        fresh_actor_pos(primary, other, hunter.id, end_tick, &format!("{phase}: hunter end frame"));
+    let (t_end_frame, end_wire) =
+        fresh_actor(primary, other, hunter.id, end_tick, &format!("{phase}: hunter end frame"));
+    let h_end = end_wire.state.position;
+    assert!(!end_wire.chasing, "{phase}: hunter told chasing with nothing seen");
     assert!(
         t_end_frame >= end_tick && t_end_frame > t_start_frame,
         "{phase}: stale end frame ({t_end_frame} vs start {t_start_frame}, end {end_tick})"
@@ -741,20 +757,22 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
     );
     let (_, h_start) = fresh_actor_pos(a, b, hunter.id, phase3_seen_tick, "phase 3: hunter start frame");
-    wait_for(
+    let chasing_a = wait_for(
         "phase 3: hunter chases A",
         || {
             let _ = b.view();
-            a.told_actor(hunter.id).filter(|&(t, _)| t > phase3_seen_tick).map(|(_, w)| w.state.position)
+            a.told_actor(hunter.id).filter(|&(t, _)| t > phase3_seen_tick).map(|(_, w)| w)
         },
         |opt| {
-            opt.is_some_and(|pos| {
-                let dx = h_start.to(&pos)[0];
+            opt.is_some_and(|wire| {
+                let dx = h_start.to(&wire.state.position)[0];
                 assert!(dx >= -0.1, "phase 3: hunter moved toward B instead of A (dx={dx})");
                 dx >= 2.0
             })
         },
-    );
+    )
+    .expect("hunter chased A");
+    assert!(chasing_a.chasing, "phase 3: the hunter that walked to A is told chasing");
     assert_phase_window(server, last_dark, unavail_before, "phase 3 (brighter light)");
 
     // Phase 4: swap — A empties hand, B takes up glowstick; hunter turns toward B.
@@ -774,21 +792,23 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     );
     let (_, h_swap) = fresh_actor_pos(b, a, hunter.id, t_b_seen, "phase 4: hunter at swap");
     let b_pos = b.player().position;
-    let (_, h_approached) = wait_for(
+    let (_, approached) = wait_for(
         "phase 4: hunter turns toward B and closes within give_up reach",
         || {
             let _ = a.view();
-            b.told_actor(hunter.id).filter(|&(t, _)| t > t_b_seen).map(|(t, w)| (t, w.state.position))
+            b.told_actor(hunter.id).filter(|&(t, _)| t > t_b_seen)
         },
         |opt| {
-            opt.is_some_and(|(_, pos)| {
-                let walked_west = h_swap.to(&pos)[0] <= -1.0;
-                let dist_to_b = b_pos.to(&pos);
+            opt.is_some_and(|(_, wire)| {
+                let walked_west = h_swap.to(&wire.state.position)[0] <= -1.0;
+                let dist_to_b = b_pos.to(&wire.state.position);
                 walked_west && dist_to_b[0].hypot(dist_to_b[2]) <= 2.8
             })
         },
     )
     .expect("hunter approached B");
+    assert!(approached.chasing, "phase 4: the hunter that turned to B is told chasing");
+    let h_approached = approached.state.position;
     assert_phase_window(server, last_dark, unavail_before, "phase 4 (swap)");
 
     // Phase 5: lost before contact — B is still separated from the hunter, empties hand, and walks
@@ -800,6 +820,12 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     assert!(dist_before_loss >= 1.4, "phase 5: hunter not separated from B before loss (dist={dist_before_loss:.2} m)");
     choose_hand(b, EMPTY);
     let dark_tick = b.player().tick;
+    // B has gone dark but the hunter has not given up: it is still told chasing, on its way to where B was.
+    let (t_dark, _) = wait_perception(server, hunter, b_handle, dark_tick, "phase 5: B gone dark", |s| {
+        matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark | Verdict::OutOfSight, lit_voxels: 0 })
+    });
+    let (_, holding) = fresh_actor(b, a, hunter.id, t_dark, "phase 5: hunter frame after B went dark");
+    assert!(holding.chasing, "phase 5: a hunter that has lost sight but not given up is told chasing");
     let barrier = walk_until(b, a, YAW_WEST, "phase 5: B walks away in the dark", |pos| b_last_seen.to(pos)[0] <= -5.0);
     let (t_lost, _) = wait_perception(server, hunter, b_handle, barrier, "phase 5: B dark/out of sight", |s| {
         matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark | Verdict::OutOfSight, lit_voxels: 0 })
@@ -826,8 +852,9 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     );
     // Stand still at last_seen through give_up_s and for 30 ticks beyond it, judged on fresh frames.
     let after_give_up = (dark_tick + give_up_ticks + 15).max(t_arrived + 1);
-    let (t_given_up, h_given_up) =
-        fresh_actor_pos(b, a, hunter.id, after_give_up, "phase 5: hunter frame after give_up");
+    let (t_given_up, given_up) = fresh_actor(b, a, hunter.id, after_give_up, "phase 5: hunter frame after give_up");
+    assert!(!given_up.chasing, "phase 5: a hunter that has given up is told chasing no more");
+    let h_given_up = given_up.state.position;
     let drift_to_give_up = h_arrived.to(&h_given_up);
     assert!(
         drift_to_give_up[0].hypot(drift_to_give_up[2]) < 0.05,

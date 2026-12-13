@@ -322,7 +322,7 @@ impl Remotes {
         remote.age = 0.0;
         remote.named = true;
         remote.own = own;
-        let motion = Motion::from_state(&wire.state);
+        let motion = Motion { chasing: wire.chasing, ..Motion::from_state(&wire.state) };
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, motion);
         if own {

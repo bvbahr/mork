@@ -89,8 +89,15 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
     with_tables(|rigs, a, b, kind| {
         let mut left = eased(TICK_HZ);
         let mut right = eased(TICK_HZ);
-        let own =
-            ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default(), last_build: None, wielded: 1 };
+        let own = ActorWire {
+            id: OWN,
+            incarnation: 0,
+            kind,
+            state: ActorState::default(),
+            last_build: None,
+            chasing: false,
+            wielded: 1,
+        };
         let mut state = ActorState { position: CAMERA, ..ActorState::default() };
         let (breaking, placing) = (BuildKind::Break, BuildKind::Place);
         let built = |kind, age| Some(LastBuild { kind, age });
@@ -114,7 +121,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             state = ActorState { velocity, grounded, yaw, pitch, ..state };
             // The hand changes now and then, an empty one among them.
             let wielded = u8::try_from(tick / 3).expect("a short stream");
-            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build, wielded };
+            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build, chasing: false, wielded };
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
             assert_eq!(receive(&mut right, rigs, b, &bytes), Some(own.state));
@@ -190,6 +197,7 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
             kind,
             state,
             last_build: Some(LastBuild { kind: BuildKind::Break, age: last_told }),
+            chasing: false,
             wielded: 0,
         };
         receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
@@ -229,6 +237,7 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
             kind,
             state: ActorState { position: CAMERA, velocity: [2.0, 3.0, -4.0], ..ActorState::default() },
             last_build: None,
+            chasing: false,
             wielded: 2,
         };
         receive(&mut remotes, rigs, table, &snapshot(0, &[actor]));
@@ -269,7 +278,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
     with_tables(|rigs, table, other, kind| {
         let mut remotes = eased(TICK_HZ);
         let state = ActorState { position: CAMERA, velocity: [0.0, 0.0, 3.0], grounded: true, ..ActorState::default() };
-        let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_build: None, wielded: 0 };
+        let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_build: None, chasing: false, wielded: 0 };
         assert_eq!(receive(&mut remotes, rigs, table, &snapshot(1, &[own])), Some(own.state));
         let handle = remotes.own().expect("the own actor has an entry");
         advance(&mut remotes, rigs, table, 0.05);
@@ -482,7 +491,8 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
             grounded: true,
             ..ActorState::default()
         };
-        let idle = ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, wielded: 0 };
+        let idle =
+            ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, chasing: false, wielded: 0 };
         receive(&mut remotes, rigs, table, &snapshot(1, &[idle]));
         advance(&mut remotes, rigs, table, 1.0 / 60.0);
         let handle = entry(&remotes, 7).handle;
@@ -501,5 +511,62 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
             matches!(walk_input.figure, FigureInput::Mob(ref mob) if mob.gait_phase > 0.0 && !mob.chasing),
             "moving mob advances its walk gait: {walk_input:?}"
         );
+    });
+}
+
+/// A told chase bit chooses the aggravated stance's clip at rest: its weight cross-fades to 1 while the mob is told
+/// chasing, shifting its composed palette off a calm replica driven in lockstep, and fades back to 0 and an equal
+/// palette once it is told not.
+#[test]
+fn a_mob_told_chasing_takes_the_aggravated_stance_and_leaves_it_when_told_not() {
+    with_tables(|rigs, a, b, _| {
+        let kind = u8::try_from(
+            rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Mob { .. })).expect("a mob kind"),
+        )
+        .expect("wire kind");
+        let mut left = eased(TICK_HZ);
+        let mut right = eased(TICK_HZ);
+        let standing = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
+        let actor =
+            |chasing| ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, chasing, wielded: 0 };
+        let stance = |remotes: &Remotes, table: &Table<'_>| {
+            let input = table.input_of(rigs, entry(remotes, 7).handle).expect("mob input");
+            let FigureInput::Mob(mob) = input.figure else { panic!("a mob figure") };
+            (mob.chasing, mob.stance_weight.expect("the table states its stance"))
+        };
+        let step = |left: &mut Remotes, a: &mut Table<'_>, right: &mut Remotes, b: &mut Table<'_>, frames| {
+            for _ in 0..frames {
+                advance(left, rigs, a, 1.0 / 60.0);
+                advance(right, rigs, b, 1.0 / 60.0);
+            }
+        };
+
+        receive(&mut left, rigs, a, &snapshot(1, &[actor(false)]));
+        receive(&mut right, rigs, b, &snapshot(1, &[actor(false)]));
+        step(&mut left, a, &mut right, b, 1);
+        assert_eq!(stance(&right, b), (false, 0.0), "told calm: the slack stance");
+        assert_eq!(a.palette_row(0), b.palette_row(0), "calm replicas compose the same palette");
+
+        receive(&mut left, rigs, a, &snapshot(2, &[actor(false)]));
+        receive(&mut right, rigs, b, &snapshot(2, &[actor(true)]));
+        step(&mut left, a, &mut right, b, 15);
+        let (chasing, mid_up) = stance(&right, b);
+        assert!(chasing, "told chasing: mid-fade");
+        assert!((mid_up - 0.5).abs() < 1e-6, "halfway through the 0.5 s fade up: {mid_up}");
+        assert_ne!(a.palette_row(0), b.palette_row(0), "mid-fade up shifts the palette off calm");
+        step(&mut left, a, &mut right, b, 45);
+        assert_eq!(stance(&right, b), (true, 1.0), "told chasing: the aggravated stance");
+        assert_ne!(a.palette_row(0), b.palette_row(0), "aggravated stance differs from calm palette");
+
+        receive(&mut left, rigs, a, &snapshot(3, &[actor(false)]));
+        receive(&mut right, rigs, b, &snapshot(3, &[actor(false)]));
+        step(&mut left, a, &mut right, b, 15);
+        let (chasing, mid_down) = stance(&right, b);
+        assert!(!chasing, "told calm again: mid-fade");
+        assert!((mid_down - 0.5).abs() < 1e-6, "halfway through the 0.5 s fade down: {mid_down}");
+        assert_ne!(a.palette_row(0), b.palette_row(0), "mid-fade down still differs from calm");
+        step(&mut left, a, &mut right, b, 45);
+        assert_eq!(stance(&right, b), (false, 0.0), "told calm again: back to the slack stance");
+        assert_eq!(a.palette_row(0), b.palette_row(0), "once faded out, palettes match calm again");
     });
 }

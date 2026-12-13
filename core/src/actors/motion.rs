@@ -21,7 +21,7 @@ pub struct Motion {
     /// Radians above level the actor looks, at most a quarter turn either way; level for the crowd.
     pub pitch: f32,
     pub grounded: bool,
-    /// The mob crowd's aggravated stance; player movement does not imply aggression.
+    /// A mob's aggravated stance; movement alone does not imply aggression.
     pub chasing: bool,
 }
 

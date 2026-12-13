@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server gpc21:7777 runs main cdd98eaa with content set demo-zombie and a kept world; build the client from cdd98eaa and load content/sets/demo-zombie so the hash matches. Meanwhile tasks 2-4 (engineering, not owner-gated) proceed: task 2 started.
+Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server gpc21:7777 runs main cdd98eaa with content set demo-zombie and a kept world; build the client from cdd98eaa and load content/sets/demo-zombie so the hash matches. Meanwhile tasks 2-4 (engineering, not owner-gated) proceed: task 2 done; task 3 next (wander slow with slack pauses, owner's speed-tells).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -73,6 +73,8 @@ Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server 
 - Demo server on gpc21:7777 runs content set demo-zombie (main eaf59a45): two zombie_1 at 10 m and 17 m off the spawn; a client join under xvfb counted 3 actors. The client must load the same set (content/sets/demo-zombie) for the hash to match.
 - Demo redeployed on gpc21:7777 at main 6aba8deb with the owner's one-fixed zombie (10 m off the spawn), content 0x16cba2ead0eda687.
 - Demo redeployed on gpc21:7777 at main ccc26dd1 (persist's tracer and flight descending on C), same content 0x16cba2ead0eda687; its data folder now keeps the world (world.save).
+
+- Task 2 on task/zombie: the chase stance rides the top bit of the last-build kind byte (D-WVI7RZ4E2DOVIKAN amendment harvested for lead on main). Protocol tests check the bit's round trip and every byte value 0..=255 at ages 0 and 1 (plus 65_534 and u16::MAX for valid tags); the server tells a mob chasing while it holds a target (seen, or walked to where it was last seen); the night phases see it set while chasing and clear after giving up; a `capi` test at rest drives a calm control in lockstep and checks mid-fade weight and composed palette divergence and reconvergence. No byte added, MAX_ACTORS unchanged, so no measured run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -99,7 +101,8 @@ Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server 
 - [ ] decision: the desk's mob requests are measured as named stress shapes (failed searches at the fixture, a search-edit mix and fresh-chunk edits, each within the weighted desk budget), not as a bound on every admissible tick; successful placement at the window's end, state-dependent edits and the tick's other work are stated as not covered
 - [ ] decision: a voxel edit a test waits on is fenced by the desk edit's reply and then a perception read's completed tick, since no actors frame carries an edit
 - [ ] decision: the nightfall test set holds its night from 14:00 to 10:00 with a second night phase, so night tests have a window derived from `Day::sky_at` and the threshold
-- [ ] decision: the chase stance rides an idle bit of the last-build kind byte (amends D-WVI7RZ4E2DOVIKAN; task 2)
+- [x] decision: amend D-WVI7RZ4E2DOVIKAN in place: a mob's chase stance rides in the last-build kind byte's unused top bit (refs protocol.rs#CHASE_FLAG); applied on main at task 2's merge
+- [ ] decision: a mob is told chasing for as long as it holds a target, seen or walked to where it was last seen, and clear once it gives up or drops the target
 - [ ] backlog: a game spawn rule for zombies (seeded places, night risers, count per player), from `secret_seed`
 - [ ] backlog: a zombie that reaches a player: contact, attack and damage (survival-loop)
 - [ ] backlog: a developer spawn tool on the operator desk's `spawn_mob`
@@ -122,5 +125,7 @@ Awaiting the owner: see the zombie hunt in play (criterion 3 only). Demo server 
 - 2026-12-11 answers folded into DESIGN and PLAN: sight range shrinks with worse light (new), night phases reworked for level 4 with a candle-against-glowstick range phase, verdicts in the new test order
 - 2026-12-12 task/zombie-sight merged (5dd55a9c): content, line of sight and core perception; steps 4-8 next
 - 2026-12-12 demo set content/sets/demo-zombie.content.ts (base plus two zombie_1, 10 m and 17 m off the spawn) for the owner's play; a screenshot of a visit shows 3 actors, a zombie in view. Server content's spawn failures are silent (`spawn_content_mobs` drops the error), so the shot, not the log, is the proof
+- 2026-12-13 task 2: the chase stance told on the wire and shown by the client; review fixes: the stance test at rest against a calm control, the last-build byte tested over every value
 - 2026-12-13 chase stance hidden while walking (walk replaces the idle above 0.3 m/s): asked as chase-stance-moving on the owner sheet 2026-12-13-owner-calls, carbon-reviewed; non-blocking for tasks 2-3
 - 2026-12-13 owner 2026-12-13 (chase-stance-moving: speed-tells): speed and pauses tell hunting while moving: task 3 wanders slowly with slack pauses, chase stays 3.0 m/s; judge in play, ask skelly-assets only if it under-reads
+- 2026-12-13 task 2 merged; D-WVI7RZ4E2DOVIKAN amended in place on main

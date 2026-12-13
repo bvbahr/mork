@@ -646,9 +646,13 @@ impl Sim {
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };
+        // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
+        // on giving it up.
+        let chasing = mob.target.is_some();
         let stepped = step(habitus, self.step_seconds, &state, intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
+            actor.chasing = chasing;
         }
     }
 
@@ -2619,6 +2623,30 @@ mod tests {
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
         arena.step_tick();
         assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired after give_up").id, p0);
+    }
+
+    /// A mob is told chasing while it holds a target, seen or walked to where it was last seen, and not before it
+    /// has one or once it has given up; a player is never told so.
+    #[test]
+    fn a_hunter_is_chasing_while_it_holds_a_target() {
+        let mut arena = Arena::open();
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        let chasing = |arena: &Arena, id| arena.sim.actors.get(id).expect("actor").chasing;
+        assert!(!chasing(&arena, mob), "no target before its first tick");
+        arena.step_tick();
+        assert!(chasing(&arena, mob), "a target in sight");
+        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        for _ in 0..give_up - 1 {
+            arena.step_tick();
+            assert!(chasing(&arena, mob), "still after where it was last seen");
+        }
+        arena.step_tick();
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
+        assert!(!chasing(&arena, mob), "given up");
+        assert!(!chasing(&arena, p0), "a player never chases");
     }
 
     #[test]

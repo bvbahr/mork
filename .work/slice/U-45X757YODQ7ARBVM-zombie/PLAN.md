@@ -168,7 +168,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
 
 ## Remaining tasks
 
-- [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; the owner chose to show it, 2026-12-11).
+- [x] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; the owner chose to show it, 2026-12-11).
   - A hunting mob's chase bit rides in an idle bit of the last-build kind byte. `ActorWire` carries it, and `put_actor` and `last_build()` keep the byte's other values and refuse a malformed one.
   - The client sets `Motion.chasing` from it.
   - **Done when:**

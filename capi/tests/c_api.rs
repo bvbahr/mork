@@ -843,6 +843,7 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
         kind: 0,
         state: ActorState { yaw, pitch, ..ActorState::default() },
         last_build: None,
+        chasing: false,
         wielded: 0,
     };
     let header = |tick, placement, applied_seq| ActorsHeader {
@@ -978,8 +979,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
         (walk_with(yaw, 0, hand, build, &raw mut out), out)
     };
     let frame = |tick: u64| {
-        let own =
-            ActorWire { id: 0, incarnation: 0, kind: 0, state: ActorState::default(), last_build: None, wielded: 0 };
+        let own = ActorWire::default();
         server.send_actors(ActorsHeader { tick, applied_tick: tick, ..ActorsHeader::default() }, vec![own]);
         pump_until(core, "the frame", |view| view.player.tick == tick && view.clock_tick >= tick);
     };

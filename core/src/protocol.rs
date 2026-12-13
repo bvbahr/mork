@@ -165,7 +165,7 @@ const _: () = assert!(
 );
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
-/// fixed point, its facing and its pitch, its last build's kind and age, and the item it wields.
+/// fixed point, its facing and its pitch, its last build's kind (with its chase bit) and age, and the item it wields.
 const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
 
 /// The most actors one `Actors` carries: what fits a datagram.
@@ -394,7 +394,7 @@ pub struct ColumnDigest {
 }
 
 /// One actor as the server tells it.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct ActorWire {
     /// Which actor, among those the server holds; the client's own is in its `Welcome`.
     pub id: u16,
@@ -406,6 +406,9 @@ pub struct ActorWire {
     pub state: ActorState,
     /// The last build it made, `None` until it has made one.
     pub last_build: Option<LastBuild>,
+    /// Whether it is chasing a target, a mob's stance which a client cannot infer from the state; it rides in the
+    /// last build's kind byte (D-WVI7RZ4E2DOVIKAN).
+    pub chasing: bool,
     /// The item it wields, a number among the items content's, 0 for an empty hand: state, told
     /// every frame, so that every client sees what each actor carries.
     pub wielded: u8,
@@ -833,17 +836,18 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An actor's last build, `None` within when it has none; with none, its age must be zeroed.
-    // The outer `None` is the reader's malformed, as every read's is.
-    #[allow(clippy::option_option)]
-    fn last_build(&mut self) -> Option<Option<LastBuild>> {
-        let (kind, age) = (self.u8()?, self.u16()?);
-        match kind {
-            NO_BUILD => (age == 0).then_some(None),
-            BREAK => Some(Some(LastBuild { kind: BuildKind::Break, age })),
-            PLACE => Some(Some(LastBuild { kind: BuildKind::Place, age })),
-            _ => None,
-        }
+    /// An actor's last build, `None` within when it has none, and whether it is chasing; with no build, its age must
+    /// be zeroed, and a bit of the kind byte that is neither the chase's nor the build's is malformed.
+    fn last_build(&mut self) -> Option<(Option<LastBuild>, bool)> {
+        let (byte, age) = (self.u8()?, self.u16()?);
+        let chasing = byte & CHASE_FLAG != 0;
+        let last_build = match byte & !CHASE_FLAG {
+            NO_BUILD => (age == 0).then_some(None)?,
+            BREAK => Some(LastBuild { kind: BuildKind::Break, age }),
+            PLACE => Some(LastBuild { kind: BuildKind::Place, age }),
+            _ => return None,
+        };
+        Some((last_build, chasing))
     }
 
     /// A held intent: what the bits that are not its jump, its descend and its steps left hold is zero,
@@ -885,13 +889,13 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = f32::from(self.i16()?) / VELOCITY_STEPS_PER_METRE;
         }
-        let (yaw, pitch, last_build, wielded) = (self.u16()?, self.pitch()?, self.last_build()?, self.u8()?);
+        let (yaw, pitch, (last_build, chasing), wielded) = (self.u16()?, self.pitch()?, self.last_build()?, self.u8()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
         let mode = MorkMovementMode::of(((flags & MODE_MASK) >> MODE_SHIFT).into())?;
         let incarnation = flags >> INCARNATION_SHIFT;
         let state = ActorState { position, velocity, grounded, yaw, pitch, mode };
-        Some(ActorWire { id, incarnation, kind, state, last_build, wielded })
+        Some(ActorWire { id, incarnation, kind, state, last_build, chasing, wielded })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -976,6 +980,10 @@ const BUILD_BYTES: usize = 1 + 3 * 4 + 2 + 3 * 2;
 const NO_BUILD: u8 = 0;
 const BREAK: u8 = 1;
 const PLACE: u8 = 2;
+/// The top bit of an actor's last build kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
+/// bits stay zero.
+const CHASE_FLAG: u8 = 1 << 7;
+const _: () = assert!(PLACE < CHASE_FLAG, "a build's tag leaves the chase bit idle");
 
 const fn build_tag(kind: BuildKind) -> u8 {
     match kind {
@@ -1123,7 +1131,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     out.put_u16_le(actor.state.yaw);
     out.put_i16_le(actor.state.pitch);
     let (kind, age) = actor.last_build.map_or((NO_BUILD, 0), |last| (build_tag(last.kind), last.age));
-    out.put_u8(kind);
+    out.put_u8(kind | if actor.chasing { CHASE_FLAG } else { 0 });
     out.put_u16_le(age);
     out.put_u8(actor.wielded);
 }
@@ -1523,6 +1531,7 @@ mod tests {
                 mode: MorkMovementMode::Fly,
             },
             last_build,
+            chasing: id % 2 == 1,
             wielded: u8::MAX,
         }
     }
@@ -1972,25 +1981,60 @@ mod tests {
     }
 
     /// An actor's last build is none, a break or a placing, and none has no age: its three bytes, kind and age,
-    /// before the item it wields, named here by value.
+    /// before the item it wields, named here by value. Every byte value 0..=255 is checked: only the three build
+    /// tags, with or without the top chase bit, decode, and a missing build accepts only age 0.
     #[test]
     fn an_actor_s_last_build_that_is_not_one_is_refused() {
-        let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
-        let at = bytes.len() - 4;
-        for (kind, age, decodes) in [
-            (0, 0, Some(None)),
-            (0, 1, None),
-            (1, 0, Some(Some(LastBuild { kind: BuildKind::Break, age: 0 }))),
-            (2, 65_534, Some(Some(LastBuild { kind: BuildKind::Place, age: 65_534 }))),
-            (2, u16::MAX, Some(Some(LastBuild { kind: BuildKind::Place, age: u16::MAX }))),
-            (3, 0, None),
-            (u8::MAX, 0, None),
-        ] {
-            let mut bytes = bytes.clone();
+        let base = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        let at = base.len() - 4;
+        let check = |byte: u8, age: u16| {
+            let mut bytes = base.clone();
             let [low, high] = u16::to_le_bytes(age);
-            bytes[at..at + 3].copy_from_slice(&[kind, low, high]);
-            let decoded = actors_in(&bytes).map(|(_, mut actors)| actors.next().expect("one").last_build);
-            assert_eq!(decoded, decodes, "kind {kind} age {age}");
+            bytes[at..at + 3].copy_from_slice(&[byte, low, high]);
+            let decoded = actors_in(&bytes).map(|(_, mut actors)| {
+                let heard = actors.next().expect("one");
+                (heard.last_build, heard.chasing)
+            });
+            let expected = match byte {
+                0x00 | 0x80 => (age == 0).then_some((None, byte & 0x80 != 0)),
+                0x01 | 0x81 => Some((Some(LastBuild { kind: BuildKind::Break, age }), byte & 0x80 != 0)),
+                0x02 | 0x82 => Some((Some(LastBuild { kind: BuildKind::Place, age }), byte & 0x80 != 0)),
+                _ => None,
+            };
+            assert_eq!(decoded, expected, "byte {byte:#04x} age {age}");
+        };
+        for byte in 0..=u8::MAX {
+            check(byte, 0);
+            check(byte, 1);
+        }
+        for byte in [0x00, 0x01, 0x02, 0x80, 0x81, 0x82] {
+            check(byte, 65_534);
+            check(byte, u16::MAX);
+        }
+    }
+
+    /// The chase stance is the top bit of the last build's kind byte, beside any build or none, and the bit alone
+    /// tells it: the same record told chasing and not differs in that one byte and in the bit.
+    #[test]
+    fn an_actor_s_chase_stance_rides_the_top_bit_of_its_last_build_s_kind_byte() {
+        for last_build in [
+            None,
+            Some(LastBuild { kind: BuildKind::Break, age: 7 }),
+            Some(LastBuild::aged(BuildKind::Place, u64::MAX)),
+        ] {
+            let told = |chasing| {
+                let one = ActorWire { last_build, chasing, ..actor(0) };
+                Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode()
+            };
+            let (calm, chasing) = (told(false), told(true));
+            let differing: Vec<usize> = (0..calm.len()).filter(|&at| calm[at] != chasing[at]).collect();
+            assert_eq!(differing, [calm.len() - 4], "{last_build:?}: one byte");
+            assert_eq!(chasing[calm.len() - 4], calm[calm.len() - 4] | 0x80, "{last_build:?}: the top bit");
+            for (bytes, expected) in [(&calm, false), (&chasing, true)] {
+                let (_, mut actors) = actors_in(bytes).expect("decodes");
+                let heard = actors.next().expect("one");
+                assert_eq!((heard.last_build, heard.chasing), (last_build, expected), "{last_build:?}");
+            }
         }
     }
 
@@ -2238,7 +2282,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 8_110_249_654_115_421_546, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 130_812_933_500_046_314, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
