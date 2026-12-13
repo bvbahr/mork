@@ -28,7 +28,7 @@ use mork_core::world::cone::Beam;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
-use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
+use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -498,8 +498,14 @@ impl Sim {
         Ok(())
     }
 
-    pub(crate) fn capture(&mut self, file: &mut crate::storage::WorldFile, tick: u64, cut: crate::storage::Cut) {
-        file.capture(&mut self.store, cut);
+    /// Refreshes the image of the world as the cut `cut`, taken at `tick`; what it did to the chunk image.
+    pub(crate) fn capture(
+        &mut self,
+        file: &mut crate::storage::WorldFile,
+        tick: u64,
+        cut: crate::storage::Cut,
+    ) -> Captured {
+        let captured = file.capture(&mut self.store, cut);
         self.characters.capture(&mut file.image.characters, tick, |seat| {
             self.actors.get(self.clients[seat].actor?).map(|actor| actor.state)
         });
@@ -509,6 +515,7 @@ impl Sim {
                 file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
             }
         }
+        captured
     }
 
     /// The sim thread's whole life.

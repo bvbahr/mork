@@ -103,4 +103,4 @@ mork_server::sim::restart::periodic_publication_and_blocked_exit the parent must
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
 world::crowd the shared world itself (support/world.rs), its crowd
 world::viewer the shared world itself (support/world.rs), its viewer, a test of its own as one client at the full view distance, since eight of them in one process starve the server (L-2F3F3OPZ7SQ2PKS6)
-world::scenario::world the shared world itself (support/world.rs), measured, and the roof's two worlds after it (world.rs's `roof`), which need a laying desk and a lossy link no shared world has
+world::scenario::world the shared world itself (support/world.rs), measured, then the roof's two worlds (world.rs's `roof`), which need a laying desk and a lossy link no shared world has, and the checkpoint's: the shared server's earlier cuts have already taken the marks of its edits, and filling its store to capacity would refuse the edits of the phases after

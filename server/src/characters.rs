@@ -688,4 +688,76 @@ mod tests {
         assert!(matches!(loaded.create(scattered(2_000_000), &at(0)), Some(Placed::Replaced(_))));
         assert_agrees_with_a_scan(&loaded, strangers(), most);
     }
+
+    /// A full table churned between saves, as the sim does it: strangers replace the least played,
+    /// seats take characters up and let them go, kits change, and every cut captures, encodes and
+    /// publishes. The table and the saved rows are their declared sizes, and nothing past their
+    /// making allocates: not the index's removals and insertions, not the capture, not the write.
+    #[test]
+    fn a_full_table_churned_across_repeated_saves_allocates_nothing_and_reloads_as_it_was() {
+        use crate::block::{test_options, test_shared};
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
+        const CAPACITY: usize = 64;
+        const CUTS: u64 = 5;
+        const NEWCOMERS: u32 = 24;
+        let (kit, slots) = (spawn_kit(), spawn_kit().slots());
+        let most = CAPACITY.ilog2() + 1;
+        let before = thread_live_bytes();
+        let mut table = Characters::new(CAPACITY, KEEP_AFTER, 20, kit);
+        let made = usize::try_from(thread_live_bytes() - before).expect("allocated");
+        assert_eq!(made, Characters::bytes(CAPACITY, slots), "the table is the size it declares");
+        let before = thread_live_bytes();
+        let saved = SavedCharacters::new(CAPACITY, slots);
+        let made = usize::try_from(thread_live_bytes() - before).expect("allocated");
+        assert_eq!(made, SavedCharacters::bytes(CAPACITY, slots), "its saved rows are the size they declare");
+        drop(saved);
+
+        let options = test_options(|content| content.capacity.characters = u32::try_from(CAPACITY).expect("few"));
+        let room = Room::new(&options.content, slots);
+        let folder = Scratch::new("character-churn");
+        let (mut file, mut store) =
+            WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
+        for n in 0..CAPACITY {
+            let id = added(table.create(scattered(u32::try_from(n).expect("few")), &at(0)));
+            table.take_up(id, 0, 0);
+            table.let_go(id, 20 * (n as u64 % 7)); // a few seconds each, far from kept for good
+        }
+        let mut seated = Vec::with_capacity(NEWCOMERS as usize);
+        let (allocations, live) = (thread_allocations(), thread_live_bytes());
+        let mut tick = 100;
+        for cut in 0..CUTS {
+            for id in seated.drain(..) {
+                table.let_go(id, tick);
+            }
+            for newcomer in 0..NEWCOMERS {
+                let player = scattered(1_000 + u32::try_from(cut).expect("few") * NEWCOMERS + newcomer);
+                let Some(Placed::Replaced(id)) = table.create(player, &at(1)) else { panic!("a place for {player}") };
+                table.take_up(id, usize::try_from(newcomer).expect("few"), tick);
+                table.wield(id, 1);
+                seated.push(id);
+            }
+            tick += 40;
+            table.capture(&mut file.image.characters, tick, |_| Some(at(2)));
+            file.capture(&mut store, Cut { game_ms: tick, stopped_at: None });
+            file.publish().expect("save");
+        }
+        for id in seated.drain(..) {
+            table.let_go(id, tick);
+        }
+        assert_eq!(thread_allocations(), allocations, "churn and cuts allocate nothing");
+        assert_eq!(thread_live_bytes(), live);
+        assert_agrees_with_a_scan(&table, (0..300).map(|n| scattered(10_000 + n)), most);
+        table.capture(&mut file.image.characters, tick, |_| None);
+        file.capture(&mut store, Cut::default());
+        file.publish().expect("last save");
+        drop(file);
+        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let mut loaded = Characters::new(CAPACITY, KEEP_AFTER, 20, kit);
+        loaded.restore(&file.image.characters);
+        assert_eq!(loaded.kept, table.kept, "every row, in order, as it was");
+        assert_eq!(loaded.kits.items, table.kits.items);
+        assert_eq!(loaded.kits.wielded, table.kits.wielded);
+        assert_agrees_with_a_scan(&loaded, (0..300).map(|n| scattered(10_000 + n)), most);
+    }
 }

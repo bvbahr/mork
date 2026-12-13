@@ -994,10 +994,12 @@ fn viewer() {
 /// its machine with a client (D-B55FU43Y54ZJ5EEM); the per-client figures are the viewer's alone, as
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
 /// for. The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
-/// of the shared world is. Run by name: `world.sh --ignored --exact scenario::world`.
+/// of the shared world is, and the dearest cut of the save (`checkpoint`) on one more. Run by name:
+/// `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
-    use mork_test_support::{Group, GroupNames, group_live_bytes, name_groups};
+    use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
 
     use super::*;
 
@@ -1063,6 +1065,7 @@ mod scenario {
         drop(hunters);
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
+        cuts("run.checkpoint", &stats);
         // The roof's worlds come after the shared one, so that no phase shares the machine with
         // another server.
         for link in roof::Link::ALL {
@@ -1070,7 +1073,78 @@ mod scenario {
             measured(&roof.server, roof.link.phase(), || roof.lay_and_lift(&mut checks));
             roof.server.stop();
         }
+        checkpoint(&mut checks);
         checks.print();
+    }
+
+    /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the
+    /// shortest period saves the most of the run, and the fill (about 1.4 s on the reference machine)
+    /// has a margin of about seven times to beat it.
+    const CHECKPOINT_S: u32 = *CHECKPOINT_SECONDS.start();
+
+    /// The dearest cut (DESIGN, A cut the writer owns), on a server of its own as the roof's worlds
+    /// are, so that no earlier cut has taken the marks of the edits the shared world made: the desk
+    /// edits a fresh chunk into every slot of the store before the first period is due, so the
+    /// first periodic cut copies every slot and writes the whole store. The phase ends when the sim
+    /// has collected that cut. Its figures are the cut's and the sim's own, over the phase; the sim's
+    /// tick budgets judge the phase as they judge every other, and the capture, which runs after a
+    /// tick is recorded, is judged by its own figures and the lateness of the ticks after it.
+    fn checkpoint(checks: &mut Checks) {
+        let mut chunks = 0;
+        let server = start_server_with(TICK_HZ, None, |mut content| {
+            content.world.checkpoint_s = CHECKPOINT_S;
+            chunks = content.world.max_edited_chunks;
+            content
+        });
+        // The sim's own start (it launches the writer) is not the phase's to count.
+        wait_for("the sim's first tick", || server.stats(), |stats| stats.ticks > 0);
+        let (allocations, live) = (group_allocations(Group::Sim), group_live_bytes(Group::Sim));
+        let (rock, before) = (support::rock(), server.stats());
+        measured(&server, "checkpoint", || {
+            // Above the terrain, so that every edit changes its chunk and takes a slot of its own.
+            let voxels: Vec<_> = (0..i32::try_from(chunks).expect("a few chunks"))
+                .map(|n| VoxelPos::new(n << 4, mork_core::world::coords::MAX_Y - 1, FRESH_Z))
+                .collect();
+            let fill = Instant::now(); // wall: measure
+            support::fill(&server, &voxels, rock);
+            // wall: measure
+            report("checkpoint.fill", fill.elapsed().as_secs_f64(), "s");
+            checks.check("checkpoint", server.stats().checkpoint_refreshed == 0, || {
+                "the store was not filled before the first period was due".into()
+            });
+            // The age is taken as the sim collects the cut's result, which it then confirms; the
+            // startup cut, before the scheduler, takes none.
+            wait_for(
+                "the first periodic cut to reach the sim",
+                || server.stats(),
+                |stats| stats.checkpoint_age.count() >= 1,
+            );
+        });
+        let after = server.stats();
+        cuts("checkpoint", &after);
+        // wall: measure
+        report("checkpoint.tick.lateness.max", after.lateness.since(&before.lateness).max().as_micros(), "us");
+        report("checkpoint.sim.allocations", group_allocations(Group::Sim) - allocations, "allocations");
+        report("checkpoint.sim.live_bytes_growth", group_live_bytes(Group::Sim) - live, "bytes");
+        checks.check("checkpoint", after.checkpoint_refreshed_max == u64::from(chunks), || {
+            format!("the first cut copied {} slots of {chunks}", after.checkpoint_refreshed_max)
+        });
+        checks.check("checkpoint", after.checkpoint_failures == 0, || "a cut failed".into());
+        server.stop();
+    }
+
+    /// What the server's running and final cuts cost, as `name`'s figures: how many were published,
+    /// the most chunk slots one copied, the bytes they wrote and failures, and the dearest cut's
+    /// capture on the sim, writer duration and the age of the confirmed cut it replaced. Spans are in
+    /// seconds, as a span the run times once is, which the comparison shows and never flags.
+    fn cuts(name: &str, stats: &ServerStats) {
+        report(&format!("{name}.cuts"), stats.checkpoint_writer_wall.count(), "cuts");
+        report(&format!("{name}.chunks"), stats.checkpoint_refreshed_max, "chunks");
+        report(&format!("{name}.bytes"), stats.checkpoint_bytes, "bytes");
+        report(&format!("{name}.failures"), stats.checkpoint_failures, "cuts");
+        report(&format!("{name}.capture.cpu"), stats.checkpoint_capture_cpu.max().as_secs_f64(), "s");
+        report(&format!("{name}.writer.wall"), stats.checkpoint_writer_wall.max().as_secs_f64(), "s");
+        report(&format!("{name}.age"), stats.checkpoint_age.max().as_secs_f64(), "s");
     }
 
     /// Runs the phase `name`, and reports the server's figures over it; the ticks it counted.
@@ -1217,21 +1291,32 @@ mod scenario {
         report("desk.spawn_edit_mix.full_tick.cpu", (cpu_mix / rounds).as_micros(), "us");
     }
 
-    /// The server's block, sized from its capacities, and what a seat and a character kept add to it.
+    /// The server's block, sized from its capacities, and what a seat, a character kept and an edited
+    /// chunk the store has room for add to it.
     fn report_block() {
-        let block = block_with(0, 0);
+        let block = block_with(|_| {});
         report("server.block", block, "bytes");
-        report("server.block.per_seat", block_with(1, 0) - block, "bytes");
-        report("server.block.per_character", block_with(0, 1) - block, "bytes");
+        report(
+            "server.block.per_seat",
+            block_with(|content| {
+                content.capacity.players += 1;
+                content.capacity.actors += 1;
+            }) - block,
+            "bytes",
+        );
+        report("server.block.per_character", block_with(|content| content.capacity.characters += 1) - block, "bytes");
+        // The tables round their slots up to a power of two, so a chunk's cost is the mean over a
+        // span that keeps the ratio: the store's chunks against half as many.
+        let edited = support::server_content().world.max_edited_chunks;
+        let halved = block_with(|content| content.world.max_edited_chunks = edited / 2);
+        let spare = usize::try_from(edited - edited / 2).expect("a few chunks");
+        report("server.block.per_edited_chunk", (block - halved) / spare, "bytes");
     }
 
-    /// The block's bytes for the content with `more_seats` added to its capacities for players and the
-    /// actors they play, and `more_characters` to the characters kept for them.
-    fn block_with(more_seats: u32, more_characters: u32) -> usize {
+    /// The block's bytes for the content as `change` makes it.
+    fn block_with(change: impl FnOnce(&mut ServerContent)) -> usize {
         let mut content = support::server_content();
-        content.capacity.players += more_seats;
-        content.capacity.actors += more_seats;
-        content.capacity.characters += more_characters;
+        change(&mut content);
         mork_server::block_bytes(
             &content.config(),
             &support::shared().items().spawn_kit(),

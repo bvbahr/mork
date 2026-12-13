@@ -10,7 +10,7 @@ use crate::characters::SavedCharacters;
 use mork_core::content::{ServerConfig, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
-use mork_core::world::store::{ChunkStore, SavedChunk};
+use mork_core::world::store::{Captured, ChunkStore, SavedChunk};
 
 mod codec;
 #[cfg(test)]
@@ -214,10 +214,13 @@ impl WorldFile {
         self.image.cut
     }
 
-    /// Sim boundary only. No disk access, encoding or allocation.
-    pub fn capture(&mut self, store: &mut ChunkStore, cut: Cut) {
-        self.image.used = store.capture(&mut self.image.chunks);
+    /// Sim boundary only. No disk access, encoding or allocation. Says how many chunk slots it
+    /// copied: those edited since the cut before.
+    pub fn capture(&mut self, store: &mut ChunkStore, cut: Cut) -> Captured {
+        let captured = store.capture(&mut self.image.chunks);
+        self.image.used = captured.used;
         self.image.cut = cut;
+        captured
     }
 
     /// Writer only. A directory sync failure is a failure even though the name has changed.

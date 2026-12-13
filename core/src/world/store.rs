@@ -105,6 +105,14 @@ impl SavedChunk {
     pub const BYTES: usize = size_of::<Self>() + size_of::<Blocks>();
 }
 
+/// What a capture did to the image: the slots in use, and of them the ones it copied, which are
+/// those edited since the capture before. A cut with every slot refreshed is the dearest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Captured {
+    pub used: usize,
+    pub refreshed: usize,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RestoreError {
     InvalidPosition,
@@ -169,17 +177,19 @@ impl ChunkStore {
 
     /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
     /// mark the next cut even if the worker has not finished writing this one.
-    pub fn capture(&mut self, image: &mut [SavedChunk]) -> usize {
+    pub fn capture(&mut self, image: &mut [SavedChunk]) -> Captured {
         let slots = &mut image[..self.used];
+        let mut refreshed = 0;
         for (chunk, saved) in self.chunks.iter_mut().zip(slots) {
             if chunk.dirty {
                 saved.pos = chunk.pos;
                 saved.version = chunk.version;
                 saved.blocks.copy_from_slice(&*chunk.blocks);
                 chunk.dirty = false;
+                refreshed += 1;
             }
         }
-        self.used
+        Captured { used: self.used, refreshed }
     }
 
     /// Append in image order at startup. The image already holds this slot, so it starts clean.
@@ -369,11 +379,11 @@ mod tests {
         let other = VoxelPos::new(-1, 0, 0);
         edit(&mut store, other, changing(other)).expect("second slot");
         image[0].version = 0; // A sentinel: capture must leave clean slots alone.
-        assert_eq!(store.capture(&mut image), 2);
+        assert_eq!(store.capture(&mut image), Captured { used: 2, refreshed: 1 });
         assert_eq!(image[0].version, 0);
         assert_eq!(image[1].version, 1);
         image[1].version = 0;
-        store.capture(&mut image);
+        assert_eq!(store.capture(&mut image), Captured { used: 2, refreshed: 0 });
         assert_eq!(image[1].version, 0);
     }
 

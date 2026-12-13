@@ -47,6 +47,9 @@ pub const MAX_CONTENT_PATIENCE_MS: u32 = 120_000;
 /// server their own.
 pub const MAX_KEEP_CHARACTER_AFTER_S: u32 = 86_400;
 
+/// The periods, in seconds, a periodic cut may be set to (`world.checkpoint_s`).
+pub const CHECKPOINT_SECONDS: std::ops::RangeInclusive<u32> = 10..=30;
+
 /// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
 pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
@@ -503,7 +506,6 @@ impl Content for ServerContent {
     type Kind = LocalFile;
 
     fn validate(&self) -> Result<(), String> {
-        const CHECKPOINT_SECONDS: std::ops::RangeInclusive<u32> = 10..=30;
         within("tick_hz", self.tick_hz, MAX_TICK_HZ)?;
         if !CHECKPOINT_SECONDS.contains(&self.world.checkpoint_s) {
             return Err(format!("world.checkpoint_s must be in {CHECKPOINT_SECONDS:?}"));

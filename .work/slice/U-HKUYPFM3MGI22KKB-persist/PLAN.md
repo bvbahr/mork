@@ -27,7 +27,7 @@ The storage and playable tracers are merged; the rest of the slice builds on the
 
   Done when: play counts exactly once; repeatedly round-trip 29 ticks at 30 Hz through 20 Hz and back without loss, add mixed-rate play and check replacement order, ties and just below/at/above threshold. At `MAX_CHARACTERS` lookup agrees with a linear oracle after mutations and reload, with logarithmic comparison counts on waiting probes. A full kept table declines a stranger until removal. Wrong or partial fingerprint and live-world lock refuse without a write. Only the intended row disappears; a newcomer gets a clean kit and play count, surviving keys retain theirs through restart.
 
-- [ ] **5. Verify the whole slice (after task 4).** Extend block-size and counting-allocator coverage through repeated saves, including writer reuse and index churn. Exercise a fully dirty capture in the shared world workload. Record block growth, snapshot bytes, capture CPU, writer duration, durable age, tick and wait counters.
+- [x] **5. Verify the whole slice (after task 4).** Extend block-size and counting-allocator coverage through repeated saves, including writer reuse and index churn. Exercise a fully dirty capture in the shared world workload. Record block growth, snapshot bytes, capture CPU, writer duration, durable age, tick and wait counters.
 
   Done when: measured allocations match declared capacities, steady paths allocate nothing, the reference-machine `scenario-world` run actually captures and meets standing budgets, and each criterion has linked evidence. Account for performance in Harvest before close.
 

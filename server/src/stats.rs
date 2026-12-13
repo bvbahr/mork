@@ -89,6 +89,11 @@ pub struct ServerStats {
     pub checkpoint_writer_wall: Distribution,
     pub checkpoint_bytes: u64,
     pub checkpoint_failures: u64,
+    /// The chunk slots all running and final cuts copied: each cut's are the slots edited since the
+    /// cut before.
+    pub checkpoint_refreshed: u64,
+    /// The most chunk slots one running or final cut copied.
+    pub checkpoint_refreshed_max: u64,
     /// Age of the previous confirmed boundary as each periodic result reached the sim.
     pub checkpoint_age: Distribution,
     pub confirmed_game_ms: u64,
@@ -220,6 +225,8 @@ pub(crate) struct Counters {
     checkpoint_age: Histogram,
     checkpoint_bytes: AtomicU64,
     checkpoint_failures: AtomicU64,
+    checkpoint_refreshed: AtomicU64,
+    checkpoint_refreshed_max: AtomicU64,
     confirmed_game_ms: AtomicU64,
     want_pushbacks: AtomicU64,
     input_pushbacks: AtomicU64,
@@ -277,6 +284,8 @@ impl Default for Counters {
             checkpoint_age: Histogram::default(),
             checkpoint_bytes: AtomicU64::default(),
             checkpoint_failures: AtomicU64::default(),
+            checkpoint_refreshed: AtomicU64::default(),
+            checkpoint_refreshed_max: AtomicU64::default(),
             confirmed_game_ms: AtomicU64::default(),
             want_pushbacks: AtomicU64::default(),
             input_pushbacks: AtomicU64::default(),
@@ -321,10 +330,13 @@ impl Default for Counters {
 }
 
 impl Counters {
-    pub(crate) fn captured(&self, cpu: Option<Duration>) {
+    pub(crate) fn captured(&self, cpu: Option<Duration>, refreshed: usize) {
         if let Some(cpu) = cpu {
             self.checkpoint_capture_cpu.record(cpu);
         }
+        let refreshed = u64::try_from(refreshed).unwrap_or(u64::MAX);
+        self.checkpoint_refreshed.fetch_add(refreshed, Relaxed);
+        self.checkpoint_refreshed_max.fetch_max(refreshed, Relaxed);
     }
 
     pub(crate) fn published(&self, wall: Duration, bytes: Option<u64>) {
@@ -346,6 +358,11 @@ impl Counters {
 
     pub(crate) fn confirmed_game_ms(&self) -> u64 {
         self.confirmed_game_ms.load(Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn refreshed(&self) -> u64 {
+        self.checkpoint_refreshed.load(Relaxed)
     }
 
     /// Counts a tick: `busy_cpu` is `None` when the system would not tell the sim thread's CPU, or
@@ -515,6 +532,8 @@ impl Counters {
             checkpoint_age: self.checkpoint_age.snapshot(),
             checkpoint_bytes: self.checkpoint_bytes.load(Relaxed),
             checkpoint_failures: self.checkpoint_failures.load(Relaxed),
+            checkpoint_refreshed: self.checkpoint_refreshed.load(Relaxed),
+            checkpoint_refreshed_max: self.checkpoint_refreshed_max.load(Relaxed),
             confirmed_game_ms: self.confirmed_game_ms(),
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
@@ -572,8 +591,12 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.generation_jobs, self.generation_work)?;
         writeln!(
             f,
-            "checkpoints: bytes {} failures {} confirmed game ms {}",
-            self.checkpoint_bytes, self.checkpoint_failures, self.confirmed_game_ms
+            "checkpoints: bytes {} failures {} chunks refreshed {} (most in one cut {}) confirmed game ms {}",
+            self.checkpoint_bytes,
+            self.checkpoint_failures,
+            self.checkpoint_refreshed,
+            self.checkpoint_refreshed_max,
+            self.confirmed_game_ms
         )?;
         writeln!(f, "checkpoint capture [{}]: {}", thread_cpu::CLOCK, self.checkpoint_capture_cpu)?;
         writeln!(f, "checkpoint writer [{}]: {}", clock::WALL, self.checkpoint_writer_wall)?;

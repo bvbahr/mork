@@ -113,8 +113,17 @@ fn shutdown_does_not_extend_an_outstanding_or_final_retry() {
     }
 }
 
+/// The block at its declared size, then every cut of a store with all its slots dirty again: the
+/// sim's capture, the worker's encoding and publication and the handoff between them allocate
+/// nothing, so the one image is reused and no live byte is gained, and the last cut has all of it.
 #[test]
-fn the_playable_block_and_repeated_worker_handoffs_stay_frozen() {
+fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
+    use mork_core::world::VoxelPos;
+    use mork_core::world::block::AIR;
+    /// The cuts of the run, each after every slot was edited again; the stop takes one more.
+    const CUTS: u32 = 4;
+    let solid = crate::block::test_block("stone");
+    let places = [VoxelPos::new(1, 100, 1), VoxelPos::new(33, 100, 1)];
     let dir = Scratch::new("writer-space");
     // Exercise paths long enough that a per-write native conversion needs heap scratch.
     let folder = dir.path().join("w".repeat(200)).join("x".repeat(200));
@@ -143,18 +152,36 @@ fn the_playable_block_and_repeated_worker_handoffs_stay_frozen() {
         let _serving = Serving { exchange: &shared.saves, gated: false };
         let start = Instant::now(); // wall: synthetic
         let mut saves = Saves::launch(&shared, file, start);
-        let before = thread_allocations();
-        for period in 1..=3 {
+        let edit = |sim: &mut Sim, block| {
+            for at in places {
+                sim.edit_for_test(at, block, &shared).expect("room").expect("changed");
+            }
+        };
+        // The first use of the slots is inside the window as the edits that follow are: each puts
+        // every slot into the next cut, all dirty again.
+        let (allocations, live) = (thread_allocations(), thread_live_bytes());
+        edit(&mut sim, solid);
+        for period in 1..=CUTS {
             assert!(saves.boundary(&mut sim, u64::from(period), start + saves.schedule.period * period));
             saves.await_result();
             assert!(saves.collect(None));
+            edit(&mut sim, if period % 2 == 0 { solid } else { AIR });
         }
-        assert!(saves.stop(&mut sim, 4));
+        assert!(saves.stop(&mut sim, u64::from(CUTS) + 1));
         shared.saves.close();
-        assert_eq!(thread_allocations(), before);
+        assert_eq!(thread_allocations(), allocations);
+        assert_eq!(thread_live_bytes(), live, "the one image is reused, not grown");
         assert_eq!(worker.join().expect("writer"), 0);
     });
     assert!(shared.saves.finish(|| {}));
+    let cuts = u64::from(CUTS) + 1;
+    assert_eq!(shared.stats.refreshed(), places.len() as u64 * cuts, "every cut copied every slot");
+    let (_, store) = WorldFile::open(&folder, content, room, || unreachable!()).expect("reopen");
+    assert_eq!(store.edited_chunks(), places.len());
+    for at in places {
+        assert_eq!(store.block(at), solid, "the final cut has the last edit");
+        assert_eq!(store.edited_state(at.chunk()).expect("saved").version, CUTS + 1);
+    }
 }
 
 #[test]

@@ -369,8 +369,8 @@ impl<'a> Saves<'a> {
         };
         let file = self.file.as_mut().expect("capture owns the image");
         let started = thread_cpu::used();
-        sim.capture(file, tick, Cut { game_ms, stopped_at });
-        self.shared.stats.captured(thread_cpu::since(started));
+        let captured = sim.capture(file, tick, Cut { game_ms, stopped_at });
+        self.shared.stats.captured(thread_cpu::since(started), captured.refreshed);
         #[cfg(test)]
         if let Some(now) = exchange.control.after_capture {
             *exchange.control.now.lock().expect("test clock") = Some(now);
