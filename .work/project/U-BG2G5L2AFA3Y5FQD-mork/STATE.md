@@ -473,3 +473,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: roof-glow merged (d3bf1596) and closed; L-G56MHJOWLCUEHUWH, B-2UCBQM7BGHF5YQMI
 - 2026-12-13 drive: persist task 3 merged (5ce0bdbf) after three Opus reviews; task 4 next
 - 2026-12-13 drive: persist task 4 merged (c83c3a40): character index and offline removal; task 5 next
+- 2026-12-13 drive: persist task 5 merged (967237a8): repeated saves allocate nothing, a fully dirty cut measured within budgets on the reference machine; slice to finalize
