@@ -487,3 +487,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: both demo servers (clean, and impaired rtt-100) now run main d0e41cac with predicted walk, same worlds and demo-zombie content; predict-walk task 3 (measure) started on agy Sonnet
 - 2026-12-14 drive: review 45 fixes merged (e85552ff), suite 109 s of 151; a review-fix merge, so not counted (still 2 of 3 since the review at d1cd4de2)
 - 2026-12-14 drive: zombie task 3 (wander, chasing climb) merged as 78aaf23b after carbon verified the last fix pass; check 37 s, suite 127 s of 151, 64.4 MB; merge 3 of 3, so overarching review 46 is due; the Sonnet lanes ran into agy's 5-hour Claude limit at 00:44 and continue on neon from their WIP
+- 2026-12-14 drive: demo servers moved to 78aaf23b (zombie task 3's wander and climb); wander changed the content's structural identity, so both run fresh worlds in new data folders, and the old saves are kept
