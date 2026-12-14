@@ -82,6 +82,27 @@ pub(crate) struct Loads {
     waiter: Waiter,
 }
 
+/// How the chunks and columns a test sends to be generated get built.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum Building {
+    /// On the test's thread right after each tick, so every load is built long before it is due.
+    Promptly,
+    /// On a worker thread only once `take_in` is already waiting for the slot at its due tick,
+    /// so every load due during the run overruns deterministically without relying on sleeps.
+    Behind,
+}
+
+#[cfg(test)]
+struct StopWaiting<'a>(&'a Loads);
+
+#[cfg(test)]
+impl Drop for StopWaiting<'_> {
+    fn drop(&mut self) {
+        self.0.stop_waiting();
+    }
+}
+
 #[cfg(test)]
 struct Waiter {
     state: Mutex<WaitState>,
@@ -174,7 +195,7 @@ impl Loads {
     /// Test worker: waits for the sim to block in `wait_built`, returning the slot it waits on,
     /// or `None` once `stop_waiting` ends the test.
     #[cfg(test)]
-    pub(crate) fn next_waited(&self) -> Option<usize> {
+    fn next_waited(&self) -> Option<usize> {
         let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
         loop {
             if let Some(slot) = state.waiting.take() {
@@ -189,11 +210,43 @@ impl Loads {
 
     /// Test cleanup: wakes a worker waiting in `next_waited` so its thread scope exits cleanly.
     #[cfg(test)]
-    pub(crate) fn stop_waiting(&self) {
+    fn stop_waiting(&self) {
         let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
         state.stopped = true;
         drop(state);
         self.waiter.changed.notify_all();
+    }
+
+    /// Runs `run` with loads built according to `building`: `Building::Behind` spawns a scoped
+    /// worker that waits on `next_waited` (stopped on scope exit), while `Building::Promptly`
+    /// builds each dispatched slot on the caller's thread when `run` invokes its callback.
+    #[cfg(test)]
+    pub(crate) fn with_builder<R>(
+        &self,
+        building: Building,
+        worldgen: &MorkWorldgen,
+        seed: u64,
+        table: &MorkBlockTable,
+        run: impl FnOnce(&mut dyn FnMut(usize)) -> R,
+    ) -> R {
+        std::thread::scope(|scope| {
+            if matches!(building, Building::Behind) {
+                scope.spawn(move || {
+                    let mut generator = Generator::new();
+                    while let Some(slot) = self.next_waited() {
+                        self.build(slot, &mut generator, worldgen, seed, table);
+                    }
+                });
+            }
+            let _stop = StopWaiting(self);
+            let mut generator = Generator::new();
+            let mut on_load = |slot: usize| {
+                if matches!(building, Building::Promptly) {
+                    self.build(slot, &mut generator, worldgen, seed, table);
+                }
+            };
+            run(&mut on_load)
+        })
     }
 }
 
@@ -625,8 +678,6 @@ impl Solids for Residency {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
-
     use super::*;
     use crate::block::{test_block, test_shared, test_worldgen};
     use mork_core::world::store::generated_chunk;
@@ -735,39 +786,39 @@ mod tests {
 
     #[test]
     fn a_chunk_is_held_exactly_load_ticks_after_it_is_sent_whatever_the_thread_did() {
-        // The same ticks with the thread done at once, and with it a long way behind: the same chunks, at the same ticks.
-        let held_at = |slow: bool| {
-            let mut rig = Rig::slow(27, 1, 2, 3);
+        const LOAD_TICKS: u64 = 3;
+        const TICKS: u64 = 7;
+        // The same ticks with the thread done at once, and with it waiting until each due slot is
+        // waited on: the same chunks, at the same ticks.
+        let held_at = |building: Building| {
+            let mut rig = Rig::slow(27, 1, 2, LOAD_TICKS);
+            let table = test_shared().table();
             rig.residency.centre(0, Some(centre()));
             let mut held = Vec::new();
             let mut overruns = 0;
-            thread::scope(|scope| {
-                for tick in 1..=7 {
+            let mut due_loads = 0;
+            rig.loads.with_builder(building, worldgen(), SEED, &table, |on_load| {
+                for tick in 1..=TICKS {
                     overruns += rig.residency.keep(tick, &rig.store, &rig.loads, &rig.jobs);
                     held.push(rig.residency.held());
-                    let (loads, jobs) = (&rig.loads, &rig.jobs);
-                    let build = move || {
-                        let mut generator = Generator::new();
-                        while let Some(Job::Load { slot }) = jobs.take() {
-                            if slow {
-                                // A slow build, which load on the host only slows more.
-                                // wall: pace
-                                thread::sleep(std::time::Duration::from_millis(5));
-                            }
-                            loads.build(slot as usize, &mut generator, worldgen(), SEED, &test_shared().table());
+                    while let Some(Job::Load { slot }) = rig.jobs.take() {
+                        if tick + LOAD_TICKS <= TICKS {
+                            due_loads += 1;
                         }
-                    };
-                    // The slow thread leaves the sim waiting at the boundary a chunk falls due.
-                    if slow { drop(scope.spawn(build)) } else { build() }
+                        on_load(slot as usize);
+                    }
                 }
             });
-            (held, overruns)
+            (held, overruns, due_loads)
         };
-        let (quick, quick_overruns) = held_at(false);
-        let (slow, slow_overruns) = held_at(true);
+        let (quick, quick_overruns, quick_due) = held_at(Building::Promptly);
+        let (slow, slow_overruns, slow_due) = held_at(Building::Behind);
         assert_eq!(quick, [0, 0, 0, 2, 4, 6, 8], "two sent each tick from the first, held three ticks on");
         assert_eq!(slow, quick);
-        assert_eq!((quick_overruns, slow_overruns > 0), (0, true), "the slow thread was waited for, and counted");
+        assert_eq!(quick_due, slow_due, "both runs dispatch the same loads");
+        assert_eq!(quick_due, 8, "two loads sent on ticks 1..=4 fall due within ticks 1..=7");
+        assert_eq!(quick_overruns, 0, "built between ticks, none is late");
+        assert_eq!(slow_overruns, slow_due, "every due load overran and was waited for");
     }
 
     #[test]
@@ -940,7 +991,8 @@ mod tests {
     #[test]
     fn tops_are_absent_until_load_ticks_after_send_whatever_the_thread_did() {
         const LOAD_TICKS: u64 = 3;
-        let held_at = |slow: bool| {
+        const TICKS: u64 = 25;
+        let held_at = |building: Building| {
             let mut rig = Rig::slow(27, 1, 16, LOAD_TICKS);
             let table = test_shared().table();
             let sky = SkyStore::new(SEED, *worldgen(), table, 4);
@@ -950,8 +1002,9 @@ mod tests {
             let mut dispatched = std::collections::HashMap::<ColumnPos, u64>::new();
             let mut held_cols = Vec::new();
             let mut overruns = 0;
-            thread::scope(|scope| {
-                for tick in 1..=25 {
+            let mut due_loads = 0;
+            rig.loads.with_builder(building, worldgen(), SEED, &table, |on_load| {
+                for tick in 1..=TICKS {
                     overruns += rig.residency.keep(tick, &rig.store, &rig.loads, &rig.jobs);
                     for pending in rig.residency.pending.iter().flatten() {
                         if let LoadTarget::Column(col) = pending.target {
@@ -978,28 +1031,25 @@ mod tests {
                         }
                     }
                     held_cols.push(rig.residency.held_columns());
-                    let (loads, jobs) = (&rig.loads, &rig.jobs);
-                    let build = move || {
-                        let mut generator = Generator::new();
-                        while let Some(Job::Load { slot }) = jobs.take() {
-                            if slow {
-                                // wall: pace
-                                thread::sleep(std::time::Duration::from_millis(5));
-                            }
-                            loads.build(slot as usize, &mut generator, worldgen(), SEED, &table);
+                    while let Some(Job::Load { slot }) = rig.jobs.take() {
+                        if tick + LOAD_TICKS <= TICKS {
+                            due_loads += 1;
                         }
-                    };
-                    if slow { drop(scope.spawn(build)) } else { build() }
+                        on_load(slot as usize);
+                    }
                 }
             });
             assert_eq!(dispatched.len(), 9, "all 9 columns dispatched");
-            (held_cols, overruns)
+            (held_cols, overruns, due_loads)
         };
-        let (quick, quick_overruns) = held_at(false);
-        let (slow, slow_overruns) = held_at(true);
+        let (quick, quick_overruns, quick_due) = held_at(Building::Promptly);
+        let (slow, slow_overruns, slow_due) = held_at(Building::Behind);
         assert_eq!(quick[0], 0, "columns absent before load_ticks");
         assert_eq!(*quick.last().expect("non-empty"), 9, "all 9 columns eventually held");
         assert_eq!(slow, quick, "column availability tick-for-tick matches whatever the thread did");
-        assert_eq!((quick_overruns, slow_overruns > 0), (0, true));
+        assert_eq!(quick_due, slow_due, "both runs dispatch the same loads");
+        assert_eq!(quick_due, 27 + 9, "all 27 chunks and 9 columns fall due within ticks 1..=25");
+        assert_eq!(quick_overruns, 0, "built between ticks, none is late");
+        assert_eq!(slow_overruns, slow_due, "every due load overran and was waited for");
     }
 }

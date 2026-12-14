@@ -1629,6 +1629,7 @@ mod tests {
     use crate::actors::search_columns;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
     use crate::gate::Outcome;
+    use crate::residency::Building;
     use crate::stats::ServerStats;
 
     /// Tick ceiling for single-threaded residency settling in tests so a scheduling regression
@@ -1644,28 +1645,11 @@ mod tests {
     /// How many ticks the walks below run.
     const WALK_TICKS: u64 = 160;
 
-    /// How the chunks a walk sends to be generated get built: only this differs between walks.
-    #[derive(Clone, Copy)]
-    enum Building {
-        /// On the test's thread right after each tick, so every chunk is built long before it is due.
-        Promptly,
-        /// On a worker thread only once `take_in` is already waiting for the slot at its due tick,
-        /// so every load due during the walk overruns deterministically without relying on sleeps.
-        Behind,
-    }
-
     /// What the one player's actor was at the end of each tick of a walk, the stats of it, and how
     /// many loads fell due within the walk, with the chunks built as `building` says: the inputs are
     /// the same in every walk. The input made at a tick is stamped `stamp(tick, lead)`, `lead` being
     /// the content's.
     fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats, u64) {
-        struct StopWaiting<'a>(&'a crate::residency::Loads);
-        impl Drop for StopWaiting<'_> {
-            fn drop(&mut self) {
-                self.0.stop_waiting();
-            }
-        }
-
         let options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to stall the player for longer than its queue of inputs is deep.
@@ -1680,18 +1664,7 @@ mod tests {
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
         let mut due_loads = 0;
-        thread::scope(|scope| {
-            if matches!(building, Building::Behind) {
-                let shared = &shared;
-                scope.spawn(move || {
-                    let mut generator = Generator::new();
-                    while let Some(slot) = shared.loads.next_waited() {
-                        shared.loads.build(slot, &mut generator, test_worldgen(), seed, &shared.options.blocks);
-                    }
-                });
-            }
-            let _stop = StopWaiting(&shared.loads);
-            let mut generator = Generator::new();
+        shared.loads.with_builder(building, test_worldgen(), seed, &shared.options.blocks, |on_load| {
             for tick in 1..=WALK_TICKS {
                 let stamp = stamp(tick, u64::from(options.content.players.input_lead_ticks));
                 let input =
@@ -1715,15 +1688,7 @@ mod tests {
                     if tick + load_ticks <= WALK_TICKS {
                         due_loads += 1;
                     }
-                    if matches!(building, Building::Promptly) {
-                        shared.loads.build(
-                            slot as usize,
-                            &mut generator,
-                            test_worldgen(),
-                            seed,
-                            &shared.options.blocks,
-                        );
-                    }
+                    on_load(slot as usize);
                 }
             }
         });
