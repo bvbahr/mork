@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-11
 read_if:
   - reading or bisecting the bundle's or results archive's size

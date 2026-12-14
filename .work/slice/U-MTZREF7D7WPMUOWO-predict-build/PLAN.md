@@ -108,7 +108,8 @@ A wait added to make a test pass is a bug report, not a fix.
 
 ## Children
 
-None: four tasks on branches off this slice, in order.
+- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`).
+- Open: `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4).
 
 ## Verification
 

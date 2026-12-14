@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you add a script that builds a checkout, or reads what a build made while another may run

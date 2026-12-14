@@ -11,6 +11,7 @@ refs:
   - core/src/thread_cpu.rs
   - capi/src/timings.rs#MorkTiming
   - capi/src/ffi.rs#mork_core_timing_line
+  - capi/src/walk_report.rs
   - core/src/clock.rs#WALL
   - client/src/platform.c
   - core/src/folders.rs#absolute
@@ -29,9 +30,9 @@ platform-facts-once (owner, 2026-12-09).
 ## Decision
 - A fact is the contract's when every client must state it the same way, to be correct or for its reports to
   compare. The core owns it, and a client asks for it through the C API. A bounded label (a timing's name, a clock)
-  crosses in a `MorkText` the client lends; a path is written whole into a buffer and capacity the caller lends,
-  as `mork_core_known_servers` does, and too small a buffer is an error; a count crosses as a header constant
-  asserted against the core.
+  crosses in a `MorkText` the client lends; a path or a multi-line or oversized report (`mork_core_known_servers`,
+  `mork_core_walk_report`, `mork_core_builds_report`) is written whole into an `(out, capacity)` buffer the caller
+  lends, and too small a buffer is an error; a count crosses as a header constant asserted against the core.
 - A fact that serves only one binary stays in that binary's platform layer.
 - D-EXHBTKQYWWCHTYMC's "the C client owns platform" is read through D-WAITJHUJJGGWCIPM's first bullet: a rule
   found by asking the system is still a rule, and lives in the core.
@@ -54,5 +55,5 @@ is what must agree.
   and argument handling, and the C client's memory and launch reports. A reading of the client's clock may
   cross the API, but the core only ever takes differences of the client's own readings, so the two monotonic clocks
   need not agree.
-- The timing names and clocks are the core's (task/timing-names: `MorkTiming`, `clock::WALL`), and so is the whole line a report prints (`mork_core_timing_line`), which a profile holds too; the player folder and the XDG rule are the core's too (task/player-folder: `mork_core_player_folder`, core/src/folders.rs), and the XDG rule (an empty or relative value is unset) is held to every variable a folder is found by, HOME and APPDATA included. Each C API call they add changes the API digest (task/api-version-bumps).
+- The timing names and clocks are the core's (task/timing-names: `MorkTiming`, `clock::WALL`), and so are the whole lines reports print (`mork_core_timing_line`, which a profile holds too, and the `(out, capacity)` walk and predicted-build report calls `mork_core_walk_report` and `mork_core_builds_report` backed by `capi/src/walk_report.rs`, so every client and harness reader agrees on the report contract); the player folder and the XDG rule are the core's too (task/player-folder: `mork_core_player_folder`, core/src/folders.rs), and the XDG rule (an empty or relative value is unset) is held to every variable a folder is found by, HOME and APPDATA included. Each C API call they add changes the API digest (task/api-version-bumps).
 - Revisit if the C API ever has to stand without a core, which no client does today.

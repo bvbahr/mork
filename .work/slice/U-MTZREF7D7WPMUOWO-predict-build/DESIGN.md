@@ -252,7 +252,9 @@ denied by reason, unjudged by cause (fallback, unready, crowded, full frame, no 
 outcomes by kind and reason, mispredictions by reason, denials after a stamp gap, rollbacks,
 missed, entry and shown-slot high water, shown-slot waits (`shown_slot_waits`,
 `shown_slot_wait_ns_total`, `shown_slot_wait_ns_max`), completed overlay jobs (`overlay_jobs`),
-and shown-sourced remeshes (`shown_remeshes`).
+and shown-sourced remeshes (`shown_remeshes`). `MorkBuildRollup` (`MorkPrediction::builds_rollup`)
+summarises those counters for the debug overlay and run reports, formatted behind the C API by
+`mork_core_walk_report` and `mork_core_builds_report` (`capi/src/walk_report.rs`).
 
 ### Bounds
 

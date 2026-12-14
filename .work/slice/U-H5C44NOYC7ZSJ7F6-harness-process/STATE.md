@@ -9,11 +9,11 @@ success_criteria:
   - scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/
   - client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run
   - one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline stops as soon as its process ends and says what the log held when it fails, proven by a unit test of each
-  - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no moved run carries a literal guard: each guard comes from where the owner''s call (PLAN.md Q4) puts it'
+  - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no moved run carries a literal guard: each guard is derived from content plus one named margin (PLAN.md Q4)'
   - every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence
   - measure-test.sh's frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness's one reader of the client's report lines
   - a judged `mise run deploy <unit> scenarios` on the reference machine runs every part of it through the bundle's release harness, ui-screen included
-  - the harness's cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O's ceiling, measured where the owner's call (PLAN.md Q5) says, against a baseline taken at the slice's first step
+  - the harness's cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O's ceiling, measured on the measuring host (PLAN.md Q5), against a baseline taken at the slice's first step
   - no record (decision, learning or backlog), open unit's document, PILLARS.md, AGENTS.md, ci.yml line, or code or content comment cites a deleted script or function, and dp check is clean
 ---
 
@@ -57,7 +57,7 @@ Out:
 - The scenarios are harness subcommands, not nextest tests (task/harness-language, Review M1).
 - The gate holds (D-V5L3RY3OGNJDL3DT): nothing ends a stamped run between its stamp's begin and end, and a server,
   player or window that does not start returns its failure to the verdict.
-- A run a signal ends stays unjudged unless the owner rules otherwise (D-4DCUEZRCVRYPM5K4, PLAN.md Q7).
+- A run a signal ends stays unjudged (D-4DCUEZRCVRYPM5K4, PLAN.md Q7).
 - The harness's own tests use stand-in processes. The real binaries are proved by the suite's and CI's scenario
   steps, so server/tests/servers.txt does not grow.
 - Never name a host; build output goes under MORK_BUILD (the build host's scratch).
@@ -92,7 +92,9 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] backlog: window-ui (31 s) and client-test (7 s a variant) run their visits one after another. Visits that share no server could run side by side to cut the suite's time; this would be a separate change to what those steps do, measured against the suite.
-- [ ] decision: where a run's definition lives and how a checkout reaches it (PLAN.md Q1, Q2), once the owner rules.
+- [ ] decision: where a run's definition lives (Rust run table, PLAN.md Q1) and how a checkout reaches it (`mise-tasks/harness`, PLAN.md Q2).
+- [ ] decision: scenario process guards are derived from content plus one named margin (PLAN.md Q4).
+- [ ] decision: amend D-NBONQOCRU2UWE2FN so the four drawing evidence runs (pitch, walkers, action, first-person) take the stamped-run gate (PLAN.md Q6).
 - [ ] perf: the suite's step lines before and after each step, the counted suite-measure at S9, check's and analysis's totals, and the harness's build against its ceiling (PLAN.md S9).
 
 ## Log

@@ -2,8 +2,10 @@
 
 Harness step 2 (task/harness-language's DESIGN.md, Migration 2; `dp dig U-TVC5SXMRLGBEEUFG`): env.sh's process
 layer becomes the harness's supervisor, and every script that uses it moves with it. Read at 3298c05b, revised
-after the plan review at d07ff4d7. Which owner call shapes which step: Q1, Q2 and Q7 shape S1; Q4 shapes S2 to S4,
-S7 and S8; Q3 decides whether S6 runs; Q6 shapes S8; Q5 shapes S1 and S9; Q8 shapes how the steps are cut.
+after the plan review at d07ff4d7. Owner rulings (`## The owner's calls`, Q1–Q8): Rust run table (Q1),
+`mise-tasks/harness` (Q2), run lists moved at S6 (Q3), guards from content plus one margin (Q4), harness build
+ceiling judged on the measuring host (Q5), drawing evidence runs stamped and gated (Q6), signal-ended runs
+unjudged (Q7), step-by-step merges S1–S9 (Q8).
 
 ## What moves, as the tree is today
 
@@ -39,9 +41,9 @@ name and its arguments. kill_tree stays with it. scenarios, scenario-world, worl
   `frame-unsynced [ticks|set]`, `crowd [actors]`, `dig [ticks]` (and its `builds:` line), `ui-screen [frames]`,
   `shot [path]`; every other bundle-run.sh run refuses arguments. The harness's `run client-test` takes its
   variant (`linux`, `asan`, `windows`) for test.sh; bundle-run.sh's `client-test` takes none and runs `linux`.
-- Guards (hang deadlines) come from where Q4 says, in every step from S2 on that moves a process with a guard;
-  a moved run then carries no literal guard. S1 alone keeps client-test.sh's guards as they are, so its port
-  stays a one-to-one diff, and S2 replaces them.
+- Guards (hang deadlines) are derived from content plus one named margin (Q4), in every step from S2 on that moves
+  a process with a guard; a moved run then carries no literal guard. S1 alone keeps client-test.sh's guards as they
+  are, so its port stays a one-to-one diff, and S2 replaces them.
 - The supervisor's waits poll their child (`try_wait`, or `waitpid` with WNOHANG) with the deadline and the
   signal flag, as std's blocking `wait` retries an interrupted call and would not see a signal. Children are
   spawned from the main thread, as the parent-death signal fires when the spawning thread ends. Every
@@ -167,12 +169,14 @@ parallel, then S7, then S8, then S9.
   - Proved by: measure-test.sh's frames_judged cases and frames_unsynced_gates cases become unit tests, mapped one
     by one in Evidence (as step 1 mapped stamp-test's); window-smoke's client log read through the one reader, its
     `memory … frozen:`, `untimed gpu frames:`, `shot:` and `display:` lines included, which holds client/src's
-    report lines and the reader together, with an Agreements row in PILLARS.md; CI's Scenarios step green.
+    report lines and the reader together, with an Agreements row in PILLARS.md; `capi/src/walk_report.rs`'s
+    `builds_report_line_matches_frames_judge` (which sources `scripts/frames.sh` through `bash -euc`) and its
+    matching `PILLARS.md` Agreements row repointed to the harness's report reader; CI's Scenarios step green.
   - Deletes: those functions from frames.sh and their cases from measure-test.sh.
   - Suite time: likely down. The "measurement glue" step (about 10 s) loses its frame-judging cases to unit tests
     that cost milliseconds.
 
-- [ ] **S6. The run table in the harness (only if Q3 is "move the lists now").**
+- [x] **S6. The run table in the harness.** Merged as `c494772f` (closed `b70d8388`).
   - Moves: bundle-run.sh's lists (runs, measurements, drawn, recorded).
   - Adds: one table in the harness, each run with its name, whether it measures, whether it draws, whether the
     store keeps it, and (once moved) how it runs. `harness runs <--list|--measurements|--drawn|--recorded>` answers
@@ -209,6 +213,9 @@ parallel, then S7, then S8, then S9.
       begin and end; a start that fails reaches the verdict, D-V5L3RY3OGNJDL3DT);
     - measure-test.sh's `started` cases for frame and frame-players and its frames_run grep as harness integration
       tests over stand-in binaries;
+    - `capi/src/walk_report.rs`'s `walk_report_text_satisfies_frames_walk_gates` (which sources
+      `scripts/frame-players.sh` through `bash -euc`) and its matching `PILLARS.md` Agreements row repointed to the
+      harness's frame gates;
     - CI's Scenarios step green;
     - one `mise run deploy <unit> scenarios` on the reference machine, judged, whose parts frame-unsynced,
       frame-players and frame-eyes are moved runs, so the bundle's release harness is proved end to end.
@@ -247,7 +254,7 @@ parallel, then S7, then S8, then S9.
   - Proved by: CI's Scenarios step and the suite green; `mise run shot` and the ui-screen run locally with
     MORK_SOFTWARE_RENDER=1; a judged `mise run deploy <unit> scenarios` on the reference machine, all five parts of
     it now moved; `rg` finds no start of a server, a client or Xvfb under scripts/ or mise-tasks/.
-  - Closes: B-4KMG5G4TFWBF2BCX (if S6 ran), as every run that opens a window now does so through the table, which
+  - Closes: B-4KMG5G4TFWBF2BCX, as every run that opens a window now does so through the table, which
     checks its drawn bit there, and a unit test ties scenarios and the trials to whether any of their parts draws.
   - Suite time: none directly (the suite runs none of them). Analysis drops further with env.sh's lines.
 
@@ -257,7 +264,7 @@ parallel, then S7, then S8, then S9.
     - one counted `mise run suite-measure` on the measuring host, its step lines in Evidence (AGENTS.md, Adding a
       test, item 5), within 151 s;
     - check and analysis on CI within 60 s each, against their values at 3298c05b;
-    - the harness's cold and warm dev build and release build, judged against the ceiling where Q5 says.
+    - the harness's cold and warm dev build and release build, judged against the ceiling on the measuring host (Q5).
   - Records: every record that cites a deleted script or function is repointed (the lead, per merge: Records,
     below); `dp check` clean.
   - Harvest, then finalize.
@@ -274,20 +281,20 @@ content at d07ff4d7, plus the design's Step 2 list. Each step's own `rg` (Rules)
 | S2 | content/sets/short-view-distance's header (D-AMIDXHPWYNKEHYTE is met, not changed) |
 | S3 | L-YWYPHZCRLS5MYCWW and L-U6YTNNKJWH5T6HJW (window_close), L-YRNJK3TXR3K7JSKU (window-play half), L-QVANECC5AZS4TZCJ (log_fresh), PILLARS.md Agreements (window-play reads the profile), profile.rs's comment |
 | S4 | L-G43VZPUGZADF4NJD, L-BYCWSZLDV5GKW3NJ, L-U66MKZ6KWRNXYS3O, L-YRNJK3TXR3K7JSKU (window-ui half), B-T3TEPUFKCBJGZE7B (closed) |
-| S5 | D-5Z5Q2DZOX7OJWKY5 (frames_unsynced_gates, frames_present_allowance_us, measure-test.sh#paced), D-XDQ52J3CWCCNGQVL (frames_checked), D-4DCUEZRCVRYPM5K4 (frames_judge), D-ECQHIVSISCPWTPCY (frames.sh), L-OZNIB5CZTFPYQMXY, L-EDMZOHMXVC3V3ADM, PILLARS.md Agreements (client report lines ↔ the reader), trial/logs.rs's and client/src's report-line comments (report.h, measure.h, walk_report.h, display.h) |
+| S5 | D-5Z5Q2DZOX7OJWKY5 (frames_unsynced_gates, frames_present_allowance_us, measure-test.sh#paced), D-XDQ52J3CWCCNGQVL (frames_checked), D-4DCUEZRCVRYPM5K4 (frames_judge), D-ECQHIVSISCPWTPCY (frames.sh), L-OZNIB5CZTFPYQMXY, L-EDMZOHMXVC3V3ADM, PILLARS.md Agreements (client report lines ↔ the reader; `BuildReportLine` ↔ the harness report reader), `capi/src/walk_report.rs#builds_report_line_matches_frames_judge`, trial/logs.rs's and client/src's report-line comments (report.h, measure.h, display.h) |
 | S6 | D-C7EIVDWGT2AQC2Z7 (superseded, per Q3), D-EO3FNQ5PABCIKKM3 (structural, amended per Q3), D-V5L3RY3OGNJDL3DT and D-NBONQOCRU2UWE2FN (budget.sh#budget_run_measures), D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK, B-4O4VMLQQ3L2N3C5S's note, PILLARS.md Agreements (bundle-run.sh's row), budget.sh's comments |
-| S7 | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-FH5GKM55Y3M6E3HQ, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh), ci.yml's Scenarios step, trial/plan.rs's and trial/rung.rs's comments, scenarios.sh's and trial.sh's comments, content/sets headers naming the frame scripts, core/src/content/view.rs's and client.rs's comments, window_main.c's and window_close_main.c's comments |
-| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh), D-NBONQOCRU2UWE2FN (play.sh, and its Consequences sentence on the unstamped evidence runs, per Q6), D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, B-FAVMUAPB7MRZ6YTC (met), B-HYBVQ3IN6YLZISO6 (per Q6), B-4KMG5G4TFWBF2BCX (met, if S6 ran), build.sh's comments, content/sets/first-person's header |
-| S9 | D-SW75FPCZYXXXX77O's Consequences: "until they land, the process layer, the scenarios and bundle-run stay shell" narrows to bundle-run, and the ceiling's home becomes Q5's |
+| S7 | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-FH5GKM55Y3M6E3HQ, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh; `capi/src/walk_report.rs` ↔ the harness frame gates), `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates`, ci.yml's Scenarios step, trial/plan.rs's and trial/rung.rs's comments, scenarios.sh's and trial.sh's comments, content/sets headers naming the frame scripts, core/src/content/view.rs's and client.rs's comments, window_main.c's and window_close_main.c's comments |
+| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh), D-NBONQOCRU2UWE2FN (play.sh, and its Consequences sentence on the unstamped evidence runs, per Q6), D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, B-FAVMUAPB7MRZ6YTC (met), B-HYBVQ3IN6YLZISO6 (per Q6), B-4KMG5G4TFWBF2BCX (met), build.sh's comments, content/sets/first-person's header |
+| S9 | D-SW75FPCZYXXXX77O's Consequences: "until they land, the process layer, the scenarios and bundle-run stay shell" narrows to bundle-run, and the ceiling's home becomes the measuring host (Q5) |
 
 Backlog items whose text names a moved script, to be reworded by the lead in the merge that moves it (their work
 stands): B-Z66SR4LIKVJH2G75, B-M2226Y2YATSJREK5, B-RFY5V7LOMCFXGAT7, B-N76FUYA3BOUDAMV3, B-CIRWSNYZCCMJIJB7,
 B-BCBM5NPZW5TPH7GH, B-ZMJ5UBTQ43G7MLIE, B-TIMYKHMIKQH7BFTO, B-NDUF6IGMNBTIMFDF, B-6PXRH67DW35AI4PP,
-B-7DFWEFYU63FJGLLT, B-U6JXC36C2ZSQVE4V, B-DFD5E7ISSGPXTMQH, B-DA4DK4U6PXFMSSZW, B-X2VESL2KXKIBHGN4.
+B-7DFWEFYU63FJGLLT, B-U6JXC36C2ZSQVE4V, B-DFD5E7ISSGPXTMQH, B-DA4DK4U6PXFMSSZW.
 
 Open units whose documents name a moved script, told by the lead when it moves: slice/test-shape (DESIGN.md),
 slice/avatar, slice/predict-build, slice/predict-walk, task/devtools-keys, task/devtools-tracer,
-task/walk-report-core, and the project's STATE.md.
+and the project's STATE.md.
 
 Checked and unchanged: D-K5AJIJIXNXIMPVTI and D-SW75FPCZYXXXX77O cite env.sh#harness, which stays;
 D-KMHXC6H3SEWTS7QP, L-HSRKGEAM5EU2C7AR and L-ILEDGQERSJCQIG42 cite env.sh's paths, which stay;
@@ -389,6 +396,6 @@ How each success criterion (STATE.md) is shown:
 6. The frame judgement's cases as unit tests, mapped one by one, and the report reader held to the client's lines:
    S5's Evidence.
 7. The bundle's release harness runs the moved scenarios parts: S7's and S8's judged deploys of `scenarios`.
-8. Harness build within its ceiling: S1's baseline and S9's reading, where Q5 says.
+8. Harness build within its ceiling: S1's baseline and S9's reading, on the measuring host (Q5).
 9. Records repointed: `dp check` clean and `rg` finds no record, open unit, PILLARS.md, AGENTS.md, ci.yml or
    code or content comment that cites a deleted script or function.
