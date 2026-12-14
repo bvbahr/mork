@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -69,3 +69,4 @@ Merge to main, finalize and close.
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 chose last-complete-frame retention in `FrameActors`/`CoreApi::told_actors`; reproduced split-frame failure in capi unit test, verified fix, and passed check, analysis, test, and dev-proc check
 - 2026-12-14 carbon review: merge, one Nit (test step-narration comments) applied
+- 2026-12-14 phase execute → finalize
