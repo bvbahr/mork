@@ -36,7 +36,7 @@ in series.
 
 
 ## Next
-Plan written at /scratch/agent1/mork/U-ZKIHKPRSIUMY22VY-plan/PLAN.md (dependency checking moved to prepare, shellcheck batched; cold slowest runner projected 62-66 s → ~51 s). Carbon reviews it (herder task check-speed-plan-review); then neon implements, first verifying clippy reuses cargo check's dependency artifacts.
+Plan approved with changes by carbon (re-review); neon implements both cuts on task/check-speed (herder task check-speed-cuts), with a temporary branch-only cold-cache CI commit. Owner sheet /opt/coding/share/mork/drive-calls/2026-12-14-check-speed.ask.json asks whether ~51 s closes the task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

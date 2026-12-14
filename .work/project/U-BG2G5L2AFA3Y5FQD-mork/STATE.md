@@ -518,3 +518,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 50 cadence note: join-cancel fd46b1fb (CI 49257370487) fixed review 49's finding and is uncounted; predict-build task 2 7504b0f3 (CI 49259995989) and walk-test-guards 12d69a35 (CI 49260958055) were merges 1 and 2 of 3 since the review at e884d471; review 50 ran one merge early; the count restarts at 83cdd521
 - 2026-12-14 drive: review 50 (0 Must, 2 Should, 1 Nit) applied 30872f07 (review fix, uncounted; README doc only, no CI); count restarts at 83cdd521; residency-wait-tests round 2 in verify
 - 2026-12-14 drive: residency-wait-tests merged b4d10644, CI 49267724510; merge 1 of 3 since the review at 83cdd521; closed
+- 2026-12-14 drive: predict-build step 2 done on the owner's answers (feel good, server keeps column tops); step 3 passed CI and its measured run, in review; check-speed plan approved, neon codes it; sheet check-speed raised
