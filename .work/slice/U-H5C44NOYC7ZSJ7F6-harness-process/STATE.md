@@ -5,16 +5,17 @@ owner:
   - BR
   - claude
 created: 2026-12-14
+awaiting: owner
 success_criteria:
-  - 'scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/'
-  - 'client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run'
-  - 'one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline stops as soon as its process ends and says what the log held when it fails, proven by a unit test of each'
+  - scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/
+  - client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run
+  - one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline stops as soon as its process ends and says what the log held when it fails, proven by a unit test of each
   - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no moved run carries a literal guard: each guard comes from where the owner''s call (PLAN.md Q4) puts it'
-  - 'every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence'
-  - 'measure-test.sh''s frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness''s one reader of the client''s report lines'
-  - 'a judged `mise run deploy <unit> scenarios` on the reference machine runs every part of it through the bundle''s release harness, ui-screen included'
-  - 'the harness''s cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O''s ceiling, measured where the owner''s call (PLAN.md Q5) says, against a baseline taken at the slice''s first step'
-  - 'no record (decision, learning or backlog), open unit''s document, PILLARS.md, AGENTS.md, ci.yml line, or code or content comment cites a deleted script or function, and dp check is clean'
+  - every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence
+  - measure-test.sh's frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness's one reader of the client's report lines
+  - a judged `mise run deploy <unit> scenarios` on the reference machine runs every part of it through the bundle's release harness, ui-screen included
+  - the harness's cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O's ceiling, measured where the owner's call (PLAN.md Q5) says, against a baseline taken at the slice's first step
+  - no record (decision, learning or backlog), open unit's document, PILLARS.md, AGENTS.md, ci.yml line, or code or content comment cites a deleted script or function, and dp check is clean
 ---
 
 # slice/harness-process
@@ -80,9 +81,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
-The owner's calls on PLAN.md's eight questions, on one sheet. Once they are in: S1 (the supervisor and client-test)
-and, if Q3 is "move the lists now", S6 (the run table) start in parallel, each on its own branch; S1 also takes
-the harness's build baseline on the measuring host if Q5 says so.
+Awaiting the owner: Q1–Q8 on drive-calls/2026-12-14-harness-process.ask.json (plan reviewed twice by carbon; all recommendations agreed). Then phase execute and start S1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
