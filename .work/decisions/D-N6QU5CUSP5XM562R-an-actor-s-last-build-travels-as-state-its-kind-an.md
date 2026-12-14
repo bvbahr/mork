@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-10
 read_if:
   - you add an actor action that others see, or change the actor record

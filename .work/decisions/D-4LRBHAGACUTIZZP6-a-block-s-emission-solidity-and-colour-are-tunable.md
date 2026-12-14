@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-07
 read_if:
   - you add a block property, or store or cache something derived from one
@@ -21,4 +22,4 @@ Opacity is structural, since stored column heights follow it. Emission, solidity
 D-2SMYAVH65PNJUJ37 makes structural what stored data depends on; light is derived and never stored (D-X64KZJS6PXJEYSZI). A block is complete in one entry and looks the same on every client, as actors already do; a local table with a fallback colour would be a silent default.
 
 ## Consequences
-A retune no longer refuses a save, but still changes the full digest, so clients must match to join. Nothing keyed by the structural identity may hold data derived from a tunable. A solidity retune can leave a saved character inside a block, which the save's restore must handle. A player's own look is a later override, not a second source.
+A retune no longer refuses a save, but still changes the full digest, so a joining client fetches the retuned content into its cache rather than playing what it held (D-HH3NYQT5LVTDT3SP, D-J6WNW7CWF5FMQ7CZ). Nothing keyed by the structural identity may hold data derived from a tunable. A solidity retune can leave a saved character inside a block, which the save's restore must handle. A player's own look is a later override, not a second source.
