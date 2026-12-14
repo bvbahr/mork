@@ -512,3 +512,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: task/join-cancel (U-AOILMCAEH3EKKKC4) started from B-2JUR5B2T5TQEP7AL (neon); check-speed planner asked to write its plan
 - 2026-12-14 drive: predict-build task 2 and join-cancel back to neon after carbon's fix-first reviews; task/walk-test-guards (U-JQ4RKODGH26VHEKL) started from B-SBHINB5CTBPSP2HO
 - 2026-12-14 drive: join-cancel merged fd46b1fb and closed (D-QWCF4AN4VWIRNRAF); predict-build task 2 in verify round 2; walk-test-guards fix done
+- 2026-12-14 drive: predict-build task 2 merged 7504b0f3; walk-test-guards merged 12d69a35 and closed (B-72NRDOCU5NUHQBFW); 3 merges since review 49, review 50 due
