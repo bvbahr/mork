@@ -493,3 +493,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-walk task 3 merged at 869b72c0 (carbon verify: merge; check 48 s, suite 121 s unmeasured, sizes 64.5 MB); counted merge 1 of 3 since review 46; the slice waits on the owner's feel judgement on :7777 and :7778
 - 2026-12-14 drive: worker-cpu-read merged at 7b6ca3b1 and closed (B-7CO75WAKE5XRBRJI's cause: two histogram scans raced finishing jobs); counted merge 2 of 3 since review 46
 - 2026-12-14 drive: suite-headroom merged at 737632c2 and closed (counted suite 107 s of 151, was 147); counted merge 3 of 3 since review 46, so overarching review 47 is due
+- 2026-12-14 drive: overarching review 47 started (carbon), range 9150e86b..5bdc0cd4; predict-build rebased to 4e8c4584 and being measured
