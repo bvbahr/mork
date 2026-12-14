@@ -2,23 +2,62 @@
 phase: initialize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
-  - 'TODO: person and/or agent'
+  - BR
+  - claude
 created: 2026-12-14
 success_criteria:
-  - 'TODO: observable outcome that proves this unit is done'
+  - 'scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/ but bundle-run.sh''s'
+  - 'client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh and every script that sourced it (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every run keeps its bundle-run.sh name and runs as a harness subcommand from a checkout and from a bundle'
+  - 'one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline says what the log held when it fails'
+  - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no scenario process carries a literal guard: each guard comes from where the owner''s call (PLAN.md Q4) puts it'
+  - 'every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence'
+  - 'measure-test.sh''s frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness''s one reader of the client''s report lines'
+  - 'a judged `mise run deploy <unit> scenarios` on the reference machine runs the moved frame runs through the bundle''s release harness'
+  - 'the harness''s cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O''s ceiling, measured where the owner''s call (PLAN.md Q5) says'
+  - 'no record, PILLARS.md, AGENTS.md or ci.yml line cites a deleted script or function, and dp check is clean'
 ---
 
 # slice/harness-process
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Harness step 2: the process layer (starting servers, players, windowed clients and Xvfb, waiting on their logs,
+ending them) moves from env.sh into tools/harness's supervisor, and every script that uses it moves with it, so
+process ownership, signals and log waits have one typed home instead of a trap per shell.
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- env.sh's process layer and every script that uses it (PLAN.md, What moves): client-test, window-smoke,
+  window-play, window-ui, frames.sh with its frame and check runs, pitch, walkers, action, first-person, ui-screen
+  and play.
+- The harness's supervisor, windowed-client and frames-runner modules, and its one reader of the client's report
+  lines.
+- The edits each move needs in bundle-run.sh's case table, test.sh's steps, scenarios.sh's parts, the trial
+  driver's rung table, ci.yml's Scenarios step and mise-tasks frame, shot and run.
+- B-MAD5VM4UTP2MHXDP's rest (test content, guards), B-FAVMUAPB7MRZ6YTC (met by construction), and per the owner's
+  calls bundle-run.sh's lists (B-4KMG5G4TFWBF2BCX) and B-HYBVQ3IN6YLZISO6.
+
+Out:
+- bundle-run.sh's process tree and kill_tree (step 3, B-4O4VMLQQ3L2N3C5S).
+- The glue that stays shell: scenarios.sh, world.sh, trial.sh, test.sh's step list, deploy.sh, bundle.sh,
+  budget.sh's step runner and fd 9 wrappers, env.sh's paths.
+- The stamp as JSON (B-MJPCCDU43GLLUEGS).
+- Changing what a scenario tests beyond B-MAD5VM4UTP2MHXDP's content move.
+- Running scenarios in parallel to cut suite time (a backlog candidate).
+- A harness on Windows.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The suite is held to 151 s on the measuring host and measured 114 s at 2e45def9. CI holds the undrawn steps to
+  105 s. Check and analysis are held to 60 s each.
+- Every step merges on its own with the suite green, and deletes the shell it replaces in the same merge.
+- The harness depends on nothing in the workspace, takes external crates only from Cargo.lock with the workspace's
+  features, and keeps its build ceiling (D-SW75FPCZYXXXX77O).
+- The scenarios are harness subcommands, not nextest tests (task/harness-language, Review M1).
+- The gate holds (D-V5L3RY3OGNJDL3DT): nothing ends a stamped run between its stamp's begin and end, and a server,
+  player or window that does not start returns its failure to the verdict.
+- A run a signal ends stays unjudged unless the owner rules otherwise (D-4DCUEZRCVRYPM5K4, PLAN.md Q7).
+- The harness's own tests use stand-in processes. The real binaries are proved by the suite's and CI's scenario
+  steps, so server/tests/servers.txt does not grow.
+- Never name a host; build output goes under MORK_BUILD (the build host's scratch).
 
 ### Origin
 Promoted from backlog: B-TFJJWMMNKLCORSTS Harness step 2: the process layer and every script that uses it move into tools/harness
@@ -33,11 +72,12 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The scenarios are harness subcommands, not nextest tests.
 - Owner (check-speed design sheet, 2026-12-14): run next once check-speed stage 1 merges.
 - From check-speed (U-ZKIHKPRSIUMY22VY): splitting env.sh so frames.sh no longer pulls the whole library would also cut about 17.6 CPU-s of shell-library re-analysis in lint-shell.sh's analysis mode.
-
+- Since the design (read at 3298c05b): bench.sh and doll-close.sh are gone. frame-players.sh, walkers.sh, action.sh, first-person.sh, glow.sh, sky.sh, darkened.sh and coarse-look.sh have joined the frames family. The trial driver (trial/rung.rs) runs crowd.sh and frame-unsynced.sh as rung runs. sys.rs already holds signals, a subreaper and reaping for the trial's supervisor.
+- D-C7EIVDWGT2AQC2Z7 rules out the harness reading bundle-run.sh's lists. A frame run that is a harness process needs the answer in-process, hence PLAN.md Q3.
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The owner's calls on PLAN.md's eight questions, on one sheet. Once they are in: S1 (the supervisor and client-test)
+and, if Q3 is "move the lists now", S6 (the run table) start in parallel, each on its own branch.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +89,10 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: window-ui (31 s) and client-test (7 s a variant) run their visits one after another. Visits that share no server could run side by side to cut the suite's time; this would be a separate change to what those steps do, measured against the suite.
+- [ ] decision: where a run's definition lives and how a checkout reaches it (PLAN.md Q1, Q2), once the owner rules.
+- [ ] perf: the suite's step lines before and after each step, the counted suite-measure at S9, check's and analysis's totals, and the harness's build against its ceiling (PLAN.md S9).
 
 ## Log
 - 2026-12-14 initialized
+- 2026-12-14 planned at 3298c05b: PLAN.md's nine steps (S1 to S9), the records each touches, and eight questions for the owner
