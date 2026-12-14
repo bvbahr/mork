@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-14
 read_if:
   - you add a run to bundle-run.sh or change which runs measure
