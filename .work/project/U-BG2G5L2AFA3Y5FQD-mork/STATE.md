@@ -500,3 +500,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: task/walk-cursor merged, CI 49211220352; merge 3 of 3 since the review at 5bdc0cd4, so overarching review 48 is due; merged at ba74e44b (measured 112 s of 151) and closed; the impaired-walk flake B-OTCHUS6JUEIIBV3F is fixed
 - 2026-12-14 drive: overarching review 48 running (carbon, range 5bdc0cd4..6bf741a6)
 - 2026-12-14 drive: review 48's predict-build DESIGN.md refresh (finding 4: `FullFrame` covers incomplete pumps and unknown kinds; `Builds::written` lands once `heard_version` reaches the build) is carried to the predict-build branch
+- 2026-12-14 drive: review 48 applied (8355dc17); predict-build sub-step 3 fix started (neon) with the reviewed design: a base past the shown horizon is a replay of no steps
