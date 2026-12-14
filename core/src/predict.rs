@@ -26,7 +26,9 @@ mod builds;
 pub mod evidence;
 mod view;
 
-pub use builds::{Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, State};
+pub use builds::{
+    BuildReportLine, Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, MorkBuildRollup, State,
+};
 use view::Overlaid;
 
 #[cfg(test)]
@@ -665,6 +667,7 @@ impl Predictor {
     }
 
     /// Clears the counters and high-waters at the start of a measured window, keeping the ring and horizon intact.
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn clear_counts(&mut self) {
         self.counts = MorkPredictionCounts::NONE;
         self.build_counts = MorkBuildCounts::NONE;

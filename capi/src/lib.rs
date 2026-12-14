@@ -14,6 +14,7 @@ pub mod settings;
 pub mod sky;
 pub mod state;
 pub mod timings;
+pub mod walk_report;
 pub mod walking;
 
 pub use ffi::*;

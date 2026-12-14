@@ -33,7 +33,6 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
-use mork_core::predict::evidence::MOVING_SPEED;
 use mork_core::predict::{Crowd, ReplicaTerrain, Sent, Stamp};
 use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, MAX_ACTORS};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
@@ -66,6 +65,7 @@ use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
+use crate::walk_report::WalkReport;
 use crate::walking::{MorkPrediction, Showing, Walking};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
@@ -190,15 +190,12 @@ pub const MORK_MOVEMENT_MODES: usize = 2;
 /// How many admissions of a mode there are, and so the entries of a table indexed by an admission's
 /// value: a reason the wire appends makes it grow.
 pub const MORK_MODE_ADMISSIONS: usize = 3;
-/// Metres a second over which the server's word says the player is moving (`predict::evidence::MOVING_SPEED`).
-pub const MORK_WALK_MOVING_SPEED: f32 = 0.5;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_MAX_PITCH == MAX_PITCH);
     assert!(MORK_MOVEMENT_MODES == MOVEMENT_MODES);
     assert!(MORK_MODE_ADMISSIONS == MODE_ADMISSIONS);
-    assert!(MORK_WALK_MOVING_SPEED.to_bits() == MOVING_SPEED.to_bits());
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
@@ -833,6 +830,8 @@ pub struct CoreApi {
     own: Own,
     /// When the player's inputs are stamped for, and the pose it is shown at.
     walking: Walking,
+    /// What the visit's walk and predicted builds came to, observed on open-world pumps and walks.
+    walk_report: WalkReport,
     /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
     /// shown at is made from.
     own_word: Option<(ActorsHeader, ActorState)>,
@@ -1009,6 +1008,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             input_seq: 0,
             own: Own::default(),
             walking: Walking::new(),
+            walk_report: WalkReport::new(),
             own_word: None,
             outcome_fenced: false,
             skipping: 0,
@@ -1424,6 +1424,7 @@ impl CoreApi {
         }
         self.sync_overlays();
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
+        self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         Ok(MorkWalked { outcome: MorkWalkOutcome::Sent, seq, tick })
     }
 
@@ -1649,6 +1650,7 @@ impl CoreApi {
             return MorkResult::QueueFull;
         }
         self.start_view(MorkConnState::Connecting);
+        self.walk_report.reset();
         self.server = None;
         MorkResult::Ok
     }
@@ -1787,6 +1789,16 @@ impl CoreApi {
         Ok(if summary.count == 0 { MorkText::EMPTY } else { MorkText::written(TimingLine { timing, summary }) })
     }
 
+    /// The visit's walk report (`walk moving: ...` and `walk stationary: ...`), formatted into `buf`.
+    pub fn walk_report(&self, buf: &mut [u8]) -> Option<usize> {
+        self.walk_report.format_walk(buf)
+    }
+
+    /// The visit's predicted-builds summary line (`builds predicted: ...`), formatted into `buf`.
+    pub fn builds_report(&self, buf: &mut [u8]) -> Option<usize> {
+        self.walk_report.format_builds(buf)
+    }
+
     /// Begins a frame that began at `start_ns`: what is counted from here on is its row's.
     pub fn begin_frame(&self, start_ns: u64) -> MorkResult {
         self.timings.begin_frame(start_ns, self.pool);
@@ -1888,6 +1900,7 @@ impl CoreApi {
             (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
+        self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
         self.clock.hear(self.view.last_server_tick);
@@ -1985,6 +1998,7 @@ impl CoreApi {
                 admissions,
             } => {
                 self.walking.begin_session(stale_after_ticks);
+                self.walk_report.reset();
                 self.own_word = None;
                 self.outcome_fenced = false;
                 self.view.server_tick_hz = tick_hz;

@@ -79,6 +79,8 @@ one source to two; for generated or shared definitions the check exercises the c
 | `.config/wall-windows.txt` ↔ tests | `scripts/{wall-check,wall-check-test}.sh` |
 | `tools/harness/trials.json` ↔ `content/sets/`, `scripts/scenarios.sh`, `server/tests/support/mod.rs` | `tools/harness/src/trial/plan.rs` checkout and view-rung tests; `harness scenarios judge` |
 | `capi/src/{timings,profile}.rs` ↔ `tools/harness/src/{timing,profile}.rs` | `scripts/window-play.sh` reads the played client's profile |
+| `capi/src/walk_report.rs` ↔ `scripts/frame-players.sh#frames_walk_gates` | `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates` |
+| `core/src/predict/builds.rs#BuildReportLine` ↔ `scripts/frames.sh#frames_judge` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` |
 | `scripts/{test,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,stamp,verdict}.rs` | `scripts/measure-test.sh`; `a_client_and_a_server_built_from_different_code_name_nothing` |
 
 ## The core's C API is a contract

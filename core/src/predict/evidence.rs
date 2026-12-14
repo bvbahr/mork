@@ -87,8 +87,13 @@ struct Told {
     intent: MoveInput,
 }
 
+/// Horizontal speed of `velocity` (x and z components), in metres per second.
+pub fn horizontal_speed_of(velocity: [f32; 3]) -> f32 {
+    (velocity[0] * velocity[0] + velocity[2] * velocity[2]).sqrt()
+}
+
 fn horizontal_speed(state: &ActorState) -> f32 {
-    (state.velocity[0] * state.velocity[0] + state.velocity[2] * state.velocity[2]).sqrt()
+    horizontal_speed_of(state.velocity)
 }
 
 fn drives(intent: MoveInput) -> bool {
@@ -230,7 +235,7 @@ impl Observer {
 }
 
 /// How far apart two positions are along the ground and up, in metres.
-fn path_between(from: &MorkPosition, to: &MorkPosition) -> f64 {
+pub fn path_between(from: &MorkPosition, to: &MorkPosition) -> f64 {
     let [x, y, z] = from.to(to).map(f64::from);
     (x * x + y * y + z * z).sqrt()
 }

@@ -25,18 +25,19 @@ use mork_capi::state::{
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
+use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_cache_folder, mork_core_check_digest,
-    mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
-    mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_decline_join,
-    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
-    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
-    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
-    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_walk, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_builds_report, mork_core_cache_folder,
+    mork_core_check_digest, mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content,
+    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_content_seed,
+    mork_core_decline_join, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
+    mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
@@ -2455,6 +2456,29 @@ fn a_timings_line_is_its_summary_named_and_empty_until_it_counts() {
     assert_eq!(line(codes), (MorkResult::BadArgument, String::new()), "a code that names no timing");
     // SAFETY: a null `out` is the error under test.
     assert_eq!(unsafe { mork_core_timing_line(core, 0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
+
+    // Walk and builds reports follow the same buffer-length contract and write nothing on error.
+    let mut small = [b'x'.cast_signed(); 8];
+    // SAFETY: testing null and undersized output buffers on a live handle.
+    assert_eq!(unsafe { mork_core_walk_report(core, null_mut(), MORK_WALK_REPORT_BYTES) }, MorkResult::BadArgument);
+    // SAFETY: `small` is valid for writes of `small.len()` bytes on a live handle.
+    assert_eq!(unsafe { mork_core_walk_report(core, small.as_mut_ptr(), small.len()) }, MorkResult::BadArgument);
+    // SAFETY: null `out` is the error under test on a live handle.
+    assert_eq!(unsafe { mork_core_builds_report(core, null_mut(), MORK_BUILDS_REPORT_BYTES) }, MorkResult::BadArgument);
+    // SAFETY: `small` is valid for writes of `small.len()` bytes on a live handle.
+    assert_eq!(unsafe { mork_core_builds_report(core, small.as_mut_ptr(), small.len()) }, MorkResult::BadArgument);
+    assert!(small.iter().all(|&b| b == b'x'.cast_signed()), "failed report calls write nothing");
+
+    let mut walk_buf = [0 as c_char; MORK_WALK_REPORT_BYTES];
+    let mut builds_buf = [0 as c_char; MORK_BUILDS_REPORT_BYTES];
+    // SAFETY: `walk_buf` is sized to the exported bound on a live handle.
+    assert_eq!(unsafe { mork_core_walk_report(core, walk_buf.as_mut_ptr(), walk_buf.len()) }, MorkResult::Ok);
+    // SAFETY: `builds_buf` is sized to the exported bound on a live handle.
+    assert_eq!(unsafe { mork_core_builds_report(core, builds_buf.as_mut_ptr(), builds_buf.len()) }, MorkResult::Ok);
+    let walk_text = text_of(&walk_buf);
+    let builds_text = text_of(&builds_buf);
+    assert!(walk_text.starts_with("walk moving: path 0.000 m ") && walk_text.contains("\nwalk stationary: "));
+    assert!(builds_text.starts_with("builds predicted: sent 0, "));
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

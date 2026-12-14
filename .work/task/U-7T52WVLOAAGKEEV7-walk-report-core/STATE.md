@@ -17,14 +17,24 @@ success_criteria:
 # task/walk-report-core
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Move the walk report's moving-phase observation and formatting and the `MorkBuildCounts` rollup/report formatting into the Rust core behind the C API so prediction rules live once (`D-EXHBTKQYWWCHTYMC`, `D-GFA2WEPZTFD5MWA7`), reconcile `report_window`'s build line with its doc comment, and lock both report formats to the shell gates that parse them (`PILLARS.md` Agreements).
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- `MorkBuildRollup`, saturating `MorkBuildCounts::outcomes_heard`, and `BuildReportLine` in `core/src/predict/builds.rs`; exposing `path_between` and `horizontal_speed_of` in `core/src/predict/evidence.rs`; gating `Predictor::clear_counts` and `Replica::clear_shown_peaks` to `#[cfg(any(test, feature = "test-hooks"))]`.
+- `WalkReport` observation and formatting in `capi/src/walk_report.rs`, wired into `CoreApi` (`capi/src/{state,walking,ffi,lib}.rs`) behind `mork_core_walk_report` and `mork_core_builds_report` plus `MorkPrediction::builds_rollup`.
+- Switching `client/src/window_main.c` to the C API calls and `builds_rollup`, removing duplicated C rollup/walk-report code (`client/src/walk_report.{c,h}`, `client/src/walk_report_test.c`, and their entries in `client/src/unit_test.{h,main}` and `scripts/build.sh`), and documenting `report_window`'s visit-wide build line beside `report_queue`.
+- Suite agreement tests holding `WalkReport` against `scripts/frame-players.sh#frames_walk_gates` and `BuildReportLine` against `scripts/frames.sh#frames_judge`, plus both rows in `PILLARS.md` Agreements.
+
+Out:
+- Changing the measured-run wording or gate thresholds themselves, adding new `frame-eyes` build gates (belongs to `slice/predict-build` step 4), or editing durable `.work/` records outside this unit's `STATE.md`.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- `D-EXHBTKQYWWCHTYMC` (cornerstone): shared rules live once in the Rust core; the C client owns platform, rendering, audio, UI and input only.
+- `D-GFA2WEPZTFD5MWA7`: contract report lines belong in the core behind the C API, as `mork_core_timing_line` does.
+- `D-PSG42SGCEEZ762OS`: no dynamic heap allocation after freeze; report state is inline in `CoreApi` and formatted into fixed stack buffers sized by exported `MORK_*_BYTES` constants.
+- `D-4SQBHPR4NLSROU5T`: every fallible C API call returns `MorkResult` with `#[must_use]`, writes `out` only on `MorkResult_Ok`, and exports only `Mork*` types and `MORK_*` constants.
+- `D-XZPKTZAKR3B25SHE` and `AGENTS.md` (Adding a test): module tests first, no new server tests, no wall-time assertions.
 
 ### Origin
 Promoted from backlog: B-X2VESL2KXKIBHGN4 The walk report's counts come from the core, and its text agrees with the frame-walk gates by test
@@ -45,19 +55,26 @@ The C client re-derives prediction counts the core already derives (D-EXHBTKQYWW
 
 
 ## Next
-Neon codes it on its branch, then carbon reviews.
+Ready for re-review after addressing review findings.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- **Core route chosen**: moved walk-report observation (`WalkReport::observe`) and formatting (`mork_core_walk_report`, `mork_core_builds_report`) and the `MorkBuildCounts` rollup (`MorkBuildRollup`, `MorkBuildCounts::rollup`, `BuildReportLine`) into the Rust core behind the C API, matching `mork_core_timing_line` (`D-EXHBTKQYWWCHTYMC`, `D-GFA2WEPZTFD5MWA7`). No `static_assert` fallback was needed; `client/src/walk_report.{c,h}`, `client/src/walk_report_test.c`, `window_main.c#add_sat_u64`, and `MORK_WALK_MOVING_SPEED` were removed.
+- **Criterion 1 (single build-counts rollup + saturating `outcomes_heard`)**: `core/src/predict/builds.rs` implements `MorkBuildRollup`, saturating `unjudged`, `judged_denied_total`, `outcomes_denied_total`, `outcomes_heard`, `mispredicted`, `rollup`, and `BuildReportLine`, tested by `mork_core::predict::builds::tests::build_counts_rollup_and_report_line_sum_and_saturate`. `MorkPrediction::builds_rollup` feeds `client/src/window_main.c#draw_state`, and `mork_core_builds_report` feeds `report_builds`.
+- **Criterion 2 (`builds predicted:` agreement test + `PILLARS.md` row)**: `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` runs `scripts/frames.sh#frames_judge` on `BuildReportLine` output; listed in `PILLARS.md` Agreements. Verified to fail when either `core/src/predict/builds.rs` (`"builds predicted: sent "` → `"predicted builds: sent "`) or `scripts/frames.sh` (`builds predicted` → `predicted builds`) moves, then reverted.
+- **Criterion 3 (`report_window` build line vs doc comment)**: `client/src/window_main.c#report_window` now calls `report_builds(core)` (reading the core's last open-world `WalkReport` snapshot, matching `cleanup`) and documents predicted builds as visit-wide beside `report_queue`. `Predictor::clear_counts` and `Replica::clear_shown_peaks` are gated to `#[cfg(any(test, feature = "test-hooks"))]` so no dead test-only reset code ships in the client library.
+- **Criterion 4 (walk report uses `MorkPredictionCounts::since` in the core)**: `capi/src/walk_report.rs#WalkReport` observes open-world words inside `CoreApi::pump` / `CoreApi::walk` using `predict::evidence::{MOVING_SPEED, horizontal_speed_of, path_between}` and formats moving-phase deltas via `MorkPredictionCounts::since`, exposed via `mork_core_walk_report` (`MORK_WALK_REPORT_BYTES = 2048`, `MORK_BUILDS_REPORT_BYTES = 640`, tested in `capi/src/walk_report.rs` and `capi/tests/c_api.rs`).
+- **Criterion 5 (`frames_walk_gates` agreement test)**: `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates` sources `scripts/frame-players.sh` and runs `frames_walk_gates` on `WalkReport::format_walk` output (passing on moving walk, failing on idle, sparse `comparable`, and sparse `steps`). Verified to fail when either `capi/src/walk_report.rs` (`"walk moving: path "` → `"walk-moving: path "`) or `scripts/frame-players.sh` (`^walk moving: ` → `^walk-moving: `) moves, then reverted.
+- **Criterion 6 (`PILLARS.md` Agreements row)**: added `capi/src/walk_report.rs` ↔ `scripts/frame-players.sh#frames_walk_gates` (and `core/src/predict/builds.rs#BuildReportLine` ↔ `scripts/frames.sh#frames_judge`) to `PILLARS.md` Agreements.
+- **Verification**:
+  - `mise run check`: pass (25 s of 60 s budget)
+  - `mise run analysis`: pass (31 s of 60 s budget: core header 1 s, C analysis 19 s, shell analysis 12 s)
+  - `mise run test`: pass (153 s of 151 s budget, unmeasured; 1190 Rust tests in 68 s, 1564 unit-test checks linux+asan, 628/631 ui-test checks, window-smoke/ui/play all green; `server/tests/servers.txt` unchanged at 51 entries)
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] perf: no performance surface; `WalkReport` is an inline fixed-size struct in `CoreApi` (zero heap allocation, `D-PSG42SGCEEZ762OS`), `observe` does one `u64` tick check per pump/walk, and formatting runs once at visit/window end into fixed stack buffers (`MORK_WALK_REPORT_BYTES`, `MORK_BUILDS_REPORT_BYTES`).
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
+- 2026-12-14 moved walk report and build rollup/formatting into core behind C API (`mork_core_walk_report`, `mork_core_builds_report`, `MorkBuildRollup`), reconciled `report_window`, added agreement tests and `PILLARS.md` rows; check (7 s), analysis (16 s), and test (87 s) all green.
+- 2026-12-14 review (`mork.walk-report-core-review.01M9TDPX3YMHDXNWRNZASD5Q0H.9.md`, fix first: 0 Must, 1 Should, 2 Nits) addressed: passed `<root>/scripts/...` as `$0` in both agreement-test `bash -euc` calls, reset `walk_report` in `CoreApi::connect` as well as `Event::Connected`, and narrowed `WalkReport` and its methods to `pub(crate)`; check (25 s), analysis (31 s), and test (153 s unmeasured) all green.

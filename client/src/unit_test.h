@@ -20,8 +20,6 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The walk's inputs through a placement the server changes, and a rejoin (walk_test.c). */
 void walk_checks(void);
-/* What a visit's walk report reads of the server's words, replays, and predicted builds (walk_report_test.c). */
-void walk_report_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
 void terrain_cull_checks(void);
 /* The beams listed in each span's slow frames (beam_exposure_test.c). */

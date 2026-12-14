@@ -8,6 +8,8 @@
 //! The table is as large as the content says (`world.predicted_builds`), at most `MAX_PREDICTED_BUILDS`:
 //! it allocates nothing, and a build sent with the table full is not tracked.
 
+use std::fmt;
+
 use crate::build::{Build, BuildKind, Denied};
 use crate::content::MAX_PREDICTED_BUILDS;
 use crate::protocol::BUILD_OUTCOME_REPEATS;
@@ -22,6 +24,62 @@ const TABLE: usize = MAX_PREDICTED_BUILDS as usize;
 /// How many `Denied` reasons there are, for the per-reason tables in `MorkBuildCounts`.
 pub const DENIED_REASONS: usize = 8;
 const _: () = assert!(DENIED_REASONS == Denied::all().len());
+
+/// Nanoseconds in a microsecond, for reporting wait durations.
+const NANOS_PER_MICRO: u64 = 1_000;
+
+/// Rolled-up predicted-build totals derived from `MorkBuildCounts`, saturating.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct MorkBuildRollup {
+    /// Builds sent without a client guess, across every cause.
+    pub unjudged: u64,
+    /// Builds whose first judgement was denied, across every reason.
+    pub judged_denied: u64,
+    /// Server denial outcomes matched to tracked builds, across every reason.
+    pub outcomes_denied: u64,
+    /// Server outcomes heard across every kind and reason.
+    pub outcomes_heard: u64,
+    /// Builds whose client judgement disagreed with the server outcome, across every reason.
+    pub mispredicted: u64,
+}
+
+/// Formats a `MorkBuildCounts` as the predicted-builds summary line (`builds predicted: ...\n`).
+///
+/// cbindgen:ignore
+pub struct BuildReportLine<'a>(pub &'a MorkBuildCounts);
+
+impl fmt::Display for BuildReportLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let builds = self.0;
+        let rollup = builds.rollup();
+        writeln!(
+            f,
+            "builds predicted: sent {}, judged {} landed / {} denied / {} unjudged, \
+             outcomes {} landed / {} denied / {} unstored / {} dropped / {} refused, \
+             rollbacks {}, mispredicted {}, missed {}, overlays {}, remeshes {}, \
+             slots peak {}, waits {} (total {} us, max {} us)",
+            builds.sent,
+            builds.judged_landed,
+            rollup.judged_denied,
+            rollup.unjudged,
+            builds.outcomes_landed,
+            rollup.outcomes_denied,
+            builds.outcomes_unstored,
+            builds.outcomes_dropped,
+            builds.outcomes_refused,
+            builds.rollbacks,
+            rollup.mispredicted,
+            builds.missed,
+            builds.overlay_jobs,
+            builds.shown_remeshes,
+            builds.shown_slots_high_water,
+            builds.shown_slot_waits,
+            builds.shown_slot_wait_ns_total / NANOS_PER_MICRO,
+            builds.shown_slot_wait_ns_max / NANOS_PER_MICRO,
+        )
+    }
+}
 
 /// What the predicted builds came to: counts, saturating, and no trace.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,14 +174,55 @@ impl MorkBuildCounts {
         }
     }
 
-    /// Total outcomes heard across every kind and reason.
+    /// Total builds sent without a guess, across every cause, saturating.
+    #[must_use]
+    pub fn unjudged(&self) -> u64 {
+        self.unjudged_fallback
+            .saturating_add(self.unjudged_unready)
+            .saturating_add(self.unjudged_crowded)
+            .saturating_add(self.unjudged_full_frame)
+            .saturating_add(self.unjudged_no_slot)
+            .saturating_add(self.unjudged_table_full)
+    }
+
+    /// Total builds whose first judgement was denied, across every reason, saturating.
+    #[must_use]
+    pub fn judged_denied_total(&self) -> u64 {
+        self.judged_denied.iter().copied().fold(0u64, u64::saturating_add)
+    }
+
+    /// Total server denial outcomes matched to tracked builds, across every reason, saturating.
+    #[must_use]
+    pub fn outcomes_denied_total(&self) -> u64 {
+        self.outcomes_denied.iter().copied().fold(0u64, u64::saturating_add)
+    }
+
+    /// Total outcomes heard across every kind and reason, saturating.
+    #[must_use]
     pub fn outcomes_heard(&self) -> u64 {
-        let denied: u64 = self.outcomes_denied.iter().sum();
         self.outcomes_landed
-            .saturating_add(denied)
+            .saturating_add(self.outcomes_denied_total())
             .saturating_add(self.outcomes_unstored)
             .saturating_add(self.outcomes_dropped)
             .saturating_add(self.outcomes_refused)
+    }
+
+    /// Total mispredictions across every denial reason plus landed-after-denied, saturating.
+    #[must_use]
+    pub fn mispredicted(&self) -> u64 {
+        self.mispredicted_denied.iter().copied().fold(self.mispredicted_landed, u64::saturating_add)
+    }
+
+    /// Rolled-up totals derived from these counts, saturating.
+    #[must_use]
+    pub fn rollup(&self) -> MorkBuildRollup {
+        MorkBuildRollup {
+            unjudged: self.unjudged(),
+            judged_denied: self.judged_denied_total(),
+            outcomes_denied: self.outcomes_denied_total(),
+            outcomes_heard: self.outcomes_heard(),
+            mispredicted: self.mispredicted(),
+        }
     }
 
     /// What was counted since `earlier`, a copy of these counts taken before. The high-waters,
@@ -911,5 +1010,85 @@ mod tests {
         table.land(2, 3);
         table.drop_pending();
         assert_eq!(order(&table), [1, 2]);
+    }
+
+    #[test]
+    fn build_counts_rollup_and_report_line_sum_and_saturate() {
+        let counts = MorkBuildCounts {
+            sent: 14,
+            judged_landed: 10,
+            judged_denied: [1, 2, 0, 0, 0, 0, 0, 0],
+            unjudged_crowded: 1,
+            outcomes_landed: 9,
+            outcomes_denied: [1, 1, 1, 0, 0, 0, 0, 0],
+            outcomes_unstored: 1,
+            outcomes_dropped: 0,
+            outcomes_refused: 1,
+            mispredicted_denied: [0, 1, 0, 0, 0, 0, 0, 0],
+            mispredicted_landed: 1,
+            rollbacks: 2,
+            missed: 0,
+            shown_slots_high_water: 3,
+            shown_slot_waits: 4,
+            shown_slot_wait_ns_total: 1_250_000,
+            shown_slot_wait_ns_max: 500_000,
+            overlay_jobs: 11,
+            shown_remeshes: 29,
+            ..MorkBuildCounts::NONE
+        };
+        assert_eq!(
+            counts.rollup(),
+            MorkBuildRollup { unjudged: 1, judged_denied: 3, outcomes_denied: 3, outcomes_heard: 14, mispredicted: 2 }
+        );
+        assert_eq!(
+            BuildReportLine(&counts).to_string(),
+            "builds predicted: sent 14, judged 10 landed / 3 denied / 1 unjudged, \
+             outcomes 9 landed / 3 denied / 1 unstored / 0 dropped / 1 refused, \
+             rollbacks 2, mispredicted 2, missed 0, overlays 11, remeshes 29, \
+             slots peak 3, waits 4 (total 1250 us, max 500 us)\n"
+        );
+
+        let maxed = MorkBuildCounts {
+            sent: u64::MAX,
+            judged_landed: u64::MAX,
+            judged_denied: [u64::MAX; DENIED_REASONS],
+            unjudged_fallback: u64::MAX,
+            unjudged_unready: u64::MAX,
+            unjudged_crowded: u64::MAX,
+            unjudged_full_frame: u64::MAX,
+            unjudged_no_slot: u64::MAX,
+            unjudged_table_full: u64::MAX,
+            outcomes_landed: u64::MAX,
+            outcomes_denied: [u64::MAX; DENIED_REASONS],
+            outcomes_unstored: u64::MAX,
+            outcomes_dropped: u64::MAX,
+            outcomes_refused: u64::MAX,
+            mispredicted_denied: [u64::MAX; DENIED_REASONS],
+            mispredicted_landed: u64::MAX,
+            rollbacks: u64::MAX,
+            missed: u64::MAX,
+            shown_slots_high_water: u32::MAX,
+            shown_slot_waits: u64::MAX,
+            shown_slot_wait_ns_total: u64::MAX,
+            shown_slot_wait_ns_max: u64::MAX,
+            overlay_jobs: u64::MAX,
+            shown_remeshes: u64::MAX,
+            ..MorkBuildCounts::NONE
+        };
+        assert_eq!(
+            maxed.rollup(),
+            MorkBuildRollup {
+                unjudged: u64::MAX,
+                judged_denied: u64::MAX,
+                outcomes_denied: u64::MAX,
+                outcomes_heard: u64::MAX,
+                mispredicted: u64::MAX,
+            }
+        );
+        let line = BuildReportLine(&maxed).to_string();
+        assert!(line.contains(
+            "judged 18446744073709551615 landed / 18446744073709551615 denied / 18446744073709551615 unjudged"
+        ));
+        assert!(line.contains("mispredicted 18446744073709551615"));
     }
 }

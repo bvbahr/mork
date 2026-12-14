@@ -66,6 +66,7 @@ use crate::state::{
     MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
+use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -1756,6 +1757,55 @@ pub unsafe extern "C" fn mork_core_write_profile(
                     error.result
                 }
             }
+        })
+    }
+}
+
+/// Writes the visit's walk report (`walk moving: ...\nwalk stationary: ...\n`) to `out`,
+/// NUL-terminated: the moving-phase counts derived via `MorkPredictionCounts::since` and the path
+/// walked from the server's own words, keeping the last open-world snapshot after the session ends.
+/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` is too small
+/// (`MORK_WALK_REPORT_BYTES` always fits).
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
+/// `capacity` bytes.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_walk_report(core: *mut MorkCore, out: *mut c_char, capacity: usize) -> MorkResult {
+    // SAFETY: the caller guarantees the handle and `out` buffer.
+    unsafe {
+        enter(core, |api| {
+            let mut buf = [0u8; MORK_WALK_REPORT_BYTES];
+            let Some(len) = api.walk_report(&mut buf) else {
+                return MorkResult::BadArgument;
+            };
+            let text = std::str::from_utf8(&buf[..len]).expect("walk report is ASCII");
+            write_path(text, out, capacity)
+        })
+    }
+}
+
+/// Writes the visit's predicted-builds summary line (`builds predicted: ...\n`) to `out`,
+/// NUL-terminated, keeping the last open-world snapshot after the session ends.
+/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` is too small
+/// (`MORK_BUILDS_REPORT_BYTES` always fits).
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
+/// `capacity` bytes.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_builds_report(core: *mut MorkCore, out: *mut c_char, capacity: usize) -> MorkResult {
+    // SAFETY: the caller guarantees the handle and `out` buffer.
+    unsafe {
+        enter(core, |api| {
+            let mut buf = [0u8; MORK_BUILDS_REPORT_BYTES];
+            let Some(len) = api.builds_report(&mut buf) else {
+                return MorkResult::BadArgument;
+            };
+            let text = std::str::from_utf8(&buf[..len]).expect("builds report is ASCII");
+            write_path(text, out, capacity)
         })
     }
 }

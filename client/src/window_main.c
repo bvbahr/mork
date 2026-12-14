@@ -47,7 +47,6 @@
 #include "ui_window.h"
 #include "visit.h"
 #include "walk.h"
-#include "walk_report.h"
 #include "world_target.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
@@ -119,8 +118,6 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
-    /* What the walk and predicted builds came to, for the runs that judge them (walk_report.h). */
-    WalkReport walk_report;
     /* The mode the player moves in as last said (say_mode). */
     MorkMovementMode mode_said;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
@@ -302,11 +299,6 @@ static void init(void)
     report_launch_mark("launch-to-init-end");
 }
 
-static uint64_t add_sat_u64(uint64_t a, uint64_t b)
-{
-    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
-}
-
 /* The visit's state lines: what it is connected to, what it has heard, the in-game time and what it
    holds and draws. */
 static void draw_state(ScreenText *text, const MorkView *view)
@@ -336,21 +328,12 @@ static void draw_state(ScreenText *text, const MorkView *view)
                      walk->rtt_ns / NANOS_PER_MILLI, walk->lead_ticks, walk->counts.comparable,
                      walk->counts.corrections, walk->counts.fallbacks_entered);
     const MorkBuildCounts *builds = &walk->builds;
-    uint64_t unjudged = add_sat_u64(
-        add_sat_u64(add_sat_u64(builds->unjudged_fallback, builds->unjudged_unready),
-                    add_sat_u64(builds->unjudged_crowded, builds->unjudged_full_frame)),
-        add_sat_u64(builds->unjudged_no_slot, builds->unjudged_table_full));
-    uint64_t judged_denied = 0;
-    uint64_t mispredicted = builds->mispredicted_landed;
-    for (size_t i = 0; i < sizeof builds->judged_denied / sizeof builds->judged_denied[0]; i++) {
-        judged_denied = add_sat_u64(judged_denied, builds->judged_denied[i]);
-        mispredicted = add_sat_u64(mispredicted, builds->mispredicted_denied[i]);
-    }
+    const MorkBuildRollup *rollup = &walk->builds_rollup;
     screen_text_line(text, "builds     : %" PRIu64 " sent (%" PRIu64 " landed, %" PRIu64 " denied, %" PRIu64
                      " unjudged), %" PRIu64 " rollbacks, %" PRIu64 " mispredicted, %" PRIu64 " missed, %" PRIu32
                      " pending, %" PRIu32 " slots peak, %" PRIu64 " waits (max %" PRIu64 " us)",
-                     builds->sent, builds->judged_landed, judged_denied, unjudged, builds->rollbacks,
-                     mispredicted, builds->missed, walk->pending_builds, builds->shown_slots_high_water,
+                     builds->sent, builds->judged_landed, rollup->judged_denied, rollup->unjudged, builds->rollbacks,
+                     rollup->mispredicted, builds->missed, walk->pending_builds, builds->shown_slots_high_water,
                      builds->shown_slot_waits, builds->shown_slot_wait_ns_max / NANOS_PER_MICRO);
 }
 
@@ -1151,10 +1134,10 @@ static void not_started_frame(void)
     sg_commit();
 }
 
-static void report_builds(const MorkBuildCounts *builds)
+static void report_builds(MorkCore *core)
 {
-    char text[WALK_REPORT_BUILDS_TEXT];
-    if (walk_report_builds_text(builds, text, sizeof text) == 0) {
+    char text[MORK_BUILDS_REPORT_BYTES];
+    if (mork_core_builds_report(core, text, sizeof text) != MorkResult_Ok) {
         fprintf(stderr, "the predicted builds report did not fit its text\n");
         return;
     }
@@ -1165,8 +1148,8 @@ static void report_builds(const MorkBuildCounts *builds)
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
-   results are not in yet, count as neither timed nor untimed. The queue's pressure is the whole run's
-   so far, the join's with it. */
+   results are not in yet, count as neither timed nor untimed. The queue's pressure and the
+   predicted builds are visit-wide (the whole run's so far, the join's with it). */
 static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
@@ -1174,7 +1157,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     beam_exposure_report(&app.exposure);
     report_queue(&view->workers);
-    report_builds(&view->prediction.builds);
+    report_builds(core);
 }
 
 /* Both figures' shapes as one line saying why the window could not be read. */
@@ -1284,7 +1267,6 @@ static void frame(void)
         return;
     }
     say_mode(view);
-    walk_report_observe(&app.walk_report, view);
     const MorkView *in_world = playing(view) ? view : nullptr;
     act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
     free_pointer_for_ui();
@@ -1364,11 +1346,11 @@ static void frame(void)
     }
 }
 
-/* What the player's walk came to over the visit, on the log's lines (walk_report.h). */
-static void report_walk(void)
+/* What the player's walk came to over the visit, on the log's lines (`mork_core_walk_report`). */
+static void report_walk(MorkCore *core)
 {
-    char text[WALK_REPORT_TEXT];
-    if (walk_report_text(&app.walk_report, text, sizeof text) == 0) {
+    char text[MORK_WALK_REPORT_BYTES];
+    if (mork_core_walk_report(core, text, sizeof text) != MorkResult_Ok) {
         fprintf(stderr, "the walk's report did not fit its text\n");
         return;
     }
@@ -1392,8 +1374,8 @@ static void cleanup(void)
         if (view != nullptr) {
             report_queue(&view->workers);
         }
-        report_walk();
-        report_builds(&app.walk_report.last.builds);
+        report_walk(app.host.core);
+        report_builds(app.host.core);
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);

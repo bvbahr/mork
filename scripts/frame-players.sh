@@ -18,8 +18,8 @@
 # (frames_walk_gates, below, rejects a run whose player did not walk).
 set -euo pipefail
 shopt -s inherit_errexit
-. "$(dirname "$0")/env.sh"
-. "$(dirname "$0")/frames.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/frames.sh"
 
 # A walk is 0.3 of the way, the doll's walk gait's pace (walkers.sh); one that goes somewhere turns as it goes, so
 # that it goes round within 1.4 m of its seat, short of the next one 2 m off. The builders build at the roof ahead
@@ -58,53 +58,55 @@ frames_walk_gates() {
     done
 }
 
-case "${1:-}" in
-    players) frames_run frame-players frame-players "$frames_standing_ticks" unsynced ;;
-    eyes)
-        frames_eyes=1
-        # At a builder's own pitch (dig.c's -0.1 turns), its striking arm in view as it builds at the roof ahead. A
-        # steeper look would show the feet too, but once a break has dug through the roof the aim goes down the hole
-        # past the player's reach and finds nothing more to build at: at -0.2 it built once in every visit, at -0.18
-        # in one visit of three. At -0.1 it built all visit in every run.
-        frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
-        ;;
-    walk)
-        # As eyes, the windowed player walking the circle the seats walk (frames_seats' first), not building: it
-        # keeps the roof under it and its eyes where eyes' look down at, and holds its keys once the server has
-        # stepped it and it stands (walk.c). One a tick as the walk is sent, so that a visit of
-        # frames_standing_ticks has the replays it is judged by: at least a tenth of them compared over the walk,
-        # a tenth being what a join's first second and the circle's turns leave of a whole visit's ticks with room.
-        frames_eyes=1
-        frames_walk_least=$((frames_standing_ticks / 10))
-        frames_walk_path_least_metres=1
-        frames_run_gates() { frames_walk_gates; }
-        frames_run frame-walk frame-eyes "$frames_standing_ticks" unsynced --hold forward,turn-left --pace 0.3
-        ;;
-    beam-night)
-        # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
-        # takes the flashlight, as in beam, but waits on the refresh as play does.
-        frames_seats=("")
-        frames_run frame-beam-night glow "$frames_standing_ticks" synced --hand 1
-        ;;
-    beam | beam-glow | beam-near | beam-glow-near | beams | beams-coarse)
-        # eyes on the frame-eyes set (task/beam): the windowed client wields the kit's flashlight, its beam over the
-        # roof it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
-        # judge what a beam costs the terrain. `beams` has the seven wield their flashlights too, the most beams a
-        # set carries, `beams-coarse` that over terrain coarse from 8 m out, so that the seven's beams, watched,
-        # reach coarse faces; the `-near` ones are `beam` and `beam-glow` with coarse terrain from 32 m out, the
-        # base set's from 48 m.
-        frames_eyes=1
-        hand=1
-        set=frame-eyes
-        case "$1" in
-            beam-glow | beam-glow-near) hand=0 ;;
-            beams | beams-coarse) frames_seats=("${frames_seats[@]/%/ --hand 1}") ;;
-        esac
-        case "$1" in
-            beam-near | beam-glow-near) set=frame-eyes-near ;;
-            beams-coarse) set=frame-eyes-coarse ;;
-        esac
-        frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
-        ;;
-    *) echo "usage: frame-players.sh players|eyes|walk|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
-esac
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    case "${1:-}" in
+        players) frames_run frame-players frame-players "$frames_standing_ticks" unsynced ;;
+        eyes)
+            frames_eyes=1
+            # At a builder's own pitch (dig.c's -0.1 turns), its striking arm in view as it builds at the roof ahead. A
+            # steeper look would show the feet too, but once a break has dug through the roof the aim goes down the hole
+            # past the player's reach and finds nothing more to build at: at -0.2 it built once in every visit, at -0.18
+            # in one visit of three. At -0.1 it built all visit in every run.
+            frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
+            ;;
+        walk)
+            # As eyes, the windowed player walking the circle the seats walk (frames_seats' first), not building: it
+            # keeps the roof under it and its eyes where eyes' look down at, and holds its keys once the server has
+            # stepped it and it stands (walk.c). One a tick as the walk is sent, so that a visit of
+            # frames_standing_ticks has the replays it is judged by: at least a tenth of them compared over the walk,
+            # a tenth being what a join's first second and the circle's turns leave of a whole visit's ticks with room.
+            frames_eyes=1
+            frames_walk_least=$((frames_standing_ticks / 10))
+            frames_walk_path_least_metres=1
+            frames_run_gates() { frames_walk_gates; }
+            frames_run frame-walk frame-eyes "$frames_standing_ticks" unsynced --hold forward,turn-left --pace 0.3
+            ;;
+        beam-night)
+            # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
+            # takes the flashlight, as in beam, but waits on the refresh as play does.
+            frames_seats=("")
+            frames_run frame-beam-night glow "$frames_standing_ticks" synced --hand 1
+            ;;
+        beam | beam-glow | beam-near | beam-glow-near | beams | beams-coarse)
+            # eyes on the frame-eyes set (task/beam): the windowed client wields the kit's flashlight, its beam over the
+            # roof it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
+            # judge what a beam costs the terrain. `beams` has the seven wield their flashlights too, the most beams a
+            # set carries, `beams-coarse` that over terrain coarse from 8 m out, so that the seven's beams, watched,
+            # reach coarse faces; the `-near` ones are `beam` and `beam-glow` with coarse terrain from 32 m out, the
+            # base set's from 48 m.
+            frames_eyes=1
+            hand=1
+            set=frame-eyes
+            case "$1" in
+                beam-glow | beam-glow-near) hand=0 ;;
+                beams | beams-coarse) frames_seats=("${frames_seats[@]/%/ --hand 1}") ;;
+            esac
+            case "$1" in
+                beam-near | beam-glow-near) set=frame-eyes-near ;;
+                beams-coarse) set=frame-eyes-coarse ;;
+            esac
+            frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
+            ;;
+        *) echo "usage: frame-players.sh players|eyes|walk|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
+    esac
+fi

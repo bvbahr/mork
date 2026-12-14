@@ -9,7 +9,8 @@ use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
 use mork_core::movement::{ActorState, step_seconds};
 use mork_core::predict::{
-    Base, Crowd, MorkBuildCounts, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain,
+    Base, Crowd, MorkBuildCounts, MorkBuildRollup, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown,
+    Stamp, Terrain,
 };
 use mork_core::protocol::{ActorsHeader, BuildOutcome};
 use mork_core::replica::{ChunkHeld, Replica};
@@ -32,6 +33,8 @@ pub struct MorkPrediction {
     pub counts: MorkPredictionCounts,
     /// What the predicted builds came to.
     pub builds: MorkBuildCounts,
+    /// Rolled-up predicted-build totals derived from `builds`.
+    pub builds_rollup: MorkBuildRollup,
 }
 
 /// The pose to show the player, and how long after the one shown before it.
@@ -275,6 +278,7 @@ impl Walking {
 
     /// The view's account of the walk and predicted builds.
     pub fn prediction(&self, rtt_ns: Option<u64>) -> MorkPrediction {
+        let builds = *self.predictor.build_counts();
         MorkPrediction {
             rtt_ns: rtt_ns.unwrap_or(0),
             lead_ticks: self.schedule.lead(),
@@ -282,7 +286,8 @@ impl Walking {
             pending: u32::try_from(self.predictor.pending()).unwrap_or(u32::MAX),
             pending_builds: u32::try_from(self.predictor.pending_builds()).unwrap_or(u32::MAX),
             counts: *self.predictor.counts(),
-            builds: *self.predictor.build_counts(),
+            builds,
+            builds_rollup: builds.rollup(),
         }
     }
 
