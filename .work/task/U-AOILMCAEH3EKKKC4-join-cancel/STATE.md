@@ -20,11 +20,14 @@ success_criteria:
 A join cancelled mid-join or mid-welcome ends like every other exit: the connection closed, its endpoint drained and the refusal-retry window kept, so an immediate rejoin is never falsely declined as full.
 
 ## Scope
-In: TODO
-Out: TODO
+In: `core/src/net/client.rs` (`Staged`, `Joining`, `session`, `join`, `handshake_and_fetch`, `welcome`, and deterministic unit tests for mid-`join` and mid-`welcome` `Command::Disconnect`).
+Out: server session handling, C API, and server-starting tests (`server/tests/servers.txt` unchanged).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- `D-76SZGSFVJWX72H5A`: a rejoin right after an orderly end is admitted by construction.
+- `D-WKXBE4UQWRSC7MZS`: a decline must name the true reason (never false `ServerFull`).
+- `D-2RXZUNKFSYXHM7PG`, `D-LXIQ4QTCORFCS2HI`, `L-6O73CHXF4XXRWPYQ`, `L-VW2O3TL4FQFTGS4G`.
+- Sibling exits (`Connected`, `AwaitingContent`, and `Trusting` from `5f2810b3`) already close/drain and preserve `probe_retry` before `Event::Closed`.
 
 ### Origin
 Promoted from backlog: B-2JUR5B2T5TQEP7AL Drain QUIC connection and preserve probe_retry on mid-join or mid-welcome disconnect
@@ -46,20 +49,33 @@ Overarching review 49 (finding 1): cancelling an in-progress join with `Command:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Ready for unit review on `task/join-cancel` and CI run before merge.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- `Staged` carries `endpoint: Endpoint` alongside `connection`, `send`, `recv`, `scratch` through `content_held` and `welcome` (`core/src/net/client.rs`).
+- `session()` keeps `probe_retry` intact until `join()` completes without cancellation, clearing it only on `Err`, `Joining::Staged`, or `Joining::Over`; `join()` distinguishes three `CancelledJoin` exits:
+  - `InBackoff`: cancelling during post-refusal backoff (with `disconnect_asked` polled first) keeps any existing `probe_retry` without extending it or starting another connect attempt.
+  - `Connecting`: cancelling while `connecting` is in flight drops the unestablished attempt without awaiting `wait_idle` (so `a_join_no_server_answers_can_be_given_up` stays immediate, 0.01 s) and opens `ProbeRetry` for `address` before `Event::Closed`.
+  - `Established(endpoint)`: cancelling after the connection opens around `handshake_and_fetch` (with `disconnect_asked` polled first) closes the connection with `CloseCode::Done`, awaits `drain_probe` (`endpoint.wait_idle()` + `ProbeRetry`), and emits `Event::Closed`.
+- Mid-`welcome` `Command::Disconnect` (with `disconnect_asked` polled first) closes `staged.connection` with `CloseCode::Done`, awaits `drain_probe`, and emits `Event::Closed`.
+- `GOODBYE_TIMEOUT` and `ProbeRetry` doc comments name both trust probes and cancelled joins.
+- Fail-first unit tests beside `disconnect_during_trust_drain_preserves_probe_retry_and_sends_no_initial` (verified failing before the fix / mutation, then passing):
+  - `disconnect_during_connecting_opens_probe_retry_without_wait_idle`: failed first at `core/src/net/client.rs:1992:21: expected AwaitingContent after connecting cancel probe_retry, got Declined(ServerFull)`.
+  - `disconnect_during_join_backoff_preserves_probe_retry`: synchronizes on `probe_hook::enter_backoff()` and asserts no extra connect attempt, no extra `accept()`, and no `ProbeRetry` extension; failed first at `core/src/net/client.rs:1652:21` (before initial fix) and at `core/src/net/client.rs:1763:13: assertion 'left == right' failed: Disconnect during backoff must not start another connect attempt (left: 3, right: 2)` when the backoff `select!` is removed.
+  - `disconnect_during_join_after_connect_drains_and_sets_probe_retry`: failed first at `core/src/net/client.rs:784:18: timed out waiting for drain_probe to enter wait_idle: Elapsed(())`.
+  - `disconnect_during_welcome_drains_and_sets_probe_retry`: failed first at `core/src/net/client.rs:784:18: timed out waiting for drain_probe to enter wait_idle: Elapsed(())`.
+- Checks:
+  - `cargo nextest run -p mork-core --lib net::client::tests --stress-count 20`: 20/20 iterations passed (16 tests each, 5.91 s).
+  - `cargo test -p mork-capi --test c_api a_join_no_server_answers_can_be_given_up`: passed in 0.01 s.
+  - `mise x -- mise run check`: passed in 22 s of 60 s budget (rustfmt 1 s, clippy 4 s + 1 s, c analysis 7 s, shellcheck 7 s, wall check 2 s).
+  - `timeout 10m mise x -- mise run test`: passed in 95 s of 151 s budget (1163 Rust tests in 48 s; `server/tests/servers.txt` unchanged: 51 tests, 7 with a reason).
+  - `dev-proc check`: `ok (1 root)`.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- perf: no performance surface — this change only runs on the user-cancelled join/welcome disconnect path (closing and draining the single QUIC endpoint and preserving the existing bounded `ProbeRetry` backoff window), with no hot-path or allocation change.
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
+- 2026-12-14 implemented join/welcome cancel drain and probe_retry preservation with fail-first unit tests; check, full suite and dev-proc check pass
+- 2026-12-14 addressed review 1 findings: open ProbeRetry on in-flight connecting cancel without wait_idle, poll disconnect_asked first in backoff/handshake/welcome selects, synchronize backoff test via probe_hook with no-extra-accept/no-extension assertions, update docs; stress x20, check, full suite and dev-proc check pass

@@ -31,7 +31,7 @@ use crate::protocol::{
 use crate::shared::{Command, Event, Shared};
 
 /// How long the client waits for the server to close an ending connection, or retries a
-/// connection refusal right after a trust probe while the probe's place is freed.
+/// connection refusal right after a trust probe or cancelled join while its place is freed.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Initial pause before retrying a `CONNECTION_REFUSED` right after a trust probe, short enough
@@ -66,8 +66,9 @@ pub struct Link {
     pub cache: ContentCache,
 }
 
-/// A trust probe that just ended at `address` may still be releasing its connection place on the
-/// server; a reconnect to the same address retries `CONNECTION_REFUSED` until `until`.
+/// A trust probe or cancelled join that just ended at `address` may still be releasing its
+/// connection place on the server; a reconnect to the same address retries `CONNECTION_REFUSED`
+/// until `until`.
 #[derive(Clone, Copy)]
 struct ProbeRetry {
     address: SocketAddr,
@@ -162,24 +163,28 @@ impl Answers {
     }
 }
 
-/// A join the server welcomed: what its session goes on with.
-struct Joined {
-    connection: quinn::Connection,
-    send: quinn::SendStream,
-    recv: quinn::RecvStream,
-    /// Never finished, and dropped, which finishes it, only once the session is over: to the
-    /// server, an input stream that ends before the goodbye arrives is a broken client.
-    inputs: quinn::SendStream,
-    scratch: Vec<u8>,
-}
-
 /// A join past its content stage: the content the server announced is in the cache, and the
 /// client is to hold it before it asks for a seat.
 struct Staged {
+    endpoint: Endpoint,
     connection: quinn::Connection,
     send: quinn::SendStream,
     recv: quinn::RecvStream,
     scratch: Vec<u8>,
+}
+
+/// How a cancelled `join` left the transport.
+enum CancelledJoin {
+    /// Cancelled during post-refusal backoff with no connection attempt in flight; keep any
+    /// existing `ProbeRetry` window intact without extending it.
+    InBackoff,
+    /// Cancelled while a QUIC `Initial` was in flight; the unestablished attempt drains in the
+    /// background (without `wait_idle`, so an unanswered peer still cancels immediately), and
+    /// `ProbeRetry` is opened for the address in case the server already took a place.
+    Connecting,
+    /// Cancelled after a QUIC connection was established; close and drain `Endpoint` and open
+    /// `ProbeRetry` before emitting `Event::Closed`.
+    Established(Endpoint),
 }
 
 /// How far a join got.
@@ -187,6 +192,8 @@ enum Joining {
     Staged(Staged),
     /// The join is over, and the event that says why is out: either side declined.
     Over,
+    /// `Command::Disconnect` arrived while joining.
+    Cancelled(CancelledJoin),
     /// The server proved a key different from the one pinned to its address; the probe is closing,
     /// and its endpoint is drained before the verdict is reported.
     Changed {
@@ -199,15 +206,22 @@ enum Joining {
     Unknown(Fingerprint, Endpoint),
 }
 
-/// Waits for a trust probe's endpoint to go idle before the next event or connection, and opens
-/// the refusal retry window for `address` in case the server is still releasing the probe's place.
+fn open_probe_retry(address: SocketAddr, probe_retry: &mut Option<ProbeRetry>) {
+    *probe_retry = Some(ProbeRetry { address, until: tokio::time::Instant::now() + GOODBYE_TIMEOUT });
+    #[cfg(test)]
+    probe_hook::record_probe_retry_open();
+}
+
+/// Waits for a closing trust probe or cancelled join's endpoint to go idle before the next event
+/// or connection, and opens the refusal retry window for `address` in case the server is still
+/// releasing its place.
 async fn drain_probe(endpoint: Endpoint, address: SocketAddr, probe_retry: &mut Option<ProbeRetry>) {
     #[cfg(test)]
     let drain_guard = probe_hook::start_drain(&endpoint);
     endpoint.wait_idle().await;
     #[cfg(test)]
     drain_guard.finish(&endpoint);
-    *probe_retry = Some(ProbeRetry { address, until: tokio::time::Instant::now() + GOODBYE_TIMEOUT });
+    open_probe_retry(address, probe_retry);
 }
 
 /// A session with the server at `address`, from the join on.
@@ -224,20 +238,36 @@ async fn session(
             shared.emit(Event::Closed).await;
             return Ok(());
         }
-        let retry_until = probe_retry.take().filter(|retry| retry.address == address).map(|retry| retry.until);
-        // A server may never answer a join; the client may give it up meanwhile, which drops the
-        // join and its connection. No command but that one is taken while joining.
-        let joining = select! {
-            biased;
-            joining = join(shared, link, address, retry_until) => joining?,
-            () = disconnect_asked(shared) => {
-                shared.emit(Event::Closed).await;
-                return Ok(());
+        // Keep `probe_retry` intact until `join` completes without cancellation, so a disconnect
+        // before connecting never wipes an unexpired refusal-retry window.
+        let retry_until = probe_retry.filter(|retry| retry.address == address).map(|retry| retry.until);
+        let joining = match join(shared, link, address, retry_until).await {
+            Ok(joining) => joining,
+            Err(failure) => {
+                *probe_retry = None;
+                return Err(failure);
             }
         };
         match joining {
-            Joining::Staged(staged) => break staged,
-            Joining::Over => return Ok(()),
+            Joining::Staged(staged) => {
+                *probe_retry = None;
+                break staged;
+            }
+            Joining::Over => {
+                *probe_retry = None;
+                return Ok(());
+            }
+            Joining::Cancelled(cancelled) => {
+                match cancelled {
+                    CancelledJoin::InBackoff => {}
+                    CancelledJoin::Connecting => open_probe_retry(address, probe_retry),
+                    CancelledJoin::Established(endpoint) => {
+                        drain_probe(endpoint, address, probe_retry).await;
+                    }
+                }
+                shared.emit(Event::Closed).await;
+                return Ok(());
+            }
             Joining::Changed { offered, pinned, endpoint } => {
                 drain_probe(endpoint, address, probe_retry).await;
                 shared.offer(Offer { offered, pinned: Some(pinned) });
@@ -268,20 +298,23 @@ async fn session(
     };
     // The client's answer is the command taken here, a disconnect among them, so no other task
     // takes commands meanwhile.
-    let Some(staged) = content_held(shared, staged).await? else {
+    let Some(mut staged) = content_held(shared, staged).await? else {
         return Ok(());
     };
-    let welcomed = select! {
+    let inputs = select! {
         biased;
-        welcomed = welcome(shared, staged) => welcomed?,
         () = disconnect_asked(shared) => {
+            close(&staged.connection, CloseCode::Done);
+            drain_probe(staged.endpoint, address, probe_retry).await;
             shared.emit(Event::Closed).await;
             return Ok(());
         }
+        welcomed = welcome(shared, &mut staged) => welcomed?,
     };
-    let Some(Joined { connection, mut send, recv, mut inputs, mut scratch }) = welcomed else {
+    let Some(mut inputs) = inputs else {
         return Ok(());
     };
+    let Staged { endpoint: _, connection, mut send, recv, mut scratch } = staged;
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
     answers.end(shared).await;
@@ -318,6 +351,11 @@ async fn trust_answered(shared: &Shared) -> Option<bool> {
 
 /// Connects, judges the key the server proved it holds against the player's pins, and only then
 /// says hello, judges what the server announced and runs the content stage.
+///
+/// A server may never answer a join; `Command::Disconnect` cancels it at any await point. Once a
+/// live QUIC connection is open, cancellation closes it and returns its endpoint to drain; while
+/// `connecting` is in flight, it drops the unestablished attempt and opens `ProbeRetry` for the
+/// address without awaiting `wait_idle`.
 async fn join(
     shared: &'static Shared,
     link: &Link,
@@ -333,8 +371,15 @@ async fn join(
         // Each attempt opens its own endpoint so a refused handshake's ~3 s initial close timer
         // never lingers on the endpoint a subsequent probe may drain (L-VW2O3TL4FQFTGS4G).
         let endpoint = open_endpoint(link, address)?;
+        #[cfg(test)]
+        probe_hook::record_connect_attempt();
         let connecting = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?;
-        match connecting.await {
+        let connected = select! {
+            biased;
+            connected = connecting => connected,
+            () = disconnect_asked(shared) => return Ok(Joining::Cancelled(CancelledJoin::Connecting)),
+        };
+        match connected {
             Ok(connection) => break (endpoint, connection),
             Err(ConnectionError::ConnectionClosed(close))
                 if close.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
@@ -348,8 +393,13 @@ async fn join(
                     if now < deadline {
                         let pause = backoff.min(deadline - now);
                         backoff = next_probe_retry_backoff(backoff);
-                        tokio::time::sleep(pause).await;
-                        continue;
+                        #[cfg(test)]
+                        probe_hook::enter_backoff();
+                        select! {
+                            biased;
+                            () = disconnect_asked(shared) => return Ok(Joining::Cancelled(CancelledJoin::InBackoff)),
+                            () = tokio::time::sleep(pause) => continue,
+                        }
                     }
                 }
                 let detail = MorkDeclineDetail::of(format_args!("the server refused a new connection"));
@@ -372,6 +422,29 @@ async fn join(
             return Ok(Joining::Changed { offered, pinned, endpoint });
         }
     }
+    let staged = select! {
+        biased;
+        () = disconnect_asked(shared) => {
+            close(&connection, CloseCode::Done);
+            return Ok(Joining::Cancelled(CancelledJoin::Established(endpoint)));
+        }
+        staged = handshake_and_fetch(shared, link, &connection, offered) => staged?,
+    };
+    let Some((send, recv, scratch)) = staged else {
+        return Ok(Joining::Over);
+    };
+    shared.serve_with(Some(offered));
+    Ok(Joining::Staged(Staged { endpoint, connection, send, recv, scratch }))
+}
+
+/// Opens the control stream, exchanges `Hello` / `Announce`, and runs the content fetch on an
+/// established, trusted connection.
+async fn handshake_and_fetch(
+    shared: &Shared,
+    link: &Link,
+    connection: &quinn::Connection,
+    offered: Fingerprint,
+) -> Result<Option<(quinn::SendStream, quinn::RecvStream, Vec<u8>)>, Failure> {
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
     write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut scratch).await?;
@@ -381,29 +454,28 @@ async fn join(
         Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
             if let Some((reason, detail)) = MorkAnnouncement::of_this_core().disagreement(&announcement) {
-                leave(&connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
+                leave(connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
                 shared.decline(reason, detail).await;
-                return Ok(Joining::Over);
+                return Ok(None);
             }
             announcement.content
         }
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
-            await_server_close(&connection).await;
+            await_server_close(connection).await;
             shared.decline(reason, detail).await;
-            return Ok(Joining::Over);
+            return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
     if let Some((reason, detail)) =
         fetch(shared, &link.cache, &mut send, &mut recv, &mut scratch, announced, offered).await?
     {
-        leave(&connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
+        leave(connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
         shared.decline(reason, detail).await;
-        return Ok(Joining::Over);
+        return Ok(None);
     }
-    shared.serve_with(Some(offered));
-    Ok(Joining::Staged(Staged { connection, send, recv, scratch }))
+    Ok(Some((send, recv, scratch)))
 }
 
 /// The join's content stage on the wire (slice/cache DESIGN part 4, "The fetch and the content
@@ -506,10 +578,10 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
 
 /// Reads the server's answer to a join: its welcome, after which the session goes on, or its
 /// decline where it would have welcomed.
-async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Failure> {
-    let Staged { connection, mut send, mut recv, mut scratch } = staged;
-    read_frame(&mut recv, &mut scratch).await?;
-    let connected = match Message::decode(&scratch) {
+async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::SendStream>, Failure> {
+    let Staged { connection, send, recv, scratch, .. } = staged;
+    read_frame(recv, scratch).await?;
+    let connected = match Message::decode(scratch) {
         Some(Message::Welcome {
             tick_hz,
             tick,
@@ -532,17 +604,19 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
-            await_server_close(&connection).await;
+            await_server_close(connection).await;
             shared.decline(reason, detail).await;
             return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
-    // Opened before the player can move, so that every input has it.
+    // Opened before the player can move, so that every input has it. Never finished, and dropped
+    // (which finishes it) only once the session is over: to the server, an input stream that ends
+    // before the goodbye arrives is a broken client.
     let inputs = connection.open_uni().await?;
     shared.publish_rtt(connection.rtt());
     shared.emit(connected).await;
-    Ok(Some(Joined { connection, send, recv, inputs, scratch }))
+    Ok(Some(inputs))
 }
 
 /// Turns the server's answers on the control stream into events until the connection ends.
@@ -738,6 +812,7 @@ async fn await_server_close(connection: &quinn::Connection) {
 #[cfg(test)]
 mod probe_hook {
     use std::net::SocketAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use quinn::Endpoint;
@@ -756,6 +831,9 @@ mod probe_hook {
         hold_armed: Mutex<bool>,
         hold_entered: Arc<Notify>,
         release_hold: Arc<Notify>,
+        backoff_entered: Arc<Notify>,
+        connect_attempts: AtomicUsize,
+        probe_retry_opens: AtomicUsize,
         drains: Mutex<Vec<DrainRecord>>,
     }
 
@@ -766,6 +844,9 @@ mod probe_hook {
                 hold_armed: Mutex::new(false),
                 hold_entered: Arc::new(Notify::new()),
                 release_hold: Arc::new(Notify::new()),
+                backoff_entered: Arc::new(Notify::new()),
+                connect_attempts: AtomicUsize::new(0),
+                probe_retry_opens: AtomicUsize::new(0),
                 drains: Mutex::new(Vec::new()),
             })
         }
@@ -788,8 +869,42 @@ mod probe_hook {
             self.release_hold.notify_one();
         }
 
+        pub(super) async fn wait_backoff_entered(&self) {
+            const HANG_GUARD: Duration = Duration::from_secs(5);
+            // wall: guard
+            timeout(HANG_GUARD, self.backoff_entered.notified())
+                .await
+                .expect("timed out waiting for join to enter backoff");
+        }
+
+        pub(super) fn connect_attempts(&self) -> usize {
+            self.connect_attempts.load(Ordering::Acquire)
+        }
+
+        pub(super) fn probe_retry_opens(&self) -> usize {
+            self.probe_retry_opens.load(Ordering::Acquire)
+        }
+
         pub(super) fn drains(&self) -> Vec<DrainRecord> {
             self.drains.lock().expect("lock").clone()
+        }
+    }
+
+    pub(super) fn enter_backoff() {
+        if let Ok(obs) = OBSERVER.try_with(Arc::clone) {
+            obs.backoff_entered.notify_one();
+        }
+    }
+
+    pub(super) fn record_connect_attempt() {
+        if let Ok(obs) = OBSERVER.try_with(Arc::clone) {
+            obs.connect_attempts.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    pub(super) fn record_probe_retry_open() {
+        if let Ok(obs) = OBSERVER.try_with(Arc::clone) {
+            obs.probe_retry_opens.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -1530,6 +1645,440 @@ mod tests {
             driver.abort();
             server_task.abort();
             hold_task.abort();
+        });
+    }
+
+    async fn wait_notified(notify: &tokio::sync::Notify, what: &str) {
+        const HANG_GUARD: Duration = Duration::from_secs(5);
+        // wall: guard
+        timeout(HANG_GUARD, notify.notified()).await.unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+    }
+
+    fn test_welcome() -> super::super::server::Welcome {
+        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+        super::super::server::Welcome {
+            tick_hz: 30,
+            tick: 1,
+            terrain_seed: 1,
+            actor: 0,
+            input_lead_ticks: 8,
+            stale_after_ticks: 8,
+            game_time_at_start_ms: 0,
+            admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+        }
+    }
+
+    fn spawn_backoff_cancel_server(
+        listener: super::super::server::Listener,
+        announcement: MorkAnnouncement,
+        accepts: Arc<std::sync::atomic::AtomicUsize>,
+        allow_release: Arc<std::sync::atomic::AtomicBool>,
+        reconnect_refusals: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> JoinHandle<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use tokio::sync::{Notify, Semaphore};
+
+        use super::super::server::SessionEnd;
+
+        let places = Arc::new(Semaphore::new(1));
+        let release_probe = Arc::new(Notify::new());
+        let held_first_probe = Arc::new(AtomicBool::new(false));
+        tokio::spawn(async move {
+            loop {
+                let Some(pending) = listener.accept().await else { break };
+                accepts.fetch_add(1, Ordering::AcqRel);
+                let Ok(permit) = places.clone().try_acquire_owned() else {
+                    pending.refuse();
+                    if allow_release.load(Ordering::Acquire)
+                        && reconnect_refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2
+                    {
+                        release_probe.notify_one();
+                    }
+                    continue;
+                };
+                let (release_probe, held_first_probe) = (release_probe.clone(), held_first_probe.clone());
+                tokio::spawn(async move {
+                    let Ok(mut session) = pending.establish().await else {
+                        if !held_first_probe.swap(true, Ordering::AcqRel) {
+                            release_probe.notified().await;
+                        }
+                        drop(permit);
+                        return;
+                    };
+                    session.receive_hello().await.expect("hello");
+                    session.announce(&announcement).await.expect("ann");
+                    assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                    session.welcome(test_welcome()).await.expect("welcome");
+                    assert!(matches!(session.next_message().await, Ok(Message::Bye)));
+                    drop(permit);
+                    session.end(SessionEnd::Clean);
+                });
+            }
+        })
+    }
+
+    /// `Command::Disconnect` arriving during post-probe `CONNECTION_REFUSED` backoff cancels
+    /// without starting another attempt (no extra `accept()`) and preserves an unexpired
+    /// `probe_retry` for the next `Connect` to the same address.
+    #[test]
+    fn disconnect_during_join_backoff_preserves_probe_retry() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("disconnect-during-join-backoff");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            let observer = probe_hook::ProbeObserver::new(None);
+            let accepts = Arc::new(AtomicUsize::new(0));
+            let allow_release = Arc::new(AtomicBool::new(false));
+            let reconnect_refusals = Arc::new(AtomicUsize::new(0));
+            let server_task = spawn_backoff_cancel_server(
+                listener,
+                announcement,
+                accepts.clone(),
+                allow_release.clone(),
+                reconnect_refusals.clone(),
+            );
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            // Probe and trust so `join()` enters post-probe `CONNECTION_REFUSED` backoff.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(shared.send_command(Command::Trust(true)));
+
+            // Synchronize on entering the backoff sleep before sending `Disconnect`.
+            observer.wait_backoff_entered().await;
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert_eq!(
+                observer.connect_attempts(),
+                2,
+                "Disconnect during backoff must not start another connect attempt"
+            );
+            assert_eq!(accepts.load(Ordering::Acquire), 2, "Disconnect during backoff must not trigger another accept");
+            assert_eq!(
+                observer.probe_retry_opens(),
+                1,
+                "Disconnect during backoff must keep the existing ProbeRetry window without extending it"
+            );
+
+            // `probe_retry` must still be intact, so an immediate reconnect retries while the
+            // probe's place is still held.
+            allow_release.store(true, Ordering::Release);
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match next_event(shared).await {
+                Event::AwaitingContent => {}
+                Event::Declined(reason) => {
+                    panic!("expected AwaitingContent after preserved probe_retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => {
+                    panic!("expected AwaitingContent after preserved probe_retry, got Failed({failure:?})")
+                }
+                _ => panic!("expected AwaitingContent after preserved probe_retry, got unexpected event"),
+            }
+            assert!(reconnect_refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
+        });
+    }
+
+    #[derive(Clone, Copy)]
+    enum CancelStage {
+        MidJoin,
+        MidWelcome,
+    }
+
+    fn spawn_live_cancel_server(
+        listener: super::super::server::Listener,
+        announcement: MorkAnnouncement,
+        stage: CancelStage,
+        stage_reached: Arc<tokio::sync::Notify>,
+        server_saw_close: Arc<tokio::sync::Notify>,
+        refusals: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> JoinHandle<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use tokio::sync::{Notify, Semaphore};
+
+        use super::super::server::SessionEnd;
+
+        let places = Arc::new(Semaphore::new(1));
+        let release_first = Arc::new(Notify::new());
+        let first_session = Arc::new(AtomicBool::new(true));
+        tokio::spawn(async move {
+            loop {
+                let Some(pending) = listener.accept().await else { break };
+                let Ok(permit) = places.clone().try_acquire_owned() else {
+                    pending.refuse();
+                    if refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
+                        release_first.notify_one();
+                    }
+                    continue;
+                };
+                let is_first = first_session.swap(false, Ordering::AcqRel);
+                let (stage_reached, server_saw_close, release_first) =
+                    (stage_reached.clone(), server_saw_close.clone(), release_first.clone());
+                tokio::spawn(async move {
+                    let mut session = pending.establish().await.expect("establish");
+                    session.receive_hello().await.expect("hello");
+                    if is_first {
+                        if matches!(stage, CancelStage::MidWelcome) {
+                            session.announce(&announcement).await.expect("ann");
+                            assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                        }
+                        stage_reached.notify_one();
+                        // Observe the client closing its live connection while the server still
+                        // holds the single connection place.
+                        assert!(session.next_message().await.is_err(), "cancelled client closed connection");
+                        server_saw_close.notify_one();
+                        release_first.notified().await;
+                        drop(permit);
+                        session.end(SessionEnd::Lost);
+                        return;
+                    }
+                    session.announce(&announcement).await.expect("ann");
+                    assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                    session.welcome(test_welcome()).await.expect("welcome");
+                    assert!(matches!(session.next_message().await, Ok(Message::Bye)));
+                    drop(permit);
+                    session.end(SessionEnd::Clean);
+                });
+            }
+        })
+    }
+
+    /// Pins cancelling a live connection mid-`join()` (after handshake) or mid-`welcome()`: the
+    /// client closes the live connection, awaits `endpoint.wait_idle()` before emitting
+    /// `Event::Closed`, and opens `ProbeRetry` so an immediate reconnect retries
+    /// `CONNECTION_REFUSED` while the server frees the cancelled join's place.
+    fn assert_live_cancel_drains_and_sets_probe_retry(stage: CancelStage) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use tokio::sync::Notify;
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("disconnect-live-join-cancel");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            link.pins.pin(addr, server_key.fingerprint()).expect("pin");
+
+            let (hold_addr, hold_task) = spawn_hold_listener(&server_key, &config);
+            let observer = probe_hook::ProbeObserver::new(Some(hold_addr));
+            let stage_reached = Arc::new(Notify::new());
+            let server_saw_close = Arc::new(Notify::new());
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let server_task = spawn_live_cancel_server(
+                listener,
+                announcement,
+                stage,
+                stage_reached.clone(),
+                server_saw_close.clone(),
+                refusals.clone(),
+            );
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            if matches!(stage, CancelStage::MidWelcome) {
+                assert!(matches!(next_event(shared).await, Event::AwaitingContent));
+                assert!(shared.send_command(Command::Join));
+            }
+            wait_notified(&stage_reached, "server to reach cancel stage").await;
+
+            observer.arm_hold();
+            assert!(shared.send_command(Command::Disconnect));
+            observer.wait_hold_entered().await;
+            assert!(
+                observer.drains().is_empty() && shared.poll_event().is_none(),
+                "client reported Closed before cancelled endpoint went idle"
+            );
+            wait_notified(&server_saw_close, "server to observe live connection close").await;
+            observer.release_hold();
+
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            let drains = observer.drains();
+            assert_eq!(drains.len(), 1, "cancelled connection drained once");
+            assert_eq!(drains[0].open_after, 0, "cancelled endpoint had no open connections after drain");
+
+            // Immediate reconnect must retry CONNECTION_REFUSED while the server still holds the
+            // cancelled join's place.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match next_event(shared).await {
+                Event::AwaitingContent => {}
+                Event::Declined(reason) => {
+                    panic!("expected AwaitingContent after cancel probe_retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => {
+                    panic!("expected AwaitingContent after cancel probe_retry, got Failed({failure:?})")
+                }
+                _ => panic!("expected AwaitingContent after cancel probe_retry, got unexpected event"),
+            }
+            assert!(refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
+            hold_task.abort();
+        });
+    }
+
+    #[test]
+    fn disconnect_during_join_after_connect_drains_and_sets_probe_retry() {
+        assert_live_cancel_drains_and_sets_probe_retry(CancelStage::MidJoin);
+    }
+
+    #[test]
+    fn disconnect_during_welcome_drains_and_sets_probe_retry() {
+        assert_live_cancel_drains_and_sets_probe_retry(CancelStage::MidWelcome);
+    }
+
+    fn spawn_connecting_cancel_server(
+        listener: super::super::server::Listener,
+        announcement: MorkAnnouncement,
+        first_accepted: Arc<tokio::sync::Notify>,
+        refusals: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> JoinHandle<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use tokio::sync::{Notify, Semaphore};
+
+        use super::super::server::SessionEnd;
+
+        let places = Arc::new(Semaphore::new(1));
+        let release_first = Arc::new(Notify::new());
+        let first_attempt = Arc::new(AtomicBool::new(true));
+        tokio::spawn(async move {
+            loop {
+                let Some(pending) = listener.accept().await else { break };
+                let Ok(permit) = places.clone().try_acquire_owned() else {
+                    pending.refuse();
+                    if refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
+                        release_first.notify_one();
+                    }
+                    continue;
+                };
+                let is_first = first_attempt.swap(false, Ordering::AcqRel);
+                let (first_accepted, release_first) = (first_accepted.clone(), release_first.clone());
+                tokio::spawn(async move {
+                    if is_first {
+                        // Hold the single connection place before `pending.establish()`, so the
+                        // client stays in `connecting` while the server already owns a place.
+                        first_accepted.notify_one();
+                        release_first.notified().await;
+                        drop(pending);
+                        drop(permit);
+                        return;
+                    }
+                    let mut session = pending.establish().await.expect("establish");
+                    session.receive_hello().await.expect("hello");
+                    session.announce(&announcement).await.expect("ann");
+                    assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                    session.welcome(test_welcome()).await.expect("welcome");
+                    assert!(matches!(session.next_message().await, Ok(Message::Bye)));
+                    drop(permit);
+                    session.end(SessionEnd::Clean);
+                });
+            }
+        })
+    }
+
+    /// `Command::Disconnect` arriving while `connecting` is still awaiting after `listener.accept()`
+    /// took a connection place does not await `wait_idle` on the unestablished attempt, and opens
+    /// `ProbeRetry` for the address before `Event::Closed` so an immediate reconnect retries
+    /// `CONNECTION_REFUSED` instead of declining with `ServerFull`.
+    #[test]
+    fn disconnect_during_connecting_opens_probe_retry_without_wait_idle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use tokio::sync::Notify;
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("disconnect-during-connecting");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            // Pinned server: `probe_retry` starts as `None` (no prior trust probe).
+            link.pins.pin(addr, server_key.fingerprint()).expect("pin");
+
+            let observer = probe_hook::ProbeObserver::new(None);
+            let first_accepted = Arc::new(Notify::new());
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let server_task =
+                spawn_connecting_cancel_server(listener, announcement, first_accepted.clone(), refusals.clone());
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            wait_notified(&first_accepted, "server to accept Initial while connecting").await;
+
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert!(observer.drains().is_empty(), "unestablished connecting cancel must not await wait_idle");
+            assert_eq!(observer.probe_retry_opens(), 1, "cancelling in-flight connecting must open ProbeRetry");
+
+            // Immediate reconnect must retry CONNECTION_REFUSED while the server still holds the
+            // accepted-but-unestablished place.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match next_event(shared).await {
+                Event::AwaitingContent => {}
+                Event::Declined(reason) => {
+                    panic!("expected AwaitingContent after connecting cancel probe_retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => {
+                    panic!("expected AwaitingContent after connecting cancel probe_retry, got Failed({failure:?})")
+                }
+                _ => panic!("expected AwaitingContent after connecting cancel probe_retry, got unexpected event"),
+            }
+            assert!(refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
         });
     }
 
