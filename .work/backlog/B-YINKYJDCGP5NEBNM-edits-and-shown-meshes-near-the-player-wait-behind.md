@@ -1,0 +1,18 @@
+---
+created: 2026-12-14
+---
+
+# B-YINKYJDCGP5NEBNM Edits and shown meshes near the player wait behind streaming
+
+## Why
+Performance work. Edits, overlays, repair installs and the meshes of shown chunks share one FIFO worker queue (`core/src/workers.rs#Pool`) and the round-robin mesh list with the join's streaming. frame-build on the reference machine at af39b39c waited up to 2.25 s for a shown slot and left 20 of 45 builds unjudged, nearly all in fallback. A player building while the view still streams waits behind distant chunks. Whether this matters after the join is the settled frame-build run's question (slice predict-build); pull this item only if that run or play shows it.
+
+## Done-when
+<!-- Optional. Write one observable outcome per line, starting each with "- ". -->
+
+## Notes
+Proposed by U-QHM4TBWF5HEOY3EL: an urgent band in the worker pool, an urgent mesh list, and repair wants sent ahead of streaming wants. The review of that proposal found traps:
+- capping queued streaming jobs makes `mesh_listed` stop on NoRoom;
+- the `retry_entries` stack is LIFO, which inverts nearest-first;
+- a client-side alternative paces un-emitted distant wants near `answers_in_flight`;
+- D-AHGQ7ATNXARUGNTS's ring-safety argument rests on the FIFO order.

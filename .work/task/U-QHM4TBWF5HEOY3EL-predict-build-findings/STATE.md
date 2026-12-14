@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MTZREF7D7WPMUOWO
 owner:
   - BR
@@ -61,13 +61,15 @@ Merged to main; harvest, then close. The frame-build run that waits for a settle
   - `dev-proc check`: <1 s (pass; `ok (1 root)`)
 - Carbon review: fix first (2 Must, 2 Should, 1 Nit), then verify: merge; its Nit applied in 6fd4a3d5
 - CI 49346632810 on 41302aca: analysis 20 s, suite 110 s; measured suite on 6fd4a3d5: 116 s of 151 s (other processes 3.1 %)
+- merged dc163efc: check 13 s, analysis 13 s, suite 94 s (1224 Rust tests, unit 1564, ui 631), dp check ok
 
 ## Harvest
-- [ ] perf: fixed `walk.network.live_bytes_growth` window (bookend floors over `walk` instead of single-instant snapshot after `build`) and exposed per-cause unjudged counts on `builds predicted:`; no runtime performance change in this task. Gap left: interactive `Edit`/`Overlay`/repair-`Install`/shown-`Mesh` jobs share a single FIFO worker queue (`core/src/workers.rs#Pool`) and round-robin `Tables::meshing` list with initial 14,157-chunk streaming, causing multi-second shown-slot waits and `EditQueue` overflow -> fallback during initial streaming; recorded as the backlog item below.
-- [ ] backlog (perf): edits and shown meshes near the player wait behind streaming. Traps the verdict review found: a cap on queued streaming jobs makes `mesh_listed` stop on NoRoom; the `retry_entries` stack is LIFO and would invert nearest-first; a client-side option paces un-emitted distant wants near `answers_in_flight`; D-AHGQ7ATNXARUGNTS's ring-safety argument rests on the FIFO order
+- [x] perf: fixed `walk.network.live_bytes_growth` window (bookend floors over `walk` instead of single-instant snapshot after `build`) and exposed per-cause unjudged counts on `builds predicted:`; no runtime performance change in this task. Gap left: interactive `Edit`/`Overlay`/repair-`Install`/shown-`Mesh` jobs share a single FIFO worker queue (`core/src/workers.rs#Pool`) and round-robin `Tables::meshing` list with initial 14,157-chunk streaming, causing multi-second shown-slot waits and `EditQueue` overflow -> fallback during initial streaming; recorded as B-YINKYJDCGP5NEBNM.
+- [x] backlog (perf), B-YINKYJDCGP5NEBNM: edits and shown meshes near the player wait behind streaming. Traps the verdict review found: a cap on queued streaming jobs makes `mesh_listed` stop on NoRoom; the `retry_entries` stack is LIFO and would invert nearest-first; a client-side option paces un-emitted distant wants near `answers_in_flight`; D-AHGQ7ATNXARUGNTS's ring-safety argument rests on the FIFO order
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 addressed Carbon review findings (reverted `SIGNED_FIGURES`, switched `Crowd::walk` to bookend floor windows with `WalkFloor` + fail-first test, trimmed `Crowd::walk` doc comment, fixed seat attribution in `STATE.md`, reworded `MORK_BUILDS_REPORT_BYTES` as ceiling)
 - 2026-12-14 carbon verify: merge; its Nit applied (floor window from TICK_HZ, const assert covers MEASURED.walk)
+- 2026-12-14 phase execute → finalize
