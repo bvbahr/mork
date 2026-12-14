@@ -737,8 +737,11 @@ impl Timings {
     pub fn clear(&self, pool: &Pool) {
         self.frames.clear();
         for timing in MorkTiming::ALL {
-            self.histogram(timing, pool).clear();
+            if let Place::Own(histogram) = self.locate(timing, pool) {
+                histogram.clear();
+            }
         }
+        pool.clear_timings();
         for taken in &self.taken {
             taken.store(Totals::default());
         }
@@ -753,30 +756,38 @@ impl Timings {
 
     /// The histogram a timing is counted in, the API thread's or the workers'.
     fn histogram<'a>(&'a self, timing: MorkTiming, pool: &'a Pool) -> &'a Histogram {
+        match self.locate(timing, pool) {
+            Place::Own(histogram) | Place::Pool(histogram) => histogram,
+        }
+    }
+
+    /// Where a timing's histogram lives: `Place::Own` for `Timings`'s own, `Place::Pool` for
+    /// `Pool`'s workers' histograms (cleared together under `Pool::clear_timings`).
+    fn locate<'a>(&'a self, timing: MorkTiming, pool: &'a Pool) -> Place<'a> {
         let jobs = pool.jobs();
         match timing {
-            MorkTiming::Pump => &self.pump,
-            MorkTiming::Frame => &self.frame,
-            MorkTiming::FrameInterval => &self.frame_interval,
-            MorkTiming::Visit => &self.visit,
-            MorkTiming::Draw => &self.draw,
-            MorkTiming::Gpu => &self.gpu,
-            MorkTiming::ActorsPump => &self.actors_pump,
-            MorkTiming::ActorsScript => &self.actors_script,
-            MorkTiming::GpuActors => &self.gpu_actors,
-            MorkTiming::GpuUpload => &self.gpu_upload,
-            MorkTiming::GpuTerrain => &self.gpu_terrain,
-            MorkTiming::TerrainUpload => &self.terrain_upload,
-            MorkTiming::TerrainPages => &self.terrain_pages,
-            MorkTiming::TerrainCull => &self.terrain_cull,
-            MorkTiming::Ui => &self.ui,
-            MorkTiming::UiScript => &self.ui_script,
-            MorkTiming::EditShown => &self.edits_shown,
-            MorkTiming::MeshJob => jobs.meshing,
-            MorkTiming::ColumnJob => jobs.topping,
-            MorkTiming::WorkerJob => jobs.service,
-            MorkTiming::WorkerLatency => jobs.latency,
-            MorkTiming::LightJob => jobs.lighting,
+            MorkTiming::Pump => Place::Own(&self.pump),
+            MorkTiming::Frame => Place::Own(&self.frame),
+            MorkTiming::FrameInterval => Place::Own(&self.frame_interval),
+            MorkTiming::Visit => Place::Own(&self.visit),
+            MorkTiming::Draw => Place::Own(&self.draw),
+            MorkTiming::Gpu => Place::Own(&self.gpu),
+            MorkTiming::ActorsPump => Place::Own(&self.actors_pump),
+            MorkTiming::ActorsScript => Place::Own(&self.actors_script),
+            MorkTiming::GpuActors => Place::Own(&self.gpu_actors),
+            MorkTiming::GpuUpload => Place::Own(&self.gpu_upload),
+            MorkTiming::GpuTerrain => Place::Own(&self.gpu_terrain),
+            MorkTiming::TerrainUpload => Place::Own(&self.terrain_upload),
+            MorkTiming::TerrainPages => Place::Own(&self.terrain_pages),
+            MorkTiming::TerrainCull => Place::Own(&self.terrain_cull),
+            MorkTiming::Ui => Place::Own(&self.ui),
+            MorkTiming::UiScript => Place::Own(&self.ui_script),
+            MorkTiming::EditShown => Place::Own(&self.edits_shown),
+            MorkTiming::MeshJob => Place::Pool(jobs.meshing),
+            MorkTiming::ColumnJob => Place::Pool(jobs.topping),
+            MorkTiming::WorkerJob => Place::Pool(jobs.service),
+            MorkTiming::WorkerLatency => Place::Pool(jobs.latency),
+            MorkTiming::LightJob => Place::Pool(jobs.lighting),
         }
     }
 
@@ -791,6 +802,12 @@ impl Timings {
         }
         Ok(())
     }
+}
+
+/// Where a timing's histogram lives: `Timings`'s own, or `Pool`'s workers'.
+enum Place<'a> {
+    Own(&'a Histogram),
+    Pool(&'a Histogram),
 }
 
 /// A timing's line, as the client's reports print it and a profile holds it: the timing's name, its
@@ -885,6 +902,10 @@ mod tests {
         timings.record_pump(Duration::from_micros(5));
         timings.record_actors_pump(Duration::from_micros(5));
         timings.edits_shown().record(Duration::from_micros(5));
+        let jobs = pool.jobs();
+        for histogram in [jobs.service, jobs.latency, jobs.meshing, jobs.topping, jobs.lighting] {
+            histogram.record(Duration::from_micros(5));
+        }
         timings.clear(&pool);
         for timing in MorkTiming::ALL {
             assert_eq!(timings.summary(timing, &pool).count, 0, "{timing:?}");

@@ -15,7 +15,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize,
     Ordering::{Acquire, Relaxed, Release},
 };
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -104,6 +104,12 @@ pub struct Pool {
     /// The session the queued jobs belong to; null between sessions.
     session: AtomicPtr<Session>,
     counters: Counters,
+    /// Serialises whole-pool snapshots (`timings`) and clears (`clear_timings`) against workers
+    /// recording a finished job's timings (`record_job_timings`). Workers take the shared side so
+    /// they never block one another — each histogram's atomics handle concurrent writers — while
+    /// snapshots and clears take the exclusive side so no job is ever half-recorded or half-cleared
+    /// across `service` and `latency`.
+    timing_gate: RwLock<()>,
     /// The worker thread's CPU on each job, and each job's wall time from its request to its
     /// completion.
     service: Histogram,
@@ -145,6 +151,7 @@ impl Pool {
             stop: AtomicBool::new(false),
             session: AtomicPtr::new(std::ptr::null_mut()),
             counters: Counters::default(),
+            timing_gate: RwLock::new(()),
             service: Histogram::default(),
             latency: Histogram::default(),
             meshing: Histogram::default(),
@@ -226,8 +233,9 @@ impl Pool {
     }
 
     /// The worker threads' CPU on each job, and each job's wall time from its request to its
-    /// completion.
+    /// completion, read at one instant so no finishing job is split between them.
     pub fn timings(&self) -> (Distribution, Distribution) {
+        let _snapshot = self.timing_gate.write().expect("a panic aborts, so the lock is never poisoned");
         (self.service.snapshot(), self.latency.snapshot())
     }
 
@@ -243,14 +251,32 @@ impl Pool {
         }
     }
 
-    /// Forgets how long jobs have run so far, so that a test's measurement counts its own
-    /// (`Histogram::clear`). A live core clears its timings through `Timings::clear`, which takes the
-    /// frames' running totals again with them.
-    #[cfg(test)]
+    /// Forgets how long jobs have run so far, under the exclusive gate so no job is half-cleared
+    /// between histograms (`Histogram::clear`). A live core clears its timings through
+    /// `Timings::clear`, which takes the frames' running totals again with them.
     pub fn clear_timings(&self) {
+        let _clear = self.timing_gate.write().expect("a panic aborts, so the lock is never poisoned");
         for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
             histogram.clear();
         }
+    }
+
+    /// Records one finished job's timings: its thread CPU into `service` and its kind's histogram
+    /// when the system told it, and its wall latency into `latency`, under the shared gate so a
+    /// concurrent `timings` snapshot or `clear_timings` sees either every histogram updated for the
+    /// job or none.
+    fn record_job_timings(&self, work: Option<Work>, took: Option<Duration>, latency: Duration) {
+        let _recording = self.timing_gate.read().expect("a panic aborts, so the lock is never poisoned");
+        if let Some(took) = took {
+            self.service.record(took);
+            match work {
+                Some(Work::Mesh) => self.meshing.record(took),
+                Some(Work::Column) => self.topping.record(took),
+                Some(Work::Light | Work::Cone) => self.lighting.record(took),
+                Some(Work::Chunk(_)) | None => {}
+            }
+        }
+        self.latency.record(latency);
     }
 
     fn next_job(&self) -> Option<Task> {
@@ -325,16 +351,8 @@ fn work(pool: &Pool, inbox: &Inbox) {
         // out of the job timings (`thread_cpu::since`), while its latency is counted all the same.
         let took = thread_cpu::since(started);
         let finished = clock::now_ns();
-        if let Some(took) = took {
-            pool.service.record(took);
-            match work {
-                Some(Work::Mesh) => pool.meshing.record(took),
-                Some(Work::Column) => pool.topping.record(took),
-                Some(Work::Light | Work::Cone) => pool.lighting.record(took),
-                Some(Work::Chunk(_)) | None => {}
-            }
-        }
-        pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
+        let latency = Duration::from_nanos(finished.saturating_sub(session.requested_ns(task)));
+        pool.record_job_timings(work, took, latency);
         // Counted first, so a client that sees the completion also sees it in the stats.
         count(&pool.counters, work, outcome);
         side.finish(outcome);
@@ -628,5 +646,108 @@ mod tests {
         let changed = lay_heights(&mut held, &seeded(), &heights_with(&[(1, 7)]), true);
         assert_eq!(changed, TopsChanged::EVERYTHING);
         assert_eq!((held[1], held[0]), (7, SEED_TOP));
+    }
+
+    /// Stops scoped test workers on unwind too, so a failing assertion never hangs the scope
+    /// (L-Q7Y2ZKIDZFEMTR64).
+    struct Stop<'a>(&'a AtomicBool);
+
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Relaxed);
+        }
+    }
+
+    #[test]
+    fn timings_never_split_a_job_between_service_and_latency() {
+        let pool = Pool::new();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _stop = Stop(&done);
+            let (pool, done) = (&pool, &done);
+            for worker in 0..2_u64 {
+                scope.spawn(move || {
+                    let mut job = worker;
+                    while !done.load(Relaxed) {
+                        pool.record_job_timings(
+                            Some(Work::Mesh),
+                            Some(Duration::from_micros(job % 97 + 1)),
+                            Duration::from_micros(job % 131 + 1),
+                        );
+                        job += 1;
+                    }
+                });
+            }
+            while pool.jobs().latency.totals().count == 0 {
+                std::hint::spin_loop();
+            }
+            let (first_service, first_latency) = pool.timings();
+            assert_eq!(
+                first_service.count(),
+                first_latency.count(),
+                "a job was split between service and latency while workers were recording"
+            );
+            for _ in 0..200 {
+                let (service, latency) = pool.timings();
+                assert_eq!(
+                    service.count(),
+                    latency.count(),
+                    "a job was split between service and latency while workers were recording"
+                );
+            }
+            while pool.jobs().latency.totals().count <= first_latency.count() {
+                std::hint::spin_loop();
+            }
+            let (service, latency) = pool.timings();
+            assert_eq!(
+                service.count(),
+                latency.count(),
+                "a job was split between service and latency while workers were recording"
+            );
+            assert!(service.count() > first_service.count(), "the workers recorded jobs after the baseline snapshot");
+        });
+        let (service, latency) = pool.timings();
+        assert!(service.count() > 0);
+        assert_eq!(service.count(), latency.count());
+    }
+
+    #[test]
+    fn clearing_timings_never_splits_a_job_between_service_and_latency() {
+        let pool = Pool::new();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _stop = Stop(&done);
+            scope.spawn(|| {
+                let mut job = 0_u64;
+                while !done.load(Relaxed) {
+                    pool.record_job_timings(
+                        Some(Work::Mesh),
+                        Some(Duration::from_micros(job % 97 + 1)),
+                        Duration::from_micros(job % 131 + 1),
+                    );
+                    job += 1;
+                }
+            });
+            while pool.jobs().latency.totals().count == 0 {
+                std::hint::spin_loop();
+            }
+            for _ in 0..50 {
+                pool.clear_timings();
+                let (service, latency) = pool.timings();
+                assert_eq!(service.count(), latency.count(), "a job was half-cleared between service and latency");
+            }
+        });
+        let (service, latency) = pool.timings();
+        assert_eq!(service.count(), latency.count());
+    }
+
+    #[test]
+    fn an_unread_thread_cpu_leaves_service_short_of_latency() {
+        let pool = Pool::new();
+        pool.record_job_timings(Some(Work::Mesh), None, Duration::from_micros(50));
+        let (service, latency) = pool.timings();
+        assert_eq!(service.count(), 0);
+        assert_eq!(pool.jobs().meshing.summary().count, 0);
+        assert_eq!(latency.count(), 1);
     }
 }
