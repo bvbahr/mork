@@ -503,3 +503,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 48 applied (8355dc17); predict-build sub-step 3 fix started (neon) with the reviewed design: a base past the shown horizon is a replay of no steps
 - 2026-12-14 drive: probe-drain merged (5f2810b3, counted merge 1 of 3 since review 48); predict-build sub-step 3 verified for merge
 - 2026-12-14 drive: predict-build sub-step 3 merged (1b9366fd, counted merge 2 of 3 since review 48); D-RQFWYSLSISYV7NTU recorded; sub-step 4 next
+- 2026-12-14 drive: predict-build task 1 sub-step 4 merged (fdf6036e, counted merge 3 of 3 since review 48: overarching review 49 due); scenario-world measurement started
