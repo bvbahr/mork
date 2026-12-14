@@ -507,3 +507,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: overarching review 49 running (carbon, range 6bf741a6..e884d471)
 - 2026-12-14 drive: predict-build task 1 measured on the reference machine (scenario-world within every budget) and ticked; task 2 started (neon)
 - 2026-12-14 drive: overarching review 49 in (0 Must, 3 Should, 1 Nit): predict-build parts folded into task 2, records fix started
+- 2026-12-14 drive: review 49 applied (records); its code items ride predict-build task 2
