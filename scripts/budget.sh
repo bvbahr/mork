@@ -123,7 +123,7 @@ budget_run_display() {
 # bundle-run.sh writes into the run's logs (budget_run_tell, which deploy.sh holds by `harness
 # logs-hold`) all read the same run table in tools/harness/src/runs.rs, so a run moved in or out of
 # the measurements moves its wait, its lock and its verdict together. The runs that keep no stamp,
-# pitch.sh, walkers.sh, action.sh, first-person.sh and client-test.sh, measure nothing and meet the
+# pitch.sh, walkers.sh, action.sh, first-person.sh and client-test, measure nothing and meet the
 # gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw are
 # refused with no display there too, as by their own display_needed; with no stamp, no verdict
 # checks what drew them. Each stamped script ends its server (env.sh's server_end) and its stamp

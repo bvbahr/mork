@@ -862,11 +862,16 @@ echo "name deploy-test" > "$template/provenance"
     printf '%s\n' '#!/usr/bin/env bash' '[ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
         "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
         > "$deploying/out/linux/mork-harness"
-    cp "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness"
-    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
-        'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
-        'head -c 65536 /dev/urandom > "$MORK_OUT/shots/visit.png"' 'exit "${TEST_DEPLOY_STATUS:-0}"' \
-        > "$template/scripts/client-test.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
+        'if [ "${1:-}" = run ] && [ "${2:-}" = client-test ]; then' \
+        '    mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
+        '    echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
+        '    head -c 65536 /dev/urandom > "$MORK_OUT/shots/visit.png"' \
+        '    exit "${TEST_DEPLOY_STATUS:-0}"' \
+        'fi' \
+        '[ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
+        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+        > "$template/out/linux/mork-harness"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/env.sh"' \
         'for made in "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"; do' \
         '    mkdir -p "$(dirname "$made")" && echo "name later" > "$made"' 'done' 'echo "name deploy-test" > "$3"' \
@@ -884,7 +889,7 @@ echo "name deploy-test" > "$template/provenance"
         '    lost:*"tar --exclude"*) sh -c "$command"; exit 255 ;;' \
         'esac' 'exec sh -c "$command"' > "$deploying/bin/ssh"
 }
-chmod +x "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness" "$template/scripts/client-test.sh" \
+chmod +x "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness" \
     "$checkout/scripts/build.sh" "$checkout/scripts/bundle.sh" "$deploying/bin/ssh"
 deployed=$deploying/out/deploy/deploy-test-deploy-test/client-test
 # deploy_run <run> [NAME=value...]: deploy.sh from the stand-in checkout to the stand-in target, the
@@ -962,21 +967,70 @@ written=$(find "$here/target" -newer "$built_since" -print -quit 2> /dev/null ||
 # while another holds the checkout's lock, and a checkout there with a file of its own starts nothing.
 measuring=$work/suite-measure
 target_checkout=$deploying/target/suite
-mkdir -p "$measuring/checkout/scripts" "$measuring/bin"
-cp "$here/scripts/suite-measure.sh" "$here/scripts/env.sh" "$measuring/checkout/scripts/"
+mkdir -p "$measuring/checkout/scripts" "$measuring/checkout/tools/harness/src" "$measuring/bin"
 git -C "$measuring/checkout" init -q -b main
+printf '%s\n' '[workspace]' > "$measuring/checkout/Cargo.toml"
+printf '%s\n' 'fn main() {}' > "$measuring/checkout/tools/harness/src/main.rs"
+git -C "$measuring/checkout" add Cargo.toml tools/harness/src/main.rs
+git -C "$measuring/checkout" -c user.name=measure-test -c user.email=measure-test@invalid commit -q -m base
+base_commit=$(git -C "$measuring/checkout" rev-parse HEAD)
+cp "$here/scripts/suite-measure.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" "$measuring/checkout/scripts/"
 git -C "$measuring/checkout" add scripts
 git -C "$measuring/checkout" -c user.name=measure-test -c user.email=measure-test@invalid commit -q -m measured
 measured_commit=$(git -C "$measuring/checkout" rev-parse HEAD)
 git init -q -b main "$target_checkout"
 git -C "$target_checkout" config receive.denyCurrentBranch updateInstead
+real_harness=${MORK_HARNESS:-$cargo_dir/debug/mork-harness}
 # shellcheck disable=SC2016 # the stand-in and the profile expand their own variables
 {
-    printf '%s\n' '#!/bin/sh' '[ "$*" = "run test --measured" ] || exit 99' 'echo "the suite at $(git rev-parse HEAD)"' \
-        'exit "$TEST_SUITE_STATUS"' > "$measuring/bin/mise"
+    cat > "$measuring/bin/mise" << EOF
+#!/bin/sh
+if [ "\$*" = "run test --measured" ]; then
+    echo "the suite at \$(git rev-parse HEAD)"
+    exit "\$TEST_SUITE_STATUS"
+fi
+if [ "\$1" = x ] && [ "\$2" = -- ]; then
+    shift 2
+    export MORK_MEASURE_LOCK='$measuring/measure.lock'
+    export TEST_OTHERS_PERCENT="\${TEST_HARNESS_BUILD_OTHERS:-100}"
+    export TEST_QUIET_WAIT_SECONDS=60
+    export MORK_STAMP_SYS='$work/cpus-powersave'
+    export TEST_REAL_HARNESS='$real_harness'
+    exec "\$@"
+fi
+exit 99
+EOF
+    cat > "$measuring/bin/cargo" << EOF
+#!/bin/sh
+set -eu
+case "\$CARGO_TARGET_DIR" in
+    */wait)
+        mkdir -p "\$CARGO_TARGET_DIR/debug"
+        cat > "\$CARGO_TARGET_DIR/debug/mork-harness" << 'HARNESS'
+#!/bin/sh
+set -eu
+if [ "\${1:-}" = wait-quiet ]; then
+    flock -x 9
+    echo "wait-quiet \$*" >> '$measuring/cargo.log'
+    exit 0
+fi
+exec "\$TEST_REAL_HARNESS" "\$@"
+HARNESS
+        chmod +x "\$CARGO_TARGET_DIR/debug/mork-harness"
+        echo "bootstrap \$(git rev-parse HEAD)" >> '$measuring/cargo.log'
+        ;;
+    *)
+        if [ -n "\${TEST_HARNESS_BUILD_READY:-}" ]; then
+            echo ready > "\$TEST_HARNESS_BUILD_READY"
+            exec sleep 60
+        fi
+        echo "build \$(git rev-parse HEAD) \$*" >> '$measuring/cargo.log'
+        ;;
+esac
+EOF
     printf '%s\n' "PATH='$measuring/bin':\$PATH" > "$deploying/target/.profile"
 }
-chmod +x "$measuring/bin/mise"
+chmod +x "$measuring/bin/mise" "$measuring/bin/cargo"
 # suite_measure <the suite's status>: suite-measure.sh against the stand-in target.
 suite_measure() {
     env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
@@ -1013,6 +1067,86 @@ if [ "$waited" != yes ] || [ "$status" -ne 1 ] || ! grep -qxF "the suite at $mea
     cat "$work/out" >&2
     failed=1
 fi
+# --harness-build measures an older commit (which predates suite-measure.sh) in a temporary worktree
+# and target dir, records a stamp against that worktree, judges void conditions, and leaves the
+# measuring checkout clean.
+status=0
+env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+    "$measuring/checkout/scripts/suite-measure.sh" --harness-build "$base_commit" > "$work/out" 2>&1 || status=$?
+[ "$status" -eq 0 ] \
+    || { echo "measure-test: --harness-build on an older commit exited $status:" >&2; cat "$work/out" >&2; failed=1; }
+for label in \
+    "dev cold (ceiling 10 s):" \
+    "dev warm (ceiling 2 s):" \
+    "release cold (ceiling 15 s):" \
+    "commit $base_commit" \
+    "changes clean" \
+    "governor powersave" \
+    "the run held $measuring/measure.lock exclusively"; do
+    grep -qF -- "$label" "$work/out" \
+        || { echo "measure-test: --harness-build output missing '$label':" >&2; cat "$work/out" >&2; failed=1; }
+done
+for want in \
+    "bootstrap $measured_commit" \
+    "wait-quiet wait-quiet harness build 100 60 $measuring/measure.lock" \
+    "build $base_commit build --quiet -p mork-harness" \
+    "build $base_commit build --quiet -p mork-harness --release"; do
+    grep -qxF -- "$want" "$measuring/cargo.log" \
+        || { echo "measure-test: --harness-build cargo log missing '$want':" >&2; cat "$measuring/cargo.log" >&2; failed=1; }
+done
+if [ -n "$(git -C "$target_checkout" status --porcelain)" ] \
+    || [ "$(git -C "$target_checkout" worktree list --porcelain | grep -c '^worktree ')" -ne 1 ]; then
+    echo "measure-test: --harness-build left $target_checkout dirty or kept a temporary worktree" >&2
+    failed=1
+fi
+# A busy --harness-build run is judged void (exit 3) and still prints its stamp and cleans up.
+status=0
+env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+    TEST_HARNESS_BUILD_OTHERS=-1 \
+    "$measuring/checkout/scripts/suite-measure.sh" --harness-build "$base_commit" > "$work/out" 2>&1 || status=$?
+[ "$status" -eq "$void" ] \
+    || { echo "measure-test: busy --harness-build exited $status, not $void:" >&2; cat "$work/out" >&2; failed=1; }
+for label in \
+    "commit $base_commit" \
+    "harness build is void, neither pass nor fail: other processes used more than -1 % of the machine's CPU; run it again"; do
+    grep -qF -- "$label" "$work/out" \
+        || { echo "measure-test: busy --harness-build output missing '$label':" >&2; cat "$work/out" >&2; failed=1; }
+done
+# A signal (HUP, INT, TERM) during --harness-build cleans up the worktree and temp dir and exits 128+n unjudged.
+mkdir -p "$measuring/tmp"
+for sig_pair in HUP:129 INT:130 TERM:143; do
+    sig_name=${sig_pair%%:*}
+    sig_want=${sig_pair##*:}
+    sig_ready=$measuring/sig-ready-$sig_name
+    rm -f "$sig_ready"
+    mkfifo "$sig_ready"
+    setsid env --default-signal=HUP --default-signal=INT --default-signal=TERM \
+        PATH="$measuring/bin:$PATH" TMPDIR="$measuring/tmp" MORK_MEASURE_LOCK="$measuring/measure.lock" \
+        TEST_OTHERS_PERCENT=100 TEST_QUIET_WAIT_SECONDS=60 MORK_STAMP_SYS="$work/cpus-powersave" \
+        TEST_REAL_HARNESS="$real_harness" TEST_HARNESS_BUILD_READY="$sig_ready" \
+        "$target_checkout/scripts/suite-measure.sh" --run-harness-build "$base_commit" > "$work/out" 2>&1 &
+    sig_pid=$!
+    stop_on_exit "$sig_pid"
+    read -r _ < "$sig_ready"
+    kill -s "$sig_name" -"$sig_pid"
+    status=0
+    wait "$sig_pid" || status=$?
+    if [ "$status" -ne "$sig_want" ]; then
+        echo "measure-test: --harness-build on $sig_name exited $status, not $sig_want:" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+    if grep -qE 'is void|the run held' "$work/out"; then
+        echo "measure-test: --harness-build on $sig_name printed a verdict:" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+    if [ "$(git -C "$target_checkout" worktree list --porcelain | grep -c '^worktree ')" -ne 1 ] \
+        || [ -n "$(ls -A "$measuring/tmp")" ]; then
+        echo "measure-test: --harness-build on $sig_name leaked its worktree or temp dir" >&2
+        failed=1
+    fi
+done
 : > "$target_checkout/stray"
 measured_with 2 "a run in a checkout with a file of its own" 0 \
     "suite-measure: not started: $target_checkout has changes of its own, so nothing is measured"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run a harness command or scenario through env.sh's harness"
+set -euo pipefail
+shopt -s inherit_errexit
+. "$(dirname "$0")/../scripts/env.sh"
+harness "$@"

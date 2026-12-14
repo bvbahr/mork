@@ -60,10 +60,10 @@ one source to two; for generated or shared definitions the check exercises the c
 | Files or sets | Check |
 | --- | --- |
 | `capi/src/` constants ↔ `core/src/` bounds | `const` assertions in `capi/src/{actors,lights,settings,state}.rs` |
-| `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `scripts/client-test.sh` other-digest client |
+| `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `harness run client-test` other-digest client |
 | `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
-| `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `scripts/client-test.sh` joins and content fetch |
+| `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
 | `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
 | Asset packs and stamp ↔ `scripts/env.sh` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
 | `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
@@ -82,6 +82,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `capi/src/walk_report.rs` ↔ `scripts/frame-players.sh#frames_walk_gates` | `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates` |
 | `core/src/predict/builds.rs#BuildReportLine` ↔ `scripts/frames.sh#frames_judge` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` |
 | `scripts/{test,budget,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,runs,stamp,verdict,wait}.rs` | `scripts/measure-test.sh`; `bundle_run_handles_every_run_in_the_harness_table`; `a_client_and_a_server_built_from_different_code_name_nothing` |
+| `tools/harness/src/layout.rs` ↔ `scripts/{env,deploy,trial}.sh` | `tools/harness/tests/checkout.rs` (`the_harness_layout_agrees_with_env_deploy_and_trial`) |
 
 ## The core's C API is a contract
 

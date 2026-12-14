@@ -157,17 +157,17 @@ step "rust tests" rust_tests
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
 # nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).
 step "rust doc tests" cargo test --doc --workspace --quiet
-step "client linux" scripts/client-test.sh linux
+step "client linux" harness run client-test linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
 drawn_step "window without assets" scripts/window-smoke.sh
 drawn_step "window ui" scripts/window-ui.sh
 drawn_step "window play" scripts/window-play.sh
-step "client asan" scripts/client-test.sh asan
+step "client asan" harness run client-test asan
 step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
-[ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
+[ "${MORK_WINE:-0}" != 1 ] || step "client windows" harness run client-test windows
 [ "${MORK_WINE:-0}" != 1 ] || step "unit windows" scripts/unit-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 

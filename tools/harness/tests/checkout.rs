@@ -1,5 +1,8 @@
 //! Agreements across the checkout, not between a build and whatever tools its host happens to have.
 
+#[allow(dead_code)] // checkout.rs checks only the path derivations and wine runner against env.sh.
+#[path = "../src/layout.rs"]
+mod layout;
 #[path = "checkout/uniforms.rs"]
 mod uniforms;
 #[path = "checkout/view.rs"]
@@ -187,4 +190,69 @@ fn bundle_run_handles_every_run_in_the_harness_table() {
         }
     }
     assert_eq!(dispatched, table, "bundle-run.sh's case arms and tools/harness/src/runs.rs differ");
+}
+
+/// The harness's layout (binaries, compiled content, wine runner, log-exclusion suffixes) agrees
+/// with `scripts/env.sh`, `scripts/deploy.sh` and `scripts/trial.sh` (PILLARS.md, Agreements).
+#[test]
+fn the_harness_layout_agrees_with_env_deploy_and_trial() {
+    let out = Path::new("/tmp/mork-layout-out");
+    let cargo = Path::new("/tmp/mork-layout-cargo");
+    let run_dir = Path::new("/tmp/mork-layout-run");
+    let layout = layout::Layout { out: out.to_path_buf(), cargo: cargo.to_path_buf(), run_dir: run_dir.to_path_buf() };
+    let script = r#"
+        set -euo pipefail
+        . scripts/env.sh
+        for v in linux asan windows; do
+            printf 'client %s %s\n' "$v" "$(client_binary "$v")"
+            printf 'other %s %s\n' "$v" "$(other_digest_client_binary "$v")"
+            printf 'server %s %s\n' "$v" "$(server_binary "$v")"
+        done
+        printf 'content %s\n' "$content_root"
+        printf 'wine %s\n' "$wine_runner"
+        printf 'player %s\n' "$(player_folder foo.log)"
+    "#;
+    let output = Command::new("bash")
+        .current_dir(root())
+        .env("MORK_OUT", out)
+        .env("CARGO_TARGET_DIR", cargo)
+        .env("MORK_RUN_DIR", run_dir)
+        .args(["-c", script, "scripts/env.sh"])
+        .output()
+        .expect("bash runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).expect("utf8");
+    let mut seen = BTreeMap::new();
+    for line in stdout.lines() {
+        let (key, value) = match line.split_once(' ') {
+            Some(("content", val)) => ("content".to_owned(), val),
+            Some(("wine", val)) => ("wine".to_owned(), val),
+            Some(("player", val)) => ("player".to_owned(), val),
+            Some((kind, rest)) => {
+                let (variant, val) = rest.split_once(' ').expect("variant and value");
+                (format!("{kind}:{variant}"), val)
+            }
+            None => panic!("unexpected line: {line}"),
+        };
+        assert!(seen.insert(key, value.to_owned()).is_none());
+    }
+    for variant in [layout::Variant::Linux, layout::Variant::Asan, layout::Variant::Windows] {
+        let v = variant.as_str();
+        assert_eq!(seen[&format!("client:{v}")], layout.client_binary(variant).to_str().unwrap());
+        assert_eq!(seen[&format!("other:{v}")], layout.other_digest_client_binary(variant).to_str().unwrap());
+        assert_eq!(seen[&format!("server:{v}")], layout.server_binary(variant).to_str().unwrap());
+    }
+    assert_eq!(seen["content"], layout.content_root().to_str().unwrap());
+    assert_eq!(seen["wine"], layout::wine_runner_line());
+    assert_eq!(seen["player"], format!("foo{}", layout::PLAYER_SUFFIX));
+
+    let data_exclude = format!("--exclude='*{}'", layout::DATA_SUFFIX);
+    let player_exclude = format!("--exclude='*{}'", layout::PLAYER_SUFFIX);
+    for (name, text) in [
+        ("scripts/deploy.sh", include_str!("../../../scripts/deploy.sh")),
+        ("scripts/trial.sh", include_str!("../../../scripts/trial.sh")),
+    ] {
+        assert!(text.contains(&data_exclude), "{name} missing {data_exclude}");
+        assert!(text.contains(&player_exclude), "{name} missing {player_exclude}");
+    }
 }

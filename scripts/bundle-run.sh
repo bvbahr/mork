@@ -75,7 +75,7 @@ case "$run" in
     dig) script=dig.sh ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
-    client-test) no_arguments "$@"; script=client-test.sh; set -- linux ;;
+    client-test) no_arguments "$@"; script=""; set -- run client-test linux ;;
     world) script=world.sh ;;
     # A trial a run, not one run with an argument, as deploy keeps one log folder a unit and run.
     trial-actors | trial-view | trial-players) no_arguments "$@"; script=trial.sh; set -- "${run#trial-}" ;;
@@ -89,7 +89,11 @@ budget_run_tell "$run" "$MORK_OUT/run"
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_run_wait "$run" "$MORK_MEASURE_LOCK"
 
 # When the connection that started the run drops, or the run is interrupted, nothing is left running.
-"$here/scripts/$script" "$@" &
+if [ -n "$script" ]; then
+    "$here/scripts/$script" "$@" &
+else
+    harness "$@" &
+fi
 child=$!
 trap 'kill_tree "$child"; exit 129' HUP INT TERM
 status=0

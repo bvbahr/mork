@@ -5,7 +5,7 @@ read_if:
   - you test a panic hook or crash log
 refs:
   - scripts/glibc-floor.sh
-  - scripts/client-test.sh
+  - tools/harness/src/run/client_test.rs
 ---
 
 # L-MVCDRJGC2CP2SOMY Some checks can only fail silently or be proven from outside the process

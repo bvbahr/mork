@@ -210,7 +210,7 @@ $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_di
 built="$dir/client$exe_suffix"
 
 # The headless client again, against a copy of the header that carries another digest, linked with
-# the same core: client-test.sh shows that it stops before the core writes anything.
+# the same core: `harness run client-test` shows that it stops before the core writes anything.
 other_include=$dir/other-digest-include
 mkdir -p "$other_include"
 digest=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")

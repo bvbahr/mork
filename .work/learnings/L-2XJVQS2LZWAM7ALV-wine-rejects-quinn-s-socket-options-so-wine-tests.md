@@ -5,6 +5,7 @@ read_if:
   - you rely on a wine run as proof for Windows networking
 refs:
   - scripts/env.sh
+  - tools/harness/src/layout.rs
   - core/src/net/socket.rs
 ---
 

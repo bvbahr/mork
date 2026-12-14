@@ -10,6 +10,9 @@
 
 use std::io;
 use std::os::fd::RawFd;
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::Exit;
 
@@ -91,6 +94,87 @@ pub fn signal(pid: u32, signal: Signal) {
     }
 }
 
+/// Sends the signal to the process group `pgid`; one that has already ended is not an error.
+pub fn signal_group(pgid: u32, signal: Signal) {
+    if let Ok(pgid) = libc::pid_t::try_from(pgid)
+        && pgid > 0
+    {
+        kill(-pgid, signal);
+    }
+}
+
+/// Whether any process in process group `pgid` still exists (including zombies) and belongs to
+/// this user. `EPERM` means another user reused the pgid, not that our group is still alive.
+pub fn group_alive(pgid: u32) -> bool {
+    let Ok(pgid) = libc::pid_t::try_from(pgid) else { return false };
+    if pgid <= 0 {
+        return false;
+    }
+    // SAFETY: `kill(-pgid, 0)` checks group existence without sending a signal or touching memory.
+    unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+static CAUGHT_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn record_signal(sig: libc::c_int) {
+    let _ = CAUGHT_SIGNAL.compare_exchange(0, sig, Ordering::SeqCst, Ordering::Relaxed);
+}
+
+/// Installs handlers for HUP, INT and TERM that record the first caught signal so wait loops stop
+/// and unwind supervised process groups before exiting `128 + n`.
+pub fn catch_signals() -> Result<(), Exit> {
+    // SAFETY: `libc::sigaction` is a C POD struct; zeroing initializes all padding and fields
+    // before we set `sa_sigaction`, `sa_mask` and `sa_flags`.
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = record_signal as *const () as libc::sighandler_t;
+    // SAFETY: `sigemptyset` initializes `sa_mask` before `sigaction` reads it.
+    if unsafe { libc::sigemptyset(&raw mut action.sa_mask) } != 0 {
+        return Err(Exit::fail(format!("harness: sigemptyset failed: {}", io::Error::last_os_error())));
+    }
+    action.sa_flags = 0;
+    for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: `action` is a valid `sigaction` with an async-signal-safe handler that only
+        // writes to `CAUGHT_SIGNAL`; `oldact` is null.
+        if unsafe { libc::sigaction(sig, &raw const action, std::ptr::null_mut()) } != 0 {
+            return Err(Exit::fail(format!("harness: cannot catch signal {sig}: {}", io::Error::last_os_error())));
+        }
+    }
+    Ok(())
+}
+
+/// The first HUP, INT or TERM signal caught after `catch_signals`, if any.
+pub fn caught_signal() -> Option<i32> {
+    let sig = CAUGHT_SIGNAL.load(Ordering::SeqCst);
+    (sig != 0).then_some(sig)
+}
+
+/// Exit status for a run ended by signal `sig` (`128 + n`, unjudged, nothing on stderr).
+pub fn signal_exit(sig: i32) -> Exit {
+    Exit::status(u8::try_from(128 + sig).unwrap_or(128))
+}
+
+/// Places the child in a process group of its own (`process_group(0)`) and asks the kernel to
+/// send it `SIGTERM` if the spawning thread exits (`PR_SET_PDEATHSIG`). Must be called from the
+/// main thread, as `PR_SET_PDEATHSIG` fires when the spawning thread ends.
+pub fn isolate_child(command: &mut Command) {
+    // SAFETY: `getpid` is always safe and reads no memory of this process's.
+    let parent = unsafe { libc::getpid() };
+    command.process_group(0);
+    // SAFETY: the `pre_exec` closure runs between `fork` and `exec` and calls only
+    // async-signal-safe syscalls (`prctl`, `getppid`, `_exit`) without allocating or locking.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                libc::_exit(128 + libc::SIGTERM);
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Makes this process the one the processes below it are given to when their parent ends
 /// (`PR_SET_CHILD_SUBREAPER`), so what a rung run leaves stays below its supervisor (trial/rung.rs
 /// `supervise`), which reaps it.
@@ -130,6 +214,40 @@ pub fn wait_any() -> Option<(u32, Ended)> {
             return None;
         }
     }
+}
+
+fn try_wait_target(target: libc::pid_t) -> Option<(u32, Ended)> {
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid writes the status to the integer it is given, which lives through the call.
+        let pid = unsafe { libc::waitpid(target, &raw mut status, libc::WNOHANG) };
+        if pid > 0 {
+            let how = if libc::WIFEXITED(status) {
+                Ended::Exit(libc::WEXITSTATUS(status))
+            } else {
+                Ended::Signal(libc::WTERMSIG(status))
+            };
+            return Some((pid.unsigned_abs(), how));
+        }
+        if pid == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+/// Reaps one ended child without blocking; `None` when no child has ended or none remains.
+pub fn try_wait_any() -> Option<(u32, Ended)> {
+    try_wait_target(-1)
+}
+
+/// Reaps one ended child in process group `pgid` without blocking; `None` when none has ended or
+/// none remains.
+pub fn try_wait_group(pgid: u32) -> Option<(u32, Ended)> {
+    let pgid = libc::pid_t::try_from(pgid).ok()?;
+    if pgid <= 0 {
+        return None;
+    }
+    try_wait_target(-pgid)
 }
 
 /// The CPU time the calling thread has used (`CLOCK_THREAD_CPUTIME_ID`); zero where it cannot be read.

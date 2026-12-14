@@ -330,13 +330,12 @@ pub fn logs_hold(logs: &Path, run: &str) -> Done {
     crate::trial::hold(logs)
 }
 
-/// What the suite's judgement weighs.
+/// What a run's judgement weighs.
 pub struct Judge<'a> {
     pub what: &'a str,
-    /// The suite's budget, in seconds.
-    pub limit: u64,
-    /// The seconds its counted steps took.
-    pub spent: u64,
+    /// `(limit, spent)` in seconds when the run is held to a single time budget; `None` when only
+    /// the measurement's void conditions are judged (e.g. `suite-measure.sh --harness-build`).
+    pub budget: Option<(u64, u64)>,
     pub stamp: &'a Path,
     /// Others' limit, in percent.
     pub others: f64,
@@ -346,35 +345,49 @@ pub struct Judge<'a> {
     pub status: u8,
 }
 
-/// The suite's judgement of its run off CI on any exit but one by a signal, which is not judged; it
-/// ends with the verdict. Only a run that held the lock exclusively is measured. One that is not and
-/// passed says on one line that its time is not judged and how to have it judged; any that is not
-/// leaves its exit to its tests. A measured run counts when its stamp holds, keeps to `powersave` and
-/// keeps to `quiet` (`why_void`); it then fails as its tests did, saying that its failure counts, or
-/// passes or fails on its time. One that misses any is void, a failed one too, whose failure is then
-/// not judged. The lock is checked here, not read from the stamp, as only the run's own process tree
-/// can tell who holds it.
+/// The judgement of a run off CI on any exit but one by a signal, which is not judged; it ends
+/// with the verdict. When `budget` is `Some((limit, spent))`, only a run that held the lock
+/// exclusively is measured: an unmeasured pass says on one line that its time is not judged and
+/// how to have it judged, and an unmeasured failure leaves its exit to its tests. When `budget` is
+/// `None`, the run is always a measured run and missing the exclusive lock voids it. A measured
+/// run counts when its stamp holds, keeps to `powersave` and keeps to `quiet` (`why_void`); it
+/// then fails as its tests did, saying that its failure counts, or passes (and checks `budget`, if
+/// any). One that misses any is void, a failed one too, whose failure is then not judged. The lock
+/// is checked here, not read from the stamp, as only the run's own process tree can tell who holds
+/// it.
 pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
-    let Judge { what, limit, spent, stamp, others, lock, status } = *judge;
+    let Judge { what, budget, stamp, others, lock, status } = *judge;
     let failed = if status == 0 { Ok(()) } else { Err(Exit::status(status)) };
-    if status == 0 {
-        took(what, spent, limit, out)?;
-        if lock.is_empty() {
-            writeln!(
-                out,
-                "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a judged run: name it in the host's mise config, then mise run test --measured"
-            )?;
-            return Ok(());
+    if let Some((limit, spent)) = budget {
+        if status == 0 {
+            took(what, spent, limit, out)?;
+            if lock.is_empty() {
+                writeln!(
+                    out,
+                    "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a judged run: name it in the host's mise config, then mise run test --measured"
+                )?;
+                return Ok(());
+            }
+            if !lock::measured(lock) {
+                writeln!(
+                    out,
+                    "time not judged: not run under {lock} exclusively; for a judged run: mise run test --measured"
+                )?;
+                return Ok(());
+            }
+        } else if !lock::measured(lock) {
+            return failed;
         }
-        if !lock::measured(lock) {
-            writeln!(
-                out,
-                "time not judged: not run under {lock} exclusively; for a judged run: mise run test --measured"
-            )?;
-            return Ok(());
+    } else if lock.is_empty() || !lock::measured(lock) {
+        let mut why = if lock.is_empty() {
+            "it did not hold a measurement lock exclusively".to_owned()
+        } else {
+            format!("it did not hold {lock} exclusively")
+        };
+        if status != 0 {
+            why = format!("{why}, so its failure (exit {status}) is not judged");
         }
-    } else if !lock::measured(lock) {
-        return failed;
+        return Err(void(out, what, &why));
     }
     writeln!(out, "the run held {lock} exclusively")?;
     let why = why_void(stamp, others, Measured::Yes, out)?;
@@ -389,7 +402,10 @@ pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
         writeln!(out, "{what} counts, and failed (exit {status})")?;
         return failed;
     }
-    over(what, spent, limit)
+    match budget {
+        Some((limit, spent)) => over(what, spent, limit),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -464,7 +480,7 @@ pub(crate) mod tests {
         let (lock, _held) = held_lock(&folder, hold);
         let lock = if named { lock.to_string_lossy().into_owned() } else { String::new() };
         let mut said = Vec::new();
-        let judge = Judge { what: "the run", limit: 120, spent, stamp, others: 7.0, lock: &lock, status };
+        let judge = Judge { what: "the run", budget: Some((120, spent)), stamp, others: 7.0, lock: &lock, status };
         let exited = judge_exit(super::judge(&judge, &mut said));
         let said = String::from_utf8(said).unwrap();
         let want = match verdict {
@@ -537,6 +553,35 @@ pub(crate) mod tests {
         judged(&Void, "beside busy others whose tests failed", 60, 100, &busy, &Exclusive, true);
         judged(&Void, "off powersave whose tests failed", 60, 100, &performance, &Exclusive, true);
         judged(&Unjudged, "not holding the lock whose tests failed", 60, 100, &busy, &None, true);
+    }
+
+    #[test]
+    fn a_measured_run_without_a_single_budget_is_judged_for_void_conditions_alone() {
+        let work = work("judge-no-budget");
+        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
+        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
+        let unknown_power = unknown_power(&work);
+        let (lock, file) = held_lock(&work, &Hold::Exclusive);
+        let lock_str = lock.to_string_lossy().into_owned();
+        let run = |stamp: &Path, lock: &str, status: u8| -> (u8, String) {
+            let mut said = Vec::new();
+            let j = Judge { what: "harness build", budget: None, stamp, others: 7.0, lock, status };
+            let code = judge_exit(super::judge(&j, &mut said));
+            (code, String::from_utf8(said).unwrap())
+        };
+        let (code, said) = run(&counts, &lock_str, 0);
+        assert_eq!(code, 0, "{said}");
+        assert!(!said.contains("s budget"), "no budget line expected: {said}");
+        assert!(said.contains("the run held "), "{said}");
+        assert_eq!(run(&busy, &lock_str, 0).0, VOID, "busy host is void");
+        assert_eq!(run(&performance, &lock_str, 0).0, VOID, "non-powersave is void");
+        assert_eq!(run(&unknown_power, &lock_str, 0).0, VOID, "changed power/governor is void");
+        assert_eq!(run(&counts, &lock_str, 101).0, 101, "quiet failure keeps its exit");
+        assert_eq!(run(&busy, &lock_str, 101).0, VOID, "busy failure is void");
+        file.unlock().unwrap();
+        assert_eq!(run(&counts, &lock_str, 0).0, VOID, "missing exclusive lock is void");
+        assert_eq!(run(&counts, "", 0).0, VOID, "empty lock is void");
     }
 
     fn unknown_power(folder: &Path) -> std::path::PathBuf {

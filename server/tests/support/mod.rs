@@ -60,7 +60,7 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
 /// it, so no test can read it back: a test that survives is the proof it stayed empty, and the C
-/// client's crash scenario (`scripts/client-test.sh`) is the one that proves the log is written.
+/// client's crash scenario (`harness run client-test`) is the one that proves the log is written.
 fn crash_log_path() -> PathBuf {
     std::env::temp_dir().join(format!("scenario-crash-{}.log", std::process::id()))
 }

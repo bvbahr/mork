@@ -1,0 +1,253 @@
+//! Supervised `mork-server` and headless `mork-client` lifecycle: starting a server and waiting
+//! for its `listening` line, ending it and checking its `sessions:` counts, cleaning up its
+//! temporary `-data` folder on drop, and joining a headless player.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::Exit;
+use crate::layout::{DATA_SUFFIX, Layout, Variant};
+use crate::process::{LineWait, Process, WaitOutcome, read_log};
+
+/// How long a server has to print its `listening <addr>` line (`env.sh`'s `server_log_address`).
+const SERVER_START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a headless player has to print its `joined` line (`env.sh`'s `player_join_seconds`).
+pub const PLAYER_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Expected session counts on a server's `sessions:` summary line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sessions {
+    pub started: u32,
+    pub clean: u32,
+    pub declined: u32,
+    pub lost: u32,
+}
+
+/// Where a server stores its world and key data.
+pub enum DataDir {
+    /// Created beside the server log with the `-data` suffix and removed on drop.
+    #[allow(dead_code)] // Used by server.rs unit tests and later harness-process steps (S3+).
+    Temporary,
+    /// Caller-managed directory (not removed on drop).
+    Provided(PathBuf),
+}
+
+/// Parameters for starting a supervised server.
+pub struct ServerOptions<'a> {
+    pub variant: Variant,
+    pub log: &'a Path,
+    pub content: &'a Path,
+    pub sessions: u32,
+    pub listen: &'a str,
+    pub data: DataDir,
+    pub guard: Duration,
+}
+
+/// A temporary directory removed on drop (placed after `Process` on `Server` so the server is
+/// stopped and reaped before its data folder is deleted).
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A running `mork-server` owned by the supervisor. Dropping it stops the server and removes any
+/// temporary data directory it created.
+pub struct Server {
+    process: Process,
+    log: PathBuf,
+    address: String,
+    guard: Duration,
+    #[allow(dead_code)] // Held for its Drop implementation, after `process` drops.
+    temp_data: Option<TempDir>,
+}
+
+impl Server {
+    /// Starts the server, empties its log first, and waits up to `SERVER_START_TIMEOUT` for its
+    /// `listening <addr>` line. On failure, stops the process and returns the log in the error.
+    pub fn start(layout: &Layout, options: &ServerOptions<'_>) -> Result<Self, Exit> {
+        let (data_dir, temp_data) = match &options.data {
+            DataDir::Temporary => {
+                let dir = temp_data_dir(options.log)?;
+                (dir.clone(), Some(TempDir(dir)))
+            }
+            DataDir::Provided(dir) => (dir.clone(), None),
+        };
+        let mut command = Layout::command(options.variant, &layout.server_binary(options.variant));
+        command
+            .arg("--listen")
+            .arg(options.listen)
+            .arg("--sessions")
+            .arg(options.sessions.to_string())
+            .arg("--content")
+            .arg(options.content)
+            .arg("--data")
+            .arg(&data_dir);
+        let mut process = Process::spawn_logged(&mut command, options.log)?;
+        let waited = process.wait_for_line(options.log, SERVER_START_TIMEOUT, |line| {
+            line.strip_prefix("listening ").and_then(|rest| rest.split_whitespace().next()).map(str::to_owned)
+        })?;
+        match waited {
+            LineWait::Found(address) => {
+                Ok(Self { process, log: options.log.to_owned(), address, guard: options.guard, temp_data })
+            }
+            LineWait::ProcessEnded { log } => {
+                Err(Exit::fail(format!("server did not start (exited early); log:\n{log}")))
+            }
+            LineWait::TimedOut { log } => {
+                Err(Exit::fail(format!("server did not start within {SERVER_START_TIMEOUT:?}; log:\n{log}")))
+            }
+        }
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    pub fn log(&self) -> &Path {
+        &self.log
+    }
+
+    /// Reads the `key <fingerprint>` line the server logged.
+    pub fn logged_key(&self) -> Option<String> {
+        read_log(&self.log).lines().find_map(|line| line.strip_prefix("key ").map(str::to_owned))
+    }
+
+    /// Waits for the server to exit cleanly within its guard and checks its `sessions:` line when
+    /// `expected` is given.
+    pub fn end(mut self, expected: Option<Sessions>) -> Result<(), Exit> {
+        match self.process.wait_within(self.guard)? {
+            WaitOutcome::Exited(status) if status.success() => {}
+            WaitOutcome::Exited(status) => {
+                let log = read_log(&self.log);
+                return Err(Exit::fail(format!("the server failed ({status}):\n{log}")));
+            }
+            WaitOutcome::TimedOut => {
+                let log = read_log(&self.log);
+                return Err(Exit::fail(format!("the server did not end within {:?}:\n{log}", self.guard)));
+            }
+        }
+        if let Some(s) = expected {
+            let want =
+                format!("sessions: started {} clean {} declined {} lost {}", s.started, s.clean, s.declined, s.lost);
+            let log = read_log(&self.log);
+            if !log.lines().any(|line| line.starts_with(&want)) {
+                return Err(Exit::fail(format!(
+                    "the server did not count {} started, {} clean, {} declined, {} lost:\n{log}",
+                    s.started, s.clean, s.declined, s.lost
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Stops and reaps the server immediately (via `Process::drop`, followed by `TempDir::drop`).
+    pub fn stop(self) {
+        drop(self);
+    }
+}
+
+/// A headless player process joined to a server. Dropping it stops and reaps the process group.
+pub struct Player {
+    process: Process,
+}
+
+impl Player {
+    /// Empties `player_dir` and `log`, starts the headless client against `address`, and waits up
+    /// to `PLAYER_JOIN_TIMEOUT` for a `joined` line.
+    pub fn join(
+        layout: &Layout,
+        variant: Variant,
+        log: &Path,
+        player_dir: &Path,
+        content: &Path,
+        address: &str,
+        extra_args: &[&str],
+    ) -> Result<Self, Exit> {
+        let _ = fs::remove_dir_all(player_dir);
+        let mut command = Layout::command(variant, &layout.client_binary(variant));
+        command.arg("--content").arg(content).arg("--player").arg(player_dir).args(extra_args).arg(address);
+        let mut process = Process::spawn_logged(&mut command, log)?;
+        let waited =
+            process.wait_for_line(log, PLAYER_JOIN_TIMEOUT, |line| line.starts_with("joined").then_some(()))?;
+        match waited {
+            LineWait::Found(()) => Ok(Self { process }),
+            LineWait::ProcessEnded { log: text } => {
+                Err(Exit::fail(format!("the player logging to {} exited before joining:\n{text}", log.display())))
+            }
+            LineWait::TimedOut { log: text } => Err(Exit::fail(format!(
+                "the player logging to {} did not join within {} s:\n{text}",
+                log.display(),
+                PLAYER_JOIN_TIMEOUT.as_secs()
+            ))),
+        }
+    }
+
+    /// Ends the player abruptly with `SIGKILL` and reaps it.
+    pub fn kill_now(mut self) {
+        self.process.kill_now();
+    }
+}
+
+/// Creates a unique temporary server data folder beside `log` ending in `-data`.
+fn temp_data_dir(log: &Path) -> Result<PathBuf, Exit> {
+    let base = log.to_str().and_then(|s| s.strip_suffix(".log")).map_or_else(|| log.to_owned(), PathBuf::from);
+    let pid = std::process::id();
+    for attempt in 0..1000u32 {
+        let candidate = PathBuf::from(format!("{}-{pid}-{attempt}{DATA_SUFFIX}", base.display()));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(Exit::fail(format!("harness: could not create a temporary data directory beside {}", log.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn temporary_server_data_dir_has_data_suffix_and_is_removed_on_drop() {
+        let work = std::env::temp_dir().join(format!("mork-harness-{}-server-temp", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        let out = work.join("out");
+        let cargo = work.join("cargo");
+        let run_dir = work.join("run");
+        fs::create_dir_all(cargo.join("release")).unwrap();
+        fs::create_dir_all(out.join("content/base")).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let server_bin = cargo.join("release/mork-server");
+        fs::write(&server_bin, "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n").unwrap();
+        fs::set_permissions(&server_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone() };
+        let log = run_dir.join("server-temp.log");
+        let server = Server::start(
+            &layout,
+            &ServerOptions {
+                variant: Variant::Linux,
+                log: &log,
+                content: &out.join("content/base"),
+                sessions: 1,
+                listen: "127.0.0.1:0",
+                data: DataDir::Temporary,
+                guard: Duration::from_secs(5),
+            },
+        )
+        .unwrap();
+        assert_eq!(server.address(), "127.0.0.1:4444");
+        let temp_dir = server.temp_data.as_ref().expect("temporary data dir created").0.clone();
+        assert!(temp_dir.to_str().unwrap().ends_with(DATA_SUFFIX));
+        assert!(temp_dir.is_dir());
+        drop(server);
+        assert!(!temp_dir.exists(), "temporary data dir removed on drop");
+        let _ = fs::remove_dir_all(&work);
+    }
+}

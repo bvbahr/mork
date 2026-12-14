@@ -3,7 +3,8 @@ date: 2026-12-08
 read_if:
   - you test the player's folder or the environment under wine
 refs:
-  - scripts/client-test.sh
+  - tools/harness/src/run/client_test.rs
+  - tools/harness/src/layout.rs
   - scripts/env.sh
 ---
 

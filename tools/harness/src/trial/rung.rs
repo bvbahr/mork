@@ -4,7 +4,6 @@
 //! when it exits or passes the cap, and its outcome read from its exit and its logs. The void verdict is the
 //! rung run's own (the limits slice's DESIGN.md, Shape); the driver reads it from the exit code.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -14,11 +13,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::process::Find;
 use crate::sys::{Ended, Signal};
 use crate::trial::logs::{self, Grounds, Logs, Unwhole, Verdict};
 use crate::trial::plan::{Kind, Plan, Trial};
 use crate::trial::walk::{Outcome, Rungs};
-use crate::{Exit, machine, sys, verdict};
+use crate::{Exit, sys, verdict};
 
 /// What a rung of the trial runs, and the names its run gives its logs.
 struct Script {
@@ -135,82 +135,6 @@ fn memory_available() -> Result<u64, Exit> {
         .find_map(|line| line.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok())
         .map(|kib| kib * 1024)
         .ok_or_else(|| Exit::fail("trial: /proc/meminfo gives no MemAvailable"))
-}
-
-/// How a pass finds a process and every process below it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Find {
-    /// Down the kernel's list of each thread's children (`/proc/<pid>/task/<tid>/children`), reading
-    /// only the run's processes and threads.
-    Children,
-    /// Over every process's parent in `/proc` (`Table`), where the kernel keeps no such list, as it
-    /// does only when built with `CONFIG_PROC_CHILDREN`.
-    Scan,
-}
-
-impl Find {
-    /// The way this machine's kernel allows.
-    fn available() -> Self {
-        if Path::new("/proc/thread-self/children").exists() { Self::Children } else { Self::Scan }
-    }
-
-    /// The process, while it is there, and every process below it, as `/proc` gives them now.
-    fn tree(self, root: u32) -> BTreeSet<u32> {
-        let mut found = BTreeSet::new();
-        match self {
-            Self::Children => children_tree(root, &mut found),
-            Self::Scan => Table::read().tree(root, &mut found),
-        }
-        found
-    }
-}
-
-/// A child is on the list of the thread that started it, so every thread's list is read.
-fn children_tree(root: u32, found: &mut BTreeSet<u32>) {
-    let Ok(threads) = fs::read_dir(format!("/proc/{root}/task")) else { return };
-    if !found.insert(root) {
-        return;
-    }
-    for thread in threads.filter_map(Result::ok) {
-        let Ok(children) = fs::read_to_string(thread.path().join("children")) else { continue };
-        // The kernel writes only pids there, so every word parses.
-        for child in children.split_whitespace().filter_map(|child| child.parse().ok()) {
-            children_tree(child, found);
-        }
-    }
-}
-
-/// The machine's processes as one pass over `/proc` read them: which are there, and each one's
-/// children.
-struct Table {
-    there: BTreeSet<u32>,
-    children: BTreeMap<u32, Vec<u32>>,
-}
-
-impl Table {
-    fn read() -> Self {
-        let mut table = Self { there: BTreeSet::new(), children: BTreeMap::new() };
-        for entry in fs::read_dir("/proc").into_iter().flatten().filter_map(Result::ok) {
-            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else { continue };
-            if let Some(parent) = machine::parent(pid) {
-                table.children.entry(parent).or_default().push(pid);
-                table.there.insert(pid);
-            }
-        }
-        table
-    }
-
-    fn children(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
-        self.children.get(&pid).into_iter().flatten().copied()
-    }
-
-    fn tree(&self, root: u32, found: &mut BTreeSet<u32>) {
-        if self.there.contains(&root) && found.insert(root) {
-            for child in self.children(root) {
-                self.tree(child, found);
-            }
-        }
-    }
 }
 
 /// The file in a rung run's folder its supervisor says how the run ended in: `exit <code>` or `signal
@@ -522,6 +446,7 @@ impl Rungs for Runner<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::io::{BufRead, BufReader};
 
     /// A void view rung run whose window never opened is the join's cap, and one whose window closed

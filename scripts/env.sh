@@ -118,11 +118,13 @@ variant_dir() { echo "$out/$1"; }
 # glue above all, call it dozens of times.
 harness() {
     if [ -f "$here/Cargo.toml" ] && [ -n "${MORK_HARNESS:-}" ]; then
-        MORK_ROOT=$here "$MORK_HARNESS" "$@"
+        MORK_ROOT=$here MORK_OUT=$out CARGO_TARGET_DIR=$cargo_dir MORK_RUN_DIR=$run_dir "$MORK_HARNESS" "$@"
     elif [ -f "$here/Cargo.toml" ]; then
-        MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"
+        MORK_ROOT=$here MORK_OUT=$out CARGO_TARGET_DIR=$cargo_dir MORK_RUN_DIR=$run_dir \
+            cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"
     else
-        MORK_ROOT=$here "$(variant_dir linux)/mork-harness" "$@"
+        MORK_ROOT=$here MORK_OUT=$out CARGO_TARGET_DIR=$cargo_dir MORK_RUN_DIR=$run_dir \
+            "$(variant_dir linux)/mork-harness" "$@"
     fi
 }
 
@@ -154,11 +156,6 @@ wine_runner="env WINEDEBUG=-all MORK_PLAIN_UDP=1 wine"
 # variant_runner <variant>: what a variant's binary runs under: wine_runner for windows, nothing
 # for the others, which run as they are.
 variant_runner() { [ "$1" != windows ] || echo "$wine_runner"; }
-# wine_path <path>: the Windows form of a path, for a command line read under wine.
-wine_path() {
-    # shellcheck disable=SC2086 # the runner is a command line
-    $wine_runner winepath -w "$1"
-}
 
 # The headless client's binary for a variant.
 client_binary() {

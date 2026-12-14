@@ -1,4 +1,4 @@
-// The server of client-test.sh's abrupt ends: a session that ends abruptly is counted lost sooner,
+// The server of client-test's (`harness run client-test`) abrupt ends: a session that ends abruptly is counted lost sooner,
 // so the scenario does not wait the base set's while for it.
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';

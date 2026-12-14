@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -141,4 +141,138 @@ fn a_supervisor_that_cannot_say_how_the_run_ended_fails_only_once_all_are_reaped
     let output = supervise(&work, &work.file("no-such-folder/run.ended"), &work.leaving("exit 0"));
     assert!(!output.status.success(), "the failure to say it is kept");
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be said"), "{output:?}");
+}
+
+/// Writes an executable script at `path`.
+fn write_script(path: &Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("script parent dir");
+    }
+    fs::write(path, body).expect("script written");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("script chmod");
+}
+
+/// Builds a minimal stand-in checkout/bundle layout for `harness run client-test linux` with a
+/// passing `client-other-digest` and the caller's stand-in `mork-server` script.
+fn standin_client_test_layout(work: &Work, server_script: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let out = work.file("out");
+    let cargo = work.file("cargo");
+    let run_dir = work.file("run");
+    fs::create_dir_all(out.join("content/base")).expect("base content dir");
+    fs::create_dir_all(out.join("content/short-view-distance")).expect("short-view-distance dir");
+    fs::create_dir_all(&run_dir).expect("run dir");
+    write_script(
+        &out.join("linux/client-other-digest"),
+        "#!/bin/sh\nprintf \"the core's header carries a different digest from this program's (result 8)\\n\"\nexit 1\n",
+    );
+    write_script(&cargo.join("release/mork-server"), server_script);
+    (out, cargo, run_dir)
+}
+
+/// Reads lines from `told` until both `server <pid>` and `grandchild <pid>` have been announced.
+fn read_server_and_grandchild(told: &mut fs::File) -> (String, String) {
+    let (mut said, mut buf) = (String::new(), [0u8; 128]);
+    let started = Instant::now(); // wall: guard
+    loop {
+        match told.read(&mut buf) {
+            Ok(0) => {}
+            Ok(count) => said.push_str(std::str::from_utf8(&buf[..count]).expect("fifo utf8")),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => panic!("fifo read failed: {error}"),
+        }
+        let server = said.lines().find_map(|line| line.strip_prefix("server ")).map(str::to_owned);
+        let grandchild = said.lines().find_map(|line| line.strip_prefix("grandchild ")).map(str::to_owned);
+        if let (Some(s), Some(g)) = (server, grandchild) {
+            return (s, g);
+        }
+        assert!(started.elapsed() < HANG, "stand-in never announced pids; saw {said:?}"); // wall: guard
+        std::thread::sleep(Duration::from_millis(10)); // wall: pace
+    }
+}
+
+/// A supervised run signalled mid-run with HUP, INT or TERM stops its process group, reaps any
+/// detached grandchild it adopted, removes its temporary server data, exits 128+n, and writes no
+/// verdict.
+#[test]
+fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes_no_verdict() {
+    for (sig_name, sig_num) in [("HUP", libc::SIGHUP), ("INT", libc::SIGINT), ("TERM", libc::SIGTERM)] {
+        let work = Work::new(&format!("signal-{sig_name}"));
+        let told_path = work.told.display();
+        let server_script = format!(
+            "#!/bin/sh\n\
+             (env -i setsid sh -c 'echo grandchild $$ 1<> {told_path}; exec sleep 60' >/dev/null 2>&1 </dev/null &)\n\
+             echo server $$ 1<> {told_path}\n\
+             exec sleep 60\n"
+        );
+        let (out, cargo, run_dir) = standin_client_test_layout(&work, &server_script);
+        let mut told_fifo =
+            fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(&work.told).expect("open told fifo");
+        let harness = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
+            .args(["run", "client-test", "linux"])
+            .env("MORK_ROOT", &work.folder)
+            .env("MORK_OUT", &out)
+            .env("CARGO_TARGET_DIR", &cargo)
+            .env("MORK_RUN_DIR", &run_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("harness spawns");
+        let harness_pid = harness.id().to_string();
+        let (server_pid, grandchild_pid) = read_server_and_grandchild(&mut told_fifo);
+        assert!(Path::new(&format!("/proc/{server_pid}")).exists(), "server {server_pid} running before {sig_name}");
+        assert!(
+            Path::new(&format!("/proc/{grandchild_pid}")).exists(),
+            "grandchild {grandchild_pid} running before {sig_name}"
+        );
+
+        let sent = Command::new("kill").args(["-s", sig_name, &harness_pid]).status().expect("kill runs");
+        assert!(sent.success(), "kill -s {sig_name} {harness_pid}");
+
+        let output = harness.wait_with_output().expect("harness exits");
+        assert_eq!(
+            output.status.code(),
+            Some(128 + sig_num),
+            "{sig_name}: expected exit {}, got {:?}; stderr={}",
+            128 + sig_num,
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty(), "{sig_name}: unexpected stderr: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(!Path::new(&format!("/proc/{server_pid}")).exists(), "{sig_name}: server {server_pid} still running");
+        assert!(
+            !Path::new(&format!("/proc/{grandchild_pid}")).exists(),
+            "{sig_name}: grandchild {grandchild_pid} still running"
+        );
+        assert!(
+            !run_dir.join("client-linux/client-test-data").exists(),
+            "{sig_name}: temporary server data folder left behind"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains("void") && !stdout.contains("verdict"),
+            "{sig_name}: unexpected verdict in stdout: {stdout}"
+        );
+    }
+}
+
+/// A server that exits before printing `listening` fails at once and includes its log in the error.
+#[test]
+fn a_failed_server_start_says_why_with_its_log() {
+    let work = Work::new("failed-start");
+    let (out, cargo, run_dir) = standin_client_test_layout(
+        &work,
+        "#!/bin/sh\nprintf 'cannot bind 127.0.0.1:0: address in use\\r\\n' >&2\nexit 1\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
+        .args(["run", "client-test", "linux"])
+        .env("MORK_ROOT", &work.folder)
+        .env("MORK_OUT", &out)
+        .env("CARGO_TARGET_DIR", &cargo)
+        .env("MORK_RUN_DIR", &run_dir)
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server did not start (exited early)"), "stderr missing early-exit reason: {stderr}");
+    assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
 }

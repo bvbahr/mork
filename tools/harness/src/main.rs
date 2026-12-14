@@ -12,12 +12,16 @@
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
 
 mod identity;
+mod layout;
 mod ledger;
 mod lock;
 mod machine;
+mod process;
 mod profile;
+mod run;
 mod runs;
 mod scenarios;
+mod server;
 mod sizes;
 mod stamp;
 mod suite_times;
@@ -84,7 +88,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   logs-hold <logs folder> <run>
                                fails unless the logs hold a complete stamp, or say the run measures nothing
   judge <what> <limit in seconds> <seconds spent> <stamp> <others' limit in percent> <lock file> <status>
-                               the suite's judgement of its run; exits with the verdict
+  judge <what> <stamp> <others' limit in percent> <lock file> <status>
+                               the suite's judgement of its run (or, without a budget, a measured run's
+                               void judgement alone); exits with the verdict
   budget <what> <seconds spent> <limit in seconds>
                                says what a run took of its budget, and fails when it took more
   trial run <actors|view|players> <folder>
@@ -135,7 +141,10 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                pinned target against it, from nextest's junit report, against main's,
                                newest first
   suite-targets <targets> <junit>
-                               fails unless each test with a pinned target ran within it";
+                               fails unless each test with a pinned target ran within it
+  run client-test <linux|asan|windows>
+                               drives the headless C client against a real server across the session
+                               scenarios under the harness supervisor";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -157,7 +166,7 @@ impl Exit {
     }
 
     /// A command used wrongly: the usage, and status 2.
-    fn usage() -> Self {
+    pub(crate) fn usage() -> Self {
         Self { status: 2, said: Some(USAGE.into()) }
     }
 }
@@ -235,8 +244,18 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["judge", what, limit, spent, file, others, lock, status] => verdict::judge(
             &verdict::Judge {
                 what,
-                limit: parse(limit)?,
-                spent: parse(spent)?,
+                budget: Some((parse(limit)?, parse(spent)?)),
+                stamp: Path::new(file),
+                others: parse(others)?,
+                lock,
+                status: parse(status)?,
+            },
+            out,
+        ),
+        ["judge", what, file, others, lock, status] => verdict::judge(
+            &verdict::Judge {
+                what,
+                budget: None,
                 stamp: Path::new(file),
                 others: parse(others)?,
                 lock,
@@ -278,6 +297,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["suite-targets", targets, run] => {
             suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
+        ["run", rest @ ..] => run::dispatch(rest, out),
         _ => Err(Exit::usage()),
     }
 }
@@ -379,6 +399,9 @@ mod tests {
         let (status, out, _) = called(&["judge", "the suite", "120", "100", stamp, "7", lock, "0"]);
         assert_eq!(status, verdict::VOID, "{out}");
         assert!(out.contains("the suite is void, neither pass nor fail: its stamp does not hold"), "{out}");
+        let (status, out, _) = called(&["judge", "harness build", stamp, "7", lock, "0"]);
+        assert_eq!(status, verdict::VOID, "{out}");
+        assert!(out.contains("harness build is void, neither pass nor fail: its stamp does not hold"), "{out}");
 
         // runs <--list|--measurements|--drawn|--recorded> and runs measures <run>
         let (status, out, _) = called(&["runs", "--recorded"]);
@@ -393,6 +416,13 @@ mod tests {
             (0, "doll-grounded is not judged, as it measures nothing: its window was short\n")
         );
         assert_eq!(called(&["run-verdict", "unknown-run", stamp, "", ""]).0, 2, "an unknown run");
+
+        let (status, _, said) = called(&["run"]);
+        assert_eq!(status, 2, "run with no subcommand");
+        assert!(said.starts_with("usage: harness"), "expected usage on stderr, got {said:?}");
+        let (status, _, said) = called(&["run", "client-test", "bogus"]);
+        assert_eq!(status, 2, "run client-test with unknown variant");
+        assert!(said.contains("unknown variant 'bogus'"), "expected variant error on stderr, got {said:?}");
     }
 
     #[test]
