@@ -69,6 +69,7 @@ Ready for re-review after addressing review findings.
   - `mise run check`: pass (25 s of 60 s budget)
   - `mise run analysis`: pass (31 s of 60 s budget: core header 1 s, C analysis 19 s, shell analysis 12 s)
   - `mise run test`: pass (153 s of 151 s budget, unmeasured; 1190 Rust tests in 68 s, 1564 unit-test checks linux+asan, 628/631 ui-test checks, window-smoke/ui/play all green; `server/tests/servers.txt` unchanged at 51 entries)
+- merged as db5940b3: CI 49303589221 green (check 29 s, analysis 31 s, suite 121 s); measured run on 51e9a62e 115 s of 151 s (other CPU 3.1/2.7 %); carbon review fix-first, fixed in c4740e1d; merged tree check 42 s, analysis 34 s, test 140 s (build host loaded)
 
 ## Harvest
 - [ ] perf: no performance surface; `WalkReport` is an inline fixed-size struct in `CoreApi` (zero heap allocation, `D-PSG42SGCEEZ762OS`), `observe` does one `u64` tick check per pump/walk, and formatting runs once at visit/window end into fixed stack buffers (`MORK_WALK_REPORT_BYTES`, `MORK_BUILDS_REPORT_BYTES`).

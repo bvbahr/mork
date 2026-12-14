@@ -46,6 +46,7 @@ Neon codes it on its branch, then carbon reviews.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- measured run on 120d0b7e FAILED: walk.rs:805 'airborne pillar place under oneself must be predicted Landed' at 19.3 s on the measuring host (passed 20/20 on the build host, CI green); review fix-first (Must: stop_and_settle exits on a stale snapshot); sent back to neon
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
