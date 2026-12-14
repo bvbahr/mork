@@ -102,3 +102,4 @@ the harness's build baseline on the measuring host if Q5 says so.
 - 2026-12-14 initialized
 - 2026-12-14 planned at 3298c05b: PLAN.md's nine steps (S1 to S9), the records each touches, and eight questions for the owner
 - 2026-12-14 plan reviewed (approve with changes: 4 Must, 5 Should, 3 Nit); revised at d07ff4d7: wine_runner stays, every caller and test of what a step deletes is named in it, guards per Q4 in every step, path handoff and the bundle's layout held by a test, a shared stamped-run gate, records widened to backlog, open units and comments
+- 2026-12-14 plan re-reviewed (approve with changes: 1 Should, 3 Nit); revised at 140dc934: Q4's client span covers view.json's and ui-screen's spans, S1 keeps client-test's guards and S2 replaces them, every supervised run adopts orphans, the build baseline is taken on S1's base commit, and pitch, walkers and action get a short idle timeout

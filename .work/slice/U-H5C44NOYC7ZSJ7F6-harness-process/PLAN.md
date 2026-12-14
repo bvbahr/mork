@@ -2,7 +2,7 @@
 
 Harness step 2 (task/harness-language's DESIGN.md, Migration 2; `dp dig U-TVC5SXMRLGBEEUFG`): env.sh's process
 layer becomes the harness's supervisor, and every script that uses it moves with it. Read at 3298c05b, revised
-after the plan review at d07ff4d7. Which owner call shapes which step: Q1, Q2 and Q7 shape S1; Q4 shapes S1 to S4,
+after the plan review at d07ff4d7. Which owner call shapes which step: Q1, Q2 and Q7 shape S1; Q4 shapes S2 to S4,
 S7 and S8; Q3 decides whether S6 runs; Q6 shapes S8; Q5 shapes S1 and S9; Q8 shapes how the steps are cut.
 
 ## What moves, as the tree is today
@@ -37,14 +37,17 @@ name and its arguments. kill_tree stays with it. scenarios, scenario-world, worl
   dated review files are history and stay.
 - A moved run's arguments stay as bundle-run.sh takes them today: `frame [ticks [set]]`,
   `frame-unsynced [ticks|set]`, `crowd [actors]`, `dig [ticks]` (and its `builds:` line), `ui-screen [frames]`,
-  `shot [path]`; every other run refuses arguments.
-- Guards (hang deadlines) come from where Q4 says, in every step that moves a process with a guard; a moved
-  run carries no literal guard.
+  `shot [path]`; every other bundle-run.sh run refuses arguments. The harness's `run client-test` takes its
+  variant (`linux`, `asan`, `windows`) for test.sh; bundle-run.sh's `client-test` takes none and runs `linux`.
+- Guards (hang deadlines) come from where Q4 says, in every step from S2 on that moves a process with a guard;
+  a moved run then carries no literal guard. S1 alone keeps client-test.sh's guards as they are, so its port
+  stays a one-to-one diff, and S2 replaces them.
 - The supervisor's waits poll their child (`try_wait`, or `waitpid` with WNOHANG) with the deadline and the
   signal flag, as std's blocking `wait` retries an interrupted call and would not see a signal. Children are
-  spawned from the main thread, as the parent-death signal fires when the spawning thread ends. A stamped run
-  adopts orphans (`sys::adopt_orphans`) and reaps every child before its stamp ends, so their CPU counts as the
-  run's own, not as other processes'.
+  spawned from the main thread, as the parent-death signal fires when the spawning thread ends. Every
+  supervised run adopts orphans (`sys::adopt_orphans`) and reaps every child, grandchildren that wine or Xvfb
+  leave included, before it ends (and a stamped run before its stamp ends), so their CPU counts as the run's
+  own, in the suite's stamp as in a run's, not as other processes'.
 - Check stays within 60 s with the crate growing: the harness's new integration tests share one test binary
   (L-N4C5LEJ6XSARLJVV), every wall read in a test carries its `// wall: guard` or `// wall: pace` mark, and the
   signal and start-failure tests synchronize over FIFOs with short grace overrides, as tests/supervise.rs does,
@@ -92,8 +95,13 @@ parallel, then S7, then S8, then S9.
       forwards every other call to this checkout's harness, as its client-test.sh stand-in did.
     - The harness's own tests start no real server (stand-ins only), so server/tests/servers.txt is untouched and
       the real binaries are proved by the suite's scenario steps.
+  - Guards: client-test.sh's as they are (60 s, and 180 s for the `full` server), as named constants beside the
+    port; S2 replaces them per Q4.
   - Measures, per Q5: the harness's cold and warm dev build and its release build on the measuring host, as the
-    baseline the slice is judged against at S9.
+    baseline the slice is judged against at S9. It is taken on S1's base commit, before S1's additions, so the
+    crate's growth before the slice is told apart from the slice's; under the measuring checkout's
+    suite-measure lock, so it races no measured run; into a target folder outside the checkout that is removed
+    afterwards, so the checkout stays clean for suite-measure.
   - Deletes: scripts/client-test.sh and env.sh's wine_path, its only user's.
   - Edits: test.sh's client steps, bundle-run.sh's `client-test` case, PILLARS.md's Agreements rows that name
     client-test.sh, server/tests/support/mod.rs's comment.
@@ -220,6 +228,9 @@ parallel, then S7, then S8, then S9.
   - Behaviour, per Q6: pitch, walkers and action (one 300-tick visit each) run on the frames runner;
     first-person (eight short visits against eight servers) and ui-screen and the shot take the stamped-run gate
     without the frames gates, whose untimed-frame share is sized for hundreds of frames. Guards per Q4.
+  - Content: pitch's, walkers' and action's sets get doll-grounded's short idle timeout (2 s). Today those
+    scripts kill their server without waiting for it; the frames runner ends a server and waits for its stopped
+    seats to be counted lost, which at the shipped 10 s would add about 10 s to each run in CI's Scenarios step.
   - Deletes:
     - frames.sh, and the six scripts;
     - env.sh's server_start, server_end, server_log_address, log_fresh, server_data, player_folder,
@@ -230,8 +241,9 @@ parallel, then S7, then S8, then S9.
       glue's cleanup for measure-test.sh, prune-builds-test.sh, sizes.sh and the lints.
   - Edits: bundle-run.sh's cases (pitch, walkers, action, first-person, ui-screen, shot), scenarios.sh's ui-screen
     part, ci.yml's Scenarios lines for pitch, walkers, action and first-person, mise-tasks/shot and run, and
-    measure-test.sh: its `. frames.sh`, its render-path grep, its display refusal of play.sh, and its `started`
-    cases for play.sh and ui-screen.sh, which move to the harness's integration tests beside S7's.
+    measure-test.sh: its `. frames.sh`, its render-path grep, its display refusal of play.sh, its display
+    refusals of pitch, walkers, action and first-person (`unbundled_refused`), and its `started` cases for
+    play.sh and ui-screen.sh, which move to the harness's integration tests beside S7's.
   - Proved by: CI's Scenarios step and the suite green; `mise run shot` and the ui-screen run locally with
     MORK_SOFTWARE_RENDER=1; a judged `mise run deploy <unit> scenarios` on the reference machine, all five parts of
     it now moved; `rg` finds no start of a server, a client or Xvfb under scripts/ or mise-tasks/.
@@ -316,11 +328,15 @@ Each with its options, the recommendation first. None is decided here.
 4. **Q4. Where a scenario process's guard (hang deadline) comes from, in place of the literal 60, 150 and 180 s
    in client-test, the window scripts and the evidence runs.**
    - **Recommended: from content, plus one named margin.** A client's guard is its set's visit timeout for each
-     join or forget attempt it makes, plus its ticks over the tick rate (or its hold), plus the margin; a seated
-     client that runs until stopped is guarded by its watcher's span. A server's guard is the guards of the
-     visits it spans, in order, plus the set's idle timeout, not its session count times one visit (window-ui's
-     `changed` serves three clients on one session; client-test's `full` spans three scenarios). A content
-     retune then moves its guards with it. Applied in S1 to S4, S7 and S8.
+     join or forget attempt it makes, plus the span of what it stays for, plus the margin. That span is its
+     ticks over the tick rate, or its hold; for a windowed client, the longest of those and view.json's spans:
+     a measured window's warm-up plus twice its longest, a viewpoint run's camera path (its holds and travels,
+     and its settle frames on a light check); for ui-screen, its held frames on each screen at the slowest
+     refresh it expects. A seated client that runs until stopped is guarded by its watcher's span. A server's
+     guard is the guards of the visits it spans, in order, plus the set's idle timeout, not its session count
+     times one visit (window-ui's `changed` serves three clients on one session; client-test's `full` spans
+     three scenarios). A content retune then moves its guards with it. Applied in S2 to S4, S7 and S8; S1 keeps
+     client-test's as they are for a one-to-one port.
    - One suite limit in mise.toml (a scenario guard in seconds) beside the suite's other limits: one knob, but
      one figure for very different processes, sized for the slowest (wine, asan on a loaded host).
    - A named constant per scenario in the harness: explicit, but the restating of content B-MAD5VM4UTP2MHXDP
