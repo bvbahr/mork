@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - lead
@@ -59,13 +59,15 @@ Ready for unit review and merge.
   - `mise x -- mise run check`: passed in 24 s (60 s budget).
   - `timeout 10m mise x -- mise run test`: passed in 90 s (151 s budget, unmeasured; 1115 Rust tests, 44 s / 219.5 test-seconds).
   - `dev-proc check`: `ok (1 root)`.
+- Merged at 50d9573b: measured on the measuring host at 113 s of 151 (other CPU 2.5 %); CI 49208217921 passed (check 40 s, suite 100 s); merged check 21 s, suite 86 s. The dead-link case moved to B-QDQDREYDYFAKGPN6 (owner sheet drive-calls/2026-12-14-rejoin-seat.ask.json).
 
 ## Harvest
-- [ ] perf: No hot-path performance surface; orderly leave and decline add one control-stream close round trip off the hot path (bounded by `GOODBYE_TIMEOUT`), with no suite regression (`c_api` 0.351 s, `handshake` 0.70 s, full suite 91 s of 151 s budget, unmeasured).
-- [ ] owner: Dead link at a full server (`server/src/server.rs#accept_sessions`): a dead session holds its connection place until `idle_timeout_ms`, blocking the same player's reconnect before authentication (`D-PGXHPDFUMPM7NPDX` vs `D-LXIQ4QTCORFCS2HI`). Options: (a) size `shared.connections` to `capacity.players + capacity.joins_in_flight` so a returning player can authenticate and supersede their dead session while excess strangers decline at `Sim::admit`; or (b) keep `capacity.players` as the strict pre-handshake cap and accept lockout until `idle_timeout_ms`.
-- [ ] decision: Refresh `D-LXIQ4QTCORFCS2HI` ref/note if desired: `Active` is dropped in `server/src/session.rs#serve_session` right before synchronous `session.end(end)` (no `.await` before task exit).
+- [x] perf: No hot-path performance surface; orderly leave and decline add one control-stream close round trip off the hot path (bounded by `GOODBYE_TIMEOUT`), with no suite regression (`c_api` 0.351 s, `handshake` 0.70 s, full suite 91 s of 151 s budget, unmeasured).
+- [x] owner: Dead link at a full server (`server/src/server.rs#accept_sessions`): a dead session holds its connection place until `idle_timeout_ms`, blocking the same player's reconnect before authentication (`D-PGXHPDFUMPM7NPDX` vs `D-LXIQ4QTCORFCS2HI`). Options: (a) size `shared.connections` to `capacity.players + capacity.joins_in_flight` so a returning player can authenticate and supersede their dead session while excess strangers decline at `Sim::admit`; or (b) keep `capacity.players` as the strict pre-handshake cap and accept lockout until `idle_timeout_ms`.
+- [x] decision: Refresh `D-LXIQ4QTCORFCS2HI` ref/note if desired: `Active` is dropped in `server/src/session.rs#serve_session` right before synchronous `session.end(end)` (no `.await` before task exit).
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 implemented rejoin-seat contract (server place release ordering, client close wait, Sim::admit leaving check, probe wait_idle + backoff retry, test-server closes, crowd error detail) with deterministic fail-first unit tests; check (33 s), test (91 s), and dev-proc check green
 - 2026-12-14 review fix pass: factored `any_leaving` in `Sim::admit` before `Full::Seats`, `Full::Walled`, and `Full::Characters` (after actor despawn), added fail-first tests for `Full::Characters` and `Full::Walled`, refreshed 4 stale comments; check (24 s), test (90 s), and dev-proc check green
+- 2026-12-14 phase execute → finalize
