@@ -361,6 +361,12 @@ mod tests {
         let habitus = test_habitus();
         assert!(habitus.validate_against_tick(30).is_ok());
         assert!(habitus.validate_against_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
+        let weightless = MorkHabitus { gravity: 1e-7, ..habitus };
+        assert!(weightless.validate_against_tick(30).is_err_and(|why| why.contains("never falls back")));
+        assert!(
+            MorkHabitus { jump_speed: 0.0, ..weightless }.validate_against_tick(30).is_ok(),
+            "no jump to fall back"
+        );
         let towering = MorkHabitus { height: 3.0, ..habitus };
         assert!(towering.validate().is_ok());
         assert!(MorkHabitus { step_height: 2.0, ..habitus }.validate().is_err(), "a step is below the knees");

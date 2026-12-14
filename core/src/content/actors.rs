@@ -42,6 +42,9 @@ pub struct KindContent {
     /// How the kind hunts what it sees; requires `sight`, `None` for a kind that does not hunt.
     #[serde(default)]
     pub hunt: Option<HuntContent>,
+    /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
+    #[serde(default)]
+    pub wander: Option<WanderContent>,
 }
 
 /// A kind's sight: how far it sees at full light and how wide its field of view is.
@@ -60,6 +63,22 @@ pub struct SightContent {
 pub struct HuntContent {
     /// Seconds to give up on a target lost from sight; at least one server tick.
     pub give_up_s: f32,
+}
+
+/// A kind's idle wander: its slow pace, the pause range in its slack stance between legs, and how
+/// far from home it roams.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WanderContent {
+    /// Walking speed while wandering, in metres a second, in `(0, habitus.walk_speed]`.
+    pub pace_m_per_s: f32,
+    /// Shortest idle pause between wander legs, in seconds; at least one server tick.
+    pub pause_min_s: f32,
+    /// Longest idle pause between wander legs, in seconds, in `[pause_min_s, MAX_WANDER_PAUSE_S]`.
+    pub pause_max_s: f32,
+    /// Maximum distance from home for a wander goal, in metres, in `(WANDER_ARRIVAL_M, MAX_WANDER_RADIUS_M]`
+    /// and wide enough past stopping distance to leave goal room above `WANDER_ARRIVAL_M`.
+    pub radius_m: f32,
 }
 
 /// A model of an unpacked asset pack of skelly-assets, written `<asset pack>/<name>` in content: each part one plain
@@ -88,10 +107,11 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt } = kind;
+            let KindContent { model: _, habitus: _, sight, hunt, wander } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
+            into.u32(u32::from(wander.is_some()));
         }
     }
 }
@@ -103,7 +123,7 @@ impl Identified for ActorsContent {
         into.u32(u32::from(*seen_from_level));
         into.f32(*seen_range_at_threshold);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt } = kind;
+            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt, wander } = kind;
             into.text(asset_pack);
             into.text(name);
             habitus.feed_tunable(into);
@@ -113,6 +133,12 @@ impl Identified for ActorsContent {
             }
             if let Some(HuntContent { give_up_s }) = hunt {
                 into.f32(*give_up_s);
+            }
+            if let Some(WanderContent { pace_m_per_s, pause_min_s, pause_max_s, radius_m }) = wander {
+                into.f32(*pace_m_per_s);
+                into.f32(*pause_min_s);
+                into.f32(*pause_max_s);
+                into.f32(*radius_m);
             }
         }
     }

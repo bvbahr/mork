@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
-use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, step, step_seconds};
+use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, jump_clears_step, step, step_seconds};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal,
@@ -46,7 +46,10 @@ use crate::devtools::admission;
 use crate::gate::{Full, Gate};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
-use crate::mobs::{LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, steer_towards};
+use crate::mobs::{
+    LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, WanderParams, WanderState,
+    WanderStream, steer_towards,
+};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::stats::HuntWord;
@@ -627,32 +630,50 @@ impl Sim {
             ranges: mob_copy.sight.ranges,
         };
         let best = self.perceive_targets(id, mob_inc, &state.position, &viewer, shared, tick);
+        let tick_hz = shared.options.content.tick_hz;
         let mob = self.mobs.get_mut(id).expect("mob exists");
-        let intent = if let Some((_, target_id, target_inc, target_pos)) = best {
+        let mut intent = if let Some((_, target_id, target_inc, target_pos)) = best {
             mob.target =
                 Some(Target { id: target_id, incarnation: target_inc, last_seen: target_pos, ticks_unseen: 0 });
             steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw)
         } else if let Some(ref mut target) = mob.target {
             if self.actors.get_with_incarnation(target.id, target.incarnation).is_none() {
                 mob.target = None;
+                if let Some(ref mut wander) = mob.wander {
+                    wander.reset_at(state.position);
+                }
                 MoveInput { yaw: state.yaw, ..MoveInput::default() }
             } else {
                 target.ticks_unseen += 1;
                 if target.ticks_unseen >= mob.give_up_ticks {
                     mob.target = None;
+                    if let Some(ref mut wander) = mob.wander {
+                        wander.reset_at(state.position);
+                    }
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
                     steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw)
                 }
             }
+        } else if let Some(ref mut wander) = mob.wander {
+            wander.step_intent(&state.position, state.yaw, tick_hz)
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
         let chasing = mob.target.is_some();
+        if chasing
+            && intent.forward > 0
+            && jump_clears_step(habitus, self.step_seconds, &state, intent, &self.residency)
+        {
+            intent.jump = true;
+        }
         let stepped = step(habitus, self.step_seconds, &state, intent, &self.residency);
+        if !chasing && let Some(ref mut wander) = self.mobs.get_mut(id).expect("mob exists").wander {
+            wander.after_step(&stepped.position);
+        }
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
             actor.chasing = chasing;
@@ -793,7 +814,13 @@ impl Sim {
         let state = place(habitus, &self.store)?;
         let id = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
         let incarnation = self.actors.incarnation(id).expect("spawned actor has incarnation");
-        self.mobs.insert(id, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz));
+        let wander = options.wander_table.of(kind).map(|wander| {
+            let params = WanderParams::new(wander, habitus, options.content.tick_hz);
+            let stream =
+                WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, id, incarnation);
+            WanderState::new(params, state.position, stream)
+        });
+        self.mobs.insert(id, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander));
         Ok(ActorHandle { id, incarnation })
     }
 
@@ -2509,16 +2536,21 @@ mod tests {
 
     impl Arena {
         fn open() -> Self {
-            let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+            Self::open_with(|_| {})
+        }
+
+        fn open_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
+            let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+            customize(&mut options);
             let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
             let seed = options.content.world.terrain_seed;
             let (cx, cz) = (options.content.players.spawn_x, options.content.players.spawn_z);
             let floor_y = 64;
-            // Lay a flat stone floor at floor_y and clear air above it across a 25x25 voxel area.
+            // Lay a flat stone floor at floor_y and clear air above it across a 33x33 voxel area.
             for dz in -16..=16 {
                 for dx in -16..=16 {
                     let _ = sim.edit(VoxelPos::new(cx + dx, floor_y, cz + dz), block("stone"), &shared);
-                    for dy in 1..=6 {
+                    for dy in 1..=8 {
                         let _ = sim.edit(VoxelPos::new(cx + dx, floor_y + dy, cz + dz), AIR, &shared);
                     }
                 }
@@ -2527,7 +2559,11 @@ mod tests {
         }
 
         fn standing_at(&self, dx: f32, dz: f32) -> ActorState {
-            let pos = MorkPosition::of_voxel_centre([self.centre.0, self.floor_y + 1, self.centre.1])
+            self.standing_on(dx, dz, self.floor_y)
+        }
+
+        fn standing_on(&self, dx: f32, dz: f32, surface_y: i32) -> ActorState {
+            let pos = MorkPosition::of_voxel_centre([self.centre.0, surface_y + 1, self.centre.1])
                 .moved([dx, 1e-3 - mork_core::world::coords::VOXEL_METRES / 2.0, dz])
                 .expect("in world");
             ActorState { position: pos, grounded: true, ..ActorState::default() }
@@ -2542,10 +2578,25 @@ mod tests {
 
         fn add_hunter(&mut self, dx: f32, dz: f32) -> u16 {
             let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+            let habitus = self.shared.options.habitus_table.of(kind).expect("hunter habitus");
             let sight = *self.shared.options.sight_table.spec(kind).expect("hunter sight");
             let hunt = self.shared.options.hunt_table.of(kind).expect("hunter hunt");
-            let id = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
-            self.sim.mobs.insert(id, crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz));
+            let state = self.standing_at(dx, dz);
+            let id = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
+            let inc = self.sim.actors.incarnation(id).expect("incarnation");
+            let wander = self.shared.options.wander_table.of(kind).map(|w| {
+                let params = WanderParams::new(w, habitus, self.shared.options.content.tick_hz);
+                let stream = WanderStream::for_mob(
+                    self.shared.options.secret_seed,
+                    self.shared.options.content.world.terrain_seed,
+                    id,
+                    inc,
+                );
+                WanderState::new(params, state.position, stream)
+            });
+            self.sim
+                .mobs
+                .insert(id, crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander));
             id
         }
 
@@ -2994,6 +3045,7 @@ mod tests {
                 *options.sight_table.spec(kind).expect("sight"),
                 options.hunt_table.of(kind).expect("hunt").give_up_s,
                 options.content.tick_hz,
+                None,
             ),
         );
         // Load just enough ticks that holds_around(mob) is true, while columns are still pending (not settled).
@@ -3183,7 +3235,7 @@ mod tests {
         let m_id = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let sight = *options.sight_table.spec(hunter).expect("sight");
         let hunt = options.hunt_table.of(hunter).expect("hunt");
-        sim.mobs.insert(m_id, Mob::new(sight, hunt.give_up_s, options.content.tick_hz));
+        sim.mobs.insert(m_id, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None));
         let m_handle = ActorHandle { id: m_id, incarnation: sim.actors.incarnation(m_id).expect("inc") };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
@@ -3370,6 +3422,419 @@ mod tests {
             assert!(sim.mobs.is_mob(slot));
             assert_eq!(sim.actors.incarnation(slot), Some(2));
         }
+    }
+
+    fn dark_day() -> mork_core::world::day::Day {
+        let dark = mork_core::world::day::Phase {
+            at_ms: 0,
+            sky_level: 0,
+            sky_floor: 0,
+            sky_colour: [0, 0, 0],
+            light_colour: [255, 255, 255],
+        };
+        mork_core::world::day::Day::new(1, 0, &[dark, mork_core::world::day::Phase { at_ms: 43_200_000, ..dark }])
+    }
+
+    fn customize_hunter(options: &mut crate::ServerOptions, edit: impl FnOnce(&mut mork_core::content::KindContent)) {
+        let mut actors = test_shared().actors().clone();
+        edit(actors.kinds.get_mut("mork.test:hunter").expect("hunter kind"));
+        options.habitus_table = actors.habitus_table();
+        options.wander_table = actors.wander_table();
+    }
+
+    #[test]
+    fn wander_is_deterministic_stays_within_radius_walks_slowly_and_pauses_in_slack_stance() {
+        use mork_core::content::WanderContent;
+        use mork_test_support::thread_allocations;
+
+        let wander = WanderContent { pace_m_per_s: 0.8, pause_min_s: 1.0, pause_max_s: 2.0, radius_m: 4.0 };
+        let run = |secret_seed: u64| {
+            let mut arena = Arena::open_with(|options| {
+                options.secret_seed = secret_seed;
+                options.day = dark_day();
+                customize_hunter(options, |hunter| hunter.wander = Some(wander));
+            });
+            // Anchor player empty-handed under dark sky at the arena centre so residency covers
+            // the whole wander disk while the mob stays idle.
+            let p0 = arena.add_player(0, 0.0, 0.0);
+            arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+            arena.settle();
+            let mob = arena.add_hunter(0.0, 0.0);
+            let home = arena.sim.actors.get(mob).expect("mob").state.position;
+            let mut trace = Vec::with_capacity(450);
+            let mut max_dist = 0.0_f32;
+            let mut max_speed = 0.0_f32;
+            let mut walk_ticks = 0u32;
+            let mut pause_runs = Vec::with_capacity(64);
+            let mut current_pause = 0u64;
+            let mut legs_started = 0u32;
+            let mut was_walking = false;
+            let allocs_before = thread_allocations();
+            for _ in 0..450 {
+                arena.step_tick();
+                let actor = arena.sim.actors.get(mob).expect("mob");
+                assert!(!actor.chasing, "wandering mob must not set chasing");
+                let [dx, _, dz] = home.to(&actor.state.position);
+                let dist = dx.hypot(dz);
+                assert!(dist <= wander.radius_m + 1e-4, "wander exceeded radius ({dist:.3} m > {} m)", wander.radius_m);
+                max_dist = max_dist.max(dist);
+                let speed = actor.state.velocity[0].hypot(actor.state.velocity[2]);
+                max_speed = max_speed.max(speed);
+                let walking = matches!(
+                    arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").phase,
+                    crate::mobs::WanderPhase::Walking { .. }
+                );
+                if walking {
+                    walk_ticks += 1;
+                    if !was_walking {
+                        legs_started += 1;
+                        if current_pause > 0 {
+                            pause_runs.push(current_pause);
+                            current_pause = 0;
+                        }
+                    }
+                } else {
+                    current_pause += 1;
+                }
+                was_walking = walking;
+                trace.push(actor.state);
+            }
+            let allocs = thread_allocations() - allocs_before;
+            assert_eq!(arena.stats().mobs_stalled, 0, "residency held across the whole wander disk");
+            (trace, max_dist, max_speed, walk_ticks, legs_started, pause_runs, allocs)
+        };
+
+        let (trace1, max_dist, max_speed, walk_ticks, legs_started, pause_runs, allocs) = run(42);
+        let (trace2, ..) = run(42);
+        let (trace3, ..) = run(99);
+
+        assert_eq!(trace1, trace2, "two runs from the same seed wander identically");
+        assert_ne!(trace1, trace3, "a different secret_seed produces a different wander stream");
+        assert_eq!(allocs, 0, "steady wander ticks allocate nothing");
+        assert!(max_dist > 1.0, "mob actually wandered away from home (max_dist={max_dist:.2} m)");
+        assert!(
+            max_speed > 0.3 && max_speed <= wander.pace_m_per_s + 0.05,
+            "wander speed {max_speed:.3} m/s must exceed 0.3 m/s walk threshold and stay at wander pace"
+        );
+        assert!(walk_ticks >= 30 && legs_started >= 2, "expected multiple wander legs, got {legs_started}");
+        assert!(pause_runs.len() >= 2, "expected multiple idle pauses, got {pause_runs:?}");
+        for &pause in &pause_runs {
+            assert!((30..=60).contains(&pause), "pause length {pause} ticks outside [30, 60]");
+        }
+
+        // Two mobs in the same world receive independent streams and diverge.
+        let mut two = Arena::open_with(|options| {
+            options.secret_seed = 42;
+            options.day = dark_day();
+            customize_hunter(options, |hunter| hunter.wander = Some(wander));
+        });
+        let p0 = two.add_player(0, 0.0, 0.0);
+        two.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+        two.settle();
+        let m0 = two.add_hunter(0.0, 0.0);
+        let m1 = two.add_hunter(0.0, 0.0);
+        for _ in 0..180 {
+            two.step_tick();
+        }
+        assert_ne!(
+            two.sim.actors.get(m0).expect("m0").state.position,
+            two.sim.actors.get(m1).expect("m1").state.position,
+            "distinct mobs wander on distinct seeded streams"
+        );
+    }
+
+    #[test]
+    fn wander_yields_to_chase_and_resumes_after_give_up() {
+        use mork_core::content::WanderContent;
+
+        let wander = WanderContent { pace_m_per_s: 0.7, pause_min_s: 0.5, pause_max_s: 1.0, radius_m: 3.0 };
+        let mut arena = Arena::open_with(|options| {
+            options.secret_seed = 7;
+            options.day = dark_day();
+            customize_hunter(options, |hunter| hunter.wander = Some(wander));
+        });
+        let p0 = arena.add_player(0, 5.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+
+        // Step until wandering starts walking.
+        let mut saw_wander = false;
+        for _ in 0..90 {
+            arena.step_tick();
+            if matches!(
+                arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").phase,
+                crate::mobs::WanderPhase::Walking { .. }
+            ) {
+                saw_wander = true;
+                break;
+            }
+        }
+        assert!(saw_wander, "mob began wandering while idle");
+
+        // Light up the player with a glowstick within range: mob immediately chases at full speed.
+        let glowstick = test_shared().items().item_number("mork.test:glowstick").expect("glowstick");
+        arena.sim.actors.get_mut(p0).expect("p0").wielded = glowstick;
+        let mut max_chase_speed = 0.0_f32;
+        for _ in 0..15 {
+            arena.step_tick();
+            let actor = arena.sim.actors.get(mob).expect("mob");
+            assert!(actor.chasing, "mob chases seen player");
+            max_chase_speed = max_chase_speed.max(actor.state.velocity[0].hypot(actor.state.velocity[2]));
+        }
+        assert!(max_chase_speed > 1.5, "chase runs at full walk_speed, not wander pace ({max_chase_speed:.2} m/s)");
+
+        // Player goes dark: mob gives up, pauses in slack stance, then resumes wandering near where it stopped.
+        arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        for _ in 0..give_up {
+            arena.step_tick();
+        }
+        assert!(!arena.sim.actors.get(mob).expect("mob").chasing, "gave up chase");
+        let new_home = arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").home;
+        let stop_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        let [dx, _, dz] = stop_pos.to(&new_home);
+        assert!(dx.hypot(dz) < 0.2, "wander home re-anchored where mob gave up");
+        assert!(
+            matches!(
+                arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").phase,
+                crate::mobs::WanderPhase::Paused { .. }
+            ),
+            "enters slack pause after giving up"
+        );
+        let mut resumed = false;
+        for _ in 0..90 {
+            arena.step_tick();
+            let actor = arena.sim.actors.get(mob).expect("mob");
+            let [dx, _, dz] = new_home.to(&actor.state.position);
+            assert!(dx.hypot(dz) <= wander.radius_m + 1e-4, "resumed wander stays within radius");
+            if matches!(
+                arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").phase,
+                crate::mobs::WanderPhase::Walking { .. }
+            ) {
+                resumed = true;
+                break;
+            }
+        }
+        assert!(resumed, "mob resumed wandering after giving up");
+    }
+
+    #[test]
+    fn wander_abandons_blocked_leg_and_pauses() {
+        use mork_core::content::WanderContent;
+
+        let wander = WanderContent { pace_m_per_s: 0.9, pause_min_s: 0.5, pause_max_s: 0.5, radius_m: 6.0 };
+        let mut arena = Arena::open_with(|options| {
+            options.secret_seed = 13;
+            options.day = dark_day();
+            customize_hunter(options, |hunter| hunter.wander = Some(wander));
+        });
+        let (cx, cz) = arena.centre;
+        let floor_y = arena.floor_y;
+        // Box the mob inside a tight 3x3-voxel pen so any far wander goal is blocked by a 2-voxel wall.
+        for dy in 1..=2 {
+            for d in -2..=2 {
+                let _ = arena.sim.edit(VoxelPos::new(cx + d, floor_y + dy, cz - 2), block("stone"), &arena.shared);
+                let _ = arena.sim.edit(VoxelPos::new(cx + d, floor_y + dy, cz + 2), block("stone"), &arena.shared);
+                let _ = arena.sim.edit(VoxelPos::new(cx - 2, floor_y + dy, cz + d), block("stone"), &arena.shared);
+                let _ = arena.sim.edit(VoxelPos::new(cx + 2, floor_y + dy, cz + d), block("stone"), &arena.shared);
+            }
+        }
+        let p0 = arena.add_player(0, 0.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+
+        let mut entered_walking = false;
+        let mut abandoned_early = false;
+        let mut walk_len = 0u64;
+        for _ in 0..120 {
+            arena.step_tick();
+            match arena.sim.mobs.get(mob).expect("mob").wander.expect("wander").phase {
+                crate::mobs::WanderPhase::Walking { .. } => {
+                    entered_walking = true;
+                    walk_len += 1;
+                }
+                crate::mobs::WanderPhase::Paused { .. } if entered_walking => {
+                    abandoned_early = walk_len < 60;
+                    break;
+                }
+                crate::mobs::WanderPhase::Paused { .. } => {}
+            }
+        }
+        assert!(entered_walking, "mob started a wander leg");
+        assert!(abandoned_early, "blocked wander leg abandoned early after {walk_len} ticks instead of timing out");
+    }
+
+    fn build_ledge(arena: &mut Arena, height_voxels: i32) {
+        let (cx, cz) = arena.centre;
+        let floor_y = arena.floor_y;
+        for dz in -8..=8 {
+            for dx in 3..=14 {
+                for dy in 1..=height_voxels {
+                    let _ =
+                        arena.sim.edit(VoxelPos::new(cx + dx, floor_y + dy, cz + dz), block("stone"), &arena.shared);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chasing_mob_jumps_a_climbable_ledge() {
+        // 1. One-voxel ledge with step_height 0.3 m (cannot auto-step): chasing mob jumps and climbs onto it.
+        let mut arena = Arena::open_with(|options| {
+            customize_hunter(options, |hunter| {
+                hunter.habitus.step_height = 0.3;
+                hunter.habitus.jump_speed = 6.0;
+                hunter.habitus.air_acceleration = 4.0;
+            });
+        });
+        build_ledge(&mut arena, 1);
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        let surface_y = arena.floor_y + 1;
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_on(4.0, 0.0, surface_y);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        let mut jumped = false;
+        for _ in 0..90 {
+            arena.step_tick();
+            let state = arena.sim.actors.get(mob).expect("mob").state;
+            if !state.grounded && state.velocity[1] > 0.0 {
+                jumped = true;
+            }
+        }
+        let end = arena.sim.actors.get(mob).expect("mob").state;
+        assert!(jumped, "blocked chasing mob jumped the one-voxel ledge");
+        assert_eq!(end.position.voxel()[1], surface_y + 1, "landed on top of the one-voxel ledge");
+        assert!(end.grounded);
+
+        // 2. Two-voxel ledge (1.0 m) with normal step_height 0.6 m and jump_speed 8.0: jumps and climbs onto it.
+        let mut arena = Arena::open();
+        build_ledge(&mut arena, 2);
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        let surface_y = arena.floor_y + 2;
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_on(4.0, 0.0, surface_y);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        let mut jumped = false;
+        for _ in 0..90 {
+            arena.step_tick();
+            let state = arena.sim.actors.get(mob).expect("mob").state;
+            if !state.grounded && state.velocity[1] > 0.0 {
+                jumped = true;
+            }
+        }
+        let end = arena.sim.actors.get(mob).expect("mob").state;
+        assert!(jumped, "chasing hunter jumped the two-voxel ledge");
+        assert_eq!(end.position.voxel()[1], surface_y + 1, "landed on top of the two-voxel ledge");
+    }
+
+    fn assert_chases_to_ledge_without_jumping(arena: &mut Arena, mob: u16, label: &str) {
+        let start = arena.sim.actors.get(mob).expect("mob").state.position;
+        let mut saw_chasing = false;
+        for _ in 0..60 {
+            arena.step_tick();
+            let actor = arena.sim.actors.get(mob).expect("mob");
+            saw_chasing |= actor.chasing;
+            let state = actor.state;
+            assert!(state.grounded && state.velocity[1] == 0.0, "must not jump ({label})");
+        }
+        let end = arena.sim.actors.get(mob).expect("mob").state.position;
+        assert!(saw_chasing, "mob saw and chased player ({label})");
+        assert!(start.to(&end)[0] > 0.8, "mob walked east to ledge face ({label}, dx={})", start.to(&end)[0]);
+        assert_eq!(end.voxel()[1], arena.floor_y + 1);
+    }
+
+    #[test]
+    fn mob_skips_jumping_unclimbable_steppable_low_ceiling_or_idle_ledges() {
+        // 1. Two-voxel wall with jump_speed 6.0 (zombie_1's jump apex ~0.65 m < 1.0 m): never jumps.
+        let mut arena = Arena::open_with(|options| {
+            customize_hunter(options, |hunter| hunter.habitus.jump_speed = 6.0);
+        });
+        build_ledge(&mut arena, 2);
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        let surface_y = arena.floor_y + 2;
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_on(4.0, 0.0, surface_y);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        assert_chases_to_ledge_without_jumping(&mut arena, mob, "unclimbable two-voxel wall");
+
+        // 2. One-voxel ledge with normal step_height 0.6 m: walked without jumping (D-4DJW22T654YXHX4K).
+        let mut arena = Arena::open();
+        build_ledge(&mut arena, 1);
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        let surface_y = arena.floor_y + 1;
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_on(4.0, 0.0, surface_y);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        for _ in 0..90 {
+            arena.step_tick();
+            let state = arena.sim.actors.get(mob).expect("mob").state;
+            assert!(state.grounded, "step_height 0.6 walks up one voxel without jumping");
+        }
+        assert_eq!(arena.sim.actors.get(mob).expect("mob").state.position.voxel()[1], surface_y + 1);
+
+        // 3. One-voxel ledge with low ceiling over the ledge lip: low-step mob chases up to the
+        // face and does not jump because there is no headroom on top.
+        let mut arena = Arena::open_with(|options| {
+            customize_hunter(options, |hunter| {
+                hunter.habitus.step_height = 0.3;
+                hunter.habitus.jump_speed = 6.0;
+            });
+        });
+        build_ledge(&mut arena, 1);
+        let (cx, cz) = arena.centre;
+        let floor_y = arena.floor_y;
+        for dz in -8..=8 {
+            for dx in 3..=6 {
+                let _ = arena.sim.edit(VoxelPos::new(cx + dx, floor_y + 4, cz + dz), block("stone"), &arena.shared);
+            }
+        }
+        let surface_y = arena.floor_y + 1;
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_on(4.0, 0.0, surface_y);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        assert_chases_to_ledge_without_jumping(&mut arena, mob, "low ceiling over ledge lip");
+
+        // 4. Idle wandering mob with low step_height surrounded by a one-voxel ledge does not jump.
+        let mut arena = Arena::open_with(|options| {
+            options.secret_seed = 19;
+            options.day = dark_day();
+            customize_hunter(options, |hunter| {
+                hunter.habitus.step_height = 0.3;
+                hunter.habitus.jump_speed = 6.0;
+                hunter.wander = Some(mork_core::content::WanderContent {
+                    pace_m_per_s: 0.9,
+                    pause_min_s: 0.2,
+                    pause_max_s: 0.2,
+                    radius_m: 4.0,
+                });
+            });
+        });
+        let (cx, cz) = arena.centre;
+        let floor_y = arena.floor_y;
+        for d in -2..=2 {
+            let _ = arena.sim.edit(VoxelPos::new(cx + d, floor_y + 1, cz - 2), block("stone"), &arena.shared);
+            let _ = arena.sim.edit(VoxelPos::new(cx + d, floor_y + 1, cz + 2), block("stone"), &arena.shared);
+            let _ = arena.sim.edit(VoxelPos::new(cx - 2, floor_y + 1, cz + d), block("stone"), &arena.shared);
+            let _ = arena.sim.edit(VoxelPos::new(cx + 2, floor_y + 1, cz + d), block("stone"), &arena.shared);
+        }
+        let p0 = arena.add_player(0, 0.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        let mut walked = false;
+        for _ in 0..90 {
+            arena.step_tick();
+            let actor = arena.sim.actors.get(mob).expect("mob");
+            assert!(!actor.chasing);
+            assert!(actor.state.grounded && actor.state.velocity[1] == 0.0, "idle mob must not jump ledges");
+            if actor.state.velocity[0].hypot(actor.state.velocity[2]) > 0.1 {
+                walked = true;
+            }
+        }
+        assert!(walked, "idle mob actually walked against the one-voxel ring");
     }
 
     /// Pops every datagram from `lane`'s outbox, returning the `Builds` outcomes (if any) and

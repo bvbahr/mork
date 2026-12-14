@@ -16,12 +16,29 @@
 //! is the server's to grant. Every mode collides through the one box.
 
 use crate::actors::position::MorkPosition;
-use crate::content::{MorkFlight, MorkHabitus};
-use crate::world::coords::{EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
+use crate::content::{MorkFlight, MorkHabitus, STEP_REACH_CHUNKS};
+use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
 const SKIN: f32 = 1e-3;
+
+/// The `MoveInput` axis value of full strength: `forward` and `strafe` run from `-FULL_INPUT` to
+/// `FULL_INPUT`, and a brain that asks for the kind's whole speed ahead sets `forward` to it. One
+/// scale for the step, a kind's wander pace and the mobs' steering, so they cannot disagree.
+pub const FULL_INPUT: i8 = 127;
+
+/// Top of the `STEP_REACH_CHUNKS` resident neighbourhood above the actor's chunk, in metres from
+/// the actor chunk's low corner: `jump_clears_step` caps its lift here so it never probes chunks
+/// residency does not guarantee held.
+#[allow(clippy::cast_sign_loss, reason = "STEP_REACH_CHUNKS is a small positive chunk count")]
+#[allow(clippy::cast_precision_loss, reason = "a few chunk edges in metres are exact in f32")]
+const MAX_JUMP_NEIGHBOURHOOD_M: f32 = ((STEP_REACH_CHUNKS as u32 + 1) * CHUNK_EDGE_METRES) as f32;
+
+/// Most discrete ticks simulated when finding a jump's apex in `jump_clears_step`: covers normal
+/// jumps up to `MAX_TICK_HZ` in exact tick arithmetic, and past it the remaining rise is bounded
+/// in closed form so low-gravity or slow-climb content cannot spin the sim thread.
+const MAX_JUMP_APEX_STEPS: u32 = 512;
 
 /// What the voxels around an actor are, as far as movement is concerned.
 pub trait Solids {
@@ -108,7 +125,7 @@ pub struct ActorState {
 /// What an actor wants for one tick; the same for a player's keys and a mob's brain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MoveInput {
-    /// Along the facing: 127 is full speed ahead, -127 full speed back.
+    /// Along the facing: `FULL_INPUT` is full speed ahead, `-FULL_INPUT` full speed back.
     pub forward: i8,
     /// Across it, with the same scale: positive is to the actor's left, negative to its right.
     pub strafe: i8,
@@ -343,7 +360,8 @@ pub(crate) fn wish_direction(input: MoveInput) -> [f32; 2] {
 
 /// The horizontal velocity an input asks for at `speed`, in metres a second.
 fn wanted_velocity(speed: f32, input: MoveInput) -> [f32; 2] {
-    let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
+    let full = f32::from(FULL_INPUT);
+    let (forward, strafe) = (f32::from(input.forward) / full, f32::from(input.strafe) / full);
     let strength = key_strength(forward, strafe);
     let (sin, cos) = heading_sin_cos(input.yaw);
     let speed = speed / strength;
@@ -379,6 +397,19 @@ fn flying(flight: &MorkFlight, dt: f32, state: &ActorState, input: MoveInput) ->
 /// or none yet, is the nearest there is.
 pub fn step_seconds(tick_hz: u32) -> f32 {
     1.0 / f32::from(u16::try_from(tick_hz).unwrap_or(u16::MAX).max(1))
+}
+
+/// Converts a duration in seconds to ticks at `tick_hz`, at least one tick: the one rounding content
+/// validation and the server's brains both hold a duration to.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "positive bounded content duration at validated tick_hz fits non-negative u64"
+)]
+#[must_use]
+pub fn duration_ticks(seconds: f32, tick_hz: u32) -> u64 {
+    (seconds * tick_hz as f32).round().max(1.0) as u64
 }
 
 /// One tick of `state`, an actor of `habitus`, under `input`: `dt` seconds in the voxels `solids`
@@ -423,6 +454,107 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
         // A step that leaves the numbers stops the actor where it stands, rather than carrying on at a speed it cannot use.
         None => ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state },
     }
+}
+
+/// Finds a jump's apex height from `start_y`, capped at `max_y` and bounded to at most
+/// `MAX_JUMP_APEX_STEPS` discrete tick iterations (falling back to the exact arithmetic-series
+/// sum of the remaining upward ticks when gravity is very low). Returns `(apex_y, steps_taken)`.
+fn jump_apex_y(start_y: f32, max_y: f32, habitus: &MorkHabitus, dt: f32) -> (f32, u32) {
+    let mut apex_y = start_y;
+    let mut vy = habitus.jump_speed;
+    let drop = habitus.gravity * dt;
+    let mut steps = 0;
+    if drop > 0.0 && apex_y < max_y {
+        while steps < MAX_JUMP_APEX_STEPS {
+            let next_vy = (vy - drop).max(-habitus.terminal_speed);
+            if next_vy <= 0.0 || next_vy >= vy {
+                vy = 0.0;
+                break;
+            }
+            vy = next_vy;
+            apex_y += vy * dt;
+            steps += 1;
+            if apex_y >= max_y {
+                apex_y = max_y;
+                vy = 0.0;
+                break;
+            }
+        }
+        if vy > 0.0 && apex_y < max_y {
+            let remaining_ticks = (f64::from(vy) / f64::from(drop)).ceil() - 1.0;
+            if remaining_ticks > 0.0 {
+                let remaining_rise = remaining_ticks
+                    * (f64::from(vy) - f64::midpoint(remaining_ticks, 1.0) * f64::from(drop))
+                    * f64::from(dt);
+                #[allow(clippy::cast_possible_truncation, reason = "clamped to max_y within a few chunks")]
+                let capped = (f64::from(apex_y) + remaining_rise).min(f64::from(max_y)) as f32;
+                apex_y = capped;
+            }
+        }
+    }
+    (apex_y, steps)
+}
+
+/// Whether a grounded walker of `habitus` at `state` wanting `input` is horizontally blocked by a
+/// step that a jump of `habitus` can clear (with headroom on top), and that `habitus.step_height`
+/// does not already walk up (D-4DJW22T654YXHX4K). Probing stays inside the `STEP_REACH_CHUNKS`
+/// resident neighbourhood above the actor's chunk.
+#[must_use]
+pub fn jump_clears_step<S: Solids>(
+    habitus: &MorkHabitus,
+    dt: f32,
+    state: &ActorState,
+    input: MoveInput,
+    solids: &S,
+) -> bool {
+    if !state.grounded
+        || state.mode != MorkMovementMode::Walk
+        || habitus.jump_speed <= 0.0
+        || habitus.air_acceleration <= 0.0
+        || (input.forward == 0 && input.strafe == 0)
+    {
+        return false;
+    }
+    let velocity = walking(habitus, dt, state, MoveInput { jump: false, ..input });
+    let (dx, dz) = (velocity[X] * dt, velocity[Z] * dt);
+    if dx == 0.0 && dz == 0.0 {
+        return false;
+    }
+    let chunk = state.position.chunk;
+    let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
+    let collider = Collider {
+        solids,
+        origin: chunk.map(|c| c.wrapping_mul(edge)),
+        radius: habitus.radius,
+        height: habitus.height,
+    };
+    let before = state.position.offset;
+    let mut walked = before;
+    let step_height = Some(habitus.step_height);
+    let blocked_x = collider.walk(&mut walked, X, dx, step_height);
+    let blocked_z = collider.walk(&mut walked, Z, dz, step_height);
+    if !blocked_x && !blocked_z {
+        return false;
+    }
+    let max_y = MAX_JUMP_NEIGHBOURHOOD_M - habitus.height;
+    let (apex_y, _) = jump_apex_y(before[Y], max_y, habitus, dt);
+    let first_layer = floor_layer(before[Y]) + 1;
+    debug_assert!(apex_y <= max_y, "jump_apex_y caps the apex at max_y, above any grounded start");
+    let last_layer = floor_layer(apex_y - SKIN);
+    for layer in first_layer..=last_layer {
+        let mut lifted = before;
+        lifted[Y] = layer_start(layer) + SKIN;
+        if collider.overlaps(lifted) {
+            break;
+        }
+        let mut test = lifted;
+        let now_blocked_x = collider.slide(&mut test, X, dx);
+        let now_blocked_z = collider.slide(&mut test, Z, dz);
+        if (blocked_x && !now_blocked_x) || (blocked_z && !now_blocked_z) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The voxel columns either side of its own that the box of an actor of `habitus` in the middle of
@@ -688,6 +820,151 @@ mod tests {
         scene.solid.push(([-64, 10, 12], [64, 10, 64]));
         let state = run(&scene, standing_at(4.0, 4.0), FORWARD, 60);
         assert!(metres(&state)[Z] < 6.0, "the actor does not fit under the ceiling");
+    }
+
+    #[test]
+    fn jump_clears_step_jumps_only_when_blocked_and_habitus_can_clear_it() {
+        let run_climbing = |habitus: &MorkHabitus, scene: &Scene, mut state: ActorState, ticks: u32| {
+            let mut jumped = false;
+            for _ in 0..ticks {
+                let jump = jump_clears_step(habitus, DT, &state, FORWARD, scene);
+                jumped |= jump;
+                state = step(habitus, DT, &state, MoveInput { jump, ..FORWARD }, scene);
+            }
+            (state, jumped)
+        };
+
+        // Flat ground: never jumps.
+        let (_, jumped) = run_climbing(&habitus(), &floor(), standing_at(4.0, 4.0), 30);
+        assert!(!jumped, "flat ground needs no jump");
+
+        // One-voxel ledge with step_height 0.6 m: walked, never jumped (D-4DJW22T654YXHX4K).
+        let mut one_voxel = floor();
+        one_voxel.solid.push(([-64, 8, 12], [64, 8, 64]));
+        let (climbed, jumped) = run_climbing(&habitus(), &one_voxel, standing_at(4.0, 4.0), 60);
+        assert!(!jumped, "normal step_height walks up one voxel without jumping");
+        assert!(metres(&climbed)[Z] > 6.5 && (metres(&climbed)[Y] - (FLOOR_Y + 0.5 + SKIN)).abs() < 1e-3);
+
+        // One-voxel ledge with step_height 0.3 m (cannot auto-step): jumps and lands on top.
+        let low_step = MorkHabitus { step_height: 0.3, jump_speed: 6.0, air_acceleration: 4.0, ..habitus() };
+        let (climbed, jumped) = run_climbing(&low_step, &one_voxel, standing_at(4.0, 4.0), 60);
+        assert!(jumped, "blocked by one-voxel ledge with low step_height, so jumps");
+        assert!(metres(&climbed)[Z] > 6.5, "cleared one-voxel ledge, z={}", metres(&climbed)[Z]);
+        assert!((metres(&climbed)[Y] - (FLOOR_Y + 0.5 + SKIN)).abs() < 1e-3 && climbed.grounded);
+
+        // One-voxel ledge with low ceiling over it: does not jump.
+        let mut low_ceiling = one_voxel;
+        low_ceiling.solid.push(([-64, 11, 12], [64, 11, 64]));
+        let (blocked, jumped) = run_climbing(&low_step, &low_ceiling, standing_at(4.0, 4.0), 60);
+        assert!(!jumped, "no headroom over the ledge, so does not jump");
+        assert!(metres(&blocked)[Z] < 6.0);
+
+        // Two-voxel ledge (1.0 m): jump_speed 8.0 clears it; jump_speed 6.0 (apex ~0.65 m) does not jump.
+        let mut two_voxel = floor();
+        two_voxel.solid.push(([-64, 8, 12], [64, 9, 64]));
+        let (climbed, jumped) = run_climbing(&habitus(), &two_voxel, standing_at(4.0, 4.0), 60);
+        assert!(jumped, "jump_speed 8.0 clears a two-voxel ledge");
+        assert!(metres(&climbed)[Z] > 6.5 && (metres(&climbed)[Y] - (FLOOR_Y + 1.0 + SKIN)).abs() < 1e-3);
+
+        let weak_jump = MorkHabitus { jump_speed: 6.0, ..habitus() };
+        let (blocked, jumped) = run_climbing(&weak_jump, &two_voxel, standing_at(4.0, 4.0), 60);
+        assert!(!jumped, "jump_speed 6.0 cannot clear 1.0 m, so does not jump");
+        assert!(metres(&blocked)[Z] < 6.0);
+
+        // Three-voxel wall (1.5 m): jump_speed 8.0 (apex ~1.20 m) cannot clear it, does not jump.
+        let mut three_voxel = floor();
+        three_voxel.solid.push(([-64, 8, 12], [64, 10, 64]));
+        let (blocked, jumped) = run_climbing(&habitus(), &three_voxel, standing_at(4.0, 4.0), 60);
+        assert!(!jumped, "three-voxel wall exceeds jump apex, so does not jump");
+        assert!(metres(&blocked)[Z] < 6.0);
+    }
+
+    #[test]
+    fn jump_clears_step_bounds_apex_steps_and_height_for_low_gravity_habitus() {
+        use std::cell::Cell;
+
+        struct SpySolids<'a> {
+            inner: &'a Scene,
+            calls: Cell<usize>,
+            max_y: Cell<i32>,
+        }
+
+        impl Solids for SpySolids<'_> {
+            fn solid(&self, voxel: [i32; 3]) -> bool {
+                self.calls.set(self.calls.get() + 1);
+                if voxel[Y] > self.max_y.get() {
+                    self.max_y.set(voxel[Y]);
+                }
+                self.inner.solid(voxel)
+            }
+        }
+
+        // Valid low-gravity high-jump content: jump_speed = 64.0, gravity = 3e-4.
+        let low_grav = MorkHabitus { jump_speed: 64.0, gravity: 3e-4, ..habitus() };
+        assert_eq!(low_grav.validate(), Ok(()));
+        assert_eq!(low_grav.validate_against_tick(30), Ok(()));
+
+        // Walk right up to a tall wall that extends past chunk cy + 1.
+        let mut tall_wall = floor();
+        tall_wall.solid.push(([-64, 8, 12], [64, 80, 64]));
+        let at_wall = run(&tall_wall, standing_at(4.0, 4.0), FORWARD, 30);
+        let max_y = MAX_JUMP_NEIGHBOURHOOD_M - low_grav.height;
+        let (apex_y, steps) = jump_apex_y(at_wall.position.offset[Y], max_y, &low_grav, DT);
+        assert!(steps <= MAX_JUMP_APEX_STEPS, "apex loop must stay bounded ({steps} > {MAX_JUMP_APEX_STEPS})");
+        assert!((apex_y - max_y).abs() < 1e-5, "apex capped at resident neighbourhood top ({apex_y} vs {max_y})");
+
+        let spy = SpySolids { inner: &tall_wall, calls: Cell::new(0), max_y: Cell::new(i32::MIN) };
+        assert!(
+            !jump_clears_step(&low_grav, DT, &at_wall, FORWARD, &spy),
+            "wall above cy + 1 is not probed past reach"
+        );
+        let top_held_voxel =
+            (at_wall.position.chunk[Y] + STEP_REACH_CHUNKS + 1) * i32::try_from(EDGE).expect("edge") - 1;
+        assert!(
+            spy.max_y.get() <= top_held_voxel,
+            "probed voxel y={} past held neighbourhood top {top_held_voxel}",
+            spy.max_y.get()
+        );
+        assert!(spy.calls.get() < 10_000, "voxel queries must stay bounded, got {}", spy.calls.get());
+
+        // A high ledge inside cy + 1 is still cleared without exceeding the held neighbourhood.
+        let mut high_ledge = floor();
+        high_ledge.solid.push(([-64, 8, 12], [64, 20, 64]));
+        let spy_ledge = SpySolids { inner: &high_ledge, calls: Cell::new(0), max_y: Cell::new(i32::MIN) };
+        assert!(jump_clears_step(&low_grav, DT, &at_wall, FORWARD, &spy_ledge), "high ledge inside cy + 1 is cleared");
+        assert!(spy_ledge.max_y.get() <= top_held_voxel);
+
+        // Slow-climb low-gravity habitus at 1000 Hz exercises the step cap + closed-form tail.
+        let slow_climb = MorkHabitus { jump_speed: 0.05, gravity: 1e-5, ..habitus() };
+        let dt_1000 = step_seconds(1000);
+        let (slow_apex, slow_steps) = jump_apex_y(at_wall.position.offset[Y], max_y, &slow_climb, dt_1000);
+        assert_eq!(slow_steps, MAX_JUMP_APEX_STEPS, "slow-climb loop hits the step bound and uses closed-form tail");
+        assert!((slow_apex - max_y).abs() < 1e-5, "closed-form tail still caps at resident neighbourhood top");
+    }
+
+    #[test]
+    fn jump_apex_tail_below_the_cap_sums_the_remaining_rise() {
+        // Valid content whose jump rises 999 ticks at 1000 Hz, past the step bound and far short of
+        // the cap, so the closed-form tail decides the apex.
+        let slow_fall = MorkHabitus { jump_speed: 1.0, gravity: 1.0, ..habitus() };
+        assert_eq!(slow_fall.validate_against_tick(1000), Ok(()));
+        let dt = step_seconds(1000);
+        let start = standing_at(4.0, 4.0).position.offset[Y];
+        let max_y = MAX_JUMP_NEIGHBOURHOOD_M - slow_fall.height;
+        let (apex_y, steps) = jump_apex_y(start, max_y, &slow_fall, dt);
+        assert_eq!(steps, MAX_JUMP_APEX_STEPS, "the step bound hands the rest of the rise to the tail");
+
+        // The reference: the same rising ticks summed one by one in f64, speed first, then the rise.
+        let (drop, dt) = (f64::from(slow_fall.gravity * dt), f64::from(dt));
+        let mut reference = 0.0;
+        let mut speed = f64::from(slow_fall.jump_speed) - drop;
+        while speed > 0.0 {
+            reference += speed * dt;
+            speed -= drop;
+        }
+        assert!(reference < 0.6, "the reference apex is well under the cap ({reference})");
+        let rise = f64::from(apex_y - start);
+        assert!((rise - reference).abs() < 1e-4, "tail rise {rise} against the summed ticks {reference}");
     }
 
     #[test]
@@ -1196,7 +1473,8 @@ mod tests {
         }
         for forward in i8::MIN..=i8::MAX {
             for strafe in i8::MIN..=i8::MAX {
-                let strength = key_strength(f32::from(forward) / 127.0, f32::from(strafe) / 127.0);
+                let strength =
+                    key_strength(f32::from(forward) / f32::from(FULL_INPUT), f32::from(strafe) / f32::from(FULL_INPUT));
                 bytes.extend(strength.to_bits().to_le_bytes());
             }
         }

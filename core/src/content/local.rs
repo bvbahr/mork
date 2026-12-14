@@ -42,8 +42,8 @@ pub struct ServerLocal {
 
 impl ServerLocal {
     /// Loads the server's local files from `folder` and holds them to `shared`: every kind's
-    /// habitus and hunt fit the server's tick, every kind's sight fits `sim_reach.horizontal_m`,
-    /// and every mob spawn resolves to a hunting kind.
+    /// habitus, hunt and wander fit the server's tick, every kind's sight fits
+    /// `sim_reach.horizontal_m`, and every mob spawn resolves to a hunting kind.
     pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
         let server = ServerContent::load(folder)?;
         shared.actors().validate_against_tick(server.tick_hz).map_err(|why| broken(folder, &why))?;

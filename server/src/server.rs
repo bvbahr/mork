@@ -13,7 +13,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WieldedLights};
+use mork_core::content::{
+    HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WanderTable, WieldedLights,
+};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -56,6 +58,8 @@ pub struct ServerOptions {
     pub sight_table: SightTable,
     /// Each hunting actor kind's hunt parameters.
     pub hunt_table: HuntTable,
+    /// Each wandering actor kind's wander parameters.
+    pub wander_table: WanderTable,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,

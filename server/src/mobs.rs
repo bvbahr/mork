@@ -4,8 +4,8 @@
 //! table and perception scratch.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::KindSight;
-use mork_core::movement::MoveInput;
+use mork_core::content::{KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
+use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
 use mork_core::world::cone::Beam;
 use mork_core::world::light::ActorBox;
 use mork_core::world::perception::{BodyLight, Verdict};
@@ -13,6 +13,201 @@ use mork_core::world::{ChunkPos, VoxelPos};
 
 /// Arrival tolerance in metres when walking to a lost target's last seen position.
 pub const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
+
+/// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
+/// scales with pace, acceleration and tick rate so high tick rates and slow paces do not
+/// false-stall while blocked ticks still stall. It holds only for a leg that starts from rest:
+/// `WanderContent::validate_against_tick` refuses a `pause_min_s` too short for a mob to come to
+/// rest, since leftover velocity away from the goal would make a valid leg read as a stall.
+const WANDER_PROGRESS_SHARE: f32 = 0.25;
+
+/// Seconds of consecutive non-closing ticks before a blocked wander leg is abandoned for a pause.
+const WANDER_STALL_SECONDS: f32 = 0.5;
+
+/// Minimum stall-tick floor so low tick rates allow a few start-up ticks before abandoning a leg.
+const MIN_WANDER_STALL_TICKS: u64 = 5;
+
+/// Maximum uniform disk samples tried to pick a wander goal outside the arrival tolerance before
+/// falling back to a pause.
+const WANDER_GOAL_ATTEMPTS: usize = 4;
+
+/// Multiplier on nominal leg walk time for the wander leg timeout guard against circling or grazing.
+const WANDER_LEG_TIMEOUT_FACTOR: f32 = 2.0;
+
+/// Extra seconds added to the wander leg timeout guard for short legs and start-up acceleration.
+const WANDER_LEG_TIMEOUT_SLACK_S: f32 = 1.0;
+
+/// Per-mob deterministic PRNG stream (splitmix64, D-276Z5EFVMZJ73CIW): plain `u64` state,
+/// zero allocation, seeded from the world's secret and terrain seeds plus the mob's actor handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WanderStream {
+    state: u64,
+}
+
+impl WanderStream {
+    const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    pub(crate) fn for_mob(secret_seed: u64, terrain_seed: u64, id: u16, incarnation: u8) -> Self {
+        let base = secret_seed ^ terrain_seed.rotate_left(17);
+        let tag = (u64::from(incarnation) << 16) | u64::from(id);
+        let mut mix = Self { state: base ^ tag.wrapping_mul(Self::GAMMA) };
+        let seeded = mix.next_u64();
+        Self { state: seeded }
+    }
+
+    pub(crate) fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(Self::GAMMA);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform float in `[0, 1)`.
+    #[allow(clippy::cast_precision_loss, reason = "top 24 bits of u64 are exact in f32")]
+    pub(crate) fn unit_f32(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Uniform integer in `min..=max` (`min <= max`).
+    pub(crate) fn range_u64(&mut self, min: u64, max: u64) -> u64 {
+        let span = max.saturating_sub(min);
+        if span == 0 {
+            return min;
+        }
+        min + (self.next_u64() % (span + 1))
+    }
+}
+
+/// Resolved per-kind wander parameters for a server tick rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WanderParams {
+    /// `MoveInput::forward` in `1..=FULL_INPUT` matching `pace_m_per_s` against `habitus.walk_speed`.
+    pub(crate) forward: i8,
+    /// Effective wander speed in m/s corresponding to `forward`.
+    pub(crate) pace_m_per_s: f32,
+    pub(crate) pause_min_ticks: u64,
+    pub(crate) pause_max_ticks: u64,
+    /// Maximum goal distance from home after reserving stopping deceleration so open-ground wander
+    /// stays inside `radius_m`.
+    pub(crate) goal_radius_m: f32,
+    /// Consecutive non-closing ticks before a blocked wander leg ends and pauses.
+    pub(crate) stall_ticks: u64,
+    /// Minimum horizontal closing distance (metres) in a tick that counts as progress on a wander leg.
+    pub(crate) progress_eps_m: f32,
+}
+
+impl WanderParams {
+    pub(crate) fn new(wander: WanderContent, habitus: &MorkHabitus, tick_hz: u32) -> Self {
+        let forward = wander.forward_input(habitus);
+        let pace_m_per_s = wander.effective_pace_m_per_s(habitus);
+        let pause_min_ticks = duration_ticks(wander.pause_min_s, tick_hz);
+        let pause_max_ticks = duration_ticks(wander.pause_max_s, tick_hz).max(pause_min_ticks);
+        let dt = step_seconds(tick_hz);
+        let goal_radius_m = wander.goal_radius_m(habitus, tick_hz);
+        let stall_ticks = duration_ticks(WANDER_STALL_SECONDS, tick_hz).max(MIN_WANDER_STALL_TICKS);
+        let first_step_m = pace_m_per_s.min(habitus.ground_acceleration * dt) * dt;
+        let progress_eps_m = (WANDER_PROGRESS_SHARE * first_step_m).max(f32::MIN_POSITIVE);
+        Self { forward, pace_m_per_s, pause_min_ticks, pause_max_ticks, goal_radius_m, stall_ticks, progress_eps_m }
+    }
+}
+
+/// Current phase of an idle mob's wander cycle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum WanderPhase {
+    /// Standing still in its slack stance before choosing the next leg.
+    Paused { ticks_left: u64 },
+    /// Walking slowly toward `goal`, abandoning the leg if blocked or timed out.
+    Walking { goal: MorkPosition, ticks_left: u64, best_dist_m: f32, stalled_ticks: u64 },
+}
+
+/// Per-mob idle wander state: home anchor, resolved parameters, seeded stream and phase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WanderState {
+    pub(crate) params: WanderParams,
+    pub(crate) home: MorkPosition,
+    pub(crate) stream: WanderStream,
+    pub(crate) phase: WanderPhase,
+}
+
+impl WanderState {
+    pub(crate) fn new(params: WanderParams, home: MorkPosition, mut stream: WanderStream) -> Self {
+        let ticks_left = stream.range_u64(params.pause_min_ticks, params.pause_max_ticks);
+        Self { params, home, stream, phase: WanderPhase::Paused { ticks_left } }
+    }
+
+    fn next_pause_ticks(&mut self) -> u64 {
+        self.stream.range_u64(self.params.pause_min_ticks, self.params.pause_max_ticks)
+    }
+
+    /// Re-anchors wander around `pos` in a fresh idle pause after chasing ends.
+    pub(crate) fn reset_at(&mut self, pos: MorkPosition) {
+        self.home = pos;
+        let ticks_left = self.next_pause_ticks();
+        self.phase = WanderPhase::Paused { ticks_left };
+    }
+
+    /// Advances the idle wander state for one tick and returns the mob's `MoveInput`.
+    pub(crate) fn step_intent(&mut self, pos: &MorkPosition, current_yaw: u16, tick_hz: u32) -> MoveInput {
+        match self.phase {
+            WanderPhase::Paused { ticks_left } if ticks_left > 0 => {
+                self.phase = WanderPhase::Paused { ticks_left: ticks_left - 1 };
+                MoveInput { yaw: current_yaw, ..MoveInput::default() }
+            }
+            WanderPhase::Paused { .. } => {
+                let mut goal = self.home;
+                for _ in 0..WANDER_GOAL_ATTEMPTS {
+                    let angle = self.stream.unit_f32() * std::f32::consts::TAU;
+                    let dist = self.stream.unit_f32().sqrt() * self.params.goal_radius_m;
+                    let (sin, cos) = angle.sin_cos();
+                    let candidate = self.home.moved([sin * dist, 0.0, cos * dist]).unwrap_or(self.home);
+                    let [dx, _, dz] = pos.to(&candidate);
+                    goal = candidate;
+                    if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
+                        break;
+                    }
+                }
+                let [dx, _, dz] = pos.to(&goal);
+                let leg_dist = dx.hypot(dz);
+                if leg_dist <= WANDER_ARRIVAL_M {
+                    let pause = self.next_pause_ticks();
+                    self.phase = WanderPhase::Paused { ticks_left: pause.saturating_sub(1) };
+                    return MoveInput { yaw: current_yaw, ..MoveInput::default() };
+                }
+                let leg_seconds =
+                    (leg_dist / self.params.pace_m_per_s) * WANDER_LEG_TIMEOUT_FACTOR + WANDER_LEG_TIMEOUT_SLACK_S;
+                let ticks_left = duration_ticks(leg_seconds, tick_hz);
+                self.phase = WanderPhase::Walking { goal, ticks_left, best_dist_m: leg_dist, stalled_ticks: 0 };
+                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
+            }
+            WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } => {
+                let [dx, _, dz] = pos.to(&goal);
+                if dx * dx + dz * dz <= WANDER_ARRIVAL_M * WANDER_ARRIVAL_M
+                    || ticks_left == 0
+                    || stalled_ticks >= self.params.stall_ticks
+                {
+                    let pause = self.next_pause_ticks();
+                    self.phase = WanderPhase::Paused { ticks_left: pause.saturating_sub(1) };
+                    return MoveInput { yaw: current_yaw, ..MoveInput::default() };
+                }
+                self.phase = WanderPhase::Walking { goal, ticks_left: ticks_left - 1, best_dist_m, stalled_ticks };
+                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
+            }
+        }
+    }
+
+    /// Updates stall progress after a movement step on an idle tick, tracking the closest
+    /// horizontal distance achieved on the leg so small collision skin bounces do not mask a stall.
+    pub(crate) fn after_step(&mut self, after: &MorkPosition) {
+        let WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } = self.phase else { return };
+        let [dx, _, dz] = after.to(&goal);
+        let dist = dx.hypot(dz);
+        let progress = best_dist_m - dist;
+        let next_best = best_dist_m.min(dist);
+        let next_stalled = if progress >= self.params.progress_eps_m { 0 } else { stalled_ticks + 1 };
+        self.phase = WanderPhase::Walking { goal, ticks_left, best_dist_m: next_best, stalled_ticks: next_stalled };
+    }
+}
 
 /// A mob's currently tracked target and when it was last seen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,35 +219,35 @@ pub(crate) struct Target {
 }
 
 /// What a mob carries beyond its `Actor` entry: its resolved sight parameters, its give-up
-/// duration in ticks, and its hunt brain state.
+/// duration in ticks, its hunt brain state, and its optional idle wander state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Mob {
     pub(crate) sight: KindSight,
     pub(crate) give_up_ticks: u64,
     pub(crate) target: Option<Target>,
+    pub(crate) wander: Option<WanderState>,
 }
 
 impl Mob {
-    pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32) -> Self {
-        Self { sight, give_up_ticks: give_up_ticks(give_up_s, tick_hz), target: None }
+    pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>) -> Self {
+        Self { sight, give_up_ticks: duration_ticks(give_up_s, tick_hz), target: None, wander }
     }
 }
 
-/// Converts a kind's `give_up_s` to ticks at `tick_hz`, at least one tick.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-pub(crate) fn give_up_ticks(give_up_s: f32, tick_hz: u32) -> u64 {
-    (give_up_s * tick_hz as f32).round().max(1.0) as u64
-}
-
 /// Converts a heading in radians (`0` along +Z, `PI/2` along +X) to a wire `yaw: u16`.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "turns in [0, 1) scaled by 65536 and masked to 16 bits fits u16"
+)]
 pub(crate) fn yaw_from_radians(radians: f32) -> u16 {
     let turns = radians.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
     ((turns * 65536.0).round() as u32 & 0xffff) as u16
 }
 
-/// Steers a mob from `from` toward `to`: faces `(dx, dz)` and walks forward unless within
-/// `stop_dist` (3D distance when `check_3d` is true, horizontal distance otherwise).
+/// Steers a mob from `from` toward `to` at full speed (`forward = FULL_INPUT`): faces `(dx, dz)` and
+/// walks forward unless within `stop_dist` (3D distance when `check_3d` is true, horizontal
+/// distance otherwise).
 pub(crate) fn steer_towards(
     from: &MorkPosition,
     to: &MorkPosition,
@@ -60,11 +255,23 @@ pub(crate) fn steer_towards(
     check_3d: bool,
     current_yaw: u16,
 ) -> MoveInput {
+    steer_towards_at_pace(from, to, stop_dist, check_3d, current_yaw, FULL_INPUT)
+}
+
+/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`).
+pub(crate) fn steer_towards_at_pace(
+    from: &MorkPosition,
+    to: &MorkPosition,
+    stop_dist: f32,
+    check_3d: bool,
+    current_yaw: u16,
+    pace_forward: i8,
+) -> MoveInput {
     let [dx, dy, dz] = from.to(to);
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
     let dist_sq = if check_3d { horiz_sq + dy * dy } else { horiz_sq };
-    let forward = if dist_sq <= stop_dist * stop_dist { 0 } else { 127 };
+    let forward = if dist_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
@@ -187,7 +394,10 @@ impl Verdicts {
         actors * actors * size_of::<VerdictEntry>()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records one flat verdict table entry without an intermediate wrapper struct"
+    )]
     pub(crate) fn record(
         &mut self,
         viewer: u16,
@@ -235,5 +445,134 @@ impl PerceptionScratch {
 
     pub(crate) const fn heap_bytes(actors: usize) -> usize {
         ActorBox::heap_bytes() + actors * (size_of::<(VoxelPos, u8)>() + size_of::<Beam>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mork_core::content::MAX_TICK_HZ;
+    use mork_core::movement::{ActorState, Solids, step};
+
+    use super::*;
+
+    struct FlatFloor {
+        pen_box: Option<(i32, i32)>,
+    }
+
+    impl Solids for FlatFloor {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            if voxel[1] <= 7 {
+                return true;
+            }
+            if let Some((min_v, max_v)) = self.pen_box
+                && voxel[1] <= 9
+                && (voxel[0] < min_v || voxel[0] > max_v || voxel[2] < min_v || voxel[2] > max_v)
+            {
+                return true;
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn open_ground_wander_at_max_tick_hz_does_not_false_stall_and_blocked_leg_still_stalls() {
+        let tick_hz = MAX_TICK_HZ;
+        let dt = step_seconds(tick_hz);
+        let habitus = MorkHabitus {
+            radius: 0.3,
+            height: 1.8,
+            eye_height: 1.6,
+            walk_speed: 3.0,
+            ground_acceleration: 30.0,
+            air_acceleration: 8.0,
+            jump_speed: 6.0,
+            gravity: 24.0,
+            terminal_speed: 40.0,
+            step_height: 0.6,
+            reach: 1.5,
+            flight: mork_core::content::MorkFlight::default(),
+        };
+        let wander = WanderContent { pace_m_per_s: 0.9, pause_min_s: 0.2, pause_max_s: 0.3, radius_m: 6.0 };
+        assert_eq!(wander.validate(), Ok(()));
+        assert_eq!(wander.validate_against_habitus(&habitus), Ok(()));
+        assert_eq!(wander.validate_against_tick(&habitus, tick_hz), Ok(()));
+
+        let params = WanderParams::new(wander, &habitus, tick_hz);
+        let start_pos =
+            MorkPosition { chunk: [0, 0, 0], offset: [0.5, 0.0, 0.5] }.moved([0.0, 4.001, 0.0]).expect("in world");
+
+        // Open ground: mob walks a full leg past stall_ticks and arrives at its goal with zero stalls.
+        let floor = FlatFloor { pen_box: None };
+        let mut state = ActorState { position: start_pos, grounded: true, ..ActorState::default() };
+        let mut ws = WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, 1, 1));
+        let mut active_goal = None;
+        let mut walk_ticks = 0u64;
+        let mut arrived = false;
+        for _ in 0..10_000 {
+            let intent = ws.step_intent(&state.position, state.yaw, tick_hz);
+            state = step(&habitus, dt, &state, intent, &floor);
+            ws.after_step(&state.position);
+            match ws.phase {
+                WanderPhase::Walking { goal, stalled_ticks, .. } => {
+                    assert_eq!(stalled_ticks, 0, "open-ground wander at {tick_hz} Hz must not stall");
+                    active_goal = Some(goal);
+                    walk_ticks += 1;
+                }
+                WanderPhase::Paused { .. } if active_goal.is_some() => {
+                    let goal = active_goal.expect("goal");
+                    let [dx, _, dz] = state.position.to(&goal);
+                    let dist = dx.hypot(dz);
+                    assert!(
+                        dist <= WANDER_ARRIVAL_M,
+                        "leg ended at {dist:.3} m from goal instead of arriving within {WANDER_ARRIVAL_M} m"
+                    );
+                    arrived = true;
+                    break;
+                }
+                WanderPhase::Paused { .. } => {}
+            }
+        }
+        assert!(arrived, "open-ground wander leg completed by arrival at {tick_hz} Hz");
+        assert!(
+            walk_ticks > params.stall_ticks,
+            "leg walked {walk_ticks} ticks (exceeding stall threshold {}) without stalling",
+            params.stall_ticks
+        );
+
+        // Tight 2x2-voxel pen at 1000 Hz: blocked leg still stalls and abandons well before timeout.
+        let pen = FlatFloor { pen_box: Some((0, 1)) };
+        let mut state = ActorState { position: start_pos, grounded: true, ..ActorState::default() };
+        let mut ws = WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, 1, 1));
+        let mut entered = false;
+        let mut last_ticks_left = 0u64;
+        let mut last_stalled_ticks = 0u64;
+        let mut abandoned = false;
+        for _ in 0..3_000 {
+            let intent = ws.step_intent(&state.position, state.yaw, tick_hz);
+            state = step(&habitus, dt, &state, intent, &pen);
+            ws.after_step(&state.position);
+            match ws.phase {
+                WanderPhase::Walking { ticks_left, stalled_ticks, .. } => {
+                    entered = true;
+                    last_ticks_left = ticks_left;
+                    last_stalled_ticks = stalled_ticks;
+                }
+                WanderPhase::Paused { .. } if entered => {
+                    abandoned = true;
+                    break;
+                }
+                WanderPhase::Paused { .. } => {}
+            }
+        }
+        assert!(abandoned, "blocked wander leg at {tick_hz} Hz still abandoned by stall: {:?}", ws.phase);
+        assert!(
+            last_ticks_left > 0,
+            "blocked leg abandoned by stall rather than timing out (last_ticks_left={last_ticks_left})"
+        );
+        assert!(
+            last_stalled_ticks >= params.stall_ticks,
+            "blocked leg ended on a stall, not by arrival ({last_stalled_ticks} of {} stalled ticks)",
+            params.stall_ticks
+        );
     }
 }

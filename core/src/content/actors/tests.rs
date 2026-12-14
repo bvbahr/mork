@@ -238,8 +238,14 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.habitus.walk_speed, 3.0);
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0 }));
+    assert_eq!(
+        zombie.wander,
+        Some(WanderContent { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 })
+    );
     let zombie_id = base.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1 numbered");
     assert_eq!(base.actors().hunting_kind(), Ok(zombie_id));
+    assert_eq!(base.actors().wander_table().of(zombie_id), zombie.wander);
+    assert_eq!(base.actors().wander_table().of(base.actors().player_kind()), None);
     assert_eq!(
         base.actors().sight_table().of(zombie_id),
         base.actors().sight_ranges("mork.bestiary:zombie_1").as_ref()
@@ -253,7 +259,111 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.habitus.walk_speed, 2.0);
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
     assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
+    assert_eq!(hunter.wander, None);
     assert_eq!(test.actors().hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
+}
+
+#[test]
+fn wander_bounds_and_player_prohibition_are_validated() {
+    let parse_with = |mob: serde_json::Value| {
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": {
+                    "t:player": { "model": "p/m", "habitus": habitus(5.0) },
+                    "t:mob": mob,
+                },
+            })
+            .to_string(),
+        )
+    };
+    let valid_mob = serde_json::json!({
+        "model": "p/m",
+        "habitus": habitus(3.0),
+        "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+        "hunt": { "give_up_s": 5.0 },
+        "wander": { "pace_m_per_s": 0.9, "pause_min_s": 2.5, "pause_max_s": 5.5, "radius_m": 6.0 },
+    });
+    let ok = parse_with(valid_mob.clone()).expect("valid wandering hunter");
+    assert_eq!(ok.validate_against_tick(30), Ok(()));
+
+    // pace_m_per_s in (0, habitus.walk_speed]
+    for bad_pace in [0.0, -0.5, 3.01] {
+        let mut bad = valid_mob.clone();
+        bad["wander"]["pace_m_per_s"] = serde_json::json!(bad_pace);
+        assert!(parse_with(bad).is_err_and(|why| why.contains("wander.pace_m_per_s")), "pace {bad_pace}");
+    }
+    let mut at_walk = valid_mob.clone();
+    at_walk["wander"]["pace_m_per_s"] = serde_json::json!(3.0);
+    assert!(parse_with(at_walk).is_ok());
+
+    // pause_min_s in (0, MAX_WANDER_PAUSE_S] and >= 1 tick; pause_max_s in [pause_min_s, MAX_WANDER_PAUSE_S]
+    let mut bad = valid_mob.clone();
+    bad["wander"]["pause_min_s"] = serde_json::json!(0.0);
+    assert!(parse_with(bad).is_err_and(|why| why.contains("wander.pause_min_s")));
+    let mut bad = valid_mob.clone();
+    bad["wander"]["pause_max_s"] = serde_json::json!(2.0);
+    assert!(parse_with(bad).is_err_and(|why| why.contains("wander.pause_max_s")));
+    let mut bad = valid_mob.clone();
+    bad["wander"]["pause_max_s"] = serde_json::json!(MAX_WANDER_PAUSE_S + 1.0);
+    assert!(parse_with(bad).is_err_and(|why| why.contains("wander.pause_max_s")));
+    let mut equal_pause = valid_mob.clone();
+    equal_pause["wander"]["pause_max_s"] = serde_json::json!(2.5);
+    assert!(parse_with(equal_pause).is_ok());
+    let mut brief = valid_mob.clone();
+    brief["wander"]["pause_min_s"] = serde_json::json!(0.02);
+    let brief = parse_with(brief).expect("positive pause_min_s parses alone");
+    assert!(brief.validate_against_tick(30).is_err_and(|why| why.contains("below one tick")));
+    assert!(
+        brief.validate_against_tick(50).is_err_and(|why| why.contains("come to rest")),
+        "a one-tick pause is still too short to brake in"
+    );
+    // A pause that is long enough to brake in is held to the braking ticks, to the tick: from a
+    // walk speed of 3 at 40 m/s^2, 4 ticks at 50 Hz, so 0.06 s rounds to 3 ticks and 0.08 s to 4.
+    let mut short_pause = valid_mob.clone();
+    short_pause["wander"]["pause_min_s"] = serde_json::json!(0.06);
+    let short_pause = parse_with(short_pause).expect("a positive pause_min_s parses alone");
+    assert!(short_pause.validate_against_tick(50).is_err_and(|why| why.contains("4 ticks")));
+    let mut braking_pause = valid_mob.clone();
+    braking_pause["wander"]["pause_min_s"] = serde_json::json!(0.08);
+    braking_pause["wander"]["pause_max_s"] = serde_json::json!(0.08);
+    let braking_pause = parse_with(braking_pause).expect("a positive pause_min_s parses alone");
+    assert_eq!(braking_pause.validate_against_tick(50), Ok(()));
+
+    // radius_m in (WANDER_ARRIVAL_M, MAX_WANDER_RADIUS_M], and wide enough past stopping distance
+    for bad_radius in [0.0, -1.0, WANDER_ARRIVAL_M, MAX_WANDER_RADIUS_M + 0.1] {
+        let mut bad = valid_mob.clone();
+        bad["wander"]["radius_m"] = serde_json::json!(bad_radius);
+        assert!(parse_with(bad).is_err_and(|why| why.contains("wander.radius_m")), "radius {bad_radius}");
+    }
+    // radius_m that exceeds WANDER_ARRIVAL_M intrinsically but leaves no room after braking
+    let mut brake_tight = valid_mob.clone();
+    brake_tight["wander"]["radius_m"] = serde_json::json!(WANDER_ARRIVAL_M + 0.005);
+    assert!(parse_with(brake_tight).is_err_and(|why| why.contains("wander.radius_m")));
+    // radius_m that passes braking alone, fails at 30 Hz once one-tick step margin is deducted,
+    // and passes at 100 Hz where the one-tick step margin is smaller.
+    let mut tick_tight = valid_mob.clone();
+    tick_tight["wander"]["radius_m"] = serde_json::json!(0.28);
+    let tick_tight = parse_with(tick_tight).expect("clears braking alone");
+    assert!(tick_tight.validate_against_tick(30).is_err_and(|why| why.contains("goal_radius_m")));
+    assert_eq!(tick_tight.validate_against_tick(100), Ok(()));
+
+    // player kind may not have wander
+    let wandering_player = serde_json::json!({
+        "player": "t:player",
+        "seen_from_level": 4,
+        "seen_range_at_threshold": 0.4,
+        "kinds": {
+            "t:player": {
+                "model": "p/m",
+                "habitus": habitus(5.0),
+                "wander": { "pace_m_per_s": 1.0, "pause_min_s": 1.0, "pause_max_s": 2.0, "radius_m": 4.0 },
+            },
+        },
+    });
+    assert!(parse_alone::<ActorsContent>(&wandering_player.to_string()).is_err_and(|why| why.contains("player kind")));
 }
 
 #[test]

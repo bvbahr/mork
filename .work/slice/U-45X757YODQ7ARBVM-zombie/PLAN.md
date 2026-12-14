@@ -11,7 +11,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
 **1. Tracer: one zombie hunts by sight and light.**
   - [x] Steps 1–7 shipped. The glowstick is the carried light for the play test.
   - [x] The measured hunt and weighted desk passed (STATE, Evidence).
-  - [ ] Step 8: the demo is deployed with the owner's one-fixed setup. Two zombies shipped at first; the set is restored to one before judgement.
+  - [x] Step 8: the demo is deployed with the owner's one-fixed setup (6ad88598, redeployed at 6aba8deb and ccc26dd1; STATE, Evidence).
 
   Tracer steps:
   1. **Content.**
@@ -105,7 +105,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - The test renames itself to name both halves, and its `servers.txt` line follows. Its existing light assertions stay, before the hunt phases. Its watcher's session spec is unchanged, as the hunt is judged on the server.
        - The hunt phases begin by setting the lamp's voxel back to air through the desk. The edit's reply, then a perception read taken after it, set the lamp barrier (DESIGN, Barriers).
      - **The window.** The test computes its dark window from `Day::sky_at` and `seen_from_level`: the first and last ticks whose `sim_levels().level` is below the threshold. It waits for the window's first tick by the server's clock. Each phase checks that it ended before the window's last tick.
-     - **Placing the hunter.** The desk spawns and removes it. Positions keep every carrier's eye more than `CARRIED_REACH` voxels, by flood distance, from the body of a player meant to be dark, and away from the worldgen's lit buildings. No item with a cone exists in the set.
+     - **Placing the hunter.** The desk spawns and removes it. Positions keep every carrier's eye more than `CARRIED_REACH` voxels, by flood distance, from the body of a player meant to be dark, and away from the worldgen's lit buildings. The players in these phases carry only point lights (candle and glowstick), not the test set's flashlight.
      - **What each phase reads.**
        - The hunter's positions come from a player's actors frames (L-T3JN3IRE76XQBCEZ).
        - Lit and dark come from the desk's perception read (`Server::perception(hunter, player)`), the server's assembled inputs:
@@ -200,7 +200,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - **Done when:** the owner says it hunts (criterion 3). The feel values are retuned in content from their notes.
 
 ## Children
-Task 1's implementation and measurements shipped through zombie-sight and zombie-hunt; its hand-off of the approved demo (step 8) remains open. The owner's judgement is task 5, not a substitute for tasks 2–4.
+Task 1's implementation, measurements and demo hand-off (step 8) are shipped and deployed, and task 2 is merged on main; task 3 is in review on task/zombie. The owner's judgement is task 5, not a substitute for tasks 3–4.
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):

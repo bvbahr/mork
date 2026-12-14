@@ -1,5 +1,11 @@
-use super::{ActorsContent, HuntContent, KindContent, KindModel, MAX_SIGHT_METRES, MORK_MAX_ACTOR_KINDS, SightContent};
-use crate::content::{AssetsContent, Content, SharedFile, validate_entry_key, validate_file_name, within};
+use super::{
+    ActorsContent, HuntContent, KindContent, KindModel, MAX_SIGHT_METRES, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M,
+    MORK_MAX_ACTOR_KINDS, SightContent, WANDER_ARRIVAL_M, WanderContent,
+};
+use crate::content::{
+    AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
+};
+use crate::movement::duration_ticks;
 use crate::world::light::MAX_LIGHT;
 
 impl std::fmt::Display for KindModel {
@@ -49,6 +55,66 @@ impl HuntContent {
     }
 }
 
+impl WanderContent {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.pace_m_per_s.is_finite() && self.pace_m_per_s > 0.0) {
+            return Err(format!("pace_m_per_s {} is not positive", self.pace_m_per_s));
+        }
+        if !(self.pause_min_s > 0.0 && self.pause_min_s <= MAX_WANDER_PAUSE_S) {
+            return Err(format!("pause_min_s {} is outside (0, {MAX_WANDER_PAUSE_S}]", self.pause_min_s));
+        }
+        between("pause_max_s", self.pause_max_s, self.pause_min_s, MAX_WANDER_PAUSE_S)?;
+        if !(self.radius_m > WANDER_ARRIVAL_M && self.radius_m <= MAX_WANDER_RADIUS_M) {
+            return Err(format!("radius_m {} is outside ({WANDER_ARRIVAL_M}, {MAX_WANDER_RADIUS_M}]", self.radius_m));
+        }
+        Ok(())
+    }
+
+    pub fn validate_against_habitus(&self, habitus: &MorkHabitus) -> Result<(), String> {
+        if self.pace_m_per_s > habitus.walk_speed {
+            return Err(format!(
+                "pace_m_per_s {} is past habitus.walk_speed {}",
+                self.pace_m_per_s, habitus.walk_speed
+            ));
+        }
+        let brake = self.brake_distance_m(habitus);
+        if self.radius_m - brake <= WANDER_ARRIVAL_M {
+            return Err(format!(
+                "radius_m {} leaves {} after braking, at or below arrival tolerance {WANDER_ARRIVAL_M}",
+                self.radius_m,
+                self.radius_m - brake
+            ));
+        }
+        Ok(())
+    }
+
+    #[allow(
+        clippy::float_arithmetic,
+        clippy::cast_precision_loss,
+        reason = "tick_hz <= MAX_TICK_HZ (1000) is exact in f32"
+    )]
+    pub fn validate_against_tick(&self, habitus: &MorkHabitus, tick_hz: u32) -> Result<(), String> {
+        if self.pause_min_s * (tick_hz as f32) < 1.0 {
+            return Err(format!("wander.pause_min_s {} is below one tick at {tick_hz} Hz", self.pause_min_s));
+        }
+        let braking_ticks = self.braking_ticks(habitus, tick_hz);
+        if duration_ticks(self.pause_min_s, tick_hz) < braking_ticks {
+            return Err(format!(
+                "wander.pause_min_s {} is shorter than the {braking_ticks} ticks a mob needs at {tick_hz} Hz to come to rest from habitus.walk_speed {}",
+                self.pause_min_s, habitus.walk_speed
+            ));
+        }
+        let goal_radius = self.goal_radius_m(habitus, tick_hz);
+        if goal_radius <= WANDER_ARRIVAL_M {
+            return Err(format!(
+                "wander.radius_m {} leaves goal_radius_m {goal_radius} at or below arrival tolerance {WANDER_ARRIVAL_M} at {tick_hz} Hz",
+                self.radius_m
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl KindContent {
     pub fn validate(&self) -> Result<(), String> {
         self.habitus.validate()?;
@@ -61,19 +127,29 @@ impl KindContent {
         if let Some(hunt) = &self.hunt {
             hunt.validate().map_err(|why| format!("hunt.{why}"))?;
         }
+        if let Some(wander) = &self.wander {
+            wander.validate().map_err(|why| format!("wander.{why}"))?;
+            wander.validate_against_habitus(&self.habitus).map_err(|why| format!("wander.{why}"))?;
+        }
         Ok(())
     }
 }
 
 impl ActorsContent {
     /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
-    /// `tick_hz` (`MorkHabitus::validate_against_tick`), or when a kind's hunt gives up in less
-    /// than one tick; the first that cannot is named by its key.
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`), when a kind's hunt gives up in less than
+    /// one tick, or when a kind's wander pauses in less than one tick or leaves no goal room past
+    /// `WANDER_ARRIVAL_M`; the first that cannot is named by its key.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.kinds.iter().try_for_each(|(key, kind)| {
             kind.habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             if let Some(hunt) = &kind.hunt {
                 hunt.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
+            }
+            if let Some(wander) = &kind.wander {
+                wander
+                    .validate_against_tick(&kind.habitus, tick_hz)
+                    .map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             Ok(())
         })
@@ -130,8 +206,8 @@ impl Content for ActorsContent {
         let Some(player) = self.kinds.get(&self.player) else {
             return Err(format!("player {:?} is not one of the kinds", self.player));
         };
-        if player.sight.is_some() || player.hunt.is_some() {
-            return Err(format!("player kind {} may have neither sight nor hunt", self.player));
+        if player.sight.is_some() || player.hunt.is_some() || player.wander.is_some() {
+            return Err(format!("player kind {} may have none of sight, hunt or wander", self.player));
         }
         Ok(())
     }

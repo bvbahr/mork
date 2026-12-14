@@ -1,5 +1,6 @@
-use super::{ActorsContent, HuntContent, KindModel};
+use super::{ActorsContent, HuntContent, KindModel, WanderContent};
 use crate::content::MorkHabitus;
+use crate::movement::FULL_INPUT;
 use crate::world::light::MAX_LIGHT;
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
@@ -8,6 +9,59 @@ pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 /// The farthest any kind may see at full light, in metres: a bound of the mechanism that keeps
 /// line-of-sight walks bounded in voxels around the viewer's chunk.
 pub const MAX_SIGHT_METRES: f32 = 64.0;
+
+/// The farthest from home any kind may wander, in metres: a bound of the mechanism.
+pub const MAX_WANDER_RADIUS_M: f32 = 64.0;
+
+/// The longest pause between wander legs any kind may declare, in seconds: a bound of the mechanism.
+pub const MAX_WANDER_PAUSE_S: f32 = 600.0;
+
+/// Half-voxel arrival tolerance in metres for an idle wander leg: below this distance a discrete-tick
+/// walker can overshoot and orbit its goal rather than settle on it.
+pub const WANDER_ARRIVAL_M: f32 = 0.25;
+
+impl WanderContent {
+    /// Quantized `MoveInput::forward` in `1..=FULL_INPUT` matching `pace_m_per_s` against `habitus.walk_speed`.
+    #[allow(clippy::cast_possible_truncation, reason = "clamped to 1.0..=FULL_INPUT before casting to i8")]
+    pub fn forward_input(&self, habitus: &MorkHabitus) -> i8 {
+        let full = f32::from(FULL_INPUT);
+        let share = (self.pace_m_per_s / habitus.walk_speed).clamp(0.0, 1.0);
+        (share * full).round().clamp(1.0, full) as i8
+    }
+
+    /// Effective walking speed in metres a second produced by `forward_input` on `habitus`.
+    pub fn effective_pace_m_per_s(&self, habitus: &MorkHabitus) -> f32 {
+        habitus.walk_speed * (f32::from(self.forward_input(habitus)) / f32::from(FULL_INPUT))
+    }
+
+    /// Deceleration stopping distance in metres from `effective_pace_m_per_s` at `habitus.ground_acceleration`.
+    pub fn brake_distance_m(&self, habitus: &MorkHabitus) -> f32 {
+        let pace = self.effective_pace_m_per_s(habitus);
+        (pace * pace) / (2.0 * habitus.ground_acceleration)
+    }
+
+    /// Ticks a mob walking at up to `habitus.walk_speed` (a chase's speed, not only the wander pace)
+    /// takes to come to rest on the ground at `tick_hz`: each axis sheds `ground_acceleration`
+    /// times one tick's seconds a tick, so the fastest axis, the walk speed itself, takes this many.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a positive tick count of finite validated habitus values, saturating at the cast"
+    )]
+    pub fn braking_ticks(&self, habitus: &MorkHabitus, tick_hz: u32) -> u64 {
+        let dt = crate::movement::step_seconds(tick_hz);
+        (habitus.walk_speed / (habitus.ground_acceleration * dt)).ceil() as u64
+    }
+
+    /// Maximum distance from home for a wander goal at `tick_hz`, reserving one step plus braking
+    /// distance so open-ground wander stays inside `radius_m`.
+    pub fn goal_radius_m(&self, habitus: &MorkHabitus, tick_hz: u32) -> f32 {
+        let pace = self.effective_pace_m_per_s(habitus);
+        let dt = crate::movement::step_seconds(tick_hz);
+        let stop_margin = pace * dt + self.brake_distance_m(habitus);
+        (self.radius_m - stop_margin).max(0.0)
+    }
+}
 
 /// How many distinct perceived light levels there are (`0..=MAX_LIGHT`).
 pub const LIGHT_LEVELS: usize = MAX_LIGHT as usize + 1;
@@ -102,6 +156,21 @@ pub struct HuntTable {
 impl HuntTable {
     /// The hunt configuration of the kind numbered `kind`; `None` for a non-hunting or unknown kind.
     pub fn of(&self, kind: u8) -> Option<HuntContent> {
+        self.entries.get(usize::from(kind)).copied().flatten()
+    }
+}
+
+/// Each wandering kind's `WanderContent`, indexed by kind number; `None` for kinds without
+/// `wander` or past the loaded kinds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WanderTable {
+    entries: [Option<WanderContent>; MORK_MAX_ACTOR_KINDS],
+}
+
+impl WanderTable {
+    /// The wander configuration of the kind numbered `kind`; `None` for a non-wandering or
+    /// unknown kind.
+    pub fn of(&self, kind: u8) -> Option<WanderContent> {
         self.entries.get(usize::from(kind)).copied().flatten()
     }
 }
@@ -219,5 +288,14 @@ impl ActorsContent {
             *slot = kind.hunt;
         }
         HuntTable { entries }
+    }
+
+    /// Each wandering kind's wander configuration by kind number.
+    pub fn wander_table(&self) -> WanderTable {
+        let mut entries = [None; MORK_MAX_ACTOR_KINDS];
+        for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
+            *slot = kind.wander;
+        }
+        WanderTable { entries }
     }
 }

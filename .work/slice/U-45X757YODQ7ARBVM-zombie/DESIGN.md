@@ -72,7 +72,7 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
   - Cone lights come from `Beam::light_at` with residency's opacity.
 
   Why: D-DN5S2O3ILYK6OQWP holds one sim light model in core and the picture never darker than the sim. If the server ran a light model of its own, it would drift from what players see, and a player would be hunted while the screen shows them hidden.
-- **Cone perception is built and module-tested, but not yet played.** Task/beam has not finished lighting actors by beams or its never-darker checks for beams. Until it does, `Beam::light_at` agreeing in code does not yet show that perception agrees with the picture. The flashlight stays out of content until beam's owner gate resolves, so the tracer is hunted by glowstick light only. Playable cone hunting comes with beam's remaining work, not in this slice.
+- **Cone perception is built and module-tested; this slice's scenarios hunt by point lights.** Task/beam has since closed (2ae57f3a); the flashlight has been in content since night (82a90e40), while this slice's night phases stay on candle and glowstick light.
 - **Line of sight is the beam's own walk, behind a narrow shared query.**
   - `cone.rs` keeps `Walk` where it is and gains one public function. Given a frame and two points in it, the function says whether the segment between them is clear, walking as `Beam::light_at` walks.
   - `OpacityBox::walk`, the beam's coarse-skipping walker, keeps using `Walk`'s state and stepping directly, unchanged, as do its equivalence tests.
@@ -124,7 +124,7 @@ One availability policy covers every input perception reads.
     - no such target: the id is out of range, its slot is free, or the incarnation differs. Any actor is a valid target, a player above all, since players are what mobs hunt;
     - not evaluated: the entry is from an earlier tick or for other incarnations;
     - the entry's verdict and lit count.
-  - A reused slot answers for the incarnation asked: a stale handle gets "no such mob" or "no such target", never the new occupant's verdict. The incarnation's wrap is the same limit the desk's removal and the wire already accept.
+  - A reused slot answers for the incarnation asked: a stale handle gets "no such mob" or "no such target", never the new occupant's verdict. The current 5-bit incarnation wrap is a known server-identity defect (B-DB445PHF25GQVI2G, against D-JVZKFAZKHJMQBQBJ and D-WVI7RZ4E2DOVIKAN), not an accepted server limit.
 
   Why: the server's inputs are the authority on whether a player was dark. The client's figure light is computed from the chunks that client holds, so it can miss an emitter the server holds (the test worldgen's buildings carry lamps), and it lags its own relighting.
 - **Memory.** The mobs table, the light table, the verdict table, the scratch and the residency tops are all counted in `heap_bytes` and in the block's size test. The counting-allocator test holds that ticks with a hunting mob allocate nothing (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
@@ -219,7 +219,7 @@ No test adds a server.
   - contact and attack;
   - activity tiers and flow fields (horde);
   - a game spawn rule;
-  - playable cone hunting (beam's remaining work);
+  - playable cone hunting (task/beam closed at 2ae57f3a, outside this slice's night phases);
   - retiring the direct mob calls from the public header (task 4).
 - **What criterion 3 still needs:** the owner's verdict in play. The tracer makes it possible after task 1.
 

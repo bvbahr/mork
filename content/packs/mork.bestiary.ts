@@ -51,6 +51,10 @@ export default {
       },
       sight: { range_m: 12.0, field_of_view_deg: 120.0 },
       hunt: { give_up_s: 5.0 },
+      // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):
+      // 0.9 m/s stays well above the 0.3 m/s walk clip threshold while clearly below chase speed,
+      // and 2.5–5.5 s pauses hold the slack idle stance long enough to read as idle.
+      wander: { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 },
     },
   },
 };

@@ -93,12 +93,26 @@ fn a_structural_change_moves_the_structural_identity() {
         ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.added({ light: null }) } } }"),
         // A kept kit is that many slots.
         ("kit slots", "{ 'items.json': { kit_slots: 5 } }"),
+        // A kind's wander mechanism selection is structural (D-JVZKFAZKHJMQBQBJ).
+        (
+            "added wander",
+            "{ 'actors.json': { kinds: { 'mork.test:hunter': { wander: overlay.added({ pace_m_per_s: 0.9, pause_min_s: 2.0, pause_max_s: 4.0, radius_m: 6.0 }) } } } }",
+        ),
     ];
     let mut cases: Vec<(&str, &str)> = vec![("base", "{}")];
     cases.extend_from_slice(&structural);
+    // Retuning wander's values keeps the structural identity of a wandering kind and moves its full digest.
+    cases.push((
+        "tuned wander",
+        "{ 'actors.json': { kinds: { 'mork.test:hunter': { wander: overlay.added({ pace_m_per_s: 1.2, pause_min_s: 3.0, pause_max_s: 5.0, radius_m: 8.0 }) } } } }",
+    ));
     let all = identities_batch(&scratch, &cases);
     let base = all[0];
-    for ((name, _), identities) in structural.iter().zip(&all[1..]) {
+    for ((name, _), identities) in structural.iter().zip(&all[1..=structural.len()]) {
         assert_ne!(identities.structural, base.structural, "{name} is structural");
     }
+    let added_wander = all[structural.len()];
+    let tuned_wander = all[structural.len() + 1];
+    assert_eq!(tuned_wander.structural, added_wander.structural, "wander values are tuning");
+    assert_ne!(tuned_wander.full, added_wander.full, "wander values enter the full digest");
 }

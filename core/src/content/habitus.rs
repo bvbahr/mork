@@ -2,6 +2,7 @@ use serde::Deserialize;
 
 use super::between;
 use crate::identity::IdentityHasher;
+use crate::movement::step_seconds;
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
@@ -130,7 +131,8 @@ const LEAST_HEIGHT_METRES: f32 = 0.1;
 
 impl MorkHabitus {
     /// Fails with the reason when the actors cannot be held to the chunks around them at `tick_hz`:
-    /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it.
+    /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it, and
+    /// gravity must change a jump's speed in a tick, or the jump never falls back.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         let flight = self.flight().map_or(0.0, |flight| flight.speed.max(flight.climb_speed));
         let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed).max(flight);
@@ -141,6 +143,13 @@ impl MorkHabitus {
         let held = CHUNK_EDGE_METRES as f32;
         if reach > held {
             return Err(format!("an actor reaches {reach} m in a tick, past the {held} m of chunk held around it"));
+        }
+        // `movement::jump_clears_step` finds a jump's apex by the speed falling a tick at a time.
+        if self.jump_speed > 0.0 && self.jump_speed - self.gravity * step_seconds(tick_hz) >= self.jump_speed {
+            return Err(format!(
+                "gravity {} is lost against jump_speed {} in a tick at {tick_hz} Hz: a jump that never falls back",
+                self.gravity, self.jump_speed
+            ));
         }
         Ok(())
     }
