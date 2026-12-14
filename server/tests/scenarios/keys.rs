@@ -248,7 +248,6 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     passing.pump_until("the passing player's hand to change", |view| view.player.applied_seq >= changed);
     assert_eq!(passing.player().wielded, spawn_kit[1]);
     leave(&mut passing);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
     let mut staying = ScriptedClient::start(None);
     staying.enter(address);
@@ -257,7 +256,6 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     assert_eq!(staying.player().wielded, spawn_wielded, "a replaced character starts with the spawn kit's first slot");
     hold(&mut staying, STILL, u64::from(KEEP_AFTER_S * TICK_HZ) * 3 / 2);
     leave(&mut staying);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
     let mut stranger = ScriptedClient::start(None);
     stranger.join(address);

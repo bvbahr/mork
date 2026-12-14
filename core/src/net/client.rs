@@ -30,8 +30,13 @@ use crate::protocol::{
 };
 use crate::shared::{Command, Event, Shared};
 
-/// How long a goodbye may take to be acknowledged before the client leaves anyway.
+/// How long the client waits for the server to close an ending connection, or retries a
+/// connection refusal right after a trust probe while the probe's place is freed.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Pause between retries when a reconnect right after a trust probe is refused while the probe's
+/// place on the server is still being freed.
+const PROBE_RETRY_BACKOFF: Duration = Duration::from_millis(10);
 
 /// Answers the stream reader may have ahead of the session task. Each holds an inbox buffer, so
 /// the reader also waits for one of those.
@@ -259,7 +264,17 @@ async fn join(
     shared.announce(MorkAnnouncement::default());
     shared.serve_with(None);
     shared.tell_detail(MorkDeclineDetail::NONE);
+    // Wait for our own trust probe to drain before opening the new connection, so one client never
+    // holds two places on a full server at once. If the server's probe task is still releasing its
+    // place (or a sibling probe is closing), retry `CONNECTION_REFUSED` briefly within `GOODBYE_TIMEOUT`.
+    let had_probe = if let Some(probe) = probe.take() {
+        probe.wait_idle().await;
+        true
+    } else {
+        false
+    };
     let endpoint = open_endpoint(link, address)?;
+    let retry_until = had_probe.then(|| tokio::time::Instant::now() + GOODBYE_TIMEOUT);
     let connection = loop {
         let connecting = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?;
         match connecting.await {
@@ -267,12 +282,12 @@ async fn join(
             Err(ConnectionError::ConnectionClosed(close))
                 if close.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
             {
-                // An immediate trust answer can race our own probe's close at a full server.
-                // Wait only for that probe. Sharing its endpoint would also wait out the
-                // refused handshake's drain timer, before it has even sampled the RTT.
-                if let Some(probe) = probe.take() {
-                    probe.wait_idle().await;
-                    continue;
+                if let Some(deadline) = retry_until {
+                    let now = tokio::time::Instant::now();
+                    if now < deadline {
+                        tokio::time::sleep(PROBE_RETRY_BACKOFF.min(deadline - now)).await;
+                        continue;
+                    }
                 }
                 let detail = MorkDeclineDetail::of(format_args!("the server refused a new connection"));
                 shared.decline(Decline::ServerFull, detail).await;
@@ -281,7 +296,6 @@ async fn join(
             Err(_) => return Err(Failure(MorkFailure::Connect)),
         }
     };
-    drop(probe);
     // The client's verifier takes no server without a key it can fingerprint.
     let offered = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
     match link.pins.judge(address, offered).map_err(|_| Failure(MorkFailure::Pins))? {
@@ -313,7 +327,8 @@ async fn join(
             announcement.content
         }
         Some(Message::Declined { reason, detail }) => {
-            close(&connection, CloseCode::Done);
+            let _ = send.finish();
+            await_server_close(&connection).await;
             shared.decline(reason, detail).await;
             return Ok(Joining::Over);
         }
@@ -417,7 +432,7 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
                     return Ok(None);
                 }
                 Command::Disconnect => {
-                    close(connection, CloseCode::Done);
+                    leave(connection, send, &Message::Bye, scratch).await;
                     shared.emit(Event::Closed).await;
                     return Ok(None);
                 }
@@ -431,7 +446,7 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
 /// Reads the server's answer to a join: its welcome, after which the session goes on, or its
 /// decline where it would have welcomed.
 async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Failure> {
-    let Staged { connection, send, mut recv, mut scratch } = staged;
+    let Staged { connection, mut send, mut recv, mut scratch } = staged;
     read_frame(&mut recv, &mut scratch).await?;
     let connected = match Message::decode(&scratch) {
         Some(Message::Welcome {
@@ -455,7 +470,8 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
         },
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason, detail }) => {
-            close(&connection, CloseCode::Done);
+            let _ = send.finish();
+            await_server_close(&connection).await;
             shared.decline(reason, detail).await;
             return Ok(None);
         }
@@ -634,7 +650,8 @@ async fn say_goodbye(connection: &quinn::Connection, send: &mut quinn::SendStrea
     leave(connection, send, &Message::Bye, scratch).await;
 }
 
-/// Ends the session with `farewell`, a `Bye` or the join's `Declined`.
+/// Ends the session with `farewell`, a `Bye` or the join's `Declined`, waiting for the server to
+/// close the connection (after freeing its place) before reporting the end.
 async fn leave(
     connection: &quinn::Connection,
     send: &mut quinn::SendStream,
@@ -642,10 +659,18 @@ async fn leave(
     scratch: &mut Vec<u8>,
 ) {
     if write_message(send, farewell, scratch).await.is_ok() && send.finish().is_ok() {
-        // Either an acknowledgement or the server's own close means the goodbye arrived.
-        let _ = timeout(GOODBYE_TIMEOUT, send.stopped()).await;
+        await_server_close(connection).await;
+    } else {
+        close(connection, CloseCode::Done);
     }
-    close(connection, CloseCode::Done);
+}
+
+/// Waits for the server's close, which arrives only after the server has freed the session's
+/// connection place, closing on our own side if `GOODBYE_TIMEOUT` elapses first.
+async fn await_server_close(connection: &quinn::Connection) {
+    if timeout(GOODBYE_TIMEOUT, connection.closed()).await.is_err() {
+        close(connection, CloseCode::Done);
+    }
 }
 
 #[cfg(test)]
@@ -787,5 +812,253 @@ mod tests {
         let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
         zero_seq[2..6].fill(0);
         assert!(matches!(run(&zero_seq, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
+    }
+
+    fn test_server_config() -> crate::content::ServerConfig {
+        use crate::content::Local;
+        crate::content::ServerContent::load(&compiled("test")).expect("test server config loads").config()
+    }
+
+    fn test_announcement(shared_content: &SharedContent) -> MorkAnnouncement {
+        MorkAnnouncement { content: MorkContentIdentity::of(shared_content), ..MorkAnnouncement::of_this_core() }
+    }
+
+    fn test_link(folder: &Scratch, shared_content: &SharedContent) -> Link {
+        let cache = ContentCache::new(&folder.path().join("cache"), 4);
+        let mut notes = CacheNotes::default();
+        cache.place(ContentOrigin::Install, shared_content, &mut notes).expect("install content placed");
+        Link {
+            counters: Arc::default(),
+            conditions: None,
+            player: Arc::new(Credential::generate()),
+            pins: Arc::new(Pins::at(folder.path().join("pins"))),
+            cache,
+        }
+    }
+
+    async fn next_event(shared: &Shared) -> Event {
+        const HANG_GUARD: Duration = Duration::from_secs(5);
+        // wall: guard
+        timeout(HANG_GUARD, async {
+            loop {
+                if let Some(event) = shared.poll_event() {
+                    return event;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await; // wall: pace
+            }
+        })
+        .await
+        .expect("timed out waiting for client event")
+    }
+
+    /// After a client leave (`Bye`) or a server decline (`Declined`), the client does not report
+    /// `Closed` or `Declined` until the server closes the connection (after freeing its place).
+    #[test]
+    fn client_waits_for_server_close_after_leave_and_decline() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use tokio::sync::Notify;
+
+        use super::super::server::{Listener, SessionEnd, Welcome};
+        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("delayed-close");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            // Pin the server key up front so both joins go straight to Hello.
+            link.pins.pin(addr, server_key.fingerprint()).expect("pin");
+
+            let bye_seen = Arc::new(Notify::new());
+            let allow_leave_close = Arc::new(Notify::new());
+            let leave_freed = Arc::new(AtomicBool::new(false));
+
+            let decline_sent = Arc::new(Notify::new());
+            let allow_decline_close = Arc::new(Notify::new());
+            let decline_freed = Arc::new(AtomicBool::new(false));
+
+            let server_task = {
+                let (bye_seen, allow_leave_close, leave_freed) =
+                    (bye_seen.clone(), allow_leave_close.clone(), leave_freed.clone());
+                let (decline_sent, allow_decline_close, decline_freed) =
+                    (decline_sent.clone(), allow_decline_close.clone(), decline_freed.clone());
+                tokio::spawn(async move {
+                    // Session 1: accept, welcome, wait for Bye, delay close until allowed.
+                    let mut s1 = listener.accept().await.expect("s1").establish().await.expect("s1 est");
+                    s1.receive_hello().await.expect("s1 hello");
+                    s1.announce(&announcement).await.expect("s1 ann");
+                    assert!(matches!(s1.next_message().await, Ok(Message::Join)));
+                    s1.welcome(Welcome {
+                        tick_hz: 30,
+                        tick: 1,
+                        terrain_seed: 1,
+                        actor: 0,
+                        input_lead_ticks: 8,
+                        stale_after_ticks: 8,
+                        game_time_at_start_ms: 0,
+                        admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+                    })
+                    .await
+                    .expect("s1 welcome");
+                    assert!(matches!(s1.next_message().await, Ok(Message::Bye)));
+                    bye_seen.notify_one();
+                    allow_leave_close.notified().await;
+                    leave_freed.store(true, Ordering::Release);
+                    s1.end(SessionEnd::Clean);
+
+                    // Session 2: accept, send Declined, delay close until allowed.
+                    let mut s2 = listener.accept().await.expect("s2").establish().await.expect("s2 est");
+                    s2.receive_hello().await.expect("s2 hello");
+                    s2.announce(&announcement).await.expect("s2 ann");
+                    assert!(matches!(s2.next_message().await, Ok(Message::Join)));
+                    let detail = MorkDeclineDetail::of(format_args!("full"));
+                    s2.decline(Decline::ServerFull, detail, None).await;
+                    decline_sent.notify_one();
+                    allow_decline_close.notified().await;
+                    decline_freed.store(true, Ordering::Release);
+                    s2.end(SessionEnd::Declined(Decline::ServerFull));
+
+                    listener.close().await;
+                })
+            };
+
+            let driver = tokio::spawn(drive(shared, link));
+
+            // Case 1: Leave
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::AwaitingContent));
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            bye_seen.notified().await;
+            // Give the client transport a chance to receive Quinn's ACK for Bye before we allow close.
+            tokio::time::sleep(Duration::from_millis(50)).await; // wall: pace
+            assert!(shared.poll_event().is_none(), "client reported Closed before the server closed the connection");
+            allow_leave_close.notify_one();
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert!(leave_freed.load(Ordering::Acquire), "server had freed its place before client saw Closed");
+
+            // Case 2: Server decline
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::AwaitingContent));
+            assert!(shared.send_command(Command::Join));
+            decline_sent.notified().await;
+            tokio::time::sleep(Duration::from_millis(50)).await; // wall: pace
+            assert!(shared.poll_event().is_none(), "client reported Declined before the server closed the connection");
+            allow_decline_close.notify_one();
+            assert!(matches!(next_event(shared).await, Event::Declined(Decline::ServerFull)));
+            assert!(decline_freed.load(Ordering::Acquire), "server had freed its place before client saw Declined");
+
+            driver.abort();
+            server_task.await.expect("server task");
+        });
+    }
+
+    /// After trusting a server, `join` awaits the probe's close before connecting and retries
+    /// `CONNECTION_REFUSED` with backoff while a probe's server place is still being freed.
+    #[test]
+    fn reconnecting_after_trust_does_not_hold_two_places_and_retries_refusal() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use tokio::sync::{Notify, Semaphore};
+
+        use super::super::server::{Listener, SessionEnd, Welcome};
+        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("concurrent-probe");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            let places = Arc::new(Semaphore::new(1));
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let release_probe = Arc::new(Notify::new());
+
+            let server_task = {
+                let (places, refusals, release_probe) = (places.clone(), refusals.clone(), release_probe.clone());
+                tokio::spawn(async move {
+                    loop {
+                        let Some(pending) = listener.accept().await else { break };
+                        let Ok(permit) = places.clone().try_acquire_owned() else {
+                            pending.refuse();
+                            if refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
+                                release_probe.notify_one();
+                            }
+                            continue;
+                        };
+                        let release_probe = release_probe.clone();
+                        tokio::spawn(async move {
+                            let Ok(mut session) = pending.establish().await else {
+                                // Probe closed by client; hold its place until two reconnect attempts
+                                // have been refused so a single retry cannot mask the race.
+                                release_probe.notified().await;
+                                drop(permit);
+                                return;
+                            };
+                            session.receive_hello().await.expect("hello");
+                            session.announce(&announcement).await.expect("ann");
+                            assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                            session
+                                .welcome(Welcome {
+                                    tick_hz: 30,
+                                    tick: 1,
+                                    terrain_seed: 1,
+                                    actor: 0,
+                                    input_lead_ticks: 8,
+                                    stale_after_ticks: 8,
+                                    game_time_at_start_ms: 0,
+                                    admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+                                })
+                                .await
+                                .expect("welcome");
+                            assert!(matches!(session.next_message().await, Ok(Message::Bye)));
+                            drop(permit);
+                            session.end(SessionEnd::Clean);
+                        });
+                    }
+                })
+            };
+
+            let driver = tokio::spawn(drive(shared, link));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(shared.send_command(Command::Trust(true)));
+            let event = next_event(shared).await;
+            match event {
+                Event::AwaitingContent => {}
+                Event::Declined(reason) => {
+                    panic!("expected AwaitingContent after trust retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => panic!("expected AwaitingContent after trust retry, got Failed({failure:?})"),
+                _ => panic!("expected AwaitingContent after trust retry, got unexpected event"),
+            }
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
+        });
     }
 }

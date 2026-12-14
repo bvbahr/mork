@@ -988,8 +988,19 @@ impl Sim {
             shared.lanes[playing].supersede();
             return gate.put_back();
         }
+        // `admit_joins` runs before `take_all_asks`, so a seat whose session just called
+        // `lane.leave()` is still `Occupied` with `has_left()` on this tick.
+        let any_leaving = || {
+            self.clients
+                .iter()
+                .enumerate()
+                .any(|(seat, client)| client.seat == Seat::Leaving || shared.lanes[seat].has_left())
+        };
         let mut vacant = self.clients.iter().enumerate().filter(|(_, client)| client.seat == Seat::Vacant);
         let Some((first, _)) = vacant.next() else {
+            if any_leaving() {
+                return gate.put_back();
+            }
             return gate.decline(Full::Seats);
         };
         // A character stands where it was left, in whichever seat; a new one in the first vacant
@@ -1004,6 +1015,9 @@ impl Sim {
             }),
         };
         let Some((seat, state)) = placed else {
+            if any_leaving() {
+                return gate.put_back();
+            }
             return gate.decline(Full::Walled);
         };
         let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
@@ -1019,6 +1033,9 @@ impl Sim {
                 }
                 None => {
                     self.actors.despawn(actor);
+                    if any_leaving() {
+                        return gate.put_back();
+                    }
                     return gate.decline(Full::Characters);
                 }
             },
@@ -4078,5 +4095,165 @@ mod tests {
                 Some(Tag::ColumnDigests),
             ]
         );
+    }
+
+    /// A stranger knocking on the tick the sole seat's player leaves waits at the gate instead of
+    /// being declined as full, both while `has_left()` has not yet been seen by `take_asks` and
+    /// while the seat is `Leaving` waiting for an in-flight answer slot.
+    #[test]
+    fn a_stranger_knocking_on_the_tick_a_player_leaves_waits_for_the_seat_and_is_admitted() {
+        use std::future::Future;
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let options = test_options(|content| {
+            content.capacity.players = 1;
+            content.capacity.characters = 2;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let answer = |gate: &Gate| pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()));
+        let step = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        };
+
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        step(&mut sim, 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+
+        // Hold an answer slot in `Queued` so the seat enters `Seat::Leaving` for one tick before releasing.
+        shared.lanes[0].answers[0].pass_to(Phase::Queued);
+        shared.lanes[0].leave();
+        assert!(shared.gates[0].claim(Fingerprint([2; 32])));
+
+        // Tick 2: `admit_joins` runs before `take_all_asks`, so seat 0 is still `Occupied` with `has_left()`.
+        step(&mut sim, 2);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait at the gate while seat 0 has left");
+        assert!(sim.clients[0].seat == Seat::Leaving);
+
+        // Tick 3: seat 0 is now `Seat::Leaving` with an answer still `Queued`; stranger still waits.
+        step(&mut sim, 3);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 0 is Leaving");
+
+        // Once the queued answer finishes, tick 4 frees seat 0 and tick 5 admits the stranger.
+        shared.lanes[0].answers[0].pass_to(Phase::Done);
+        step(&mut sim, 4);
+        assert!(sim.clients[0].seat == Seat::Vacant);
+        step(&mut sim, 5);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+    }
+
+    /// With two seats where one is already vacant and the other's player just left, a stranger
+    /// knocking on that tick waits instead of being declined `Full::Characters` while the leaver's
+    /// replaceable character is still seated.
+    #[test]
+    fn a_stranger_waits_for_a_leaving_replaceable_character_even_with_a_vacant_seat() {
+        let options = test_options(|content| {
+            content.capacity.players = 2;
+            content.capacity.characters = 2;
+            content.players.keep_character_after_s = 1;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let answer = |gate: &Gate| pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()));
+        let step = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        };
+
+        // Player 1 plays long enough to keep their character for good, then leaves so seat 0 is vacant.
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        step(&mut sim, 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+        let leave_tick = 1 + u64::from(options.content.tick_hz);
+        shared.lanes[0].leave();
+        step(&mut sim, leave_tick);
+        assert!(sim.clients[0].seat == Seat::Vacant);
+
+        // Player 2 takes seat 0 (seat 1 stays vacant) with a fresh, replaceable character, then leaves.
+        assert!(shared.gates[0].claim(Fingerprint([2; 32])));
+        step(&mut sim, leave_tick + 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+        assert!(sim.clients[1].seat == Seat::Vacant);
+
+        shared.lanes[0].answers[0].pass_to(Phase::Queued);
+        shared.lanes[0].leave();
+        assert!(shared.gates[0].claim(Fingerprint([3; 32])));
+
+        // Seat 1 is vacant, but Player 2's replaceable character is still seated on leaving seat 0.
+        step(&mut sim, leave_tick + 2);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait while seat 0 has left");
+        assert!(sim.clients[0].seat == Seat::Leaving);
+        assert_eq!(sim.actors.iter().count(), 0, "no actor leaked when put back before Full::Characters");
+
+        // Still waiting while seat 0 is `Leaving`.
+        step(&mut sim, leave_tick + 3);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 0 is Leaving");
+        assert_eq!(sim.actors.iter().count(), 0);
+
+        // Once seat 0 releases, Player 2's character becomes replaceable and the stranger is admitted.
+        shared.lanes[0].answers[0].pass_to(Phase::Done);
+        step(&mut sim, leave_tick + 4);
+        assert!(sim.clients[0].seat == Seat::Vacant);
+        step(&mut sim, leave_tick + 5);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { .. })));
+        assert_eq!(sim.actors.iter().count(), 1);
+    }
+
+    /// With two seats where the vacant seat is walled and the other's player just left, a stranger
+    /// knocking on that tick waits instead of being declined `Full::Walled`.
+    #[test]
+    fn a_stranger_waits_for_a_leaving_seat_when_the_vacant_seat_is_walled() {
+        let options = test_options(|content| {
+            content.capacity.players = 2;
+            content.capacity.characters = 2;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let (players, habitus) = (&options.content.players, options.habitus_table.player());
+        let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
+        for x in players.spawn_x - span..=players.spawn_x + span {
+            let ground = sim.store.topmost_below(VoxelPos::new(x, MAX_Y, players.spawn_z), is_solid);
+            for y in ground + 1..MAX_Y {
+                let at = VoxelPos::new(x, y, players.spawn_z);
+                assert!(sim.edit(at, block("stone"), &shared).expect("an edit of the world").is_some());
+            }
+        }
+        let seed = options.content.world.terrain_seed;
+        let answer = |gate: &Gate| pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()));
+        let step = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        };
+
+        // Seat 0 is walled, so Player 1 takes seat 1.
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        step(&mut sim, 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 1, .. })));
+        assert!(sim.clients[0].seat == Seat::Vacant);
+
+        // Player 1 leaves seat 1 while a stranger knocks on the same tick.
+        shared.lanes[1].answers[0].pass_to(Phase::Queued);
+        shared.lanes[1].leave();
+        assert!(shared.gates[0].claim(Fingerprint([2; 32])));
+
+        step(&mut sim, 2);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait while seat 1 has left");
+        assert!(sim.clients[1].seat == Seat::Leaving);
+
+        step(&mut sim, 3);
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 1 is Leaving");
+
+        shared.lanes[1].answers[0].pass_to(Phase::Done);
+        step(&mut sim, 4);
+        assert!(sim.clients[1].seat == Seat::Vacant);
+        step(&mut sim, 5);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 1, .. })));
     }
 }

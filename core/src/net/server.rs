@@ -286,8 +286,9 @@ impl Session {
         self.send(&welcome).await.map(drop)
     }
 
-    /// Tells the client why it may not join and what differed, waits for the client to have the
-    /// answer, and ends the connection: the close would otherwise be free to overtake the answer.
+    /// Tells the client why it may not join and what differed, and waits for the client to have the
+    /// answer: the caller frees its connection place and then ends the connection via `end`, so
+    /// the close neither overtakes the answer nor reaches the client while the place is still held.
     /// The answer's send is within `DECLINE_PATIENCE` too, and by `by` when given, the join's own
     /// bound, whichever ends first: a client that takes no bytes keeps the server no longer.
     pub async fn decline(&mut self, reason: Decline, detail: MorkDeclineDetail, by: Option<tokio::time::Instant>) {
@@ -298,7 +299,6 @@ impl Session {
         };
         let patience = tokio::time::Instant::now() + DECLINE_PATIENCE;
         let _ = timeout_at(by.map_or(patience, |by| by.min(patience)), told).await;
-        close(&self.connection, CloseCode::Done);
     }
 
     /// The client's input stream, to be read beside the control stream.

@@ -329,7 +329,9 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
                     }
                 }
                 MorkConnState::Connecting => {}
-                other => panic!("player {n} did not join: {other:?}"),
+                other => {
+                    panic!("player {n} did not join: {other:?} ({:?}: {})", view.decline, view.decline_detail.text())
+                }
             }
         }
         if all_welcomed.is_none() && !welcomed.contains(&false) {
@@ -475,7 +477,8 @@ impl<'a> Crowd<'a> {
         }
     }
 
-    // The sim can free a seat before the connection task returns its permit. A reconnect needs both.
+    // Once a departing client reaches `Closed` its connection permit is already returned; wait for
+    // the sim to finish releasing its seat too (and confirm both counts match).
     fn wait_for_departures(&self, remaining: usize) {
         let expected = (remaining as u64, self.connection_places - remaining);
         wait_for(

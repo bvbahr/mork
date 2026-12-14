@@ -20,7 +20,7 @@ use crate::devtools::admissions;
 use crate::gate::{Full, Outcome};
 use crate::lane::{AnswerKind, Lane, Phase, Want};
 use crate::pacer::Pacer;
-use crate::server::InFlight;
+use crate::server::{Active, InFlight};
 
 /// How a client's join ended.
 enum Joined {
@@ -28,6 +28,8 @@ enum Joined {
     Admitted { seat: usize, tick: u64, actor: u16 },
     /// Declined for this reason, by the server or by the client, before it took a seat.
     Declined(Decline),
+    /// The client left cleanly during the content stage before asking for a seat.
+    Left,
     /// Neither joined nor declined within `content_patience_ms`: of its arrival for the hello and
     /// the announcement, of the announcement for the content stage.
     GivenUp,
@@ -37,7 +39,8 @@ enum Joined {
 /// A connection that has not said hello and taken the announcement within `content_patience_ms`
 /// of its arrival is let go, as one whose content stage ran out of it is: a peer that keeps a
 /// connection alive and says nothing, or reads nothing, holds no place for longer.
-pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight, hello_by: Instant) {
+pub(crate) async fn serve_session(pending: Pending, active: Active, in_flight: InFlight) {
+    let hello_by = active.hello_by;
     let shared = in_flight.0.clone();
     let patience_ms = shared.options.content.content_patience_ms;
     let Ok(established) = timeout_at(hello_by, pending.establish()).await else {
@@ -64,10 +67,12 @@ pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight, hello_b
             end
         }
         Ok(Joined::Declined(reason)) => SessionEnd::Declined(reason),
+        Ok(Joined::Left) => SessionEnd::Clean,
         Ok(Joined::GivenUp) | Err(_) => SessionEnd::Lost,
     };
-    session.end(end);
     let ended = shared.stats.session_ended(end, session.traffic());
+    drop(active);
+    session.end(end);
     if shared.options.stop_after_sessions.is_some_and(|limit| ended >= limit) {
         shared.stop();
     }
@@ -132,9 +137,10 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
 }
 
 /// The join's content stage on the server's side: answers one `ContentWant` with the shared
-/// content, and waits, `content_patience_ms` from the announcement at most, for the client's join or
-/// decline. `None` once the client asks to join; a second `ContentWant` is a breach. The payload's
-/// send is within the patience too: a client that asks and does not read holds no place past it.
+/// content, and waits, `content_patience_ms` from the announcement at most, for the client's join,
+/// decline, or goodbye. `None` once the client asks to join; a second `ContentWant` is a breach. The
+/// payload's send is within the patience too: a client that asks and does not read holds no place
+/// past it.
 async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<Joined>, Failure> {
     let patience_ms = shared.options.content.content_patience_ms;
     let deadline = Instant::now() + Duration::from_millis(u64::from(patience_ms));
@@ -156,6 +162,7 @@ async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<
                 log_decline(shared, session.player(), "client", reason, detail);
                 return Ok(Some(Joined::Declined(reason)));
             }
+            Message::Bye => return Ok(Some(Joined::Left)),
             Message::ContentWant if !sent => {
                 sent = true;
                 let Ok(sent_bytes) = timeout_at(deadline, session.send_shared_content(shared.payload.clone())).await

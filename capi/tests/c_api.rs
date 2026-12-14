@@ -56,7 +56,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 use mork_core::net::MorkFailure;
-use mork_core::net::server::{Input, Listener, Ticker, Welcome};
+use mork_core::net::server::{Input, Listener, SessionEnd, Ticker, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::{ActorWire, ActorsHeader, Message};
 use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
@@ -377,7 +377,7 @@ impl StubServer {
                 };
                 session.receive_hello().await.expect("a hello");
                 session.announce(&announcement()).await.expect("an announcement");
-                // A client that declines the content ends the session itself.
+                // Close the session on `Declined` or `Bye` so the client's close-wait completes.
                 loop {
                     match session.next_message().await {
                         Ok(Message::ContentWant) => {
@@ -408,7 +408,20 @@ impl StubServer {
                                     heard.lock().expect("no test thread panics holding the lock").push(input);
                                 }
                             });
-                            while session.next_message().await.is_ok() {}
+                            while let Ok(message) = session.next_message().await {
+                                if matches!(message, Message::Bye) {
+                                    session.end(SessionEnd::Clean);
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                        Ok(Message::Declined { reason, .. }) => {
+                            session.end(SessionEnd::Declined(reason));
+                            break;
+                        }
+                        Ok(Message::Bye) => {
+                            session.end(SessionEnd::Clean);
                             break;
                         }
                         _ => break,

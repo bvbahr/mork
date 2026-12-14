@@ -34,7 +34,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
-use mork_core::net::server::{Listener, Pending, Traffic};
+use mork_core::net::server::{Listener, Pending, SessionEnd, Traffic};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::protocol::Message;
@@ -1486,15 +1486,28 @@ async fn serve_scripted(
         return;
     }
     while let Ok(message) = session.next_message().await {
-        if matches!(message, Message::ContentWant) {
-            if let Some(barrier) = &barrier {
-                barrier.wait().await;
+        match message {
+            Message::ContentWant => {
+                if let Some(barrier) = &barrier {
+                    barrier.wait().await;
+                }
+                if session.send_shared_content(payload.clone()).await.is_err() {
+                    break;
+                }
             }
-            if session.send_shared_content(payload.clone()).await.is_err() {
+            Message::Declined { reason, detail } => {
+                kept.lock().expect("no test panics while holding the lock").push(Message::Declined { reason, detail });
+                session.end(SessionEnd::Declined(reason));
                 break;
             }
-        } else {
-            kept.lock().expect("no test panics while holding the lock").push(message);
+            Message::Bye => {
+                kept.lock().expect("no test panics while holding the lock").push(Message::Bye);
+                session.end(SessionEnd::Clean);
+                break;
+            }
+            other => {
+                kept.lock().expect("no test panics while holding the lock").push(other);
+            }
         }
     }
 }

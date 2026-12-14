@@ -55,7 +55,8 @@ pub(crate) struct Shared {
     /// A place for each gate: a join that waits for one is not declined for want of a seat, since
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
-    /// A place from before the handshake until the serving task ends, including stalled joins.
+    /// A place from before the handshake until just before the session closes its connection,
+    /// including stalled joins (no `.await` runs between releasing it and task exit).
     pub(crate) connections: Semaphore,
     /// A place from establishment through the join's answer. Waiting for one counts against
     /// the same patience as establishment and the hello.

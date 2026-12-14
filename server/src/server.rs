@@ -365,16 +365,16 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
         // must stay free to refuse the next attempt even when the last place is waiting.
         tokio::spawn(async move {
             if let Some(in_flight) = active.begin_join().await {
-                serve_session(pending, in_flight, active.hello_by).await;
+                serve_session(pending, active, in_flight).await;
             }
         });
     }
     listener.close().await;
 }
 
-struct Active {
+pub(crate) struct Active {
     shared: Arc<Shared>,
-    hello_by: Instant,
+    pub(crate) hello_by: Instant,
 }
 
 impl Active {
