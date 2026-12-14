@@ -26,9 +26,13 @@ A wait added to make a test pass is a bug report, not a fix.
      the first judgement, dropped clearing the replayed build, outcomes for pending entries;
      `MorkBuildCounts` through the C view. A refusal heard in an outcome is a new fence input to
      `rebase`; tests show that an outcome and a frame refusing the same seq fence once.
-  4. *Thin drawn path*: one shown slot (`JobKind::Overlay`, overlay record, mesh sources), released
-     after the landed mesh is drawn; `Replica::settled` false while it is in use. The derived `2 * C`
-     and the pool comes with task 2's capacity.
+  4. *Thin drawn path*: `world.predicted_slots` (`C = 27` in base content), `derived_predicted_slots`
+     (`2 * C`), `JobKind::Overlay`, 1-to-1 `OverlayRecord`s, one shown slot per writing chunk
+     (`ShownState` bounded by `MAX_PREDICTED_BUILDS`, `Entry::{releasing, release_version}`,
+     `Tables::retry_shown`, skipping entries equal to resident, rebuilding only on a changed voxel
+     set, 0-override state when writing entries match resident, release without flicker,
+     `Replica::settled` false while in use, `Cause::NoSlot`, and `DrawnChecks` in `dig`). Raising
+     base `world.predicted_slots` to `2 * C = 54` and the second shown slot per chunk come in task 2.
   Scenario: the dig rounds (`server/tests/world.rs#dig`) build through `CoreApi::walk` with
   `Controls.build`, by a play-with-build helper on `ScriptedClient` (the explicit-stamp `build` claims
   no schedule, so nothing would be replayed). Clean link: every sent build is heard or counted
@@ -60,16 +64,19 @@ A wait added to make a test pass is a bug report, not a fix.
   reference machine (the `Builds` datagram is the only new traffic).
 
 - [ ] **2. Drawn at once — playable.**
-  Shown slots at capacity (`world.predicted_slots`, `MorkSessionSpec::predicted_slots` derived from
-  it): fresh slot per rebuild while meshes pin the old, entries equal to the resident skipped,
-  rebuild only on a changed voxel set, never a resident mesh of a chunk with entries, a per-mesh
-  generation only if `due`/`listed` does not suffice. Debug text shows `MorkBuildCounts`.
+  Second shown slot per chunk while meshes pin the old one (`Entry::shown_slots <= 2`), wait and
+  wait-length counters in `MorkBuildCounts`, raising base `world.predicted_slots` from `C = 27` to
+  the derived `2 * C = 54`, mesh-only touch (`Replica::touch_meshes`) for overlay completion and
+  release, confirming `due`/`listed` suffices for superseded-slot remeshing (no per-mesh shown
+  generation needed), and debug text showing `MorkBuildCounts`.
   Done when: module tests cover rebuild on resident advance, release without flicker, rollback
   remesh, pinned old slots (one rebuild from the entries of the moment when the pin frees, waits
-  counted; a landed guess drawn late when both slots are pinned; a chunk on a shown slot waiting
-  on it with the pool empty; unpredicted only with no slot in the chunk and none free); the dig scenario's clean and lossy links end with every chunk drawn at the
-  server's version and no shown slot; the allocation scenario
-  `the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed` is extended with predicted builds.
+  and their lengths counted; a landed guess drawn late when both slots are pinned; a chunk on a
+  shown slot waiting on it with the pool empty; unpredicted only with no slot in the chunk and none
+  free), and overlay completion/release not relighting unchanged resident chunks; the dig scenario's
+  clean and lossy links end with every chunk drawn at the server's version and no shown slot; the
+  allocation scenario `the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed` is extended
+  with predicted builds.
   Demo deployed; owner offered local play, and then the `predicted-sky` question.
   Measured: the drawn builder in `frame-eyes` (it already builds) with prediction on: frame time with
   overlay jobs charged and remesh counts, against its standing baseline.

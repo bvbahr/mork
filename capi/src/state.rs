@@ -45,7 +45,7 @@ use mork_core::replica::{
 };
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
-    SECTOR_CHUNKS, Session, derived_predicted_slots,
+    SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -1113,13 +1113,6 @@ impl CoreApi {
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
-    /// The declared `spec.predicted_slots` beside the derived `2 * C` count from the held content's
-    /// player reach and `CHUNK_EDGE_METRES` (`session::derived_predicted_slots`).
-    pub fn predicted_slots_sizing(&self, spec: &MorkSessionSpec) -> Result<(u32, u32), MorkResult> {
-        let content = self.actors.content().ok_or(MorkResult::BadState)?;
-        Ok((spec.predicted_slots, derived_predicted_slots(content.habitus.player().reach)))
-    }
-
     /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
     /// places it in the content cache as an `install` entry, replacing one of its identity: the
     /// content every load then reads by that identity. What the cache could not tidy is in `notes`.
@@ -1356,9 +1349,10 @@ impl CoreApi {
     /// by which the view's player says what became of it.
     /// `hand` is the kit slot the player takes into the hand as that tick begins, if it chooses one;
     /// a slot past the world's kit is a `BadArgument`.
-    /// `build` is the block the player breaks or places as that tick begins, if it does, which the
-    /// player's own actor plays from now on; placing a block this world's players cannot place is a
-    /// `BadArgument`.
+    /// `build` is the block the player breaks or places as that tick begins, if it does: when an
+    /// unfenced replay cursor is live, the player's own strike follows the first judgement in
+    /// replay (playing on landed or unjudged, suppressed on predicted denial); otherwise it plays
+    /// from send. Placing a block this world's players cannot place is a `BadArgument`.
     /// `mode` is the movement mode the player asks to move in from that tick on, if it chooses one,
     /// which the server grants or denies (the view's `mode_admissions` say which it will).
     pub fn send_input(
@@ -1570,9 +1564,10 @@ impl CoreApi {
     }
 
     /// Clears the replay counters and high-waters at the start of a measured leg, keeping the ring and horizon intact.
-    #[cfg(feature = "test-inputs")]
+    #[cfg(any(test, feature = "test-inputs"))]
     pub fn clear_prediction_counts(&mut self) {
-        self.walking.clear_counts();
+        let replica = self.replica.as_mut().filter(|replica| !replica.is_ending());
+        self.walking.clear_counts(replica);
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
     }
 
@@ -2919,21 +2914,11 @@ mod tests {
     }
 
     #[test]
-    fn predicted_slots_sizing_reports_declared_beside_derived_2c_and_zero_slots_sends_unpredicted() {
+    fn zero_predicted_slots_sends_build_unpredicted_as_no_slot() {
         use mork_core::build::Build;
         use mork_core::movement::MoveInput;
 
         let mut fx = StateFixture::start_with(4, 0);
-        let spec = MorkSessionSpec {
-            resident_chunks: 4,
-            spare_slots: 2,
-            actors: 0,
-            columns: 9,
-            mesh_pages: 64,
-            predicted_builds: 4,
-            predicted_slots: 12,
-        };
-        assert_eq!(fx.api().predicted_slots_sizing(&spec), Ok((12, 54)), "declared 12 beside derived 2*C = 54");
 
         // With predicted_slots == 0, a build that would land goes unpredicted as Cause::NoSlot.
         fx.feed_actors(100, 0, 0);
@@ -2949,5 +2934,44 @@ mod tests {
         assert_eq!(builds.unjudged_no_slot, 1, "zero shown slots sends build unpredicted: {builds:?}");
         assert_eq!(builds.judged_landed, 0);
         assert_eq!(builds.shown_slots_high_water, 0);
+    }
+
+    #[test]
+    fn clear_prediction_counts_resets_replica_shown_peaks() {
+        use mork_core::build::{Build, Denied};
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+
+        let mut fx = StateFixture::start_with(4, 2);
+        fx.feed_actors(100, 0, 0);
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let breaking = Build::Break { at: aim.hit, look: aim.look };
+        let w1 = fx
+            .api()
+            .walk(Controls { input: MoveInput::default(), hand: None, build: Some(breaking), mode: None })
+            .expect("walk");
+        assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+        assert!(fx.api().view().prediction.builds.shown_slots_high_water >= 1);
+
+        // Deny w1 and pump until its shown slot returns to the pool (`shown_slots_in_use == 0`).
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w1.seq, reason: Denied::Taken }));
+        let guard = mork_test_support::wall::HangGuard::start();
+        while fx.api().replica.as_ref().is_some_and(|r| r.shown_slots_in_use() > 0) {
+            guard.check("shown slot to return after denial");
+            fx.api().pump_untimed();
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
+        }
+        assert!(fx.api().view().prediction.builds.shown_slots_high_water >= 1);
+
+        // Clear counts at window start and pump: pre-window peak must not return on sync_overlays.
+        fx.api().clear_prediction_counts();
+        fx.api().pump_untimed();
+        let builds = fx.api().view().prediction.builds;
+        assert_eq!(
+            builds.shown_slots_high_water, 0,
+            "clear_prediction_counts must reset replica high-water to slots in use: {builds:?}"
+        );
+        assert_eq!(builds.shown_slot_wait_ns_max, 0);
     }
 }

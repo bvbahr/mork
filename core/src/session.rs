@@ -16,6 +16,8 @@
 //!   (`MERGED_BUFFER`, `replica::lights`);
 //! - one `ConeHeader` per cone job out at once (`MAX_CONE_JOBS_OUT`), then two beam boxes per light
 //!   slot (`world::cone::BEAM_BOX_WORDS`): the published one and the one its next cone job writes;
+//! - one `OverlayRecord` per shown chunk slot (`predicted_slots`), holding the voxel list a
+//!   `JobKind::Overlay` worker applies over its resident source chunk;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
@@ -142,12 +144,17 @@ pub struct MorkSessionSpec {
 }
 
 /// The box bound on how many chunks a player's reach sphere of `reach` metres can touch:
-/// `(ceil((2 * reach + voxel) / edge) + 1)^3` (DESIGN, Drawn terrain).
+/// `(ceil((2 * reach + voxel) / edge) + 1)^3`, bounding the chunks a player can edit without
+/// moving.
 pub fn reach_chunk_bound(reach: f32) -> u32 {
-    #[allow(clippy::cast_precision_loss)] // CHUNK_EDGE_METRES is 8
+    #[allow(clippy::cast_precision_loss, reason = "CHUNK_EDGE_METRES is 8, exact in f32")]
     let edge = CHUNK_EDGE_METRES as f32;
     let span = ((2.0 * reach.max(0.0) + VOXEL_METRES) / edge).ceil();
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "span is non-negative and small for any valid reach"
+    )]
     let side = (span as u32).saturating_add(1);
     side.saturating_pow(3)
 }
@@ -437,7 +444,8 @@ pub enum Outcome {
     Mismatch {
         hash: u64,
     },
-    /// A mesh or a column's tops, which have no hash to be held against.
+    /// A mesh, a column's tops, a `JobKind::Overlay` chunk, a `Task::Light` box, or a `Task::Cone`
+    /// beam box, none of which have an expected hash to be held against.
     Built,
     Failed,
     Cancelled,
@@ -1614,6 +1622,7 @@ mod tests {
         let derived_2c = derived_predicted_slots(reach);
         println!("footprint predicted_slots: declared={declared}, derived 2*C={derived_2c} (reach={reach} m)");
         assert_eq!(derived_2c, 54, "base 5 m reach has C=27, 2*C=54");
+        assert_eq!(declared, derived_2c, "base content declares the full 2 * C shown-slot pool");
 
         let without = footprint(&SPEC, &palette(256)).expect("accepted");
         let with_two = MorkSessionSpec { predicted_slots: 2, ..SPEC };

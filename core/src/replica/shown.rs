@@ -1,14 +1,18 @@
-//! Shown slots for chunks with predicted builds (`DESIGN.md`, Drawn terrain).
+//! Shown slots for chunks with predicted builds: overlays are drawn without mutating the
+//! authoritative resident chunk.
 //!
-//! A chunk whose predicted entries write the view is drawn from one shown slot built by a
+//! A chunk whose predicted entries write the view is drawn from a shown slot built by a
 //! `JobKind::Overlay` worker job: the resident chunk with those voxels written in. Its mesh, and
 //! its neighbours' meshes, read the shown slot (`MeshJob::sources`) and never its resident slot
 //! while its entries write the view. Once the chunk has no entries that write the view and a
 //! resident mesh at or after every landed version `V` has been drawn, the shown slot is released.
 //!
-//! This sub-step holds at most one shown slot per chunk: a change while that slot is building or
-//! pinned by meshes in flight waits (`shown_slot_waits`) until the slot is free, then rebuilds
-//! from the entries as they stand then.
+//! A chunk holds at most two shown slots: the one currently drawn (`current`) and one being built
+//! or still pinned by in-flight meshes (`Entry::shown_slots <= 2`). A rebuild while meshes pin the
+//! old slot takes a fresh second slot from the pool; a further rebuild while both slots are held
+//! waits (`shown_slot_waits`, with durations tracked in `shown_slot_wait_ns_total` and
+//! `shown_slot_wait_ns_max`) until a pinned slot is freed, then runs one rebuild from the chunk's
+//! entries as they stand at that moment.
 
 use crate::clock;
 use crate::content::MAX_PREDICTED_BUILDS;
@@ -33,8 +37,12 @@ pub struct DrawnChecks {
     pub resident_drawn_below_landed: u64,
     /// Shown-slot meshes published for chunks with predicted builds (reported, not asserted).
     pub shown_meshes_drawn: u64,
-    /// Shown-slot rebuilds that waited because the chunk's single slot was still building or pinned.
+    /// Shown-slot rebuilds that waited because a slot was building, both slots were pinned, or the pool was empty.
     pub shown_slot_waits: u64,
+    /// Total nanoseconds spent waiting across completed shown-slot waits.
+    pub shown_slot_wait_ns_total: u64,
+    /// Longest single shown-slot wait, in nanoseconds.
+    pub shown_slot_wait_ns_max: u64,
     /// Shown slots currently in use (not on the free stack).
     pub shown_slots_in_use: u32,
     /// Highest number of shown slots in use at once.
@@ -168,15 +176,26 @@ impl DrawnObserver {
     }
 }
 
-/// Where the chunk's single shown slot stands.
+/// Maximum number of shown slots one chunk may hold at once (one drawn, one building or pinned).
+const MAX_CHUNK_SHOWN_SLOTS: u8 = 2;
+
+/// Where the chunk's in-progress shown-slot build stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SlotPhase {
-    /// No overlay job is in flight and no completed overlay payload is held.
-    Idle,
-    /// A `JobKind::Overlay` job is currently in flight in `slot`.
-    Building,
-    /// `slot` holds a delivered `Ready` overlay payload.
-    Ready,
+pub(super) enum BuildingPhase {
+    /// No overlay build is in flight and no slot is reserved for one.
+    None,
+    /// A slot is reserved for this chunk (after a failed `pool.submit`), not yet submitted.
+    Reserved(u32),
+    /// A `JobKind::Overlay` job is currently in flight in this slot.
+    InFlight(u32),
+}
+
+/// Where the slot for an overlay submission came from, for rollback on failed `pool.submit`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotSource {
+    Reserved,
+    ReusedCurrent,
+    Fresh,
 }
 
 /// Per-chunk shown-slot state, allocated from `Tables::shown_states` only while a chunk has
@@ -185,21 +204,24 @@ pub(super) enum SlotPhase {
 pub(super) struct ShownState {
     /// The `Replica` entry index this state belongs to.
     pub(super) entry: u32,
-    /// The chunk slot from `free_shown_slots` assigned to this chunk, if acquired.
-    pub(super) slot: Option<u32>,
-    pub(super) phase: SlotPhase,
+    /// The ready shown slot currently representing this chunk, if any.
+    pub(super) current: Option<u32>,
+    /// The slot currently building (or reserved after a failed submit) for this chunk.
+    pub(super) building: BuildingPhase,
     /// True when the desired voxels or resident version changed and an overlay rebuild is owed.
     pub(super) dirty: bool,
     /// True once this chunk has drawn a mesh built from a shown slot during this shown-slot lifetime.
     pub(super) drawn: bool,
-    /// The resident version `slot` was built (or is being built) from.
+    /// Monotonic timestamp (`clock::now_ns().max(1)`) when the current wait began, or `0` if not waiting.
+    pub(super) wait_started_ns: u64,
+    /// The resident version of the latest built/building slot (`building` if `InFlight`, else `current`).
     pub(super) resident_version: u32,
     /// Last `overlay_sync_gen` in which this chunk had writing entries.
     pub(super) sync_gen: u32,
-    /// Voxels currently built (or being built) in `slot`.
+    /// Voxels currently built in `current`, or being built in `building` when `InFlight`.
     pub(super) built_len: u32,
     pub(super) built: [OverlayVoxel; MAX_VOXELS],
-    /// Latest desired voxels to build into `slot`.
+    /// Latest desired voxels to build.
     pub(super) desired_len: u32,
     pub(super) desired: [OverlayVoxel; MAX_VOXELS],
 }
@@ -207,10 +229,11 @@ pub(super) struct ShownState {
 impl ShownState {
     pub(super) const VACANT: Self = Self {
         entry: NO_ENTRY,
-        slot: None,
-        phase: SlotPhase::Idle,
+        current: None,
+        building: BuildingPhase::None,
         dirty: false,
         drawn: false,
+        wait_started_ns: 0,
         resident_version: 0,
         sync_gen: 0,
         built_len: 0,
@@ -231,16 +254,15 @@ impl Replica {
     }
 
     /// Whether a predicted build in `pos` can be drawn: true when the chunk already holds a shown
-    /// slot, or when the shown-slot pool has a free slot.
+    /// slot (active or still pinned after release), or when the shown-slot pool has a free slot.
     pub fn can_show_chunk(&self, pos: ChunkPos) -> bool {
         if self.ending || self.predicted_slots == 0 {
             return false;
         }
-        if let Some(index) = self.entry_of(pos) {
-            let state_idx = self.tables.entries[index].shown;
-            if state_idx != NO_SHOWN && self.tables.shown_states[state_idx as usize].slot.is_some() {
-                return true;
-            }
+        if let Some(index) = self.entry_of(pos)
+            && self.tables.entries[index].shown_slots > 0
+        {
+            return true;
         }
         !self.tables.free_shown_slots.is_empty()
     }
@@ -256,9 +278,26 @@ impl Replica {
         self.shown_slots_high_water
     }
 
-    /// Shown-slot rebuilds that waited because the chunk's single slot was still building or pinned.
+    /// Shown-slot rebuilds that waited because a slot was building, both slots were pinned, or the pool was empty.
     pub fn shown_slot_waits(&self) -> u64 {
         self.shown_slot_waits
+    }
+
+    /// Total nanoseconds spent waiting across completed shown-slot waits.
+    pub fn shown_slot_wait_ns_total(&self) -> u64 {
+        self.shown_slot_wait_ns_total
+    }
+
+    /// Longest single shown-slot wait, in nanoseconds.
+    pub fn shown_slot_wait_ns_max(&self) -> u64 {
+        self.shown_slot_wait_ns_max
+    }
+
+    /// Resets the shown-slot high-water mark to the slots currently in use and zeroes the max wait
+    /// duration at the start of a measured window.
+    pub fn clear_shown_peaks(&mut self) {
+        self.shown_slots_high_water = self.shown_slots_in_use();
+        self.shown_slot_wait_ns_max = 0;
     }
 
     /// Test-only snapshot of the drawn-terrain invariant counters.
@@ -266,9 +305,28 @@ impl Replica {
     pub fn drawn_checks(&self) -> DrawnChecks {
         DrawnChecks {
             shown_slot_waits: self.shown_slot_waits,
+            shown_slot_wait_ns_total: self.shown_slot_wait_ns_total,
+            shown_slot_wait_ns_max: self.shown_slot_wait_ns_max,
             shown_slots_in_use: self.shown_slots_in_use(),
             shown_slots_high_water: self.shown_slots_high_water,
             ..self.drawn_checks
+        }
+    }
+
+    fn start_wait(&mut self, state_idx: usize) {
+        let shown = &mut self.tables.shown_states[state_idx];
+        if shown.wait_started_ns == 0 {
+            shown.wait_started_ns = clock::now_ns().max(1);
+            self.shown_slot_waits = self.shown_slot_waits.saturating_add(1);
+        }
+    }
+
+    fn finish_wait(&mut self, state_idx: usize) {
+        let started = std::mem::replace(&mut self.tables.shown_states[state_idx].wait_started_ns, 0);
+        if started != 0 {
+            let elapsed = clock::now_ns().saturating_sub(started);
+            self.shown_slot_wait_ns_total = self.shown_slot_wait_ns_total.saturating_add(elapsed);
+            self.shown_slot_wait_ns_max = self.shown_slot_wait_ns_max.max(elapsed);
         }
     }
 
@@ -362,32 +420,27 @@ impl Replica {
         shown.sync_gen = self.overlay_sync_gen;
 
         let desired_slice = &filtered[..filtered_len];
-        let needs_build = shown.slot.is_none()
-            || shown.phase == SlotPhase::Idle
-            || shown.resident_version != resident.state.version
-            || shown.built_slice() != desired_slice;
+        let has_built = shown.current.is_some() || matches!(shown.building, BuildingPhase::InFlight(_));
+        let needs_build =
+            !has_built || shown.resident_version != resident.state.version || shown.built_slice() != desired_slice;
 
         shown.desired_len = u32::try_from(filtered_len).expect("overlay len fits u32");
         shown.desired[..filtered_len].copy_from_slice(desired_slice);
 
         if needs_build {
-            let busy = shown
-                .slot
-                .is_some_and(|slot| shown.phase == SlotPhase::Building || self.tables.pins[slot as usize] > 0);
-            if busy {
-                if !shown.dirty {
-                    self.shown_slot_waits = self.shown_slot_waits.saturating_add(1);
-                }
-                shown.dirty = true;
+            let building = matches!(shown.building, BuildingPhase::InFlight(_));
+            shown.dirty = true;
+            if building {
+                self.start_wait(state_idx);
             } else {
-                shown.dirty = true;
                 self.try_start_overlay(index);
             }
         } else if shown.dirty {
-            let ready = shown.phase == SlotPhase::Ready;
+            let ready = shown.current.is_some() && shown.building == BuildingPhase::None;
             shown.dirty = false;
+            self.finish_wait(state_idx);
             if ready {
-                self.touch(index);
+                self.touch_meshes(index);
             }
         }
     }
@@ -432,12 +485,13 @@ impl Replica {
         }
         self.release_shown_state(state_idx);
         if has_resident {
-            self.touch(index);
+            self.touch_meshes(index);
         }
     }
 
-    /// Starts (or rebuilds) the chunk's `JobKind::Overlay` job in its single shown slot when the
-    /// slot is free and unpinned.
+    /// Starts (or rebuilds) the chunk's `JobKind::Overlay` job: reuses a reserved or unpinned
+    /// current slot in place, otherwise acquires a fresh second slot while meshes pin the old one,
+    /// or waits when the chunk already holds two slots or the pool is empty.
     pub(super) fn try_start_overlay(&mut self, index: usize) {
         if self.ending {
             return;
@@ -446,29 +500,39 @@ impl Replica {
         if state_idx == NO_SHOWN {
             return;
         }
-        let shown = self.tables.shown_states[state_idx as usize];
-        if !shown.dirty || shown.phase == SlotPhase::Building {
+        let state_idx = state_idx as usize;
+        let shown = self.tables.shown_states[state_idx];
+        if !shown.dirty || matches!(shown.building, BuildingPhase::InFlight(_)) {
             return;
         }
         let Some(resident) = self.tables.entries[index].resident else { return };
 
-        let had_slot = shown.slot.is_some();
-        let slot = if let Some(existing) = shown.slot {
-            if self.tables.pins[existing as usize] > 0 {
-                return;
+        let (slot, source_kind) = match shown.building {
+            BuildingPhase::Reserved(reserved) => (reserved, SlotSource::Reserved),
+            BuildingPhase::None => {
+                if let Some(cur) = shown.current
+                    && self.tables.pins[cur as usize] == 0
+                {
+                    assert!(self.api.release(Task::Chunk(cur)), "a ready shown slot had its completion delivered");
+                    (cur, SlotSource::ReusedCurrent)
+                } else if self.tables.entries[index].shown_slots < MAX_CHUNK_SHOWN_SLOTS {
+                    let Some(fresh) = self.tables.free_shown_slots.pop() else {
+                        self.start_wait(state_idx);
+                        self.retry_shown(index);
+                        return;
+                    };
+                    self.tables.entries[index].shown_slots += 1;
+                    self.tables.owner[fresh as usize] = u32::try_from(index).expect("the held volume is small");
+                    let in_use = self.shown_slots_in_use();
+                    self.shown_slots_high_water = self.shown_slots_high_water.max(in_use);
+                    (fresh, SlotSource::Fresh)
+                } else {
+                    // Both shown slots for this chunk are already pinned: wait until one is freed.
+                    self.start_wait(state_idx);
+                    return;
+                }
             }
-            if shown.phase == SlotPhase::Ready {
-                assert!(self.api.release(Task::Chunk(existing)), "a ready shown slot had its completion delivered");
-            }
-            existing
-        } else {
-            let Some(fresh) = self.tables.free_shown_slots.pop() else {
-                self.retry_shown(index);
-                return;
-            };
-            let in_use = self.shown_slots_in_use();
-            self.shown_slots_high_water = self.shown_slots_high_water.max(in_use);
-            fresh
+            BuildingPhase::InFlight(_) => unreachable!("checked above"),
         };
 
         let job = Job {
@@ -487,18 +551,22 @@ impl Replica {
             && self.pool.submit(Task::Chunk(slot));
         if !submitted {
             self.api.unrequest(Task::Chunk(slot));
-            let shown = &mut self.tables.shown_states[state_idx as usize];
-            if had_slot {
-                // Keep the chunk's existing slot reserved in `Idle` so no other chunk can steal it
-                // while we wait for room in the worker queue (`DESIGN.md`, Drawn terrain).
-                shown.slot = Some(slot);
-                shown.phase = SlotPhase::Idle;
-                shown.built_len = 0;
-            } else {
-                self.tables.owner[slot as usize] = NO_ENTRY;
-                self.tables.free_shown_slots.push(slot);
-                shown.slot = None;
-                shown.phase = SlotPhase::Idle;
+            match source_kind {
+                SlotSource::Fresh => {
+                    self.tables.owner[slot as usize] = NO_ENTRY;
+                    self.tables.entries[index].shown_slots -= 1;
+                    self.tables.free_shown_slots.push(slot);
+                }
+                SlotSource::ReusedCurrent => {
+                    // Keep the chunk's existing slot reserved so no other chunk can steal it
+                    // while we wait for room in the worker queue (a chunk already drawing from a
+                    // shown slot waits on it rather than falling back to its resident slot).
+                    let shown = &mut self.tables.shown_states[state_idx];
+                    shown.current = None;
+                    shown.building = BuildingPhase::Reserved(slot);
+                    shown.built_len = 0;
+                }
+                SlotSource::Reserved => {}
             }
             self.retry(index);
             return;
@@ -506,10 +574,12 @@ impl Replica {
 
         // Pin the resident chunk slot the overlay worker reads from.
         self.tables.pins[resident.slot as usize] += 1;
-        self.tables.owner[slot as usize] = u32::try_from(index).expect("the held volume is small");
-        let shown = &mut self.tables.shown_states[state_idx as usize];
-        shown.slot = Some(slot);
-        shown.phase = SlotPhase::Building;
+        self.finish_wait(state_idx);
+        let shown = &mut self.tables.shown_states[state_idx];
+        if source_kind == SlotSource::ReusedCurrent {
+            shown.current = None;
+        }
+        shown.building = BuildingPhase::InFlight(slot);
         shown.dirty = false;
         shown.resident_version = resident.state.version;
         shown.built_len = shown.desired_len;
@@ -520,60 +590,73 @@ impl Replica {
     /// Handles completion of a `JobKind::Overlay` worker job for `index` in `slot`.
     pub(super) fn complete_overlay(&mut self, index: usize, slot: u32) {
         let state_idx = self.tables.entries[index].shown;
-        if state_idx == NO_SHOWN || self.tables.shown_states[state_idx as usize].slot != Some(slot) {
+        if state_idx == NO_SHOWN
+            || self.tables.shown_states[state_idx as usize].building != BuildingPhase::InFlight(slot)
+        {
             self.give_back(slot);
             return;
         }
         let state_idx = state_idx as usize;
         if self.api.state(Task::Chunk(slot)) == SlotState::Ready {
-            self.tables.shown_states[state_idx].phase = SlotPhase::Ready;
-            if self.tables.shown_states[state_idx].dirty {
-                self.try_start_overlay(index);
+            let dirty = self.tables.shown_states[state_idx].dirty;
+            let old_current = self.tables.shown_states[state_idx].current.replace(slot);
+            self.tables.shown_states[state_idx].building = BuildingPhase::None;
+            if let Some(old) = old_current {
+                self.retire(old);
+            }
+            if dirty {
+                if self.tables.shown_states[state_idx].dirty
+                    && self.tables.shown_states[state_idx].building == BuildingPhase::None
+                {
+                    self.try_start_overlay(index);
+                }
             } else {
-                self.touch(index);
+                self.touch_meshes(index);
             }
         } else {
+            self.tables.shown_states[state_idx].building = BuildingPhase::None;
+            self.tables.shown_states[state_idx].built_len = 0;
             self.give_back(slot);
-            let shown = &mut self.tables.shown_states[state_idx];
-            shown.slot = None;
-            shown.phase = SlotPhase::Idle;
-            if !self.ending {
-                shown.dirty = true;
+            if !self.ending && self.tables.shown_states[state_idx].building == BuildingPhase::None {
+                self.tables.shown_states[state_idx].dirty = true;
                 self.retry(index);
             }
         }
     }
 
-    /// Releases a chunk's shown-slot state and returns its slot (once unpinned) to `free_shown_slots`.
+    /// Releases a chunk's shown-slot state and returns its slots (once unpinned) to `free_shown_slots`.
     pub(super) fn release_shown_state(&mut self, state_idx: usize) {
-        let shown = self.tables.shown_states[state_idx];
-        self.tables.entries[shown.entry as usize].shown = NO_SHOWN;
-        self.free_shown_state(state_idx, shown.slot, shown.phase);
+        let index = self.tables.shown_states[state_idx].entry as usize;
+        self.tables.entries[index].shown = NO_SHOWN;
+        self.free_shown_state(state_idx);
     }
 
-    /// Releases a shown-slot state for a chunk that `unwant` has already vacated.
+    /// Releases a shown-slot state for a chunk that `unwant` has already vacated (with its shown
+    /// slots' `owner` entries already cleared to `NO_ENTRY`).
     pub(super) fn unwant_shown(&mut self, state_idx: usize) {
-        let shown = self.tables.shown_states[state_idx];
-        self.free_shown_state(state_idx, shown.slot, shown.phase);
+        self.free_shown_state(state_idx);
     }
 
-    fn retire_shown_slot(&mut self, slot: u32, phase: SlotPhase) {
-        match phase {
-            SlotPhase::Idle => {
-                self.tables.owner[slot as usize] = NO_ENTRY;
-                self.tables.free_shown_slots.push(slot);
-            }
-            SlotPhase::Building => {
-                self.tables.owner[slot as usize] = NO_ENTRY;
-                self.api.cancel(Task::Chunk(slot));
-            }
-            SlotPhase::Ready => self.retire(slot),
+    fn give_back_idle_shown(&mut self, slot: u32) {
+        let owner = std::mem::replace(&mut self.tables.owner[slot as usize], NO_ENTRY);
+        self.tables.free_shown_slots.push(slot);
+        if owner != NO_ENTRY && self.tables.places[owner as usize].is_some() {
+            let entry = &mut self.tables.entries[owner as usize];
+            debug_assert!(entry.shown_slots > 0);
+            entry.shown_slots -= 1;
         }
     }
 
-    fn free_shown_state(&mut self, state_idx: usize, slot: Option<u32>, phase: SlotPhase) {
-        if let Some(slot) = slot {
-            self.retire_shown_slot(slot, phase);
+    fn free_shown_state(&mut self, state_idx: usize) {
+        self.finish_wait(state_idx);
+        let shown = self.tables.shown_states[state_idx];
+        if let Some(current) = shown.current {
+            self.retire(current);
+        }
+        match shown.building {
+            BuildingPhase::None => {}
+            BuildingPhase::Reserved(slot) => self.give_back_idle_shown(slot),
+            BuildingPhase::InFlight(slot) => self.api.cancel(Task::Chunk(slot)),
         }
         let target = u32::try_from(state_idx).expect("shown state index fits u32");
         if let Some(pos) = self.tables.active_shown.as_slice().iter().position(|&id| id == target) {

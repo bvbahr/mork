@@ -568,9 +568,13 @@ impl Predictor {
         replica.finish_overlay_sync();
     }
 
-    /// Updates the shown-slot high-water mark in `MorkBuildCounts`.
-    pub fn note_shown_slots_high_water(&mut self, high_water: u32) {
+    /// Updates the shown-slot high-water mark and wait counts/durations in `MorkBuildCounts`.
+    pub fn sync_shown_stats(&mut self, high_water: u32, waits_delta: u64, wait_ns_delta: u64, wait_ns_max: u64) {
         self.build_counts.shown_slots_high_water = self.build_counts.shown_slots_high_water.max(high_water);
+        self.build_counts.shown_slot_waits = self.build_counts.shown_slot_waits.saturating_add(waits_delta);
+        self.build_counts.shown_slot_wait_ns_total =
+            self.build_counts.shown_slot_wait_ns_total.saturating_add(wait_ns_delta);
+        self.build_counts.shown_slot_wait_ns_max = self.build_counts.shown_slot_wait_ns_max.max(wait_ns_max);
     }
 
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be

@@ -43,7 +43,7 @@ pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use shown::DrawnChecks;
-use shown::{NO_SHOWN, ShownState, SlotPhase};
+use shown::{BuildingPhase, NO_SHOWN, ShownState};
 
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
@@ -373,6 +373,9 @@ struct Entry {
     drawing: Drawing,
     /// Index into `Tables::shown_states` while this chunk has writing entries; `NO_SHOWN` otherwise.
     shown: u32,
+    /// Number of shown slots currently owned by this chunk (active, building, reserved, or retired
+    /// and still pinned by in-flight meshes), at most 2.
+    shown_slots: u8,
     /// True once a shown mesh was drawn for this chunk and we are waiting for a resident mesh
     /// `>= release_version` to replace it (survives reactivation in `set_overlay`).
     releasing: bool,
@@ -410,6 +413,7 @@ impl Entry {
                 awaits_columns: false,
             },
             shown: NO_SHOWN,
+            shown_slots: 0,
             releasing: false,
             release_version: 0,
             counted: Tally::NONE,
@@ -743,8 +747,12 @@ pub struct Replica {
     shown_entries: u32,
     /// Chunks that drew from a shown slot and await a resident mesh `>= release_version`.
     releasing_entries: u32,
+    /// Currently drawn chunk meshes that read at least one shown slot (own or neighbour).
+    shown_meshes: u32,
     shown_slots_high_water: u32,
     shown_slot_waits: u64,
+    shown_slot_wait_ns_total: u64,
+    shown_slot_wait_ns_max: u64,
     overlay_sync_gen: u32,
     #[cfg(any(test, feature = "test-hooks"))]
     drawn_checks: DrawnChecks,
@@ -803,8 +811,11 @@ impl Replica {
             predicted_slots: spec.predicted_slots,
             shown_entries: 0,
             releasing_entries: 0,
+            shown_meshes: 0,
             shown_slots_high_water: 0,
             shown_slot_waits: 0,
+            shown_slot_wait_ns_total: 0,
+            shown_slot_wait_ns_max: 0,
             overlay_sync_gen: 0,
             #[cfg(any(test, feature = "test-hooks"))]
             drawn_checks: DrawnChecks::default(),
@@ -922,8 +933,20 @@ impl Replica {
             self.stats.chunks_resident -= 1;
         }
         if let Some(mesh) = entry.drawing.mesh {
+            if mesh.shown {
+                self.shown_meshes -= 1;
+            }
             self.retire_mesh(mesh.slot, pos);
             self.stats.chunks_meshed -= 1;
+        }
+        let own = u32::try_from(index).expect("the held volume is small");
+        if entry.shown_slots > 0 {
+            let shown_end = self.shown_slot_base + self.predicted_slots;
+            for slot in self.shown_slot_base..shown_end {
+                if self.tables.owner[slot as usize] == own {
+                    self.tables.owner[slot as usize] = NO_ENTRY;
+                }
+            }
         }
         if entry.shown != NO_SHOWN {
             self.unwant_shown(entry.shown as usize);
@@ -933,14 +956,17 @@ impl Replica {
         }
         #[cfg(any(test, feature = "test-hooks"))]
         self.drawn_observer.unwant(pos);
-        let own = u32::try_from(index).expect("the held volume is small");
         for (n, other) in
             entry.neighbours.into_iter().enumerate().filter(|&(_, other)| other != NO_ENTRY && other != own)
         {
             let neighbour = &mut self.tables.entries[other as usize];
             neighbour.neighbours[NEIGHBOURS - 1 - n] = NO_ENTRY;
-            // A neighbour drawn keeps the mesh it has, which was made of more than is held now. One
-            // that waited for this chunk to arrive waits no longer.
+            // A neighbour drawn keeps the mesh it has, which was made of more than is held now,
+            // unless it drew from a shown slot while this chunk held one. One that waited for this
+            // chunk to arrive waits no longer.
+            if entry.shown != NO_SHOWN && neighbour.drawing.mesh.is_some_and(|mesh| mesh.shown) {
+                neighbour.drawing.due = true;
+            }
             if neighbour.drawing.due {
                 self.list(other);
             }
@@ -1203,13 +1229,15 @@ impl Replica {
     }
 
     /// Whether a frame drawn now is the replica's state: at rest, no light slot due or being
-    /// lit, and no predicted shown slot in use. It stays so until `settle_epoch` moves.
+    /// lit, no predicted shown slot in use, and no drawn mesh built from a shown slot. It stays so
+    /// until `settle_epoch` moves.
     pub fn settled(&self) -> bool {
         self.is_at_rest()
             && self.lights_settled()
             && self.shown_entries == 0
             && self.releasing_entries == 0
             && self.shown_slots_in_use() == 0
+            && self.shown_meshes == 0
     }
 
     pub fn settle_epoch(&self) -> u64 {
@@ -1723,16 +1751,24 @@ impl Replica {
         }
     }
 
-    /// The chunk at `index` changed: it and each neighbour held next to it are due a new mesh.
-    fn touch(&mut self, index: usize) {
+    /// The chunk at `index` changed its drawn appearance (e.g. a shown overlay): unsettle and mark
+    /// it and each neighbour held next to it due a new mesh without invalidating resident-only
+    /// actor lights or beam cones.
+    pub(super) fn touch_meshes(&mut self, index: usize) {
         self.unsettle();
-        self.light_chunk_changed(self.tables.entries[index].pos);
         for neighbour in self.tables.entries[index].neighbours {
             if neighbour != NO_ENTRY {
                 self.tables.entries[neighbour as usize].drawing.due = true;
                 self.list(neighbour);
             }
         }
+    }
+
+    /// The resident chunk or refusal at `index` changed: invalidate actor lights and beam cones
+    /// that read `entry.resident`, then mark it and each neighbour held next to it due a new mesh.
+    fn touch(&mut self, index: usize) {
+        self.light_chunk_changed(self.tables.entries[index].pos);
+        self.touch_meshes(index);
     }
 
     /// Meshes the chunk if it is due one and all it is lit from is there.
@@ -1755,11 +1791,12 @@ impl Replica {
             };
             if neighbour.shown != NO_SHOWN {
                 let shown = &self.tables.shown_states[neighbour.shown as usize];
-                if shown.phase == SlotPhase::Ready
+                if let Some(slot) = shown.current
+                    && shown.building == BuildingPhase::None
                     && !shown.dirty
                     && shown.resident_version == neighbour_held.state.version
                 {
-                    sources[n] = shown.slot.expect("ready shown state holds a slot");
+                    sources[n] = slot;
                 } else {
                     return Err(NotMeshed::Waiting);
                 }
@@ -1813,6 +1850,29 @@ impl Replica {
         Ok(())
     }
 
+    /// Returns `(any_from_shown, stale_shown)` across all sources of a completing mesh job: whether
+    /// any source was a shown slot, and whether any shown source is no longer that neighbour's
+    /// active `current` slot.
+    fn mesh_shown_sources(&self, index: usize, sources: &[u32; NEIGHBOURS]) -> (bool, bool) {
+        let mut any_from_shown = false;
+        let mut stale_shown = false;
+        for (k, &source) in sources.iter().enumerate() {
+            if source != NO_SLOT && self.is_shown_slot(source) {
+                any_from_shown = true;
+                let nb_idx = self.tables.entries[index].neighbours[k];
+                if nb_idx == NO_ENTRY {
+                    stale_shown = true;
+                } else {
+                    let nb_shown = self.tables.entries[nb_idx as usize].shown;
+                    if nb_shown == NO_SHOWN || self.tables.shown_states[nb_shown as usize].current != Some(source) {
+                        stale_shown = true;
+                    }
+                }
+            }
+        }
+        (any_from_shown, stale_shown)
+    }
+
     fn complete_mesh(&mut self, mesh: u32) {
         let task = Task::Mesh(mesh);
         self.api.delivered(task);
@@ -1844,19 +1904,19 @@ impl Replica {
         self.tables.entries[index].drawing.job = None;
         if ready {
             let own_source = job.sources[neighbour(0, 0, 0)];
-            let from_shown = own_source != NO_SLOT && self.is_shown_slot(own_source);
+            let own_from_shown = own_source != NO_SLOT && self.is_shown_slot(own_source);
+            let (any_from_shown, stale_shown) = self.mesh_shown_sources(index, &job.sources);
             let state_idx = self.tables.entries[index].shown;
-            let discard = if from_shown {
-                state_idx == NO_SHOWN || self.tables.shown_states[state_idx as usize].slot != Some(own_source)
-            } else {
+            let own_stale_resident = !own_from_shown && {
                 let entry = &self.tables.entries[index];
                 let drawn =
                     entry.releasing || (state_idx != NO_SHOWN && self.tables.shown_states[state_idx as usize].drawn);
                 drawn && (state_idx != NO_SHOWN || job.version < entry.release_version)
             };
-            if discard {
-                // Discard a stale mesh so a denied/released shown slot never flashes and an
-                // already-drawn shown slot never flickers back to an older resident mesh.
+            if stale_shown || own_stale_resident {
+                // Discard a stale mesh so a denied/released/superseded shown slot never flashes
+                // (on its own chunk or any neighbour) and an already-drawn shown slot never
+                // flickers back to an older resident mesh.
                 self.free_pages(mesh);
                 assert!(self.api.release(task), "a mesh slot given back had its completion delivered");
                 self.tables.free_meshes.push(mesh);
@@ -1867,7 +1927,7 @@ impl Replica {
             let pos = self.tables.entries[index].pos;
             #[cfg(any(test, feature = "test-hooks"))]
             {
-                if from_shown {
+                if own_from_shown {
                     self.drawn_checks.shown_meshes_drawn += 1;
                     self.drawn_observer.on_shown_drawn(pos);
                 } else if self.drawn_observer.on_resident_drawn(pos, job.version) {
@@ -1875,15 +1935,23 @@ impl Replica {
                 }
             }
             self.tables.pages.show(pos, self.api.page_chain(self.api.mesh(mesh).first_page));
+            if any_from_shown {
+                self.shown_meshes += 1;
+            }
             match self.tables.entries[index].drawing.mesh.replace(Mesh {
                 slot: mesh,
                 version: job.version,
-                shown: from_shown,
+                shown: any_from_shown,
             }) {
-                Some(old) => self.retire_mesh(old.slot, pos),
+                Some(old) => {
+                    if old.shown {
+                        self.shown_meshes -= 1;
+                    }
+                    self.retire_mesh(old.slot, pos);
+                }
                 None => self.stats.chunks_meshed += 1,
             }
-            if from_shown {
+            if own_from_shown {
                 self.tables.shown_states[state_idx as usize].drawn = true;
             } else {
                 let entry = &mut self.tables.entries[index];
@@ -2051,7 +2119,7 @@ impl Replica {
                 self.give_back(slot);
             } else if self.is_shown_slot(slot) {
                 let owner = self.tables.owner[slot as usize];
-                if owner != NO_ENTRY {
+                if owner != NO_ENTRY && self.tables.places[owner as usize].is_some() {
                     self.try_start_overlay(owner as usize);
                 }
             }
@@ -2069,9 +2137,17 @@ impl Replica {
 
     fn give_back(&mut self, slot: u32) {
         assert!(self.api.release(Task::Chunk(slot)), "a slot given back had its completion delivered");
-        self.tables.owner[slot as usize] = NO_ENTRY;
+        let owner = std::mem::replace(&mut self.tables.owner[slot as usize], NO_ENTRY);
         if self.is_shown_slot(slot) {
             self.tables.free_shown_slots.push(slot);
+            if owner != NO_ENTRY && self.tables.places[owner as usize].is_some() {
+                let entry = &mut self.tables.entries[owner as usize];
+                debug_assert!(entry.shown_slots > 0);
+                entry.shown_slots -= 1;
+                if entry.shown != NO_SHOWN {
+                    self.try_start_overlay(owner as usize);
+                }
+            }
         } else {
             self.tables.free_slots.push(slot);
         }
@@ -4531,7 +4607,7 @@ mod tests {
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let shown_slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let shown_slot = replica.tables.shown_states[state_idx].current.expect("shown slot");
         let origin_mesh_slot = replica.tables.entries[origin_idx].drawing.mesh.expect("origin mesh").slot;
         let neighbour_mesh_slot = replica.tables.entries[neighbour_idx].drawing.mesh.expect("neighbour mesh").slot;
         assert_eq!(
@@ -4585,7 +4661,7 @@ mod tests {
     /// `shown_slot_waits`), rebuilds once unpinned, and `can_show_chunk` allows a chunk that
     /// already holds a slot even when the pool is empty while refusing a new chunk.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn a_pinned_shown_slot_waits_and_rebuilds_when_unpinned_and_pool_exhaustion_is_per_chunk() {
         use crate::session::{Outcome, OverlayVoxel};
 
@@ -4617,13 +4693,15 @@ mod tests {
         // Complete the first overlay job manually: it sees `dirty == true` and immediately starts rebuild!
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("expected building shown slot");
+        };
         // SAFETY: no worker thread started in `replica_of`, so test owns the queued job.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
         assert_eq!(
-            replica.tables.shown_states[state_idx].phase,
-            SlotPhase::Building,
+            replica.tables.shown_states[state_idx].building,
+            BuildingPhase::InFlight(slot),
             "rebuild started immediately after completion"
         );
         assert_eq!(replica.tables.shown_states[state_idx].built_len, 2, "rebuilt with latest desired set");
@@ -4632,18 +4710,23 @@ mod tests {
         // SAFETY: as above.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(slot));
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::None);
         replica.tables.pins[slot as usize] += 1;
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v2], 0);
         replica.finish_overlay_sync();
         assert_eq!(replica.shown_slot_waits(), 2, "wait while pinned is counted");
         assert!(replica.tables.shown_states[state_idx].dirty);
-        assert_ne!(replica.tables.shown_states[state_idx].phase, SlotPhase::Building);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::None);
 
         // Unpinning starts the pending rebuild immediately.
         replica.unpin(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Building, "unpin started rebuild");
+        assert_eq!(
+            replica.tables.shown_states[state_idx].building,
+            BuildingPhase::InFlight(slot),
+            "unpin started rebuild"
+        );
         assert_eq!(replica.tables.shown_states[state_idx].built_len, 1);
 
         // A stale resident mesh below V = 5 finishing while Releasing (after shown was drawn) is discarded.
@@ -4905,17 +4988,25 @@ mod tests {
         replica.set_overlay(y_pos, &[vy], 0);
         replica.finish_overlay_sync();
 
-        // Must not deadlock: X finishes releasing (draws resident v1) and Y acquires the freed slot.
+        // Must not deadlock: X finishes releasing (draws resident v1 + Y's shown slot) and Y acquires the freed slot.
+        let x_idx = replica.entry_of(x_pos).expect("X held");
         advance_until(&mut replica, "X releases and Y builds without deadlock", |r| {
-            r.mesh_version(x_pos) == Some(1) && r.is_at_rest()
+            !r.tables.entries[x_idx].releasing && r.shown_slots_in_use() == 1 && r.is_at_rest()
         });
+        assert_eq!(
+            replica.mesh_version(x_pos),
+            None,
+            "X's mesh read Y's shown slot so mesh_version stays None until Y releases"
+        );
         assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
         assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
 
-        // Now Y releases too -> replica settles cleanly.
+        // Now Y releases too -> X remeshes from Y's resident slot and replica settles cleanly.
         replica.begin_overlay_sync();
         replica.finish_overlay_sync();
-        advance_until(&mut replica, "Y releases and replica settles", Replica::settled);
+        advance_until(&mut replica, "Y releases and replica settles", |r| {
+            r.mesh_version(x_pos) == Some(1) && r.settled()
+        });
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -4924,7 +5015,7 @@ mod tests {
     /// Should 1: An in-flight `from_shown` mesh completing after rollback (`NO_SHOWN`) or after
     /// entering `releasing` is discarded rather than published to `pages.show`.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn an_in_flight_shown_mesh_is_discarded_after_rollback_or_release() {
         use crate::session::{Outcome, OverlayVoxel};
 
@@ -4940,11 +5031,13 @@ mod tests {
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("shown slot");
+        };
         // SAFETY: no worker thread started in `replica_of`.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(slot));
 
         // Helper to fabricate an in-flight `from_shown` mesh job reading `slot`.
         let submit_shown_mesh = |r: &mut Replica, shown_slot: u32| -> u32 {
@@ -4984,7 +5077,9 @@ mod tests {
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("shown slot");
+        };
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
@@ -5010,12 +5105,12 @@ mod tests {
     /// `leave`/sync, so unpinning does not start a stale rebuild and `set_overlay` still counts
     /// `shown_slot_waits` when the slot is pinned.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn resident_edit_completion_does_not_dirty_shown_or_drop_wait_count() {
         use crate::session::{Outcome, OverlayVoxel};
 
         clock::start();
-        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 2, ..SPEC };
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
         let mut replica = replica_of(&spec);
         hold(&mut replica, 0, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
@@ -5025,11 +5120,13 @@ mod tests {
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let shown_slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(shown_slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("shown slot");
+        };
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(shown_slot)) }.finish(Outcome::Built);
         replica.complete(shown_slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(shown_slot));
         assert!(!replica.tables.shown_states[state_idx].dirty);
 
         // Pin the shown slot (as an in-flight mesh would), then complete a resident Edit(v1).
@@ -5044,7 +5141,7 @@ mod tests {
             !replica.tables.shown_states[state_idx].dirty,
             "Replica::complete must not set shown.dirty before leave/sync"
         );
-        // `set_overlay` sees resident_version (0) != resident (1) while pinned and counts the wait.
+        // `set_overlay` sees resident_version (0) != resident (1) while pinned and pool empty, and counts the wait.
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -5053,13 +5150,13 @@ mod tests {
 
         // Unpin starts the rebuild.
         replica.unpin(shown_slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Building);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::InFlight(shown_slot));
     }
 
     /// Should 4: If `pool.submit` fails when rebuilding a `Ready` shown slot, the chunk keeps its
-    /// existing slot reserved in `SlotPhase::Idle` rather than returning it to `free_shown_slots`.
+    /// existing slot reserved in `BuildingPhase::Reserved` rather than returning it to `free_shown_slots`.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn failed_overlay_submit_on_rebuild_keeps_existing_slot_reserved() {
         use crate::session::{Outcome, OverlayVoxel};
 
@@ -5075,13 +5172,15 @@ mod tests {
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("shown slot");
+        };
         // Drain the first overlay job from the pool queue and complete it.
         assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(slot)));
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(slot));
 
         // Fill the worker pool queue so the next `pool.submit` fails.
         while replica.pool.submit(Task::Mesh(0)) {}
@@ -5092,19 +5191,18 @@ mod tests {
         replica.finish_overlay_sync();
 
         assert_eq!(
-            replica.tables.shown_states[state_idx].slot,
-            Some(slot),
+            replica.tables.shown_states[state_idx].building,
+            BuildingPhase::Reserved(slot),
             "existing shown slot stays reserved on failed submit"
         );
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Idle);
+        assert_eq!(replica.tables.shown_states[state_idx].current, None);
         assert_eq!(replica.shown_slots_in_use(), 1, "slot was not returned to free_shown_slots");
         assert!(replica.tables.shown_states[state_idx].dirty);
 
         // Drain the queue and retry: the chunk rebuilds in its reserved slot.
         while replica.pool.pop_work_for_test().is_some() {}
         replica.try_start_overlay(origin_idx);
-        assert_eq!(replica.tables.shown_states[state_idx].slot, Some(slot));
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Building);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::InFlight(slot));
     }
 
     /// Second review Must: At `predicted_slots == 1`, a chunk `Y` waiting on `free_shown_slots`
@@ -5209,12 +5307,17 @@ mod tests {
         replica.set_overlay(y_pos, &[vy], 0);
         replica.finish_overlay_sync();
         advance_until(&mut replica, "X releases and Y builds to rest", |r| {
-            r.mesh_version(x_pos) == Some(1) && r.is_at_rest()
+            !r.tables.entries[x_idx].releasing && r.shown_slots_in_use() == 1 && r.is_at_rest()
         });
+        assert_eq!(
+            replica.mesh_version(x_pos),
+            None,
+            "X's mesh read Y's shown slot so mesh_version stays None until Y releases"
+        );
 
         replica.begin_overlay_sync();
         replica.finish_overlay_sync();
-        advance_until(&mut replica, "replica settles", Replica::settled);
+        advance_until(&mut replica, "replica settles", |r| r.mesh_version(x_pos) == Some(1) && r.settled());
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -5223,7 +5326,7 @@ mod tests {
     /// Second review Should 1: `set_overlay` counts `SlotPhase::Idle` as needing a build (even when
     /// `filtered_len == 0`) and clears `dirty` (touching if `Ready`) when desired voxels revert.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn set_overlay_rebuilds_idle_slot_on_empty_filter_and_clears_dirty_on_revert() {
         use crate::session::{Outcome, OverlayVoxel};
 
@@ -5245,23 +5348,25 @@ mod tests {
         let v2 = OverlayVoxel { index: 2, block: other_block };
         let v_same = OverlayVoxel { index: 1, block: resident_block };
 
-        // Part A: build Ready slot, fail submit on rebuild -> SlotPhase::Idle with built_len == 0.
+        // Part A: build Ready slot, fail submit on rebuild -> BuildingPhase::Reserved with built_len == 0.
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
         let state_idx = replica.tables.entries[origin_idx].shown as usize;
-        let slot = replica.tables.shown_states[state_idx].slot.expect("shown slot");
+        let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx].building else {
+            panic!("shown slot");
+        };
         assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(slot)));
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(slot));
 
         while replica.pool.submit(Task::Mesh(0)) {}
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1, v2], 0);
         replica.finish_overlay_sync();
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Idle);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::Reserved(slot));
         assert_eq!(replica.tables.shown_states[state_idx].built_len, 0);
 
         // Drain the queue and call `set_overlay` with a voxel matching resident (`filtered_len == 0`).
@@ -5270,9 +5375,9 @@ mod tests {
         replica.set_overlay(ORIGIN, &[v_same], 0);
         replica.finish_overlay_sync();
         assert_eq!(
-            replica.tables.shown_states[state_idx].phase,
-            SlotPhase::Building,
-            "an Idle reserved slot must still be built even when filtered_len == 0"
+            replica.tables.shown_states[state_idx].building,
+            BuildingPhase::InFlight(slot),
+            "a Reserved slot must still be built even when filtered_len == 0"
         );
 
         // Part B1: while Building `[v1]`, change to `[v1, v2]` (dirty), then revert to `[v1]` -> dirty clears.
@@ -5283,7 +5388,7 @@ mod tests {
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Building);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::InFlight(slot));
 
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1, v2], 0);
@@ -5295,12 +5400,13 @@ mod tests {
         replica.finish_overlay_sync();
         assert!(!replica.tables.shown_states[state_idx].dirty, "reverting desired while Building clears dirty");
 
-        // Completing the in-flight build must settle in Ready without starting a redundant rebuild.
+        // Completing the in-flight build must settle in current without starting a redundant rebuild.
         assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(slot)));
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
         replica.complete(slot);
-        assert_eq!(replica.tables.shown_states[state_idx].phase, SlotPhase::Ready);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(slot));
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::None);
 
         // Part B2: while Ready and pinned, change to `[v1, v2]` (dirty), then revert to `[v1]` -> clears dirty and touches.
         replica.tables.pins[slot as usize] += 1;
@@ -5320,8 +5426,8 @@ mod tests {
 
         replica.unpin(slot);
         assert_eq!(
-            replica.tables.shown_states[state_idx].phase,
-            SlotPhase::Ready,
+            replica.tables.shown_states[state_idx].building,
+            BuildingPhase::None,
             "unpinning after revert starts no redundant rebuild"
         );
     }
@@ -5334,7 +5440,7 @@ mod tests {
     /// `settled()` false, reject stale resident meshes `< release_version`, and clear on a
     /// resident mesh `>= release_version` or `unwant`.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn releasing_chunks_past_old_state_capacity_do_not_starve_landed_overlay() {
         use crate::content::MAX_PREDICTED_BUILDS;
         use crate::session::{Outcome, OverlayVoxel};
@@ -5370,7 +5476,9 @@ mod tests {
             replica.finish_overlay_sync();
             let state_idx = replica.tables.entries[idx].shown;
             assert_ne!(state_idx, NO_SHOWN, "chunk {i} must get a ShownState while writing");
-            let slot = replica.tables.shown_states[state_idx as usize].slot.expect("shown slot acquired");
+            let BuildingPhase::InFlight(slot) = replica.tables.shown_states[state_idx as usize].building else {
+                panic!("shown slot acquired");
+            };
             // SAFETY: no worker thread started in `replica_of`.
             unsafe { replica.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
             replica.complete(slot);
@@ -5449,7 +5557,7 @@ mod tests {
     /// discarded (without publishing or latching `drawn`) if the chunk is reactivated before that
     /// mesh completes, both after rollback (`!releasing`) and after entering `releasing`.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn an_in_flight_shown_mesh_of_retired_slot_is_discarded_after_reactivation() {
         use crate::session::{Outcome, OverlayVoxel};
 
@@ -5481,11 +5589,13 @@ mod tests {
             r.set_overlay(ORIGIN, &[voxel], 0);
             r.finish_overlay_sync();
             let state = r.tables.entries[origin_idx].shown as usize;
-            let slot = r.tables.shown_states[state].slot.expect("shown slot allocated");
+            let BuildingPhase::InFlight(slot) = r.tables.shown_states[state].building else {
+                panic!("shown slot allocated");
+            };
             // SAFETY: no worker thread started in `replica_of`.
             unsafe { r.api.worker_side(Task::Chunk(slot)) }.finish(Outcome::Built);
             r.complete(slot);
-            assert_eq!(r.tables.shown_states[state].phase, SlotPhase::Ready);
+            assert_eq!(r.tables.shown_states[state].current, Some(slot));
             (state, slot)
         };
 
@@ -5507,7 +5617,7 @@ mod tests {
         replica.finish_overlay_sync();
         let state_b2 = replica.tables.entries[origin_idx].shown as usize;
         assert_ne!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
-        assert_ne!(replica.tables.shown_states[state_b2].slot, Some(s1));
+        assert_ne!(replica.tables.shown_states[state_b2].current, Some(s1));
         assert!(!replica.tables.shown_states[state_b2].drawn);
 
         // SAFETY: test owns the mesh job.
@@ -5526,7 +5636,9 @@ mod tests {
         assert!(!replica.tables.retired[s1 as usize] && replica.tables.pins[s1 as usize] == 0);
 
         // Rolling back B2 before it draws must not enter `releasing` (since `drawn` was not latched).
-        let s2 = replica.tables.shown_states[state_b2].slot.expect("S2 allocated");
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_b2].building else {
+            panic!("S2 allocated");
+        };
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
         replica.complete(s2);
@@ -5552,7 +5664,7 @@ mod tests {
         let state_b3 = replica.tables.entries[origin_idx].shown as usize;
         assert_ne!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
         assert!(replica.tables.entries[origin_idx].releasing);
-        assert_ne!(replica.tables.shown_states[state_b3].slot, Some(s_rel));
+        assert_ne!(replica.tables.shown_states[state_b3].current, Some(s_rel));
         assert!(!replica.tables.shown_states[state_b3].drawn);
 
         // SAFETY: test owns the mesh job.
@@ -5568,5 +5680,1012 @@ mod tests {
         );
         assert!(replica.tables.entries[origin_idx].drawing.due && replica.tables.entries[origin_idx].releasing);
         assert_eq!((replica.releasing_entries, replica.drawn_checks().shown_meshes_drawn), (1, 0));
+    }
+
+    /// Task 2: Rebuilding on resident advance takes a fresh second shown slot while meshes pin the
+    /// first, discards the superseded slot's in-flight mesh, and remeshes from the new slot.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn rebuild_on_resident_advance_uses_second_slot_while_first_is_pinned_and_remeshes() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+
+        // Build S1 at resident v0 and pin it with an in-flight own mesh M1.
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else {
+            panic!("S1 building");
+        };
+        // SAFETY: no worker thread started in `replica_of`.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(s1));
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 1);
+
+        let m1 = replica.tables.free_meshes.pop().expect("mesh slot");
+        let mut sources = [NO_SLOT; NEIGHBOURS];
+        sources[neighbour(0, 0, 0)] = s1;
+        let job =
+            MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns: replica.tables.entries[origin_idx].columns };
+        assert!(replica.api.request_mesh(m1, &job, 0));
+        replica.tables.pins[s1 as usize] += 1;
+        for col in job.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m1 as usize] = u32::try_from(origin_idx).expect("small");
+        replica.tables.entries[origin_idx].drawing.job = Some(m1);
+        replica.tables.entries[origin_idx].drawing.due = false;
+
+        // Resident advances to v1 (another player's edit on voxel 2).
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, block: 1, hash: 0 }));
+        let edit_slot = replica.tables.entries[origin_idx].inflight.expect("edit inflight").slot;
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash: 0 });
+        replica.complete(edit_slot);
+
+        // Sync overlays: sees resident v1 != S1's v0 while S1 is pinned -> takes fresh second slot S2 with 0 waits.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else {
+            panic!("rebuild on resident advance must acquire a fresh second slot while S1 is pinned");
+        };
+        assert_ne!(s2, s1);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(s1));
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2);
+        assert_eq!(replica.shown_slots_high_water(), 2);
+        assert_eq!(replica.shown_slot_waits(), 0, "second slot available means no wait");
+
+        // S2 completes: becomes current, retires S1 (still pinned), touches ORIGIN and neighbour.
+        replica.tables.entries[neighbour_idx].drawing.due = false;
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(s2));
+        assert_eq!(replica.tables.shown_states[state_idx].resident_version, 1);
+        assert!(replica.tables.retired[s1 as usize], "S1 retired while still pinned by M1");
+        assert!(replica.tables.entries[origin_idx].drawing.due);
+        assert!(replica.tables.entries[neighbour_idx].drawing.due);
+
+        // M1 (of superseded S1) completes: discarded, S1 returned to pool, ORIGIN stays due for S2.
+        // SAFETY: test owns M1.
+        unsafe { replica.api.worker_side(Task::Mesh(m1)) }.finish(Outcome::Built);
+        replica.complete_mesh(m1);
+        assert!(replica.tables.entries[origin_idx].drawing.mesh.is_none(), "superseded S1 mesh discarded");
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 1, "S1 freed on unpin");
+        assert_eq!(replica.shown_slots_in_use(), 1);
+        assert!(replica.tables.entries[origin_idx].drawing.due);
+    }
+
+    /// Task 2: Releasing after drawing across two shown slots never flickers back to a resident
+    /// mesh below the landed version `V`, and settles cleanly once resident `>= V` is drawn.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn release_without_flicker_across_two_slots_waits_for_landed_resident_mesh() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        hold(&mut replica, 0, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+
+        // Build S1, pin it, rebuild into S2, complete S2, mark drawn, and land at V = 2.
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        replica.tables.pins[s1 as usize] += 1;
+
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else { panic!("S2") };
+        assert_ne!(s2, s1);
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        replica.tables.shown_states[state_idx].drawn = true;
+        replica.drawn_observer.on_shown_drawn(ORIGIN);
+
+        // Land at V = 2 and clear entries -> releasing with release_version = 2.
+        replica.note_landed(ORIGIN, 2);
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        assert!(replica.tables.entries[origin_idx].releasing);
+        assert_eq!(replica.tables.entries[origin_idx].release_version, 2);
+        assert_eq!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
+        assert_eq!(replica.shown_slots_in_use(), 1, "only pinned S1 remains in use");
+
+        // Unpin S1 -> returns to pool; resident is still v0 < 2, so meshing waits and v1 mesh is discarded.
+        replica.unpin(s1);
+        assert_eq!(replica.shown_slots_in_use(), 0);
+        assert!(!replica.settled(), "settled stays false while releasing");
+        // Top ORIGIN's columns so `mesh(origin_idx)` can only wait on the releasing-version guard.
+        for col in replica.tables.entries[origin_idx].columns {
+            replica.tables.columns[col as usize].topped = true;
+        }
+        replica.tables.entries[origin_idx].drawing.due = true;
+        assert!(matches!(replica.mesh(origin_idx), Err(NotMeshed::Waiting)));
+
+        // Stale resident mesh at v1 (< 2) completing is discarded.
+        let m_stale = replica.tables.free_meshes.pop().expect("mesh slot");
+        let stale_job = MeshJob {
+            pos: ORIGIN,
+            version: 1,
+            level: 0,
+            sources: [NO_SLOT; NEIGHBOURS],
+            columns: replica.tables.entries[origin_idx].columns,
+        };
+        assert!(replica.api.request_mesh(m_stale, &stale_job, 0));
+        for col in stale_job.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m_stale as usize] = u32::try_from(origin_idx).expect("small");
+        replica.tables.entries[origin_idx].drawing.job = Some(m_stale);
+        // SAFETY: test owns m_stale.
+        unsafe { replica.api.worker_side(Task::Mesh(m_stale)) }.finish(Outcome::Built);
+        replica.complete_mesh(m_stale);
+        assert!(replica.tables.entries[origin_idx].releasing);
+        assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
+
+        // Resident mesh at v2 (>= 2) completes and clears releasing.
+        let m_landed = replica.tables.free_meshes.pop().expect("mesh slot");
+        let landed_job = MeshJob { version: 2, ..stale_job };
+        assert!(replica.api.request_mesh(m_landed, &landed_job, 0));
+        for col in landed_job.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m_landed as usize] = u32::try_from(origin_idx).expect("small");
+        replica.tables.entries[origin_idx].drawing.job = Some(m_landed);
+        // SAFETY: test owns m_landed.
+        unsafe { replica.api.worker_side(Task::Mesh(m_landed)) }.finish(Outcome::Built);
+        replica.complete_mesh(m_landed);
+        assert!(!replica.tables.entries[origin_idx].releasing);
+        assert_eq!(replica.releasing_entries, 0);
+        assert_eq!(replica.shown_slots_in_use(), 0);
+        assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
+    }
+
+    /// Task 2: Rolling back a drawn prediction (`release_version == 0`) retires both shown slots,
+    /// touches the chunk and its neighbours, and remeshes them from the resident slot.
+    #[test]
+    fn rollback_remesh_reverts_chunk_and_neighbour_to_resident_and_frees_both_slots() {
+        use crate::session::OverlayVoxel;
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 256, predicted_slots: 4, ..SPEC };
+        let (mut replica, pool) = replica_and_pool(&spec);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        let origin_blocks = generated_at_origin();
+        let mut neighbour_blocks = crate::world::chunk::air();
+        let worldgen = crate::content::tests_support::test_shared().worldgen();
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, neighbour_pos, &mut neighbour_blocks);
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        replica.want(ORIGIN).expect("room");
+        replica.want(neighbour_pos).expect("room");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: hash(&origin_blocks) },
+            parcel: None,
+        });
+        replica.on_event(Event::ChunkState {
+            pos: neighbour_pos,
+            state: ChunkState { version: 0, hash: hash(&neighbour_blocks) },
+            parcel: None,
+        });
+        for x in -1..=2 {
+            for z in -1..=1 {
+                let col = ColumnPos::new(x, z);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 1, hash: crate::world::sky::heights_hash(&heights) },
+                        parcel: Some(parcel),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "initial meshes settled", Replica::settled);
+
+        // Predict a first build into S1 and wait until both ORIGIN and neighbour draw from it.
+        let target1 = VoxelPos::new(3, 3, 3);
+        let target2 = VoxelPos::new(4, 3, 3);
+        let new_block1 = if origin_blocks[target1.index()] == 1 { 2 } else { 1 };
+        let new_block2 = if origin_blocks[target2.index()] == 1 { 2 } else { 1 };
+        let v1 = OverlayVoxel { index: u16::try_from(target1.index()).expect("u16"), block: new_block1 };
+        let v2 = OverlayVoxel { index: u16::try_from(target2.index()).expect("u16"), block: new_block2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "S1 mesh drawn on ORIGIN and neighbour", |r| {
+            r.drawn_checks().shown_meshes_drawn >= 1
+                && r.mesh_version(ORIGIN).is_none()
+                && r.mesh_version(neighbour_pos).is_none()
+                && r.is_at_rest()
+        });
+
+        // Pin S1 (as if a mesh is still reading it) and issue a second overlay so ORIGIN acquires S2.
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let s1 = replica.tables.shown_states[state_idx].current.expect("S1 current");
+        replica.tables.pins[s1 as usize] += 1;
+
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "S2 built and drawn while S1 stays pinned", |r| {
+            r.shown_slots_high_water() == 2 && r.shown_slots_in_use() == 2 && r.is_at_rest()
+        });
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2);
+        assert_eq!(replica.mesh_version(ORIGIN), None, "ORIGIN drawn from S2");
+        assert_eq!(replica.mesh_version(neighbour_pos), None, "neighbour drawn from S2");
+
+        // Rollback (denied: no note_landed, entries cleared) -> retires both S1 (pinned) and S2,
+        // remeshes ORIGIN and neighbour from resident v0.
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        assert!(replica.tables.entries[origin_idx].releasing);
+        assert_eq!(replica.tables.entries[origin_idx].release_version, 0);
+        assert!(replica.tables.entries[origin_idx].drawing.due);
+        assert!(replica.tables.entries[neighbour_idx].drawing.due);
+        assert!(replica.tables.retired[s1 as usize], "pinned S1 retired on rollback");
+        assert_eq!(replica.shown_slots_in_use(), 1, "S2 freed immediately; only pinned S1 remains");
+
+        replica.unpin(s1);
+        advance_until(&mut replica, "rollback remesh settled", |r| {
+            r.mesh_version(ORIGIN) == Some(0) && r.mesh_version(neighbour_pos) == Some(0) && r.settled()
+        });
+        assert_eq!(replica.shown_slots_in_use(), 0);
+        assert_eq!(replica.shown_slots_high_water(), 2);
+        assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
+        assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
+
+        pool.stop();
+        worker.join().expect("worker ends");
+    }
+
+    /// Task 2: When both of a chunk's shown slots are pinned, further changes wait (counted once
+    /// with wait length), never take a third slot, and run one rebuild from the entries of the
+    /// moment when a pinned slot frees. Also verifies Item 3: a neighbour mesh of a superseded slot
+    /// is re-listed via `due`/`listed` on completion.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn pinned_old_slots_wait_at_two_and_run_one_rebuild_from_latest_entries_with_wait_length() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v3 = OverlayVoxel { index: 3, block: 2 };
+        let v4 = OverlayVoxel { index: 4, block: 2 };
+
+        // Build S1 and pin it with a neighbour mesh M_N.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+
+        let m_n = replica.tables.free_meshes.pop().expect("mesh slot");
+        let mut n_sources = [NO_SLOT; NEIGHBOURS];
+        n_sources[neighbour(0, 0, 0)] = replica.tables.entries[neighbour_idx].resident.expect("res").slot;
+        n_sources[neighbour(-1, 0, 0)] = s1;
+        let n_job = MeshJob {
+            pos: neighbour_pos,
+            version: 0,
+            level: 0,
+            sources: n_sources,
+            columns: replica.tables.entries[neighbour_idx].columns,
+        };
+        assert!(replica.api.request_mesh(m_n, &n_job, 0));
+        replica.tables.pins[n_sources[neighbour(0, 0, 0)] as usize] += 1;
+        replica.tables.pins[s1 as usize] += 1;
+        for col in n_job.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m_n as usize] = u32::try_from(neighbour_idx).expect("small");
+        replica.tables.entries[neighbour_idx].drawing.job = Some(m_n);
+        replica.tables.entries[neighbour_idx].drawing.due = false;
+
+        // Rebuild into S2 while S1 is pinned by M_N; complete S2 (retires S1, marks neighbour due) and pin S2.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else { panic!("S2") };
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        assert!(replica.tables.retired[s1 as usize]);
+        assert!(replica.tables.entries[neighbour_idx].drawing.due, "touch marked neighbour due for S2");
+        replica.tables.pins[s2 as usize] += 1;
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2);
+
+        // Two more changes arrive while BOTH S1 and S2 are pinned (pool still has 2 free slots).
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2, v3], 0);
+        replica.finish_overlay_sync();
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v4], 0);
+        replica.finish_overlay_sync();
+
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2, "chunk never takes a third shown slot");
+        assert_eq!(replica.shown_slots_in_use(), 2);
+        assert_eq!(replica.shown_slot_waits(), 1, "one wait across multiple changes while both slots are pinned");
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::None);
+        assert!(replica.tables.shown_states[state_idx].dirty);
+
+        // Backdate wait_started_ns to 1 (deterministic, no sleep) to verify wait-length accounting
+        // even in a fresh test process whose monotonic clock just started.
+        replica.tables.shown_states[state_idx].wait_started_ns = 1;
+        let expected_min_wait_ns = clock::now_ns().saturating_sub(1); // wall: synthetic
+
+        // Complete M_N: unpins & frees S1, starts ONE rebuild from the latest entries `[v4]`,
+        // records the wait duration, and re-lists neighbour_pos via `due` to remesh with S2.
+        replica.tables.to_mesh.clear();
+        replica.tables.entries[neighbour_idx].drawing.listed = false;
+        // SAFETY: test owns M_N.
+        unsafe { replica.api.worker_side(Task::Mesh(m_n)) }.finish(Outcome::Built);
+        replica.complete_mesh(m_n);
+
+        assert!(
+            matches!(replica.tables.shown_states[state_idx].building, BuildingPhase::InFlight(_)),
+            "freeing pinned S1 immediately starts one rebuild"
+        );
+        assert_eq!(replica.tables.shown_states[state_idx].built_len, 1, "built from entries of the moment");
+        assert_eq!(replica.tables.shown_states[state_idx].built[0], v4);
+        assert!(
+            replica.shown_slot_wait_ns_total() >= expected_min_wait_ns
+                && replica.shown_slot_wait_ns_total() > 0
+                && replica.shown_slot_wait_ns_max() == replica.shown_slot_wait_ns_total(),
+            "wait length recorded: total={} max={} expected>={expected_min_wait_ns}",
+            replica.shown_slot_wait_ns_total(),
+            replica.shown_slot_wait_ns_max()
+        );
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.due && replica.tables.entries[neighbour_idx].drawing.listed,
+            "neighbour mesh of superseded S1 is re-listed via due/listed on completion"
+        );
+
+        // `clear_shown_peaks` resets high-water to slots in use and zeroes max wait while keeping cumulative waits.
+        assert_eq!(replica.shown_slots_high_water(), 2);
+        assert!(replica.shown_slot_wait_ns_max() > 0);
+        let in_use_before = replica.shown_slots_in_use();
+        let waits_before = replica.shown_slot_waits();
+        replica.clear_shown_peaks();
+        assert_eq!(replica.shown_slots_high_water(), in_use_before);
+        assert_eq!(replica.shown_slot_wait_ns_max(), 0);
+        assert_eq!(replica.shown_slot_waits(), waits_before);
+    }
+
+    /// Task 2: A new build in a chunk whose slots were released (`shown == NO_SHOWN`) while both
+    /// are still pinned keeps its landed judgement (`can_show_chunk == true`), waits without
+    /// taking a third slot or falling back to resident, and draws late once a pinned slot frees.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn a_landed_guess_when_both_released_slots_are_still_pinned_is_drawn_late() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        hold(&mut replica, 0, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v3 = OverlayVoxel { index: 3, block: 2 };
+
+        // Acquire S1 (pinned) and S2 (pinned), then clear_overlay so both are retired & pinned.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        replica.tables.pins[s1 as usize] += 1;
+
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else { panic!("S2") };
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        replica.tables.pins[s2 as usize] += 1;
+
+        // Release both slots while both remain pinned.
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        assert_eq!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2);
+        assert!(replica.tables.retired[s1 as usize] && replica.tables.retired[s2 as usize]);
+
+        // A new build arrives while both released slots are still pinned: still allowed to predict
+        // (empty-pool `can_show_chunk` via `shown_slots > 0` is pinned in
+        // `unpredicted_only_when_chunk_has_no_shown_slot_and_pool_is_empty`; here the pool has 2
+        // free slots so we also pin that ORIGIN does not take a 3rd slot).
+        assert!(replica.can_show_chunk(ORIGIN), "landed guess allowed while both released slots are pinned");
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v3], 0);
+        replica.finish_overlay_sync();
+        let new_state = replica.tables.entries[origin_idx].shown as usize;
+        assert_eq!(replica.tables.entries[origin_idx].shown_slots, 2, "must not take a third slot");
+        assert_eq!(replica.tables.shown_states[new_state].building, BuildingPhase::None);
+        assert!(replica.tables.shown_states[new_state].dirty);
+        assert_eq!(replica.shown_slot_waits(), 1);
+        // Light ORIGIN's columns so `mesh(origin_idx)` can only return `Waiting` due to the shown slot.
+        for col in replica.tables.entries[origin_idx].columns {
+            replica.tables.columns[col as usize].topped = true;
+        }
+        // Must not fall back to meshing resident while waiting.
+        replica.tables.entries[origin_idx].drawing.due = true;
+        assert!(matches!(replica.mesh(origin_idx), Err(NotMeshed::Waiting)));
+        assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
+
+        // Once S1 unpins and frees, the late guess immediately starts building, completes, and draws.
+        while replica.pool.pop_work_for_test().is_some() {}
+        replica.unpin(s1);
+        assert_eq!(replica.tables.shown_states[new_state].building, BuildingPhase::InFlight(s1));
+        assert_eq!(replica.tables.shown_states[new_state].built_len, 1);
+        assert_eq!(replica.tables.shown_states[new_state].built[0], v3);
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        replica.tables.entries[origin_idx].drawing.due = false;
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        assert_eq!(replica.tables.shown_states[new_state].current, Some(s1));
+        assert!(replica.tables.entries[origin_idx].drawing.due, "completing late S1 marks ORIGIN due");
+
+        assert!(replica.mesh(origin_idx).is_ok(), "late guess meshes once S1 completes");
+        let m_late = replica.tables.entries[origin_idx].drawing.job.expect("late mesh job");
+        assert_eq!(replica.api.mesh_job(m_late).sources[neighbour(0, 0, 0)], s1, "late mesh reads S1");
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Mesh(m_late)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Mesh(m_late)) }.finish(Outcome::Built);
+        replica.complete_mesh(m_late);
+        assert!(replica.tables.shown_states[new_state].drawn, "late guess is drawn");
+        assert!(replica.tables.entries[origin_idx].drawing.mesh.expect("late mesh published").shown);
+        assert_eq!(replica.drawn_checks().shown_meshes_drawn, 1);
+        assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
+    }
+
+    /// Task 2: A chunk already drawing from a shown slot waits on it when the pool is empty, never
+    /// falls back to its resident slot, and rebuilds in place once unpinned.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn a_chunk_drawing_from_a_shown_slot_waits_with_pool_empty_and_never_falls_back_to_resident() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
+        let mut replica = replica_of(&spec);
+        hold(&mut replica, 0, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        replica.tables.shown_states[state_idx].drawn = true;
+        replica.drawn_observer.on_shown_drawn(ORIGIN);
+        replica.tables.pins[s1 as usize] += 1;
+        assert!(replica.tables.free_shown_slots.is_empty());
+
+        // Light ORIGIN's columns so `mesh(origin_idx)` can only return `Waiting` due to the shown slot.
+        for col in replica.tables.entries[origin_idx].columns {
+            replica.tables.columns[col as usize].topped = true;
+        }
+        // New build in ORIGIN while pool is empty: predicted (can_show_chunk == true), waits on S1.
+        assert!(replica.can_show_chunk(ORIGIN));
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        assert_eq!(replica.shown_slot_waits(), 1);
+        assert!(replica.tables.shown_states[state_idx].dirty);
+        replica.tables.entries[origin_idx].drawing.due = true;
+        assert!(matches!(replica.mesh(origin_idx), Err(NotMeshed::Waiting)));
+        assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
+
+        // Pool stays empty, yet unpinning S1 reuses S1 in place and rebuilds.
+        replica.unpin(s1);
+        assert_eq!(replica.tables.shown_states[state_idx].building, BuildingPhase::InFlight(s1));
+        assert_eq!(replica.tables.shown_states[state_idx].built_len, 2);
+    }
+
+    /// Task 2: A build is sent unpredicted (`can_show_chunk == false`) only when its chunk has no
+    /// shown slot (neither active nor still pinned after release) and the pool has none free.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn unpredicted_only_when_chunk_has_no_shown_slot_and_pool_is_empty() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 2, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let other = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+
+        // Fill the 2-slot pool with ORIGIN's two slots (both pinned), then release ORIGIN's ShownState.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+        replica.tables.pins[s1 as usize] += 1;
+
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else { panic!("S2") };
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        replica.tables.pins[s2 as usize] += 1;
+
+        // Release ORIGIN: shown == NO_SHOWN, yet ORIGIN still has 2 pinned shown slots while pool is empty.
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        assert!(replica.tables.free_shown_slots.is_empty());
+        assert_eq!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
+        assert!(
+            replica.can_show_chunk(ORIGIN),
+            "chunk with released-but-pinned shown slots is still predicted even with pool empty"
+        );
+        assert!(!replica.can_show_chunk(other), "chunk with no shown slot when pool is empty must go unpredicted");
+
+        // Once one slot frees, `other` can predict again.
+        replica.unpin(s1);
+        assert!(replica.can_show_chunk(other), "once a slot frees, another chunk can predict again");
+    }
+
+    /// Overarching review 49 Finding 2: `complete_overlay` and `clear_overlay` only change shown
+    /// meshes, not `entry.resident`, so they must not schedule redundant actor-light jobs or bump
+    /// `light_changes` while `resident` is unchanged.
+    #[test]
+    fn overlay_completion_and_release_do_not_relight_unchanged_resident() {
+        use crate::session::OverlayVoxel;
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 256, predicted_slots: 4, ..SPEC };
+        let (mut replica, pool) = replica_and_pool(&spec);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let origin_blocks = generated_at_origin();
+        let origin_hash = crate::world::codec::chunk_hash(origin_blocks.iter().copied());
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: origin_hash },
+            parcel: None,
+        });
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let col = ColumnPos::new(x, z);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 1, hash: crate::world::sky::heights_hash(&heights) },
+                        parcel: Some(parcel),
+                    });
+                }
+            }
+        }
+        let feet = standing_place();
+        frame(&mut replica, &[carrier(3, 1, feet, 8)]);
+        advance_until(&mut replica, "initial ground and carried light settled", |r| {
+            r.settled() && r.light_slots().next().is_some()
+        });
+
+        let lit_before = pool.stats().lit;
+        let changes_before = replica.light_changes();
+
+        // Build and draw a shown overlay over ORIGIN while resident is unchanged.
+        let target = VoxelPos::new(3, 3, 3);
+        let new_block = if origin_blocks[target.index()] == 1 { 2 } else { 1 };
+        let v1 = OverlayVoxel { index: u16::try_from(target.index()).expect("u16"), block: new_block };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "overlay mesh drawn", |r| {
+            r.drawn_checks().shown_meshes_drawn >= 1 && r.is_at_rest()
+        });
+        assert_eq!(pool.stats().lit, lit_before, "complete_overlay must not schedule light jobs");
+        assert_eq!(replica.light_changes(), changes_before, "complete_overlay must not bump light_changes");
+
+        // Clear the overlay (rollback) and settle back to the unchanged resident chunk.
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "rollback mesh settled", Replica::settled);
+        assert_eq!(pool.stats().lit, lit_before, "clear_overlay must not schedule light jobs");
+        assert_eq!(replica.light_changes(), changes_before, "clear_overlay must not bump light_changes");
+
+        pool.stop();
+        worker.join().expect("worker ends");
+    }
+
+    /// Task 2 review Must 1: An in-flight neighbour mesh that read an adjacent chunk's shown slot
+    /// must be discarded (never published) if that neighbour's shown slot was superseded (`S1 -> S2`)
+    /// or rolled back (`shown == NO_SHOWN`) before the mesh completes.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn an_in_flight_neighbour_mesh_of_retired_or_superseded_shown_slot_is_discarded() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v2 = OverlayVoxel { index: 2, block: 2 };
+
+        // Case A: ORIGIN builds S1, neighbour starts M1 reading S1, ORIGIN supersedes S1 with S2.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+
+        let m1 = replica.tables.free_meshes.pop().expect("mesh slot");
+        let mut sources1 = [NO_SLOT; NEIGHBOURS];
+        sources1[neighbour(0, 0, 0)] = replica.tables.entries[neighbour_idx].resident.expect("res").slot;
+        sources1[neighbour(-1, 0, 0)] = s1;
+        let job1 = MeshJob {
+            pos: neighbour_pos,
+            version: 0,
+            level: 0,
+            sources: sources1,
+            columns: replica.tables.entries[neighbour_idx].columns,
+        };
+        assert!(replica.api.request_mesh(m1, &job1, 0));
+        replica.tables.pins[sources1[neighbour(0, 0, 0)] as usize] += 1;
+        replica.tables.pins[s1 as usize] += 1;
+        for col in job1.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m1 as usize] = u32::try_from(neighbour_idx).expect("small");
+        replica.tables.entries[neighbour_idx].drawing.job = Some(m1);
+        replica.tables.entries[neighbour_idx].drawing.due = false;
+
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1, v2], 0);
+        replica.finish_overlay_sync();
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx].building else { panic!("S2") };
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+        assert_eq!(replica.tables.shown_states[state_idx].current, Some(s2));
+
+        replica.tables.to_mesh.clear();
+        replica.tables.entries[neighbour_idx].drawing.listed = false;
+        // SAFETY: test owns m1.
+        unsafe { replica.api.worker_side(Task::Mesh(m1)) }.finish(Outcome::Built);
+        replica.complete_mesh(m1);
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.mesh.is_none(),
+            "superseded neighbour shown mesh must be discarded, not published"
+        );
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.due && replica.tables.entries[neighbour_idx].drawing.listed,
+            "discarded neighbour mesh must re-list neighbour for remesh"
+        );
+
+        // Case B: neighbour starts M2 reading S2, ORIGIN rolls back (`shown == NO_SHOWN`).
+        let m2 = replica.tables.free_meshes.pop().expect("mesh slot");
+        let mut sources2 = [NO_SLOT; NEIGHBOURS];
+        sources2[neighbour(0, 0, 0)] = replica.tables.entries[neighbour_idx].resident.expect("res").slot;
+        sources2[neighbour(-1, 0, 0)] = s2;
+        let job2 = MeshJob {
+            pos: neighbour_pos,
+            version: 0,
+            level: 0,
+            sources: sources2,
+            columns: replica.tables.entries[neighbour_idx].columns,
+        };
+        assert!(replica.api.request_mesh(m2, &job2, 0));
+        replica.tables.pins[sources2[neighbour(0, 0, 0)] as usize] += 1;
+        replica.tables.pins[s2 as usize] += 1;
+        for col in job2.columns {
+            replica.tables.columns[col as usize].pins += 1;
+        }
+        replica.tables.mesh_owner[m2 as usize] = u32::try_from(neighbour_idx).expect("small");
+        replica.tables.entries[neighbour_idx].drawing.job = Some(m2);
+        replica.tables.entries[neighbour_idx].drawing.due = false;
+
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        assert_eq!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
+
+        replica.tables.to_mesh.clear();
+        replica.tables.entries[neighbour_idx].drawing.listed = false;
+        // SAFETY: test owns m2.
+        unsafe { replica.api.worker_side(Task::Mesh(m2)) }.finish(Outcome::Built);
+        replica.complete_mesh(m2);
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.mesh.is_none(),
+            "rolled-back neighbour shown mesh must be discarded, not published"
+        );
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.due && replica.tables.entries[neighbour_idx].drawing.listed,
+            "discarded neighbour mesh must re-list neighbour for remesh"
+        );
+    }
+
+    /// Task 2 review Must 1: A neighbour mesh built from an adjacent chunk's shown slot sets
+    /// `Mesh::shown = true` (so `mesh_version` is `None`) and holds `Replica::settled()` false
+    /// until replaced by a resident-only mesh or `unwant`ed.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn neighbour_mesh_from_shown_slot_marks_mesh_shown_and_holds_settled_false() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+
+        // Clear any initial worklists so only our explicit jobs affect `is_at_rest()`.
+        replica.tables.to_mesh.clear();
+        for idx in [origin_idx, neighbour_idx] {
+            replica.tables.entries[idx].drawing.listed = false;
+            replica.tables.entries[idx].drawing.due = false;
+        }
+        assert!(replica.settled(), "baseline replica is settled");
+
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+
+        let complete_neighbour_mesh = |replica: &mut Replica, origin_source: u32| {
+            let mesh = replica.tables.free_meshes.pop().expect("mesh slot");
+            let mut sources = [NO_SLOT; NEIGHBOURS];
+            sources[neighbour(0, 0, 0)] = replica.tables.entries[neighbour_idx].resident.expect("res").slot;
+            sources[neighbour(-1, 0, 0)] = origin_source;
+            let job = MeshJob {
+                pos: neighbour_pos,
+                version: 0,
+                level: 0,
+                sources,
+                columns: replica.tables.entries[neighbour_idx].columns,
+            };
+            assert!(replica.api.request_mesh(mesh, &job, 0));
+            replica.tables.pins[sources[neighbour(0, 0, 0)] as usize] += 1;
+            replica.tables.pins[origin_source as usize] += 1;
+            for col in job.columns {
+                replica.tables.columns[col as usize].pins += 1;
+            }
+            replica.tables.mesh_owner[mesh as usize] = u32::try_from(neighbour_idx).expect("small");
+            replica.tables.entries[neighbour_idx].drawing.job = Some(mesh);
+            // SAFETY: test owns `mesh`.
+            unsafe { replica.api.worker_side(Task::Mesh(mesh)) }.finish(Outcome::Built);
+            replica.complete_mesh(mesh);
+        };
+
+        // Publish a neighbour mesh reading neighbour's resident + ORIGIN's current shown slot S1.
+        complete_neighbour_mesh(&mut replica, s1);
+
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.mesh.expect("published").shown,
+            "neighbour mesh reading a shown slot must set Mesh::shown = true"
+        );
+        assert_eq!(
+            replica.mesh_version(neighbour_pos),
+            None,
+            "shown-sourced neighbour mesh must not report a resident mesh_version"
+        );
+
+        // Roll back ORIGIN so shown_entries == 0, releasing_entries == 0, shown_slots_in_use == 0,
+        // and drain to_mesh so is_at_rest() == true while neighbour still draws its shown-sourced mesh.
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        replica.tables.to_mesh.clear();
+        for idx in [origin_idx, neighbour_idx] {
+            replica.tables.entries[idx].drawing.listed = false;
+            replica.tables.entries[idx].drawing.due = false;
+        }
+        assert!(replica.is_at_rest() && replica.lights_settled());
+        assert_eq!((replica.shown_entries, replica.releasing_entries, replica.shown_slots_in_use()), (0, 0, 0));
+        assert!(!replica.settled(), "settled must stay false while a drawn mesh is shown-sourced");
+
+        // Replace neighbour's shown-sourced mesh with a resident-only mesh -> settled becomes true.
+        let origin_res = replica.tables.entries[origin_idx].resident.expect("res").slot;
+        complete_neighbour_mesh(&mut replica, origin_res);
+
+        assert_eq!(replica.mesh_version(neighbour_pos), Some(0));
+        assert!(replica.settled(), "replacing shown-sourced mesh with resident mesh restores settled");
+
+        // Also verify `unwant` decrements the shown-mesh counter.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx2 = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s2) = replica.tables.shown_states[state_idx2].building else { panic!("S2") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s2)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s2)) }.finish(Outcome::Built);
+        replica.complete(s2);
+
+        complete_neighbour_mesh(&mut replica, s2);
+
+        replica.begin_overlay_sync();
+        replica.finish_overlay_sync();
+        replica.tables.to_mesh.clear();
+        for idx in [origin_idx, neighbour_idx] {
+            replica.tables.entries[idx].drawing.listed = false;
+            replica.tables.entries[idx].drawing.due = false;
+        }
+        assert!(!replica.settled(), "shown-sourced mesh still holds settled false before unwant");
+        replica.tables.entries[neighbour_idx].resident = None;
+        replica.unwant(neighbour_pos).expect("held");
+        assert!(replica.settled(), "unwanting a shown-sourced mesh restores settled");
+    }
+
+    /// Task 2 verify Must 1: `unwant`ing a chunk that holds a shown slot must mark every surviving
+    /// neighbour that drew a shown-sourced mesh as due and list it, so the neighbour remeshes to
+    /// resident, `shown_meshes` returns to 0, and `Replica::settled()` turns true again.
+    #[test]
+    #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
+    fn unwanting_shown_slot_owner_remeshes_shown_sourced_neighbour_and_settles() {
+        use crate::session::{Outcome, OverlayVoxel};
+
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
+        let mut replica = replica_of(&spec);
+        let neighbour_pos = ChunkPos::new(1, 0, 0);
+        hold(&mut replica, 0, 0, &[0]);
+        hold(&mut replica, 1, 0, &[0]);
+        let origin_idx = replica.entry_of(ORIGIN).expect("held");
+        let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
+        for idx in [origin_idx, neighbour_idx] {
+            for col in replica.tables.entries[idx].columns {
+                replica.tables.columns[col as usize].topped = true;
+            }
+        }
+        replica.tables.to_mesh.clear();
+        for idx in [origin_idx, neighbour_idx] {
+            replica.tables.entries[idx].drawing.listed = false;
+            replica.tables.entries[idx].drawing.due = false;
+        }
+        assert!(replica.settled(), "baseline replica is settled");
+
+        // Build shown slot S1 on ORIGIN.
+        let v1 = OverlayVoxel { index: 1, block: 2 };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[v1], 0);
+        replica.finish_overlay_sync();
+        let state_idx = replica.tables.entries[origin_idx].shown as usize;
+        let BuildingPhase::InFlight(s1) = replica.tables.shown_states[state_idx].building else { panic!("S1") };
+        assert_eq!(replica.pool.pop_work_for_test(), Some(Task::Chunk(s1)));
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Chunk(s1)) }.finish(Outcome::Built);
+        replica.complete(s1);
+
+        // Advance and complete the shown-sourced meshes for ORIGIN and neighbour.
+        replica.advance();
+        while let Some(task) = replica.pool.pop_work_for_test() {
+            // SAFETY: no worker thread started.
+            unsafe { replica.api.worker_side(task) }.finish(Outcome::Built);
+            let Task::Mesh(m) = task else { panic!("expected mesh task, got {task:?}") };
+            replica.complete_mesh(m);
+        }
+
+        assert_ne!(replica.tables.entries[origin_idx].shown, NO_SHOWN);
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.mesh.expect("neighbour meshed").shown,
+            "neighbour mesh read ORIGIN's shown slot"
+        );
+        assert!(!replica.tables.entries[neighbour_idx].drawing.due);
+        assert!(replica.tables.entries[neighbour_idx].drawing.job.is_none());
+        assert_eq!(replica.mesh_version(neighbour_pos), None);
+        assert!(!replica.settled());
+
+        // Unwant ORIGIN while it still holds its shown slot (`hold` seeded a synthetic resident
+        // slot with no delivered worker completion, so clear it before `unwant`).
+        replica.tables.entries[origin_idx].resident = None;
+        replica.unwant(ORIGIN).expect("held");
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.due,
+            "surviving shown-sourced neighbour must be marked due when shown-slot owner is unwanted"
+        );
+        assert!(
+            replica.tables.entries[neighbour_idx].drawing.listed,
+            "surviving shown-sourced neighbour must be listed to remesh"
+        );
+
+        // Advance and complete the neighbour's remesh to resident.
+        replica.advance();
+        let Task::Mesh(remesh) = replica.pool.pop_work_for_test().expect("neighbour remesh submitted") else {
+            panic!("expected neighbour mesh task");
+        };
+        // SAFETY: no worker thread started.
+        unsafe { replica.api.worker_side(Task::Mesh(remesh)) }.finish(Outcome::Built);
+        replica.complete_mesh(remesh);
+
+        assert!(
+            !replica.tables.entries[neighbour_idx].drawing.mesh.expect("remeshed").shown,
+            "remeshed neighbour must be resident-only"
+        );
+        assert_eq!(replica.mesh_version(neighbour_pos), Some(0));
+        assert_eq!(replica.shown_meshes, 0);
+        assert_eq!(replica.shown_slots_in_use(), 0);
+        assert!(replica.settled(), "replica must settle after shown-slot owner is unwanted and neighbour remeshes");
     }
 }

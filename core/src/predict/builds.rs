@@ -58,6 +58,10 @@ pub struct MorkBuildCounts {
     /// High-water marks.
     pub entries_high_water: u32,
     pub shown_slots_high_water: u32,
+    /// Shown-slot rebuilds that waited (building, both slots pinned, or pool empty) and their durations.
+    pub shown_slot_waits: u64,
+    pub shown_slot_wait_ns_total: u64,
+    pub shown_slot_wait_ns_max: u64,
 }
 
 impl MorkBuildCounts {
@@ -83,6 +87,9 @@ impl MorkBuildCounts {
         missed: 0,
         entries_high_water: 0,
         shown_slots_high_water: 0,
+        shown_slot_waits: 0,
+        shown_slot_wait_ns_total: 0,
+        shown_slot_wait_ns_max: 0,
     };
 
     /// Records the first judgement of a tracked build.
@@ -141,6 +148,9 @@ impl MorkBuildCounts {
             missed: by(self.missed, earlier.missed),
             entries_high_water: self.entries_high_water,
             shown_slots_high_water: self.shown_slots_high_water,
+            shown_slot_waits: by(self.shown_slot_waits, earlier.shown_slot_waits),
+            shown_slot_wait_ns_total: by(self.shown_slot_wait_ns_total, earlier.shown_slot_wait_ns_total),
+            shown_slot_wait_ns_max: self.shown_slot_wait_ns_max,
         }
     }
 }

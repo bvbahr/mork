@@ -18,9 +18,9 @@ export default {
     // player plays at, a tenth of a second, this holds the builds in flight, the landed ones waiting for their
     // chunk's edit, and room to spare.
     predicted_builds: 32,
-    // Shown slots for drawing chunks with predicted builds: one slot per chunk of the 5 m reach box bound (C = 27);
-    // task 2 brings the full 2 * C pool for rebuilding while a slot is pinned.
-    predicted_slots: 27,
+    // Shown slots for drawing chunks with predicted builds: 2 * C = 54 for the 5 m reach box bound (C = 27),
+    // giving each chunk in reach a second slot for rebuilding while meshes pin the old one.
+    predicted_slots: 54,
   },
   controls: {
     full_turn_ms: 2850,

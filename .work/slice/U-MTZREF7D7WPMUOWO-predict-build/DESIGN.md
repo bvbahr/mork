@@ -145,9 +145,10 @@ as digests are emitted one by one: at most 8 a tick against the pump's event bud
 (`pump.events`). The API thread ignores outcomes for seqs it has no entry for, and repeats of one it
 has applied.
 
-**Matching** (`capi`, replacing `hear_own_build`'s inference). The own strike follows the first
-judgement: it plays when the build is judged landed or unjudged, and is cut at send when judged
-denied (amending D-XBNNKJR7UBBUIRZK's consequence). Then each outcome:
+**Matching** (`capi`, driven by `Event::BuildOutcome` via `Remotes::keep_own_action` and
+`Remotes::cut_own_action`). The own strike follows the first judgement: it plays when the build is
+judged landed or unjudged, and is cut at send when judged denied (amending D-XBNNKJR7UBBUIRZK's
+consequence). Then each outcome:
 
 - landed as judged landed, or unjudged: the entry becomes landed at V; the strike plays on.
 - denied, unstored, dropped or refused where landed was judged: the entry goes; the strike is cut;
@@ -165,10 +166,9 @@ An outcome can arrive while its entry is still pending (before a frame covers it
 - refused: the entry goes, and the walk's fence for a new refusal applies, as it does for
   `refused_seq` in a frame.
 
-**Missed.** A build is covered once a frame says the server has dealt with it, as
-`hear_own_build` reads it: `applied_seq >= seq || refused_seq == seq`. Cover is taken at the newest
-frame tick heard in the build's placement (the transport drops older frames,
-`core/src/net/client.rs#on_datagram`). A build with no outcome is missed when a frame of tick
+**Missed.** A build is covered once a frame says the server has dealt with it:
+`applied_seq >= seq || refused_seq == seq`. Cover is taken at the newest frame tick heard in the
+build's placement (the transport drops older frames, `core/src/net/client.rs#on_datagram`). A build with no outcome is missed when a frame of tick
 strictly greater than its cover tick plus R is heard. Its entry goes and the replica shows what it
 holds. If the build landed and its Edit datagram was lost too, the voxel shows the old block until
 a digest finds the difference and the chunk is fetched again, several round trips; counted as
@@ -191,29 +191,42 @@ overlay records, one per shown slot, each with a list at a compile-time cap
 
 - An entry whose voxel already equals the resident block is skipped; a slot is rebuilt only when
   its written voxel set changes (an entry comes or goes, or the resident chunk advances under it).
+  When a chunk still has writing entries whose net deduplicated overrides happen to match the
+  current resident blocks (`filtered_len == 0`, e.g. a `Place` followed by a `Break` before the
+  first `Edit` arrives), it still keeps a 0-override `ShownState` so neither the chunk nor its
+  neighbours mesh from `resident` while entries write the view.
+- `Tables::shown_states` is allocated only while a chunk has writing entries, bounded by
+  `MAX_PREDICTED_BUILDS` (64) rather than `predicted_slots`. When a chunk's writing entries clear,
+  `clear_overlay` frees `ShownState` and retires its shown slots immediately, tracking release on
+  `Entry::{releasing, release_version, shown_slots}` (`Replica::releasing_entries`); chunks waiting
+  on `free_shown_slots` queue in a dedicated `Tables::retry_shown` worklist so they never block
+  `retry_entries`.
 - A chunk with such entries is never meshed from its resident slot: its mesh and its neighbours'
   read the shown slot (`MeshJob::sources`).
-- A rebuild takes a fresh shown slot, since meshes in flight pin the old one (`Replica` keeps a
+- Task 1 landed one shown slot per chunk (`fdf6036e`); task 2 adds the second slot per chunk. A
+  rebuild takes a fresh shown slot, since meshes in flight pin the old one (`Replica` keeps a
   source untouched until its job completes), and neighbour meshes pin shown slots too; the old slot
-  is freed when its last mesh completes. A chunk holds at most two shown slots: the one drawn and
-  one being built or still pinned. A further rebuild waits until the pinned one is freed, so the
-  pins in flight never need a slot of their own, however deep the worker queue.
+  is freed when its last mesh completes. A chunk holds at most two shown slots (`Entry::shown_slots
+  <= 2`): the one drawn and one being built or still pinned. A further rebuild waits until the
+  pinned one is freed, so the pins in flight never need a slot of their own, however deep the
+  worker queue.
   - When the pinned slot is freed, the next slot is built from the chunk's entries as they are
     then: one rebuild for however many changes came meanwhile. Waits and their lengths are counted.
   - A new build in a chunk whose slots are released but both still pinned keeps its judgement
     (landed) and is drawn late, once a slot is free. A chunk already drawing from a shown slot
-    waits on that slot, never falls back to its resident one. Only a build in a chunk with no
+    waits on it, never falls back to its resident one. Only a build in a chunk with no
     shown slot, when the pool has none free, is sent unpredicted.
 
   Sizing: C is the chunks a reach sphere can touch, derived when the session is set up from the
   content's reach (habitus) and `CHUNK_EDGE_METRES` (8 m: 16 voxels at 2 a metre), as
-  `(ceil((2 * reach + voxel) / edge) + 1)^3`, the box bound (27 for a reach under 4 m, 64 for a
-  10 m reach, whose sphere touches 10 to 12 chunks); the footprint check reports `2 * C` beside the
-  declared `predicted_slots`. Fewer slots than `2 * C` is allowed: it only sends more builds
-  unpredicted (counted), never a wrong one.
-- A change remeshes the chunk and its 26 neighbours (`Replica::touch`). Task 1 checks whether the
-  existing `due`/`listed` marking already makes a mesh of a superseded slot be replaced by a newer
-  one; a per-mesh shown generation is added only if it does not.
+  `(ceil((2 * reach + voxel) / edge) + 1)^3`, the box bound (8 for `reach <= 3.75 m`, 27 for
+  `3.75 < reach <= 7.75 m`, 64 for a 10 m reach, whose sphere touches 10 to 12 chunks); the
+  footprint check reports `2 * C` beside the declared `predicted_slots`. Fewer slots than `2 * C`
+  is allowed: it only sends more builds unpredicted (counted), never a wrong one.
+- A change remeshes the chunk and its 26 neighbours (`Replica::touch_meshes`, leaving resident-only
+  actor lights and beam cones untouched). Existing `due`/`listed` marking (with single-in-flight
+  `drawing.job` and `complete_mesh`'s all-sources `mesh_shown_sources` discard across `job.sources`)
+  already replaces every mesh of a superseded slot, so no per-mesh shown generation is needed.
 - A shown slot is let go once its chunk has no entries that write the view and a mesh from the
   resident slot at or after every landed V is drawn, so an acknowledged build never flickers back.
 
@@ -234,7 +247,8 @@ light read the resident slot.
 `MorkBuildCounts`, a sibling of `MorkPredictionCounts` in the C view: sent, judged landed, judged
 denied by reason, unjudged by cause (fallback, unready, crowded, full frame, no slot, table full),
 outcomes by kind and reason, mispredictions by reason, denials after a stamp gap, rollbacks,
-missed, entry and shown-slot high water.
+missed, entry and shown-slot high water, and shown-slot waits (`shown_slot_waits`,
+`shown_slot_wait_ns_total`, `shown_slot_wait_ns_max`).
 
 ### Measured acceptance
 

@@ -307,9 +307,9 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
-    let (seen, last_walked) = dig::run_on(&scenario.server, &mut scenario.clients, true);
+    let (seen, last_walked, centre) = dig::run_on(&scenario.server, &mut scenario.clients, true);
     assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
-    dig::contested(&scenario.server, &mut scenario.clients, &last_walked);
+    dig::contested(&scenario.server, &mut scenario.clients, &last_walked, centre);
     scenario.finish("world.edits.clean", &measured);
 }
 
@@ -320,6 +320,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     // may lose none (one in some hundreds did), so edits go on until one went missing and a digest
     // found it out, and a link that never loses one is a hang.
     let measured = scenario.run(|measured| measured.refetches > 0 && measured.differing > 0);
+    dig::run_on(&scenario.server, &mut scenario.clients, false);
     scenario.finish("world.edits.lossy", &measured);
 }
 
@@ -1727,8 +1728,15 @@ mod dig {
     }
 
     /// Pumps until every client holds, drawn, each of the `touched` chunks as the server has it,
-    /// and the heights of their columns. The server changes nothing meanwhile.
-    fn settle(clients: &mut [ScriptedClient], server: &Server, touched: &BTreeSet<[i32; 3]>, what: &str) {
+    /// and the heights of their columns. When `require_settled` is set, also requires `view.settled == 1`.
+    /// The server changes nothing meanwhile.
+    fn settle(
+        clients: &mut [ScriptedClient],
+        server: &Server,
+        touched: &BTreeSet<[i32; 3]>,
+        require_settled: bool,
+        what: &str,
+    ) {
         let chunks: Vec<_> = touched.iter().map(|&[x, y, z]| ChunkPos::new(x, y, z)).collect();
         // Read once, together: each read waits for the sim's next tick.
         let truth =
@@ -1738,13 +1746,14 @@ mod dig {
             let agreed = clients
                 .iter_mut()
                 .map(|client| {
-                    client.view();
+                    let settled = client.view().settled == 1;
                     check_drawn(client, what);
-                    truth.iter().all(|&(pos, chunk, column)| {
-                        client.held(pos) == Some((chunk, chunk.hash))
-                            && client.mesh_version(pos) == Some(chunk.version)
-                            && client.column_state(pos.column()) == Some(column)
-                    })
+                    (!require_settled || settled)
+                        && truth.iter().all(|&(pos, chunk, column)| {
+                            client.held(pos) == Some((chunk, chunk.hash))
+                                && client.mesh_version(pos) == Some(chunk.version)
+                                && client.column_state(pos.column()) == Some(column)
+                        })
                 })
                 .filter(|&agrees| agrees)
                 .count();
@@ -1757,9 +1766,22 @@ mod dig {
         }
     }
 
+    fn all_held_around(centre: ChunkPos) -> BTreeSet<[i32; 3]> {
+        (-1..=1)
+            .flat_map(|dx| {
+                (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| [centre.x + dx, centre.y + dy, centre.z + dz]))
+            })
+            .collect()
+    }
+
     /// Runs the players' dig-and-build phase on an already-started server and its joined clients, returning
-    /// the clients' world counters over this phase alone and each seat's latest walked stamp tick.
-    pub(super) fn run_on(server: &Server, clients: &mut [ScriptedClient], clean: bool) -> (MorkWorldStats, Vec<u64>) {
+    /// the clients' world counters over this phase alone, each seat's latest walked stamp tick, and the
+    /// held-view centre chunk.
+    pub(super) fn run_on(
+        server: &Server,
+        clients: &mut [ScriptedClient],
+        clean: bool,
+    ) -> (MorkWorldStats, Vec<u64>, ChunkPos) {
         const ROUNDS: usize = 8;
         let placed = support::placed_block();
         for client in &mut *clients {
@@ -1803,9 +1825,11 @@ mod dig {
                 |stats| stats.edits_applied + stats.builds_ignored() - before_edits == sent,
             );
             assert!(taken.edits_applied > before, "round {round} changed nothing");
-            settle(clients, server, &touched, "a round of builds");
+            settle(clients, server, &touched, false, "a round of builds");
         }
         settle_builds(clients, "the dig rounds");
+        let all_held = all_held_around(centre);
+        settle(clients, server, &all_held, true, "every chunk drawn at server version after dig");
 
         let end_stats = server.stats();
         let server_applied = end_stats.edits_applied - start_stats.edits_applied;
@@ -1854,7 +1878,7 @@ mod dig {
             seen.digests_differing,
             tick_busy(&end_stats)
         );
-        (seen, last_walked_tick)
+        (seen, last_walked_tick, centre)
     }
 
     /// Checks that every client's sent builds were heard or counted missed, no entry remains, and no
@@ -1972,9 +1996,14 @@ mod dig {
     /// stamp, and both `walk` a place into that voxel before either pumps again. Both predict Landed;
     /// the server applies one and denies the other `Taken`; no heard outcome contradicts the server
     /// and both settle to the server's chunk.
-    pub(super) fn contested(server: &Server, clients: &mut [ScriptedClient], last_walked_tick: &[u64]) {
+    pub(super) fn contested(
+        server: &Server,
+        clients: &mut [ScriptedClient],
+        last_walked_tick: &[u64],
+        centre: ChunkPos,
+    ) {
         assert!(clients.len() >= 2, "contested phase needs two players");
-        let (target, build0, build1) = find_contested_voxel(clients, support::placed_block());
+        let (_target, build0, build1) = find_contested_voxel(clients, support::placed_block());
 
         // Pump both clients until each can claim a clock (`clock >= last_walked_tick` ensures both
         // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`).
@@ -2016,11 +2045,9 @@ mod dig {
             "the other contested place is denied Taken"
         );
 
-        let mut touched = BTreeSet::new();
-        let chunk = target.chunk();
-        touched.insert([chunk.x, chunk.y, chunk.z]);
-        settle(clients, server, &touched, "contested place");
         settle_builds(&mut clients[..2], "contested place");
+        let all_held = all_held_around(centre);
+        settle(clients, server, &all_held, true, "every chunk drawn at server version after contested place");
 
         let d0 = clients[0].view().prediction.builds.since(&before0);
         let d1 = clients[1].view().prediction.builds.since(&before1);
@@ -2063,7 +2090,7 @@ mod dig {
         for client in &mut clients {
             client.enter(server.local_addr());
         }
-        let (seen, _) = run_on(&server, &mut clients, false);
+        let (seen, _, _) = run_on(&server, &mut clients, false);
         let stats = server.stop();
         assert_tick_budget(&stats, TICK_HZ);
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");

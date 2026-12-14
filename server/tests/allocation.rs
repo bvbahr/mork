@@ -85,8 +85,8 @@ const MESHED_SPEC: MorkSessionSpec = MorkSessionSpec {
     actors: 0,
     columns: 25,
     mesh_pages: 256,
-    predicted_builds: 0,
-    predicted_slots: 0,
+    predicted_builds: 32,
+    predicted_slots: 16,
 };
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
@@ -742,6 +742,95 @@ fn a_content_seed_footprint_fill_and_release_each_leave_no_net_heap() {
     }
 }
 
+/// Runs predicted builds (place then break) on `client`, measuring API-thread allocations across
+/// every `pump`, `aim`, and `walk` call.
+fn pump_predicted_builds(client: &mut ScriptedClient, pumped: &mut usize) -> u64 {
+    let mut allocations = 0u64;
+    let measure_pump = |client: &mut ScriptedClient, allocations: &mut u64, pumped: &mut usize| {
+        let before = thread_allocations();
+        client.core().pump();
+        *allocations += thread_allocations() - before;
+        *pumped += 1;
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
+    };
+    client.stepping();
+    let [sx, sy, sz] = client.core().view().player.position.chunk;
+    let spawn_chunk = ChunkPos::new(sx, sy, sz);
+    client.look_from(spawn_chunk, mork_core::replica::MorkViewDistance::cube(1));
+    let mut guard = HangGuard::start();
+    loop {
+        let world = client.core().view().world;
+        if world.view_distance_chunks > 0 && world.chunks_resident == world.view_distance_chunks {
+            break;
+        }
+        guard.saw((u64::from(world.chunks_resident), u64::from(world.view_distance_chunks)));
+        guard.check("the chunks around the player to load for predicted builds");
+        measure_pump(client, &mut allocations, pumped);
+    }
+    let seed_tick = client.core().view().player.tick;
+    let guard = HangGuard::start();
+    while client.core().view().player.tick == seed_tick {
+        guard.check("a word after stepping to seed prediction");
+        measure_pump(client, &mut allocations, pumped);
+    }
+    let placed = support::placed_block();
+    let target_aim = (0u16..16)
+        .find_map(|step| {
+            let angle = f32::from(step) * std::f32::consts::TAU / 16.0;
+            let before = thread_allocations();
+            let aim = client.core().aim([angle.cos(), -0.65, angle.sin()]).expect("session held and player placed");
+            allocations += thread_allocations() - before;
+            let aim = aim?;
+            Some((aim.before?, aim.look))
+        })
+        .expect("a placeable voxel within reach");
+    let builds = [
+        mork_core::build::Build::Place { at: target_aim.0, block: placed, look: target_aim.1 },
+        mork_core::build::Build::Break { at: target_aim.0, look: target_aim.1 },
+    ];
+    for build in builds {
+        let mut guard = HangGuard::start();
+        loop {
+            let before = thread_allocations();
+            let walked = client
+                .core()
+                .walk(mork_capi::state::Controls {
+                    input: MoveInput::default(),
+                    hand: None,
+                    build: Some(build),
+                    mode: None,
+                })
+                .expect("player placed");
+            allocations += thread_allocations() - before;
+            if walked.outcome == mork_capi::state::MorkWalkOutcome::Sent {
+                break;
+            }
+            let (clock_tick, pumps) = {
+                let view = client.core().view();
+                (view.clock_tick, view.pumps)
+            };
+            guard.saw((clock_tick, pumps));
+            guard.check("a schedule tick for a predicted build");
+            measure_pump(client, &mut allocations, pumped);
+        }
+    }
+    let mut guard = HangGuard::start();
+    loop {
+        let pending = client.core().view().prediction.pending_builds;
+        let shown_in_use = client.drawn_checks().map_or(0, |c| c.shown_slots_in_use);
+        if pending == 0 && shown_in_use == 0 {
+            break;
+        }
+        guard.saw((u64::from(pending), u64::from(shown_in_use)));
+        guard.check("predicted builds and shown slots to settle");
+        measure_pump(client, &mut allocations, pumped);
+    }
+    let build_counts = client.core().view().prediction.builds;
+    assert!(build_counts.judged_landed >= 1, "at least one predicted build landed: {build_counts:?}");
+    assert!(build_counts.shown_slots_high_water >= 1, "at least one shown slot was used: {build_counts:?}");
+    allocations
+}
+
 /// The client's pumps, on the thread that calls them, while its chunks arrive and the workers light
 /// and mesh them, and while an edit is meshed again: everything they touch was sized with the
 /// session.
@@ -814,10 +903,11 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     for _ in 0..REMESH_PUMPS {
         pump(&mut client);
     }
+    allocations += pump_predicted_builds(&mut client, &mut pumped);
+
     // The walk's replay ring, filled and overfilled while no word of the player comes back (the actors are lost),
     // sends and pumps among it: what the ring does at its bound, fencing the replay, takes nothing the session
     // did not size with it.
-    client.stepping();
     client.ignore_actors(true);
     let told = client.view().player.tick;
     let overflows = client.view().prediction.counts.ring_overflows;

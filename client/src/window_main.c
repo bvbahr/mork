@@ -330,6 +330,21 @@ static void draw_state(ScreenText *text, const MorkView *view)
                      " replays compared, %" PRIu64 " corrected, the server's pose shown %" PRIu64 " times",
                      walk->rtt_ns / NANOS_PER_MILLI, walk->lead_ticks, walk->counts.comparable,
                      walk->counts.corrections, walk->counts.fallbacks_entered);
+    const MorkBuildCounts *builds = &walk->builds;
+    uint64_t unjudged = builds->unjudged_fallback + builds->unjudged_unready + builds->unjudged_crowded
+        + builds->unjudged_full_frame + builds->unjudged_no_slot + builds->unjudged_table_full;
+    uint64_t judged_denied = 0;
+    uint64_t mispredicted = builds->mispredicted_landed;
+    for (size_t i = 0; i < sizeof builds->judged_denied / sizeof builds->judged_denied[0]; i++) {
+        judged_denied += builds->judged_denied[i];
+        mispredicted += builds->mispredicted_denied[i];
+    }
+    screen_text_line(text, "builds     : %" PRIu64 " sent (%" PRIu64 " landed, %" PRIu64 " denied, %" PRIu64
+                     " unjudged), %" PRIu64 " rollbacks, %" PRIu64 " mispredicted, %" PRIu64 " missed, %" PRIu32
+                     " pending, %" PRIu32 " slots peak, %" PRIu64 " waits (max %" PRIu64 " us)",
+                     builds->sent, builds->judged_landed, judged_denied, unjudged, builds->rollbacks,
+                     mispredicted, builds->missed, walk->pending_builds, builds->shown_slots_high_water,
+                     builds->shown_slot_waits, builds->shown_slot_wait_ns_max / NANOS_PER_MICRO);
 }
 
 /* Lines as the cadence last made them. */

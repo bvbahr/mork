@@ -52,6 +52,9 @@ pub struct Walking {
     told: Option<ActorState>,
     /// The tick the pose shown last is for.
     shown_tick: Option<u64>,
+    /// Last shown-slot wait totals read from the current world's `Replica`, for delta syncing.
+    replica_shown_waits: u64,
+    replica_shown_wait_ns_total: u64,
 }
 
 impl Walking {
@@ -63,6 +66,8 @@ impl Walking {
             kind: None,
             told: None,
             shown_tick: None,
+            replica_shown_waits: 0,
+            replica_shown_wait_ns_total: 0,
         }
     }
 
@@ -84,6 +89,8 @@ impl Walking {
     /// (`MorkSessionSpec::predicted_builds`).
     pub fn begin_world(&mut self, predicted_builds: u32) {
         self.predictor.begin_world(predicted_builds);
+        self.replica_shown_waits = 0;
+        self.replica_shown_wait_ns_total = 0;
     }
 
     /// The world session ended while the connection stays up: drop what belongs to that world's replay,
@@ -92,6 +99,8 @@ impl Walking {
         self.predictor.end_world();
         self.told = None;
         self.shown_tick = None;
+        self.replica_shown_waits = 0;
+        self.replica_shown_wait_ns_total = 0;
     }
 
     /// The session ended: nothing is replayed or stamped until the next welcome.
@@ -100,9 +109,15 @@ impl Walking {
     }
 
     /// Clears the replay counters and high-waters at a measured window's start, keeping the ring and horizon.
-    #[cfg(feature = "test-inputs")]
-    pub fn clear_counts(&mut self) {
+    #[cfg(any(test, feature = "test-inputs"))]
+    pub fn clear_counts(&mut self, replica: Option<&mut Replica>) {
         self.predictor.clear_counts();
+        if let Some(replica) = replica {
+            replica.clear_shown_peaks();
+            self.replica_shown_waits = replica.shown_slot_waits();
+            self.replica_shown_wait_ns_total = replica.shown_slot_wait_ns_total();
+            self.predictor.sync_shown_stats(replica.shown_slots_high_water(), 0, 0, 0);
+        }
     }
 
     /// The server tells the player is an actor of `kind`, whose habitus its steps are of.
@@ -175,10 +190,21 @@ impl Walking {
     }
 
     /// Syncs the replica's shown slots with the entries currently writing the view, and updates the
-    /// shown-slot high-water mark in `MorkBuildCounts`.
+    /// shown-slot high-water mark and wait counts in `MorkBuildCounts`.
     pub fn sync_overlays(&mut self, replica: &mut Replica) {
         self.predictor.sync_overlays(replica);
-        self.predictor.note_shown_slots_high_water(replica.shown_slots_high_water());
+        let waits = replica.shown_slot_waits();
+        let wait_ns = replica.shown_slot_wait_ns_total();
+        let waits_delta = waits.saturating_sub(self.replica_shown_waits);
+        let wait_ns_delta = wait_ns.saturating_sub(self.replica_shown_wait_ns_total);
+        self.replica_shown_waits = waits;
+        self.replica_shown_wait_ns_total = wait_ns;
+        self.predictor.sync_shown_stats(
+            replica.shown_slots_high_water(),
+            waits_delta,
+            wait_ns_delta,
+            replica.shown_slot_wait_ns_max(),
+        );
     }
 
     /// What the player aims at looking along `look` (`Predictor::aim`): from where the server will be told the
