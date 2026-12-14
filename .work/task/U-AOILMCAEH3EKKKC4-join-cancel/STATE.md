@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -70,6 +70,7 @@ Ready for unit review on `task/join-cancel` and CI run before merge.
   - `mise x -- mise run check`: passed in 22 s of 60 s budget (rustfmt 1 s, clippy 4 s + 1 s, c analysis 7 s, shellcheck 7 s, wall check 2 s).
   - `timeout 10m mise x -- mise run test`: passed in 95 s of 151 s budget (1163 Rust tests in 48 s; `server/tests/servers.txt` unchanged: 51 tests, 7 with a reason).
   - `dev-proc check`: `ok (1 root)`.
+- Merged fd46b1fb: branch CI 49257370487 check 40 s, suite 90 s; measured run babfb3b2 112 s of 151 s, other CPU 2.7 %; main check 24 s, suite 87 s. Carbon verify: merge, no findings. Criterion 3's wait_idle holds for established connections only: a still-connecting attempt is dropped without draining (decision recorded) and still opens ProbeRetry, pinned by disconnect_during_connecting_opens_probe_retry_without_wait_idle.
 
 ## Harvest
 - perf: no performance surface — this change only runs on the user-cancelled join/welcome disconnect path (closing and draining the single QUIC endpoint and preserving the existing bounded `ProbeRetry` backoff window), with no hot-path or allocation change.
@@ -79,3 +80,4 @@ Ready for unit review on `task/join-cancel` and CI run before merge.
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 implemented join/welcome cancel drain and probe_retry preservation with fail-first unit tests; check, full suite and dev-proc check pass
 - 2026-12-14 addressed review 1 findings: open ProbeRetry on in-flight connecting cancel without wait_idle, poll disconnect_asked first in backoff/handshake/welcome selects, synchronize backoff test via probe_hook with no-extra-accept/no-extension assertions, update docs; stress x20, check, full suite and dev-proc check pass
+- 2026-12-14 phase execute → finalize
