@@ -39,15 +39,18 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   nothing else; Escape, or leaving the window, hands it back, as does a screen with buttons. The kit slots' keys and
   the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.ts`); the
   walking keys are mapped in `client/src/window_main.c`.
-- **Walking before the server answers.** You move as soon as you press a key: the client sends each step stamped far
-  enough ahead to cover the link's round trip, and shows where the server will say you stand by then, from the world
-  it holds. The server alone decides what happens: where you stand, which mode you move in, what you dig or place.
-  Where the client cannot be sure (the chunks around you are not yet verified, or an input was lost) it shows the
-  server's pose until it can: you are not held, you are shown where the server last placed you. To feel a slow link on a single
-  machine, impair both ends, each adding what it sends: the server with `--link-latency-ms` and `--link-loss-permille`
-  (`mork-server`), the client with `--latency-ms` and `--loss-permille`, with the same numbers at each end. The
-  setting the owner plays: 50 ms and 20 permille at each end (a 100 ms round trip). F3's state lines say the round trip,
-  how far ahead inputs are stamped and how often the client had to show the server's pose instead.
+- **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
+  are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
+  link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.
+  The server alone decides what happens: where you stand, which mode you move in, what you dig or place. If the server
+  denies a predicted break or placing, the client rolls the block back; where the client cannot be sure of your walk
+  (the chunks around you are not yet verified, or an input was lost) it shows the server's pose until it can: you are
+  not held, you are shown where the server last placed you. To feel a slow link on a single machine, impair both ends,
+  each adding what it sends: the server with `--link-latency-ms` and `--link-loss-permille` (`mork-server`), the client
+  with `--latency-ms` and `--loss-permille`, with the same numbers at each end. The setting the owner plays: 50 ms and
+  20 permille at each end (a 100 ms round trip). F3's state lines say the round trip, how far ahead inputs are stamped
+  and how often the client had to show the server's pose instead (`walk`), alongside predicted builds sent, judged,
+  rolled back, mispredicted, missed and waiting on shown slots (`builds`).
 - **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
   frame's figures in two lines, then with the figures' table, then the two lines alone, then nothing. F9 writes a profile of the recent
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play

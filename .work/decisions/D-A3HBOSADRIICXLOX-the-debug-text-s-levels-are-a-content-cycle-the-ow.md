@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-11
 read_if:
   - you change what the debug text shows or its levels

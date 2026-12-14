@@ -227,8 +227,9 @@ overlay records, one per shown slot, each with a list at a compile-time cap
   actor lights and beam cones untouched). Existing `due`/`listed` marking (with single-in-flight
   `drawing.job` and `complete_mesh`'s all-sources `mesh_shown_sources` discard across `job.sources`)
   already replaces every mesh of a superseded slot, so no per-mesh shown generation is needed.
-- A shown slot is let go once its chunk has no entries that write the view and a mesh from the
-  resident slot at or after every landed V is drawn, so an acknowledged build never flickers back.
+- Shown slots retire at once in `clear_overlay` once a chunk has no entries that write the view,
+  while `Entry::releasing` holds the drawn mesh until a resident mesh at or after `release_version`
+  replaces it, so an acknowledged build never flickers back.
 
 Capacity: `world.predicted_slots` in client content, from which the client derives
 `MorkSessionSpec::predicted_slots` (one source), in the footprint (D-PSG42SGCEEZ762OS). A build is
@@ -239,7 +240,9 @@ from the authority's column tops (D-DN5S2O3ILYK6OQWP: the authority is their one
 the edit lands a predicted roof leaves the column below it sky-lit, and a predicted break opens the
 column down to the next solid block lit by flood (14) rather than by the sky (15). The never-darker
 check (`core/src/replica/check.rs`) judges only settled frames; a frame drawn from a shown slot is not
-the replica's state, so `Replica::settled` is false while one is in use. Collision, beams and actor
+the replica's state, so `Replica::settled` is false while any shown slot is in use, any chunk is
+releasing (`releasing_entries`), or any drawn mesh was built from a shown slot
+(`Replica::shown_meshes`). Collision, beams and actor
 light read the resident slot.
 
 ### Counts

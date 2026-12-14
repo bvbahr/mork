@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-11
 read_if:
   - you run or judge a measured run of the suite
