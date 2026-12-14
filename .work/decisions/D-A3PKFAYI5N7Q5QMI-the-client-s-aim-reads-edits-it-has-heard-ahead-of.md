@@ -17,10 +17,10 @@ refs:
 An edit reaches the replica in a frame, but the chunk's mesh is rebuilt later; aiming at the stale mesh targets a block already broken.
 
 ## Decision
-The aim reads the replica's voxels with heard edits applied, not the meshed chunk.
+The aim reads the replica's voxels with heard edits applied and the player's own writing predicted builds laid over them (`Overlaid::block`), not the meshed chunk, cast from `told_position` of the shown horizon (or `server_pose` while fenced or unshown).
 
 ## Why
-A player breaking blocks in a row aims at what the server will judge, not at what is still drawn.
+A player breaking or placing blocks in a row aims at what the server will judge — including heard edits and the player's own in-flight predicted builds — not at what is still drawn.
 
 ## Consequences
-The aim and the server agree on targets while meshes lag.
+The aim and the server agree on targets while meshes and round trips lag; a landed predicted build stays overlaid until the replica's contiguous heard version covers its landed version.

@@ -82,7 +82,7 @@ blocks input (including prepared plans), script gates and own-action acknowledge
 publication inert; neither reset nor retire anything from the header alone. If a frame lacks self,
 discard its pending pair at the next header and keep the barrier until a complete current-generation
 pair. Ignore superseded generations. On the matching actor, reset before processing any new-generation
-acknowledgements (including `remotes.rs#hear_own_build`), drop the old pending action and script
+acknowledgements (formerly `remotes.rs#hear_own_build`, superseded on `main` by `slice/predict-build`'s `Event::BuildOutcome` / `hear_build_outcome`), drop the old pending action and script
 first-sequence marker, and commit pose, generation, held state and acknowledgements together. Expose
 the transition to C before any gates, aim or send; require fresh applied input for a waiting script.
 
@@ -117,7 +117,9 @@ and the last published simulation pose and horizon. For each new base at S:
 1. Retire the applied prefix by sequence, including folded commands, **not** by stamp; a late command
    can still apply. A refusal names one sequence, not a prefix. Since intervening refusals can go
    unheard, on a new refusal suspend speculation through that sequence as described below. Never
-   promote `refused_seq` to applied. Acknowledgements for actions remain the existing server facts.
+   promote `refused_seq` to applied. Acknowledgements for actions remain the existing server facts
+   (superseded on `main` by `slice/predict-build`, where own strikes follow first judgement and
+   `Event::BuildOutcome`).
 2. Start from the decoded state, held intent and remaining life. For ticks S+1 through the target,
    consume pending commands in order when due, including overdue ones on the first possible step.
    Share `server/src/pilot.rs`'s due-prefix rule via core: newest intent up to and including the first
@@ -126,7 +128,9 @@ and the last published simulation pose and horizon. For each new base at S:
    cursor; speculative consumption never retires history. Assume progress, not knowledge of server
    residency or stream delivery. The next sample corrects a different fold, stall or denial.
 3. Use the actual actor kind's loaded habitus and a collision-specific readiness guard around
-   `Replica::block`, with the shared block table, not a mesh or regenerated seed. Leave aim unchanged.
+   `Replica::block`, with the shared block table, not a mesh or regenerated seed. Leave aim unchanged
+   (superseded on `main` by `slice/predict-build`, where aim reads `Overlaid::block` from
+   `told_position` of the shown horizon).
    Require a verified resident plus a contiguous chain of in-flight and queued edits up to the latest
    known server version and matching terminal hash. Read those edits immediately. A gap, `needs_full`,
    failed verification (even if `server` was cleared) or unfinished repair of invalid data disqualifies
@@ -162,7 +166,9 @@ No predicted edits, grants or denials here.
 Deviation, deliberate for task 1: aim and dig take the shown pose as their origin, not the pose just
 before the new target's step (`told_position` before the input step, as `Sim::step_player` judges a
 build). The two differ by at most one step of the walk, and the server still judges every build; an
-exact origin belongs with predicted edits, which are not here.
+exact origin belongs with predicted edits, which are not here. (Superseded on `main` by
+`slice/predict-build`: aim now casts from `told_position` of the shown horizon — or `server_pose`
+while fenced or unshown — over `Overlaid::block`.)
 
 On session end clear predictor, RTT, schedule, pending actions and local turn state. Start each join
 from its first own sample, including after server restart: `Character::state` restores position and
