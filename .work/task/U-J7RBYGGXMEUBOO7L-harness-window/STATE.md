@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -63,3 +63,4 @@ Merge to main, finalize and close.
 - 2026-12-14 implemented `tools/harness/src/window.rs` and `run/{window_smoke,window_play}.rs`, removed `scripts/window-{smoke,play}.sh` and `env.sh#window_close`, repointed callers and docs, verified check (4 s), analysis (10 s) and suite (91 s, both window steps green)
 - 2026-12-14 addressed all review findings (Must, Should, Nit), verified check (4 s), analysis (11 s) and suite (95 s, 1216 Rust tests, both window steps green)
 - 2026-12-14 rebased onto `main` (`ba7521c3`) after S2 merged, dropped `window.rs`'s duplicate `GUARD_MARGIN` and `ContentTimings` in favour of `run::guards` (adding `ClientTiming::visit_ticks` and keeping only `ViewTiming` and `play_hold` in `window.rs`), updated `window-play`'s server guard from 145.5 s to 115.5 s (single margin), verified check (9 s), analysis (13 s), suite (92 s, 1222 Rust tests) and `dev-proc check` (only the 4 expected learnings' refs to deleted scripts)
+- 2026-12-14 phase execute → finalize
