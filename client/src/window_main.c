@@ -302,6 +302,11 @@ static void init(void)
     report_launch_mark("launch-to-init-end");
 }
 
+static uint64_t add_sat_u64(uint64_t a, uint64_t b)
+{
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
 /* The visit's state lines: what it is connected to, what it has heard, the in-game time and what it
    holds and draws. */
 static void draw_state(ScreenText *text, const MorkView *view)
@@ -331,13 +336,15 @@ static void draw_state(ScreenText *text, const MorkView *view)
                      walk->rtt_ns / NANOS_PER_MILLI, walk->lead_ticks, walk->counts.comparable,
                      walk->counts.corrections, walk->counts.fallbacks_entered);
     const MorkBuildCounts *builds = &walk->builds;
-    uint64_t unjudged = builds->unjudged_fallback + builds->unjudged_unready + builds->unjudged_crowded
-        + builds->unjudged_full_frame + builds->unjudged_no_slot + builds->unjudged_table_full;
+    uint64_t unjudged = add_sat_u64(
+        add_sat_u64(add_sat_u64(builds->unjudged_fallback, builds->unjudged_unready),
+                    add_sat_u64(builds->unjudged_crowded, builds->unjudged_full_frame)),
+        add_sat_u64(builds->unjudged_no_slot, builds->unjudged_table_full));
     uint64_t judged_denied = 0;
     uint64_t mispredicted = builds->mispredicted_landed;
     for (size_t i = 0; i < sizeof builds->judged_denied / sizeof builds->judged_denied[0]; i++) {
-        judged_denied += builds->judged_denied[i];
-        mispredicted += builds->mispredicted_denied[i];
+        judged_denied = add_sat_u64(judged_denied, builds->judged_denied[i]);
+        mispredicted = add_sat_u64(mispredicted, builds->mispredicted_denied[i]);
     }
     screen_text_line(text, "builds     : %" PRIu64 " sent (%" PRIu64 " landed, %" PRIu64 " denied, %" PRIu64
                      " unjudged), %" PRIu64 " rollbacks, %" PRIu64 " mispredicted, %" PRIu64 " missed, %" PRIu32
@@ -1144,6 +1151,17 @@ static void not_started_frame(void)
     sg_commit();
 }
 
+static void report_builds(const MorkBuildCounts *builds)
+{
+    char text[WALK_REPORT_BUILDS_TEXT];
+    if (walk_report_builds_text(builds, text, sizeof text) == 0) {
+        fprintf(stderr, "the predicted builds report did not fit its text\n");
+        return;
+    }
+    fputs(text, stdout);
+    fflush(stdout);
+}
+
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
@@ -1156,6 +1174,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     beam_exposure_report(&app.exposure);
     report_queue(&view->workers);
+    report_builds(&view->prediction.builds);
 }
 
 /* Both figures' shapes as one line saying why the window could not be read. */
@@ -1374,6 +1393,7 @@ static void cleanup(void)
             report_queue(&view->workers);
         }
         report_walk();
+        report_builds(&app.walk_report.last.builds);
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);

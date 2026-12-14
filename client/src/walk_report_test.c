@@ -96,4 +96,67 @@ void walk_report_checks(void)
 
     char small[16];
     check(walk_report_text(&idle, small, sizeof small) == 0, "text that does not fit is none, not a part");
+
+    MorkBuildCounts builds = {
+        .sent = 14,
+        .judged_landed = 10,
+        .judged_denied = { 1, 2 },
+        .unjudged_crowded = 1,
+        .outcomes_landed = 9,
+        .outcomes_denied = { 1, 1, 1 },
+        .outcomes_unstored = 1,
+        .outcomes_dropped = 0,
+        .outcomes_refused = 1,
+        .mispredicted_denied = { 0, 1 },
+        .mispredicted_landed = 1,
+        .rollbacks = 2,
+        .missed = 0,
+        .shown_slots_high_water = 3,
+        .shown_slot_waits = 4,
+        .shown_slot_wait_ns_total = 1250000,
+        .shown_slot_wait_ns_max = 500000,
+        .overlay_jobs = 11,
+        .shown_remeshes = 29,
+    };
+    char builds_text[WALK_REPORT_BUILDS_TEXT];
+    length = walk_report_builds_text(&builds, builds_text, sizeof builds_text);
+    check(length == strlen(builds_text) && length > 0, "the builds summary fits and says how long it is");
+    check(says(builds_text, "builds predicted: sent 14, judged 10 landed / 3 denied / 1 unjudged, "
+                            "outcomes 9 landed / 3 denied / 1 unstored / 0 dropped / 1 refused, "
+                            "rollbacks 2, mispredicted 2, missed 0, overlays 11, remeshes 29, "
+                            "slots peak 3, waits 4 (total 1250 us, max 500 us)\n"),
+          "the builds summary prints every predicted-build counter:\n%s", builds_text);
+    check(walk_report_builds_text(&builds, small, sizeof small) == 0,
+          "builds summary that does not fit is none, not a part");
+
+    /* Worst-case UINT64_MAX / UINT32_MAX values fit in WALK_REPORT_BUILDS_TEXT and saturate sums. */
+    MorkBuildCounts maxed = {
+        .sent = UINT64_MAX,
+        .judged_landed = UINT64_MAX,
+        .judged_denied = { UINT64_MAX, UINT64_MAX },
+        .unjudged_fallback = UINT64_MAX,
+        .unjudged_unready = UINT64_MAX,
+        .outcomes_landed = UINT64_MAX,
+        .outcomes_denied = { UINT64_MAX, UINT64_MAX },
+        .outcomes_unstored = UINT64_MAX,
+        .outcomes_dropped = UINT64_MAX,
+        .outcomes_refused = UINT64_MAX,
+        .mispredicted_denied = { UINT64_MAX, UINT64_MAX },
+        .mispredicted_landed = UINT64_MAX,
+        .rollbacks = UINT64_MAX,
+        .missed = UINT64_MAX,
+        .shown_slots_high_water = UINT32_MAX,
+        .shown_slot_waits = UINT64_MAX,
+        .shown_slot_wait_ns_total = UINT64_MAX,
+        .shown_slot_wait_ns_max = UINT64_MAX,
+        .overlay_jobs = UINT64_MAX,
+        .shown_remeshes = UINT64_MAX,
+    };
+    length = walk_report_builds_text(&maxed, builds_text, sizeof builds_text);
+    check(length == strlen(builds_text) && length > 0 && length < sizeof builds_text,
+          "worst-case builds summary fits in WALK_REPORT_BUILDS_TEXT (length %zu)", length);
+    check(says(builds_text, "judged 18446744073709551615 landed / 18446744073709551615 denied / "
+                            "18446744073709551615 unjudged")
+              && says(builds_text, "mispredicted 18446744073709551615"),
+          "worst-case builds summary saturates sums instead of wrapping:\n%s", builds_text);
 }

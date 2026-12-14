@@ -33,6 +33,10 @@ struct Field {
     others: Vec<(MorkHabitus, ActorState)>,
     /// The newest frame held as many actors as a frame can.
     full: bool,
+    /// Whether the replica has a shown slot for a chunk.
+    has_slot: Cell<bool>,
+    /// Extra block edits laid over the flat floor, latest winning.
+    edits: Vec<([i32; 3], MorkBlockId)>,
     gap: Cell<bool>,
 }
 
@@ -50,6 +54,8 @@ impl Field {
             heard: None,
             others: Vec::new(),
             full: false,
+            has_slot: Cell::new(true),
+            edits: Vec::new(),
             gap: Cell::new(false),
         }
     }
@@ -59,6 +65,9 @@ impl Field {
     }
 
     fn at(&self, voxel: [i32; 3]) -> MorkBlockId {
+        if let Some(&(_, block)) = self.edits.iter().rev().find(|&&(at, _)| at == voxel) {
+            return block;
+        }
         let under =
             self.platform.is_none_or(|(x, z)| (x[0]..=x[1]).contains(&voxel[0]) && (z[0]..=z[1]).contains(&voxel[2]));
         if voxel[1] < 8 && under { self.stone } else { AIR }
@@ -119,6 +128,10 @@ impl Terrain for Field {
         } else {
             Some(self.heard.unwrap_or(self.version))
         }
+    }
+
+    fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
+        self.has_slot.get()
     }
 }
 
@@ -1322,54 +1335,11 @@ fn a_build_first_judged_unjudged_fallback_on_retire_or_outcome_still_starts_its_
 
 #[test]
 fn a_build_with_no_free_shown_slot_goes_unpredicted_and_an_already_judged_build_keeps_its_judgement() {
-    struct SlotField {
-        inner: Field,
-        has_slot: Cell<bool>,
-    }
-    impl Solids for SlotField {
-        fn solid(&self, voxel: [i32; 3]) -> bool {
-            self.inner.solid(voxel)
-        }
-    }
-    impl Terrain for SlotField {
-        fn gap(&self) -> bool {
-            self.inner.gap()
-        }
-        fn clear_gap(&self) {
-            self.inner.clear_gap();
-        }
-        fn table(&self) -> &MorkBlockTable {
-            self.inner.table()
-        }
-        fn collision(&self, at: VoxelPos) -> Collision {
-            self.inner.collision(at)
-        }
-        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-            self.inner.block(at)
-        }
-        fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
-            self.inner.chunk_held(chunk)
-        }
-        fn heard_version(&self, chunk: ChunkPos) -> Option<u32> {
-            self.inner.heard_version(chunk)
-        }
-        fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
-            self.has_slot.get()
-        }
-    }
-    impl Crowd for SlotField {
-        fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
-            self.inner.others()
-        }
-        fn frame_full(&self) -> bool {
-            self.inner.frame_full()
-        }
-    }
-
     let habitus = habitus();
     let rules = rules(&habitus);
-    let field = SlotField { inner: Field::new(), has_slot: Cell::new(false) };
-    let mut predictor = started(8, &field.inner, &rules);
+    let field = Field::new();
+    field.has_slot.set(false);
+    let mut predictor = started(8, &field, &rules);
 
     // No free shown slot: build is sent unpredicted as Cause::NoSlot, writes nothing, strike still starts.
     send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
@@ -1393,4 +1363,410 @@ fn a_build_with_no_free_shown_slot_goes_unpredicted_and_an_already_judged_build_
     assert_eq!(predictor.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed));
     assert_eq!(predictor.entry(2).map(|e| e.writes()), Some(true));
     assert_eq!(predictor.build_counts().unjudged_no_slot, 1);
+}
+
+#[test]
+fn every_outcome_against_every_judgement_matrix() {
+    use crate::protocol::BuildOutcome;
+
+    let habitus = habitus();
+    let rules = rules(&habitus);
+
+    // Part 1: every Denied reason against Judgement::Landed (mispredicted + rollback),
+    // and against Judgement::Denied (matched, no misprediction, no rollback).
+    for reason in Denied::all() {
+        let field = Field::new();
+        let mut predictor = started(16, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        predictor.extend(S + 1, &rules, &field);
+        assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+        let _ = predictor.take_strike();
+
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 1, reason }));
+        assert!(predictor.entry(1).is_none());
+        let c = predictor.build_counts();
+        assert_eq!(c.outcomes_denied[reason.index()], 1, "denied outcome counted for {reason:?}");
+        assert_eq!(c.mispredicted_denied[reason.index()], 1, "mispredicted denied counted for {reason:?}");
+        assert_eq!(c.rollbacks, 1, "landed guess rolled back on {reason:?}");
+
+        // Now judged Denied(Taken): server Denied(reason) must NOT count as mispredicted or rollback.
+        send(&mut predictor, 2, S + 2, placing([4, 7, 6], [4, 6, 6]));
+        predictor.extend(S + 2, &rules, &field);
+        assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Taken)));
+        let _ = predictor.take_strike();
+
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason }));
+        assert!(predictor.entry(2).is_none());
+        let c = predictor.build_counts();
+        assert_eq!(c.outcomes_denied[reason.index()], 2);
+        assert_eq!(c.mispredicted_denied[reason.index()], 1, "judged-denied build is not mispredicted on {reason:?}");
+        assert_eq!(c.rollbacks, 1, "judged-denied build does not roll back on {reason:?}");
+    }
+
+    // Part 2: all 5 outcomes against Judgement::Denied(Taken).
+    {
+        let field = Field::new();
+        let mut predictor = started(16, &field, &rules);
+        for seq in 1..=5_u32 {
+            send(&mut predictor, seq, S + u64::from(seq), placing([4, 7, 6], [4, 6, 6]));
+            predictor.extend(S + u64::from(seq), &rules, &field);
+            assert_eq!(judgement(&predictor, seq), Some(Judgement::Denied(Denied::Taken)));
+        }
+        // Landed against Denied -> mispredicted_landed, entry becomes Landed { version } and writes!
+        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 5 }));
+        assert_eq!(predictor.entry(1).map(|e| e.state), Some(builds::State::Landed { version: 5 }));
+        assert!(writes(&predictor, 1), "server Landed overrules Denied judgement and writes");
+        // Denied against Denied -> removed, no rollback, no misprediction.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Taken }));
+        assert!(predictor.entry(2).is_none());
+        // Unstored against Denied -> removed, no rollback.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Unstored { seq: 3 }));
+        assert!(predictor.entry(3).is_none());
+        // Dropped against Denied -> removed, clears Sent.build, no rollback.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Dropped { first: 4, last: 4 }));
+        assert!(predictor.entry(4).is_none());
+        assert!(predictor.ring.iter().find(|s| s.seq == 4).is_some_and(|s| s.build.is_none()));
+        // Refused against Denied -> removed, fences, no rollback.
+        assert!(predictor.on_build_outcome(BuildOutcome::Refused { first: 5, last: 5 }));
+        assert!(predictor.entry(5).is_none());
+        assert_eq!(predictor.horizon(), None, "Refused fences even against Denied judgement");
+
+        let c = predictor.build_counts();
+        assert_eq!(c.outcomes_landed, 1);
+        assert_eq!(c.mispredicted_landed, 1);
+        assert_eq!(c.outcomes_denied[Denied::Taken.index()], 1);
+        assert_eq!(c.outcomes_unstored, 1);
+        assert_eq!(c.outcomes_dropped, 1);
+        assert_eq!(c.outcomes_refused, 1);
+        assert_eq!(c.rollbacks, 0, "no Denied-judged build ever rolls back");
+    }
+
+    // Part 3: all 5 outcomes against Judgement::Unjudged(Cause::FullFrame).
+    {
+        let mut field = Field::new();
+        field.full = true;
+        let mut predictor = started(16, &field, &rules);
+        for seq in 1..=5_u32 {
+            send(&mut predictor, seq, S + u64::from(seq), placing([4, 8, 6], [4, 7, 6]));
+            predictor.extend(S + u64::from(seq), &rules, &field);
+            assert_eq!(judgement(&predictor, seq), Some(Judgement::Unjudged(Cause::FullFrame)));
+            assert!(!writes(&predictor, seq));
+        }
+        // Landed against Unjudged -> becomes Landed { version } and writes; NOT mispredicted.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+        assert_eq!(predictor.entry(1).map(|e| e.state), Some(builds::State::Landed { version: 3 }));
+        assert!(writes(&predictor, 1));
+        // Denied, Unstored, Dropped, Refused against Unjudged -> removed, no misprediction, no rollback.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Occupied }));
+        assert!(!predictor.on_build_outcome(BuildOutcome::Unstored { seq: 3 }));
+        assert!(!predictor.on_build_outcome(BuildOutcome::Dropped { first: 4, last: 4 }));
+        assert!(predictor.ring.iter().find(|s| s.seq == 4).is_some_and(|s| s.build.is_none()));
+        assert!(predictor.on_build_outcome(BuildOutcome::Refused { first: 5, last: 5 }));
+        assert_eq!(predictor.horizon(), None, "Refused fences against Unjudged");
+
+        let c = predictor.build_counts();
+        assert_eq!(c.unjudged_full_frame, 5);
+        assert_eq!(c.outcomes_landed, 1);
+        assert_eq!(c.outcomes_denied[Denied::Occupied.index()], 1);
+        assert_eq!(c.outcomes_unstored, 1);
+        assert_eq!(c.outcomes_dropped, 1);
+        assert_eq!(c.outcomes_refused, 1);
+        assert_eq!(c.mispredicted_landed, 0);
+        assert_eq!(c.mispredicted_denied, [0; 8]);
+        assert_eq!(c.rollbacks, 0, "no Unjudged build ever rolls back");
+    }
+}
+
+#[test]
+fn every_unjudged_cause_is_counted_separately_and_writes_nothing() {
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    // Capacity 5 so the 6th build hits unjudged_table_full.
+    let mut field = Field::new();
+    let mut predictor = Predictor::new();
+    predictor.begin_world(5);
+
+    // 1. Cause::Fallback: build sent while no horizon (server pose shown), then retired on rebase.
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    predictor.rebase(&base(S + 1, standing(), 1), S + 1, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::Fallback)));
+    assert!(!writes(&predictor, 1));
+
+    // 2. Cause::Unready: build reads across unready seam.
+    field.seam_z = Some(6);
+    send(&mut predictor, 2, S + 2, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 2, &rules, &field);
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Unjudged(Cause::Unready)));
+    assert!(!writes(&predictor, 2));
+    field.seam_z = None;
+
+    // 3. Cause::Crowded: remote actor beside placed voxel.
+    field.others.push((habitus, actor_at(2.25, 3.25)));
+    send(&mut predictor, 3, S + 3, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 3, &rules, &field);
+    assert_eq!(judgement(&predictor, 3), Some(Judgement::Unjudged(Cause::Crowded)));
+    assert!(!writes(&predictor, 3));
+    field.others.clear();
+
+    // 4. Cause::FullFrame: newest Actors frame is full.
+    field.full = true;
+    send(&mut predictor, 4, S + 4, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 4, &rules, &field);
+    assert_eq!(judgement(&predictor, 4), Some(Judgement::Unjudged(Cause::FullFrame)));
+    assert!(!writes(&predictor, 4));
+    field.full = false;
+
+    // 5. Cause::NoSlot: no free shown slot for chunk.
+    field.has_slot.set(false);
+    send(&mut predictor, 5, S + 5, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 5, &rules, &field);
+    assert_eq!(judgement(&predictor, 5), Some(Judgement::Unjudged(Cause::NoSlot)));
+    assert!(!writes(&predictor, 5));
+    field.has_slot.set(true);
+
+    // 6. Table full: 5 entries already tracked, 6th is untracked.
+    send(&mut predictor, 6, S + 6, placing([4, 8, 6], [4, 7, 6]));
+    assert!(predictor.entry(6).is_none());
+
+    let c = predictor.build_counts();
+    assert_eq!(c.sent, 6);
+    assert_eq!(c.unjudged_fallback, 1);
+    assert_eq!(c.unjudged_unready, 1);
+    assert_eq!(c.unjudged_crowded, 1);
+    assert_eq!(c.unjudged_full_frame, 1);
+    assert_eq!(c.unjudged_no_slot, 1);
+    assert_eq!(c.unjudged_table_full, 1);
+    assert_eq!(c.entries_high_water, 5);
+}
+
+#[test]
+fn capacity_edges_full_table_recovery_whole_lead_stall_and_refusal_burst() {
+    use crate::content::MAX_PREDICTED_BUILDS;
+    use crate::protocol::BuildOutcome;
+
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let field = Field::new();
+
+    // (a) Fill table to MAX_PREDICTED_BUILDS (64), overflow once, resolve one, then track again.
+    {
+        let mut predictor = started(MAX_PREDICTED_BUILDS, &field, &rules);
+        for seq in 1..=MAX_PREDICTED_BUILDS {
+            send(&mut predictor, seq, S + u64::from(seq), placing([4, 8, 6], [4, 7, 6]));
+        }
+        assert_eq!(predictor.pending_builds(), MAX_PREDICTED_BUILDS as usize);
+        assert_eq!(predictor.build_counts().entries_high_water, MAX_PREDICTED_BUILDS);
+
+        // 65th build overflows the table.
+        send(
+            &mut predictor,
+            MAX_PREDICTED_BUILDS + 1,
+            S + u64::from(MAX_PREDICTED_BUILDS) + 1,
+            placing([4, 8, 6], [4, 7, 6]),
+        );
+        assert_eq!(predictor.build_counts().unjudged_table_full, 1);
+        assert!(predictor.entry(MAX_PREDICTED_BUILDS + 1).is_none());
+
+        // Resolving seq 1 frees a slot so seq 66 is tracked.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: Denied::Taken }));
+        send(
+            &mut predictor,
+            MAX_PREDICTED_BUILDS + 2,
+            S + u64::from(MAX_PREDICTED_BUILDS) + 2,
+            placing([4, 8, 6], [4, 7, 6]),
+        );
+        assert!(predictor.entry(MAX_PREDICTED_BUILDS + 2).is_some());
+        assert_eq!(predictor.pending_builds(), MAX_PREDICTED_BUILDS as usize);
+    }
+
+    // (b) A stall dropping a whole lead's builds (12 > BUILD_OUTCOME_RING = 8) in one Dropped span.
+    {
+        let mut predictor = started(32, &field, &rules);
+        let lead_builds: u32 = 12;
+        for seq in 1..=lead_builds {
+            let i = (seq - 1).cast_signed();
+            let x = 3 + (i % 4);
+            let z = 8 - (i / 4);
+            send(&mut predictor, seq, S + u64::from(seq), placing([x, 8, z], [x, 7, z]));
+            predictor.extend(S + u64::from(seq), &rules, &field);
+            assert_eq!(judgement(&predictor, seq), Some(Judgement::Landed), "seq {seq} judged landed");
+        }
+        assert!(!predictor.on_build_outcome(BuildOutcome::Dropped { first: 1, last: lead_builds }));
+        assert_eq!(predictor.pending_builds(), 0, "all dropped builds removed");
+        assert_eq!(predictor.build_counts().outcomes_dropped, u64::from(lead_builds));
+        assert_eq!(predictor.build_counts().rollbacks, u64::from(lead_builds));
+        for sent in &predictor.ring {
+            assert!(sent.build.is_none(), "Dropped span cleared Sent.build for seq {}", sent.seq);
+        }
+    }
+
+    // (c) A burst of 10 refusals arriving in one Refused span rolls back all 10 and fences once.
+    {
+        let mut predictor = started(32, &field, &rules);
+        let burst: u32 = 10;
+        for seq in 1..=burst {
+            let i = (seq - 1).cast_signed();
+            let x = 3 + (i % 4);
+            let z = 8 - (i / 4);
+            send(&mut predictor, seq, S + u64::from(seq), placing([x, 8, z], [x, 7, z]));
+            predictor.extend(S + u64::from(seq), &rules, &field);
+            assert_eq!(judgement(&predictor, seq), Some(Judgement::Landed));
+        }
+        assert!(predictor.on_build_outcome(BuildOutcome::Refused { first: 1, last: burst }));
+        assert_eq!(predictor.pending_builds(), 0);
+        assert_eq!(predictor.build_counts().outcomes_refused, u64::from(burst));
+        assert_eq!(predictor.build_counts().rollbacks, u64::from(burst));
+        assert_eq!(predictor.horizon(), None, "Refused burst raises walk fence");
+    }
+}
+
+#[test]
+fn fence_and_fallback_keep_existing_entries_and_send_new_builds_unjudged() {
+    use crate::protocol::BuildOutcome;
+
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let field = Field::new();
+    let mut predictor = started(16, &field, &rules);
+
+    // Seq 1 applied (retired from ring, awaiting outcome) and seq 2 pending, both writing.
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    send(&mut predictor, 2, S + 2, placing([5, 8, 6], [5, 7, 6]));
+    predictor.extend(S + 2, &rules, &field);
+    predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+    assert_eq!(predictor.entry(1).map(|e| e.state), Some(builds::State::Applied));
+    assert_eq!(predictor.entry(2).map(|e| e.state), Some(builds::State::Pending));
+    assert!(writes(&predictor, 1) && writes(&predictor, 2));
+
+    // Raise a fence via lose(): existing applied and pending entries stay writing; new build goes Unjudged(Fallback).
+    predictor.lose(2);
+    assert!(writes(&predictor, 1) && writes(&predictor, 2), "fenced predictor keeps existing entries writing");
+    send(&mut predictor, 3, S + 3, placing([6, 8, 6], [6, 7, 6]));
+    assert_eq!(predictor.extend(S + 3, &rules, &field), None, "extend does nothing while fenced");
+
+    // Rebase still fenced (applied_seq = 1 < fence 2): fallback shown, existing entries still write.
+    let shown = predictor.rebase(&base(S + 2, standing(), 1), S + 3, &rules, &field);
+    assert!(matches!(shown, Shown::Authority(Why::Fenced)));
+    assert!(writes(&predictor, 1) && writes(&predictor, 2));
+
+    // Server catches up past fence (applied_seq = 3): seq 3 retired without replay judgement -> Unjudged(Fallback),
+    // seq 1 resolves on outcome, and seq 2 resolves on outcome.
+    let shown = predictor.rebase(&base(S + 3, standing(), 3), S + 3, &rules, &field);
+    assert!(matches!(shown, Shown::Predicted(_)));
+    assert_eq!(judgement(&predictor, 3), Some(Judgement::Unjudged(Cause::Fallback)));
+    assert_eq!(predictor.build_counts().unjudged_fallback, 1);
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Taken }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 3, version: 3 }));
+    assert_eq!(predictor.build_counts().rollbacks, 1);
+}
+
+#[test]
+fn a_gap_under_a_placed_entry_stalls_replay_with_missing_and_absent_chunk_drops_entries() {
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut field = Field::new();
+    let mut predictor = started(16, &field, &rules);
+
+    let target = [4, 8, 6];
+    send(&mut predictor, 1, S + 1, placing(target, [4, 7, 6]));
+    predictor.extend(S + 1, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert!(writes(&predictor, 1));
+
+    // A gap opens under the placed entry: collision must stay Unready (never masked by the placed block)
+    // and walking into it stalls replay with Why::Missing.
+    field.seam_z = Some(target[2]);
+    let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
+    assert_eq!(overlaid.collision(voxel(target)), Collision::Unready);
+    assert!(overlaid.solid(target), "unready voxel stays solid even under a placed entry");
+
+    let forward = MoveInput { forward: 127, ..MoveInput::default() };
+    for step in 2..=15_u32 {
+        predictor.record(Sent { seq: step, stamp: S + u64::from(step), input: forward, build: None });
+    }
+    let shown = predictor.rebase(&base(S, standing(), 0), S + 15, &rules, &field);
+    assert_eq!(shown, Shown::Authority(Why::Missing), "a gap under a placed entry stalls replay with Missing");
+
+    // When the chunk leaves the replica (Absent), its entries are dropped.
+    field.gone.push(voxel(target).chunk());
+    predictor.leave(|c| field.chunk_held(c));
+    assert_eq!(predictor.pending_builds(), 0, "entries leave when their chunk becomes Absent");
+}
+
+#[test]
+fn a_remote_and_a_mob_near_a_placed_voxel_make_place_crowded_while_break_still_judges() {
+    let player_h = habitus();
+    let mob_h = crawler();
+    let rules = rules(&player_h);
+    let mut field = Field::new();
+    let mut predictor = started(16, &field, &rules);
+
+    // 1. Remote player outside raw box of [4, 8, 6] (x in [2.0, 2.5]) but within highest_speed() * (4 * DT) ≈ 1.07 m.
+    let remote = actor_at(2.5 + player_h.radius + 0.50, 3.25);
+    assert!(!build::stands_within(&player_h, &remote.position, voxel([4, 8, 6]), 0.0));
+    field.others.push((player_h, remote));
+    send(&mut predictor, 1, S + 4, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 4, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::Crowded)));
+
+    // 2. Break at [4, 7, 6] with the remote player still nearby -> still judged Landed.
+    send(&mut predictor, 2, S + 5, breaking([4, 7, 6]));
+    predictor.extend(S + 5, &rules, &field);
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+
+    // 3. Mob (crawler, highest_speed = 2 m/s) outside raw box of [5, 8, 6] (x in [2.5, 3.0])
+    //    but within highest_speed() * (6 * DT) = 0.40 m -> Place is Crowded.
+    field.others.clear();
+    let mob = actor_at(3.0 + mob_h.radius + 0.20, 3.25);
+    assert!(!build::stands_within(&mob_h, &mob.position, voxel([5, 8, 6]), 0.0));
+    field.others.push((mob_h, mob));
+    send(&mut predictor, 3, S + 6, placing([5, 8, 6], [5, 7, 6]));
+    predictor.extend(S + 6, &rules, &field);
+    assert_eq!(judgement(&predictor, 3), Some(Judgement::Unjudged(Cause::Crowded)));
+
+    // 4. Break at [5, 7, 6] with the mob still nearby -> still judged Landed.
+    send(&mut predictor, 4, S + 7, breaking([5, 7, 6]));
+    predictor.extend(S + 7, &rules, &field);
+    assert_eq!(judgement(&predictor, 4), Some(Judgement::Landed));
+
+    assert_eq!(predictor.build_counts().unjudged_crowded, 2);
+    assert_eq!(predictor.build_counts().judged_landed, 2);
+}
+
+#[test]
+fn another_players_edit_into_a_predicted_chunk_rejudges_pending_and_keeps_unrelated_edit() {
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut field = Field::new();
+    let mut predictor = started(16, &field, &rules);
+    let stone = field.stone;
+
+    // Two pending predicted places in the same chunk: X = [4, 8, 6], Y = [5, 8, 6].
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    send(&mut predictor, 2, S + 2, placing([5, 8, 6], [5, 7, 6]));
+    predictor.extend(S + 2, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+
+    // Another player places at an unrelated voxel Z = [6, 8, 6] in the same chunk.
+    field.edits.push(([6, 8, 6], stone));
+    field.version = 2;
+    predictor.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+    let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
+    assert_eq!(overlaid.block(voxel([4, 8, 6])), Some(stone));
+    assert_eq!(overlaid.block(voxel([5, 8, 6])), Some(stone));
+    assert_eq!(overlaid.block(voxel([6, 8, 6])), Some(stone));
+
+    // Another player now places at X = [4, 8, 6] before our seq 1 applies: on rebase,
+    // seq 1 re-judges Denied(Taken) and stops writing, while seq 2 stays Landed.
+    field.edits.push(([4, 8, 6], stone));
+    field.version = 3;
+    predictor.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Denied(Denied::Taken)));
+    assert!(!writes(&predictor, 1));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+    assert!(writes(&predictor, 2));
 }

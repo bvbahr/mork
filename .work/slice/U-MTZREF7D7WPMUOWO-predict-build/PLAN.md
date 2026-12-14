@@ -63,7 +63,7 @@ A wait added to make a test pass is a bug report, not a fix.
   Measured: `scenario-world` tick time and per-client bandwidth against the standing baseline on the
   reference machine (the `Builds` datagram is the only new traffic).
 
-- [ ] **2. Drawn at once — playable.**
+- [x] **2. Drawn at once — playable.**
   Second shown slot per chunk while meshes pin the old one (`Entry::shown_slots <= 2`), wait and
   wait-length counters in `MorkBuildCounts`, raising base `world.predicted_slots` from `C = 27` to
   the derived `2 * C = 54`, mesh-only touch (`Replica::touch_meshes`) for overlay completion and
@@ -81,7 +81,7 @@ A wait added to make a test pass is a bug report, not a fix.
   Measured: the drawn builder in `frame-eyes` (it already builds) with prediction on: frame time with
   overlay jobs charged and remesh counts, against its standing baseline.
 
-- [ ] **3. Every outcome, loss and crowds — hardening.**
+- [x] **3. Every outcome, loss and crowds — hardening.**
   Module tests take the full matrix (each outcome against each judgement, unjudged by each cause)
   and the capacity edges (table full, no shown slot, outcome ring overflow, stall dropping a whole
   lead's builds, a burst of refusals). The lossy dig scenario asserts the missed count and its

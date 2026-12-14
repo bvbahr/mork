@@ -16,6 +16,8 @@
 
 /* The longest the report's text is, both lines. */
 constexpr size_t WALK_REPORT_TEXT = 1024;
+/* The longest the predicted-builds summary line is (549 B at UINT64_MAX/UINT32_MAX + NUL). */
+constexpr size_t WALK_REPORT_BUILDS_TEXT = 640;
 
 typedef struct WalkReport {
     /* The tick of the last word read, and where it said the player is; 0 until the first. */
@@ -46,5 +48,11 @@ void walk_report_observe(WalkReport *report, const MorkView *view);
    run in which it never did has no moving line figures but zeroes. The largest correction and the most
    steps one replay took are the visit's, as those two are not counts to take a difference of. */
 size_t walk_report_text(const WalkReport *report, char *out, size_t capacity);
+
+/* The predicted-builds summary line `builds predicted: ...`, ending in a newline, written as text of at
+   most `capacity` bytes with its end; the length written, or 0 when it does not fit. Reports sent,
+   judgements, outcomes, rollbacks, mispredictions, missed outcomes, overlay jobs, shown remeshes,
+   shown-slot high-water and wait counts/lengths so frame-eyes reads predicted-build cost apart. */
+size_t walk_report_builds_text(const MorkBuildCounts *builds, char *out, size_t capacity);
 
 #endif

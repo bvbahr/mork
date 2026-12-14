@@ -313,7 +313,7 @@ frames_judge() {
     fi
 
     cat "$2"
-    grep -E '^(display|window|actors|check|walk moving|walk stationary): ' "$frames_client_log" || true
+    grep -E '^(display|window|actors|check|walk moving|walk stationary|builds predicted): ' "$frames_client_log" || true
     grep -F -- "$frames_reported
 $frames_reported_on_work
 $frames_exposure" "$frames_client_log" || true

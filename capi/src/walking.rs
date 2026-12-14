@@ -52,9 +52,11 @@ pub struct Walking {
     told: Option<ActorState>,
     /// The tick the pose shown last is for.
     shown_tick: Option<u64>,
-    /// Last shown-slot wait totals read from the current world's `Replica`, for delta syncing.
+    /// Last shown-slot wait, overlay and remesh totals read from the current world's `Replica`, for delta syncing.
     replica_shown_waits: u64,
     replica_shown_wait_ns_total: u64,
+    replica_overlay_jobs: u64,
+    replica_shown_remeshes: u64,
 }
 
 impl Walking {
@@ -68,6 +70,8 @@ impl Walking {
             shown_tick: None,
             replica_shown_waits: 0,
             replica_shown_wait_ns_total: 0,
+            replica_overlay_jobs: 0,
+            replica_shown_remeshes: 0,
         }
     }
 
@@ -91,6 +95,8 @@ impl Walking {
         self.predictor.begin_world(predicted_builds);
         self.replica_shown_waits = 0;
         self.replica_shown_wait_ns_total = 0;
+        self.replica_overlay_jobs = 0;
+        self.replica_shown_remeshes = 0;
     }
 
     /// The world session ended while the connection stays up: drop what belongs to that world's replay,
@@ -101,6 +107,8 @@ impl Walking {
         self.shown_tick = None;
         self.replica_shown_waits = 0;
         self.replica_shown_wait_ns_total = 0;
+        self.replica_overlay_jobs = 0;
+        self.replica_shown_remeshes = 0;
     }
 
     /// The session ended: nothing is replayed or stamped until the next welcome.
@@ -116,7 +124,9 @@ impl Walking {
             replica.clear_shown_peaks();
             self.replica_shown_waits = replica.shown_slot_waits();
             self.replica_shown_wait_ns_total = replica.shown_slot_wait_ns_total();
-            self.predictor.sync_shown_stats(replica.shown_slots_high_water(), 0, 0, 0);
+            self.replica_overlay_jobs = replica.overlay_jobs();
+            self.replica_shown_remeshes = replica.shown_remeshes();
+            self.predictor.sync_shown_stats(replica.shown_slots_high_water(), 0, 0, 0, 0, 0);
         }
     }
 
@@ -195,15 +205,23 @@ impl Walking {
         self.predictor.sync_overlays(replica);
         let waits = replica.shown_slot_waits();
         let wait_ns = replica.shown_slot_wait_ns_total();
+        let overlays = replica.overlay_jobs();
+        let remeshes = replica.shown_remeshes();
         let waits_delta = waits.saturating_sub(self.replica_shown_waits);
         let wait_ns_delta = wait_ns.saturating_sub(self.replica_shown_wait_ns_total);
+        let overlays_delta = overlays.saturating_sub(self.replica_overlay_jobs);
+        let remeshes_delta = remeshes.saturating_sub(self.replica_shown_remeshes);
         self.replica_shown_waits = waits;
         self.replica_shown_wait_ns_total = wait_ns;
+        self.replica_overlay_jobs = overlays;
+        self.replica_shown_remeshes = remeshes;
         self.predictor.sync_shown_stats(
             replica.shown_slots_high_water(),
             waits_delta,
             wait_ns_delta,
             replica.shown_slot_wait_ns_max(),
+            overlays_delta,
+            remeshes_delta,
         );
     }
 

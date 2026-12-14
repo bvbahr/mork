@@ -2954,6 +2954,16 @@ mod tests {
         assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
         assert!(fx.api().view().prediction.builds.shown_slots_high_water >= 1);
 
+        // Pump until the overlay job completes (`StateFixture` holds no columns, so no meshes run here).
+        let guard = mork_test_support::wall::HangGuard::start();
+        while fx.api().view().prediction.builds.overlay_jobs == 0 {
+            guard.check("overlay job to complete");
+            fx.api().pump_untimed();
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
+        }
+        let before_clear = fx.api().view().prediction.builds;
+        assert!(before_clear.overlay_jobs >= 1, "overlay job counted: {before_clear:?}");
+
         // Deny w1 and pump until its shown slot returns to the pool (`shown_slots_in_use == 0`).
         fx.api().apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w1.seq, reason: Denied::Taken }));
         let guard = mork_test_support::wall::HangGuard::start();
@@ -2964,7 +2974,7 @@ mod tests {
         }
         assert!(fx.api().view().prediction.builds.shown_slots_high_water >= 1);
 
-        // Clear counts at window start and pump: pre-window peak must not return on sync_overlays.
+        // Clear counts at window start and pump: pre-window peak and job totals must not return on sync_overlays.
         fx.api().clear_prediction_counts();
         fx.api().pump_untimed();
         let builds = fx.api().view().prediction.builds;
@@ -2973,5 +2983,7 @@ mod tests {
             "clear_prediction_counts must reset replica high-water to slots in use: {builds:?}"
         );
         assert_eq!(builds.shown_slot_wait_ns_max, 0);
+        assert_eq!(builds.overlay_jobs, 0, "clear_prediction_counts must snapshot overlay_jobs: {builds:?}");
+        assert_eq!(builds.shown_remeshes, 0, "clear_prediction_counts must snapshot shown_remeshes: {builds:?}");
     }
 }

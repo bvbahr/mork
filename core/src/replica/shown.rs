@@ -293,6 +293,16 @@ impl Replica {
         self.shown_slot_wait_ns_max
     }
 
+    /// Completed `JobKind::Overlay` worker jobs for predicted builds.
+    pub fn overlay_jobs(&self) -> u64 {
+        self.overlay_jobs
+    }
+
+    /// Completed mesh worker jobs that read at least one shown slot (own or neighbour).
+    pub fn shown_remeshes(&self) -> u64 {
+        self.shown_remeshes
+    }
+
     /// Resets the shown-slot high-water mark to the slots currently in use and zeroes the max wait
     /// duration at the start of a measured window.
     pub fn clear_shown_peaks(&mut self) {
@@ -589,6 +599,10 @@ impl Replica {
 
     /// Handles completion of a `JobKind::Overlay` worker job for `index` in `slot`.
     pub(super) fn complete_overlay(&mut self, index: usize, slot: u32) {
+        let ready = self.api.state(Task::Chunk(slot)) == SlotState::Ready;
+        if ready {
+            self.overlay_jobs = self.overlay_jobs.saturating_add(1);
+        }
         let state_idx = self.tables.entries[index].shown;
         if state_idx == NO_SHOWN
             || self.tables.shown_states[state_idx as usize].building != BuildingPhase::InFlight(slot)
@@ -597,7 +611,7 @@ impl Replica {
             return;
         }
         let state_idx = state_idx as usize;
-        if self.api.state(Task::Chunk(slot)) == SlotState::Ready {
+        if ready {
             let dirty = self.tables.shown_states[state_idx].dirty;
             let old_current = self.tables.shown_states[state_idx].current.replace(slot);
             self.tables.shown_states[state_idx].building = BuildingPhase::None;

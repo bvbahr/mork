@@ -753,6 +753,8 @@ pub struct Replica {
     shown_slot_waits: u64,
     shown_slot_wait_ns_total: u64,
     shown_slot_wait_ns_max: u64,
+    overlay_jobs: u64,
+    shown_remeshes: u64,
     overlay_sync_gen: u32,
     #[cfg(any(test, feature = "test-hooks"))]
     drawn_checks: DrawnChecks,
@@ -816,6 +818,8 @@ impl Replica {
             shown_slot_waits: 0,
             shown_slot_wait_ns_total: 0,
             shown_slot_wait_ns_max: 0,
+            overlay_jobs: 0,
+            shown_remeshes: 0,
             overlay_sync_gen: 0,
             #[cfg(any(test, feature = "test-hooks"))]
             drawn_checks: DrawnChecks::default(),
@@ -1890,6 +1894,9 @@ impl Replica {
         }
         let outcome = self.api.state(task);
         let ready = outcome == SlotState::Ready;
+        if ready && job.sources.iter().any(|&slot| slot != NO_SLOT && self.is_shown_slot(slot)) {
+            self.shown_remeshes = self.shown_remeshes.saturating_add(1);
+        }
         if owner == NO_ENTRY {
             // The chunk was let go while it was meshed: the pages its mesh took were never drawn.
             self.stats.jobs_orphaned += 1;
@@ -2067,8 +2074,11 @@ impl Replica {
             JobKind::Generate => {}
         }
         if owner == NO_ENTRY {
-            // The chunk was let go while it was built.
+            // The chunk was let go while it was built; still count completed overlay worker work.
             self.stats.jobs_orphaned += 1;
+            if job.kind == JobKind::Overlay && self.api.state(Task::Chunk(slot)) == SlotState::Ready {
+                self.overlay_jobs = self.overlay_jobs.saturating_add(1);
+            }
             self.give_back(slot);
             return;
         }
@@ -4620,7 +4630,7 @@ mod tests {
             shown_slot,
             "neighbour mesh reads shown slot"
         );
-        assert_eq!(pool.stats().overlaid, 1, "one JobKind::Overlay ran");
+        assert!(pool.stats().overlaid == 1 && replica.overlay_jobs() == 1 && replica.shown_remeshes() >= 2);
 
         // Now the build lands at V = 1 and the Edit arrives.
         replica.note_landed(ORIGIN, 1);
@@ -6687,5 +6697,83 @@ mod tests {
         assert_eq!(replica.shown_meshes, 0);
         assert_eq!(replica.shown_slots_in_use(), 0);
         assert!(replica.settled(), "replica must settle after shown-slot owner is unwanted and neighbour remeshes");
+    }
+
+    /// Another player's edit arriving for a chunk that holds a predicted overlay advances resident
+    /// from V=0 to V=1 and triggers a shown-slot rebuild over V=1 so both edits appear in the shown slot.
+    #[test]
+    fn another_players_edit_into_a_predicted_chunk_rebuilds_shown_slot_over_new_resident() {
+        use crate::session::OverlayVoxel;
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 4,
+            spare_slots: 2,
+            actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 8,
+            predicted_slots: 4,
+        };
+        let (mut replica, pool) = replica_and_pool(&spec);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let stone = crate::content::tests_support::test_block("stone");
+        let mut origin_blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let origin_state = ChunkState { version: 0, hash: hash(&origin_blocks) };
+
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: origin_state, parcel: None });
+        advance_until(&mut replica, "ORIGIN resident at V=0", |r| {
+            r.chunk(ORIGIN).is_some_and(|c| c.state.version == 0)
+        });
+
+        // Player A predicts a stone block at voxel X = (2, 2, 2).
+        let x = VoxelPos::new(2, 2, 2);
+        let x_block = if origin_blocks[x.index()] == stone { AIR } else { stone };
+        let overlay = [OverlayVoxel { index: u16::try_from(x.index()).expect("u16"), block: x_block }];
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &overlay, 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "initial shown slot built at V=0", |r| r.overlay_jobs() == 1 && r.is_at_rest());
+
+        // Player B edits voxel Z = (4, 4, 4) in ORIGIN, advancing resident to V=1.
+        let z = VoxelPos::new(4, 4, 4);
+        let z_block = if origin_blocks[z.index()] == stone { AIR } else { stone };
+        origin_blocks[z.index()] = z_block;
+        let v1_hash = hash(&origin_blocks);
+        replica.on_event(Event::Edit(EditEvent {
+            pos: ORIGIN,
+            version: 1,
+            index: u16::try_from(z.index()).expect("u16"),
+            block: z_block,
+            hash: v1_hash,
+        }));
+        advance_until(&mut replica, "resident edit to V=1 applied", |r| {
+            r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1)
+        });
+
+        // Next pump's sync_overlays sees resident_version (0) != 1 and rebuilds the shown slot over V=1.
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &overlay, 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot rebuilt over V=1", |r| r.overlay_jobs() == 2 && r.is_at_rest());
+
+        let idx = replica.entry_of(ORIGIN).expect("held");
+        let state_idx = replica.tables.entries[idx].shown as usize;
+        let shown = &replica.tables.shown_states[state_idx];
+        assert_eq!(shown.resident_version, 1, "shown slot rebuilt against resident V=1");
+        let slot = shown.current.expect("shown slot ready");
+        assert_eq!(
+            replica.api.chunk_block(slot, x.index()),
+            Some(x_block),
+            "predicted voxel X still present in rebuilt shown slot"
+        );
+        assert_eq!(
+            replica.api.chunk_block(slot, z.index()),
+            Some(z_block),
+            "other player's voxel Z present in rebuilt shown slot"
+        );
+        pool.stop();
+        worker.join().expect("worker stops");
     }
 }

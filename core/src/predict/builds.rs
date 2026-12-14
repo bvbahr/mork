@@ -62,6 +62,10 @@ pub struct MorkBuildCounts {
     pub shown_slot_waits: u64,
     pub shown_slot_wait_ns_total: u64,
     pub shown_slot_wait_ns_max: u64,
+    /// Completed `JobKind::Overlay` worker jobs for predicted builds.
+    pub overlay_jobs: u64,
+    /// Completed mesh worker jobs that read at least one shown slot (own or neighbour).
+    pub shown_remeshes: u64,
 }
 
 impl MorkBuildCounts {
@@ -90,6 +94,8 @@ impl MorkBuildCounts {
         shown_slot_waits: 0,
         shown_slot_wait_ns_total: 0,
         shown_slot_wait_ns_max: 0,
+        overlay_jobs: 0,
+        shown_remeshes: 0,
     };
 
     /// Records the first judgement of a tracked build.
@@ -151,6 +157,8 @@ impl MorkBuildCounts {
             shown_slot_waits: by(self.shown_slot_waits, earlier.shown_slot_waits),
             shown_slot_wait_ns_total: by(self.shown_slot_wait_ns_total, earlier.shown_slot_wait_ns_total),
             shown_slot_wait_ns_max: self.shown_slot_wait_ns_max,
+            overlay_jobs: by(self.overlay_jobs, earlier.overlay_jobs),
+            shown_remeshes: by(self.shown_remeshes, earlier.shown_remeshes),
         }
     }
 }

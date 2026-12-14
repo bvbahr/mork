@@ -804,4 +804,32 @@ mod tests {
         pilot.reset();
         assert_eq!(active(&mut pilot, 11), Vec::new(), "Pilot::reset clears the outcome ring");
     }
+
+    #[test]
+    fn a_stall_drops_a_whole_leads_builds_in_one_span_and_a_refusal_burst_fits_one_entry() {
+        let lead: u32 = u32::try_from(BUILD_OUTCOME_RING).expect("small") + 4;
+        let mut pilot = Pilot::new(lead as usize + 8);
+        // Queue one build per tick across a full lead (more than BUILD_OUTCOME_RING entries).
+        for i in 0..lead {
+            assert_eq!(pilot.receive(breaking(i + 1, 10 + u64::from(i)), 10, lead), Received::Waiting);
+        }
+        // Stalling at tick 10 + lead drops every due build across the whole lead in one span.
+        assert_eq!(pilot.stall(10 + u64::from(lead)), lead as usize);
+        assert_eq!(active(&mut pilot, 10 + u64::from(lead)), vec![BuildOutcome::Dropped { first: 1, last: lead }]);
+
+        // A burst of > BUILD_OUTCOME_RING contiguous refused builds on one tick collapses into one entry.
+        let burst_start = lead + 1;
+        let burst_end = burst_start + lead - 1;
+        for seq in burst_start..=burst_end {
+            let too_far = 10 + u64::from(lead) + u64::from(lead) + u64::from(seq);
+            assert_eq!(pilot.receive(breaking(seq, too_far), 10 + u64::from(lead), lead), Received::Refused);
+        }
+        assert_eq!(
+            active(&mut pilot, 10 + u64::from(lead)),
+            vec![
+                BuildOutcome::Dropped { first: 1, last: lead },
+                BuildOutcome::Refused { first: burst_start, last: burst_end },
+            ]
+        );
+    }
 }

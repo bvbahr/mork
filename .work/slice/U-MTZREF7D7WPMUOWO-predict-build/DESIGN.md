@@ -250,8 +250,22 @@ light read the resident slot.
 `MorkBuildCounts`, a sibling of `MorkPredictionCounts` in the C view: sent, judged landed, judged
 denied by reason, unjudged by cause (fallback, unready, crowded, full frame, no slot, table full),
 outcomes by kind and reason, mispredictions by reason, denials after a stamp gap, rollbacks,
-missed, entry and shown-slot high water, and shown-slot waits (`shown_slot_waits`,
-`shown_slot_wait_ns_total`, `shown_slot_wait_ns_max`).
+missed, entry and shown-slot high water, shown-slot waits (`shown_slot_waits`,
+`shown_slot_wait_ns_total`, `shown_slot_wait_ns_max`), completed overlay jobs (`overlay_jobs`),
+and shown-sourced remeshes (`shown_remeshes`).
+
+### Bounds
+
+Every predicted-build path is bounded per pump and per tick with zero steady-state heap allocations:
+
+- **Overlay work**: `Predictor::sync_overlays` (`core/src/predict.rs`) visits only chunks with writing entries in `Builds` (bounded by `world.predicted_builds <= MAX_PREDICTED_BUILDS`). `Replica::set_overlay` (`core/src/replica/shown.rs`) allocates `ShownState`s from `Tables::shown_states` (bounded by `MAX_PREDICTED_BUILDS`, independent of `world.predicted_slots`: excess writing chunks keep an active `ShownState` queued in `Tables::retry_shown`). Shown-slot acquisition and `JobKind::Overlay` submissions in `Replica::try_start_overlay` are bounded per chunk by `Entry::shown_slots` (at most two slots, serialized by `BuildingPhase::InFlight`) and overall by `world.predicted_slots` and `Pool`'s `MAX_QUEUED_TASKS`. `Replica::try_again` drains `Tables::retry_shown` bounded by `MorkPumpLimits::retries` and `Tables::free_shown_slots`. Each `JobKind::Overlay` copies one chunk (`CHUNK_VOXELS`) and applies at most `MAX_PREDICTED_BUILDS` voxel overrides.
+  - *Per tick (steady state)*: at most one build sent per tick (`Schedule::claim` / `Pilot`), so at most one overlay job on send and none on a matching `Landed` outcome (or one on rollback or when another player's edit advances resident).
+  - *Per pump (worst-case burst)*: overlay submissions are capped by `min(MAX_PREDICTED_BUILDS, world.predicted_slots)` and `Pool`'s `MAX_QUEUED_TASKS`, and completions by `MorkPumpLimits::completions`.
+- **Remesh work**: `complete_overlay` and `clear_overlay` call `Replica::touch_meshes` (`core/src/replica.rs`), marking only the chunk and its 26 neighbours as `drawing.due` and deduplicating in `Tables::to_mesh` via `drawing.listed` (leaving resident-only actor lights and beam cones untouched).
+  - *Per tick (steady state)*: at most one chunk neighbourhood marked due on guess and one on release or rollback, coalesced by `drawing.due` / `drawing.listed` across overlapping changes.
+  - *Per pump (worst-case burst)*: `touch_meshes` can mark at most one neighbourhood per active `ShownState` (bounded by `MAX_PREDICTED_BUILDS` across the held volume, deduplicated by `drawing.listed`), while actual worker submissions per pump are capped by `MorkPumpLimits::mesh_checks`, `Tables::free_meshes`, and `Pool`'s `MAX_QUEUED_TASKS`.
+- **Footprint**: `Builds` and `MorkBuildCounts` (including `overlay_jobs` and `shown_remeshes`) live inline in `Predictor` (`core/src/predict.rs`); `Tables::shown_states` is sized to `MAX_PREDICTED_BUILDS`; `world.predicted_slots` in `content/local/client.ts` matches `derived_predicted_slots` (`core/src/session.rs`, pinned by `the_footprint_counts_predicted_slots_and_overlay_records_and_reports_derived_2c`) with 1-to-1 `OverlayRecord`s in the session block and `SlotHeader` unchanged.
+- **Wire ceiling**: `BUILD_OUTCOME_REPEATS` and `BUILD_OUTCOME_RING <= MAX_BUILD_OUTCOMES` (`core/src/protocol.rs`, compile-time asserted) bound the `Builds` datagram per tick when active and emit nothing when idle; `MIN_OUTBOX` (`core/src/content/server.rs`, pinned by `server/src/sim.rs#a_tick_with_every_datagram_and_a_height_changing_edit_drops_nothing_at_min_outbox`) covers every datagram kind a tick can emit.
 
 ### Measured acceptance
 

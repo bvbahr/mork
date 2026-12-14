@@ -1833,8 +1833,8 @@ mod dig {
 
         let end_stats = server.stats();
         let server_applied = end_stats.edits_applied - start_stats.edits_applied;
-        let (total_heard, total_missed) =
-            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean);
+        let (total_heard, total_missed, total_rollbacks) =
+            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean, sent);
 
         let mut seen = MorkWorldStats::default();
         let mut shown_meshes = 0u64;
@@ -1866,7 +1866,7 @@ mod dig {
         assert!(max_shown_high_water >= 1, "at least one shown slot was asked for at send across dig");
         println!(
             "dig: {} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
-             outcomes heard {total_heard} (missed {total_missed}); \
+             outcomes heard {total_heard} (missed {total_missed}, rollbacks {total_rollbacks}); \
              shown high-water {max_shown_high_water} (shown meshes {shown_meshes}, waits {shown_waits}); \
              the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
             clients.len(),
@@ -1882,14 +1882,16 @@ mod dig {
     }
 
     /// Checks that every client's sent builds were heard or counted missed, no entry remains, and no
-    /// heard outcome contradicts the server's stats; returns `(total_heard, total_missed)`.
+    /// heard outcome or rollback contradicts the server's stats; returns `(total_heard, total_missed, total_rollbacks)`.
     fn verify_build_outcomes(
         clients: &mut [ScriptedClient],
         before_builds: &[MorkBuildCounts],
         start_stats: &mork_server::stats::ServerStats,
         end_stats: &mork_server::stats::ServerStats,
         clean: bool,
-    ) -> (u64, u64) {
+        sent: u64,
+    ) -> (u64, u64, u64) {
+        let mut total_judged_landed = 0u64;
         let mut total_landed_heard = 0u64;
         let mut total_denied_heard = [0u64; 8];
         let mut total_unstored_heard = 0u64;
@@ -1897,6 +1899,7 @@ mod dig {
         let mut total_refused_heard = 0u64;
         let mut total_missed = 0u64;
         let mut total_heard = 0u64;
+        let mut total_rollbacks = 0u64;
         for (client, before_build) in clients.iter_mut().zip(before_builds) {
             let view = client.view();
             assert_eq!(view.prediction.pending_builds, 0, "no predicted build entry left after settle");
@@ -1906,6 +1909,23 @@ mod dig {
                 delta.sent,
                 "every sent build is heard or counted missed: {delta:?}"
             );
+            let mispredicted_denied: u64 = delta.mispredicted_denied.iter().sum();
+            assert!(
+                delta.rollbacks >= mispredicted_denied,
+                "rollbacks ({}) must be at least mispredicted_denied ({mispredicted_denied}): {delta:?}",
+                delta.rollbacks
+            );
+            let non_landed_outcomes = delta.outcomes_denied.iter().sum::<u64>()
+                + delta.outcomes_unstored
+                + delta.outcomes_dropped
+                + delta.outcomes_refused;
+            assert!(
+                delta.rollbacks <= delta.judged_landed && delta.rollbacks <= non_landed_outcomes,
+                "rollbacks ({}) cannot exceed judged_landed ({}) or non-landed outcomes ({non_landed_outcomes}): {delta:?}",
+                delta.rollbacks,
+                delta.judged_landed
+            );
+            total_judged_landed += delta.judged_landed;
             if clean {
                 assert_eq!(
                     (
@@ -1928,6 +1948,7 @@ mod dig {
             }
             total_heard += delta.outcomes_heard();
             total_missed += delta.missed;
+            total_rollbacks += delta.rollbacks;
             total_landed_heard += delta.outcomes_landed;
             for (slot, count) in total_denied_heard.iter_mut().zip(delta.outcomes_denied) {
                 *slot += count;
@@ -1936,10 +1957,16 @@ mod dig {
             total_dropped_heard += delta.outcomes_dropped;
             total_refused_heard += delta.outcomes_refused;
         }
+        assert!(total_judged_landed > 0, "dig must predict at least one landed build (clean={clean}, sent={sent})");
         let server_applied = end_stats.edits_applied - start_stats.edits_applied;
+        let server_ignored = end_stats.builds_ignored() - start_stats.builds_ignored();
         assert!(
             total_landed_heard <= server_applied,
             "heard landed ({total_landed_heard}) cannot exceed server applied ({server_applied})"
+        );
+        assert!(
+            total_rollbacks <= server_ignored,
+            "total rollbacks ({total_rollbacks}) cannot exceed server ignored builds ({server_ignored})"
         );
         for reason in Denied::all() {
             let server_reason = end_stats.builds_denied[reason.index()] - start_stats.builds_denied[reason.index()];
@@ -1952,7 +1979,19 @@ mod dig {
         assert!(total_unstored_heard <= end_stats.builds_unstored - start_stats.builds_unstored);
         assert!(total_dropped_heard <= end_stats.builds_stalled - start_stats.builds_stalled);
         assert!(total_refused_heard <= end_stats.inputs_refused - start_stats.inputs_refused);
-        (total_heard, total_missed)
+        if !clean {
+            // At 20 % loss with BUILD_OUTCOME_REPEATS = 4 (p = 0.2^4 = 1.6e-3 per build), n ≈ 10..24 builds
+            // has P(missed > 2) < 1e-5, so max(2, sent / 10) never flakes while still catching an absent or
+            // broken Builds outcome delivery path (missed == sent). The BUILD_OUTCOME_REPEATS-tick repeat
+            // window is tested directly in server/src/pilot.rs and server/src/sim.rs rather than by
+            // inflating dig rounds here.
+            let max_missed = (sent / 10).max(2);
+            assert!(
+                total_missed <= max_missed,
+                "lossy dig missed {total_missed} of {sent} builds (bound <= {max_missed}; p = 0.2^4 = 1.6e-3)"
+            );
+        }
+        (total_heard, total_missed, total_rollbacks)
     }
 
     /// Finds an air voxel resting on a solid face that both `clients[0]` and `clients[1]` can aim at

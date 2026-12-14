@@ -30,6 +30,11 @@ static uint64_t sub_sat(uint64_t now, uint64_t before)
     return now > before ? now - before : 0;
 }
 
+static uint64_t add_sat(uint64_t a, uint64_t b)
+{
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
 void walk_report_observe(WalkReport *report, const MorkView *view)
 {
     const MorkPlayer *player = &view->player;
@@ -138,4 +143,36 @@ size_t walk_report_text(const WalkReport *report, char *out, size_t capacity)
         return 0;
     }
     return length + (size_t)wrote;
+}
+
+size_t walk_report_builds_text(const MorkBuildCounts *builds, char *out, size_t capacity)
+{
+    uint64_t unjudged = add_sat(
+        add_sat(add_sat(builds->unjudged_fallback, builds->unjudged_unready),
+                add_sat(builds->unjudged_crowded, builds->unjudged_full_frame)),
+        add_sat(builds->unjudged_no_slot, builds->unjudged_table_full));
+    uint64_t judged_denied = 0;
+    uint64_t outcomes_denied = 0;
+    uint64_t mispredicted = builds->mispredicted_landed;
+    for (size_t i = 0; i < sizeof builds->judged_denied / sizeof builds->judged_denied[0]; i++) {
+        judged_denied = add_sat(judged_denied, builds->judged_denied[i]);
+        outcomes_denied = add_sat(outcomes_denied, builds->outcomes_denied[i]);
+        mispredicted = add_sat(mispredicted, builds->mispredicted_denied[i]);
+    }
+    int wrote = snprintf(
+        out, capacity,
+        "builds predicted: sent %" PRIu64 ", judged %" PRIu64 " landed / %" PRIu64 " denied / %" PRIu64
+        " unjudged, outcomes %" PRIu64 " landed / %" PRIu64 " denied / %" PRIu64 " unstored / %" PRIu64
+        " dropped / %" PRIu64 " refused, rollbacks %" PRIu64 ", mispredicted %" PRIu64 ", missed %" PRIu64
+        ", overlays %" PRIu64 ", remeshes %" PRIu64 ", slots peak %" PRIu32 ", waits %" PRIu64
+        " (total %" PRIu64 " us, max %" PRIu64 " us)\n",
+        builds->sent, builds->judged_landed, judged_denied, unjudged, builds->outcomes_landed, outcomes_denied,
+        builds->outcomes_unstored, builds->outcomes_dropped, builds->outcomes_refused, builds->rollbacks,
+        mispredicted, builds->missed, builds->overlay_jobs, builds->shown_remeshes, builds->shown_slots_high_water,
+        builds->shown_slot_waits, builds->shown_slot_wait_ns_total / NANOS_PER_MICRO,
+        builds->shown_slot_wait_ns_max / NANOS_PER_MICRO);
+    if (wrote < 0 || (size_t)wrote >= capacity) {
+        return 0;
+    }
+    return (size_t)wrote;
 }
