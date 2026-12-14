@@ -24,18 +24,21 @@ two copies of it that drift apart (owner, 2026-12-08).
 - parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`, with
   everything else that names the host: its paths, whether it builds and runs locally, the coder and review models and
   the tmux session pi runs in
-- roles: Opus subagents design; code is written by the coder model and every review (unit and design reviews, verify
+- roles: lead subagents design; code is written by the coder model and every review (unit and design reviews, verify
   passes, the check of a recommendation to the owner, the overarching review) is done by the review model, both models
-  the host's `CLAUDE.local.md` sets, through pi started in the branch's worktree (or the repo top) so the owner can
-  watch and step in. A review runs with `--tools read,grep,find,ls,report`, read-only apart from reporting its progress. Those tools cannot run git, so the brief carries what git
-  would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
-  finding for a verify, a verdict per recommendation for a check before the owner's sheet. A unit review's brief also
-  carries its dispatched CI run's test times (Adding a test, item 5) and the diff of `server/tests/servers.txt`, and asks
-  whether each new entry's reason holds (Adding a test, below). Every review brief also asks the reviewer to check each
-  claim against the files before it calls a finding carried out, to keep the output's stated format, and to propose
-  nothing it was not asked for, as a review model's first pass slips on all three (the lead's verification, or a second
-  round, still follows). A coder's brief has it bound each long run (the suite, a build) in wall-clock time
-  (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing until pi's silence rule fires
+  set by the host's `CLAUDE.local.md` and agent-herder's roles, run either through pi in the branch's worktree (or the
+  repo top, herded so the owner can watch and step in) or through agy run by the lead. A review stays read-only either
+  way: under pi it runs with `--tools read,grep,find,ls,report` (read-only apart from reporting its progress), and under
+  agy, which cannot enforce tool restrictions, the brief states the read-only rule. When a review cannot run git, its
+  brief carries what git would say (the diff, the log, the files changed), and every review brief names the review's
+  output: findings for a review, a verdict per finding for a verify, a verdict per recommendation for a check before the
+  owner's sheet. A unit review's brief also carries its dispatched CI run's test times (Adding a test, item 5) and the
+  diff of `server/tests/servers.txt`, and asks whether each new entry's reason holds (Adding a test, below). Every
+  review brief also asks the reviewer to check each claim against the files before it calls a finding carried out, to
+  keep the output's stated format, and to propose nothing it was not asked for, as a review model's first pass slips on
+  all three (the lead's verification, or a second round, still follows). A coder's brief has it bound each long run (the
+  suite, a build) in wall-clock time (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing
+  until the runner's silence rule fires
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
   `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux, windows and windows-run jobs are the suite a merge needs
@@ -73,9 +76,13 @@ two copies of it that drift apart (owner, 2026-12-08).
   build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
   it lists with their sizes
 - demo: demo servers for the owner's play run from the `.claude/worktrees/demo` worktree (detached; check out the
-  commit to play and build there), after `scripts/content.sh` there, as `mork-server --listen 0.0.0.0:7777 --content
-  <MORK_OUT>/content/base --data <the host's demo data folder>`; the owner's client is built from the same commit; the
-  counters the server prints on stop go into the milestone's evidence
+  commit to play and build there), after `scripts/content.sh` there: a clean server on `:7777` as `mork-server --listen
+  0.0.0.0:7777 --content <MORK_OUT>/content/<set> --data <the host's demo data folder>` beside a second, impaired server
+  on `:7778` with its own data folder and `--link-latency-ms 50 --link-loss-permille 20` (owner, 2026-12-13,
+  `impaired-play: second-server` and `prediction-latency: rtt-100`: the server adds 50 ms and 2 % loss on its sending
+  end, matching the client's 50 ms and 2 % for a 100 ms round trip and 2 % independent per-direction loss); the owner's
+  client is built from the same commit; a content change to a structural mechanism needs a fresh data folder, since the
+  save's identity check refuses it; the counters the servers print on stop go into the milestone's evidence
 - cadence: every third merge to main an overarching review is performed (below); each merge logs its CI run on the
   project unit, and a counted merge its count, "drive: <unit> merged, CI <run id>; merge n of 3 since the review at
   <commit>", so a line missing either reads as incomplete; a merge that only fixes an overarching review's findings

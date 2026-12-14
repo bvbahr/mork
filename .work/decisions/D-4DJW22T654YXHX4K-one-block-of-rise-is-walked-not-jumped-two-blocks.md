@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you change movement, step_height or a kind's habitus

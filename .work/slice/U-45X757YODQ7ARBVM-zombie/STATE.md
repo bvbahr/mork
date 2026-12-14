@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt in play (criterion 3 only). The clean demo server runs main d0e41cac with content set demo-zombie and a kept world; build the client from d0e41cac (clients fetch content from the server). Task 3 (wander, chasing climb) is merged to main (78aaf23b) and its measured run held every budget. Task 4 is next, and the demo moves to a build with task 3.
+Awaiting the owner: see the zombie hunt and wander in play (criterion 3 only). Both demo servers (clean on `:7777` and impaired `rtt-100` on `:7778`) run main `78aaf23b` with content set `demo-zombie` on fresh worlds in new data folders (`wander` changed the content's structural identity; old saves are kept); build the client from `78aaf23b` (clients fetch content from the server). Task 3 (wander, chasing climb) is merged to main (`78aaf23b`) and its measured run held every budget (`20261214T001446Z`). Task 4 is next.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -90,7 +90,7 @@ Awaiting the owner: see the zombie hunt in play (criterion 3 only). The clean de
 - [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, chosen against the shipped curve: 4, so a moonlit player in the open is seen and only shade and caves hide (owner, 2026-12-11, against the recommended 5, to encourage carried lights used thoughtfully)
 - [ ] decision: sight range shrinks with worse light: a voxel lit at `L` is seen within `R × (s + (1 − s)(L − t)/(MAX_LIGHT − t))` from the threshold `t` up and not below it, linear in level because the picture's levels are even steps on screen; `R` is the kind's `sight.range_m`, `s` the shared `seen_range_at_threshold`, turned at load into a table per kind with an entry for each level (`core/src/content/actors/kinds.rs#LIGHT_LEVELS`) (owner, 2026-12-11: "sight range is impaired by worse lighting conditions")
 - [ ] decision: a mob kind's key names its variant (`mork.bestiary:zombie_1`), so later variants sit beside it without a rename that renumbers kinds (owner, 2026-12-11)
-- [ ] decision: a kind selects mechanisms by optional content entries (`sight`, `hunt`); hunt requires sight; their values are tuning
+- [ ] decision: a kind selects mechanisms by optional content entries (`sight`, `hunt`, `wander`); hunt requires sight, the player kind selects none, selection is structural and their values are tuning
 - [ ] decision: mobs are actors stepped by the same `step` from a `MoveInput` their brain writes, after the players and in id order, with their extra state in a server mobs table keyed by actor slot
 - [ ] decision: each target's light is computed at most once a tick into a bounded table of per-voxel levels keyed by actor slot, with tick and incarnation, from one perception scratch made at start
 - [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so a mob without held ground freezes where it stands, neither despawned nor given residency, until horde's tiers move it (owner, 2026-12-11)

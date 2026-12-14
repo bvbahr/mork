@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you touch chunk layout, meshing, streaming, the view distance or the sim's reach

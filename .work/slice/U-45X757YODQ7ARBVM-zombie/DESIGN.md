@@ -6,7 +6,7 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
 ## Approach
 
 ### What the server simulates, and where perception lives
-- **A mob is an actor.** It is spawned into the same `ActorTable` and stepped by the same `movement::step` from a `MoveInput`, which its brain writes where a pilot writes a player's (D-PEN2IMC2LDAPWBO2, all actors play by the same rules). What a mob has beyond an actor lives in a server mobs table keyed by actor slot and sized from `capacity.actors`: its kind's sight and hunt values, and its brain's state (target id and incarnation, last seen position, ticks since seen). Why: D-JVZKFAZKHJMQBQBJ's plain data in fixed mechanism tables keyed by actor handle. The horde adds tiers and flow-field steering as more tables and systems, not as a rewrite.
+- **A mob is an actor.** It is spawned into the same `ActorTable` and stepped by the same `movement::step` from a `MoveInput`, which its brain writes where a pilot writes a player's (D-PEN2IMC2LDAPWBO2, all actors play by the same rules). What a mob has beyond an actor lives in a server mobs table keyed by actor slot and sized from `capacity.actors`: its kind's sight and hunt values, its brain's state (target id and incarnation, last seen position, ticks since seen), and its optional idle wander state (`server/src/mobs.rs#Mob`). Why: D-JVZKFAZKHJMQBQBJ's plain data in fixed mechanism tables keyed by actor handle. The horde adds tiers and flow-field steering as more tables and systems, not as a rewrite.
 - **One way to spawn a mob, two callers.** `Sim::spawn_mob(kind, column, heading)` stands the mob as `spawn_state` stands a player. Its callers are:
   - the server content's spawns, on world creation only, which is how a new played world gets its zombie;
   - the operator desk, which is how a scenario phase places a mob when it needs one and removes it after.
@@ -44,7 +44,7 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
       - edits whose cost depends on the world's state, such as an edit that changes the terrain a later spawn in its tick searches;
       - the tick's work outside the desk, which the other phases measure.
     - **A batch with removals between spawns.** A module test serves the sim one prearranged batch: 8 spawns, then 8 removal and spawn pairs whose handles follow from the table's first-free-slot and incarnation rules. It asserts each reply and the table after. The scenario cannot submit this batch, because `Desk::call` waits for each reply, so it does not measure it.
-- **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The tracer draws on no randomness. Wander, when it comes, draws from its own seeded stream.
+- **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The hunt draws on no randomness; idle wander draws from a per-mob deterministic stream (`server/src/mobs.rs#WanderStream::for_mob`) seeded from the world's secret and terrain seeds and the mob's actor handle, isolating each mob's wander from other mobs' chases and stalls and keeping unseen wander unpredictable to clients (D-FM5HROUS7T3JWQNK).
 - **Every actor steps only where residency holds around it.** A mob outside every player's sim reach freezes where it stands until the ground around it is held again, counted apart from the players' stalls; it is neither despawned nor given residency of its own (owner, 2026-12-11). Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
 - **Perception is a pure function in core** (`mork_core`, beside the light it reads), held by module tests. The server only gathers its inputs. A viewer sees a target when some voxel of the target's body meets all four tests:
   1. it is within the viewer's field of view, around its yaw;
@@ -133,12 +133,13 @@ One availability policy covers every input perception reads.
 Content holds every value; code holds every mechanism (PILLARS). Each kind selects its mechanisms by naming them (D-JVZKFAZKHJMQBQBJ).
 - **Shared, structural:**
   - The zombie kind's key (`mork.bestiary:zombie_1`), numbered by sorted name (D-KXNRJ3JUHPPXMNEZ). The name carries its variant, so later zombies sit beside it as `zombie_2` and on without a rename that would renumber kinds (owner, 2026-12-11).
-  - Which mechanisms a kind selects: optional `sight` and `hunt` entries on its kind. A kind with `hunt` must have `sight`. The player kind has neither.
+  - Which mechanisms a kind selects: optional `sight`, `hunt`, and `wander` (`core/src/content/actors.rs#WanderContent`) entries on its kind. A kind with `hunt` must have `sight`. Selecting `wander` is structural so worlds agree on which kinds roam (changing it alters the content's structural identity and requires a fresh save). The player kind may have none of `sight`, `hunt`, or `wander` because players are pilot-driven.
 - **Shared, tuning (full digest):**
   - `sight`: range in metres at full light, and field of view in degrees.
   - `hunt`: seconds to give up on a target lost from sight. The hunt stops at the habitus's `reach`.
+  - `wander`: `pace_m_per_s`, `pause_min_s`, `pause_max_s`, and `radius_m` (all tuning so feel adjusts without invalidating saves). `mork.bestiary:zombie_1` selects `wander` for the owner's `speed-tells` rule (2026-12-13: slower idle travel and slack pauses distinguish wandering from the 3.0 m/s chase while moving, `content/packs/mork.bestiary.ts`), whereas `mork.test:hunter` omits `wander` so sight-and-light and allocation scenarios stay isolated (`content/packs/mork.test.ts`).
   - The kind's habitus and model (D-X2RP3UPR2HQ62XAI). The model is `skelly.bestiary/shambler`, a humanoid mob the pinned bestiary already ships.
-  - `mork.bestiary:zombie_1`'s values (owner, 2026-12-11, provisional until played): walking 3.0 m/s (the player walks 5.0), seeing 12 m at full light in a 120° field, giving up after 5 s.
+  - `mork.bestiary:zombie_1`'s values (owner, 2026-12-11, provisional until played): walking 3.0 m/s (the player walks 5.0), seeing 12 m at full light in a 120° field, giving up after 5 s; wandering slowly with slack pauses within its home radius (`content/packs/mork.bestiary.ts`).
   - At the top of `actors.json`, one pair for every viewer:
     - `seen_from_level`, 4 in the base set (owner, 2026-12-11);
     - `seen_range_at_threshold`, the share of a kind's range at which a voxel lit exactly at the threshold is seen, 0.4 in the base set (provisional).
@@ -152,6 +153,9 @@ Content holds every value; code holds every mechanism (PILLARS). Each kind selec
   - a give-up time below one tick;
   - a `seen_from_level` outside 1..=MAX_LIGHT;
   - a `seen_range_at_threshold` outside (0, 1], since at 0 a voxel lit at the threshold would never be seen;
+  - the player kind selecting any of `sight`, `hunt`, or `wander` (`core/src/content/actors/validate.rs#ActorsContent::validate`);
+  - invalid `wander` values (`core/src/content/actors/validate.rs#WanderContent`): non-positive `pace_m_per_s` or `pace_m_per_s` past `habitus.walk_speed`; `pause_min_s` outside `(0, MAX_WANDER_PAUSE_S]`, below one tick at `tick_hz`, or shorter than the ticks a mob needs to brake to rest from `habitus.walk_speed` (so every leg starts from rest and stall detection does not false-trigger); `pause_max_s` outside `[pause_min_s, MAX_WANDER_PAUSE_S]`; `radius_m` outside `(WANDER_ARRIVAL_M, MAX_WANDER_RADIUS_M]`, or leaving `radius_m` after braking or `goal_radius_m` at `tick_hz` at or below `WANDER_ARRIVAL_M`;
+  - a habitus whose gravity is too small to reduce a positive `jump_speed` in one tick at `tick_hz` (`core/src/content/habitus.rs#MorkHabitus::validate_against_tick`), because `movement::jump_clears_step` traces a jump's apex tick by tick and such a jump would never fall back;
   - a spawn whose kind is unknown or has no `hunt`;
   - more spawns than the mobs' room (`capacity.actors` less `capacity.players`).
 
@@ -159,8 +163,9 @@ Content holds every value; code holds every mechanism (PILLARS). Each kind selec
 - **The brain writes a `MoveInput`.**
   - Each tick its target is the nearest player it sees, ties broken by id. The target is replaced when a nearer one is seen, and dropped when it despawns or comes back as a new incarnation.
   - While it sees a target, it steers yaw toward it and walks forward until within `reach`, where it stops and nothing happens: attack and damage are survival-loop's (owner, 2026-12-11).
-  - When no player is seen, it walks to the last seen position of its last target and stands there. It forgets that position after `give_up` seconds unseen.
-  - With nothing to do, it stands still.
+  - When no player is seen, it walks to the last seen position of its last target and stands there. It forgets that position after `give_up` seconds unseen. When a chase ends (target despawned, incarnation changed, or `give_up` elapsed), a wandering mob re-anchors its home at its current position in a fresh slack pause (`server/src/mobs.rs#WanderState::reset_at`), avoiding cross-map treks back to spawn while making give-up readable.
+  - With nothing to hunt, a kind selecting `wander` alternates slack pauses and slow legs to goals drawn within `goal_radius_m` of its home anchor from its own seeded stream (`server/src/mobs.rs#WanderState::step_intent`), abandoning a leg that stalls against an obstacle (`after_step`) or times out; a kind without `wander` stands still.
+  - While chasing and driving forward on the ground, a mob jumps only when a horizontal step is blocked past `step_height` and its habitus's bounded jump apex clears the ledge with headroom within the held neighbourhood (`core/src/movement.rs#jump_clears_step`, `server/src/sim.rs#Sim::step_mob`). Idle mobs never jump, keeping calm shambling distinct from chasing. Under `D-4DJW22T654YXHX4K`, `mork.bestiary:zombie_1` (`content/packs/mork.bestiary.ts`) has `step_height` 0.6 m so it auto-steps 1-voxel rises without jumping, while its `jump_speed` 6.0 at `gravity` 24.0 reaches an apex of ~0.65 m (< 1.0 m), so 2-voxel walls stay unclimbable and `zombie_1` never jumps on whole-voxel terrain. The climb is for kinds whose jump apex clears two voxels, and for kinds with a sub-voxel `step_height`, which jump a 1-voxel rise rather than step it.
 - **Replication needs nothing new.** `Interest::select` already tells every actor in the table within a player's interest, nearest first. The zombie reaches clients as an ordinary actor record of its kind, so MAX_ACTORS and the record's 36 bytes are unchanged (L-LV4XWVD3MPHJB3NI). Per-entity horde state later needs its own decision; this slice spends none of it.
 - **The chase stance** (`Motion.chasing`) is the one thing a client cannot infer from the state, and it is shown, so a player can tell being hunted from being passed by (owner, 2026-12-11). Task 2 carries it in the reserve D-WVI7RZ4E2DOVIKAN names, an idle bit of the last-build kind byte. That costs no byte but amends that decision. The tracer leaves it false, so the zombie walks with its ordinary gait.
 
@@ -214,8 +219,8 @@ No test adds a server.
 
   No shortcuts: content is validated, allocation is static, the order is deterministic, and one code path serves client and server.
 - **Narrowed out of the tracer:**
-  - the chase stance on the wire (task 2);
-  - wander and jumping when blocked (task 3);
+  - the chase stance on the wire (shipped in task 2);
+  - wander and jumping when blocked (shipped in task 3);
   - contact and attack;
   - activity tiers and flow fields (horde);
   - a game spawn rule;

@@ -17,4 +17,4 @@ Overarching review 45 (finding 7) found source and script comments that lag `pre
   - `tools/content/evaluate.mjs` (lines 2, 439), `tools/content/tests/purity.rs` (lines 2, 269), `tools/content/tests/overlay.rs` (line 2);
   - `tools/harness/src/trial/{mod.rs:1,139,plan.rs:2,logs.rs:1,walk.rs:1,63,rung.rs:5,report.rs:1}`, `scripts/trial.sh:13`, `scripts/bundle-archive.sh:3`;
   - `server/tests/world.rs:1085`, `server/tests/support/world.rs:609`;
-  - `core/src/content/{cache.rs:1,view.rs:346}`, `core/src/net/client.rs:333`, `core/src/world/mesh.rs:1222`, `capi/src/{actors.rs:111,161,186,279,state.rs:1060}`, `client/src/terrain.c:124`, `server/tests/{scenarios/cache.rs:1,allocation.rs:904}`.
+  - `core/src/content/{cache.rs:1,view.rs:346}`, `core/src/net/client.rs:333`, `core/src/predict/evidence.rs:1` (cites `DESIGN`, which will dangle when `slice/predict-walk` finalizes), `core/src/world/mesh.rs:1222`, `capi/src/{actors.rs:111,161,186,279,state.rs:1060}`, `client/src/terrain.c:124`, `server/tests/{scenarios/cache.rs:1,allocation.rs:904}`.

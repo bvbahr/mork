@@ -177,7 +177,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
     - a `capi` test shows the chase clip chosen.
   - **Measured run:** none (no byte added, MAX_ACTORS unchanged).
 
-- [ ] **3. Wander and climb.**
+- [x] **3. Wander and climb** (merged at 78aaf23b).
   - An idle mob wanders (D-T5XZ24HUDQ6WR2KP) from its own seeded stream (D-276Z5EFVMZJ73CIW).
   - A chasing mob that is blocked jumps when its habitus can clear the step.
   - The wander's values (pace, pause, radius) are each kind's content.
@@ -185,7 +185,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
     - server module tests show the same wander over two runs, within its radius;
     - a blocked mob jumps a one-voxel ledge;
     - the night phases still pass.
-  - **Measured run:** `scenario-world` as in task 1, with the hunter wandering.
+  - **Measured run:** `scenario-world` as in task 1 (20261214T001446Z on the reference machine, STATE Evidence). `mork.test:hunter` omits `wander` (`content/packs/mork.test.ts`) so the night, allocation, and noon `hunt` phases stay isolated; the noon `hunt` phase chases eight lit players, covering `WanderState`'s footprint and chasing `jump_clears_step` while closing and leaving idle `WanderState::step_intent` unmeasured there.
 
 - [ ] **4. Retire the direct mob calls** (absorbs B-TMKXP2T44GQ4IJ27). The bench still steers actors directly. That contract belongs to the server now.
   - `mork_core_actor_set_motion`, `_start_attack`, `_start_flinch` and `_set_head_yaw` leave the public header.
@@ -200,14 +200,14 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - **Done when:** the owner says it hunts (criterion 3). The feel values are retuned in content from their notes.
 
 ## Children
-Task 1's implementation, measurements and demo hand-off (step 8) are shipped and deployed, and task 2 is merged on main; task 3 is in review on task/zombie. The owner's judgement is task 5, not a substitute for tasks 3–4.
+Task 1's implementation, measurements and demo hand-off (step 8) are shipped and deployed, task 2 is merged on main (6b71c473), and task 3 is merged on main (78aaf23b) with both demo servers moved to it on fresh worlds. Task 4 is next; the owner's judgement is task 5, not a substitute for task 4.
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
   - task 1's night phases, with the shared world's noon hunt phase as the daylight control;
   - the core module tests of the threshold, the light-dependent range, and each way to be lit, out of sight, dark, hidden or unavailable.
 - **Criterion 2** (kind and perception from content, posed by the composer on every client):
-  - the content module tests of the kind, `sight`, `hunt`, `seen_from_level` and `world.mobs`;
+  - the content module tests of the kind, `sight`, `hunt`, `wander`, `seen_from_level` and `world.mobs`;
   - task 1's `capi` remotes test.
 - **Criterion 3** (the owner sees it hunt): task 5, the owner's word in the Log.
-- **Performance:** task 1's `scenario-world` on the reference machine, recorded in Evidence.
+- **Performance:** task 1's and task 3's (`20261214T001446Z`) `scenario-world` runs on the reference machine, recorded in Evidence.

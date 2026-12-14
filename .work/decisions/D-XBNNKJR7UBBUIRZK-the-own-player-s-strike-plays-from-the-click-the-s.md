@@ -4,7 +4,7 @@ date: 2026-12-10
 read_if:
   - changing how the own player's strikes or builds are shown, or the last build on the wire
 refs:
-  - capi/src/state.rs#send_input
+  - capi/src/state.rs#enqueue
   - capi/src/remotes.rs#Remotes
 ---
 
