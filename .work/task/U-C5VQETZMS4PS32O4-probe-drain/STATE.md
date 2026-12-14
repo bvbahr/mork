@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -66,9 +66,10 @@ Ready for unit review and merge.
 - `mise x -- mise run check`: passed in 20 s of 60 s budget (format, clippy, C/shell/actionlint, wall check, content/JS typecheck).
 - `timeout 10m mise x -- mise run test`: passed in 91 s of 151 s budget (unmeasured on build host; 1122 Rust tests, 222.6 test-seconds, no new server-starting tests).
 - `chirp /home/agent1/.claude/skills/dev-proc/scripts/dev-proc.janet check`: passed.
+- Merged at 5f2810b3 after carbon's verify (merge) over three rounds. Branch CI 49221041055 passed (check 56 s, suite 111 s); counted suite 114 s of 151 on the measuring host (other CPU 2.5 %) after one run stopped with no reason given; merged result check 24 s, suite 93 s unmeasured.
 
 ## Harvest
-- [ ] perf: bounded transient per-retry endpoint cost on `CONNECTION_REFUSED` — each refused attempt opens a fresh `Endpoint` whose closed connection drains for ~3 s in Quinn; capped exponential backoff (`10 ms` doubling to `200 ms`) bounds worst-case concurrent draining endpoints over the 2 s `GOODBYE_TIMEOUT` window to 15 attempts (vs ~200 flat-10 ms), preserving fast 10–30 ms recovery for the post-probe release race; no hot-path work and no remaining gaps.
+- [x] learning (L-6O73CHXF4XXRWPYQ): bounded transient per-retry endpoint cost on `CONNECTION_REFUSED` — each refused attempt opens a fresh `Endpoint` whose closed connection drains for ~3 s in Quinn; capped exponential backoff (`10 ms` doubling to `200 ms`) bounds worst-case concurrent draining endpoints over the 2 s `GOODBYE_TIMEOUT` window to 15 attempts (vs ~200 flat-10 ms), preserving fast 10–30 ms recovery for the post-probe release race; no hot-path work and no remaining gaps.
 
 ## Log
 - 2026-12-14 initialized
@@ -76,3 +77,4 @@ Ready for unit review and merge.
 - 2026-12-14 implemented probe drain on all trust-probe exits, carried refusal retry across Forget/Connect, verified with 3 deterministic unit tests and fault injection; check (29 s) and suite (94 s) passed
 - 2026-12-14 addressed unit review findings: isolated retry endpoints in `join`, replaced 50 ms latency drain check with deterministic `probe_hook` ordering check (30x stress clean), handled `Disconnect` during `drain_probe`, pinned same-address scoping, shared `spawn_probe_holding_server`; check (23 s) and suite (86 s) passed
 - 2026-12-14 addressed re-review findings: capped exponential backoff for post-probe `CONNECTION_REFUSED` retries (10 ms doubling to 200 ms) with pure-computation unit test, 5 s hang guard on `ProbeObserver::wait_hold_entered` verified fail-fast, added `core/src/shared.rs` to Scope and updated `perf:`; check (20 s) and suite (91 s) passed
+- 2026-12-14 phase execute → finalize
