@@ -24,7 +24,7 @@ Out: other players' or mobs' builds predicted; predicted column tops (sky light)
 Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerrain`, `Replica::collision`, `Sim::place`, and `enqueue` at `d0e41cac`; the drawn walk run and its acceptance route at `869b72c0`). The Actors datagram is full (L-LV4XWVD3MPHJB3NI); outcomes travel in a datagram of their own. Cornerstones D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC and D-KLDRXVXUNT5YLWRL hold, and so does the decision D-GYSU6IRHWRKW2AAF (one sky clock). DESIGN.md settles the boundaries; PLAN.md orders tracer, playable, hardening, measure and play.
 
 ## Next
-Task 2 (Drawn at once — playable) implemented and verified locally on `task/predict-build` (including overarching review 49 Findings 2, 3 and 4). Ready for review, `frame-eyes` builder frame-time measurement on the reference machine, demo deploy, and owner play judgement (then the `predicted-sky` question).
+Task 2 merged 7504b0f3. Demo servers run 83cdd521 (clean :7777, impaired :7778, kept worlds); the owner's play and the predicted-sky call are on sheet /opt/coding/share/mork/drive-calls/2026-12-14-predict-build.ask.json. frame-eyes on the reference machine is running. Then step 3 (hardening).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
