@@ -1611,6 +1611,23 @@ pub unsafe extern "C" fn mork_core_timings_clear(core: *mut MorkCore) -> MorkRes
     unsafe { enter(core, |api| api.clear_timings()) }
 }
 
+/// Clears the prediction, build and walk-report counts at a settled or measured window's start,
+/// keeping the replay ring, send horizon and mid-session walk state intact.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the prediction counts were not cleared"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_prediction_counts_clear(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe {
+        enter(core, |api| {
+            api.clear_prediction_counts();
+            MorkResult::Ok
+        })
+    }
+}
+
 /// Begins a frame that began at `start_ns`, in nanoseconds on the client's monotonic clock: what the
 /// timings count from here on is the new frame's row, the oldest row kept being taken over, until the
 /// next call. A client calls it once a frame, after it records the frame interval that ends the

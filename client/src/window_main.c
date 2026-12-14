@@ -140,6 +140,13 @@ static struct {
     /* Frames begun, and when the last one began. */
     uint64_t frames;
     uint64_t frame_start_ns;
+    /* Settled-window state (--settle): whether the clear at the first frame after visit.settled has
+       run, the frame count at that clear, and the refetch totals snapped there. */
+    bool settle_cleared;
+    uint64_t settle_frame;
+    uint64_t settle_refetches;
+    uint64_t settle_column_refetches;
+    uint64_t settle_digests_differing;
     int frames_after_done;
     /* Whether the shot --eyes asks for is saved, and when the player last asked for a build, in ms. */
     bool eyes_shot;
@@ -293,7 +300,7 @@ static void init(void)
     /* The session's table holds the crowd and the players, this one among them. */
     app.settings.session.actors = app.actors.capacity;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               &app.settings, true, hold_content, nullptr);
+               &app.settings, true, app.options.settle, hold_content, nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
        actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
     report_launch_mark("launch-to-init-end");
@@ -661,7 +668,7 @@ static void dig_event(const sapp_event *event)
    having spent the turn the mouse asked for since the last frame, as the turn keys' is spent. */
 static bool play_controls(MorkCore *core, const MorkView *view)
 {
-    if (!playing(view)) {
+    if (!playing(view) || (app.options.settle && !app.settle_cleared)) {
         dig_rest(&app.dig);
     } else {
         uint64_t asked = app.dig.asked;
@@ -1145,6 +1152,59 @@ static void report_builds(MorkCore *core)
     fflush(stdout);
 }
 
+/* What the player's walk came to, each line prefixed (e.g. "settling " at the settle clear). */
+static void report_walk_prefixed(MorkCore *core, const char *prefix)
+{
+    char text[MORK_WALK_REPORT_BYTES];
+    if (mork_core_walk_report(core, text, sizeof text) != MorkResult_Ok) {
+        fprintf(stderr, "the walk's report did not fit its text\n");
+        return;
+    }
+    const char *line = text;
+    while (*line != '\0') {
+        const char *end = strchr(line, '\n');
+        size_t len = end != nullptr ? (size_t)(end - line) + 1 : strlen(line);
+        printf("%s%.*s", prefix, (int)len, line);
+        if (end == nullptr) {
+            putchar('\n');
+            break;
+        }
+        line = end + 1;
+    }
+    fflush(stdout);
+}
+
+/* Opens the settled window at the first frame start after visit.settled: prints the settling
+   phase's walk and refetches, clears prediction counts and timings, and snaps the baseline
+   counters. Returns true on the frame that opens the window so its frame-interval is skipped. */
+static bool settle_frame_begin(MorkCore *core)
+{
+    if (!app.options.settle || !app.visit.settled || app.settle_cleared) {
+        return false;
+    }
+    report_walk_prefixed(core, "settling ");
+    const MorkView *view = mork_core_view(core);
+    if (view != nullptr) {
+        app.settle_refetches = view->world.refetches;
+        app.settle_column_refetches = view->world.column_refetches;
+        app.settle_digests_differing = view->world.digests_differing;
+        printf("settling refetches: chunks %" PRIu64 ", columns %" PRIu64 ", digests differing %" PRIu64 "\n",
+               app.settle_refetches, app.settle_column_refetches, app.settle_digests_differing);
+        fflush(stdout);
+    }
+    if (mork_core_prediction_counts_clear(core) != MorkResult_Ok) {
+        fprintf(stderr, "the core gave an error when asked to clear its prediction counts\n");
+    }
+    if (mork_core_timings_clear(core) != MorkResult_Ok) {
+        fprintf(stderr, "the core gave an error when asked to clear its timings\n");
+    }
+    gpu_timer_restart();
+    memset(&app.exposure, 0, sizeof app.exposure);
+    app.settle_frame = app.frames;
+    app.settle_cleared = true;
+    return true;
+}
+
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
@@ -1222,8 +1282,9 @@ static void frame(void)
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
     }
+    bool settled_opened = settle_frame_begin(core);
     CpuScope whole = cpu_scope_begin();
-    if (app.frames > 0 && !opened) {
+    if (app.frames > 0 && !opened && !settled_opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
     if (app.frames == 1) {
@@ -1368,14 +1429,30 @@ static void cleanup(void)
     gpu_timer_shutdown();
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
-        printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        uint64_t timed_frames = app.frames >= app.settle_frame ? app.frames - app.settle_frame : 0;
+        printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
+            /* The worker queue's pressure still covers the whole visit (core/src/workers.rs). */
             report_queue(&view->workers);
         }
         report_walk(app.host.core);
         report_builds(app.host.core);
+        if (view != nullptr) {
+            uint64_t chunks = view->world.refetches >= app.settle_refetches
+                            ? view->world.refetches - app.settle_refetches
+                            : 0;
+            uint64_t columns = view->world.column_refetches >= app.settle_column_refetches
+                             ? view->world.column_refetches - app.settle_column_refetches
+                             : 0;
+            uint64_t differing = view->world.digests_differing >= app.settle_digests_differing
+                               ? view->world.digests_differing - app.settle_digests_differing
+                               : 0;
+            printf("refetches: chunks %" PRIu64 ", columns %" PRIu64 ", digests differing %" PRIu64 "\n", chunks,
+                   columns, differing);
+            fflush(stdout);
+        }
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
@@ -1431,9 +1508,13 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!settings_load(&app.options, &app.settings)) {
         exit(1);
     }
-    /* A measured window ends the visit, so a visit's length cannot cut it short. */
+    /* A measured window ends the visit, so a visit's length or settle gate cannot compete with it. */
     if (app.settings.view.measured && app.options.ticks_given) {
         fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
+        exit(2);
+    }
+    if (app.settings.view.measured && app.options.settle) {
+        fprintf(stderr, "--settle cannot be given with a measured viewpoint, whose window clears its own counts\n");
         exit(2);
     }
     app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;

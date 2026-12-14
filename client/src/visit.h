@@ -62,6 +62,11 @@ typedef struct Visit {
     bool first_chunk;
     bool near_meshed;
     bool playable;
+    /* Whether the visit waits for its view to settle (settle.h) before counting ticks_wanted,
+       whether it has settled, and ticks_received when it did. */
+    bool settle;
+    bool settled;
+    uint64_t ticks_at_settled;
     /* Whether the visit has heard the ticks it listens to and can play: the waits on the server are over. */
     bool heard;
     /* Set by the client that drives the visit, for as long as it still needs the session: a player plays in
@@ -105,7 +110,7 @@ typedef struct Visit {
    and fails once that limit, and the time the ticks it listens to take, have passed since it
    began; the time the player takes to answer whether they trust the server is not counted. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust, VisitHold hold, void *hold_context);
+                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context);
 void visit_step(Visit *visit);
 /* The player's answer to whether they trust the server's key: the join goes on, or ends refused.
    Nothing unless the visit is at VISIT_TRUST. */

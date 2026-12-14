@@ -40,8 +40,8 @@ use mork_capi::{
     mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
-    mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
-    mork_core_record_timing, mork_core_timings_clear, mork_core_write_profile,
+    mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
+    mork_core_recent_heap, mork_core_record_timing, mork_core_timings_clear, mork_core_write_profile,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -2873,4 +2873,40 @@ fn a_position_moves_across_chunks_through_the_c_api() {
     // SAFETY: the pointers are references, and `metres` holds three floats.
     assert_eq!(unsafe { mork_position_to(&raw const at, &raw const out, metres.as_mut_ptr()) }, MorkResult::Ok);
     assert_eq!(metres, [1.0, -0.5, 0.0]);
+}
+
+#[test]
+fn prediction_counts_clear_checks_handle_and_zeroes_counts() {
+    // SAFETY: null handle must be rejected with BadArgument.
+    assert_eq!(unsafe { mork_core_prediction_counts_clear(null_mut()) }, MorkResult::BadArgument);
+
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+
+    server.join(core);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+
+    // Send an Actors frame so the predictor records at least one count (e.g. a stall/seed).
+    let own = ActorWire::default();
+    server.send_actors(ActorsHeader { tick: 5, applied_tick: 5, ..ActorsHeader::default() }, vec![own]);
+    pump_until(core, "the frame", |view| view.player.tick == 5 && view.clock_tick >= 5);
+
+    // SAFETY: the live core's view, read at once.
+    let before = unsafe { &*mork_core_view(core) }.prediction.counts;
+    assert_ne!(before, mork_core::predict::MorkPredictionCounts::default(), "counts should be non-zero before clear");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_prediction_counts_clear(core) }, MorkResult::Ok);
+    // SAFETY: the live core's view, read at once.
+    let after = unsafe { &*mork_core_view(core) }.prediction.counts;
+    assert_eq!(after, mork_core::predict::MorkPredictionCounts::default(), "counts must be zeroed after clear");
+
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }

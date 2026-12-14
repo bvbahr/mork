@@ -29,6 +29,8 @@ pub struct MorkPrediction {
     pub pending: u32,
     /// How many predicted builds are still tracked (pending, applied, or waiting for their chunk version).
     pub pending_builds: u32,
+    /// 1 when a build sent now would be judged by the replay (`Predictor::live`), 0 otherwise.
+    pub live: u8,
     /// What the replays came to.
     pub counts: MorkPredictionCounts,
     /// What the predicted builds came to.
@@ -119,10 +121,10 @@ impl Walking {
         *self = Self::new();
     }
 
-    /// Clears the replay counters and high-waters at a measured window's start, keeping the ring and horizon.
-    #[cfg(any(test, feature = "test-inputs"))]
+    /// Clears the replay counters and high-waters at a measured or settled window's start, keeping the ring and horizon.
     pub fn clear_counts(&mut self, replica: Option<&mut Replica>) {
         self.predictor.clear_counts();
+        self.schedule.clear_clipped();
         if let Some(replica) = replica {
             replica.clear_shown_peaks();
             self.replica_shown_waits = replica.shown_slot_waits();
@@ -285,6 +287,7 @@ impl Walking {
             clipped: self.schedule.clipped(),
             pending: u32::try_from(self.predictor.pending()).unwrap_or(u32::MAX),
             pending_builds: u32::try_from(self.predictor.pending_builds()).unwrap_or(u32::MAX),
+            live: u8::from(self.predictor.live()),
             counts: *self.predictor.counts(),
             builds,
             builds_rollup: builds.rollup(),

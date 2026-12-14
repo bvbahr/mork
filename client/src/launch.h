@@ -105,6 +105,9 @@ typedef struct Options {
        part's light on purpose, so that a test sees the check fail. */
     bool check_light;
     CheckDarken check_darken;
+    /* With --settle a scripted visit waits for its view to settle (settle.h) before builders
+       build and before the visit's ticks and window figures are counted. */
+    bool settle;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

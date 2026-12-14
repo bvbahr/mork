@@ -6,6 +6,7 @@
 
 #include "platform.h"
 #include "report.h"
+#include "settle.h"
 
 /* Sets what each attempt at the visit starts from; the log runs on across them. */
 static void begin(Visit *visit)
@@ -16,6 +17,8 @@ static void begin(Visit *visit)
     visit->first_chunk = false;
     visit->near_meshed = false;
     visit->playable = false;
+    visit->settled = false;
+    visit->ticks_at_settled = 0;
     visit->heard = false;
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
@@ -31,7 +34,7 @@ static void begin(Visit *visit)
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust, VisitHold hold, void *hold_context)
+                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context)
 {
     memset(visit, 0, sizeof *visit);
     visit->core = core;
@@ -41,6 +44,7 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->spec = settings->session;
     visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
+    visit->settle = settle;
     visit->hold = hold;
     visit->hold_context = hold_context;
     visit->log = visit_log_to_stdout();
@@ -333,7 +337,23 @@ static void listen_step(Visit *visit, const MorkView *view)
         visit->playable = true;
         report_mark("connect-to-playable", visit->connect_ns);
     }
-    if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
+    if (visit->settle && !visit->settled && settle_view_settled(view, visit->near_meshed, visit->playable)) {
+        visit->settled = true;
+        visit->ticks_at_settled = view->ticks_received;
+        report_mark("connect-to-settled", visit->connect_ns);
+        visit_log_show(&visit->log, "settled: at server tick %" PRIu64 ", %" PRIu64 " ticks heard",
+                       view->last_server_tick, view->ticks_received);
+        visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+        if (view->server_tick_hz > 0) {
+            visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
+        }
+    }
+    if (visit->settle) {
+        if (!visit->settled || view->ticks_received < visit->ticks_at_settled
+            || view->ticks_received - visit->ticks_at_settled < visit->ticks_wanted) {
+            return;
+        }
+    } else if (view->ticks_received < visit->ticks_wanted || !visit->playable) {
         return;
     }
     visit->heard = true;
@@ -401,8 +421,11 @@ void visit_step(Visit *visit)
             /* The join's time, its content stage and any fetch in it, less a question of trust's wait. */
             report_mark("connect-to-joined", visit->connect_ns);
             visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
-            /* The time limit is for the waits; the ticks asked for take the time they take. */
-            if (view->server_tick_hz > 0) {
+            /* The time limit is for the waits; under --settle the wait to settle is bounded by
+               visit.timeout_ms and the ticks' time is added at the settle. */
+            if (visit->settle) {
+                visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+            } else if (view->server_tick_hz > 0) {
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
             }
             if (open_session(visit, view)) {

@@ -120,6 +120,7 @@ impl WalkReport {
                 clipped: 0,
                 pending: 0,
                 pending_builds: 0,
+                live: 0,
                 counts: MorkPredictionCounts {
                     eligible: 0,
                     seeds: 0,
@@ -160,6 +161,24 @@ impl WalkReport {
     /// Resets the report for a fresh connection.
     pub(crate) fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    /// Clears the report mid-session (e.g. when a settled window opens), reseeding the pose and
+    /// moving phase when connected to an open world session with a placed player.
+    pub(crate) fn clear(
+        &mut self,
+        state: MorkConnState,
+        session: MorkSessionState,
+        player: &MorkPlayer,
+        prediction: &MorkPrediction,
+    ) {
+        *self = Self { last: *prediction, ..Self::new() };
+        if state == MorkConnState::Connected && session == MorkSessionState::Open && player.tick != 0 {
+            self.told_tick = player.tick;
+            self.told_at = player.told_position;
+            self.moving = horizontal_speed_of(player.velocity) > MOVING_SPEED;
+            self.moving_from_tick = if self.moving { player.tick } else { 0 };
+        }
     }
 
     /// Reads the server's word of the player and the current prediction snapshot after a pump or walk.
@@ -447,6 +466,7 @@ mod tests {
             clipped: u64::MAX,
             pending: u32::MAX,
             pending_builds: u32::MAX,
+            live: 1,
             counts: maxed_counts,
             builds: maxed_builds,
             builds_rollup: maxed_builds.rollup(),

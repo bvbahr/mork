@@ -117,6 +117,11 @@ impl Schedule {
     pub fn clipped(&self) -> u64 {
         self.clipped
     }
+
+    /// Zeroes the clipped-stamp counter at a settled or measured window's start.
+    pub fn clear_clipped(&mut self) {
+        self.clipped = 0;
+    }
 }
 
 /// Keys that move nothing, at no facing: what the ring holds before it holds an input.
@@ -519,6 +524,11 @@ impl Predictor {
         self.len
     }
 
+    /// Whether a build sent now would be judged by the replay.
+    pub fn live(&self) -> bool {
+        self.fence == 0 && self.cursor.is_some() && self.len < REPLAY_RING
+    }
+
     /// How many predicted builds are still tracked (pending, applied, or waiting for their chunk version).
     pub fn pending_builds(&self) -> usize {
         self.builds.len()
@@ -666,8 +676,7 @@ impl Predictor {
         self.seeding = true;
     }
 
-    /// Clears the counters and high-waters at the start of a measured window, keeping the ring and horizon intact.
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// Clears the counters and high-waters at the start of a measured or settled window, keeping the ring and horizon intact.
     pub fn clear_counts(&mut self) {
         self.counts = MorkPredictionCounts::NONE;
         self.build_counts = MorkBuildCounts::NONE;
@@ -683,7 +692,7 @@ impl Predictor {
             self.build_counts.sent = self.build_counts.sent.saturating_add(1);
             // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
             // that is lost to it, is not.
-            let replayed = self.fence == 0 && self.cursor.is_some() && !hole && self.len < REPLAY_RING;
+            let replayed = self.live() && !hole;
             let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
             if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
                 let len = u32::try_from(self.builds.len()).expect("table length fits u32");
@@ -1857,5 +1866,71 @@ mod tests {
         let refusal = Base { refused_seq: 1, ..base(S + 1, standing(), 0) };
         assert_eq!(predictor.rebase(&refusal, S + 4, &rules, &scene), Shown::Authority(Why::Fenced));
         assert_eq!((predictor.counts().fallbacks_entered, predictor.counts().fallback_jumps), (1, 1));
+    }
+
+    #[test]
+    fn live_agrees_with_record() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.begin_world(16);
+
+        // 1. Before the seed: live is false, and a build sent then is Unjudged(Fallback).
+        assert!(!predictor.live(), "not live before seed");
+        predictor.record(Sent { seq: 1, stamp: S + 1, input: NO_INPUT, build: Some(a_break()) });
+        assert_eq!(
+            predictor.entry(1).and_then(|e| e.judgement),
+            Some(Judgement::Unjudged(Cause::Fallback)),
+            "pre-seed build is Unjudged(Fallback)"
+        );
+
+        // 2. After seeding: live is true, and a build sent then is judged on extend.
+        predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &scene);
+        assert!(predictor.live(), "live after seed");
+        predictor.record(Sent { seq: 2, stamp: S + 3, input: NO_INPUT, build: Some(a_break()) });
+        assert_eq!(predictor.entry(2).and_then(|e| e.judgement), None, "live build is not pre-marked Fallback");
+        predictor.extend(S + 3, &rules, &scene);
+        assert!(
+            matches!(predictor.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed | Judgement::Denied(_))),
+            "live build is judged: {:?}",
+            predictor.entry(2)
+        );
+
+        // 3. A sequence hole while live still marks the build Unjudged(Fallback) and fences the predictor.
+        assert!(predictor.live(), "still live before hole");
+        predictor.record(Sent { seq: 4, stamp: S + 4, input: NO_INPUT, build: Some(a_break()) });
+        assert_eq!(
+            predictor.entry(4).and_then(|e| e.judgement),
+            Some(Judgement::Unjudged(Cause::Fallback)),
+            "hole build while live is Unjudged(Fallback)"
+        );
+
+        // 4. Under a fence (raised by the hole above): live is false, and a build sent then is Unjudged(Fallback).
+        assert!(!predictor.live(), "not live under a fence");
+        predictor.record(Sent { seq: 5, stamp: S + 5, input: NO_INPUT, build: Some(a_break()) });
+        assert_eq!(
+            predictor.entry(5).and_then(|e| e.judgement),
+            Some(Judgement::Unjudged(Cause::Fallback)),
+            "fenced build is Unjudged(Fallback)"
+        );
+
+        // 5. Clear the fence, then fill the replay ring: at a full ring, live is false and a build is Unjudged(Fallback).
+        predictor.rebase(&base(S + 6, standing(), 5), S + 6, &rules, &scene);
+        assert!(predictor.live(), "live once fence clears");
+        let mut seq = 6u32;
+        let mut stamp = S + 7;
+        for _ in 0..REPLAY_RING {
+            assert!(predictor.live(), "live while ring has room");
+            predictor.record(sent(seq, stamp, NO_INPUT));
+            seq += 1;
+            stamp += 1;
+        }
+        assert!(!predictor.live(), "not live when replay ring is full");
+        predictor.record(Sent { seq, stamp, input: NO_INPUT, build: Some(a_break()) });
+        assert_eq!(
+            predictor.entry(seq).and_then(|e| e.judgement),
+            Some(Judgement::Unjudged(Cause::Fallback)),
+            "full-ring build is Unjudged(Fallback)"
+        );
     }
 }

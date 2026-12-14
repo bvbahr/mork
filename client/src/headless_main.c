@@ -65,8 +65,8 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     HeadlessHold hold = { .host = &host, .options = &options };
-    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, hold_content,
-               &hold);
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, options.settle,
+               hold_content, &hold);
     /* A player given a walk holds its pitch from the start, and its keys from once the server steps
        it and it stands (walk_script). A player given builds makes them from where it stands, looking
        down at the ground ahead unless given a pitch, which a builder aims along. */
@@ -103,7 +103,7 @@ int main(int argc, char **argv)
             const MorkView *view = mork_core_view(host.core);
             /* The walk's cost, the core's replay of the player's steps among it, is the actors' script's. */
             CpuScope walking = cpu_scope_begin();
-            if (view->player.tick == 0) {
+            if (view->player.tick == 0 || (options.settle && !visit.settled)) {
                 dig_rest(&dig);
             } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
                 fprintf(stderr, "the core gave an error for the player's aim\n");

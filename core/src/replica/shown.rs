@@ -304,8 +304,7 @@ impl Replica {
     }
 
     /// Resets the shown-slot high-water mark to the slots currently in use and zeroes the max wait
-    /// duration at the start of a measured window.
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// duration at the start of a measured or settled window.
     pub fn clear_shown_peaks(&mut self) {
         self.shown_slots_high_water = self.shown_slots_in_use();
         self.shown_slot_wait_ns_max = 0;

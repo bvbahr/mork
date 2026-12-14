@@ -24,5 +24,7 @@ void walk_checks(void);
 void terrain_cull_checks(void);
 /* The beams listed in each span's slow frames (beam_exposure_test.c). */
 void beam_exposure_checks(void);
+/* The settled-view predicate for scripted builders (settle_test.c). */
+void settle_checks(void);
 
 #endif

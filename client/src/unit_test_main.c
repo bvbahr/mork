@@ -16,5 +16,6 @@ int main(void)
     walk_checks();
     terrain_cull_checks();
     beam_exposure_checks();
+    settle_checks();
     return check_summary("unit-test", "");
 }

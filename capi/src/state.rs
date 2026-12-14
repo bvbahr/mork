@@ -1619,12 +1619,12 @@ impl CoreApi {
         self.shared.ignore_actors(ignore);
     }
 
-    /// Clears the replay counters and high-waters at the start of a measured leg, keeping the ring and horizon intact.
-    #[cfg(any(test, feature = "test-inputs"))]
+    /// Clears the replay counters and high-waters at the start of a measured or settled leg, keeping the ring and horizon intact.
     pub fn clear_prediction_counts(&mut self) {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending());
         self.walking.clear_counts(replica);
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
+        self.walk_report.clear(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
     }
 
     /// The highest `Actors` frame tick whose events are all queued in `Shared`, so a test can wait for a burst of
@@ -3054,6 +3054,76 @@ mod tests {
         assert_eq!(builds.shown_slot_wait_ns_max, 0);
         assert_eq!(builds.overlay_jobs, 0, "clear_prediction_counts must snapshot overlay_jobs: {builds:?}");
         assert_eq!(builds.shown_remeshes, 0, "clear_prediction_counts must snapshot shown_remeshes: {builds:?}");
+    }
+
+    #[test]
+    fn mid_walk_clear_keeps_moving_phase_and_zeroes_clipped() {
+        use mork_core::movement::MoveInput;
+        use mork_core::predict::evidence::path_between;
+
+        let mut fx = StateFixture::start_with(4, 2);
+        let forward = MoveInput { forward: 127, ..MoveInput::default() };
+
+        // Make schedule clip at least one stamp by feeding a high RTT (1000 ms > 8 allowed ticks at 30 Hz).
+        fx.api().shared.publish_rtt(std::time::Duration::from_secs(1));
+
+        // Feed two moving frames so the walk report is mid-walk before the clear.
+        let pos0 = fx.standing;
+        let mut pos1 = pos0;
+        pos1.offset[2] += 0.25;
+        let mut pos2 = pos1;
+        pos2.offset[2] += 0.25;
+        let player_kind = fx.shared.actors().player_kind();
+
+        let feed_moving = |fx: &mut StateFixture, tick: u64, pos: MorkPosition| {
+            let mut actor = wire(1, player_kind, 0.0);
+            actor.state.position = pos;
+            actor.state.velocity = [0.0, 0.0, 2.0];
+            let header = ActorsHeader { tick, placement: 1, ..ActorsHeader::default() };
+            let api = fx.api();
+            api.runtime.as_ref().expect("running").block_on(async {
+                api.shared.emit(Event::ActorsFrame { header, count: 1 }).await;
+                api.shared.emit(Event::Actor(actor)).await;
+            });
+            api.clock.hear(tick);
+            api.pump_untimed();
+        };
+
+        feed_moving(&mut fx, 100, pos0);
+        let _ = fx.api().walk(Controls { input: forward, hand: None, build: None, mode: None }).expect("walk 100");
+        feed_moving(&mut fx, 101, pos1);
+        assert!(fx.api().view().prediction.clipped > 0, "clipped must be nonzero before clear");
+
+        // Clear mid-walk, then walk once on the current tick (101) and receive one moving Actors frame on tick 102.
+        fx.api().clear_prediction_counts();
+        assert_eq!(fx.api().view().prediction.clipped, 0, "clipped must read 0 after clear");
+
+        let walked =
+            fx.api().walk(Controls { input: forward, hand: None, build: None, mode: None }).expect("post-clear walk");
+        assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "post-clear walk on tick 101 must send and observe");
+        feed_moving(&mut fx, 102, pos2);
+
+        let expected_steps = fx.api().view().prediction.counts.steps;
+        assert!(expected_steps > 0, "post-clear walk + Actors frame should record replay steps");
+        let expected_path = path_between(&pos1, &pos2);
+
+        let mut buf = [0u8; crate::walk_report::MORK_WALK_REPORT_BYTES];
+        let len = fx.api().walk_report(&mut buf).expect("walk report fits");
+        let text = std::str::from_utf8(&buf[..len]).expect("ascii");
+        let mut lines = text.lines();
+        let moving_line = lines.next().expect("walk moving line");
+        let stationary_line = lines.next().expect("walk stationary line");
+
+        let expected_prefix = format!("walk moving: path {expected_path:.3} m over 1 ticks (1 words), ");
+        assert!(
+            moving_line.starts_with(&expected_prefix),
+            "expected moving header '{expected_prefix}', got:\n{moving_line}"
+        );
+        assert!(
+            moving_line.contains(&format!("steps {expected_steps}, steps at most")),
+            "expected post-clear steps {expected_steps} in moving line, got:\n{moving_line}"
+        );
+        assert!(stationary_line.ends_with(", steps 0"), "expected walk stationary steps 0, got:\n{stationary_line}");
     }
 
     #[test]

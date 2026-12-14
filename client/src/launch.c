@@ -283,6 +283,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!darken_flag(argc, argv, &i, &options->check_darken)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--settle") == 0) {
+            options->settle = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -295,7 +297,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -315,6 +317,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->check_darken != CHECK_DARKEN_NONE && !options->check_light) {
         fprintf(stderr, "--check-darken needs --check-light: it darkens a check run's light to see the check fail\n");
+        return false;
+    }
+    if (options->settle && options_for_play(options)) {
+        fprintf(stderr, "--settle needs --shot or --ticks: a run for play has no scripted visit to settle\n");
         return false;
     }
     if (options->player_dir == nullptr) {

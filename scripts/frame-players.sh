@@ -17,9 +17,10 @@
 # of its own, the standing frame's budgets applying to its frame as they do to eyes', and no scenario holds it
 # (frames_walk_gates, below, rejects a run whose player did not walk).
 # `build` is `eyes` under the owner's `rtt-100` impairment (50 ms latency and 2% loss each way, seeds 1 and 2, with
-# the seven seats impaired symmetrically), recording frame time with overlay jobs charged in `worker-job`,
-# `mesh-job`, `pump` and `frame` plus `builds predicted:` counts; `frames_build_gates` rejects a run with no
-# predicted build or no overlay job in the visit.
+# the seven seats impaired symmetrically), gated by `--settle` on the windowed client and every seat so builders
+# build only once the view has settled (`client/src/settle.h`) and the visit's
+# ticks, timings and `builds predicted:` counts cover the settled window alone; `frames_build_gates` rejects a run
+# with no predicted build or no overlay job in the settled window.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -64,7 +65,7 @@ frames_walk_gates() {
 
 # frames_build_gates: what a `build` run must show on top of the frames' own gates (tools/harness/src/frames.rs): that the
 # windowed player predicted at least one build, had at least one build outcome land, and ran at least one
-# overlay job in the visit.
+# overlay job in the settled window.
 frames_build_gates() {
     frames_builds_line=$(grep -m1 '^builds predicted: ' "$frames_client_log" || true)
     [ -n "$frames_builds_line" ] || frames_fail "the client reported no predicted builds"
@@ -103,16 +104,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
             frames_run frame-walk frame-eyes "$frames_standing_ticks" unsynced --hold forward,turn-left --pace 0.3
             ;;
         build)
-            # As eyes (whole visit of standing ticks, unsynced, per L-IB7KYENKBAM3YMSW), under the owner's rtt-100
-            # impairment (50 ms + 2% loss each way): server seed 1, windowed builder seed 2, seats seeds 3..9.
+            # As eyes, unsynced, under the owner's rtt-100 impairment (50 ms + 2% loss each way: server seed 1,
+            # windowed builder seed 2, seats seeds 3..9), with --settle on the windowed client and every seat so
+            # builders wait until their view has settled and the standing ticks and counts cover the settled window.
             frames_eyes=1
             frames_server_args=(--link-latency-ms 50 --link-loss-permille 20 --link-seed 1)
             for frames_seat_idx in "${!frames_seats[@]}"; do
-                frames_seats[frames_seat_idx]="${frames_seats[frames_seat_idx]} --latency-ms 50 --loss-permille 20 --seed $((frames_seat_idx + 3))"
+                frames_seats[frames_seat_idx]="${frames_seats[frames_seat_idx]} --latency-ms 50 --loss-permille 20 --seed $((frames_seat_idx + 3)) --settle"
             done
+            # ui-script runs at load before the settle clear; mesh-job and worker-job still have work in the window
+            # (overlays and remeshes), so the judge's on-work list drops ui-script alone.
+            frames_reported_on_work='mesh-job worker-job'
             frames_run_gates() { frames_build_gates; }
             frames_run frame-build frame-eyes "$frames_standing_ticks" unsynced \
-                --latency-ms 50 --loss-permille 20 --seed 2 --place-every 21 --break-every 30
+                --latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30
             ;;
         beam-night)
             # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
