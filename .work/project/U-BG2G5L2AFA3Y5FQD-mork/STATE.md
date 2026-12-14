@@ -546,3 +546,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 55 (carbon) started on 69e2a060..a45f0812; predict-build frame-build-settled started (neon)
 - 2026-12-14 drive: review 55 done (0 Must, 2 Should, 1 Nit), fixes applied; next review after 3 more merges, counting from a45f0812
 - 2026-12-14 drive: predict-build frame-build-settled merged (7d95b930); measured frame-build and scenario-world running; merge 1 of 3 since review 55 at a45f0812
+- 2026-12-14 drive: frame-build-settled closed; measured frame-build and scenario-world pass, diagnosis confirmed

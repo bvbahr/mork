@@ -205,3 +205,4 @@ Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerra
 - 2026-12-14 task/predict-build-measure merged (560e1861) and closed: scenario-world's predict_build phase and the frame-build run are in place (CI 49333194145, measured suite 119 s of 151).
 - 2026-12-14 predict-build-findings merged (dc163efc) and closed: walk network growth judged over bookend windows, unjudged builds named by cause; priority for interactive work went to B-YINKYJDCGP5NEBNM; next a frame-build run that waits for a settled view
 - 2026-12-14 Started task/frame-build-settled (U-TLC3F3CCFHLA7CND): builders build after the view settles, frame-build counts from then (step 4)
+- 2026-12-14 frame-build-settled (U-TLC3F3CCFHLA7CND) merged 7d95b930 and closed: on the reference machine at rtt-100 the settled leg had 1 of 49 builds unjudged (af39b39c's whole visit: 20 of 45), wait max 8 ms (2.25 s), worker latency p99 125 ms (2.75 s), stalls 0 (213)
