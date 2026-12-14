@@ -290,7 +290,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, "whole link", true);
     end_world_returns_shown_pose_to_authority(&mut client);
     a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it(&server, &mut client);
-    an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused(&server, &mut client);
+    a_late_input_is_applied_and_counted_and_one_too_far_ahead_is_refused(&server, &mut client);
 
     // Dropping the walker removes it from the watcher's world and frees its seat cleanly.
     drop(client);
@@ -640,10 +640,10 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it(server: &Server, client
     assert!(player.grounded != 0, "a player on a ledge stands on it");
 }
 
-fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused(
-    server: &Server,
-    client: &mut ScriptedClient,
-) {
+/// Over the wire, a late input is applied at a server tick past the one last heard and counted, and
+/// one past the lead window is refused and counted; the exact next-tick boundary is guarded in
+/// `server/src/sim.rs#a_late_input_applies_at_the_next_tick_and_one_too_far_ahead_is_refused`.
+fn a_late_input_is_applied_and_counted_and_one_too_far_ahead_is_refused(server: &Server, client: &mut ScriptedClient) {
     let welcome = client.view().player_actor;
     let lead = u64::from(client.view().input_lead_ticks);
     assert!(lead > 0 && welcome < 16, "the welcome says which actor is the player's and how far ahead inputs may go");
@@ -653,12 +653,9 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
     let late = client.send_input(1, FORWARD);
     client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
     let player = client.player();
-    // The first boundary the sim reached after the input came: the client cannot know which tick
-    // that was, but it is after the last it had heard and no later than the one that told of it.
-    let told_at = client.view().last_server_tick;
     assert!(
-        (heard + 1..=told_at).contains(&player.applied_tick),
-        "an input stamped for tick 1 was applied at {}, after tick {heard} was heard and told at {told_at}",
+        player.applied_tick > heard,
+        "an input stamped for tick 1 was applied at {}, not after tick {heard}",
         player.applied_tick
     );
     assert!(server.stats().inputs_late > late_before, "the server did not count the late input");

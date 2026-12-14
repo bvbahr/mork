@@ -1614,8 +1614,6 @@ mod restart;
 #[cfg(test)]
 mod tests {
     use std::pin::pin;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering::Relaxed;
     use std::task::{Context, Poll, Waker};
 
     use mork_core::actors::position::MorkPosition;
@@ -1651,51 +1649,49 @@ mod tests {
     enum Building {
         /// On the test's thread right after each tick, so every chunk is built long before it is due.
         Promptly,
-        /// By a generation thread that takes this long over each, which falls behind the ticks.
-        Slowly(Duration),
+        /// On a worker thread only once `take_in` is already waiting for the slot at its due tick,
+        /// so every load due during the walk overruns deterministically without relying on sleeps.
+        Behind,
     }
 
-    /// What the one player's actor was at the end of each tick of a walk, and the stats of it,
-    /// with the chunks built as `building` says: the inputs are the same in every walk.
-    /// The input made at a tick is stamped `stamp(tick, lead)`, `lead` being the content's.
-    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
+    /// What the one player's actor was at the end of each tick of a walk, the stats of it, and how
+    /// many loads fell due within the walk, with the chunks built as `building` says: the inputs are
+    /// the same in every walk. The input made at a tick is stamped `stamp(tick, lead)`, `lead` being
+    /// the content's.
+    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats, u64) {
+        struct StopWaiting<'a>(&'a crate::residency::Loads);
+        impl Drop for StopWaiting<'_> {
+            fn drop(&mut self) {
+                self.0.stop_waiting();
+            }
+        }
+
         let options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to stall the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
         });
+        let load_ticks = u64::from(options.content.world.load_ticks);
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
-        let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
         let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state.expect("room to stand")));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
+        let mut due_loads = 0;
         thread::scope(|scope| {
-            if let Building::Slowly(build_time) = building {
-                let (shared, stop) = (&shared, &stop);
+            if matches!(building, Building::Behind) {
+                let shared = &shared;
                 scope.spawn(move || {
-                    while !stop.load(Relaxed) {
-                        match shared.jobs.take() {
-                            Some(Job::Load { slot }) => {
-                                // A slow load, which load on the host only slows more.
-                                // wall: pace
-                                thread::sleep(build_time);
-                                shared.loads.build(
-                                    slot as usize,
-                                    &mut Generator::new(),
-                                    test_worldgen(),
-                                    seed,
-                                    &shared.options.blocks,
-                                );
-                            }
-                            Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
-                            None => thread::yield_now(),
-                        }
+                    let mut generator = Generator::new();
+                    while let Some(slot) = shared.loads.next_waited() {
+                        shared.loads.build(slot, &mut generator, test_worldgen(), seed, &shared.options.blocks);
                     }
                 });
             }
+            let _stop = StopWaiting(&shared.loads);
+            let mut generator = Generator::new();
             for tick in 1..=WALK_TICKS {
                 let stamp = stamp(tick, u64::from(options.content.players.input_lead_ticks));
                 let input =
@@ -1712,11 +1708,17 @@ mod tests {
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
-                if matches!(building, Building::Promptly) {
-                    while let Some(Job::Load { slot }) = shared.jobs.take() {
+                while let Some(job) = shared.jobs.take() {
+                    let Job::Load { slot } = job else {
+                        unreachable!("the walk wants no chunk of a client");
+                    };
+                    if tick + load_ticks <= WALK_TICKS {
+                        due_loads += 1;
+                    }
+                    if matches!(building, Building::Promptly) {
                         shared.loads.build(
                             slot as usize,
-                            &mut Generator::new(),
+                            &mut generator,
                             test_worldgen(),
                             seed,
                             &shared.options.blocks,
@@ -1724,32 +1726,28 @@ mod tests {
                     }
                 }
             }
-            stop.store(true, Relaxed);
         });
-        (states, shared.stats.snapshot(MorkLinkStats::default(), Vec::new()))
+        (states, shared.stats.snapshot(MorkLinkStats::default(), Vec::new()), due_loads)
     }
 
     #[test]
     fn the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do() {
-        // Chunks built long before they are due, and built by a thread that falls behind the ticks.
-        // Inputs stamped ahead of their tick and behind it, as a client's are.
+        // Chunks built long before they are due, and built only once the sim is already waiting on
+        // each slot at its due tick. Inputs stamped ahead of their tick and behind it, as a client's are.
         let around = |tick: u64, _| (tick + tick % 3).saturating_sub(tick % 2);
-        let (early, early_stats) = walked(Building::Promptly, around);
-        let (late, late_stats) = walked(Building::Slowly(Duration::from_millis(3)), around);
+        let (early, early_stats, early_due) = walked(Building::Promptly, around);
+        let (late, late_stats, late_due) = walked(Building::Behind, around);
         assert!(
             early_stats.steps_stalled > 0,
             "the walk waits for its chunks, so it has a stall to be the same through"
         );
         assert!(early_stats.steps_stalled < WALK_TICKS && early.last() != early.first(), "and then it walks");
+        assert_eq!(early_due, late_due, "both walks dispatch the same loads");
+        assert!(early_due > 0, "the walk dispatches loads that fall due within it");
         // Built on the ticking thread between ticks, none is late, whatever the host.
         assert_eq!(early_stats.load_overruns, 0); // wall: count
-        // Ticks run back to back, and a load is due 8 ticks after it is sent; the builder's sleep never
-        // wakes early, so each load takes it at least 3 ms, and load on the host slows its build as
-        // much as the ticks. The margin is the ticks': a tick of this one player's walk costs a small
-        // fraction of the sleep, so none would be late only if the ticking thread alone were slowed
-        // to over 3 ms a tick for the whole walk.
-        // wall: guard
-        assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
+        // Held until `take_in` waits for each due slot, every due load overruns, whatever the host.
+        assert_eq!(late_stats.load_overruns, late_due, "every due load overran and was waited for"); // wall: count
         assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);
         assert_eq!(late, early, "tick for tick");
     }
@@ -1960,6 +1958,78 @@ mod tests {
         assert_eq!(sim.place(0, elsewhere), Err(Exhausted));
         assert_eq!(state(&sim), untouched, "exhausted relocation leaves actor state untouched");
         assert_eq!(sim.clients[0].pilot.placement(), u32::MAX);
+    }
+
+    /// A late input applies at the very next tick boundary the sim runs, is counted as late, and
+    /// its `Actors` datagram tells that exact tick; an input stamped past the lead window is
+    /// refused and counted without applying.
+    #[test]
+    fn a_late_input_applies_at_the_next_tick_and_one_too_far_ahead_is_refused() {
+        use mork_core::protocol::{Tag, actors_in};
+
+        const FORWARD: MoveInput =
+            MoveInput { forward: 127, strafe: 0, yaw: 12_345, pitch: 0, jump: false, descend: false };
+        let options = test_options(|_| {});
+        let lead = u64::from(options.content.players.input_lead_ticks);
+        let seed = options.content.world.terrain_seed;
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        assert!(shared.gates[0].claim(Fingerprint([6; 32])));
+        let mut generator = Generator::new();
+        let mut tick = 0;
+        let mut step = |sim: &mut Sim| -> ActorsHeader {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            let mut actors = None;
+            while let Some(datagram) = shared.lanes[0].outbox.pop() {
+                let bytes = datagram.as_slice();
+                if bytes.first().copied().and_then(Tag::from_byte) == Some(Tag::Actors) {
+                    actors = Some(actors_in(bytes).expect("valid Actors datagram").0);
+                }
+            }
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut generator, test_worldgen(), seed, &options.blocks);
+            }
+            actors.expect("seated player receives an Actors datagram each tick")
+        };
+        for _ in 0..JOIN_TICKS {
+            step(&mut sim);
+        }
+        let actor = sim.clients[0].actor.expect("admitted");
+        let before = sim.actors.get(actor).expect("the actor stays").state;
+        assert!(sim_stats(&shared).steps_stalled < JOIN_TICKS, "the actor is stepping");
+
+        // Push an input stamped for tick 1, long before the next boundary `applied_at`.
+        let applied_at = JOIN_TICKS + 1;
+        let late = Input { seq: 1, placement: 0, tick: 1, input: FORWARD, hand: None, build: None, mode: None };
+        assert!(shared.lanes[0].inputs.push(late));
+        let header = step(&mut sim);
+        let after = sim.actors.get(actor).expect("the actor stays").state;
+        assert_eq!(header.tick, applied_at);
+        assert_eq!(header.applied_seq, 1, "the late input applied on the very next tick");
+        assert_eq!(header.applied_tick, applied_at, "the tick it applied at, not the tick it was stamped for");
+        assert_eq!(header.refused_seq, 0);
+        assert_eq!(sim_stats(&shared).inputs_late, 1, "the late input was counted");
+        assert_eq!(after.yaw, 12_345, "the late input turned the player on that tick");
+        assert_ne!(after.position, before.position, "the late input moved the player on that tick");
+
+        // An input stamped past the lead window is refused and never applies.
+        let next = applied_at + 1;
+        let too_far_tick = next + lead + 1;
+        let too_far = Input { seq: 2, tick: too_far_tick, input: MoveInput { yaw: 23_456, ..FORWARD }, ..late };
+        assert!(shared.lanes[0].inputs.push(too_far));
+        let mut header = step(&mut sim);
+        assert_eq!(header.tick, next);
+        assert_eq!(header.refused_seq, 2, "the input past the lead was refused");
+        assert_eq!(sim_stats(&shared).inputs_refused, 1, "the refused input was counted");
+        while header.tick < too_far_tick {
+            header = step(&mut sim);
+        }
+        let final_state = sim.actors.get(actor).expect("the actor stays").state;
+        assert_eq!(header.tick, too_far_tick);
+        assert_eq!(header.refused_seq, 2);
+        assert_eq!(header.applied_seq, 1, "the refused input never applied");
+        assert_eq!(header.applied_tick, applied_at);
+        assert_eq!(final_state.yaw, 12_345, "the refused input's yaw never applied");
     }
 
     /// A player who joins over a building, on whose roof an edit has built, stands on what was built
@@ -2333,7 +2403,7 @@ mod tests {
 
     #[test]
     fn a_stall_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
-        let (walk, counted) = walked(Building::Promptly, |tick, lead| tick + lead);
+        let (walk, counted, _) = walked(Building::Promptly, |tick, lead| tick + lead);
         assert!(counted.steps_stalled > 2 * u64::from(test_options(|_| {}).content.players.input_lead_ticks));
         assert_eq!(counted.inputs_refused, 0);
         assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");

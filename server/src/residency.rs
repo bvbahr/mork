@@ -76,7 +76,23 @@ struct Pending {
 /// The slots the sim hands chunks to the generation threads in, and takes them back from. The
 /// phase says whose a slot is, so the lock around its chunk is taken by one side at a time, but for
 /// the sim that waits on a thread that has not finished, which sleeps on it.
-pub(crate) struct Loads(Box<[LoadSlot]>);
+pub(crate) struct Loads {
+    slots: Box<[LoadSlot]>,
+    #[cfg(test)]
+    waiter: Waiter,
+}
+
+#[cfg(test)]
+struct Waiter {
+    state: Mutex<WaitState>,
+    changed: Condvar,
+}
+
+#[cfg(test)]
+struct WaitState {
+    waiting: Option<usize>,
+    stopped: bool,
+}
 
 struct LoadSlot {
     handoff: Handoff,
@@ -96,7 +112,11 @@ impl Loads {
             }),
             built: Condvar::new(),
         };
-        Self((0..slots).map(|_| slot()).collect())
+        Self {
+            slots: (0..slots).map(|_| slot()).collect(),
+            #[cfg(test)]
+            waiter: Waiter { state: Mutex::new(WaitState { waiting: None, stopped: false }), changed: Condvar::new() },
+        }
     }
 
     /// The bytes `slots` slots allocate.
@@ -105,7 +125,7 @@ impl Loads {
     }
 
     fn load(&self, slot: usize) -> MutexGuard<'_, Load> {
-        self.0[slot].load.lock().expect("a panic aborts the process, so no lock is ever poisoned")
+        self.slots[slot].load.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
     /// Generation thread: builds the chunk or column tops the sim left in the slot, and gives the
@@ -127,16 +147,53 @@ impl Loads {
             }
         }
         // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
-        self.0[slot].handoff.pass_to(Phase::Done);
-        self.0[slot].built.notify_all();
+        self.slots[slot].handoff.pass_to(Phase::Done);
+        self.slots[slot].built.notify_all();
     }
 
     /// Sim: blocks until the thread has built the chunk in the slot.
     fn wait_built(&self, slot: usize) {
         let mut load = self.load(slot);
-        while self.0[slot].handoff.phase() != Phase::Done {
-            load = self.0[slot].built.wait(load).expect("a panic aborts the process, so no lock is ever poisoned");
+        #[cfg(test)]
+        if self.slots[slot].handoff.phase() != Phase::Done {
+            self.note_waiting(slot);
         }
+        while self.slots[slot].handoff.phase() != Phase::Done {
+            load = self.slots[slot].built.wait(load).expect("a panic aborts the process, so no lock is ever poisoned");
+        }
+    }
+
+    #[cfg(test)]
+    fn note_waiting(&self, slot: usize) {
+        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
+        state.waiting = Some(slot);
+        drop(state);
+        self.waiter.changed.notify_all();
+    }
+
+    /// Test worker: waits for the sim to block in `wait_built`, returning the slot it waits on,
+    /// or `None` once `stop_waiting` ends the test.
+    #[cfg(test)]
+    pub(crate) fn next_waited(&self) -> Option<usize> {
+        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
+        loop {
+            if let Some(slot) = state.waiting.take() {
+                return Some(slot);
+            }
+            if state.stopped {
+                return None;
+            }
+            state = self.waiter.changed.wait(state).expect("a panic aborts the process, so no lock is ever poisoned");
+        }
+    }
+
+    /// Test cleanup: wakes a worker waiting in `next_waited` so its thread scope exits cleanly.
+    #[cfg(test)]
+    pub(crate) fn stop_waiting(&self) {
+        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
+        state.stopped = true;
+        drop(state);
+        self.waiter.changed.notify_all();
     }
 }
 
@@ -360,7 +417,7 @@ impl Residency {
         let target = LoadTarget::Chunk(pos);
         loads.load(slot).target = target;
         self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
-        loads.0[slot].handoff.pass_to(Phase::Queued);
+        loads.slots[slot].handoff.pass_to(Phase::Queued);
         jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
         true
     }
@@ -379,7 +436,7 @@ impl Residency {
         let target = LoadTarget::Column(col);
         loads.load(slot).target = target;
         self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
-        loads.0[slot].handoff.pass_to(Phase::Queued);
+        loads.slots[slot].handoff.pass_to(Phase::Queued);
         jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
         true
     }
@@ -394,7 +451,7 @@ impl Residency {
             if due > tick {
                 continue;
             }
-            if loads.0[slot].handoff.phase() != Phase::Done {
+            if loads.slots[slot].handoff.phase() != Phase::Done {
                 overruns += 1;
                 loads.wait_built(slot);
             }
@@ -421,7 +478,7 @@ impl Residency {
                 }
             }
             self.pending[slot] = None;
-            loads.0[slot].handoff.pass_to(Phase::Free);
+            loads.slots[slot].handoff.pass_to(Phase::Free);
         }
         overruns
     }
