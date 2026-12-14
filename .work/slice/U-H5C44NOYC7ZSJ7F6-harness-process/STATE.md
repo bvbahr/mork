@@ -113,3 +113,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S2 (U-V5IB2CVWOKTWZPID) and S3 (U-J7RBYGGXMEUBOO7L) started (b0d32542)
 - 2026-12-14 S2 harness-client-test-content merged (5cf96686) and closed: client-test on test content, guards from content plus one margin (run/guards.rs)
 - 2026-12-14 S3 harness-window (U-J7RBYGGXMEUBOO7L) merged (3d2d8195) and closed (69e2a060): window-smoke and window-play run in the harness on S2's guards; records naming the deleted scripts repointed
+- 2026-12-14 S4 window-ui merged (556e4160): harness run window-ui; measured d6cb2cd6 117 s of 151, others 3.9 %; CI 49354464080 suite 99 s
