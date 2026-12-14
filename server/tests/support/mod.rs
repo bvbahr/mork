@@ -1205,17 +1205,49 @@ pub fn level(
     floor: i32,
     headroom: i32,
 ) {
+    let columns: Vec<(i32, i32)> = xs.flat_map(|x| zs.clone().map(move |z| (x, z))).collect();
+    level_columns_with(server, &columns, floor, headroom, desk_requests_per_tick());
+}
+
+/// `level` on a server started on `laying_desk`, at the requests a tick its desk takes.
+pub fn lay_level(
+    server: &Server,
+    xs: std::ops::RangeInclusive<i32>,
+    zs: std::ops::RangeInclusive<i32>,
+    floor: i32,
+    headroom: i32,
+) {
+    let columns: Vec<(i32, i32)> = xs.flat_map(|x| zs.clone().map(move |z| (x, z))).collect();
+    lay_level_columns(server, &columns, floor, headroom);
+}
+
+/// `lay_level` over an explicit list of unedited `(x, z)` columns, so a later phase can widen a
+/// levelled area without re-editing columns an earlier phase already touched.
+pub fn lay_level_columns(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32) {
+    level_columns_with(server, columns, floor, headroom, desk_requests_per_tick() * LAYING_DESK_FACTOR);
+}
+
+fn level_columns_with(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32, callers: u32) {
     let (shared, seed) = (shared(), server_content().world.terrain_seed);
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
-    let columns = || xs.clone().flat_map(|x| zs.clone().map(move |z| (x, z)));
-    let ground: Vec<VoxelPos> = columns().map(|(x, z)| VoxelPos::new(x, floor, z)).filter(|&at| !solid(at)).collect();
-    let above: Vec<VoxelPos> = columns()
-        .flat_map(|(x, z)| (floor + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
-        .filter(|&at| solid(at))
+    let rock = rock();
+    let mut edits: Vec<(VoxelPos, MorkBlockId)> = columns
+        .iter()
+        .map(|&(x, z)| VoxelPos::new(x, floor, z))
+        .filter(|&at| !solid(at))
+        .map(|at| (at, rock))
         .collect();
-    fill(server, &ground, rock());
-    fill(server, &above, AIR);
+    edits.extend(
+        columns
+            .iter()
+            .flat_map(|&(x, z)| (floor + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
+            .filter(|&at| solid(at))
+            .map(|at| (at, AIR)),
+    );
+    if !edits.is_empty() {
+        ask_together(callers, &edits, |&(at, block)| server.edit(at, block).expect("the edit is allowed"));
+    }
 }
 
 /// The p99 the suite holds the ticks of a server ticking at `tick_hz` to, on the sim thread's CPU:

@@ -2,9 +2,9 @@
 //! test-seconds, the slowest tests, the tests added and removed, and the phases of the tests that
 //! report them, against main. It is read from the junit report nextest writes (.config/nextest.toml)
 //! and shown, not gated: one run's times are noisy, so a test's time is held against the median of
-//! main's runs, and the reader judges. The one gate is on the shared world's two tests, each held to
-//! a target pinned in a tracked file (`hold`), so that the phases added to them cannot drift their
-//! time up merge by merge.
+//! main's runs, and the reader judges. The one gate is on the tests held to a target pinned in a
+//! tracked file (`hold`, `.config/test-targets.txt`), so that the phases added to them cannot
+//! drift their time up merge by merge.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -340,24 +340,21 @@ mod tests {
     use std::collections::BTreeSet;
     use std::fmt::Write as _;
 
-    // Only the form used for the world binary: one test or a union of exact names.
-    fn world_tests(entry: &toml::Value) -> Option<BTreeSet<&str>> {
+    // Only the form used for exact mork-server overrides: one test or a union of exact names.
+    fn exact_server_tests(entry: &toml::Value) -> Option<(&str, BTreeSet<&str>)> {
         let filter = entry["filter"].as_str().expect("filter");
         let (binary, tests) = filter.split_once('&')?;
-        if binary.trim() != "binary_id(mork-server::world)" {
-            return None;
-        }
+        let binary = binary.trim().strip_prefix("binary_id(mork-server::")?.strip_suffix(')')?;
         let tests = tests.trim();
         let names = match tests.strip_prefix('(') {
-            Some(union) => union.strip_suffix(')').expect("world union"),
+            Some(union) => union.strip_suffix(')').expect("test union"),
             None => tests,
         };
-        Some(
-            names
-                .split('|')
-                .map(|s| s.trim().strip_prefix("test(=").and_then(|s| s.strip_suffix(')')).expect("exact test"))
-                .collect(),
-        )
+        let names = names
+            .split('|')
+            .map(|s| s.trim().strip_prefix("test(=").and_then(|s| s.strip_suffix(')')).expect("exact test"))
+            .collect();
+        Some((binary, names))
     }
 
     /// nextest accepts a filter that selects nothing. The ledger is held to the live test list by
@@ -366,24 +363,41 @@ mod tests {
     fn the_world_group_runs_the_targeted_tests_and_keeps_their_phases() {
         let config: toml::Table = include_str!("../../../.config/nextest.toml").parse().expect("nextest config");
         let ledger = include_str!("../../../server/tests/servers.txt");
+        let listed = |key: &str| ledger.lines().any(|line| line.split_whitespace().next() == Some(key));
         let held = targets(include_str!("../../../.config/test-targets.txt")).expect("checkout targets");
-        let mut targeted = BTreeSet::new();
+        let mut world_targeted = BTreeSet::new();
         for (test, _) in &held {
-            let Some(name) = test.strip_prefix("mork-server::world ") else { continue };
-            let key = format!("world::{name}");
-            assert!(ledger.lines().any(|line| line.split_whitespace().next() == Some(&key)), "{key} not listed");
-            targeted.insert(name);
+            let (binary, name) = test
+                .strip_prefix("mork-server::")
+                .and_then(|rest| rest.split_once(' '))
+                .unwrap_or_else(|| panic!("unexpected target {test}"));
+            let key = format!("{binary}::{name}");
+            assert!(listed(&key), "{key} not listed");
+            if binary == "world" {
+                world_targeted.insert(name);
+            }
         }
         let profiles = &config["profile"];
         let overrides = |profile: &str| profiles[profile]["overrides"].as_array().expect("overrides").iter();
+        for profile in ["default", "suite"] {
+            for entry in overrides(profile) {
+                if let Some((binary, names)) = exact_server_tests(entry) {
+                    for name in names {
+                        let key = format!("{binary}::{name}");
+                        assert!(listed(&key), "{profile} override names unlisted test {key}");
+                    }
+                }
+            }
+        }
         let group = overrides("default")
             .find(|s| s.get("test-group").and_then(toml::Value::as_str) == Some("world"))
             .expect("world group");
-        assert!(targeted.contains("viewer"));
-        assert_eq!(world_tests(group), Some(targeted));
+        assert!(world_targeted.contains("viewer"));
+        assert_eq!(exact_server_tests(group), Some(("world", world_targeted)));
         assert_eq!(group["junit"]["store-success-output"].as_bool(), Some(true));
-        let viewer =
-            overrides("suite").find(|s| world_tests(s) == Some(BTreeSet::from(["viewer"]))).expect("viewer override");
+        let viewer = overrides("suite")
+            .find(|s| exact_server_tests(s) == Some(("world", BTreeSet::from(["viewer"]))))
+            .expect("viewer override");
         let threads = profiles["suite"]["test-threads"].as_integer().expect("suite parallelism");
         let required = viewer.get("threads-required").and_then(toml::Value::as_integer);
         assert_eq!(required, Some(threads - 1), "leave one place beside viewer");
