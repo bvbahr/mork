@@ -42,6 +42,7 @@ Merged on main; deploy frame-build and scenario-world from the merge commit on t
 - Local software-rendered data point `MORK_SOFTWARE_RENDER=1 MORK_RUN_DIR=/scratch/agent1/mork/U-TLC3F3CCFHLA7CND/frame-build scripts/frame-players.sh build`: exit 0 (gates pass), `mark connect-to-settled: 8313.406 ms`, `settled: at server tick 597, 202 ticks heard`; seats 5–7 settled at ticks 402, 432, 497 (all with `mark connect-to-settled` and `settled:`); `settling walk stationary:` + `settling refetches:` printed; exactly 1 `^builds predicted: ` line (`sent 48, judged 48 landed / 0 denied / 0 unjudged, outcomes 48 landed, overlays 53, remeshes 1152, slots peak 2, waits 0 (total 0 us, max 0 us)`); `refetches: chunks 1, columns 1, digests differing 0`; `walk stationary:` stalls 2, fallbacks 1 entered / 1 left; `worker-latency` p99 11648..11775 us.
 - Local software-rendered `MORK_SOFTWARE_RENDER=1 MORK_RUN_DIR=/scratch/agent1/mork/U-TLC3F3CCFHLA7CND/frame-eyes scripts/frame-players.sh eyes`: exit 0, zero `settled` lines in client or seat logs.
 - Review 1 (carbon): fix first, 0 Must, 1 Should (spent-claim walk left WalkReport::clear's moving seed untested), 2 Nit; all fixed in fb7d0abe with mutation trials failing then passing
+- Merged as 7d95b930: check, analysis, test (suite 92 s of 151) and dp check pass on the merged result
 
 ## Harvest
 - [ ] perf: frame-build now reads builds, waits and frame time over a settled window: `connect-to-settled` (coarse view meshed, near meshed latched, replay live) plus 600 ticks. Before, it read a whole visit that was 38–53 % join.
