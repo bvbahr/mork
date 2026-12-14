@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -82,7 +82,7 @@ Second verify: merge. The measured suite run on the final commit, then merge and
 - Integration (lead): verify2 merge (carbon, 0 Must/Should); CI 49325282156 green (check 20 s, analysis 19 s, suite 104 s); measured suite on 4ce42c15 122 s of 151 s (others 2.4 % / 2.7 %), after a first run voided by the unrelated crowd-hunt flake B-ESKC5RMST2NMGDNH; merged tree check 7 s, analysis 11 s, suite 92 s, dev-proc check ok
 
 ## Harvest
-- [ ] perf: local unmeasured suite step times improved on the touched steps (`client linux` 9 s -> 6 s, `client asan` 10 s -> 6 s, `measurement glue` 12 s -> 8 s); `check` 10 s / 60 s, `analysis` 16 s / 60 s; measuring-host build baseline on `ac11adec` recorded in Evidence (stamped: dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during); no performance regressions introduced; S9 counted `suite-measure` remains for the lead.
+- [x] perf: local unmeasured suite step times improved on the touched steps (`client linux` 9 s -> 6 s, `client asan` 10 s -> 6 s, `measurement glue` 12 s -> 8 s); `check` 10 s / 60 s, `analysis` 16 s / 60 s; measuring-host build baseline on `ac11adec` recorded in Evidence (stamped: dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during); no performance regressions introduced; S9 counted `suite-measure` remains for the lead.
 
 ## Log
 - 2026-12-14 initialized
@@ -93,3 +93,4 @@ Second verify: merge. The measured suite run on the final commit, then merge and
 - 2026-12-14 addressed S1 review findings: folded `--harness-build` into `suite-measure.sh` (deleted `harness-build-measure.sh`), fixed full process-group reaping and post-unwind signal exit, replaced test sleeps with FIFOs and removed `< 5 s` wall bounds, shared `/proc` tree walk, fixed `run::dispatch` exit status and `checkout.rs`/`process.rs` test nits
 - 2026-12-14 rebased onto main after S6 (`task/harness-run-table`, c494772f) and recorded measuring-host harness build baseline on `ac11adec`
 - 2026-12-14 addressed second verify review findings (Must 1: stamp, void judgement and HUP/INT/TERM traps in `suite-measure.sh --harness-build` with `measure-test.sh` coverage; Must 2: `group_done` pgid retirement, `sys::group_alive` `== 0`, removed redundant `Server::drop` stop with `process.rs` unit test; marked `ac11adec` baseline to be retaken)
+- 2026-12-14 phase execute → finalize

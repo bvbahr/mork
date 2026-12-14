@@ -61,7 +61,7 @@ Order and parallelism: S1 and S6 first, in parallel; they share main.rs's USAGE,
 measure-test.sh (different cases), so the second to merge rebases. Then S2 and S3 in parallel, then S4 and S5 in
 parallel, then S7, then S8, then S9.
 
-- [ ] **S1. The supervisor, and client-test on it.**
+- [x] **S1. The supervisor, and client-test on it.** Merged as `693596ec`.
   - Moves: scripts/client-test.sh, whole, behaviour unchanged (same sets, same scenarios), so the port is diffable.
   - Adds to the harness:
     - `sys`: kill of a process group, a `sigaction` for HUP, INT and TERM that sets a flag the waits check, and

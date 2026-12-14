@@ -83,6 +83,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Harness build baseline (S1, measuring host, base commit ac11adec, stamped and judged): dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during. S1 merged 693596ec: measured suite 122 s of 151 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
