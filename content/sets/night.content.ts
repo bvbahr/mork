@@ -1,4 +1,4 @@
-// Night evidence (scripts/sky.sh night): the window runs' short view distance, its world started at midnight,
+// Night evidence (`harness run sky-night`): the window runs' short view distance, its world started at midnight,
 // so the open sky is the moon's and caves are black; day.content.ts is the same at noon.
 import { change } from '../lib/overlay.ts';
 import shortViewDistance from './short-view-distance.content.ts';

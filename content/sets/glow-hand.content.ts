@@ -1,5 +1,5 @@
 // glow.content.ts with a second, dimmer glowstick of another colour in the kit's second slot, which the watched
-// player takes into its hand (scripts/glow.sh glow-hand): its amber pad, smaller than glow's green one, shows the
+// player takes into its hand (`harness run glow-hand`): its amber pad, smaller than glow's green one, shows the
 // change of hand, while the spawn kit holds one light alone.
 import { ids } from '../packs.ts';
 import { added, change } from '../lib/overlay.ts';

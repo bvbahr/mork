@@ -43,6 +43,8 @@ const WINDOW_TITLE: &str = "mork";
 pub struct ViewTiming {
     pub camera_path: Duration,
     pub measure_span: Option<Duration>,
+    pub viewpoints: u32,
+    pub check_settle_frames: u32,
 }
 
 impl ViewTiming {
@@ -50,15 +52,23 @@ impl ViewTiming {
     pub fn read(content_dir: &Path) -> Result<Self, String> {
         let view_path = content_dir.join("view.json");
         let view = read_json(&view_path)?;
-        let (camera_path, viewpoints) = camera_path_span(&view, &view_path)?;
+        let (camera_path, viewpoints, check_settle_frames) = camera_path_span(&view, &view_path)?;
         let measure_span = measure_window_span(viewpoints, &view_path)?;
-        Ok(Self { camera_path, measure_span })
+        let viewpoint_count = u32::try_from(viewpoints.len())
+            .map_err(|_| format!("harness: too many camera.viewpoints in {}", view_path.display()))?;
+        Ok(Self { camera_path, measure_span, viewpoints: viewpoint_count, check_settle_frames })
     }
 
     /// Span of a viewpoint-flying windowed visit before adding `GUARD_MARGIN`: the longest of its
     /// ticks over tick rate and `view.json`'s camera-path / measured-window spans.
     pub fn viewpoint_span(&self, ticks: u64, tick_hz: u32) -> Duration {
         ticks_span(ticks, tick_hz).max(self.camera_path).max(self.measure_span.unwrap_or(Duration::ZERO))
+    }
+
+    /// Additional span for a light-check run: each viewpoint may wait up to
+    /// `check_settle_frames` frames at `frame` per frame to settle.
+    pub fn check_settle_span(&self, frame: Duration) -> Duration {
+        frame.saturating_mul(self.viewpoints.saturating_mul(self.check_settle_frames))
     }
 }
 
@@ -68,7 +78,7 @@ pub fn play_hold(client: ClientTiming, server: ServerTiming) -> Duration {
     Duration::from_secs(client.visit_ticks.div_ceil(u64::from(server.tick_hz)) + 1)
 }
 
-fn camera_path_span<'a>(view: &'a Value, view_path: &Path) -> Result<(Duration, &'a [Value]), String> {
+fn camera_path_span<'a>(view: &'a Value, view_path: &Path) -> Result<(Duration, &'a [Value], u32), String> {
     let camera = view
         .get("camera")
         .and_then(Value::as_object)
@@ -77,6 +87,13 @@ fn camera_path_span<'a>(view: &'a Value, view_path: &Path) -> Result<(Duration, 
         .get("travel_ms")
         .and_then(Value::as_u64)
         .ok_or_else(|| format!("harness: missing or non-integer camera.travel_ms in {}", view_path.display()))?;
+    let check_settle_frames = camera
+        .get("check_settle_frames")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| {
+            format!("harness: missing or non-integer camera.check_settle_frames in {}", view_path.display())
+        })?;
     let viewpoints = camera
         .get("viewpoints")
         .and_then(Value::as_array)
@@ -92,7 +109,7 @@ fn camera_path_span<'a>(view: &'a Value, view_path: &Path) -> Result<(Duration, 
     }
     let travels = u64::try_from(viewpoints.len().saturating_sub(1)).unwrap_or(u64::MAX);
     total_ms = total_ms.saturating_add(travels.saturating_mul(travel_ms));
-    Ok((Duration::from_millis(total_ms), viewpoints.as_slice()))
+    Ok((Duration::from_millis(total_ms), viewpoints.as_slice(), check_settle_frames))
 }
 
 fn measure_window_span(viewpoints: &[Value], view_path: &Path) -> Result<Option<Duration>, String> {
@@ -327,14 +344,12 @@ pub enum DisplayTarget {
     /// Virtual X server started and owned by the harness (`MORK_DISPLAY=""`).
     Xvfb,
     /// Real X display named by `MORK_DISPLAY`.
-    #[allow(dead_code)] // Used by S7/S8 runs that draw on MORK_DISPLAY.
     Real(String),
 }
 
 impl DisplayTarget {
     /// Resolves the display target from the environment so headless runs stay on Xvfb unless a
     /// real display is requested.
-    #[allow(dead_code)] // Used by S7/S8 runs.
     pub fn from_env() -> Self {
         match std::env::var("MORK_DISPLAY") {
             Ok(display) if !display.is_empty() => Self::Real(display),
@@ -389,6 +404,7 @@ impl WindowClient {
         let _ = fs::remove_dir_all(&player_dir);
 
         let mut command = Command::new(layout.window_client_binary());
+        command.env_remove("vblank_mode");
         command.arg("--content").arg(options.content).arg("--player").arg(&player_dir);
         match &options.assets {
             Assets::Default => {
@@ -614,7 +630,7 @@ DP-1 connected 2560x1440+1920+0
         fs::write(dir.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).unwrap();
         fs::write(
             dir.join("view.json"),
-            r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500},{"hold_ms":1500},{"hold_ms":1500},{"hold_ms":1500}]}}"#,
+            r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500},{"hold_ms":1500},{"hold_ms":1500},{"hold_ms":1500}]}}"#,
         )
         .unwrap();
 
@@ -623,7 +639,15 @@ DP-1 connected 2560x1440+1920+0
         let view = ViewTiming::read(dir).unwrap();
         assert_eq!(client, ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(30) });
         assert_eq!(server, ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) });
-        assert_eq!(view, ViewTiming { camera_path: Duration::from_millis(13_500), measure_span: None });
+        assert_eq!(
+            view,
+            ViewTiming {
+                camera_path: Duration::from_millis(13_500),
+                measure_span: None,
+                viewpoints: 4,
+                check_settle_frames: 120,
+            }
+        );
 
         let hold = play_hold(client, server);
         assert_eq!(hold, Duration::from_secs(2));
@@ -647,7 +671,7 @@ DP-1 connected 2560x1440+1920+0
         // Measured last viewpoint (`camera.viewpoints[last].measure`).
         fs::write(
             dir.join("view.json"),
-            r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500},{"hold_ms":1500,"measure":{"warmup_ms":3000,"window_ms":20000,"least_frames":1200,"longest_ms":60000}}]}}"#,
+            r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500},{"hold_ms":1500,"measure":{"warmup_ms":3000,"window_ms":20000,"least_frames":1200,"longest_ms":60000}}]}}"#,
         )
         .unwrap();
         let measured = ViewTiming::read(dir).unwrap();
@@ -657,7 +681,7 @@ DP-1 connected 2560x1440+1920+0
         // Null `measure` is treated as unmeasured.
         fs::write(
             dir.join("view.json"),
-            r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500,"measure":null}]}}"#,
+            r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500,"measure":null}]}}"#,
         )
         .unwrap();
         let unmeasured = ViewTiming::read(dir).unwrap();
@@ -671,15 +695,23 @@ DP-1 connected 2560x1440+1920+0
 
         let bad_cases = [
             ("{}", "missing camera"),
-            (r#"{"camera":{"travel_ms":"fast","viewpoints":[{"hold_ms":1500}]}}"#, "camera.travel_ms"),
-            (r#"{"camera":{"travel_ms":2500,"viewpoints":[]}}"#, "camera.viewpoints"),
-            (r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":"bad"}]}}"#, "hold_ms"),
             (
-                r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500,"measure":{"warm_up_ms":3000,"longest_ms":60000}}]}}"#,
+                r#"{"camera":{"travel_ms":"fast","check_settle_frames":120,"viewpoints":[{"hold_ms":1500}]}}"#,
+                "camera.travel_ms",
+            ),
+            (r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500}]}}"#, "camera.check_settle_frames"),
+            (
+                r#"{"camera":{"travel_ms":2500,"check_settle_frames":"120","viewpoints":[{"hold_ms":1500}]}}"#,
+                "camera.check_settle_frames",
+            ),
+            (r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[]}}"#, "camera.viewpoints"),
+            (r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":"bad"}]}}"#, "hold_ms"),
+            (
+                r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500,"measure":{"warm_up_ms":3000,"longest_ms":60000}}]}}"#,
                 "measure.warmup_ms",
             ),
             (
-                r#"{"camera":{"travel_ms":2500,"viewpoints":[{"hold_ms":1500,"measure":{"warmup_ms":3000,"longest_ms":"60000"}}]}}"#,
+                r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500,"measure":{"warmup_ms":3000,"longest_ms":"60000"}}]}}"#,
                 "measure.longest_ms",
             ),
         ];

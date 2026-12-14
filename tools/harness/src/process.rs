@@ -56,7 +56,7 @@ impl Drop for Supervisor {
 }
 
 /// Ends and reaps any remaining descendants of this process.
-fn reap_descendants(grace: Duration) {
+pub(crate) fn reap_descendants(grace: Duration) {
     while sys::try_wait_any().is_some() {}
     let me = std::process::id();
     let mut left = descendants_of(me);
@@ -257,6 +257,14 @@ impl Process {
             return Ok(Some(status));
         }
         Ok(None)
+    }
+
+    /// Non-blocking liveness poll: true while the child process has not exited.
+    pub(crate) fn running(&mut self) -> bool {
+        if self.reaped {
+            return false;
+        }
+        matches!(self.poll_exit(), Ok(None))
     }
 
     /// Waits up to `deadline` for a condition over the whole CR-stripped log to hold. Stops at
@@ -576,17 +584,23 @@ mod tests {
     fn process_stop_ends_surviving_group_member_after_leader_already_exited() {
         let work = Work::new("leader-exited-member-alive");
         let log = work.file("out.log");
+        let (ready, _hold) = work.fifo("ready");
         let mut command = Command::new("sh");
-        command.args(["-c", "sh -c 'echo bg $$; exec sleep 60' & exit 0"]);
+        command.args([
+            "-c",
+            &format!(
+                "sh -c 'echo bg $$; echo $$ > \"{}\"; exec sleep 60' & read x < '{}'; exit 0",
+                ready.display(),
+                ready.display()
+            ),
+        ]);
         let mut proc = Process::spawn_logged(&mut command, &log).unwrap().with_grace(Duration::from_millis(150));
         let outcome = proc.wait_within(Duration::from_secs(5)).unwrap();
         assert!(matches!(outcome, WaitOutcome::Exited(status) if status.success()), "leader did not exit cleanly");
-        let LineWait::Found(bg_pid) = proc
-            .wait_for_line(&log, Duration::from_secs(5), |line| line.strip_prefix("bg ").map(str::to_owned))
-            .unwrap()
-        else {
-            panic!("background group member never announced its pid");
-        };
+        let bg_pid = read_log(&log)
+            .lines()
+            .find_map(|line| line.strip_prefix("bg ").map(str::to_owned))
+            .expect("background group member announced its pid before leader exited");
         assert!(Path::new(&format!("/proc/{bg_pid}")).exists(), "member {bg_pid} running after leader exited");
         drop(proc);
         assert!(!Path::new(&format!("/proc/{bg_pid}")).exists(), "group member {bg_pid} survived drop");

@@ -115,22 +115,21 @@ budget_run_display() {
 }
 
 # The gate, the one way a run in the harness's table waits and is judged (D-V5L3RY3OGNJDL3DT), which
-# the frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and
-# scenarios.sh's parts: budget_run_wait before its stamp begins, budget_run_verdict once its stamp
-# has ended (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's
-# client drew with (the harness's, tools/harness/src/verdict.rs). bundle-run.sh refuses a run that
-# draws with no display before either (budget_run_display). The wait, the verdict and the answer
-# bundle-run.sh writes into the run's logs (budget_run_tell, which deploy.sh holds by `harness
-# logs-hold`) all read the same run table in tools/harness/src/runs.rs, so a run moved in or out of
-# the measurements moves its wait, its lock and its verdict together. The runs that keep no stamp,
-# pitch.sh, walkers.sh, action.sh, first-person.sh and client-test, measure nothing and meet the
-# gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw are
-# refused with no display there too, as by their own display_needed; with no stamp, no verdict
-# checks what drew them. Each stamped script ends its server (env.sh's server_end) and its stamp
-# whatever its client did, and is judged before its client's or its server's failure fails it, so
-# that a measurement that did not hold reads as void: a server, player or client that did not start
-# among them (server_start, player_join and window_client fail rather than end the script), and
-# nothing else ends the script between its stamp's begin and its end.
+# the harness's frame check runs (tools/harness/src/run/gate.rs), the shell frame runs (frames.sh),
+# ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's parts: budget_run_wait
+# before its stamp begins, budget_run_verdict once its stamp has ended (`harness stamp-end`) and its
+# numbers are out, which also checks what a drawn run's client drew with (the harness's,
+# tools/harness/src/verdict.rs). bundle-run.sh refuses a run that draws with no display before either
+# (budget_run_display). The wait, the verdict and the answer bundle-run.sh writes into the run's logs
+# (budget_run_tell, which deploy.sh holds by `harness logs-hold`) all read the same run table in
+# tools/harness/src/runs.rs, so a run moved in or out of the measurements moves its wait, its lock and
+# its verdict together. The runs that keep no stamp, pitch.sh, walkers.sh, action.sh, first-person.sh
+# and client-test, measure nothing and meet the gate in bundle-run.sh: their answer told, the lock
+# taken without the wait. The ones that draw are refused with no display there too, as by their own
+# display_needed; with no stamp, no verdict checks what drew them. Each stamped run ends its server
+# and its stamp whatever its client did, and is judged before its client's or its server's failure
+# fails it, so that a measurement that did not hold reads as void: a server, player or client that did
+# not start among them, and nothing else ends the run between its stamp's begin and its end.
 
 # budget_run_wait <run> [<lock file>]: before the run's stamp begins. A run that measures waits for a
 # quiet host (`harness run-wait`, by the limits mise.toml sets, which a bundle carries in its

@@ -9,22 +9,37 @@
 
 use std::io::Write;
 
+use crate::run::frame_run::{self, FrameRun};
 use crate::{Done, Exit, verdict};
+
+/// How a run in `TABLE` executes: through a shell script (until moved) or directly in the harness
+/// as a frame check/evidence run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Script,
+    Frames(&'static FrameRun),
+}
 
 /// One named run in the table: its name, whether it is a measurement, whether it opens a window to
 /// draw (so `MORK_SOFTWARE_RENDER=1` without `MORK_DISPLAY` draws it in software, which measures
-/// nothing of the GPU, and without either it is refused), and whether the results store keeps it.
+/// nothing of the GPU, and without either it is refused), whether the results store keeps it, and
+/// how it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
     pub name: &'static str,
     pub measures: bool,
     pub drawn: bool,
     pub recorded: bool,
+    pub how: How,
 }
 
 impl Run {
     const fn entry(name: &'static str, measures: bool, drawn: bool, recorded: bool) -> Self {
-        Self { name, measures, drawn, recorded }
+        Self { name, measures, drawn, recorded, how: How::Script }
+    }
+
+    const fn frames(name: &'static str, def: &'static FrameRun) -> Self {
+        Self { name, measures: false, drawn: true, recorded: false, how: How::Frames(def) }
     }
 
     /// Whether this run measures in the environment given (`MORK_DISPLAY`, and whether
@@ -39,7 +54,9 @@ impl Run {
     }
 }
 
-/// Every named run, in the order `bundle-run.sh --list` prints them.
+/// Every named run, in the order `bundle-run.sh --list` prints them. The 19 frame check and
+/// evidence runs (`How::Frames`) run directly through `harness run <name>` (`run/frame_run.rs`);
+/// the rest remain `How::Script` until S7b/S8.
 ///
 /// `doll-grounded`, `pitch`, `walkers`, `action` and `first-person` are evidence of the doll (its
 /// size against the world, its pitch, its gait as others see it, its strike, itself seen from its
@@ -72,29 +89,29 @@ pub const TABLE: &[Run] = &[
     Run::entry("frame-beam-glow-near", true, true, false),
     Run::entry("crowd", true, true, false),
     // Drawn evidence and checks.
-    Run::entry("doll-grounded", false, true, false),
+    Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::entry("pitch", false, true, false),
     Run::entry("walkers", false, true, false),
     Run::entry("action", false, true, false),
     Run::entry("first-person", false, true, false),
-    Run::entry("sky-day", false, true, false),
-    Run::entry("sky-night", false, true, false),
-    Run::entry("sky-day-enclosed", false, true, false),
-    Run::entry("sky-night-enclosed", false, true, false),
-    Run::entry("glow", false, true, false),
-    Run::entry("glow-unlit", false, true, false),
-    Run::entry("glow-cave", false, true, false),
-    Run::entry("glow-cave-unlit", false, true, false),
-    Run::entry("glow-cave-day", false, true, false),
-    Run::entry("glow-hand", false, true, false),
-    Run::entry("glow-beam", false, true, false),
-    Run::entry("glow-beam-own", false, true, false),
-    Run::entry("glow-beam-coarse", false, true, false),
-    Run::entry("glow-beam-own-coarse", false, true, false),
-    Run::entry("coarse-look-48", false, true, false),
-    Run::entry("coarse-look-32", false, true, false),
-    Run::entry("darkened-terrain", false, true, false),
-    Run::entry("darkened-actors", false, true, false),
+    Run::frames("sky-day", &frame_run::SKY_DAY),
+    Run::frames("sky-night", &frame_run::SKY_NIGHT),
+    Run::frames("sky-day-enclosed", &frame_run::SKY_DAY_ENCLOSED),
+    Run::frames("sky-night-enclosed", &frame_run::SKY_NIGHT_ENCLOSED),
+    Run::frames("glow", &frame_run::GLOW),
+    Run::frames("glow-unlit", &frame_run::GLOW_UNLIT),
+    Run::frames("glow-cave", &frame_run::GLOW_CAVE),
+    Run::frames("glow-cave-unlit", &frame_run::GLOW_CAVE_UNLIT),
+    Run::frames("glow-cave-day", &frame_run::GLOW_CAVE_DAY),
+    Run::frames("glow-hand", &frame_run::GLOW_HAND),
+    Run::frames("glow-beam", &frame_run::GLOW_BEAM),
+    Run::frames("glow-beam-own", &frame_run::GLOW_BEAM_OWN),
+    Run::frames("glow-beam-coarse", &frame_run::GLOW_BEAM_COARSE),
+    Run::frames("glow-beam-own-coarse", &frame_run::GLOW_BEAM_OWN_COARSE),
+    Run::frames("coarse-look-48", &frame_run::COARSE_LOOK_48),
+    Run::frames("coarse-look-32", &frame_run::COARSE_LOOK_32),
+    Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),
+    Run::frames("darkened-actors", &frame_run::DARKENED_ACTORS),
     // Other drawn measurements.
     Run::entry("dig", true, true, false),
     Run::entry("ui-screen", true, true, false),

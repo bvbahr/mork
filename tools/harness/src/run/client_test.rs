@@ -15,14 +15,11 @@ use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, server_span,
     ticks_span, visit_span,
 };
-use crate::server::{DataDir, Player, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions};
+use crate::server::{DataDir, Player, SEATED_TICKS, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions};
 use crate::{Done, Exit};
 
 /// Short visit length passed via `--ticks` for the session lifecycle checks.
 const VISIT_TICKS: u64 = 10;
-
-/// Long visit length for a seated player that stays connected until killed by the scenario.
-const SEATED_TICKS: &str = "1000000";
 
 /// Temporary directory removed on drop so failed or signalled runs leave no server data behind.
 struct TempDir(PathBuf);

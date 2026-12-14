@@ -1,6 +1,6 @@
-// Carried light in a cave (scripts/glow.sh glow-cave): glow.content.ts's watched player with the glowstick, spawned
+// Carried light in a cave (`harness run glow-cave`): glow.content.ts's watched player with the glowstick, spawned
 // instead at voxel column (-311, 356) of the shipped world's terrain seed, on the lip of a pit whose floor runs
-// on +z into a tunnel under rock. A player stands where it spawns, under the open sky, so glow.sh has it walk
+// on +z into a tunnel under rock. A player stands where it spawns, under the open sky, so the run has it walk
 // forward (+z, the way a new player faces): it drops into the pit and walks on until the tunnel, three voxels
 // wide there, stops it at about z 190.7 m, feet at -18 m, some nine seconds in, where no sky light reaches its
 // eye or the air for a voxel round it, as core's movement and the lit world found it. The viewpoints are in the

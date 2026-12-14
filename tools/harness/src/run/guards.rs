@@ -11,6 +11,11 @@ use serde_json::Value;
 /// guard, sized for Wine and `ASan` on a loaded host.
 pub const GUARD_MARGIN: Duration = Duration::from_secs(30);
 
+/// Slowest frame a software-rendered check run is allowed when sizing its light-check settle
+/// window: a local llvmpipe glow run at 1280x720 had `frame-interval [wall]` p99 about 168 ms and
+/// max 186 ms, so 1 s is more than 5x the worst seen.
+pub const SLOWEST_DRAWN_FRAME: Duration = Duration::from_secs(1);
+
 /// Timing fields read from a compiled content set's `client.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientTiming {

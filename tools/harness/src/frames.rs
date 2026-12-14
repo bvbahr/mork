@@ -2,8 +2,9 @@
 //! limits, synced and unsynced frame-interval gates (`D-5Z5Q2DZOX7OJWKY5`), session-held shot
 //! checks, and light-check coverage (`D-XDQ52J3CWCCNGQVL`).
 //!
-//! Called by `scripts/frames.sh` via `harness frames judge` (and `pitch.sh`, `walkers.sh`,
-//! `action.sh` via `harness frames held`) until S7/S8 move their supervision into the harness.
+//! Called in-process by `run/frame_run.rs` for the frame check and evidence runs, and by
+//! `scripts/frames.sh` via `harness frames judge` (and `pitch.sh`, `walkers.sh`, `action.sh` via
+//! `harness frames held`) until S7b/S8 move the remaining scripts into the harness.
 
 use std::fs;
 use std::io::Write;
@@ -217,7 +218,7 @@ pub fn judge(options: &JudgeOptions<'_>, out: &mut dyn Write) -> Done {
 /// Testable core of `judge`, taking the display, lock, load limit and refresh-rate lookup as
 /// explicit inputs instead of reading process environment variables or spawning `xrandr`.
 #[allow(clippy::too_many_arguments)]
-fn judge_with(
+pub(crate) fn judge_with(
     options: &JudgeOptions<'_>,
     entry: runs::Run,
     display: &str,

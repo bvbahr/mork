@@ -1,4 +1,4 @@
-// Unlit evidence by night (scripts/sky.sh night-enclosed): day-enclosed.content.ts's tunnel in night.content.ts's
+// Unlit evidence by night (`harness run sky-night-enclosed`): day-enclosed.content.ts's tunnel in night.content.ts's
 // midnight world.
 import { change } from '../lib/overlay.ts';
 import night from './night.content.ts';

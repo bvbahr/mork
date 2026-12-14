@@ -1,9 +1,11 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
-# What the frame runs share (frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, darkened.sh, dig.sh,
-# doll-grounded.sh, glow.sh, sky.sh, ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server,
+# What the shell frame runs share (frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, dig.sh,
+# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server,
 # judged under D-NBONQOCRU2UWE2FN's gates by `harness frames judge` (tools/harness/src/frames.rs) and reported under
-# the run's stamp. pitch.sh, walkers.sh and action.sh, which judge no frames, seat the players they watch with
-# frames_seat and shoot their visit with frames_shoot. It sources budget.sh for each of them.
+# the run's stamp. The check and evidence runs (doll-grounded, glow*, sky-*, darkened-*, coarse-look-*)
+# live in tools/harness/src/run/frame_run.rs. pitch.sh, walkers.sh and action.sh, which judge no frames,
+# seat the players they watch with frames_seat and shoot their visit with frames_shoot. It sources budget.sh
+# for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -25,13 +27,6 @@
 # its camera flies the path and it draws actors. frames_eyes=1, set before the call, has the windowed
 # client see from its player's eyes instead (--eyes), its own body drawn below them, as play sees; it
 # flies no viewpoint, and shoots the world from the eyes once it has heard its ticks, its session held.
-#
-# frames_check=1, set before the call, makes it a check run: the client judges each viewpoint's shot
-# by the never-darker check (client/src/light_check.h) and fails on a pixel darker than the sim, a frame
-# that proves too little or a viewpoint never judged (window_main.c's check_failure); each shot's counts
-# are reported, and a shot without them, or a set judging none of the pixels frames_check_needs names,
-# fails the run (`frames::check_light`). frames_check_darken=terrain|actors darkens that part's light on
-# purpose, which darkened.sh runs to see the check fail.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
@@ -149,9 +144,6 @@ frames_run() {
         unsynced) vblank_mode=0; export vblank_mode ;;
         *) echo "frames_run: '$frames_sync' is neither synced nor unsynced" >&2; exit 2 ;;
     esac
-    if [ "${frames_check:-0}" = 1 ]; then
-        set -- --check-light ${frames_check_darken:+--check-darken "$frames_check_darken"} "$@"
-    fi
     # Whatever can end the run is settled before its stamp begins, which only its verdict follows
     # (frames_judge): the visit's assets too, which frames_shoot would refuse once the stamp had begun.
     assets_needed "$frames_name"
@@ -213,13 +205,6 @@ frames_judge() {
     [ "$frames_ticks" != window ] || mode=window
     local args=()
     [ "${frames_eyes:-0}" != 1 ] || args+=(--eyes)
-    if [ "${frames_check:-0}" = 1 ]; then
-        args+=(--check)
-        local need
-        for need in ${frames_check_needs:-}; do
-            args+=(--need "$need")
-        done
-    fi
     local timing
     for timing in ${frames_reported_on_work:-}; do
         args+=(--on-work "$timing")

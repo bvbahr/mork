@@ -118,6 +118,14 @@ impl Layout {
         }
     }
 
+    pub fn client_identity(&self, variant: Variant) -> PathBuf {
+        self.variant_dir(variant).join("identity")
+    }
+
+    pub fn server_identity(&self, variant: Variant) -> PathBuf {
+        self.server_binary(variant).parent().expect("server binary has a parent directory").join("identity")
+    }
+
     pub fn content_root(&self) -> PathBuf {
         self.out.join("content")
     }

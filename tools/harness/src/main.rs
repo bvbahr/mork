@@ -155,6 +155,7 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                post-session viewpoint culling and parsing its report lines
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile
+  run <frame check run>        runs a frame check or evidence run from the run table through the stamped-run gate
   frames judge <name> <stamp> <status> <client-log> <server-log> <window|ticks> <synced|unsynced> <render-path> [--eyes] [--check [--need <kind>]...] [--on-work <timing>]...
                                judges a finished frame run's stamp, window, timings, shots and light check
   frames held <client-log> [--eyes]

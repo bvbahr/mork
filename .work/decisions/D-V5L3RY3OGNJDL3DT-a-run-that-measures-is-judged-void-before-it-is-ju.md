@@ -17,6 +17,7 @@ refs:
   - scripts/env.sh#window_fresh
   - tools/harness/src/runs.rs
   - tools/harness/src/stamp.rs
+  - tools/harness/src/run/gate.rs
 ---
 
 # D-V5L3RY3OGNJDL3DT A run that measures is judged void before it is judged failed, through one gate

@@ -207,6 +207,8 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
             printf 'client %s %s\n' "$v" "$(client_binary "$v")"
             printf 'other %s %s\n' "$v" "$(other_digest_client_binary "$v")"
             printf 'server %s %s\n' "$v" "$(server_binary "$v")"
+            printf 'client_identity %s %s\n' "$v" "$(client_identity "$v")"
+            printf 'server_identity %s %s\n' "$v" "$(server_identity "$v")"
         done
         printf 'content %s\n' "$content_root"
         printf 'assets %s\n' "$assets_dir"
@@ -245,6 +247,8 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
         assert_eq!(seen[&format!("client:{v}")], layout.client_binary(variant).to_str().unwrap());
         assert_eq!(seen[&format!("other:{v}")], layout.other_digest_client_binary(variant).to_str().unwrap());
         assert_eq!(seen[&format!("server:{v}")], layout.server_binary(variant).to_str().unwrap());
+        assert_eq!(seen[&format!("client_identity:{v}")], layout.client_identity(variant).to_str().unwrap());
+        assert_eq!(seen[&format!("server_identity:{v}")], layout.server_identity(variant).to_str().unwrap());
     }
     assert_eq!(seen["content"], layout.content_root().to_str().unwrap());
     assert_eq!(seen["assets"], layout.assets_dir().to_str().unwrap());

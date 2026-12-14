@@ -1,4 +1,4 @@
-// Carried light in a cave by day (scripts/glow.sh glow-cave-day), the evidence for how fog fades a lit place no
+// Carried light in a cave by day (`harness run glow-cave-day`), the evidence for how fog fades a lit place no
 // sky light reaches (D-UHPLHWSKSBGO7K5L): glow-cave.content.ts's carrier walked into its tunnel in a world started at
 // noon, with fog from 2 m to 14 m, so that the walls its glowstick lights, a few metres round it, lie in the fog's
 // last stretch (the base set's fog.to_sky) and still stay dark to the fog's end.

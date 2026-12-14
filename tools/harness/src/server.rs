@@ -150,6 +150,10 @@ impl Server {
     }
 }
 
+/// Visit length passed via `--ticks` for a seated headless player: seated players have no orderly
+/// stop and stay connected until the supervisor stops them.
+pub const SEATED_TICKS: &str = "1000000";
+
 /// A headless player process joined to a server. Dropping it stops and reaps the process group.
 pub struct Player {
     process: Process,
@@ -189,6 +193,11 @@ impl Player {
     /// Ends the player abruptly with `SIGKILL` and reaps it.
     pub fn kill_now(mut self) {
         self.process.kill_now();
+    }
+
+    /// Whether the seated player is still running (non-blocking poll).
+    pub fn playing(&mut self) -> bool {
+        self.process.running()
     }
 }
 
@@ -247,6 +256,56 @@ mod tests {
         assert!(temp_dir.is_dir());
         drop(server);
         assert!(!temp_dir.exists(), "temporary data dir removed on drop");
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn player_playing_tracks_whether_a_joined_seat_is_still_running() {
+        use std::io::Write;
+        use std::process::Command;
+
+        let work = std::env::temp_dir().join(format!("mork-harness-{}-player-playing", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        let out = work.join("out");
+        let cargo = work.join("cargo");
+        let run_dir = work.join("run");
+        fs::create_dir_all(out.join("linux")).unwrap();
+        fs::create_dir_all(out.join("content/base")).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+
+        let gate = work.join("gate");
+        let status = Command::new("mkfifo").arg(&gate).status().expect("mkfifo");
+        assert!(status.success());
+        let mut hold = fs::File::options().read(true).write(true).open(&gate).expect("fifo");
+
+        let client_bin = out.join("linux/client");
+        fs::write(&client_bin, format!("#!/bin/sh\necho 'joined seat'\nread x < '{}'\nexit 0\n", gate.display()))
+            .unwrap();
+        fs::set_permissions(&client_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone() };
+        let log = run_dir.join("seat-1.log");
+        let player_dir = Layout::player_folder(&log);
+        let mut player = Player::join(
+            &layout,
+            Variant::Linux,
+            &log,
+            &player_dir,
+            &out.join("content/base"),
+            "127.0.0.1:4444",
+            &[],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(player.playing(), "joined seat should be playing while held");
+
+        writeln!(hold, "go").expect("release seat");
+        let started = Instant::now(); // wall: guard
+        while player.playing() {
+            assert!(started.elapsed() < Duration::from_secs(5), "seat did not exit in time"); // wall: guard
+            std::thread::sleep(Duration::from_millis(10)); // wall: pace
+        }
+        assert!(!player.playing(), "seat should no longer be playing after exit");
         let _ = fs::remove_dir_all(&work);
     }
 }

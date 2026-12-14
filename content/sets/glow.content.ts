@@ -1,4 +1,4 @@
-// Carried light by night (scripts/glow.sh glow): doll-grounded.content.ts's watched player on its level pad, the
+// Carried light by night (`harness run glow`): doll-grounded.content.ts's watched player on its level pad, the
 // glowstick of the spawn kit in its hand, in a world started at midnight, so the pad is lit by the glowstick
 // and the moon alone; glow-unlit.content.ts is the same with an empty spawn kit.
 import { change } from '../lib/overlay.ts';

@@ -4,7 +4,7 @@ read_if:
   - you compare shots of glow-cave across looks, builds or runs
 refs:
   - content/sets/glow-cave.content.ts
-  - scripts/glow.sh
+  - tools/harness/src/run/frame_run.rs
 ---
 
 # L-FH5GKM55Y3M6E3HQ glow-cave shoots its viewpoints while the carrier still walks, so its shots differ from run to run with the host's load

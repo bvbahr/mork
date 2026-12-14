@@ -1,6 +1,8 @@
 //! Supervised runs executed directly by `mork-harness` (`harness run <name> [args]`).
 
 pub mod client_test;
+pub mod frame_run;
+pub mod gate;
 pub mod guards;
 pub mod window_play;
 pub mod window_smoke;
@@ -9,6 +11,7 @@ pub mod window_ui;
 use std::io::Write;
 
 use crate::layout::Variant;
+use crate::runs::{self, How, Run};
 use crate::{Done, Exit};
 
 pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
@@ -23,6 +26,10 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         ["window-smoke"] => window_smoke::run(out),
         ["window-ui"] => window_ui::run(out),
         ["window-play"] => window_play::run(out),
+        [name] => match runs::find(name) {
+            Some(entry @ Run { how: How::Frames(def), .. }) => frame_run::run(*entry, def, out),
+            _ => Err(Exit::usage()),
+        },
         _ => Err(Exit::usage()),
     }
 }

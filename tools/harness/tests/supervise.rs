@@ -282,3 +282,127 @@ fn a_failed_server_start_says_why_with_its_log() {
     assert!(stderr.contains("server did not start (exited early)"), "stderr missing early-exit reason: {stderr}");
     assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
 }
+
+/// Builds a stand-in checkout/bundle layout for `harness run doll-grounded` with a compiled
+/// `doll-grounded` set, unpacked assets marker, matching identity files, a synthetic `MORK_STAMP_SYS`,
+/// and caller-provided stand-in server and headless client scripts. Does not create `run_dir`.
+fn standin_frame_run_layout(
+    work: &Work,
+    server_script: &str,
+    seat_script: &str,
+) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let out = work.file("out");
+    let cargo = work.file("cargo");
+    let run_dir = work.file("run");
+    let stamp_sys = work.file("sys");
+
+    let content = out.join("content/doll-grounded");
+    fs::create_dir_all(&content).expect("doll-grounded content dir");
+    fs::write(content.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).expect("client.json");
+    fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
+    fs::write(
+        content.join("view.json"),
+        r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500}]}}"#,
+    )
+    .expect("view.json");
+
+    fs::create_dir_all(out.join("assets")).expect("assets dir");
+    fs::write(out.join("assets/.unpacked"), "").expect("assets/.unpacked");
+
+    let id_text = "commit 0123456789abcdef\nchanges clean\nname 0123456789\n";
+    fs::create_dir_all(out.join("linux")).expect("linux dir");
+    fs::write(out.join("linux/identity"), id_text).expect("client identity");
+    fs::create_dir_all(cargo.join("release")).expect("cargo release dir");
+    fs::write(cargo.join("release/identity"), id_text).expect("server identity");
+
+    let gov = stamp_sys.join("devices/system/cpu/cpu0/cpufreq");
+    fs::create_dir_all(&gov).expect("cpufreq dir");
+    fs::write(gov.join("scaling_governor"), "powersave\n").expect("scaling_governor");
+
+    write_script(&cargo.join("release/mork-server"), server_script);
+    write_script(&out.join("linux/client"), seat_script);
+    (out, cargo, run_dir, stamp_sys)
+}
+
+fn frame_run_command(work: &Work, out: &Path, cargo: &Path, run_dir: &Path, stamp_sys: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mork-harness"));
+    cmd.args(["run", "doll-grounded"])
+        .env_remove("MORK_DISPLAY")
+        .env_remove("MORK_SOFTWARE_RENDER")
+        .env_remove("MORK_MEASURE_LOCK")
+        .env("MORK_ROOT", &work.folder)
+        .env("MORK_OUT", out)
+        .env("CARGO_TARGET_DIR", cargo)
+        .env("MORK_RUN_DIR", run_dir)
+        .env("MORK_STAMP_SYS", stamp_sys);
+    cmd
+}
+
+/// A drawn frame run with neither `MORK_DISPLAY` nor `MORK_SOFTWARE_RENDER=1` is refused (exit 2)
+/// before creating `run_dir` or writing a stamp.
+#[test]
+fn frame_run_without_display_or_software_render_is_refused_without_run_dir() {
+    let work = Work::new("frame-refused");
+    let (out, cargo, run_dir, stamp_sys) =
+        standin_frame_run_layout(&work, "#!/bin/sh\nexit 0\n", "#!/bin/sh\nexit 0\n");
+    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys).output().expect("harness runs");
+    assert_eq!(output.status.code(), Some(2), "expected exit 2, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("doll-grounded draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1"),
+        "stderr missing display refusal: {stderr}"
+    );
+    assert!(!run_dir.exists(), "refused frame run must not create run_dir");
+}
+
+/// A server that exits at once under `MORK_SOFTWARE_RENDER=1` fails with exit 1, reports why with
+/// its log, and ends its stamp as headless even if a stale client log beforehand named a GPU.
+#[test]
+fn frame_run_failed_server_start_ends_stamp_headless_despite_stale_client_log() {
+    let work = Work::new("frame-server-fail");
+    let (out, cargo, run_dir, stamp_sys) = standin_frame_run_layout(
+        &work,
+        "#!/bin/sh\nprintf 'cannot bind 127.0.0.1:0: address in use\\r\\n' >&2\nexit 1\n",
+        "#!/bin/sh\nexit 0\n",
+    );
+    fs::create_dir_all(&run_dir).expect("run dir");
+    fs::write(run_dir.join("doll-grounded-client.log"), "gpu vendor AMD | renderer VERDE | version 4.5 Mesa\n")
+        .expect("stale client log");
+
+    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys)
+        .env("MORK_SOFTWARE_RENDER", "1")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server did not start (exited early)"), "stderr missing server failure: {stderr}");
+    assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
+
+    let stamp_text = fs::read_to_string(run_dir.join("doll-grounded.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+    assert!(stamp_text.contains("gpu none:"), "stamp must record headless gpu:\n{stamp_text}");
+    assert!(stamp_text.contains("render-path none: headless"), "stamp must record headless render-path:\n{stamp_text}");
+}
+
+/// A seated player that exits before printing `joined` fails the run with exit 1 and
+/// "exited before joining", with the stamp ended.
+#[test]
+fn frame_run_failed_seat_join_reports_exit_before_joining_and_ends_stamp() {
+    let work = Work::new("frame-seat-fail");
+    let (out, cargo, run_dir, stamp_sys) = standin_frame_run_layout(
+        &work,
+        "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n",
+        "#!/bin/sh\necho 'connection refused' >&2\nexit 1\n",
+    );
+    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys)
+        .env("MORK_SOFTWARE_RENDER", "1")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("exited before joining"), "stderr missing seat failure: {stderr}");
+
+    let stamp_text = fs::read_to_string(run_dir.join("doll-grounded.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+    assert!(stamp_text.contains("gpu none:"), "stamp must record headless gpu:\n{stamp_text}");
+}
