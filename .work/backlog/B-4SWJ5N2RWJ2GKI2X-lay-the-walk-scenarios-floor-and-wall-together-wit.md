@@ -9,3 +9,4 @@ The scenarios' walk tests lay floor and wall with `support::level`, which fills 
 
 ## Notes
 From task/suite-headroom's harvest (U-IXPNAXXWYP56L62F).
+- support::lay_level and lay_level_columns now exist (task/impaired-walk-trim, U-AGHPJ73LWXZ72AC2) and the impaired walk uses them; the remaining callers of support::level are a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall and world/predicted_walk.rs.

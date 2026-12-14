@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MTZREF7D7WPMUOWO
 owner:
   - BR
@@ -77,11 +77,12 @@ Ready for re-review and a counted suite measurement on the measuring host.
 - Fix b1f087e5 (pillar jump: check height and down.hit on the same fresh tick as play_build; settle on a takeoff rollback): measured run 115 s of 151 (others 2.8 % / 2.7 %); CI 49313565131 green; carbon verify: merge, no findings. Merged tree: check 4 s, analysis 11 s, suite 90 s.
 
 ## Harvest
-- [ ] perf: trimmed `two_players_build_over_impaired_link` by 3.74 s mean on the build host (23.19 s -> 19.45 s) via single-open `IMPAIRED_BUILD_SPEC`, removing redundant `fill(way.wall(), AIR)`, `laying_desk` + `lay_level_columns` over unedited columns, paired standing builds, `stop_and_settle` + predicted-position approach stop, removing redundant trailing pillar settle, placing pillar/chain on the checked tick without a second tick wait, and skipping `read_together` desk polls in `settle_impaired_chunks` until both clients are settled and hold/mesh all chunks. Left untouched: `client2` join+stepping (~1.6 s, inherent to joining a second peer over `rtt-100`) and earlier walk/fly/wall phases (~12.7 s, outside this phase's scope). Gap: counted suite run on the measuring host still owed at integrate; `a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall` still uses `support::level` without `laying_desk` (covered by B-4SWJ5N2RWJ2GKI2X).
-- [ ] backlog: B-4SWJ5N2RWJ2GKI2X is partially addressed (`support::lay_level` / `lay_level_columns` added and used in the impaired walk scenario); `a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall` and `world/predicted_walk.rs` can still switch from `support::level` to `support::lay_level`.
+- [x] perf: trimmed `two_players_build_over_impaired_link` by 3.74 s mean on the build host (23.19 s -> 19.45 s) via single-open `IMPAIRED_BUILD_SPEC`, removing redundant `fill(way.wall(), AIR)`, `laying_desk` + `lay_level_columns` over unedited columns, paired standing builds, `stop_and_settle` + predicted-position approach stop, removing redundant trailing pillar settle, placing pillar/chain on the checked tick without a second tick wait, and skipping `read_together` desk polls in `settle_impaired_chunks` until both clients are settled and hold/mesh all chunks. Left untouched: `client2` join+stepping (~1.6 s, inherent to joining a second peer over `rtt-100`) and earlier walk/fly/wall phases (~12.7 s, outside this phase's scope). Gap: counted suite run on the measuring host still owed at integrate; `a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall` still uses `support::level` without `laying_desk` (covered by B-4SWJ5N2RWJ2GKI2X).
+- [x] backlog: B-4SWJ5N2RWJ2GKI2X is partially addressed (`support::lay_level` / `lay_level_columns` added and used in the impaired walk scenario); `a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall` and `world/predicted_walk.rs` can still switch from `support::level` to `support::lay_level`.
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 trimmed impaired walk building phase (23.19 s -> 19.48 s mean, 20/20 flake check, check & test green)
 - 2026-12-14 rebased onto main, fixed pillar jump pre-step rebase race (walk.rs:805) and review findings (Must 1, Should 1, Nit 1–2); 19.45 s mean, 20/20 stress, 18/18 4-core load, 16/16 2-core load, check/analysis/test green
+- 2026-12-14 phase execute → finalize
