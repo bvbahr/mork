@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::{Done, Exit, lock, machine, number, stamp, verdict};
+use crate::{Done, Exit, lock, machine, number, runs, stamp, verdict};
 
 /// How long each sample of the machine's load lasts while a run waits for quiet: 10 s, or the
 /// seconds `MORK_QUIET_SAMPLE` gives, which is for measure-test.sh alone, to run the waits it proves
@@ -75,6 +75,17 @@ impl<'a> Wait<'a> {
             lock::check_descriptor(file)?;
         }
         Ok(Self { what, limit, longest, lock: lock.map(|file| (file, lock::FD)), sample: sample() })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        what: &'a str,
+        limit: f64,
+        longest: u64,
+        lock: Option<(&'a Path, RawFd)>,
+        sample: Duration,
+    ) -> Self {
+        Self { what, limit, longest, lock, sample }
     }
 }
 
@@ -162,12 +173,44 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
     }
 }
 
+/// The wait for a run table entry: waits for a quiet host when the entry measures in the display
+/// environment given; otherwise does not wait and, given a lock, takes it exclusively at once so no
+/// measured run shares the machine with it.
+#[cfg(test)]
+pub fn run_wait_for(
+    run: runs::Run,
+    display: &str,
+    software_render: bool,
+    wait: &Wait,
+    host: &mut dyn Host,
+    out: &mut dyn Write,
+) -> Done {
+    if run.measures_in(display, software_render) == verdict::Measures::Nothing {
+        if let Some((file, fd)) = wait.lock {
+            lock::take_exclusive(wait.what, file, fd, host, out)?;
+        }
+        return Ok(());
+    }
+    wait_quiet(wait, host, out)
+}
+
 /// The wait before a run that measures apart from the suite, by the limits the environment sets
-/// (verdict.rs). Given the lock, it takes it, measured, as bundle-run.sh does for a deploy's
-/// measurement. Without it, before such a run's stamp begins: a run that holds `MORK_MEASURE_LOCK`
-/// exclusively holds it as bundle-run.sh gave it, after its wait, and goes on at once; any other waits
-/// without a lock, and is not measured.
+/// (verdict.rs). A run that measures nothing in this environment does not wait and is never void;
+/// given the lock, it takes it exclusively at once on descriptor 9 so no measured run shares the
+/// machine with it. Given the lock for a measurement, it takes it, measured, as bundle-run.sh does
+/// for a deploy's measurement. Without it, before such a run's stamp begins: a run that holds
+/// `MORK_MEASURE_LOCK` exclusively holds it as bundle-run.sh gave it, after its wait, and goes on
+/// at once; any other waits without a lock, and is not measured.
 pub fn run_wait(what: &str, lock: Option<&Path>, out: &mut dyn Write) -> Done {
+    let entry = *runs::lookup(what)?;
+    let (display, software) = runs::env_display();
+    if entry.measures_in(&display, software) == verdict::Measures::Nothing {
+        if let Some(file) = lock {
+            lock::check_descriptor(file)?;
+            lock::take_exclusive(what, file, lock::FD, &mut Machine, out)?;
+        }
+        return Ok(());
+    }
     if lock.is_none() && lock::measured(&std::env::var("MORK_MEASURE_LOCK").unwrap_or_default()) {
         return Ok(());
     }

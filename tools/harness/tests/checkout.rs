@@ -160,3 +160,31 @@ fn ci_runs_the_gates_and_names_executable_tasks() {
         assert!(task.is_file() && task.metadata().expect("task").permissions().mode() & 0o111 != 0, "{task:?}");
     }
 }
+
+/// `bundle-run.sh`'s dispatch `case "$run" in` must handle every run in the harness's run table,
+/// and no others.
+#[test]
+fn bundle_run_handles_every_run_in_the_harness_table() {
+    let output = Command::new(env!("CARGO_BIN_EXE_mork-harness")).args(["runs", "--list"]).output().expect("harness");
+    assert!(output.status.success(), "harness runs --list: {}", String::from_utf8_lossy(&output.stderr));
+    let table: Vec<&str> = std::str::from_utf8(&output.stdout).expect("utf8").lines().collect();
+
+    let script = include_str!("../../../scripts/bundle-run.sh");
+    let mut lines = script.lines();
+    assert!(lines.any(|line| line.trim() == r#"case "$run" in"#), "bundle-run.sh missing case \"$run\" in");
+    let mut dispatched = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "esac" {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let pattern = trimmed.split_once(')').expect("case pattern").0;
+        for name in pattern.split('|').map(str::trim) {
+            dispatched.push(name);
+        }
+    }
+    assert_eq!(dispatched, table, "bundle-run.sh's case arms and tools/harness/src/runs.rs differ");
+}

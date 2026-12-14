@@ -126,6 +126,23 @@ pub fn take(what: &str, seconds_left: i64, file: &Path, fd: RawFd, host: &mut dy
     Err(not_free(out))
 }
 
+/// Takes the lock exclusively on `fd` with no wait for a quiet host and no time limit, for a run
+/// that measures nothing and must still not share the machine with a measured run
+/// (D-4DCUEZRCVRYPM5K4, L-FXIA5XY2XRURSIEF): it waits until the runs that hold it let go, and is
+/// never void.
+pub fn take_exclusive(what: &str, file: &Path, fd: RawFd, host: &mut dyn Host, out: &mut dyn Write) -> Done {
+    if sys::try_lock_exclusive(fd)? {
+        return Ok(());
+    }
+    writeln!(out, "{what}: waiting for the runs that hold {} to let go of it", file.display())?;
+    loop {
+        host.pause(TAKE_EVERY);
+        if sys::try_lock_exclusive(fd)? {
+            return Ok(());
+        }
+    }
+}
+
 /// How often a run that waits for the lock asks for it again.
 const TAKE_EVERY: Duration = Duration::from_millis(100);
 
@@ -170,5 +187,51 @@ mod tests {
         others.unlock().unwrap();
         take("the run", 0, &lock, mine.as_raw_fd(), &mut host, &mut Vec::new()).unwrap();
         assert_eq!(held(&lock), Held::Exclusive);
+    }
+
+    #[test]
+    fn a_non_measuring_run_takes_the_lock_exclusively_without_a_time_limit() {
+        struct Releasing {
+            others: Option<fs::File>,
+            pauses: usize,
+        }
+        impl Host for Releasing {
+            fn governor(&mut self) -> String {
+                unreachable!()
+            }
+            fn share_over(&mut self, _: Duration) -> Result<f64, Exit> {
+                unreachable!()
+            }
+            fn clock(&mut self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {
+                self.pauses += 1;
+                if self.pauses == 2
+                    && let Some(file) = self.others.take()
+                {
+                    file.unlock().unwrap();
+                }
+            }
+        }
+
+        let lock = work("take-exclusive").join("measure.lock");
+        fs::write(&lock, "").unwrap();
+        let mine = fs::File::options().append(true).open(&lock).unwrap();
+        let mut said = Vec::new();
+        take_exclusive("the run", &lock, mine.as_raw_fd(), &mut made("powersave", &[0.0]), &mut said).unwrap();
+        assert_eq!(held(&lock), Held::Exclusive);
+        assert!(said.is_empty(), "an unheld lock says nothing: {}", String::from_utf8_lossy(&said));
+        sys::unlock(mine.as_raw_fd()).unwrap();
+
+        let others = fs::File::options().append(true).open(&lock).unwrap();
+        others.lock_shared().unwrap();
+        let mut host = Releasing { others: Some(others), pauses: 0 };
+        let mut said = Vec::new();
+        take_exclusive("the run", &lock, mine.as_raw_fd(), &mut host, &mut said).unwrap();
+        assert_eq!(host.pauses, 2);
+        assert_eq!(held(&lock), Held::Exclusive);
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("the run: waiting for the runs that hold "), "{said}");
     }
 }

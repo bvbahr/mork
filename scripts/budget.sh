@@ -3,11 +3,11 @@
 # fails the whole run when its counted steps overran the time budget (`harness budget`), so a slow
 # suite is a failure to fix rather than a habit. The measurement law, which judges whether a run's
 # time or its failure means anything, is the harness's (tools/harness: the stamp, the measurement
-# lock, the wait for a quiet host and the verdicts); what stays here is the shell's side of it: the
-# lock taken on a descriptor of the script's own, which a process the script starts cannot open for
-# it, and which runs measure, which bundle-run.sh names: the gate below. world.sh, scenarios.sh,
-# play.sh, frames.sh and bundle-run.sh source it for those, deploy.sh for its lock; the bundle ships
-# it for them.
+# lock, the wait for a quiet host, the verdicts and the run table in runs.rs); what stays here is
+# the shell's side of it: the lock taken on a descriptor of the script's own, which a process the
+# script starts cannot open for it, and the thin wrappers that ask the harness: the gate below.
+# world.sh, scenarios.sh, play.sh, frames.sh and bundle-run.sh source it for those, deploy.sh for
+# its lock; the bundle ships it for them.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
 # swings most.
@@ -80,29 +80,32 @@ budget_wait_quiet() {
     harness wait-quiet "$@" || exit $?
 }
 
-# budget_run_measures <run>: whether the run of that name measures, the one answer that decides
-# whether it waits for a quiet host, is judged void, and has its stamp held by deploy.sh (the gate
-# below): it is one of the measurements bundle-run.sh names and, when it draws (bundle-run.sh's
-# drawn), is not drawn in software, as MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's
-# display_needed), which measures nothing of the GPU. A run that does not measure, evidence such as
-# doll-grounded among them, is neither waited for nor judged: its failure is its own, and it is never
-# void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
+# budget_run_measures <run>: whether the run of that name measures, the one answer from the
+# harness's run table (`harness runs measures`, tools/harness/src/runs.rs) that decides whether it
+# waits for a quiet host, is judged void, and has its stamp held by deploy.sh (the gate below): a
+# measurement measures unless it draws and is drawn in software, as MORK_SOFTWARE_RENDER=1 without
+# MORK_DISPLAY asks (env.sh's display_needed), which measures nothing of the GPU. A run that does
+# not measure, evidence such as doll-grounded among them, is neither waited for nor judged: its
+# failure is its own, and it is never void. Only 0 (measures) and 1 (measures nothing) are answers;
+# a name not in the table (exit 2) or a missing/failing harness ends the caller with that status.
 budget_run_measures() {
-    budget_run_listed --list "$1" \
-        || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
-    budget_run_listed --measurements "$1" || return 1
-    [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" = 1 ] || return 0
-    ! budget_run_listed --drawn "$1"
+    local status=0
+    harness runs measures "$1" || status=$?
+    [ "$status" -le 1 ] || exit "$status"
+    return "$status"
 }
 
-# budget_run_listed <bundle-run.sh's list option> <run>: whether bundle-run.sh's list of that option
-# names the run. grep reads the whole list, not -q: one that stops at its match closes the pipe while
-# bundle-run.sh may still be printing, which pipefail would take for the list's failure.
+# budget_run_listed <harness runs list option> <run>: whether that list of the harness's run table
+# names the run. Captures the list before grepping so a missing or failing harness ends the caller
+# even inside `!`, `if` or `||`, where bash disables errexit; `command` keeps an agent shell's
+# exported grep function out of it (L-XWVFCA7F3VPDMFXR).
 budget_run_listed() {
-    "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
+    local listed
+    listed=$(harness runs "$1") || exit $?
+    [ -n "$2" ] && [ -n "$listed" ] && command grep -qxF -- "$2" <<< "$listed"
 }
 
-# budget_run_display <run>: refuses a run that draws (bundle-run.sh's drawn) and has no display to
+# budget_run_display <run>: refuses a run that draws (`harness runs --drawn`) and has no display to
 # draw on, exit 2, by env.sh's display_needed, which its callers, bundle-run.sh, scenarios.sh and
 # trial.sh, source first. Each asks it before the run waits or starts anything, as a refused run
 # measures nothing and a quiet machine would not change that; scenarios.sh and trial.sh, whose parts
@@ -111,30 +114,23 @@ budget_run_display() {
     ! budget_run_listed --drawn "$1" || display_needed "$1"
 }
 
-# The gate, the one way a run of bundle-run.sh's waits and is judged (D-V5L3RY3OGNJDL3DT), which the
-# frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's
-# parts: budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended
-# (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's client drew
-# with (the harness's, tools/harness/src/verdict.rs). bundle-run.sh refuses a run that draws with no
-# display before either (budget_run_display). Each asks budget_run_measures by the run's name and
-# hands the answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait,
-# its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
-# (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no
-# stamp, pitch.sh, walkers.sh, action.sh, first-person.sh and client-test.sh, measure nothing and meet
-# the gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw
-# are refused with no display there too, as by their own display_needed; with no stamp, no verdict
-# checks what drew them. Each stamped script ends its server (env.sh's
-# server_end) and its stamp whatever its client did, and is judged before its client's or its
-# server's failure fails it, so that a measurement that did not hold reads as void: a server, player
-# or client that did not start among them (server_start, player_join and window_client fail rather
-# than end the script), and nothing else ends the script between its stamp's begin and its end.
-
-# budget_answer <run>: the gate's answer for the run as the harness takes it, into budget_answer:
-# measures or nothing. A name that is not one of bundle-run.sh's ends the caller (budget_run_measures).
-budget_answer() {
-    budget_answer=nothing
-    ! budget_run_measures "$1" || budget_answer=measures
-}
+# The gate, the one way a run in the harness's table waits and is judged (D-V5L3RY3OGNJDL3DT), which
+# the frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and
+# scenarios.sh's parts: budget_run_wait before its stamp begins, budget_run_verdict once its stamp
+# has ended (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's
+# client drew with (the harness's, tools/harness/src/verdict.rs). bundle-run.sh refuses a run that
+# draws with no display before either (budget_run_display). The wait, the verdict and the answer
+# bundle-run.sh writes into the run's logs (budget_run_tell, which deploy.sh holds by `harness
+# logs-hold`) all read the same run table in tools/harness/src/runs.rs, so a run moved in or out of
+# the measurements moves its wait, its lock and its verdict together. The runs that keep no stamp,
+# pitch.sh, walkers.sh, action.sh, first-person.sh and client-test.sh, measure nothing and meet the
+# gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw are
+# refused with no display there too, as by their own display_needed; with no stamp, no verdict
+# checks what drew them. Each stamped script ends its server (env.sh's server_end) and its stamp
+# whatever its client did, and is judged before its client's or its server's failure fails it, so
+# that a measurement that did not hold reads as void: a server, player or client that did not start
+# among them (server_start, player_join and window_client fail rather than end the script), and
+# nothing else ends the script between its stamp's begin and its end.
 
 # budget_run_wait <run> [<lock file>]: before the run's stamp begins. A run that measures waits for a
 # quiet host (`harness run-wait`, by the limits mise.toml sets, which a bundle carries in its
@@ -154,20 +150,18 @@ budget_run_wait() {
 }
 
 # budget_run_verdict <run> <stamp> <why> [<render path>]: once the run's stamp has ended and its
-# numbers are out, before anything else fails it: the harness's verdict (`harness run-verdict`) given
-# the gate's answer, which first refuses (exit 2) a drawn run whose client drew on the real display
-# MORK_DISPLAY names with a software renderer, measurement or evidence alike, then ends a run that
-# measures and does not count void, and judges none that measures nothing.
+# numbers are out, before anything else fails it: the harness's verdict (`harness run-verdict`),
+# which first refuses (exit 2) a drawn run whose client drew on the real display MORK_DISPLAY names
+# with a software renderer, measurement or evidence alike, then ends a run that measures and does not
+# count void, and judges none that measures nothing.
 budget_run_verdict() {
-    budget_answer "$1"
-    harness run-verdict "$1" "$2" "$3" "${4:-}" "$budget_answer" || exit $?
+    harness run-verdict "$1" "$2" "$3" "${4:-}" || exit $?
 }
 
-# budget_run_tell <run> <logs folder>: writes the gate's answer into the run's logs (`harness
+# budget_run_tell <run> <logs folder>: writes whether the run measures into the run's logs (`harness
 # run-tell`), as bundle-run.sh does before the run waits, so that deploy.sh, on another machine, whose
 # environment is not the run's (MORK_DEPLOY_ENV), reads the target's answer rather than work out its
 # own.
 budget_run_tell() {
-    budget_answer "$1"
-    harness run-tell "$1" "$2" "$budget_answer"
+    harness run-tell "$1" "$2"
 }

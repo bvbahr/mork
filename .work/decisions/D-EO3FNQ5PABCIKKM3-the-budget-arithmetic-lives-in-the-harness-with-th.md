@@ -7,6 +7,7 @@ read_if:
   - you move a rule between budget.sh and tools/harness
 refs:
   - tools/harness/src/verdict.rs
+  - tools/harness/src/runs.rs
   - scripts/budget.sh
 ---
 
@@ -16,7 +17,7 @@ refs:
 task/harness-language's design first left the budget arithmetic (what a run took of its budget, and whether it went over) in budget.sh and moved only the verdicts into the harness. The suite's judgement needs took and over between its void and its fail verdicts.
 
 ## Decision
-The budget arithmetic moved into the harness with the verdicts (`harness budget`), so the step runner and the judge hold one copy. `scripts/budget.sh` keeps the step runner (calling `harness budget` once to judge a run), the fd 9 lock and wait wrappers, and the measurement-run wrapper whose lists remain `scripts/bundle-run.sh`'s until step 3.
+The budget arithmetic moved into the harness with the verdicts (`harness budget`), so the step runner and the judge hold one copy. `scripts/budget.sh` keeps the step runner (calling `harness budget` once to judge a run), the fd 9 lock and wait wrappers, and the thin measurement-run gate wrappers that ask the harness's run table (`tools/harness/src/runs.rs`, owner's Q3 call on 2026-12-14).
 
 ## Why
 Left in shell, the rule would have had a second copy in the harness's judge, or the judge would have called back into the shell for it. One rule in one place outweighs keeping a sum in shell.

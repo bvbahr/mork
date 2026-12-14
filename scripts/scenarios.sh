@@ -42,8 +42,7 @@ for part in $parts; do
     [ "$status" -eq 0 ] || exit "$status"
 done
 
-budget_answer "$run"
-if [ "$budget_answer" != measures ]; then
+if ! budget_run_measures "$run"; then
     echo "scenarios: $run measures nothing here, so it is not judged"
     exit 0
 fi

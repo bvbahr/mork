@@ -2,8 +2,8 @@
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements,
 # `--drawn` for the ones that draw, `--recorded` for the ones the results store keeps. The
-# lists below are where the runs are named; whether a run measures is budget.sh's
-# budget_run_measures' answer from them and the run's environment.
+# run table lives in the harness (tools/harness/src/runs.rs, `harness runs`), which answers both
+# these lists and whether a run measures in its environment (budget.sh's budget_run_measures).
 # A run that draws with no display to draw on is refused (exit 2) before anything else
 # (budget_run_display): a refusal, unlike a void, is not mended by a quieter machine, so it waits for none.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
@@ -19,29 +19,17 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-walk frame-beam frame-beam-night frame-beam-glow frame-beams frame-beams-coarse frame-beam-near frame-beam-glow-near crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand glow-beam glow-beam-own glow-beam-coarse glow-beam-own-coarse coarse-look-48 coarse-look-32 darkened-terrain darkened-actors dig ui-screen shot client-test world trial-actors trial-view trial-players"
-# doll-grounded, pitch, walkers, action and first-person are evidence of the doll (its size against the world, its
-# pitch, its gait as others see it, its strike, itself seen from its eyes), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
-# sky-night-enclosed of an unlit tunnel then, glow and glow-unlit of a player by night with the glowstick and
-# without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-cave-day glow-cave by day in fog,
-# glow-hand of a player that took a dimmer glowstick into its hand, glow-beam one that took the flashlight
-# (glow-beam-own the windowed client's own, both also over coarser terrain), and darkened-terrain and darkened-actors of the
-# never-darker check failing a shader darkened on purpose, and coarse-look-48 and coarse-look-32 of the terrain by
-# day with its coarse rings from 48 and 96 m and from 32 and 64 m.
-measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-walk frame-beam frame-beam-night frame-beam-glow frame-beams frame-beams-coarse frame-beam-near frame-beam-glow-near crowd dig ui-screen shot world trial-actors trial-view trial-players"
-# The runs that draw, measurements and evidence alike: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY
-# draws them in software, which measures nothing, and without either they are refused (env.sh's
-# display_needed).
-drawn="scenarios frame frame-unsynced frame-players frame-eyes frame-walk frame-beam frame-beam-night frame-beam-glow frame-beams frame-beams-coarse frame-beam-near frame-beam-glow-near crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand glow-beam glow-beam-own glow-beam-coarse glow-beam-own-coarse coarse-look-48 coarse-look-32 darkened-terrain darkened-actors dig ui-screen shot trial-actors trial-view"
-# The measured scenarios, which deploy.sh keeps in the results store once they are back
-# (scenarios-store.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
-recorded="scenarios scenario-world"
-# shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
-    --list) printf '%s\n' $runs; exit 0 ;;
-    --measurements) printf '%s\n' $measurements; exit 0 ;;
-    --drawn) printf '%s\n' $drawn; exit 0 ;;
-    --recorded) printf '%s\n' $recorded; exit 0 ;;
+    --list | --measurements | --drawn | --recorded)
+        if [ ! -f "$here/Cargo.toml" ]; then
+            MORK_OUT=$here/out
+            export MORK_OUT
+            unset CARGO_TARGET_DIR
+        fi
+        . "$here/scripts/env.sh"
+        harness runs "$1"
+        exit $?
+        ;;
 esac
 
 # The bundle runs its own binaries and writes under itself, whatever the caller's environment says.
@@ -63,10 +51,8 @@ ulimit -c 0
 run=${1:?usage: bundle-run.sh <run> [args]; bundle-run.sh --list names the runs}
 shift
 
-case " $runs " in
-    *" $run "*) ;;
-    *) echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2 ;;
-esac
+budget_run_listed --list "$run" \
+    || { echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2; }
 
 no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" >&2; exit 2; }; }
 

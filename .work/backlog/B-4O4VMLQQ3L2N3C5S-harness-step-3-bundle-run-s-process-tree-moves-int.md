@@ -9,4 +9,4 @@ task/harness-language's step 3: bundle-run.sh's job is supervising a process tre
 
 ## Notes
 - Its own unit, after step 2's (B-TFJJWMMNKLCORSTS, the supervisor it reuses). Its records: D-ZPKOLVF6FK4D3ZIK (bundle-run) and L-DC3NCOM2VDYIVQR5.
-- bundle-run.sh's lists (its runs, measurements and drawn runs) move with it; until then budget.sh's budget_run_measures reads them and hands the harness its answer as a word.
+- The run lists (runs, measurements, drawn, recorded) moved into tools/harness/src/runs.rs in step S6 (D-I3UKZSZE2QMU7C2C); step 3 keeps only bundle-run.sh's process tree.

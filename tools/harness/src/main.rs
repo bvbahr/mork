@@ -16,6 +16,7 @@ mod ledger;
 mod lock;
 mod machine;
 mod profile;
+mod runs;
 mod scenarios;
 mod sizes;
 mod stamp;
@@ -64,18 +65,22 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   run-wait <what> [<lock file>]
                                the same for a run that measures apart from the suite, by the limits in
                                TEST_OTHERS_PERCENT and TEST_QUIET_WAIT_SECONDS, unless it holds
-                               MORK_MEASURE_LOCK exclusively already
+                               MORK_MEASURE_LOCK exclusively already; one that measures nothing does not
+                               wait and, given the lock, takes it exclusively at once
   stamp-end <stamp> <pid> <status> [<client log> <render path>]
                                ends a run's stamp for its verdict, <status> being the one the run would
                                exit with
-  run-verdict <run> <stamp> <why> <render path> <measures|nothing>
-                               the gate's verdict on a run of bundle-run.sh's once its stamp has ended,
-                               given whether it measures: one that drew on the display MORK_DISPLAY
-                               names with a software renderer is refused (exit 2) first; then one that
-                               measures ends void when it does not count, one that measures nothing is
-                               not judged
-  run-tell <run> <logs folder> <measures|nothing>
-                               writes into the run's logs whether it measures, for deploy to hold them by
+  runs <--list|--measurements|--drawn|--recorded>
+                               the named runs in the harness's table, or those that measure, draw or are
+                               kept in the results store
+  runs measures <run>          exits 0 when <run> measures in this environment, 1 when it measures nothing,
+                               and 2 when <run> is unknown
+  run-verdict <run> <stamp> <why> <render path>
+                               the gate's verdict on a run in the table once its stamp has ended: one
+                               that drew on the display MORK_DISPLAY names with a software renderer is
+                               refused (exit 2) first; then one that measures ends void when it does not
+                               count, one that measures nothing is not judged
+  run-tell <run> <logs folder> writes into the run's logs whether it measures, for deploy to hold them by
   logs-hold <logs folder> <run>
                                fails unless the logs hold a complete stamp, or say the run measures nothing
   judge <what> <limit in seconds> <seconds spent> <stamp> <others' limit in percent> <lock file> <status>
@@ -220,19 +225,12 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["stamp-end", file, pid, status, log, render_path] => {
             verdict::stamp_end(Path::new(file), parse(pid)?, parse(status)?, Some((Path::new(log), render_path)))
         }
-        ["run-verdict", name, file, why, render_path, measures] => verdict::run_verdict(
-            &verdict::Run {
-                name,
-                stamp: Path::new(file),
-                why,
-                render_path,
-                measures: verdict::Measures::parse(measures)?,
-            },
-            out,
-        ),
-        ["run-tell", run, folder, measures] => {
-            verdict::run_tell(run, Path::new(folder), verdict::Measures::parse(measures)?)
+        ["runs", "measures", name] => runs::measures_command(name),
+        ["runs", flag] => runs::list(runs::List::parse(flag)?, out),
+        ["run-verdict", name, file, why, render_path] => {
+            verdict::run_verdict(name, Path::new(file), why, render_path, out)
         }
+        ["run-tell", run, folder] => verdict::run_tell(run, Path::new(folder)),
         ["logs-hold", folder, run] => verdict::logs_hold(Path::new(folder), run),
         ["judge", what, limit, spent, file, others, lock, status] => verdict::judge(
             &verdict::Judge {
@@ -382,13 +380,19 @@ mod tests {
         assert_eq!(status, verdict::VOID, "{out}");
         assert!(out.contains("the suite is void, neither pass nor fail: its stamp does not hold"), "{out}");
 
-        // run-verdict <run> <stamp> <why> <render path> <measures|nothing>
-        let (status, out, _) = called(&["run-verdict", "doll-grounded", stamp, "its window was short", "", "nothing"]);
+        // runs <--list|--measurements|--drawn|--recorded> and runs measures <run>
+        let (status, out, _) = called(&["runs", "--recorded"]);
+        assert_eq!((status, out.as_str()), (0, "scenarios\nscenario-world\n"));
+        assert_eq!(called(&["runs", "measures", "client-test"]).0, 1);
+        assert_eq!(called(&["runs", "measures", "unknown-run"]).0, 2);
+
+        // run-verdict <run> <stamp> <why> <render path>
+        let (status, out, _) = called(&["run-verdict", "doll-grounded", stamp, "its window was short", ""]);
         assert_eq!(
             (status, out.as_str()),
             (0, "doll-grounded is not judged, as it measures nothing: its window was short\n")
         );
-        assert_eq!(called(&["run-verdict", "doll-grounded", stamp, "", "", "maybe"]).0, 2, "an answer that is neither");
+        assert_eq!(called(&["run-verdict", "unknown-run", stamp, "", ""]).0, 2, "an unknown run");
     }
 
     #[test]

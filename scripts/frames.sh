@@ -41,8 +41,8 @@
 # too, once the client has named it (budget.sh's gate, by the harness's verdict.rs), before the verdict.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
-# bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
-# budget_run_verdict). The void rule holds such a run (the harness's, D-V5L3RY3OGNJDL3DT): it waits
+# in the harness's run table (tools/harness/src/runs.rs), not drawn in software, which budget.sh's
+# gate asks (budget_run_wait, budget_run_verdict). The void rule holds such a run (the harness's, D-V5L3RY3OGNJDL3DT): it waits
 # for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short, never opened or closed with the
 # view not whole, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not

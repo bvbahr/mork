@@ -11,7 +11,7 @@
 # answer in them says the run measures nothing. That answer comes back in the logs (bundle-run.sh),
 # as only the run's own environment there, MORK_DEPLOY_ENV's display or software render among it,
 # decides it (budget.sh's budget_run_measures, `harness logs-hold`). The measured scenarios' logs
-# (bundle-run.sh's recorded) then go into the results store (scenarios-store.sh, which says what of
+# (the harness's run table, `harness runs --recorded`) then go into the results store (scenarios-store.sh, which says what of
 # the host's config it reads).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
@@ -47,7 +47,7 @@ if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
     [ "$held" = none ] || die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
 fi
 
-runs=$("$here/scripts/bundle-run.sh" --list)
+runs=$(harness runs --list)
 usage="usage: deploy.sh <unit> <run> [args]; the runs: $(printf '%s\n' "$runs" | tr '\n' ' ')"
 [ "$#" -ge 2 ] || die "$usage"
 unit=$1

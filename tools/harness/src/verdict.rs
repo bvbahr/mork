@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use crate::{Done, Exit, lock, number, stamp};
+use crate::{Done, Exit, lock, number, runs, stamp};
 
 /// The exit status of a void run: it neither passed nor failed, and is run again.
 pub const VOID: u8 = 3;
@@ -134,9 +134,9 @@ fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) ->
     Ok(why)
 }
 
-/// Whether a run of bundle-run.sh's measures: the gate's one answer (budget.sh's
-/// `budget_run_measures`, from bundle-run.sh's lists and the run's environment), which decides whether
-/// it waits for a quiet host, is judged void, and has its logs held to its stamp.
+/// Whether a run in the harness's table (`runs.rs`) measures: the gate's one answer (from the
+/// table and the run's display environment), which decides whether it waits for a quiet host, is
+/// judged void, and has its logs held to its stamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Measures {
     Yes,
@@ -144,15 +144,6 @@ pub enum Measures {
 }
 
 impl Measures {
-    /// The answer as the gate passes it: `measures` or `nothing`.
-    pub fn parse(said: &str) -> Result<Self, Exit> {
-        match said {
-            "measures" => Ok(Self::Yes),
-            "nothing" => Ok(Self::Nothing),
-            _ => Err(Exit::usage()),
-        }
-    }
-
     /// The line the run's logs hold for it (`run_tell`).
     fn told(self, run: &str) -> String {
         match self {
@@ -185,10 +176,28 @@ const SOFTWARE_RENDERERS: [&str; 3] = ["llvmpipe", "softpipe", "swrast"];
 /// `MORK_MEASURE_LOCK` exclusively), for its own reason, or, on a measured run that drew, for a
 /// compositor between its frames and the screen that its render path names; otherwise it returns, and
 /// counts. A run that measures nothing is not judged, and says any such reason it has.
-pub fn run_verdict(run: &Run, out: &mut dyn Write) -> Done {
-    let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
+pub fn run_verdict(name: &str, stamp: &Path, why: &str, render_path: &str, out: &mut dyn Write) -> Done {
+    let entry = *runs::lookup(name)?;
+    let (display, software) = runs::env_display();
     let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
-    run_verdict_by(run, &display, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+    run_verdict_for(entry, stamp, why, render_path, &display, software, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+}
+
+/// `run_verdict` for a run table entry, on the display, software flag, lock and others' limit given.
+#[allow(clippy::too_many_arguments)]
+pub fn run_verdict_for(
+    entry: runs::Run,
+    stamp: &Path,
+    why: &str,
+    render_path: &str,
+    display: &str,
+    software_render: bool,
+    lock: &str,
+    others: &dyn Fn() -> Result<f64, Exit>,
+    out: &mut dyn Write,
+) -> Done {
+    let run = Run { name: entry.name, stamp, why, render_path, measures: entry.measures_in(display, software_render) };
+    run_verdict_by(&run, display, lock, others, out)
 }
 
 /// `run_verdict` on the display, under the lock and others' limit given; the limit is asked for only
@@ -288,10 +297,15 @@ fn view_capped_by(
 /// The file in a run's logs that holds the gate's answer for it, as the machine that ran it gave it.
 const ANSWER_FILE: &str = "measures";
 
-/// Writes the gate's answer into the run's logs, as bundle-run.sh does before the run waits, so that
-/// deploy.sh, on another machine, whose environment is not the run's (`MORK_DEPLOY_ENV`), reads the
-/// target's answer rather than work out its own (`logs_hold`).
-pub fn run_tell(run: &str, logs: &Path, measures: Measures) -> Done {
+/// Writes the gate's answer for `run` (from `runs::TABLE` and the display environment) into the
+/// run's logs, as `bundle-run.sh` does before the run waits, so that `deploy.sh`, on another
+/// machine whose environment is not the run's (`MORK_DEPLOY_ENV`), reads the target's answer rather
+/// than work out its own (`logs_hold`).
+pub fn run_tell(run: &str, logs: &Path) -> Done {
+    run_tell_as(run, logs, runs::measures_in_env(run)?)
+}
+
+fn run_tell_as(run: &str, logs: &Path, measures: Measures) -> Done {
     fs::write(logs.join(ANSWER_FILE), format!("{}\n", measures.told(run)))?;
     Ok(())
 }
@@ -379,7 +393,7 @@ pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::machine::{self, NOT_POWERSAVE, ticks_f64};
     use crate::stamp::tests::{begun, good, with, work};
@@ -402,7 +416,7 @@ mod tests {
 
     /// A good stamp with its governor and its ticks set: 8 threads over 50 s, so that other
     /// processes' share in percent is their CPU-seconds over 4.
-    fn judged_stamp(folder: &Path, name: &str, governor: &str, others: f64) -> std::path::PathBuf {
+    pub(crate) fn judged_stamp(folder: &Path, name: &str, governor: &str, others: f64) -> std::path::PathBuf {
         let hz = ticks_f64(sys::ticks_per_second().unwrap());
         let text = with(&good(), "governor", &[&format!("governor {governor}")]);
         let text = with(&text, "ticks-before", &["ticks-before 0 0 0 1 0 1000.0"]);
@@ -556,7 +570,7 @@ mod tests {
     }
 
     /// The gate's verdict on a run (world, scenarios or shot by name; whether it measures is the gate's
-    /// answer, which budget.sh gives from bundle-run.sh's lists and measure-test.sh proves) whose stamp
+    /// answer, which runs.rs gives from TABLE and `runs::tests` proves) whose stamp
     /// and render path are given, with or without the lock held exclusively: it exits counted or void.
     #[test]
     fn the_gate_judges_a_run_that_measures_by_the_suites_rules_and_not_one_that_measures_nothing() {
@@ -733,7 +747,7 @@ mod tests {
                 fs::copy(stamp, logs.join("run.stamp")).unwrap();
             }
             if let Some((told, measures)) = told {
-                run_tell(told, &logs, measures).unwrap();
+                run_tell_as(told, &logs, measures).unwrap();
             }
             assert_eq!(logs_hold(&logs, run).is_ok(), want, "{what}");
         };

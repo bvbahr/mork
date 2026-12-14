@@ -1,0 +1,297 @@
+//! The table of named runs: every measurement, evidence run, check and trial offered through
+//! `bundle-run.sh`, with whether it measures, whether it draws and whether the results store keeps
+//! it (`deploy.sh`, `scenarios-store.sh`).
+//!
+//! One source answers both `bundle-run.sh` (`harness runs --list|--measurements|--drawn|--recorded`),
+//! `budget.sh`'s `budget_run_measures` (`harness runs measures <run>`) and the gate in-process
+//! (`verdict.rs`, `wait.rs`), so moving a run in or out of the measurements moves its wait, its lock,
+//! its verdict and its logs check together.
+
+use std::io::Write;
+
+use crate::{Done, Exit, verdict};
+
+/// One named run in the table: its name, whether it is a measurement, whether it opens a window to
+/// draw (so `MORK_SOFTWARE_RENDER=1` without `MORK_DISPLAY` draws it in software, which measures
+/// nothing of the GPU, and without either it is refused), and whether the results store keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub name: &'static str,
+    pub measures: bool,
+    pub drawn: bool,
+    pub recorded: bool,
+}
+
+impl Run {
+    const fn entry(name: &'static str, measures: bool, drawn: bool, recorded: bool) -> Self {
+        Self { name, measures, drawn, recorded }
+    }
+
+    /// Whether this run measures in the environment given (`MORK_DISPLAY`, and whether
+    /// `MORK_SOFTWARE_RENDER=1`): a measurement measures unless it draws and is drawn in software,
+    /// which measures nothing of the GPU; evidence and checks measure nothing.
+    pub fn measures_in(self, display: &str, software_render: bool) -> verdict::Measures {
+        if !self.measures || (self.drawn && display.is_empty() && software_render) {
+            verdict::Measures::Nothing
+        } else {
+            verdict::Measures::Yes
+        }
+    }
+}
+
+/// Every named run, in the order `bundle-run.sh --list` prints them.
+///
+/// `doll-grounded`, `pitch`, `walkers`, `action` and `first-person` are evidence of the doll (its
+/// size against the world, its pitch, its gait as others see it, its strike, itself seen from its
+/// eyes); `sky-day` and `sky-night` of the sky at noon and at midnight, `sky-day-enclosed` and
+/// `sky-night-enclosed` of an unlit tunnel then; `glow` and `glow-unlit` of a player by night with
+/// the glowstick and without, `glow-cave` and `glow-cave-unlit` the same in a hollow under rock,
+/// `glow-cave-day` `glow-cave` by day in fog, `glow-hand` of a player that took a dimmer glowstick
+/// into its hand, `glow-beam` one that took the flashlight (`glow-beam-own` the windowed client's
+/// own, both also over coarser terrain); `darkened-terrain` and `darkened-actors` of the
+/// never-darker check failing a shader darkened on purpose; and `coarse-look-48` and
+/// `coarse-look-32` of the terrain by day with its coarse rings from 48 and 96 m and from 32 and
+/// 64 m.
+pub const TABLE: &[Run] = &[
+    // Measured scenarios, kept in the results store (scenarios-store.sh).
+    Run::entry("scenarios", true, true, true),
+    Run::entry("scenario-world", true, false, true),
+    // Frame measurements.
+    Run::entry("frame", true, true, false),
+    Run::entry("frame-unsynced", true, true, false),
+    Run::entry("frame-players", true, true, false),
+    Run::entry("frame-eyes", true, true, false),
+    Run::entry("frame-walk", true, true, false),
+    Run::entry("frame-beam", true, true, false),
+    Run::entry("frame-beam-night", true, true, false),
+    Run::entry("frame-beam-glow", true, true, false),
+    Run::entry("frame-beams", true, true, false),
+    Run::entry("frame-beams-coarse", true, true, false),
+    Run::entry("frame-beam-near", true, true, false),
+    Run::entry("frame-beam-glow-near", true, true, false),
+    Run::entry("crowd", true, true, false),
+    // Drawn evidence and checks.
+    Run::entry("doll-grounded", false, true, false),
+    Run::entry("pitch", false, true, false),
+    Run::entry("walkers", false, true, false),
+    Run::entry("action", false, true, false),
+    Run::entry("first-person", false, true, false),
+    Run::entry("sky-day", false, true, false),
+    Run::entry("sky-night", false, true, false),
+    Run::entry("sky-day-enclosed", false, true, false),
+    Run::entry("sky-night-enclosed", false, true, false),
+    Run::entry("glow", false, true, false),
+    Run::entry("glow-unlit", false, true, false),
+    Run::entry("glow-cave", false, true, false),
+    Run::entry("glow-cave-unlit", false, true, false),
+    Run::entry("glow-cave-day", false, true, false),
+    Run::entry("glow-hand", false, true, false),
+    Run::entry("glow-beam", false, true, false),
+    Run::entry("glow-beam-own", false, true, false),
+    Run::entry("glow-beam-coarse", false, true, false),
+    Run::entry("glow-beam-own-coarse", false, true, false),
+    Run::entry("coarse-look-48", false, true, false),
+    Run::entry("coarse-look-32", false, true, false),
+    Run::entry("darkened-terrain", false, true, false),
+    Run::entry("darkened-actors", false, true, false),
+    // Other drawn measurements.
+    Run::entry("dig", true, true, false),
+    Run::entry("ui-screen", true, true, false),
+    Run::entry("shot", true, true, false),
+    // Headless check and world measurement.
+    Run::entry("client-test", false, false, false),
+    Run::entry("world", true, false, false),
+    // Trials.
+    Run::entry("trial-actors", true, true, false),
+    Run::entry("trial-view", true, true, false),
+    Run::entry("trial-players", true, false, false),
+];
+
+/// Which slice of `TABLE` `harness runs` prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    All,
+    Measurements,
+    Drawn,
+    Recorded,
+}
+
+impl List {
+    pub fn parse(flag: &str) -> Result<Self, Exit> {
+        match flag {
+            "--list" => Ok(Self::All),
+            "--measurements" => Ok(Self::Measurements),
+            "--drawn" => Ok(Self::Drawn),
+            "--recorded" => Ok(Self::Recorded),
+            _ => Err(Exit::usage()),
+        }
+    }
+
+    fn includes(self, run: Run) -> bool {
+        match self {
+            Self::All => true,
+            Self::Measurements => run.measures,
+            Self::Drawn => run.drawn,
+            Self::Recorded => run.recorded,
+        }
+    }
+}
+
+/// Looks up a run by name in `TABLE`.
+pub fn find(name: &str) -> Option<&'static Run> {
+    TABLE.iter().find(|run| run.name == name)
+}
+
+/// Looks up a run by name, exiting 2 when it is not in `TABLE`.
+pub fn lookup(name: &str) -> Result<&'static Run, Exit> {
+    find(name).ok_or_else(|| Exit {
+        status: 2,
+        said: Some(format!("harness runs: unknown run '{name}'; harness runs --list names the runs")),
+    })
+}
+
+/// The display environment that decides whether a drawn measurement measures: `MORK_DISPLAY` and
+/// whether `MORK_SOFTWARE_RENDER=1`.
+pub fn env_display() -> (String, bool) {
+    let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
+    let software = std::env::var("MORK_SOFTWARE_RENDER").ok().as_deref() == Some("1");
+    (display, software)
+}
+
+/// Whether the named run measures in this process's environment; exits 2 for an unknown name.
+pub fn measures_in_env(name: &str) -> Result<verdict::Measures, Exit> {
+    let run = lookup(name)?;
+    let (display, software) = env_display();
+    Ok(run.measures_in(&display, software))
+}
+
+/// Prints the names of the runs selected by `kind`, one per line.
+pub fn list(kind: List, out: &mut dyn Write) -> Done {
+    for &run in TABLE {
+        if kind.includes(run) {
+            writeln!(out, "{}", run.name)?;
+        }
+    }
+    Ok(())
+}
+
+/// Exits 0 when `name` measures in this process's environment, 1 when it measures nothing, and 2
+/// when `name` is not in `TABLE`.
+pub fn measures_command(name: &str) -> Done {
+    match measures_in_env(name)? {
+        verdict::Measures::Yes => Ok(()),
+        verdict::Measures::Nothing => Err(Exit::status(1)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::NOT_POWERSAVE;
+    use crate::stamp::tests::work;
+    use crate::verdict::Measures::{Nothing, Yes};
+    use crate::wait::{self, Wait};
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    use std::time::Duration;
+
+    #[test]
+    fn every_run_in_the_table_is_unique_and_recorded_runs_measure() {
+        let mut seen = BTreeSet::new();
+        for run in TABLE {
+            assert_ne!(run.name, "");
+            assert!(seen.insert(run.name), "duplicate run {}", run.name);
+            if run.recorded {
+                assert!(run.measures, "recorded run {} must measure", run.name);
+            }
+        }
+        assert!(find("frames").is_none());
+        assert_eq!(lookup("frames").unwrap_err().status, 2);
+    }
+
+    #[test]
+    fn the_lists_filter_the_table_by_flag() {
+        let listed = |kind| {
+            let mut out = Vec::new();
+            list(kind, &mut out).unwrap();
+            String::from_utf8(out).unwrap().lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(listed(List::All).len(), TABLE.len());
+        assert_eq!(listed(List::Recorded), vec!["scenarios", "scenario-world"]);
+        let measurements = listed(List::Measurements);
+        assert!(measurements.contains(&"frame".to_owned()));
+        assert!(measurements.contains(&"world".to_owned()));
+        assert!(measurements.contains(&"trial-players".to_owned()));
+        assert!(!measurements.contains(&"doll-grounded".to_owned()));
+        assert!(!measurements.contains(&"client-test".to_owned()));
+        let drawn = listed(List::Drawn);
+        assert!(drawn.contains(&"frame".to_owned()));
+        assert!(drawn.contains(&"doll-grounded".to_owned()));
+        assert!(drawn.contains(&"trial-view".to_owned()));
+        assert!(!drawn.contains(&"scenario-world".to_owned()));
+        assert!(!drawn.contains(&"world".to_owned()));
+        assert!(!drawn.contains(&"client-test".to_owned()));
+        assert!(!drawn.contains(&"trial-players".to_owned()));
+    }
+
+    #[test]
+    fn whether_a_run_measures_follows_the_table_and_the_display_environment() {
+        let answer = |name: &str, display: &str, software: bool| find(name).unwrap().measures_in(display, software);
+        assert_eq!(answer("frame", ":0", false), Yes);
+        assert_eq!(answer("crowd", ":0", true), Yes);
+        assert_eq!(answer("doll-grounded", ":0", false), Nothing);
+        assert_eq!(answer("pitch", ":0", false), Nothing);
+        assert_eq!(answer("frame", "", true), Nothing);
+        assert_eq!(answer("doll-grounded", "", true), Nothing);
+        assert_eq!(answer("scenario-world", "", false), Yes);
+        assert_eq!(answer("scenario-world", "", true), Yes);
+        assert_eq!(answer("scenarios", ":0", false), Yes);
+        assert_eq!(answer("scenarios", "", true), Nothing);
+        assert_eq!(answer("world", "", true), Yes);
+        assert_eq!(answer("shot", ":0", false), Yes);
+        assert_eq!(answer("shot", "", true), Nothing);
+        assert_eq!(answer("client-test", "", false), Nothing);
+        assert_eq!(answer("trial-view", ":0", false), Yes);
+        assert_eq!(answer("trial-view", "", true), Nothing);
+        assert_eq!(answer("trial-actors", "", true), Nothing);
+        assert_eq!(answer("trial-players", "", true), Yes);
+    }
+
+    /// Taking a run out of the measurements moves its wait, its lock and its verdict together:
+    /// `world` in `TABLE` voids off powersave on the wait without taking the lock and voids on a
+    /// loaded stamp; the same entry with `measures: false` does not wait, still takes the lock
+    /// exclusively when given one, and is not judged (replacing `measure-test.sh`'s `reclassed`
+    /// cases).
+    #[test]
+    fn a_run_taken_out_of_the_measurements_neither_waits_nor_is_judged() {
+        let folder = work("reclassed");
+        let lock = folder.join("measure.lock");
+        fs::write(&lock, "").unwrap();
+        let mine = fs::File::options().append(true).open(&lock).unwrap();
+        let busy = verdict::tests::judged_stamp(&folder, "busy.stamp", "powersave", 28.16);
+
+        let world = *find("world").unwrap();
+        let wait = Wait::for_test(world.name, 7.0, 0, Some((&lock, mine.as_raw_fd())), Duration::ZERO);
+        let mut host = wait::tests::made(&format!("performance{NOT_POWERSAVE}"), &[50.0]);
+        let wait_exit = wait::run_wait_for(world, "", false, &wait, &mut host, &mut Vec::new()).unwrap_err();
+        assert_eq!(wait_exit.status, verdict::VOID, "world in measurements voids on wait off powersave");
+        assert_eq!(crate::lock::held(&lock), crate::lock::Held::None, "void wait did not take the lock");
+
+        let verdict_exit =
+            verdict::run_verdict_for(world, &busy, "", "", "", false, "", &|| Ok(7.0), &mut Vec::new()).unwrap_err();
+        assert_eq!(verdict_exit.status, verdict::VOID, "world in measurements voids on a loaded stamp");
+
+        let reclassed = Run { measures: false, ..world };
+        let mut host = wait::tests::made(&format!("performance{NOT_POWERSAVE}"), &[50.0]);
+        wait::run_wait_for(reclassed, "", false, &wait, &mut host, &mut Vec::new())
+            .expect("world taken out of measurements does not wait");
+        assert_eq!(
+            crate::lock::held(&lock),
+            crate::lock::Held::Exclusive,
+            "world taken out of measurements still takes the lock exclusively"
+        );
+        verdict::run_verdict_for(reclassed, &busy, "", "", "", false, "", &|| Ok(7.0), &mut Vec::new())
+            .expect("world taken out of measurements is not judged");
+    }
+}

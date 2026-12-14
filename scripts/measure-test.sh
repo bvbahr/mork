@@ -8,15 +8,14 @@
 # or not, before it waits or starts anything (budget_run_display), and deployed, with no logs to fetch;
 # while one drawn by a software renderer on a named display is refused before its verdict (the
 # harness's gate), and every stamped drawn run (frames, ui-screen, the shot) hands the gate its
-# render path, though bundle-run.sh's drawn list, which the display refusal asks, is not itself
+# render path, though the harness's drawn list, which the display refusal asks, is not itself
 # checked against the scripts that draw; and a stamped run whose server, seat or window does not
 # start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
-# takes it without the wait (budget_lock_exclusive); that the gate hands the harness bundle-run.sh's
-# answer each time, so a run taken out of its measurements changes both its wait for the lock and
-# its verdict; that deploy and bundle-archive bundle the build they made, by the identity it handed
+# takes it without the wait (budget_lock_exclusive); that deploy and bundle-archive bundle the build
+# they made, by the identity it handed
 # them; and that deploy holds a run's logs to its stamp by the answer the run wrote into them
 # (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they do not come
 # back whole, keeping what arrived (deploy.sh, run against a stand-in target), that the suite's run
@@ -304,7 +303,7 @@ done
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked
-# for, and a name bundle-run.sh does not know ends the run (exit 2).
+# for, and a name the harness's run table does not know ends the run (exit 2).
 # measures <yes|no|unknown> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
 measures() {
     case $1 in
@@ -314,8 +313,8 @@ measures() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 bash -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
-        measures "$here" "$2" > "$work/out" 2>&1 || status=$?
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 bash -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
+        "$here/scripts/measures" "$here" "$2" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "measure-test: $2 (display '$3', software '$4') measures: exit $status, not $want ($1)" >&2; failed=1; }
 }
@@ -340,6 +339,40 @@ measures no trial-view "" 1
 measures no trial-actors "" 1
 measures yes trial-players "" 1
 
+# A missing or failing harness must never silently read as "measures nothing" or "not listed", even
+# inside `!` or `if !` where bash disables errexit.
+broken_harness=$work/broken-harness
+printf '%s\n' '#!/usr/bin/env bash' 'exit 101' > "$broken_harness"
+chmod +x "$broken_harness"
+status=0
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_HARNESS=$broken_harness bash -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; if ! budget_run_measures frame; then exit 0; fi' \
+    "$here/scripts/measures" "$here" > "$work/out" 2>&1 || status=$?
+[ "$status" -eq 101 ] \
+    || { echo "measure-test: failing harness in budget_run_measures exited $status, not 101" >&2; failed=1; }
+status=0
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_HARNESS=$broken_harness bash -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; ! budget_run_listed --drawn frame || true' \
+    "$here/scripts/measures" "$here" > "$work/out" 2>&1 || status=$?
+[ "$status" -eq 101 ] \
+    || { echo "measure-test: failing harness in budget_run_listed exited $status, not 101" >&2; failed=1; }
+
+# A bundle with no harness binary fails loudly at its own out/linux/mork-harness rather than leaking
+# the caller's MORK_OUT.
+missing_bundle=$work/missing-harness-bundle
+caller_out=$work/caller-out
+mkdir -p "$missing_bundle/scripts" "$caller_out/linux"
+cp "$here/scripts/env.sh" "$here/scripts/bundle-run.sh" "$missing_bundle/scripts/"
+printf '%s\n' '#!/usr/bin/env bash' 'echo leaked' > "$caller_out/linux/mork-harness"
+chmod +x "$caller_out/linux/mork-harness"
+status=0
+MORK_OUT=$caller_out "$missing_bundle/scripts/bundle-run.sh" --list > "$work/out" 2>&1 || status=$?
+if [ "$status" -eq 0 ] || grep -q '^leaked$' "$work/out" || ! grep -Fq "$missing_bundle/out/linux/mork-harness" "$work/out"; then
+    echo "measure-test: bundle-run.sh --list with missing bundle harness leaked caller MORK_OUT (exit $status):" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+
 # A trial's driver gives each rung run a folder of its own (MORK_RUN_DIR), where the run's logs and
 # stamp go in place of the checkout's run folder (env.sh's run_dir).
 # shellcheck disable=SC2016 # that shell expands the arguments
@@ -361,6 +394,8 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '    trial) mkdir -p "$4/rungs/32-1/frame-unsynced-data" && echo key > "$4/rungs/32-1/frame-unsynced-data/key"' \
     '        echo report > "$4/report.md"; exit 3 ;;' \
     '    stamp) echo trial-test ;;' \
+    '    runs) [ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
+    "        CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\" ;;" \
     'esac' > "$bundle/out/linux/mork-harness"
 chmod +x "$bundle/out/linux/mork-harness"
 archive=$bundle/out/trials-$(uname -n)-trial-test.tar.gz
@@ -542,13 +577,20 @@ unbundled_refused scenarios scenarios.sh all
 unbundled_refused trial-view trial.sh view
 # A bundled run that draws is refused by bundle-run.sh itself, given the lock and no display, before its
 # answer is told or it waits (budget_run_display): a refusal is not a void, which a wait for a quiet host
-# could mend. The bundle is a stand-in whose harness records each call and whose run scripts are
-# missing, so a run that got past the refusal would call the harness and make its logs folder.
+# could mend. The bundle is a stand-in whose harness answers `runs` lookups and records every other
+# call, and whose run scripts are missing, so a run that got past the refusal would record a post-check
+# call (`run-tell`, `run-wait`) and make its logs folder.
 refusing=$work/refusing-bundle
 mkdir -p "$refusing/scripts" "$refusing/out/linux"
 cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$refusing/scripts/"
 : > "$refusing/measure.env"
-printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
+printf '%s\n' '#!/usr/bin/env bash' \
+    'if [ "$1" = runs ]; then' \
+    '    [ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
+    "    CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+    'fi' \
+    "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
 chmod +x "$refusing/out/linux/mork-harness"
 for bundled in frame shot pitch; do
     status=0
@@ -695,18 +737,14 @@ run_waited() {
 run_waited start "a run that measures under the lock it took" exclusive
 run_waited void "a run that measures without the lock, on a limit every share exceeds" none
 
-# gated <checkout> <script> [<argument>...]: runs the script, its arguments its own, in a shell that
-# sourced env.sh and budget.sh, whose gate asks the scripts of that checkout (budget_run_measures),
-# while the harness it calls is this checkout's.
+# gated <script> [<argument>...]: runs the script, its arguments its own, in a shell that sourced
+# env.sh and budget.sh.
 gated() {
     # The shell's $0 is a path in scripts/, which env.sh finds the checkout from.
     # shellcheck disable=SC2016 # that shell expands the arguments
     bash -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"
-        eval "harness_here() $(declare -f harness | tail -n +2)"
-        checkout=$here
-        harness() { local here=$checkout; harness_here "$@"; }
-        here=$2 gated_script=$3
-        shift 3
+        gated_script=$2
+        shift 2
         eval "$gated_script"' \
         "$here/scripts/gated" "$here" "$@"
 }
@@ -717,8 +755,7 @@ gated() {
 # on it, and a measurement drawn in software, start. Given the lock, as bundle-run.sh gives it, a run
 # that measures nothing takes it exclusively without the wait (budget_lock_exclusive) and is never
 # void, while a measurement is void.
-# gated_wait <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [lock|-] [<checkout>]: the
-# checkout is the one whose scripts the gate asks, this one unless named.
+# gated_wait <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [lock|-]
 gated_wait() {
     case $1 in
         start) want=0 ;;
@@ -729,7 +766,7 @@ gated_wait() {
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
-        MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 gated "${7:-$here}" \
+        MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 gated \
         'budget_run_wait "$1" ${2:+"$2"}; echo "held $(harness lock-held "$3")"' "$3" "$gated_lock" "$lock" \
         > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "measure-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
@@ -749,7 +786,7 @@ gated_wait void "a measurement given the lock, off powersave" world "" "" lock
 # own cases are the harness's): on a stamp refused for a power line that changed, a shot on a display
 # is void and a software shot, which measures nothing, is not judged.
 { without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run"; } > "$work/unknown-power.stamp"
-# gated_verdict <counts|void> <what> <run> <stamp> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER> [<checkout>]
+# gated_verdict <counts|void> <what> <run> <stamp> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
 gated_verdict() {
     case $1 in
         counts) want=0 ;;
@@ -757,7 +794,7 @@ gated_verdict() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 gated "${7:-$here}" \
+    TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 gated \
         'budget_run_verdict "$1" "$2" ""' "$3" "$4" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "measure-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     lines=$(grep -c "^$3 is void, neither pass nor fail: " "$work/out" || true)
@@ -766,19 +803,6 @@ gated_verdict() {
 }
 gated_verdict void "a shot on a display whose stamp does not hold" shot "$work/unknown-power.stamp" :0 ""
 gated_verdict counts "a software shot whose stamp does not hold" shot "$work/unknown-power.stamp" "" 1
-
-# Which runs measure is bundle-run.sh's lists' to say, and the gate asks them each time: with world
-# taken out of a stand-in's measurements, the same wait given the lock takes it at once rather than
-# void the run, and the same loaded stamp is not judged rather than void.
-reclassed=$work/reclassed
-mkdir -p "$reclassed/scripts"
-# shellcheck disable=SC2016 # the stand-in expands its own arguments
-printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'case $1 in' \
-    "    --measurements) '$here/scripts/bundle-run.sh' --measurements | grep -vx world ;;" \
-    "    *) exec '$here/scripts/bundle-run.sh' \"\$@\" ;;" 'esac' > "$reclassed/scripts/bundle-run.sh"
-chmod +x "$reclassed/scripts/bundle-run.sh"
-gated_wait start "world taken out of the measurements, given the lock, off powersave" world "" "" lock "$reclassed"
-gated_verdict counts "world taken out of the measurements, on a loaded stamp" world "$work/busy.stamp" "" "" "$reclassed"
 
 # Deploy holds a run's logs by the answer the target wrote into them (budget_run_tell, `harness
 # logs-hold`, whose own cases are the harness's): the gate writes the answer the run's environment
@@ -798,7 +822,7 @@ logs_held() {
     [ "$4" = - ] || cp "$4" "$logs_folder/run.stamp"
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 gated "$here" \
+    MORK_DISPLAY=$5 MORK_SOFTWARE_RENDER=$6 gated \
         'budget_run_tell "$1" "$2"; harness logs-hold "$2" "$1"' "$3" "$logs_folder" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "measure-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
 }
