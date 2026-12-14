@@ -92,3 +92,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-11 slice/perf-hud delivered and closed: the in-game figures from the suite's instruments, a play profile the harness reads, the owner's four levels (D-IQJ6MADYRW2U22CP)
 - 2026-12-13 direction review after predict-walk task 1: keep tasks 2-3 (task 2 crosses peers first; task 3 measures both presets); predict-build design opened in parallel (U-MTZREF7D7WPMUOWO); zombie tasks 2-4 proceed while only the play verdict waits; tracer note tracer-predict-walk.md
 - 2026-12-14 owner's review-45 call criterion-4 (match-5c): criterion 4 restated to what slice 5c built and D-J6WNW7CWF5FMQ7CZ accepted
+- 2026-12-14 hunt-split-frame (U-AQ4Q2Q27UJXPQC47) merged as eb735bfe and closed: told_actors returns the last complete actors frame
