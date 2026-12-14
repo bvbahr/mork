@@ -510,3 +510,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 49 applied (records); its code items ride predict-build task 2
 - 2026-12-14 drive: predict-build task 2 implemented (neon, with review 49's code items); CI 49250308345 and carbon review running
 - 2026-12-14 drive: task/join-cancel (U-AOILMCAEH3EKKKC4) started from B-2JUR5B2T5TQEP7AL (neon); check-speed planner asked to write its plan
+- 2026-12-14 drive: predict-build task 2 and join-cancel back to neon after carbon's fix-first reviews; task/walk-test-guards (U-JQ4RKODGH26VHEKL) started from B-SBHINB5CTBPSP2HO
