@@ -496,6 +496,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: overarching review 47 started (carbon), range 9150e86b..5bdc0cd4; predict-build rebased to 4e8c4584 and being measured
 - 2026-12-14 drive: predict-build task 1 sub-steps 1-2 merged, CI 49202778238; merge 1 of 3 since the review at 5bdc0cd4. Review 47 applied.
 - 2026-12-14 drive: predict-build sub-step 3 and task/walk-cursor started (neon); rejoin-seat fix in carbon's verify
-- 2026-12-14 drive: task/rejoin-seat merged (50d9573b, measured 113 s of 151) and closed; the dead-link case waits on the owner (B-QDQDREYDYFAKGPN6)
-- 2026-12-14 drive: task/walk-cursor merged (measured 112 s of 151) and closed; the impaired-walk flake B-OTCHUS6JUEIIBV3F is fixed
+- 2026-12-14 drive: task/rejoin-seat merged, CI 49208217921; merge 2 of 3 since the review at 5bdc0cd4; merged at 50d9573b (measured 113 s of 151) and closed; the dead-link case waits on the owner (B-QDQDREYDYFAKGPN6)
+- 2026-12-14 drive: task/walk-cursor merged, CI 49211220352; merge 3 of 3 since the review at 5bdc0cd4, so overarching review 48 is due; merged at ba74e44b (measured 112 s of 151) and closed; the impaired-walk flake B-OTCHUS6JUEIIBV3F is fixed
 - 2026-12-14 drive: overarching review 48 running (carbon, range 5bdc0cd4..6bf741a6)
+- 2026-12-14 drive: review 48's predict-build DESIGN.md refresh (finding 4: `FullFrame` covers incomplete pumps and unknown kinds; `Builds::written` lands once `heard_version` reaches the build) is carried to the predict-build branch

@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-14
 read_if:
   - you change how a session ends, a leave, or a decline
@@ -7,6 +8,8 @@ read_if:
 refs:
   - server/src/session.rs#serve_session
   - core/src/net/client.rs#leave
+  - core/src/net/client.rs#await_server_close
+  - core/src/net/server.rs#Session::decline
   - server/src/sim.rs#Sim::admit
 ---
 
