@@ -1,11 +1,10 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
   - claude
 created: 2026-12-14
-awaiting: owner
 success_criteria:
   - scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/
   - client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run
@@ -81,7 +80,6 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
-Awaiting the owner: Q1–Q8 on drive-calls/2026-12-14-harness-process.ask.json (plan reviewed twice by carbon; all recommendations agreed). Then phase execute and start S1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -102,3 +100,5 @@ Awaiting the owner: Q1–Q8 on drive-calls/2026-12-14-harness-process.ask.json (
 - 2026-12-14 planned at 3298c05b: PLAN.md's nine steps (S1 to S9), the records each touches, and eight questions for the owner
 - 2026-12-14 plan reviewed (approve with changes: 4 Must, 5 Should, 3 Nit); revised at d07ff4d7: wine_runner stays, every caller and test of what a step deletes is named in it, guards per Q4 in every step, path handoff and the bundle's layout held by a test, a shared stamped-run gate, records widened to backlog, open units and comments
 - 2026-12-14 plan re-reviewed (approve with changes: 1 Should, 3 Nit); revised at 140dc934: Q4's client span covers view.json's and ui-screen's spans, S1 keeps client-test's guards and S2 replaces them, every supervised run adopts orphans, the build baseline is taken on S1's base commit, and pitch, walkers and action get a short idle timeout
+- 2026-12-14 phase initialize → execute
+- 2026-12-14 owner took the recommended option on Q1–Q8 (drive-calls/2026-12-14-harness-process.ask.json); S1 (U-B7PGINYE6JNXPNCL) and S6 (U-UD6LTXMH5TRXCMSO) started

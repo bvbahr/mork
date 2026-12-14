@@ -295,9 +295,12 @@ L-DC3NCOM2VDYIVQR5, L-FXJDTYU3CTE6LPPL, L-OWVC7D42TOTTMAQK and D-PWALBU6IOERJVPI
 step 3's; L-V5YNDBTIY4ZU74UM cites measure-test.sh's lock cases, which stay. Dated review files under
 milestone/shared-world are history.
 
-## Open questions for the owner
+## The owner's calls
 
-Each with its options, the recommendation first. None is decided here.
+The owner took the recommended option on all eight (drive-calls/2026-12-14-harness-process.ask.json,
+2026-12-14): Q1 the Rust table, Q2 the mise-tasks/harness task, Q3 move the lists at S6, Q4 guards from content plus
+one margin, Q5 the measuring host, Q6 stamp and gate all four, Q7 unjudged, Q8 step by step. The options stay
+below for the reasons.
 
 1. **Q1. Where a run's definition lives (its set, ticks, sync, seats, eyes, check needs, its own gates).**
    - **Recommended: a table in the harness's Rust.** These are tests, not the game's moddable values. The game's
