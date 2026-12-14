@@ -325,6 +325,11 @@ impl Shared {
         }
     }
 
+    /// Runtime: the next queued command, if one is already waiting.
+    pub fn try_next_command(&self) -> Option<Command> {
+        self.commands.pop()
+    }
+
     /// Runtime, the session task alone (the ring has one producer): queues an event, waiting while
     /// the API thread has not drained the ring.
     pub async fn emit(&self, event: Event) {

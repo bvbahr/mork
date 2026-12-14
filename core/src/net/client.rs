@@ -34,9 +34,20 @@ use crate::shared::{Command, Event, Shared};
 /// connection refusal right after a trust probe while the probe's place is freed.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Pause between retries when a reconnect right after a trust probe is refused while the probe's
-/// place on the server is still being freed.
-const PROBE_RETRY_BACKOFF: Duration = Duration::from_millis(10);
+/// Initial pause before retrying a `CONNECTION_REFUSED` right after a trust probe, short enough
+/// to catch a probe place the server releases a moment later.
+const PROBE_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(10);
+
+/// Cap on the exponential retry pause after a trust probe. Each refused attempt opens its own
+/// `Endpoint` whose closed connection drains for ~3 s in Quinn, so capping at 200 ms bounds the
+/// concurrent draining endpoints (and their UDP sockets and receive buffers) across
+/// `GOODBYE_TIMEOUT` when a server is genuinely full.
+const PROBE_RETRY_MAX_BACKOFF: Duration = Duration::from_millis(200);
+
+/// Next retry pause in the capped exponential backoff schedule for post-probe refusals.
+fn next_probe_retry_backoff(current: Duration) -> Duration {
+    current.saturating_mul(2).min(PROBE_RETRY_MAX_BACKOFF)
+}
 
 /// Answers the stream reader may have ahead of the session task. Each holds an inbox buffer, so
 /// the reader also waits for one of those.
@@ -55,12 +66,21 @@ pub struct Link {
     pub cache: ContentCache,
 }
 
+/// A trust probe that just ended at `address` may still be releasing its connection place on the
+/// server; a reconnect to the same address retries `CONNECTION_REFUSED` until `until`.
+#[derive(Clone, Copy)]
+struct ProbeRetry {
+    address: SocketAddr,
+    until: tokio::time::Instant,
+}
+
 /// Serves commands until the runtime is dropped. The pins are read and written here, between
 /// sessions or within one, never on the API thread.
 pub async fn drive(shared: &'static Shared, link: Link) {
+    let mut probe_retry = None;
     loop {
         let outcome = match shared.next_command().await {
-            Command::Connect { address } => session(shared, &link, address).await,
+            Command::Connect { address } => session(shared, &link, address, &mut probe_retry).await,
             Command::Forget(address) => forget(shared, &link, address).await,
             _ => continue,
         };
@@ -165,23 +185,51 @@ struct Staged {
 /// How far a join got.
 enum Joining {
     Staged(Staged),
-    /// The join is over, and the event that says why is out: either side declined, or the server's
-    /// key is not the one pinned to its address.
+    /// The join is over, and the event that says why is out: either side declined.
     Over,
+    /// The server proved a key different from the one pinned to its address; the probe is closing,
+    /// and its endpoint is drained before the verdict is reported.
+    Changed {
+        offered: Fingerprint,
+        pinned: Fingerprint,
+        endpoint: Endpoint,
+    },
     /// The server proved a key no pin names; the client left before saying anything, and the
     /// player is to be asked.
     Unknown(Fingerprint, Endpoint),
 }
 
+/// Waits for a trust probe's endpoint to go idle before the next event or connection, and opens
+/// the refusal retry window for `address` in case the server is still releasing the probe's place.
+async fn drain_probe(endpoint: Endpoint, address: SocketAddr, probe_retry: &mut Option<ProbeRetry>) {
+    #[cfg(test)]
+    let drain_guard = probe_hook::start_drain(&endpoint);
+    endpoint.wait_idle().await;
+    #[cfg(test)]
+    drain_guard.finish(&endpoint);
+    *probe_retry = Some(ProbeRetry { address, until: tokio::time::Instant::now() + GOODBYE_TIMEOUT });
+}
+
 /// A session with the server at `address`, from the join on.
-async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
-    let mut probe = None;
+async fn session(
+    shared: &'static Shared,
+    link: &Link,
+    address: SocketAddr,
+    probe_retry: &mut Option<ProbeRetry>,
+) -> Result<(), Failure> {
     let staged = loop {
+        // A disconnect queued while `drain_probe` awaited must end the session before consuming
+        // `probe_retry` or opening a new endpoint and transmitting an undrained `Initial`.
+        if disconnect_queued(shared) {
+            shared.emit(Event::Closed).await;
+            return Ok(());
+        }
+        let retry_until = probe_retry.take().filter(|retry| retry.address == address).map(|retry| retry.until);
         // A server may never answer a join; the client may give it up meanwhile, which drops the
         // join and its connection. No command but that one is taken while joining.
         let joining = select! {
             biased;
-            joining = join(shared, link, address, probe.take()) => joining?,
+            joining = join(shared, link, address, retry_until) => joining?,
             () = disconnect_asked(shared) => {
                 shared.emit(Event::Closed).await;
                 return Ok(());
@@ -190,17 +238,22 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
         match joining {
             Joining::Staged(staged) => break staged,
             Joining::Over => return Ok(()),
+            Joining::Changed { offered, pinned, endpoint } => {
+                drain_probe(endpoint, address, probe_retry).await;
+                shared.offer(Offer { offered, pinned: Some(pinned) });
+                shared.emit(Event::Trust(Verdict::Changed)).await;
+                return Ok(());
+            }
             // The player may take as long as they like to answer, so no connection is held
             // meanwhile: a key trusted is pinned, and the join begins again, where the server
             // must prove that same key.
             Joining::Unknown(offered, endpoint) => {
                 shared.offer(Offer { offered, pinned: None });
                 shared.emit(Event::Trust(Verdict::Asked)).await;
-                match trust_answered(shared).await {
-                    Some(true) => {
-                        link.pins.pin(address, offered).map_err(|_| Failure(MorkFailure::Pins))?;
-                        probe = Some(endpoint);
-                    }
+                let answer = trust_answered(shared).await;
+                drain_probe(endpoint, address, probe_retry).await;
+                match answer {
+                    Some(true) => link.pins.pin(address, offered).map_err(|_| Failure(MorkFailure::Pins))?,
                     Some(false) => {
                         shared.emit(Event::Trust(Verdict::Refused)).await;
                         return Ok(());
@@ -241,6 +294,17 @@ async fn disconnect_asked(shared: &Shared) {
     while !matches!(shared.next_command().await, Command::Disconnect) {}
 }
 
+/// Whether a `Command::Disconnect` is already queued in `shared`, draining any ignored commands
+/// ahead of it without waiting.
+fn disconnect_queued(shared: &Shared) -> bool {
+    while let Some(command) = shared.try_next_command() {
+        if matches!(command, Command::Disconnect) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether the player trusts the server they were asked about; `None` when they gave the join up.
 async fn trust_answered(shared: &Shared) -> Option<bool> {
     loop {
@@ -258,34 +322,33 @@ async fn join(
     shared: &'static Shared,
     link: &Link,
     address: SocketAddr,
-    mut probe: Option<Endpoint>,
+    retry_until: Option<tokio::time::Instant>,
 ) -> Result<Joining, Failure> {
     // What a previous join announced, failed at or was declined for is not this one's.
     shared.announce(MorkAnnouncement::default());
     shared.serve_with(None);
     shared.tell_detail(MorkDeclineDetail::NONE);
-    // Wait for our own trust probe to drain before opening the new connection, so one client never
-    // holds two places on a full server at once. If the server's probe task is still releasing its
-    // place (or a sibling probe is closing), retry `CONNECTION_REFUSED` briefly within `GOODBYE_TIMEOUT`.
-    let had_probe = if let Some(probe) = probe.take() {
-        probe.wait_idle().await;
-        true
-    } else {
-        false
-    };
-    let endpoint = open_endpoint(link, address)?;
-    let retry_until = had_probe.then(|| tokio::time::Instant::now() + GOODBYE_TIMEOUT);
-    let connection = loop {
+    let mut backoff = PROBE_RETRY_INITIAL_BACKOFF;
+    let (endpoint, connection) = loop {
+        // Each attempt opens its own endpoint so a refused handshake's ~3 s initial close timer
+        // never lingers on the endpoint a subsequent probe may drain (L-VW2O3TL4FQFTGS4G).
+        let endpoint = open_endpoint(link, address)?;
         let connecting = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?;
         match connecting.await {
-            Ok(connection) => break connection,
+            Ok(connection) => break (endpoint, connection),
             Err(ConnectionError::ConnectionClosed(close))
                 if close.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
             {
+                drop(endpoint);
+                // If a trust probe just ended, the server's probe task may still be releasing its
+                // place; retry `CONNECTION_REFUSED` with capped exponential backoff within the
+                // carried window so a genuinely full server does not pile up draining endpoints.
                 if let Some(deadline) = retry_until {
                     let now = tokio::time::Instant::now();
                     if now < deadline {
-                        tokio::time::sleep(PROBE_RETRY_BACKOFF.min(deadline - now)).await;
+                        let pause = backoff.min(deadline - now);
+                        backoff = next_probe_retry_backoff(backoff);
+                        tokio::time::sleep(pause).await;
                         continue;
                     }
                 }
@@ -306,9 +369,7 @@ async fn join(
         }
         Judgement::Changed { pinned } => {
             close(&connection, CloseCode::Done);
-            shared.offer(Offer { offered, pinned: Some(pinned) });
-            shared.emit(Event::Trust(Verdict::Changed)).await;
-            return Ok(Joining::Over);
+            return Ok(Joining::Changed { offered, pinned, endpoint });
         }
     }
     let (mut send, mut recv) = connection.open_bi().await?;
@@ -674,6 +735,111 @@ async fn await_server_close(connection: &quinn::Connection) {
 }
 
 #[cfg(test)]
+mod probe_hook {
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex};
+
+    use quinn::Endpoint;
+    use tokio::sync::Notify;
+
+    use super::{CloseCode, Duration, SERVER_NAME, close, timeout};
+
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct DrainRecord {
+        pub(super) open_before: usize,
+        pub(super) open_after: usize,
+    }
+
+    pub(super) struct ProbeObserver {
+        hold_addr: Option<SocketAddr>,
+        hold_armed: Mutex<bool>,
+        hold_entered: Arc<Notify>,
+        release_hold: Arc<Notify>,
+        drains: Mutex<Vec<DrainRecord>>,
+    }
+
+    impl ProbeObserver {
+        pub(super) fn new(hold_addr: Option<SocketAddr>) -> Arc<Self> {
+            Arc::new(Self {
+                hold_addr,
+                hold_armed: Mutex::new(false),
+                hold_entered: Arc::new(Notify::new()),
+                release_hold: Arc::new(Notify::new()),
+                drains: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// Arms a real QUIC connection on the next `drain_probe` endpoint so `wait_idle` cannot
+        /// complete until `release_hold()` is called.
+        pub(super) fn arm_hold(&self) {
+            *self.hold_armed.lock().expect("lock") = true;
+        }
+
+        pub(super) async fn wait_hold_entered(&self) {
+            const HANG_GUARD: Duration = Duration::from_secs(5);
+            // wall: guard
+            timeout(HANG_GUARD, self.hold_entered.notified())
+                .await
+                .expect("timed out waiting for drain_probe to enter wait_idle");
+        }
+
+        pub(super) fn release_hold(&self) {
+            self.release_hold.notify_one();
+        }
+
+        pub(super) fn drains(&self) -> Vec<DrainRecord> {
+            self.drains.lock().expect("lock").clone()
+        }
+    }
+
+    tokio::task_local! {
+        pub(super) static OBSERVER: Arc<ProbeObserver>;
+    }
+
+    pub(super) struct DrainGuard {
+        observer: Option<Arc<ProbeObserver>>,
+        open_before: usize,
+    }
+
+    pub(super) fn start_drain(endpoint: &Endpoint) -> DrainGuard {
+        let open_before = endpoint.open_connections();
+        let observer = OBSERVER.try_with(Arc::clone).ok();
+        if let Some(obs) = &observer {
+            let should_hold = {
+                let mut armed = obs.hold_armed.lock().expect("lock");
+                std::mem::replace(&mut *armed, false)
+            };
+            if should_hold {
+                let hold_addr = obs.hold_addr.expect("hold_addr set when arm_hold is used");
+                // Synchronously inserts a connection into `endpoint` before `wait_idle` is polled,
+                // so `open_connections() >= 1` immediately and `wait_idle` cannot resolve early.
+                let connecting = endpoint.connect(hold_addr, SERVER_NAME).expect("hold connect");
+                let entered = obs.hold_entered.clone();
+                let release = obs.release_hold.clone();
+                tokio::spawn(async move {
+                    let conn = connecting.await.expect("hold handshake");
+                    entered.notify_one();
+                    release.notified().await;
+                    close(&conn, CloseCode::Done);
+                });
+            }
+        }
+        DrainGuard { observer, open_before }
+    }
+
+    impl DrainGuard {
+        pub(super) fn finish(self, endpoint: &Endpoint) {
+            if let Some(obs) = self.observer {
+                obs.drains
+                    .lock()
+                    .expect("lock")
+                    .push(DrainRecord { open_before: self.open_before, open_after: endpoint.open_connections() });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use mork_test_support::content::compiled;
     use mork_test_support::{Scratch, thread_live_bytes};
@@ -970,10 +1136,7 @@ mod tests {
     fn reconnecting_after_trust_does_not_hold_two_places_and_retries_refusal() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use tokio::sync::{Notify, Semaphore};
-
-        use super::super::server::{Listener, SessionEnd, Welcome};
-        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+        use super::super::server::Listener;
 
         let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
         let announcement = test_announcement(&shared_content);
@@ -989,55 +1152,9 @@ mod tests {
         runtime.block_on(async {
             let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
             let addr = listener.local_addr();
-            let places = Arc::new(Semaphore::new(1));
+            let accepts = Arc::new(AtomicUsize::new(0));
             let refusals = Arc::new(AtomicUsize::new(0));
-            let release_probe = Arc::new(Notify::new());
-
-            let server_task = {
-                let (places, refusals, release_probe) = (places.clone(), refusals.clone(), release_probe.clone());
-                tokio::spawn(async move {
-                    loop {
-                        let Some(pending) = listener.accept().await else { break };
-                        let Ok(permit) = places.clone().try_acquire_owned() else {
-                            pending.refuse();
-                            if refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
-                                release_probe.notify_one();
-                            }
-                            continue;
-                        };
-                        let release_probe = release_probe.clone();
-                        tokio::spawn(async move {
-                            let Ok(mut session) = pending.establish().await else {
-                                // Probe closed by client; hold its place until two reconnect attempts
-                                // have been refused so a single retry cannot mask the race.
-                                release_probe.notified().await;
-                                drop(permit);
-                                return;
-                            };
-                            session.receive_hello().await.expect("hello");
-                            session.announce(&announcement).await.expect("ann");
-                            assert!(matches!(session.next_message().await, Ok(Message::Join)));
-                            session
-                                .welcome(Welcome {
-                                    tick_hz: 30,
-                                    tick: 1,
-                                    terrain_seed: 1,
-                                    actor: 0,
-                                    input_lead_ticks: 8,
-                                    stale_after_ticks: 8,
-                                    game_time_at_start_ms: 0,
-                                    admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
-                                })
-                                .await
-                                .expect("welcome");
-                            assert!(matches!(session.next_message().await, Ok(Message::Bye)));
-                            drop(permit);
-                            session.end(SessionEnd::Clean);
-                        });
-                    }
-                })
-            };
-
+            let server_task = spawn_probe_holding_server(listener, announcement, accepts, refusals.clone());
             let driver = tokio::spawn(drive(shared, link));
 
             assert!(shared.send_command(Command::Connect { address: addr }));
@@ -1052,6 +1169,7 @@ mod tests {
                 Event::Failed(failure) => panic!("expected AwaitingContent after trust retry, got Failed({failure:?})"),
                 _ => panic!("expected AwaitingContent after trust retry, got unexpected event"),
             }
+            assert!(refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
             assert!(shared.send_command(Command::Join));
             assert!(matches!(next_event(shared).await, Event::Connected { .. }));
             assert!(shared.send_command(Command::Disconnect));
@@ -1060,5 +1178,445 @@ mod tests {
             driver.abort();
             server_task.abort();
         });
+    }
+
+    #[derive(Clone, Copy)]
+    enum ProbeExit {
+        Changed,
+        Refused,
+        GivenUp,
+    }
+
+    fn spawn_hold_listener(
+        server_key: &Credential,
+        config: &crate::content::ServerConfig,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        use super::super::server::Listener;
+
+        let listener = Listener::bind(([127, 0, 0, 1], 0).into(), server_key, None, config).expect("hold bind");
+        let addr = listener.local_addr();
+        let task = tokio::spawn(async move {
+            while let Some(pending) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = pending.establish().await;
+                });
+            }
+        });
+        (addr, task)
+    }
+
+    /// Spawns a one-place test server that holds the first probe's place until two reconnect
+    /// attempts have been refused, counting accepted connections and refusals.
+    fn spawn_probe_holding_server(
+        listener: super::super::server::Listener,
+        announcement: MorkAnnouncement,
+        accepts: Arc<std::sync::atomic::AtomicUsize>,
+        refusals: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> JoinHandle<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use tokio::sync::{Notify, Semaphore};
+
+        use super::super::server::{SessionEnd, Welcome};
+        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+
+        let places = Arc::new(Semaphore::new(1));
+        let release_probe = Arc::new(Notify::new());
+        let held_first_probe = Arc::new(AtomicBool::new(false));
+        tokio::spawn(async move {
+            loop {
+                let Some(pending) = listener.accept().await else { break };
+                accepts.fetch_add(1, Ordering::AcqRel);
+                let Ok(permit) = places.clone().try_acquire_owned() else {
+                    pending.refuse();
+                    if refusals.fetch_add(1, Ordering::AcqRel) + 1 >= 2 {
+                        release_probe.notify_one();
+                    }
+                    continue;
+                };
+                let (release_probe, held_first_probe) = (release_probe.clone(), held_first_probe.clone());
+                tokio::spawn(async move {
+                    let Ok(mut session) = pending.establish().await else {
+                        if !held_first_probe.swap(true, Ordering::AcqRel) {
+                            // Hold the first probe's place until two reconnect attempts
+                            // have been refused so a single retry cannot mask the race.
+                            release_probe.notified().await;
+                        }
+                        drop(permit);
+                        return;
+                    };
+                    session.receive_hello().await.expect("hello");
+                    session.announce(&announcement).await.expect("ann");
+                    assert!(matches!(session.next_message().await, Ok(Message::Join)));
+                    session
+                        .welcome(Welcome {
+                            tick_hz: 30,
+                            tick: 1,
+                            terrain_seed: 1,
+                            actor: 0,
+                            input_lead_ticks: 8,
+                            stale_after_ticks: 8,
+                            game_time_at_start_ms: 0,
+                            admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+                        })
+                        .await
+                        .expect("welcome");
+                    assert!(matches!(session.next_message().await, Ok(Message::Bye)));
+                    drop(permit);
+                    session.end(SessionEnd::Clean);
+                });
+            }
+        })
+    }
+
+    /// Pins one trust-probe exit: the client waits for the probe's endpoint to go idle before
+    /// emitting its exit event (verified deterministically by holding a connection open on the
+    /// probe endpoint during `drain_probe`), and the reconnect that follows (across `Forget` for a
+    /// changed key) retries `CONNECTION_REFUSED` while the probe's server place is still held.
+    fn assert_probe_exit_drains_and_retries_refusal(exit: ProbeExit) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("probe-exit-drain");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            if matches!(exit, ProbeExit::Changed) {
+                link.pins.pin(addr, Credential::generate().fingerprint()).expect("pin other key");
+            }
+
+            let (hold_addr, hold_task) = spawn_hold_listener(&server_key, &config);
+            let observer = probe_hook::ProbeObserver::new(Some(hold_addr));
+            observer.arm_hold();
+
+            let accepts = Arc::new(AtomicUsize::new(0));
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let server_task = spawn_probe_holding_server(listener, announcement, accepts, refusals.clone());
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match exit {
+                ProbeExit::Changed => {
+                    observer.wait_hold_entered().await;
+                    assert!(
+                        observer.drains().is_empty() && shared.poll_event().is_none(),
+                        "client reported Changed before its probe endpoint went idle"
+                    );
+                    observer.release_hold();
+                    assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Changed)));
+                    assert!(shared.send_command(Command::Forget(addr)));
+                    assert!(matches!(next_event(shared).await, Event::Forgotten));
+                }
+                ProbeExit::Refused => {
+                    assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+                    assert!(shared.send_command(Command::Trust(false)));
+                    observer.wait_hold_entered().await;
+                    assert!(
+                        observer.drains().is_empty() && shared.poll_event().is_none(),
+                        "client reported Refused before its probe endpoint went idle"
+                    );
+                    observer.release_hold();
+                    assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Refused)));
+                }
+                ProbeExit::GivenUp => {
+                    assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+                    assert!(shared.send_command(Command::Disconnect));
+                    observer.wait_hold_entered().await;
+                    assert!(
+                        observer.drains().is_empty() && shared.poll_event().is_none(),
+                        "client reported Closed before its probe endpoint went idle"
+                    );
+                    observer.release_hold();
+                    assert!(matches!(next_event(shared).await, Event::Closed));
+                }
+            }
+
+            let drains = observer.drains();
+            assert_eq!(drains.len(), 1, "first probe drained once");
+            assert_eq!(drains[0].open_after, 0, "first probe endpoint had no open connections after drain");
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match next_event(shared).await {
+                Event::Trust(Verdict::Asked) => {}
+                Event::Declined(reason) => {
+                    panic!("expected Verdict::Asked after probe retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => {
+                    panic!("expected Verdict::Asked after probe retry, got Failed({failure:?})")
+                }
+                _ => panic!("expected Verdict::Asked after probe retry, got unexpected event"),
+            }
+            assert!(refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
+
+            assert!(shared.send_command(Command::Trust(true)));
+            assert!(matches!(next_event(shared).await, Event::AwaitingContent));
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            let drains = observer.drains();
+            assert_eq!(drains.len(), 2, "re-probe also drained once");
+            assert!(
+                drains[1].open_before <= 1,
+                "re-probe endpoint must not carry refused handshakes' close timers (saw {} open)",
+                drains[1].open_before
+            );
+            assert_eq!(drains[1].open_after, 0, "re-probe endpoint had no open connections after drain");
+
+            driver.abort();
+            server_task.abort();
+            hold_task.abort();
+        });
+    }
+
+    #[test]
+    fn changed_key_probe_drains_and_carries_refusal_retry_across_forget() {
+        assert_probe_exit_drains_and_retries_refusal(ProbeExit::Changed);
+    }
+
+    #[test]
+    fn refused_unknown_key_probe_drains_and_carries_refusal_retry() {
+        assert_probe_exit_drains_and_retries_refusal(ProbeExit::Refused);
+    }
+
+    #[test]
+    fn given_up_unknown_key_probe_drains_and_carries_refusal_retry() {
+        assert_probe_exit_drains_and_retries_refusal(ProbeExit::GivenUp);
+    }
+
+    /// A re-probe after retried `CONNECTION_REFUSED` attempts drains only its own endpoint, never
+    /// inheriting the refused handshakes' ~3 s initial close timers (L-VW2O3TL4FQFTGS4G).
+    #[test]
+    fn reprobe_after_refusal_retries_drains_own_endpoint_only() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("reprobe-own-endpoint");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            let observer = probe_hook::ProbeObserver::new(None);
+
+            let accepts = Arc::new(AtomicUsize::new(0));
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let server_task = spawn_probe_holding_server(listener, announcement, accepts, refusals.clone());
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            // First probe is refused by the player, opening the refusal retry window.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(shared.send_command(Command::Trust(false)));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Refused)));
+
+            // Re-probe retries >= 2 CONNECTION_REFUSED attempts, then exits immediately on refusal.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(refusals.load(Ordering::Acquire) >= 2, "re-probe retried CONNECTION_REFUSED");
+            assert!(shared.send_command(Command::Trust(false)));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Refused)));
+
+            let drains = observer.drains();
+            assert_eq!(drains.len(), 2);
+            assert!(
+                drains[1].open_before <= 1,
+                "re-probe endpoint carried {} open connections into drain_probe (refused handshakes leaked)",
+                drains[1].open_before
+            );
+            assert_eq!(drains[1].open_after, 0);
+
+            driver.abort();
+            server_task.abort();
+        });
+    }
+
+    /// `Command::Disconnect` arriving while `drain_probe` awaits after `Command::Trust(true)` ends
+    /// cleanly without sending an undrained `Initial` and preserves `probe_retry` for the next
+    /// `Connect` to the same address.
+    #[test]
+    fn disconnect_during_trust_drain_preserves_probe_retry_and_sends_no_initial() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("disconnect-during-drain");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            let (hold_addr, hold_task) = spawn_hold_listener(&server_key, &config);
+            let observer = probe_hook::ProbeObserver::new(Some(hold_addr));
+            observer.arm_hold();
+
+            let accepts = Arc::new(AtomicUsize::new(0));
+            let refusals = Arc::new(AtomicUsize::new(0));
+            let server_task = spawn_probe_holding_server(listener, announcement, accepts.clone(), refusals.clone());
+            let driver = tokio::spawn(probe_hook::OBSERVER.scope(observer.clone(), drive(shared, link)));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(shared.send_command(Command::Trust(true)));
+
+            // Queue Disconnect while drain_probe is blocked awaiting wait_idle.
+            observer.wait_hold_entered().await;
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(shared.poll_event().is_none(), "client emitted event before drain_probe finished");
+            observer.release_hold();
+
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert_eq!(accepts.load(Ordering::Acquire), 1, "Disconnect during drain must not send a new Initial");
+            assert_eq!(refusals.load(Ordering::Acquire), 0, "no reconnect attempt was made before Closed");
+
+            // The key was pinned and probe_retry was preserved, so the next Connect retries
+            // CONNECTION_REFUSED while the first probe's place is still held.
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            match next_event(shared).await {
+                Event::AwaitingContent => {}
+                Event::Declined(reason) => {
+                    panic!("expected AwaitingContent after preserved probe_retry, got Declined({reason:?})")
+                }
+                Event::Failed(failure) => {
+                    panic!("expected AwaitingContent after preserved probe_retry, got Failed({failure:?})")
+                }
+                _ => panic!("expected AwaitingContent after preserved probe_retry, got unexpected event"),
+            }
+            assert!(refusals.load(Ordering::Acquire) >= 2, "reconnect retried CONNECTION_REFUSED");
+            assert!(shared.send_command(Command::Join));
+            assert!(matches!(next_event(shared).await, Event::Connected { .. }));
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
+            hold_task.abort();
+        });
+    }
+
+    /// A refusal retry window opened by a trust probe at one address does not apply when the next
+    /// `Connect` targets a different address.
+    #[test]
+    fn probe_retry_does_not_apply_to_another_address() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::server::Listener;
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key_a = Credential::generate();
+        let server_key_b = Credential::generate();
+        let folder = Scratch::new("probe-retry-scoping");
+        let link = test_link(&folder, &shared_content);
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener_a = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key_a, None, &config).expect("bind a");
+            let addr_a = listener_a.local_addr();
+            let accepts_a = Arc::new(AtomicUsize::new(0));
+            let refusals_a = Arc::new(AtomicUsize::new(0));
+            let server_a = spawn_probe_holding_server(listener_a, announcement, accepts_a, refusals_a);
+
+            let listener_b = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key_b, None, &config).expect("bind b");
+            let addr_b = listener_b.local_addr();
+            let refusals_b = Arc::new(AtomicUsize::new(0));
+            let server_b = {
+                let refusals_b = refusals_b.clone();
+                tokio::spawn(async move {
+                    while let Some(pending) = listener_b.accept().await {
+                        pending.refuse();
+                        refusals_b.fetch_add(1, Ordering::AcqRel);
+                    }
+                })
+            };
+
+            let driver = tokio::spawn(drive(shared, link));
+
+            // Probe server A and refuse it, opening a ProbeRetry window scoped to addr_a.
+            assert!(shared.send_command(Command::Connect { address: addr_a }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Asked)));
+            assert!(shared.send_command(Command::Trust(false)));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Refused)));
+
+            // Connecting to server B must fail on the first CONNECTION_REFUSED without retrying.
+            assert!(shared.send_command(Command::Connect { address: addr_b }));
+            assert!(matches!(next_event(shared).await, Event::Declined(Decline::ServerFull)));
+            assert_eq!(refusals_b.load(Ordering::Acquire), 1, "different address must not retry CONNECTION_REFUSED");
+
+            driver.abort();
+            server_a.abort();
+            server_b.abort();
+        });
+    }
+
+    /// Post-probe refusal backoff doubles from `PROBE_RETRY_INITIAL_BACKOFF` up to
+    /// `PROBE_RETRY_MAX_BACKOFF`, keeping total attempts over `GOODBYE_TIMEOUT` bounded so
+    /// concurrently draining endpoints cannot pile up when a server is genuinely full.
+    #[test]
+    fn probe_retry_backoff_is_bounded_over_goodbye_window() {
+        let mut elapsed = Duration::ZERO;
+        let mut backoff = PROBE_RETRY_INITIAL_BACKOFF;
+        let mut delays = Vec::new();
+        while let Some(remaining) = GOODBYE_TIMEOUT.checked_sub(elapsed).filter(|r| !r.is_zero()) {
+            let pause = backoff.min(remaining);
+            assert!(pause <= PROBE_RETRY_MAX_BACKOFF, "retry pause {pause:?} exceeded cap");
+            delays.push(pause);
+            elapsed += pause;
+            backoff = next_probe_retry_backoff(backoff);
+        }
+
+        // First retries double from 10 ms and cap at 200 ms.
+        assert_eq!(
+            &delays[..6],
+            &[
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+                Duration::from_millis(40),
+                Duration::from_millis(80),
+                Duration::from_millis(160),
+                Duration::from_millis(200),
+            ],
+        );
+        // Further steps stay at the cap even at saturation.
+        assert_eq!(next_probe_retry_backoff(PROBE_RETRY_MAX_BACKOFF), PROBE_RETRY_MAX_BACKOFF);
+        assert_eq!(next_probe_retry_backoff(Duration::MAX), PROBE_RETRY_MAX_BACKOFF);
+
+        // Initial attempt plus retries stay few across the full 2 s window (15 attempts: 1 initial
+        // + 14 retries, with the final retry clamped to the remaining 90 ms).
+        let attempts = delays.len() + 1;
+        assert_eq!(attempts, 15, "unexpected attempt count over GOODBYE_TIMEOUT: {delays:?}");
     }
 }
