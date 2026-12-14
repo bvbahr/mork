@@ -1319,3 +1319,78 @@ fn a_build_first_judged_unjudged_fallback_on_retire_or_outcome_still_starts_its_
         "Landed outcome starts the strike for a build first judged Unjudged(Fallback)"
     );
 }
+
+#[test]
+fn a_build_with_no_free_shown_slot_goes_unpredicted_and_an_already_judged_build_keeps_its_judgement() {
+    struct SlotField {
+        inner: Field,
+        has_slot: Cell<bool>,
+    }
+    impl Solids for SlotField {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            self.inner.solid(voxel)
+        }
+    }
+    impl Terrain for SlotField {
+        fn gap(&self) -> bool {
+            self.inner.gap()
+        }
+        fn clear_gap(&self) {
+            self.inner.clear_gap();
+        }
+        fn table(&self) -> &MorkBlockTable {
+            self.inner.table()
+        }
+        fn collision(&self, at: VoxelPos) -> Collision {
+            self.inner.collision(at)
+        }
+        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+            self.inner.block(at)
+        }
+        fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
+            self.inner.chunk_held(chunk)
+        }
+        fn heard_version(&self, chunk: ChunkPos) -> Option<u32> {
+            self.inner.heard_version(chunk)
+        }
+        fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
+            self.has_slot.get()
+        }
+    }
+    impl Crowd for SlotField {
+        fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+            self.inner.others()
+        }
+        fn frame_full(&self) -> bool {
+            self.inner.frame_full()
+        }
+    }
+
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let field = SlotField { inner: Field::new(), has_slot: Cell::new(false) };
+    let mut predictor = started(8, &field.inner, &rules);
+
+    // No free shown slot: build is sent unpredicted as Cause::NoSlot, writes nothing, strike still starts.
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    predictor.extend(S + 1, &rules, &field);
+    assert_eq!(predictor.entry(1).and_then(|e| e.judgement), Some(Judgement::Unjudged(Cause::NoSlot)));
+    assert_eq!(predictor.entry(1).map(|e| e.writes()), Some(false));
+    assert_eq!(predictor.build_counts().unjudged_no_slot, 1);
+    assert_eq!(predictor.take_strike(), Some((1, BuildKind::Place)));
+
+    // Now a slot is free: next build is judged Landed and writes.
+    field.has_slot.set(true);
+    send(&mut predictor, 2, S + 2, placing([5, 8, 6], [5, 7, 6]));
+    predictor.extend(S + 2, &rules, &field);
+    assert_eq!(predictor.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed));
+    assert_eq!(predictor.entry(2).map(|e| e.writes()), Some(true));
+    assert_eq!(predictor.build_counts().judged_landed, 1);
+
+    // If the pool later empties, replaying seq 2 keeps its Landed judgement.
+    field.has_slot.set(false);
+    predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+    assert_eq!(predictor.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed));
+    assert_eq!(predictor.entry(2).map(|e| e.writes()), Some(true));
+    assert_eq!(predictor.build_counts().unjudged_no_slot, 1);
+}

@@ -53,6 +53,8 @@ pub struct MorkWorkerStats {
     pub generated: u64,
     pub installed: u64,
     pub edited: u64,
+    /// Shown-slot overlay jobs built from a resident chunk and a predicted voxel list.
+    pub overlaid: u64,
     /// Jobs whose chunk came out with a hash other than the server's.
     pub mismatched: u64,
     /// Jobs whose input was not a chunk of the announced blocks.
@@ -78,6 +80,7 @@ struct Counters {
     generated: AtomicU64,
     installed: AtomicU64,
     edited: AtomicU64,
+    overlaid: AtomicU64,
     mismatched: AtomicU64,
     failed: AtomicU64,
     cancelled: AtomicU64,
@@ -206,6 +209,14 @@ impl Pool {
         Some(Task::decode(task))
     }
 
+    #[cfg(test)]
+    pub(crate) fn pop_work_for_test(&self) -> Option<Task> {
+        let task = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        self.in_flight.fetch_sub(1, Relaxed);
+        self.out.fetch_sub(1, Relaxed);
+        Some(Task::decode(task))
+    }
+
     /// API thread: ends the workers once the queue has drained.
     pub fn stop(&self) {
         let jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
@@ -220,6 +231,7 @@ impl Pool {
             generated: counters.generated.load(Relaxed),
             installed: counters.installed.load(Relaxed),
             edited: counters.edited.load(Relaxed),
+            overlaid: counters.overlaid.load(Relaxed),
             mismatched: counters.mismatched.load(Relaxed),
             failed: counters.failed.load(Relaxed),
             cancelled: counters.cancelled.load(Relaxed),
@@ -389,14 +401,29 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
             };
             *block = job.edit_block;
         }
+        JobKind::Overlay => {
+            // SAFETY: the API thread keeps the source slot and overlay record untouched until completion.
+            width.load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
+            // SAFETY: as above; `slot` owns its 1-to-1 overlay record.
+            let overlay = unsafe { side.overlay_input(slot) };
+            for voxel in &overlay.voxels[..overlay.len as usize] {
+                let Some(block) = scratch.blocks.get_mut(usize::from(voxel.index)) else {
+                    return Outcome::Failed;
+                };
+                *block = voxel.block;
+            }
+        }
     }
     // Ids the announcement does not name would not fit the slot's width, or mean anything to the client.
     if scratch.blocks.iter().any(|&id| u32::from(id) >= session.kinds()) {
         return Outcome::Failed;
     }
-    let hash = chunk_hash(scratch.blocks.iter().copied());
     // SAFETY: the slot is Writing and this worker's alone.
     width.store(&scratch.blocks, unsafe { side.payload_mut(slot) });
+    if job.kind == JobKind::Overlay {
+        return Outcome::Built;
+    }
+    let hash = chunk_hash(scratch.blocks.iter().copied());
     if hash == job.expected_hash { Outcome::Ready { hash } } else { Outcome::Mismatch { hash } }
 }
 
@@ -500,6 +527,7 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Generate))) => &counters.generated,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Install))) => &counters.installed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Edit))) => &counters.edited,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Overlay))) => &counters.overlaid,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone)) => &counters.lit,

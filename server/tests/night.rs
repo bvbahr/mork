@@ -40,8 +40,15 @@ static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 /// A watcher's session: room for a few other players, and few chunks, as it watches no terrain.
-const WATCHER: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64, predicted_builds: 0 };
+const WATCHER: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 4,
+    spare_slots: 2,
+    actors: 4,
+    columns: 9,
+    mesh_pages: 64,
+    predicted_builds: 0,
+    predicted_slots: 0,
+};
 /// Ticks a scenario watches the sky for: two seconds, 48 game minutes at the set's 1440x.
 const WATCHED_TICKS: u64 = 60;
 

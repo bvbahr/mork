@@ -42,6 +42,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: VIEW_DISTANCE_COLUMNS + 2 * (2 * RADIUS + 3),
     mesh_pages: 1024,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 /// Where the walk starts, a chunk above the ground of the world, and how far along x it goes.
 const START: ChunkPos = ChunkPos::new(0, 1, 0);

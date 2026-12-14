@@ -89,6 +89,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: 64,
     mesh_pages: 1024,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 
 /// The ground made flat and cleared above for the route, its ledge and its wall, in voxels from where the player

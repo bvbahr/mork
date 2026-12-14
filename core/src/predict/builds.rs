@@ -12,6 +12,7 @@ use crate::build::{Build, BuildKind, Denied};
 use crate::content::MAX_PREDICTED_BUILDS;
 use crate::protocol::BUILD_OUTCOME_REPEATS;
 use crate::replica::ChunkHeld;
+use crate::session::OverlayVoxel;
 use crate::world::block::{AIR, MorkBlockId};
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -97,6 +98,7 @@ impl MorkBuildCounts {
                 Cause::Unready => self.unjudged_unready = self.unjudged_unready.saturating_add(1),
                 Cause::Crowded => self.unjudged_crowded = self.unjudged_crowded.saturating_add(1),
                 Cause::FullFrame => self.unjudged_full_frame = self.unjudged_full_frame.saturating_add(1),
+                Cause::NoSlot => self.unjudged_no_slot = self.unjudged_no_slot.saturating_add(1),
             },
         }
     }
@@ -155,6 +157,8 @@ pub enum Cause {
     FullFrame,
     /// A place whose voxel lies where another actor may have moved to since the frame it was seen in.
     Crowded,
+    /// A build in a chunk with no shown slot when the shown-slot pool has none free.
+    NoSlot,
 }
 
 /// What the client's judge made of a build, which is the server's rules (`build::judge`) run on what the
@@ -329,6 +333,76 @@ impl Builds {
             return None;
         }
         Some(entry.block())
+    }
+
+    /// Whether `chunk` currently has any entry that would write an overlay override when its
+    /// resident chunk is at `resident` (matching `for_each_written_chunk`'s `count > 0` check).
+    pub fn has_writing_entries(&self, chunk: ChunkPos, resident: Option<u32>) -> bool {
+        if self.len == 0 {
+            return false;
+        }
+        let chunk_of = |held: &Option<Entry>| held.as_ref().expect("an entry below the table's length").chunk();
+        let entries = &self.entries[..self.len];
+        let first = entries.partition_point(|held| chunk_of(held) < chunk);
+        if first == self.len || chunk_of(&entries[first]) != chunk {
+            return false;
+        }
+        let rest = &entries[first..];
+        let end = rest.partition_point(|held| chunk_of(held) == chunk);
+        rest[..end].iter().flatten().any(|entry| {
+            if let State::Landed { version } = entry.state
+                && resident.is_some_and(|rv| rv >= version)
+            {
+                return false;
+            }
+            entry.writes
+        })
+    }
+
+    /// Visits each chunk that has entries writing the view (or landed entries), passing its
+    /// deduplicated `(voxel_index, block)` overrides in sequence order (newest wins) and the
+    /// highest landed chunk version among its entries (0 if none have landed yet).
+    ///
+    /// A `State::Landed { version }` entry whose chunk is already resident at `>= version` never
+    /// writes an override, so a reordered `BuildOutcome::Landed` cannot overwrite a newer edit.
+    pub fn for_each_written_chunk<C>(
+        &self,
+        ctx: &mut C,
+        mut resident_version: impl FnMut(&C, ChunkPos) -> Option<u32>,
+        mut visit: impl FnMut(&mut C, ChunkPos, &[OverlayVoxel], u32),
+    ) {
+        let mut at = 0;
+        while at < self.len {
+            let chunk = self.entry(at).chunk();
+            let resident = resident_version(ctx, chunk);
+            let mut voxels = [OverlayVoxel::default(); TABLE];
+            let mut count = 0usize;
+            let mut max_landed = 0u32;
+            while at < self.len && self.entry(at).chunk() == chunk {
+                let entry = self.entry(at);
+                if let State::Landed { version } = entry.state {
+                    max_landed = max_landed.max(version);
+                    if resident.is_some_and(|rv| rv >= version) {
+                        at += 1;
+                        continue;
+                    }
+                }
+                if entry.writes {
+                    let index = u16::try_from(entry.build.at().index()).expect("voxel index fits u16");
+                    let block = entry.block();
+                    if let Some(existing) = voxels[..count].iter_mut().find(|v| v.index == index) {
+                        existing.block = block;
+                    } else {
+                        voxels[count] = OverlayVoxel { index, block };
+                        count += 1;
+                    }
+                }
+                at += 1;
+            }
+            if count > 0 || max_landed > 0 {
+                visit(ctx, chunk, &voxels[..count], max_landed);
+            }
+        }
     }
 
     /// A replay is about to run: untaken pending entries (`seq >= from`) write nothing until the

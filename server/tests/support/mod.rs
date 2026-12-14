@@ -38,7 +38,7 @@ use mork_core::net::server::{Listener, Pending, SessionEnd, Traffic};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::protocol::Message;
-use mork_core::replica::MorkViewDistance;
+use mork_core::replica::{DrawnChecks, MorkViewDistance};
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::thread_cpu;
 use mork_core::world::block::{AIR, MorkBlockId};
@@ -795,6 +795,11 @@ impl ScriptedClient {
     /// Whether the client has nothing under way that would change what it draws.
     pub fn is_at_rest(&mut self) -> bool {
         self.core().is_at_rest()
+    }
+
+    /// Test-only snapshot of the replica's drawn-terrain invariant counters.
+    pub fn drawn_checks(&mut self) -> Option<DrawnChecks> {
+        self.core().drawn_checks()
     }
 
     /// The state the client holds a column's heights in, once the server has answered for them.

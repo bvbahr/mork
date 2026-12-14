@@ -175,6 +175,11 @@ pub trait Terrain: Solids {
     fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld;
     /// The highest version of `chunk` contiguously reflected by `block` and `collision` (`Replica::heard_version`).
     fn heard_version(&self, chunk: ChunkPos) -> Option<u32>;
+    /// Whether a predicted build in `chunk` can be drawn: true when `chunk` already holds a shown
+    /// slot or the shown-slot pool has a free slot.
+    fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
+        true
+    }
 }
 
 /// The actors the player builds among, as the newest frame of the server told of them.
@@ -241,6 +246,10 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
 
     fn heard_version(&self, chunk: ChunkPos) -> Option<u32> {
         self.replica.heard_version(chunk)
+    }
+
+    fn has_shown_slot(&self, chunk: ChunkPos) -> bool {
+        self.replica.can_show_chunk(chunk)
     }
 }
 
@@ -545,6 +554,23 @@ impl Predictor {
     /// Lets go of every entry belonging to `chunk` (`Builds::leave_chunk`).
     pub fn leave_chunk(&mut self, chunk: ChunkPos) {
         self.builds.leave_chunk(chunk);
+    }
+
+    /// Syncs the replica's shown slots with the entries currently writing the view.
+    pub fn sync_overlays(&self, replica: &mut Replica) {
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|chunk, resident| self.builds.has_writing_entries(chunk, resident));
+        self.builds.for_each_written_chunk(
+            replica,
+            |r, chunk| r.chunk(chunk).map(|c| c.state.version),
+            Replica::set_overlay,
+        );
+        replica.finish_overlay_sync();
+    }
+
+    /// Updates the shown-slot high-water mark in `MorkBuildCounts`.
+    pub fn note_shown_slots_high_water(&mut self, high_water: u32) {
+        self.build_counts.shown_slots_high_water = self.build_counts.shown_slots_high_water.max(high_water);
     }
 
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be

@@ -23,8 +23,15 @@ const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
 const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
-const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64, predicted_builds: 0 };
+const SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 4,
+    spare_slots: 2,
+    actors: 4,
+    columns: 9,
+    mesh_pages: 64,
+    predicted_builds: 0,
+    predicted_slots: 0,
+};
 /// The session of a player that walks the wall's way ahead of the server's word: room for the chunks it walks in.
 const WAY_SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 16,
@@ -33,6 +40,7 @@ const WAY_SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: 25,
     mesh_pages: 256,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {

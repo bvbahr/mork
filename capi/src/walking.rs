@@ -12,7 +12,7 @@ use mork_core::predict::{
     Base, Crowd, MorkBuildCounts, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain,
 };
 use mork_core::protocol::{ActorsHeader, BuildOutcome};
-use mork_core::replica::ChunkHeld;
+use mork_core::replica::{ChunkHeld, Replica};
 use mork_core::world::ChunkPos;
 
 /// What the walk's inputs and predicted builds came to, as the view shows it.
@@ -167,6 +167,18 @@ impl Walking {
     /// Lets go of every entry belonging to `chunk` (`Predictor::leave_chunk`).
     pub fn leave_chunk(&mut self, chunk: ChunkPos) {
         self.predictor.leave_chunk(chunk);
+    }
+
+    /// The chunk of the tracked build `seq`, if any.
+    pub fn build_chunk(&self, seq: u32) -> Option<ChunkPos> {
+        self.predictor.entry(seq).map(|entry| entry.build.at().chunk())
+    }
+
+    /// Syncs the replica's shown slots with the entries currently writing the view, and updates the
+    /// shown-slot high-water mark in `MorkBuildCounts`.
+    pub fn sync_overlays(&mut self, replica: &mut Replica) {
+        self.predictor.sync_overlays(replica);
+        self.predictor.note_shown_slots_high_water(replica.shown_slots_high_water());
     }
 
     /// What the player aims at looking along `look` (`Predictor::aim`): from where the server will be told the

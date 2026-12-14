@@ -50,7 +50,7 @@ use crate::protocol::MAX_ACTORS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
-use crate::world::coords::{AREA, VoxelPos};
+use crate::world::coords::{AREA, CHUNK_EDGE_METRES, VOXEL_METRES, VoxelPos};
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
     NEIGHBOURS, NO_TOP,
@@ -136,19 +136,45 @@ pub struct MorkSessionSpec {
     /// block does not hold: it travels with the spec the content makes, so that the client states
     /// what it keeps of the world in one place. At most `MAX_PREDICTED_BUILDS`; 0 for none.
     pub predicted_builds: u32,
+    /// Shown slots in the session block for drawing chunks with predicted builds, each with its
+    /// own overlay record (`OverlayRecord`); 0 for none.
+    pub predicted_slots: u32,
+}
+
+/// The box bound on how many chunks a player's reach sphere of `reach` metres can touch:
+/// `(ceil((2 * reach + voxel) / edge) + 1)^3` (DESIGN, Drawn terrain).
+pub fn reach_chunk_bound(reach: f32) -> u32 {
+    #[allow(clippy::cast_precision_loss)] // CHUNK_EDGE_METRES is 8
+    let edge = CHUNK_EDGE_METRES as f32;
+    let span = ((2.0 * reach.max(0.0) + VOXEL_METRES) / edge).ceil();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let side = (span as u32).saturating_add(1);
+    side.saturating_pow(3)
+}
+
+/// The derived `2 * C` shown-slot count for a player with `reach` metres: two shown slots per
+/// chunk the reach sphere can touch (one drawn and one rebuilding or pinned).
+pub fn derived_predicted_slots(reach: f32) -> u32 {
+    reach_chunk_bound(reach).saturating_mul(2)
 }
 
 impl MorkSessionSpec {
-    /// The chunk slots the block holds, and as many mesh slots; `None` for a spec that cannot
-    /// work. An edit is built in a spare slot while the chunk's current version stays readable,
-    /// so without one no edit can land. The cone jobs' reserve (`CONE_SLOT_RESERVE`) comes on top
-    /// of the resident chunks and the spares.
-    pub fn slots(&self) -> Option<u32> {
+    /// The chunk slots held for resident chunks, spares and the cone jobs' reserve, before any
+    /// shown slots for predicted builds.
+    pub fn regular_slots(&self) -> Option<u32> {
         let terrain = (1..=MAX_SLOTS).contains(&self.columns) && (1..=MAX_MESH_PAGES).contains(&self.mesh_pages);
         (terrain && self.resident_chunks >= 1 && self.spare_slots >= 1 && self.predicted_builds <= MAX_PREDICTED_BUILDS)
             .then(|| self.resident_chunks.checked_add(self.spare_slots)?.checked_add(CONE_SLOT_RESERVE))
             .flatten()
             .filter(|slots| *slots <= MAX_SLOTS)
+    }
+
+    /// The chunk slots the block holds, and as many mesh slots; `None` for a spec that cannot
+    /// work. An edit is built in a spare slot while the chunk's current version stays readable,
+    /// so without one no edit can land. The cone jobs' reserve (`CONE_SLOT_RESERVE`) and any
+    /// shown slots (`predicted_slots`) come on top of the resident chunks and the spares.
+    pub fn slots(&self) -> Option<u32> {
+        self.regular_slots()?.checked_add(self.predicted_slots).filter(|slots| *slots <= MAX_SLOTS)
     }
 }
 
@@ -210,15 +236,34 @@ pub enum JobKind {
     Install = 2,
     /// Another slot's chunk with one voxel set.
     Edit = 3,
+    /// Another slot's chunk with a list of predicted voxels laid over it (`OverlayRecord`), no expected hash.
+    Overlay = 4,
 }
 
 impl JobKind {
     fn from_raw(raw: u32) -> Self {
-        [Self::Generate, Self::Install, Self::Edit]
+        [Self::Generate, Self::Install, Self::Edit, Self::Overlay]
             .into_iter()
             .find(|kind| *kind as u32 == raw)
             .expect("a slot header holds a kind a job was given")
     }
+}
+
+/// One voxel override applied by a `JobKind::Overlay` worker job.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverlayVoxel {
+    pub index: u16,
+    pub block: MorkBlockId,
+}
+
+/// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
+/// overlay-record region, one record per shown slot, so `SlotHeader` does not widen.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayRecord {
+    pub len: u32,
+    pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
 }
 
 /// What a worker is asked to build in a chunk slot.
@@ -232,9 +277,9 @@ pub struct Job {
     pub version: u32,
     /// The hash the server says that chunk has; the job reports whether it came out so.
     pub expected_hash: u64,
-    /// `Install`: the inbox buffer holding the chunk. `Edit`: the slot whose chunk is edited.
+    /// `Install`: the inbox buffer holding the chunk. `Edit`/`Overlay`: the slot whose chunk is copied.
     pub source: u32,
-    /// `Install`: how many bytes of the inbox buffer are the chunk.
+    /// `Install`: how many bytes of the inbox buffer are the chunk. Unused by `Overlay`, whose record is bound to its shown slot.
     pub input_len: u32,
     pub edit_index: u16,
     pub edit_block: MorkBlockId,
@@ -505,6 +550,7 @@ pub struct Session {
     cancel_all: AtomicU32,
     base: *mut u8,
     slots: u32,
+    predicted_slots: u32,
     columns: u32,
     pages: u32,
     width: VoxelWidth,
@@ -539,6 +585,7 @@ struct Layout {
     light_buffers_offset: usize,
     cones_offset: usize,
     beam_buffers_offset: usize,
+    overlays_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
     total: usize,
@@ -571,6 +618,7 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         light_buffers_offset: region(LIGHT_SLOTS as usize * LIGHT_BUFFERS as usize * LIGHT_BUFFER_BYTES),
         cones_offset: region(MAX_CONE_JOBS_OUT as usize * size_of::<ConeHeader>()),
         beam_buffers_offset: region(LIGHT_SLOTS as usize * BEAM_BUFFERS as usize * BEAM_BUFFER_BYTES),
+        overlays_offset: region(spec.predicted_slots as usize * size_of::<OverlayRecord>()),
         tables_offset: region(tables_bytes),
         tables_bytes,
         total: at,
@@ -614,6 +662,7 @@ impl Session {
             block.add(layout.meshes_offset).write_bytes(0, layout.page_headers_offset - layout.meshes_offset);
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
+            block.add(layout.overlays_offset).write_bytes(0, layout.tables_offset - layout.overlays_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -623,6 +672,7 @@ impl Session {
                 cancel_all: AtomicU32::new(0),
                 base: block,
                 slots: spec.slots().expect("the layout checked the spec"),
+                predicted_slots: spec.predicted_slots,
                 columns: spec.columns,
                 pages: spec.mesh_pages,
                 width,
@@ -745,6 +795,20 @@ impl Session {
 
     fn heights(&self, column: u32) -> *mut Heights {
         self.record(self.layout.heights_offset, self.columns, column)
+    }
+
+    fn regular_slots(&self) -> u32 {
+        self.slots - self.predicted_slots
+    }
+
+    fn overlay_record_for_slot(&self, slot: u32) -> *mut OverlayRecord {
+        let base = self.regular_slots();
+        assert!(
+            slot >= base && slot < self.slots,
+            "slot {slot} is not a shown slot (base {base}, total {})",
+            self.slots
+        );
+        self.record(self.layout.overlays_offset, self.predicted_slots, slot - base)
     }
 
     fn page_header(&self, page: u32) -> *mut PageHeader {
@@ -896,6 +960,7 @@ impl ApiSide {
 
     /// Claims a Free chunk slot for `job`; false when the slot is not free to be requested.
     pub fn request_chunk(&self, slot: u32, job: &Job, now_ns: u64) -> bool {
+        assert!(job.kind != JobKind::Overlay, "use request_overlay for JobKind::Overlay");
         let header = self.header(slot);
         self.request(Task::Chunk(slot), now_ns, || {
             header.kind.store(job.kind as u32, Relaxed);
@@ -907,6 +972,34 @@ impl ApiSide {
             header.input_len.store(job.input_len, Relaxed);
             header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_block), Relaxed);
             header.hash.store(0, Relaxed);
+        })
+    }
+
+    /// Claims a Free shown slot for a `JobKind::Overlay` job, writing `voxels` into the slot's
+    /// dedicated overlay record (`slot - regular_slots`); false when the slot is not free.
+    pub fn request_overlay(&self, slot: u32, job: &Job, voxels: &[OverlayVoxel], now_ns: u64) -> bool {
+        assert!(job.kind == JobKind::Overlay, "request_overlay requires JobKind::Overlay");
+        assert!(voxels.len() <= MAX_PREDICTED_BUILDS as usize, "overlay voxels fit in OverlayRecord");
+        let record_ptr = self.overlay_record_for_slot(slot);
+        let header = self.header(slot);
+        self.request(Task::Chunk(slot), now_ns, || {
+            header.kind.store(job.kind as u32, Relaxed);
+            store_pos(&header.pos, job.pos);
+            header.seed.store(job.seed, Relaxed);
+            header.version.store(job.version, Relaxed);
+            header.expected_hash.store(job.expected_hash, Relaxed);
+            header.source.store(job.source, Relaxed);
+            header.input_len.store(0, Relaxed);
+            header.edit.store(0, Relaxed);
+            header.hash.store(0, Relaxed);
+            let mut record = OverlayRecord {
+                len: u32::try_from(voxels.len()).expect("overlay len fits u32"),
+                voxels: [OverlayVoxel::default(); MAX_PREDICTED_BUILDS as usize],
+            };
+            record.voxels[..voxels.len()].copy_from_slice(voxels);
+            // SAFETY: the slot is the API thread's until the request is queued, and each shown
+            // slot maps 1-to-1 to its own `OverlayRecord`, so no worker reads or aliases it.
+            unsafe { record_ptr.write(record) };
         })
     }
 
@@ -1187,6 +1280,16 @@ impl WorkerSide<'_> {
         unsafe { &*self.session.heights(column) }
     }
 
+    /// The voxel list an overlay job was requested with for shown `slot`.
+    ///
+    /// # Safety
+    /// `slot` is a shown slot that is Writing and owned by the calling worker.
+    pub unsafe fn overlay_input(&self, slot: u32) -> &OverlayRecord {
+        // SAFETY: from the caller; the request wrote the slot's dedicated record before queueing,
+        // and nothing writes it again before the job is delivered.
+        unsafe { &*self.session.overlay_record_for_slot(slot) }
+    }
+
     /// The buffer a light job writes its carried light to.
     ///
     /// # Safety
@@ -1301,6 +1404,7 @@ mod tests {
         columns: 4,
         mesh_pages: 8,
         predicted_builds: 0,
+        predicted_slots: 0,
     };
 
     /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
@@ -1487,6 +1591,92 @@ mod tests {
         worker.finish(Outcome::Built);
         assert_eq!(api.mesh(2).first_page, NO_PAGE);
         // SAFETY: allocated by `session` with this layout.
+        unsafe { dealloc(block, memory) };
+    }
+
+    #[test]
+    fn the_footprint_counts_predicted_slots_and_overlay_records_and_reports_derived_2c() {
+        use crate::content::Local;
+
+        assert_eq!(size_of::<SlotHeader>(), 2 * BLOCK_ALIGNMENT, "SlotHeader did not widen");
+        assert_eq!(reach_chunk_bound(3.5), 8);
+        assert_eq!(reach_chunk_bound(4.0), 27);
+        assert_eq!(reach_chunk_bound(5.0), 27);
+        assert_eq!(derived_predicted_slots(5.0), 54);
+        assert_eq!(reach_chunk_bound(10.0), 64);
+        assert_eq!(derived_predicted_slots(10.0), 128);
+
+        let base_world = crate::content::tests_support::test_shared();
+        let base_client = crate::content::ClientContent::load(&crate::content::tests_support::base())
+            .expect("base client content loads");
+        let reach = base_world.actors().habitus_table().player().reach;
+        let declared = base_client.world.session().predicted_slots;
+        let derived_2c = derived_predicted_slots(reach);
+        println!("footprint predicted_slots: declared={declared}, derived 2*C={derived_2c} (reach={reach} m)");
+        assert_eq!(derived_2c, 54, "base 5 m reach has C=27, 2*C=54");
+
+        let without = footprint(&SPEC, &palette(256)).expect("accepted");
+        let with_two = MorkSessionSpec { predicted_slots: 2, ..SPEC };
+        let with = footprint(&with_two, &palette(256)).expect("accepted");
+        assert!(with > without, "predicted_slots and overlay records add to the session footprint");
+        let too_many = MorkSessionSpec { predicted_slots: MAX_SLOTS, ..SPEC };
+        assert_eq!(footprint(&too_many, &palette(256)), None, "total slots past MAX_SLOTS refused");
+
+        // Roundtrip JobKind::Overlay + OverlayRecord through an unzeroed session block,
+        // proving each shown slot binds 1-to-1 to its own fully-initialized OverlayRecord.
+        let table = base_world.table();
+        let size = footprint(&with_two, &table).expect("accepted");
+        let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
+        // SAFETY: non-zero size; fill with 0xAA to prove init/request_overlay never relies on zeroed memory.
+        let block = unsafe {
+            let ptr = std::alloc::alloc(memory);
+            ptr.write_bytes(0xAA, size);
+            ptr
+        };
+        // SAFETY: block is sized and aligned per footprint.
+        let session = unsafe { Session::init(block, size, &with_two, &table, &base_world.worldgen()) }.expect("fits");
+        // SAFETY: single ApiSide handle, block outlives it.
+        let api = unsafe { ApiSide::new(session) };
+        let shown_slot = with_two.regular_slots().expect("regular slots");
+        let second_slot = shown_slot + 1;
+        let job = Job {
+            kind: JobKind::Overlay,
+            pos: ChunkPos::new(1, 2, 3),
+            seed: 0,
+            version: 7,
+            expected_hash: 0,
+            source: 0,
+            input_len: 0,
+            edit_index: 0,
+            edit_block: 0,
+        };
+        let voxels = [OverlayVoxel { index: 5, block: 1 }, OverlayVoxel { index: 99, block: 2 }];
+        let other_voxels = [OverlayVoxel { index: 7, block: 3 }];
+        assert!(api.request_overlay(shown_slot, &job, &voxels, 42));
+        assert!(api.request_overlay(second_slot, &job, &other_voxels, 43));
+        assert_eq!(api.job(shown_slot), job);
+        // SAFETY: test plays the worker owning `shown_slot`.
+        let worker = unsafe { api.worker_side(Task::Chunk(shown_slot)) };
+        // SAFETY: test plays the worker owning `second_slot`.
+        let second_worker = unsafe { api.worker_side(Task::Chunk(second_slot)) };
+        // SAFETY: as above.
+        let record = unsafe { worker.overlay_input(shown_slot) };
+        // SAFETY: as above.
+        let second_record = unsafe { second_worker.overlay_input(second_slot) };
+        assert_eq!(record.len, 2);
+        assert_eq!(&record.voxels[..2], &voxels);
+        assert_eq!(record.voxels[2], OverlayVoxel::default(), "tail of OverlayRecord is initialized");
+        assert_eq!(second_record.len, 1);
+        assert_eq!(&second_record.voxels[..1], &other_voxels);
+        worker.finish(Outcome::Built);
+        second_worker.finish(Outcome::Built);
+        api.delivered(Task::Chunk(shown_slot));
+        api.delivered(Task::Chunk(second_slot));
+        assert_eq!(api.state(Task::Chunk(shown_slot)), SlotState::Ready);
+        assert_eq!(api.state(Task::Chunk(second_slot)), SlotState::Ready);
+        assert!(api.release(Task::Chunk(shown_slot)));
+        assert!(api.release(Task::Chunk(second_slot)));
+        // SAFETY: allocated above.
         unsafe { dealloc(block, memory) };
     }
 }

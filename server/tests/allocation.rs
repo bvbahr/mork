@@ -45,6 +45,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: 46,
     mesh_pages: 256,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
 /// x, and in each span, for as long as it aims, for the chunk the player stands in and the ones above
@@ -85,6 +86,7 @@ const MESHED_SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: 25,
     mesh_pages: 256,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;

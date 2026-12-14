@@ -636,8 +636,15 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
 }
 
 /// A spec whose block `session_footprint` sizes.
-const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64, predicted_builds: 0 };
+const SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 4,
+    spare_slots: 2,
+    actors: 0,
+    columns: 9,
+    mesh_pages: 64,
+    predicted_builds: 0,
+    predicted_slots: 0,
+};
 
 fn session_footprint(
     core: *mut MorkCore,

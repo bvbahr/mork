@@ -141,6 +141,9 @@ pub struct ClientWorldContent {
     /// settled by the server, to show them at once and take them back if the server says otherwise;
     /// 0 predicts none. A build sent past it is shown when the server's edit comes back.
     pub predicted_builds: u32,
+    /// Shown slots in the session block for drawing chunks with predicted builds; 0 sends every
+    /// build unpredicted for want of a slot.
+    pub predicted_slots: u32,
 }
 
 impl ClientWorldContent {
@@ -198,6 +201,7 @@ impl ClientWorldContent {
             columns: self.columns(),
             mesh_pages: self.mesh_pages(),
             predicted_builds: self.predicted_builds,
+            predicted_slots: self.predicted_slots,
         }
     }
 }
@@ -696,6 +700,12 @@ impl Content for ClientContent {
             self.world.spare_slots,
             MAX_SLOTS - CONE_SLOT_RESERVE - self.world.resident_chunks(),
         )?;
+        between(
+            "world.predicted_slots",
+            self.world.predicted_slots,
+            0,
+            MAX_SLOTS - CONE_SLOT_RESERVE - self.world.resident_chunks() - self.world.spare_slots,
+        )?;
         within("the columns the view distance is lit from", self.world.columns(), MAX_SLOTS)?;
         for pages in self.world.mesh_pages_per_column {
             within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
@@ -796,7 +806,7 @@ mod tests {
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
-                           "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8}},
+                           "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
                               "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
@@ -846,6 +856,21 @@ mod tests {
         let most = MAX_PREDICTED_BUILDS;
         assert_eq!(keeping(most), Ok(most));
         assert_eq!(keeping(most + 1), Err(format!("world.predicted_builds {} is outside 0..={most}", most + 1)));
+    }
+
+    #[test]
+    fn the_shown_slots_a_client_holds_are_validated_and_carried_into_the_session_spec() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let keeping = |predicted_slots: u32| {
+            let content =
+                ClientContent { world: ClientWorldContent { predicted_slots, ..base.world.clone() }, ..base.clone() };
+            content.validate().map(|()| content.world.session().predicted_slots)
+        };
+        assert_eq!(keeping(0), Ok(0), "zero shown slots is allowed");
+        assert_eq!(keeping(27), Ok(27));
+        let most = MAX_SLOTS - CONE_SLOT_RESERVE - base.world.resident_chunks() - base.world.spare_slots;
+        assert_eq!(keeping(most), Ok(most));
+        assert_eq!(keeping(most + 1), Err(format!("world.predicted_slots {} is outside 0..={most}", most + 1)));
     }
 
     #[test]

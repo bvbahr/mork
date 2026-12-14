@@ -160,6 +160,7 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
         columns: 9,
         mesh_pages: 64,
         predicted_builds: 0,
+        predicted_slots: 0,
     });
     client.end_world();
 

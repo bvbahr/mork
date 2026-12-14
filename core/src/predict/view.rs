@@ -97,7 +97,15 @@ pub(super) fn judge<T: Terrain + Crowd>(
     let told = ActorState { position: told_position(&own.position), ..*own };
     let standing = std::iter::once((rules.habitus, own)).chain(view.terrain.others());
     let result = build::judge(rules.habitus, view.terrain.table(), build, &told, read, standing);
-    let cause = if unready.get() { Some(Cause::Unready) } else { crowded(view.terrain, rules, build, stale_ticks) };
+    let cause = if unready.get() {
+        Some(Cause::Unready)
+    } else if let Some(crowd) = crowded(view.terrain, rules, build, stale_ticks) {
+        Some(crowd)
+    } else if result.is_ok() && !view.terrain.has_shown_slot(build.at().chunk()) {
+        Some(Cause::NoSlot)
+    } else {
+        None
+    };
     Verdict { result, cause }
 }
 

@@ -37,13 +37,15 @@ use mork_core::predict::evidence::MOVING_SPEED;
 use mork_core::predict::{Crowd, ReplicaTerrain, Sent, Stamp};
 use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, MAX_ACTORS};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
+#[cfg(feature = "test-inputs")]
+use mork_core::replica::DrawnChecks;
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
     MorkWorldStats, Replica, TooWide, WantError,
 };
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
-    SECTOR_CHUNKS, Session,
+    SECTOR_CHUNKS, Session, derived_predicted_slots,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -1111,6 +1113,13 @@ impl CoreApi {
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
+    /// The declared `spec.predicted_slots` beside the derived `2 * C` count from the held content's
+    /// player reach and `CHUNK_EDGE_METRES` (`session::derived_predicted_slots`).
+    pub fn predicted_slots_sizing(&self, spec: &MorkSessionSpec) -> Result<(u32, u32), MorkResult> {
+        let content = self.actors.content().ok_or(MorkResult::BadState)?;
+        Ok((spec.predicted_slots, derived_predicted_slots(content.habitus.player().reach)))
+    }
+
     /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
     /// places it in the content cache as an `install` entry, replacing one of its identity: the
     /// content every load then reads by that identity. What the cache could not tidy is in `notes`.
@@ -1419,6 +1428,8 @@ impl CoreApi {
         if let Some(showing) = showing {
             self.show(&showing);
         }
+        self.sync_overlays();
+        self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
         Ok(MorkWalked { outcome: MorkWalkOutcome::Sent, seq, tick })
     }
 
@@ -1588,6 +1599,12 @@ impl CoreApi {
     #[cfg(feature = "test-inputs")]
     pub fn is_at_rest(&self) -> bool {
         self.replica.as_ref().is_some_and(|replica| !replica.is_ending() && replica.is_at_rest())
+    }
+
+    /// Test-only snapshot of the replica's drawn-terrain invariant counters; `None` with no session.
+    #[cfg(feature = "test-inputs")]
+    pub fn drawn_checks(&self) -> Option<DrawnChecks> {
+        self.replica.as_ref().filter(|replica| !replica.is_ending()).map(Replica::drawn_checks)
     }
 
     /// The state of the column's heights as held, if the server has answered for it.
@@ -1858,16 +1875,23 @@ impl CoreApi {
         self.finish_session();
         // The lag the actors' next pump draws the own body by, so the eye placed before it is lowered alike.
         self.view.player.step_lag = self.actors.own_step_lag();
+        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            self.walking.leave(|chunk| replica.chunk_held(chunk));
+        }
+        self.sync_overlays();
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
             self.walking.leave(|chunk| replica.chunk_held(chunk));
+        }
+        // After the replica took what the server sent, which the replay reads.
+        self.show_own_word();
+        self.sync_overlays();
+        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
             self.view.world = replica.stats();
             (self.view.settle_epoch, self.view.settled) = (replica.settle_epoch(), u8::from(replica.settled()));
         } else {
             (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
-        // After the replica took what the server sent, which the replay reads.
-        self.show_own_word();
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
@@ -2069,6 +2093,12 @@ impl CoreApi {
     /// seen pending refusal fenced the predictor so `show_own_word` can publish the fallback once at
     /// the end of the pump when no `Actors` frame arrives.
     fn hear_build_outcome(&mut self, outcome: BuildOutcome) {
+        if let BuildOutcome::Landed { seq, version } = outcome
+            && let Some(chunk) = self.walking.build_chunk(seq)
+            && let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending())
+        {
+            replica.note_landed(chunk, version);
+        }
         if self.walking.on_build_outcome(outcome) {
             self.outcome_fenced = true;
         }
@@ -2108,6 +2138,13 @@ impl CoreApi {
             self.show(&showing);
         } else if outcome_fenced && let Some(showing) = self.walking.fenced_fallback() {
             self.show(&showing);
+        }
+    }
+
+    /// Syncs the replica's shown slots with the predictor's currently writing build entries.
+    fn sync_overlays(&mut self) {
+        if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+            self.walking.sync_overlays(replica);
         }
     }
 
@@ -2280,6 +2317,7 @@ mod tests {
             mesh_pages: 16,
             actors: 0,
             predicted_builds: 8,
+            predicted_slots: 4,
         };
         let announcement = MorkAnnouncement::of_this_build(&shared);
         (api.view.state, api.view.announcement, api.view.server_tick_hz) = (MorkConnState::Connected, announcement, 30);
@@ -2348,6 +2386,10 @@ mod tests {
 
     impl StateFixture {
         fn start(predicted_builds: u32) -> Self {
+            Self::start_with(predicted_builds, predicted_builds)
+        }
+
+        fn start_with(predicted_builds: u32, predicted_slots: u32) -> Self {
             use std::alloc::{Layout, alloc_zeroed};
             use std::ffi::CString;
             use std::ptr::null;
@@ -2410,6 +2452,7 @@ mod tests {
                 mesh_pages: 64,
                 actors: 4,
                 predicted_builds,
+                predicted_slots,
             };
             let announcement = MorkAnnouncement::of_this_build(&shared);
             api.apply(Event::Connected {
@@ -2873,5 +2916,38 @@ mod tests {
         let player = fx.api().view().player;
         assert_eq!(player.told_position, t1_pos);
         assert_eq!(player.position, player.told_position, "Refused must not overwrite T1 back to stale T0");
+    }
+
+    #[test]
+    fn predicted_slots_sizing_reports_declared_beside_derived_2c_and_zero_slots_sends_unpredicted() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+
+        let mut fx = StateFixture::start_with(4, 0);
+        let spec = MorkSessionSpec {
+            resident_chunks: 4,
+            spare_slots: 2,
+            actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 4,
+            predicted_slots: 12,
+        };
+        assert_eq!(fx.api().predicted_slots_sizing(&spec), Ok((12, 54)), "declared 12 beside derived 2*C = 54");
+
+        // With predicted_slots == 0, a build that would land goes unpredicted as Cause::NoSlot.
+        fx.feed_actors(100, 0, 0);
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let breaking = Build::Break { at: aim.hit, look: aim.look };
+        let walked = fx
+            .api()
+            .walk(Controls { input: MoveInput::default(), hand: None, build: Some(breaking), mode: None })
+            .expect("walk");
+        assert_eq!(walked.outcome, MorkWalkOutcome::Sent);
+        let builds = fx.api().view().prediction.builds;
+        assert_eq!(builds.unjudged_no_slot, 1, "zero shown slots sends build unpredicted: {builds:?}");
+        assert_eq!(builds.judged_landed, 0);
+        assert_eq!(builds.shown_slots_high_water, 0);
     }
 }

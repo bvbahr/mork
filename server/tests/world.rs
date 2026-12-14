@@ -53,6 +53,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     columns: 64,
     mesh_pages: 1024,
     predicted_builds: 0,
+    predicted_slots: 0,
 };
 const TICK_HZ: u32 = 30;
 /// A generation thread's job, on its CPU (`generation_work`): a chunk generated and hashed for an
@@ -581,6 +582,7 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them(server: &Server) 
         columns: 25,
         mesh_pages: 1024,
         predicted_builds: 0,
+        predicted_slots: 0,
     };
     const FRAME: Duration = Duration::from_micros(16_667);
     const SETTLE_FRAMES: u32 = 600;
@@ -770,6 +772,7 @@ mod roof {
         columns: 25,
         mesh_pages: 1024,
         predicted_builds: 0,
+        predicted_slots: 0,
     };
     /// The roof's height: in the chunk above the followed ones.
     const ROOF_Y: i32 = 36;
@@ -1646,6 +1649,7 @@ mod dig {
         columns: 25,
         mesh_pages: 1024,
         predicted_builds: 32,
+        predicted_slots: 16,
     };
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
@@ -1665,31 +1669,59 @@ mod dig {
         centre
     }
 
+    /// Checks the drawn-terrain invariants on `client`: no mesh job took a chunk's resident slot
+    /// while its entries wrote the view, and no chunk drew its resident slot below V after drawing
+    /// from a shown slot until that shown slot was released.
+    fn check_drawn(client: &mut ScriptedClient, phase: &str) {
+        if let Some(checks) = client.drawn_checks() {
+            assert_eq!(
+                checks.resident_source_while_writing, 0,
+                "{phase}: mesh job took resident slot while entries wrote the view: {checks:?}"
+            );
+            assert_eq!(
+                checks.resident_drawn_below_landed, 0,
+                "{phase}: chunk drew resident slot below V before shown slot release: {checks:?}"
+            );
+        }
+    }
+
     /// Pumps `client` until `play_build` claims a schedule tick and sends `build`.
     fn play_build_once(client: &mut ScriptedClient, build: Build) -> mork_capi::state::MorkWalked {
         let mut guard = HangGuard::start();
         loop {
             let walked = client.play_build(MoveInput::default(), build);
+            check_drawn(client, "play_build");
             if walked.outcome == MorkWalkOutcome::Sent {
                 return walked;
             }
             let view = client.view();
-            guard.saw((view.clock_tick, view.pumps));
+            let seen = (view.clock_tick, view.pumps);
+            check_drawn(client, "play_build_wait");
+            guard.saw(seen);
             guard.check("the client to claim a schedule tick for a predicted build");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
     }
 
-    /// Pumps every client until all tracked predicted builds have settled (heard + version reached, or missed).
+    /// Pumps every client until all tracked predicted builds have settled (heard + version reached,
+    /// or missed) and no shown slot remains in use.
     fn settle_builds(clients: &mut [ScriptedClient], what: &str) {
         let mut guard = HangGuard::start();
         loop {
-            let remaining: u32 = clients.iter_mut().map(|c| c.view().prediction.pending_builds).sum();
-            if remaining == 0 {
+            let mut remaining = 0u32;
+            let mut shown_in_use = 0u32;
+            for client in clients.iter_mut() {
+                remaining += client.view().prediction.pending_builds;
+                check_drawn(client, what);
+                if let Some(checks) = client.drawn_checks() {
+                    shown_in_use += checks.shown_slots_in_use;
+                }
+            }
+            if remaining == 0 && shown_in_use == 0 {
                 return;
             }
-            guard.saw((u64::from(remaining), 0));
-            guard.check(format_args!("predicted build entries to clear after {what}"));
+            guard.saw((u64::from(remaining), u64::from(shown_in_use)));
+            guard.check(format_args!("predicted build entries and shown slots to clear after {what}"));
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
     }
@@ -1707,6 +1739,7 @@ mod dig {
                 .iter_mut()
                 .map(|client| {
                     client.view();
+                    check_drawn(client, what);
                     truth.iter().all(|&(pos, chunk, column)| {
                         client.held(pos) == Some((chunk, chunk.hash))
                             && client.mesh_version(pos) == Some(chunk.version)
@@ -1780,6 +1813,9 @@ mod dig {
             verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean);
 
         let mut seen = MorkWorldStats::default();
+        let mut shown_meshes = 0u64;
+        let mut shown_waits = 0u64;
+        let mut max_shown_high_water = 0u32;
         for (client, before) in clients.iter_mut().zip(&pre_columns) {
             let relit = touched
                 .iter()
@@ -1795,10 +1831,19 @@ mod dig {
             seen.edits_applied += view.world.edits_applied;
             seen.refetches += view.world.refetches + view.world.column_refetches;
             seen.digests_differing += view.world.digests_differing;
+            check_drawn(client, "dig end");
+            if let Some(checks) = client.drawn_checks() {
+                assert_eq!(checks.shown_slots_in_use, 0, "no shown slot left at end of dig: {checks:?}");
+                shown_meshes += checks.shown_meshes_drawn;
+                shown_waits += checks.shown_slot_waits;
+                max_shown_high_water = max_shown_high_water.max(checks.shown_slots_high_water);
+            }
         }
+        assert!(max_shown_high_water >= 1, "at least one shown slot was asked for at send across dig");
         println!(
             "dig: {} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
              outcomes heard {total_heard} (missed {total_missed}); \
+             shown high-water {max_shown_high_water} (shown meshes {shown_meshes}, waits {shown_waits}); \
              the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
             clients.len(),
             server_applied,
@@ -1843,9 +1888,10 @@ mod dig {
                         delta.unjudged_fallback,
                         delta.unjudged_unready,
                         delta.unjudged_full_frame,
+                        delta.unjudged_no_slot,
                         delta.unjudged_table_full
                     ),
-                    (0, 0, 0, 0),
+                    (0, 0, 0, 0, 0),
                     "clean link must judge every non-crowded build: {delta:?}"
                 );
                 let judged = delta.judged_landed + delta.judged_denied.iter().sum::<u64>();
@@ -1935,7 +1981,9 @@ mod dig {
         let mut guard = HangGuard::start();
         loop {
             let c0 = clients[0].view().clock_tick;
+            check_drawn(&mut clients[0], "contested_clock_wait");
             let c1 = clients[1].view().clock_tick;
+            check_drawn(&mut clients[1], "contested_clock_wait");
             if c0 >= last_walked_tick[0] && c1 >= last_walked_tick[1] {
                 break;
             }
@@ -1951,7 +1999,9 @@ mod dig {
 
         // Both clients walk their place into the same voxel before either pumps again.
         let w0 = clients[0].play_build(MoveInput::default(), build0);
+        check_drawn(&mut clients[0], "contested_send");
         let w1 = clients[1].play_build(MoveInput::default(), build1);
+        check_drawn(&mut clients[1], "contested_send");
         assert_eq!((w0.outcome, w1.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
 
         let after_stats = wait_for(
@@ -1988,6 +2038,16 @@ mod dig {
             (0, 0),
             "no entry left after contested place"
         );
+        for (seat, client) in clients[..2].iter_mut().enumerate() {
+            check_drawn(client, "contested end");
+            let checks = client.drawn_checks().expect("session open");
+            assert_eq!(checks.shown_slots_in_use, 0, "seat {seat} left a shown slot after contested: {checks:?}");
+            assert!(checks.shown_slots_high_water >= 1, "seat {seat} never used a shown slot: {checks:?}");
+            assert!(
+                client.view().prediction.builds.shown_slots_high_water >= 1,
+                "seat {seat} MorkBuildCounts recorded shown_slots_high_water"
+            );
+        }
     }
 
     #[test]
