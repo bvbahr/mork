@@ -750,34 +750,89 @@ struct FrameActors {
     /// How many actors of the frame have arrived so far.
     received: usize,
     tick: u64,
+    /// The last frame whose actors all arrived, so `CoreApi::told_actors` never exposes a frame split by the pump cap.
+    #[cfg(any(test, feature = "test-inputs"))]
+    complete: CompleteFrame,
+}
+
+#[cfg(any(test, feature = "test-inputs"))]
+struct CompleteFrame {
+    actors: [ActorWire; MAX_ACTORS],
+    len: usize,
+    tick: u64,
+}
+
+#[cfg(any(test, feature = "test-inputs"))]
+impl CompleteFrame {
+    const fn new() -> Self {
+        Self { actors: [EMPTY_WIRE; MAX_ACTORS], len: 0, tick: 0 }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+        self.tick = 0;
+    }
+
+    fn slice(&self) -> &[ActorWire] {
+        &self.actors[..self.len]
+    }
 }
 
 impl FrameActors {
     const fn new() -> Self {
-        Self { actors: [EMPTY_WIRE; MAX_ACTORS], expected: 0, received: 0, tick: 0 }
+        Self {
+            actors: [EMPTY_WIRE; MAX_ACTORS],
+            expected: 0,
+            received: 0,
+            tick: 0,
+            #[cfg(any(test, feature = "test-inputs"))]
+            complete: CompleteFrame::new(),
+        }
     }
 
     fn begin(&mut self, tick: u64, count: u8) {
         self.expected = count;
         self.received = 0;
         self.tick = tick;
+        #[cfg(any(test, feature = "test-inputs"))]
+        if count == 0 {
+            self.commit_complete();
+        }
     }
 
     fn push(&mut self, wire: ActorWire) {
         if self.received < usize::from(self.expected) && self.received < MAX_ACTORS {
             self.actors[self.received] = wire;
             self.received += 1;
+            #[cfg(any(test, feature = "test-inputs"))]
+            if self.received == usize::from(self.expected) {
+                self.commit_complete();
+            }
         }
+    }
+
+    #[cfg(any(test, feature = "test-inputs"))]
+    fn commit_complete(&mut self) {
+        self.complete.actors[..self.received].copy_from_slice(&self.actors[..self.received]);
+        self.complete.len = self.received;
+        self.complete.tick = self.tick;
     }
 
     fn clear(&mut self) {
         self.expected = 0;
         self.received = 0;
         self.tick = 0;
+        #[cfg(any(test, feature = "test-inputs"))]
+        self.complete.clear();
     }
 
     fn slice(&self) -> &[ActorWire] {
         &self.actors[..self.received]
+    }
+
+    #[cfg(any(test, feature = "test-inputs"))]
+    fn complete(&self) -> (u64, &[ActorWire]) {
+        (self.complete.tick, self.complete.slice())
     }
 
     fn bystanders<'a>(&'a self, habitus: &'a MorkHabitusTable, own: u32) -> Bystanders<'a> {
@@ -1579,10 +1634,10 @@ impl CoreApi {
         self.shared.actors_queued_tick()
     }
 
-    /// The actors of the last frame received from the server, with its tick.
-    #[cfg(feature = "test-inputs")]
+    /// The actors of the last complete frame received from the server, with its tick.
+    #[cfg(any(test, feature = "test-inputs"))]
     pub fn told_actors(&self) -> (u64, &[ActorWire]) {
-        (self.frame_actors.tick, self.frame_actors.slice())
+        self.frame_actors.complete()
     }
 
     /// The version of the chunk the mesh drawn of it is of, if one is.
@@ -2999,5 +3054,110 @@ mod tests {
         assert_eq!(builds.shown_slot_wait_ns_max, 0);
         assert_eq!(builds.overlay_jobs, 0, "clear_prediction_counts must snapshot overlay_jobs: {builds:?}");
         assert_eq!(builds.shown_remeshes, 0, "clear_prediction_counts must snapshot shown_remeshes: {builds:?}");
+    }
+
+    #[test]
+    fn told_actors_holds_last_complete_frame_when_pump_cap_splits_frame() {
+        use std::alloc::{Layout, alloc_zeroed, dealloc};
+        use std::ffi::CString;
+        use std::ptr::null;
+
+        use mork_core::content::{ClientContent, Local};
+        use mork_core::movement::MorkModeAdmission;
+        use mork_test_support::Scratch;
+
+        let content_dir = mork_test_support::content::compiled("base");
+        let shared_content = SharedContent::load(&content_dir).expect("the base content loads");
+        let mut client = ClientContent::load(&content_dir).expect("the base client content loads");
+        // Two events per pump splits a 2-actor frame (header + 2 actors = 3 events) before its trailing actor.
+        client.pump.events = 2;
+        let player_kind = shared_content.actors().player_kind();
+        let habitus = shared_content.actors().habitus_table();
+
+        let (player_dir, cache_dir) = (Scratch::new("state-split-player"), Scratch::new("state-split-cache"));
+        let player_c = CString::new(player_dir.path().to_str().expect("utf8")).expect("no nul");
+        let cache_c = CString::new(cache_dir.path().to_str().expect("utf8")).expect("no nul");
+        let config = MorkConfig {
+            worker_threads: 1,
+            net_threads: 1,
+            link_latency_ms: 0,
+            link_loss_permille: 0,
+            link_seed: 0,
+            crash_log_path: null(),
+            player_dir: player_c.as_ptr(),
+            cache_dir: cache_c.as_ptr(),
+            remote_easing: client.world.remote_easing,
+            pump: client.pump,
+            profiling: client.profiling,
+            content_cache_entries: client.content_cache_entries,
+            check_pixels: 0,
+            check_light_exponent: 0.0,
+        };
+        let core_fp = footprint(&config).expect("valid config");
+        let core_layout = Layout::from_size_align(core_fp.bytes, core_fp.alignment).expect("valid layout");
+        // SAFETY: non-zero layout; freed after shutdown.
+        let core_mem = unsafe { alloc_zeroed(core_layout) };
+        // SAFETY: `core_mem` is aligned and sized per `footprint`; strings are NUL-terminated.
+        let core = unsafe { init(core_mem, core_fp.bytes, &config) }.expect("core starts");
+        // SAFETY: unique borrow of API side during this single-threaded test.
+        let api = unsafe { CoreApi::of(core) };
+
+        api.apply(Event::Connected {
+            tick_hz: 30,
+            tick: 100,
+            terrain_seed: 0,
+            actor: 1,
+            input_lead_ticks: 8,
+            stale_after_ticks: 8,
+            game_time_at_start_ms: 0,
+            admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
+        });
+
+        let queue_frame = |api: &CoreApi, tick: u64, actors: &[ActorWire]| {
+            let count = u8::try_from(actors.len()).expect("few actors");
+            let header = ActorsHeader { tick, placement: 1, ..ActorsHeader::default() };
+            api.runtime.as_ref().expect("running").block_on(async {
+                api.shared.emit(Event::ActorsFrame { header, count }).await;
+                for &actor in actors {
+                    api.shared.emit(Event::Actor(actor)).await;
+                }
+            });
+        };
+
+        let own = wire(1, player_kind, 0.0);
+        let hunter_100 = wire(9, player_kind, 4.0);
+        let hunter_101 = wire(9, player_kind, 3.0);
+
+        queue_frame(api, 100, &[own, hunter_100]);
+        api.pump_untimed();
+        assert_eq!(api.told_actors(), (0, &[][..]), "no complete frame before trailing actor arrives");
+        assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
+
+        api.pump_untimed();
+        assert_eq!(api.told_actors(), (100, &[own, hunter_100][..]));
+
+        queue_frame(api, 101, &[own, hunter_101]);
+        api.pump_untimed();
+        assert_eq!(
+            api.told_actors(),
+            (100, &[own, hunter_100][..]),
+            "split frame 101 must not hide trailing hunter from told_actors"
+        );
+        assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
+
+        api.pump_untimed();
+        assert_eq!(api.told_actors(), (101, &[own, hunter_101][..]));
+
+        queue_frame(api, 102, &[]);
+        api.pump_untimed();
+        assert_eq!(api.told_actors(), (102, &[][..]), "zero-actor frame completes on its header");
+
+        api.apply(Event::Closed);
+        assert_eq!(api.told_actors(), (0, &[][..]));
+
+        api.view.state = MorkConnState::Idle;
+        api.shutdown();
+        // SAFETY: core has shut down.
+        unsafe { dealloc(core_mem, core_layout) };
     }
 }

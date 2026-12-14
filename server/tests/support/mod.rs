@@ -561,14 +561,14 @@ impl ScriptedClient {
         self.view().player
     }
 
-    /// The actors of the last actors frame received from the server (after pumping), with its tick.
+    /// The actors of the last complete actors frame received from the server (after pumping), with its tick.
     pub fn told_actors(&mut self) -> (u64, Vec<mork_core::protocol::ActorWire>) {
         let _ = self.view();
         let (tick, actors) = self.core().told_actors();
         (tick, actors.to_vec())
     }
 
-    /// The wire record of actor `id` in the last actors frame received from the server (after pumping).
+    /// The wire record of actor `id` in the last complete actors frame received from the server (after pumping).
     pub fn told_actor(&mut self, id: u16) -> Option<(u64, mork_core::protocol::ActorWire)> {
         let _ = self.view();
         let (tick, actors) = self.core().told_actors();
