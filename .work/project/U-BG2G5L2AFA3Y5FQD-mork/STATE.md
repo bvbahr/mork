@@ -516,3 +516,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 50 started; residency-wait-tests started from B-72NRDOCU5NUHQBFW; demo rebuilding at 83cdd521; frame-eyes for predict-build task 2 running
 - 2026-12-14 drive: demo servers moved to 83cdd521 (predicted builds drawn at once), kept worlds; owner sheet 2026-12-14-predict-build (play feel, predicted-sky)
 - 2026-12-14 drive: review 50 cadence note: join-cancel fd46b1fb (CI 49257370487) fixed review 49's finding and is uncounted; predict-build task 2 7504b0f3 (CI 49259995989) and walk-test-guards 12d69a35 (CI 49260958055) were merges 1 and 2 of 3 since the review at e884d471; review 50 ran one merge early; the count restarts at 83cdd521
+- 2026-12-14 drive: review 50 (0 Must, 2 Should, 1 Nit) applied 30872f07 (review fix, uncounted; README doc only, no CI); count restarts at 83cdd521; residency-wait-tests round 2 in verify
