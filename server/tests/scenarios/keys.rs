@@ -24,7 +24,7 @@ const TICK_HZ: u32 = 30;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64 };
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64, predicted_builds: 0 };
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))

@@ -38,7 +38,7 @@ mod collision;
 mod lights;
 pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
-pub use collision::Collision;
+pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
@@ -409,6 +409,22 @@ impl Entry {
             .or_else(|| self.parcel.map(|(_, state)| state.version))
             .or_else(|| self.inflight.map(|job| job.target.version))
             .or_else(|| self.resident.map(|held| held.state.version))
+    }
+
+    /// Whether installing a whole chunk at `state` replaces a `needs_full` chunk with a valid
+    /// state no older than what is held and consistent with the server's latest word.
+    fn repairs(&self, state: ChunkState) -> bool {
+        self.resident.is_none_or(|held| state.version >= held.state.version && state != held.state)
+            && self.server.is_none_or(|server| state.version < server.version || state == server)
+    }
+
+    /// The version a held or in-flight whole-chunk repair, plus any edits queued behind it, will
+    /// reach.
+    fn repair_head(&self) -> Option<u32> {
+        let base = self.parcel.map(|(_, state)| state).filter(|&state| self.repairs(state)).or_else(|| {
+            self.inflight.filter(|job| job.edit.is_none() && self.repairs(job.target)).map(|job| job.target)
+        })?;
+        Some(self.queued.last_version().unwrap_or(base.version))
     }
 }
 
@@ -1340,8 +1356,11 @@ impl Replica {
         if let Some(parcel) = parcel {
             if outdated {
                 self.shared.inbox.free(parcel.buffer);
-            } else if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
-                self.shared.inbox.free(older.buffer);
+            } else {
+                if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
+                    self.shared.inbox.free(older.buffer);
+                }
+                entry.queued.drop_through(state.version);
             }
         }
         self.reconcile(index);
@@ -1378,17 +1397,46 @@ impl Replica {
             self.stats.digests_differing += 1;
             if held.state.version == state.version {
                 // The same version with another hash: what is held is wrong, whatever the edits say.
-                entry.server = Some(state);
+                if entry.server.is_none_or(|known| state.version >= known.version) {
+                    entry.server = Some(state);
+                }
                 entry.needs_full = true;
             }
         }
         self.reconcile(index);
     }
 
-    /// Does the next thing a chunk needs to be what the server says, if it is idle.
+    /// Does the next thing a chunk needs to be what the server says, if it is idle. A chunk whose
+    /// server state is ahead of its contiguous chain (a missed edit, a full edit queue or a
+    /// mismatched hash) drops queued edits that can never bridge the gap and asks for a whole chunk
+    /// at once, without waiting for an in-flight job to drain them.
     fn reconcile(&mut self, index: usize) {
+        let entry = &mut self.tables.entries[index];
+        if entry.refused.is_some() {
+            return;
+        }
+        if let Some(server) = entry.server {
+            if entry.resident.is_some_and(|held| held.state == server) {
+                entry.needs_full = false;
+            } else {
+                let gapped = if entry.needs_full {
+                    entry.repair_head().is_none_or(|head| server.version > head)
+                } else {
+                    entry.head().is_some_and(|head| server.version > head)
+                };
+                if gapped {
+                    entry.queued.clear();
+                    if !entry.asked_full {
+                        self.ask_full(index);
+                    }
+                    if self.tables.entries[index].parcel.is_none() {
+                        return;
+                    }
+                }
+            }
+        }
         let entry = &self.tables.entries[index];
-        if entry.inflight.is_some() || entry.refused.is_some() {
+        if entry.inflight.is_some() {
             return;
         }
         if entry.parcel.is_none() && self.start_queued_edit(index) {
@@ -1414,7 +1462,6 @@ impl Replica {
         }
         let Some(server) = entry.server else { return };
         if entry.resident.is_some_and(|held| held.state == server) {
-            self.tables.entries[index].needs_full = false;
             return;
         }
         if server.version == 0 && !entry.needs_full {
@@ -1439,7 +1486,7 @@ impl Replica {
     /// queue still waits for a slot.
     fn start_queued_edit(&mut self, index: usize) -> bool {
         let entry = &mut self.tables.entries[index];
-        let Some(held) = entry.resident else {
+        let Some(held) = entry.resident.filter(|_| !entry.needs_full) else {
             entry.queued.clear();
             return false;
         };
@@ -1804,6 +1851,9 @@ impl Replica {
         let inflight = self.tables.entries[index].inflight.take().expect("a finished slot belonged to a job in flight");
         match self.api.state(Task::Chunk(slot)) {
             SlotState::Ready => {
+                if inflight.edit.is_none() && self.tables.entries[index].repairs(inflight.target) {
+                    self.tables.entries[index].needs_full = false;
+                }
                 match self.tables.entries[index].resident.replace(Resident { slot, state: inflight.target }) {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
@@ -1910,8 +1960,14 @@ mod tests {
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
 
-    const SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 12, spare_slots: 1, actors: 0, columns: 40, mesh_pages: 8 };
+    const SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 12,
+        spare_slots: 1,
+        actors: 0,
+        columns: 40,
+        mesh_pages: 8,
+        predicted_builds: 0,
+    };
     const HOME: ColumnPos = ColumnPos::new(0, 0);
 
     /// A replica over a session of its own and no workers: what it asks for it is not given, so
@@ -1921,8 +1977,14 @@ mod tests {
     }
 
     /// Room for a held volume that reaches one chunk each way, with three chunks kept behind it.
-    const VIEW_DISTANCE_SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 30, spare_slots: 1, actors: 0, columns: 30, mesh_pages: 8 };
+    const VIEW_DISTANCE_SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 30,
+        spare_slots: 1,
+        actors: 0,
+        columns: 30,
+        mesh_pages: 8,
+        predicted_builds: 0,
+    };
 
     fn replica_of(spec: &MorkSessionSpec) -> Replica {
         replica_and_pool(spec).0
@@ -2470,6 +2532,7 @@ mod tests {
     /// state it is in, and answers only where it is exactly what the server last told.
     #[test]
     fn a_prediction_reads_a_chunk_only_where_it_is_what_the_server_told() {
+        use super::ChunkHeld::{Absent, Loading, Resident};
         use super::Collision::{Block, Outside, Unready};
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
@@ -2489,15 +2552,19 @@ mod tests {
             })
         };
         let held = |replica: &Replica| replica.chunk(ORIGIN).is_some();
+        let tracked = |replica: &Replica| (replica.chunk_held(ORIGIN), replica.heard_version(ORIGIN));
 
+        assert_eq!(tracked(&replica), (Absent, None), "never wanted");
         replica.want(ORIGIN).expect("room");
         assert_eq!(replica.collision(at), Unready, "a chunk not yet held");
+        assert_eq!(tracked(&replica), (Loading, None), "wanted, not resident");
         replica.on_event(Event::ChunkState {
             pos: ORIGIN,
             state: ChunkState { version: 0, hash: hash(&blocks) },
             parcel: None,
         });
         advance_until(&mut replica, "the chunk to be held", |replica| held(replica));
+        assert_eq!(tracked(&replica), (Resident(0), Some(0)));
         assert_eq!(replica.collision(at), Block(was), "a chunk the server told is read");
         assert_eq!(replica.collision(VoxelPos::new(0, 0, -1)), Unready, "a chunk not held is not ground");
         let below = VoxelPos::new(0, crate::world::coords::MIN_Y - 1, 0);
@@ -2509,13 +2576,15 @@ mod tests {
         blocks[beside.index()] = other(by);
         replica.on_event(edit(2, beside, other(by), &blocks));
         assert_eq!((replica.collision(at), replica.collision(beside)), (Block(other(was)), Block(other(by))));
+        assert_eq!(replica.heard_version(ORIGIN), Some(2), "contiguous across inflight and queued edits");
         advance_until(&mut replica, "both edits to be held", |replica| replica.stats().edits_applied == 2);
-        assert_eq!(replica.collision(at), Block(other(was)));
+        assert_eq!((replica.collision(at), tracked(&replica)), (Block(other(was)), (Resident(2), Some(2))));
 
         // A gap: the edit between is missed, so nothing the edits say is what the server judges by.
         blocks[at.index()] = was;
         replica.on_event(edit(4, at, was, &blocks));
         assert_eq!((replica.collision(at), replica.collision(beside)), (Unready, Unready), "behind the server's word");
+        assert_eq!(replica.heard_version(ORIGIN), Some(2), "a non-contiguous edit does not advance heard_version");
         assert!(held(&replica), "the chunk is not let go while it waits for its repair");
         // The repair is the whole chunk, read once it is installed and not before.
         let mut bytes = Vec::new();
@@ -2565,6 +2634,296 @@ mod tests {
         advance_until(&mut replica, "the install of what was held", |replica| entry(replica).inflight.is_none());
         assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(by)));
         assert_eq!(replica.stats().chunks_resident, 1, "never unloaded");
+        assert_eq!(tracked(&replica), (Resident(6), Some(6)));
+        replica.unwant(ORIGIN).expect("unwant fits");
+        assert_eq!(tracked(&replica), (Absent, None), "let go");
+        replica.want(ORIGIN).expect("room");
+        assert_eq!(tracked(&replica), (Loading, None));
+        replica.begin_end();
+        assert_eq!(tracked(&replica), (Absent, None), "ending drops all");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A burst of more than `1 + QUEUED_EDITS` contiguous edits overflows the edit queue, marking
+    /// collision `Unready` until a whole-chunk repair installs; the replica drops queued edits that
+    /// can never bridge the gap and asks for the whole chunk at once instead of draining them one by
+    /// one before refetching.
+    #[test]
+    fn an_edit_burst_past_the_queue_marks_collision_unready_drops_queued_edits_and_refetches_at_once() {
+        use super::Collision::{Block, Unready};
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: hash(&blocks) },
+            parcel: None,
+        });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+
+        // Fill the one in-flight slot and all `QUEUED_EDITS` queued slots in one pump: stays current.
+        let burst = 1 + QUEUED_EDITS;
+        for step in 1..=burst {
+            let at = VoxelPos::new(i32::try_from(step).expect("small"), 0, 0);
+            let next = other(blocks[at.index()]);
+            blocks[at.index()] = next;
+            replica.on_event(Event::Edit(EditEvent {
+                pos: ORIGIN,
+                version: u32::try_from(step).expect("small"),
+                index: u16::try_from(at.index()).expect("a voxel index"),
+                block: next,
+                hash: hash(&blocks),
+            }));
+            assert_eq!(replica.collision(at), Block(next), "edit {step} within the queue stays current");
+        }
+        assert_eq!(replica.stats().refetches, 0, "no refetch while edits fit the queue");
+        assert_eq!(replica.heard_version(ORIGIN), Some(u32::try_from(burst).expect("small")));
+
+        // One more edit overflows the queue: collision turns Unready, doomed queued edits are dropped,
+        // and the full-chunk refetch is requested immediately without waiting for them to drain.
+        let overflow_version = u32::try_from(burst + 1).expect("small");
+        let overflow_at = VoxelPos::new(i32::try_from(burst + 1).expect("small"), 0, 0);
+        let overflow_block = other(blocks[overflow_at.index()]);
+        blocks[overflow_at.index()] = overflow_block;
+        replica.on_event(Event::Edit(EditEvent {
+            pos: ORIGIN,
+            version: overflow_version,
+            index: u16::try_from(overflow_at.index()).expect("a voxel index"),
+            block: overflow_block,
+            hash: hash(&blocks),
+        }));
+        assert_eq!(replica.collision(overflow_at), Unready, "overflow leaves the chunk behind the server's word");
+        assert_eq!(entry(&replica).queued.len, 0, "queued edits behind a gap are dropped instead of drained");
+        assert_eq!(replica.stats().refetches, 1, "refetch is asked at once on overflow");
+        assert!(entry(&replica).asked_full, "full chunk want is in flight at once");
+
+        // Completing the single in-flight edit runs none of the dropped queued edits and asks no second refetch.
+        advance_until(&mut replica, "the in-flight edit to finish", |replica| entry(replica).inflight.is_none());
+        assert_eq!(replica.stats().edits_applied, 1, "only the already in-flight edit ran");
+        assert_eq!(replica.stats().refetches, 1, "no duplicate refetch after the in-flight edit finishes");
+        assert_eq!(replica.collision(overflow_at), Unready, "stays unready until the whole chunk installs");
+
+        // Installing the whole-chunk repair restores collision readiness without re-asking.
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let repaired = ChunkState { version: overflow_version, hash: hash(&blocks) };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: repaired, parcel: Some(parcel) });
+        assert_eq!(replica.stats().refetches, 1, "receiving the repair parcel asks no second refetch");
+        advance_until(&mut replica, "the repair to install", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == repaired)
+        });
+        assert_eq!(replica.collision(overflow_at), Block(overflow_block));
+        assert_eq!(replica.heard_version(ORIGIN), Some(overflow_version));
+
+        // A hash mismatch at the same version (`needs_full`) also asks once and does not re-ask when
+        // its repair parcel arrives while `needs_full` is still set. A contiguous edit arriving while
+        // the repair installs stays queued, triggers no second refetch, and applies once the verified
+        // whole chunk clears `needs_full`.
+        let mutated_at = VoxelPos::new(0, 0, 0);
+        let mutated_block = other(blocks[mutated_at.index()]);
+        blocks[mutated_at.index()] = mutated_block;
+        let mismatch = ChunkState { version: overflow_version, hash: hash(&blocks) };
+        replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
+        assert_eq!(replica.collision(mutated_at), Unready);
+        assert_eq!(replica.stats().refetches, 2);
+        bytes.clear();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: mismatch, parcel: Some(parcel) });
+        assert!(entry(&replica).inflight.is_some(), "the hash repair install is in flight");
+        assert_eq!(replica.stats().refetches, 2, "repair arrival for needs_full asks no duplicate refetch");
+        let after_install_version = overflow_version + 1;
+        let after_install_at = VoxelPos::new(0, 1, 0);
+        let after_install_block = other(blocks[after_install_at.index()]);
+        blocks[after_install_at.index()] = after_install_block;
+        let after_install = ChunkState { version: after_install_version, hash: hash(&blocks) };
+        replica.on_event(Event::Edit(EditEvent {
+            pos: ORIGIN,
+            version: after_install_version,
+            index: u16::try_from(after_install_at.index()).expect("a voxel index"),
+            block: after_install_block,
+            hash: after_install.hash,
+        }));
+        assert_eq!(replica.stats().refetches, 2, "contiguous edit during needs_full install asks no second refetch");
+        assert_eq!(entry(&replica).queued.len, 1, "contiguous edit during needs_full install stays queued");
+        replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
+        assert_eq!(replica.stats().refetches, 2, "stale mismatch digest during repair asks no refetch");
+        advance_until(&mut replica, "the hash repair and queued edit to install", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == after_install)
+        });
+        assert!(!entry(&replica).needs_full, "verified whole-chunk install clears needs_full");
+        assert_eq!(replica.stats().refetches, 2, "stale mismatch digest left server state at the queued edit");
+        assert_eq!(replica.stats().edits_applied, 2, "queued edit behind repair install applied");
+        assert_eq!(replica.collision(mutated_at), Block(mutated_block));
+        assert_eq!(replica.collision(after_install_at), Block(after_install_block));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A contiguous edit arriving while a `needs_full` repair parcel is still held waiting for a
+    /// free slot stays queued, triggers no second refetch, and applies once the repair installs.
+    #[test]
+    fn a_contiguous_edit_behind_a_held_needs_full_repair_parcel_waits_and_applies() {
+        use super::Collision::{Block, Unready};
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: hash(&blocks) },
+            parcel: None,
+        });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+
+        let mutated_at = VoxelPos::new(0, 2, 0);
+        let mutated_block = other(blocks[mutated_at.index()]);
+        blocks[mutated_at.index()] = mutated_block;
+        let mismatch = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
+        assert_eq!(replica.collision(mutated_at), Unready);
+        assert_eq!(replica.stats().refetches, 1);
+
+        // `start_queued_edit` refuses to build on a `needs_full` resident even if called directly.
+        let index = replica.entry_of(ORIGIN).expect("wanted");
+        replica.tables.entries[index]
+            .queued
+            .push(EditEvent { pos: ORIGIN, version: 1, index: 0, block: 1, hash: 0 }, 0);
+        assert!(!replica.start_queued_edit(index), "start_queued_edit refuses a needs_full resident");
+        assert_eq!(entry(&replica).queued.len, 0, "refused queued edit is cleared");
+
+        let mut drained = Vec::new();
+        while let Some(slot) = replica.tables.free_slots.pop() {
+            drained.push(slot);
+        }
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: mismatch, parcel: Some(parcel) });
+        assert!(entry(&replica).parcel.is_some(), "repair parcel is held while no slot is free");
+        assert_eq!(replica.stats().refetches, 1, "holding repair parcel asks no second refetch");
+
+        let next_at = VoxelPos::new(0, 3, 0);
+        let next_block = other(blocks[next_at.index()]);
+        blocks[next_at.index()] = next_block;
+        let after_held = ChunkState { version: 1, hash: hash(&blocks) };
+        replica.on_event(Event::Edit(EditEvent {
+            pos: ORIGIN,
+            version: 1,
+            index: u16::try_from(next_at.index()).expect("a voxel index"),
+            block: next_block,
+            hash: after_held.hash,
+        }));
+        assert_eq!(replica.stats().refetches, 1, "contiguous edit during held repair asks no second refetch");
+        assert_eq!(entry(&replica).queued.len, 1, "contiguous edit stays queued behind held repair parcel");
+        replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
+        assert_eq!(replica.stats().refetches, 1, "stale mismatch digest during held repair asks no refetch");
+
+        for slot in drained {
+            replica.tables.free_slots.push(slot);
+        }
+        advance_until(&mut replica, "the held repair and queued edit to install", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == after_held)
+        });
+        assert!(!entry(&replica).needs_full, "verified held repair clears needs_full");
+        assert_eq!(replica.stats().refetches, 1, "stale mismatch digest left server state at the queued edit");
+        assert_eq!(replica.stats().edits_applied, 1, "queued edit behind held repair applied");
+        assert_eq!(replica.collision(mutated_at), Block(mutated_block));
+        assert_eq!(replica.collision(next_at), Block(next_block));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// Storing a newer whole-chunk parcel in `on_chunk_state` drops superseded queued edits so
+    /// `Entry::head` reflects the parcel's version and a following contiguous edit queues without
+    /// triggering an unnecessary refetch.
+    #[test]
+    fn a_newer_chunk_parcel_drops_superseded_queued_edits_and_accepts_following_edits() {
+        use super::Collision::Block;
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState {
+            pos: ORIGIN,
+            state: ChunkState { version: 0, hash: hash(&blocks) },
+            parcel: None,
+        });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+
+        // Edit 1 starts in flight; edit 2 sits in `queued` behind it until `advance` runs.
+        for step in 1..=2_u32 {
+            let at = VoxelPos::new(i32::try_from(step).expect("small"), 0, 0);
+            let next = other(blocks[at.index()]);
+            blocks[at.index()] = next;
+            replica.on_event(Event::Edit(EditEvent {
+                pos: ORIGIN,
+                version: step,
+                index: u16::try_from(at.index()).expect("a voxel index"),
+                block: next,
+                hash: hash(&blocks),
+            }));
+        }
+        assert!(entry(&replica).inflight.is_some(), "edit 1 is in flight");
+        assert_eq!(entry(&replica).queued.len, 1, "edit 2 is queued behind edit 1");
+
+        // A whole-chunk parcel at version 3 arrives while edit 1 is still in flight: it supersedes
+        // queued edit 2 and advances `head()` to 3 without refetching.
+        let at_v3 = VoxelPos::new(3, 0, 0);
+        let block_v3 = other(blocks[at_v3.index()]);
+        blocks[at_v3.index()] = block_v3;
+        let state_v3 = ChunkState { version: 3, hash: hash(&blocks) };
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: state_v3, parcel: Some(parcel) });
+        assert_eq!(entry(&replica).queued.len, 0, "newer parcel drops superseded queued edits");
+        assert!(entry(&replica).parcel.is_some(), "parcel waits behind the in-flight edit");
+        assert_eq!(replica.stats().refetches, 0, "newer parcel triggers no refetch");
+
+        // A contiguous edit at version 4 follows the held parcel without refetching.
+        let at_v4 = VoxelPos::new(4, 0, 0);
+        let block_v4 = other(blocks[at_v4.index()]);
+        blocks[at_v4.index()] = block_v4;
+        let state_v4 = ChunkState { version: 4, hash: hash(&blocks) };
+        replica.on_event(Event::Edit(EditEvent {
+            pos: ORIGIN,
+            version: 4,
+            index: u16::try_from(at_v4.index()).expect("a voxel index"),
+            block: block_v4,
+            hash: state_v4.hash,
+        }));
+        assert_eq!(entry(&replica).queued.len, 1, "edit following the held parcel is queued");
+        assert_eq!(replica.stats().refetches, 0, "contiguous edit after newer parcel triggers no refetch");
+
+        advance_until(&mut replica, "parcel v3 and edit v4 to install", |replica| {
+            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state_v4)
+        });
+        assert_eq!(replica.stats().refetches, 0);
+        assert_eq!(replica.stats().edits_applied, 2, "only edit 1 and post-parcel edit 4 ran");
+        assert_eq!(replica.collision(at_v3), Block(block_v3));
+        assert_eq!(replica.collision(at_v4), Block(block_v4));
 
         pool.stop();
         worker.join().expect("the worker ends");

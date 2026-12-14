@@ -151,9 +151,16 @@ pub fn reaches(habitus: &MorkHabitus, actor: &ActorState, at: VoxelPos) -> bool 
 
 /// Whether the box of an actor of `habitus` whose feet are at `feet` and the voxel share any room.
 pub fn stands_in(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos) -> bool {
+    stands_within(habitus, feet, at, 0.0)
+}
+
+/// Whether the voxel and the box of an actor of `habitus` whose feet are at `feet`, grown by `margin`
+/// metres on every side, share any room: where the actor may stand or may have stood within a time
+/// that carries it `margin` metres, which is what a client that sees it only as it was told asks.
+pub fn stands_within(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos, margin: f32) -> bool {
     let [x, y, z] = to_centre(feet, at);
-    let across = habitus.radius + HALF_VOXEL;
-    x.abs() < across && z.abs() < across && y + HALF_VOXEL > 0.0 && y - HALF_VOXEL < habitus.height
+    let across = habitus.radius + HALF_VOXEL + margin;
+    x.abs() < across && z.abs() < across && y + HALF_VOXEL + margin > 0.0 && y - HALF_VOXEL - margin < habitus.height
 }
 
 /// Where the eyes of an actor of `habitus` whose feet are at `feet` are; `None` past the world's last
@@ -445,6 +452,29 @@ mod tests {
         let over = placing([0, 2, 4], [0, 2, 5]);
         assert_eq!(judged(over, &[[0, 2, 5]], &[(habitus(), other.1)]), Err(Denied::Occupied));
         assert_eq!(judged(over, &[[0, 2, 5]], &[(crawler(), other.1)]), Ok(brick()), "over a crawler's head");
+    }
+
+    #[test]
+    fn a_box_grown_by_a_margin_shares_room_with_a_voxel_the_box_alone_does_not() {
+        // The test player's box is 0.3 m each side of the voxel corner it stands on, 1.8 m tall.
+        let (habitus, feet) = (habitus(), standing_at([0, 0, 0]).position);
+        let beside = |x: i32| voxel([x, 1, 0]);
+        assert!(stands_in(&habitus, &feet, beside(0)));
+        assert!(!stands_in(&habitus, &feet, beside(1)), "the voxel next to it is clear of the box");
+        assert_eq!(stands_within(&habitus, &feet, beside(1), 0.0), stands_in(&habitus, &feet, beside(1)));
+        assert!(!stands_within(&habitus, &feet, beside(1), 0.1), "a tenth of a metre falls short of it");
+        assert!(stands_within(&habitus, &feet, beside(1), 0.3), "a third of a metre reaches it");
+        assert!(!stands_within(&habitus, &feet, beside(3), 0.3), "and no further");
+        assert!(stands_within(&habitus, &feet, beside(3), 1.3), "a metre and a third does");
+        // Along z as along x.
+        assert!(!stands_within(&habitus, &feet, voxel([0, 1, 1]), 0.1), "a tenth of a metre falls short along z");
+        assert!(stands_within(&habitus, &feet, voxel([0, 1, 1]), 0.3), "a third of a metre reaches along z");
+        // Above the head, and below the feet, the box grows as it does across.
+        let above = |y: i32| voxel([0, y, 0]);
+        assert!(!stands_in(&habitus, &feet, above(4)), "above its head");
+        assert!(stands_within(&habitus, &feet, above(4), 0.5));
+        assert!(!stands_in(&habitus, &feet, above(-1)), "below its feet");
+        assert!(stands_within(&habitus, &feet, above(-1), 0.5));
     }
 
     #[test]

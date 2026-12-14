@@ -18,11 +18,11 @@ use mork_core::actors::arena::Arena;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkFirstPersonEye;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::build::{self, Aim, Build, Look};
+use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
     CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WINDOW_EDGE,
-    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent,
-    between, within,
+    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitus, MorkHabitusTable, MorkProfiling, MorkPumpLimits,
+    MorkRemoteEasing, SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -34,10 +34,8 @@ use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::predict::evidence::MOVING_SPEED;
-use mork_core::predict::{ReplicaTerrain, Sent, Stamp};
-#[cfg(feature = "test-inputs")]
-use mork_core::protocol::MAX_ACTORS;
-use mork_core::protocol::{ActorWire, ActorsHeader};
+use mork_core::predict::{Crowd, ReplicaTerrain, Sent, Stamp};
+use mork_core::protocol::{ActorWire, ActorsHeader, MAX_ACTORS};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
@@ -608,8 +606,8 @@ pub struct MorkPlayer {
     /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     /// Where the player is shown: where the core predicts the server will say it stands by the tick of the input
-    /// last sent, and `told_position` where it cannot (a world not held whole, an input lost). The camera, the
-    /// player's own body and what it aims from are of it. Not an acknowledgement, which the fields below are.
+    /// last sent, and `told_position` where it cannot (a world not held whole, an input lost). The camera and the
+    /// player's own body are of it. Not an acknowledgement, which the fields below are.
     pub position: MorkPosition,
     /// Where the server last said the player stands, as of `tick`.
     pub told_position: MorkPosition,
@@ -727,7 +725,6 @@ pub struct MorkCore {
     api: CoreApi,
 }
 
-#[cfg(feature = "test-inputs")]
 const EMPTY_WIRE: ActorWire = ActorWire {
     id: 0,
     incarnation: 0,
@@ -744,6 +741,76 @@ const EMPTY_WIRE: ActorWire = ActorWire {
     chasing: false,
     wielded: 0,
 };
+
+/// The actors of the newest `Actors` frame received from the server (zero heap, independent of drawn actor
+/// capacity): every client has the full frame up to `MAX_ACTORS` to judge predicted placements among.
+struct FrameActors {
+    actors: [ActorWire; MAX_ACTORS],
+    /// How many actors the frame began with.
+    expected: u8,
+    /// How many actors of the frame have arrived so far.
+    received: usize,
+    tick: u64,
+}
+
+impl FrameActors {
+    const fn new() -> Self {
+        Self { actors: [EMPTY_WIRE; MAX_ACTORS], expected: 0, received: 0, tick: 0 }
+    }
+
+    fn begin(&mut self, tick: u64, count: u8) {
+        self.expected = count;
+        self.received = 0;
+        self.tick = tick;
+    }
+
+    fn push(&mut self, wire: ActorWire) {
+        if self.received < usize::from(self.expected) && self.received < MAX_ACTORS {
+            self.actors[self.received] = wire;
+            self.received += 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.expected = 0;
+        self.received = 0;
+        self.tick = 0;
+    }
+
+    fn slice(&self) -> &[ActorWire] {
+        &self.actors[..self.received]
+    }
+
+    fn bystanders<'a>(&'a self, habitus: &'a MorkHabitusTable, own: u32) -> Bystanders<'a> {
+        let own = u16::try_from(own).expect("the view's actor was set from a u16");
+        Bystanders { frame: self, habitus, own }
+    }
+}
+
+/// The actors a build of the player's is judged among: every actor but the player's own in the newest frame,
+/// at the pose the server told.
+struct Bystanders<'a> {
+    frame: &'a FrameActors,
+    habitus: &'a MorkHabitusTable,
+    own: u16,
+}
+
+impl Crowd for Bystanders<'_> {
+    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+        self.frame
+            .slice()
+            .iter()
+            .filter(|wire| wire.id != self.own)
+            .filter_map(|wire| Some((self.habitus.of(wire.kind)?, &wire.state)))
+    }
+
+    fn frame_full(&self) -> bool {
+        let expected = usize::from(self.frame.expected);
+        expected >= MAX_ACTORS
+            || self.frame.received < expected
+            || self.frame.slice().iter().any(|wire| wire.id != self.own && self.habitus.of(wire.kind).is_none())
+    }
+}
 
 /// The API thread's side of the core.
 pub struct CoreApi {
@@ -769,9 +836,8 @@ pub struct CoreApi {
     own_word: Option<(ActorsHeader, ActorState)>,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
     skipping: u8,
-    /// The actors of the last frame received from the server, for scripted-client tests (zero heap).
-    #[cfg(feature = "test-inputs")]
-    last_frame_actors: ([ActorWire; MAX_ACTORS], usize, u64),
+    /// The actors of the newest frame received from the server, for build prediction and tests (zero heap).
+    frame_actors: FrameActors,
     /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
@@ -941,8 +1007,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             walking: Walking::new(),
             own_word: None,
             skipping: 0,
-            #[cfg(feature = "test-inputs")]
-            last_frame_actors: ([EMPTY_WIRE; MAX_ACTORS], 0, 0),
+            frame_actors: FrameActors::new(),
             clock: Clock::default(),
             game_time_at_start_ms: 0,
             timings,
@@ -1197,6 +1262,7 @@ impl CoreApi {
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement, self.view.server_tick_hz) };
+        self.walking.begin_world(spec.predicted_builds);
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
     }
@@ -1253,7 +1319,10 @@ impl CoreApi {
             return MorkResult::BadState;
         };
         match replica.unwant(pos) {
-            Ok(()) => MorkResult::Ok,
+            Ok(()) => {
+                self.walking.leave_chunk(pos);
+                MorkResult::Ok
+            }
             Err(_) => MorkResult::QueueFull,
         }
     }
@@ -1337,8 +1406,9 @@ impl CoreApi {
         let content = self.actors.content().expect("a connected player holds its content");
         let replica = self.replica.as_ref().expect("checked above");
         let rules = self.walking.rules(&content.habitus, tick_hz);
-        let showing =
-            rules.and_then(|rules| self.walking.extend(tick, &rules, &ReplicaTerrain::new(replica, &content.blocks)));
+        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
+        let showing = rules.and_then(|rules| self.walking.extend(tick, &rules, &terrain));
         if let Some(showing) = showing {
             self.show(&showing);
         }
@@ -1363,7 +1433,7 @@ impl CoreApi {
         // Only a held world is predicted over, and only a heard word rebased over it retires an input: with none, the
         // ring would fill and fence for nothing. A world held later starts its ring at its first input.
         if self.replica.as_ref().is_some_and(|replica| !replica.is_ending()) {
-            self.walking.record(Sent { seq, stamp: tick, input, builds: build.is_some() });
+            self.walking.record(Sent { seq, stamp: tick, input, build });
         }
         // The player's own build plays as it is asked for, not when the server's word on it comes back.
         if let Some(build) = build {
@@ -1372,9 +1442,11 @@ impl CoreApi {
         Ok(seq)
     }
 
-    /// What the player aims at looking along the look nearest `direction` from its eyes, where the
-    /// server last said it stands, in the chunks held as the edits heard make them: what it would
-    /// break, and where it would place a block against it.
+    /// What the player aims at looking along the look nearest `direction` from its eyes, from where
+    /// the server will be told it stands at the horizon of its inputs (where the server last said it
+    /// stands while that is what is shown), in the chunks held as the edits heard make them and the
+    /// builds not yet settled make them: what it would break, and where it would place a block against
+    /// it.
     pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
         let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -1384,8 +1456,9 @@ impl CoreApi {
         }
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
-        let (habitus, blocks) = (content.habitus.player(), &content.blocks);
-        Ok(build::aim_from(habitus, blocks, &self.view.player.position, look, |at| replica.block(at)))
+        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
+        Ok(self.walking.aim(&content.habitus, look, &self.view.player.told_position, &terrain))
     }
 
     /// The mesh pages to copy and the live ones by sector, until the next pump.
@@ -1493,7 +1566,7 @@ impl CoreApi {
     /// The actors of the last frame received from the server, with its tick.
     #[cfg(feature = "test-inputs")]
     pub fn told_actors(&self) -> (u64, &[ActorWire]) {
-        (self.last_frame_actors.2, &self.last_frame_actors.0[..self.last_frame_actors.1])
+        (self.frame_actors.tick, self.frame_actors.slice())
     }
 
     /// The version of the chunk the mesh drawn of it is of, if one is.
@@ -1778,6 +1851,7 @@ impl CoreApi {
         self.view.player.step_lag = self.actors.own_step_lag();
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
+            self.walking.leave(|chunk| replica.chunk_held(chunk));
             self.view.world = replica.stats();
             (self.view.settle_epoch, self.view.settled) = (replica.settle_epoch(), u8::from(replica.settled()));
         } else {
@@ -1812,6 +1886,7 @@ impl CoreApi {
     fn start_view(&mut self, state: MorkConnState) {
         self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
         self.clock = Clock::default();
+        self.frame_actors.clear();
         self.walking.end_session();
     }
 
@@ -1827,11 +1902,7 @@ impl CoreApi {
         self.skipping = 0;
         self.clock.hear(header.tick);
         self.actors.on_frame(header, count);
-        #[cfg(feature = "test-inputs")]
-        {
-            self.last_frame_actors.1 = 0;
-            self.last_frame_actors.2 = header.tick;
-        }
+        self.frame_actors.begin(header.tick, count);
         if let Some(replica) = &mut self.replica {
             replica.light_frame(count, self.view.player_actor);
         }
@@ -1844,11 +1915,7 @@ impl CoreApi {
             self.skipping -= 1;
             return;
         }
-        #[cfg(feature = "test-inputs")]
-        if self.last_frame_actors.1 < MAX_ACTORS {
-            self.last_frame_actors.0[self.last_frame_actors.1] = *wire;
-            self.last_frame_actors.1 += 1;
-        }
+        self.frame_actors.push(*wire);
         self.light_actor(wire, &wire.state);
         let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
         // Only an actor the frame still counts is heard, and the own actor's word with it (`Actors::on_actor`).
@@ -1899,6 +1966,7 @@ impl CoreApi {
                 self.view.prediction = MorkPrediction::default();
                 self.input_seq = 0;
                 self.own = Own::default();
+                self.frame_actors.clear();
                 self.skipping = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
@@ -1928,15 +1996,18 @@ impl CoreApi {
             Event::ActorsFrame { header, count } => self.hear_frame(header, count),
             Event::Actor(wire) => self.hear_actor(&wire),
             Event::Closed => {
+                self.frame_actors.clear();
                 self.walking.end_session();
                 self.view.state = MorkConnState::Closed;
             }
             Event::Replaced => {
+                self.frame_actors.clear();
                 self.walking.end_session();
                 self.view.state = MorkConnState::Replaced;
             }
             Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
+                self.frame_actors.clear();
                 self.walking.end_session();
                 self.view.failure = failure;
                 if failure == MorkFailure::Cache {
@@ -1983,12 +2054,13 @@ impl CoreApi {
         else {
             return;
         };
-        let terrain = ReplicaTerrain::new(replica, &content.blocks);
+        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
         let showing = self.walking.heard(&header, told, &rules, &terrain);
         self.show(&showing);
     }
 
-    /// The player is shown at `showing`: by the camera, by its own body and by what it aims from.
+    /// The player is shown at `showing`: by the camera and by its own body.
     fn show(&mut self, showing: &Showing) {
         self.view.player.position = showing.pose.position;
         self.actors.show_own(&showing.pose, showing.seconds);
@@ -2024,6 +2096,182 @@ impl MorkView {
             workers: MorkWorkerStats::default(),
             link: MorkLinkStats::default(),
             pumps,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire(id: u16, kind: u8, x: f32) -> ActorWire {
+        ActorWire {
+            id,
+            kind,
+            state: ActorState {
+                position: MorkPosition { chunk: [0, 0, 0], offset: [x, 1.0, 2.0] },
+                ..ActorState::default()
+            },
+            ..EMPTY_WIRE
+        }
+    }
+
+    #[test]
+    fn the_bystanders_are_every_other_actor_of_the_newest_frame_and_flag_full_incomplete_or_unknown_frames() {
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        let habitus = shared.actors().habitus_table();
+        let player_kind = shared.actors().player_kind();
+        let other_kind = (0..shared.actors().kinds.len())
+            .map(|i| u8::try_from(i).expect("kind index fits u8"))
+            .find(|&kind| kind != player_kind)
+            .expect("base content has another actor kind");
+        let own = 7;
+
+        let mut frame = FrameActors::new();
+        frame.begin(10, 3);
+        frame.push(wire(own, player_kind, 1.0));
+        frame.push(wire(8, player_kind, 3.0));
+        // Incomplete: only 2 of 3 actors have arrived so far.
+        let mid = frame.bystanders(&habitus, u32::from(own));
+        assert!(mid.frame_full(), "an incomplete frame may still omit an actor");
+
+        frame.push(wire(9, other_kind, 5.0));
+        let complete = frame.bystanders(&habitus, u32::from(own));
+        assert!(!complete.frame_full(), "every actor of the frame arrived and its kind is known");
+        let others: Vec<_> = complete.others().map(|(h, state)| (*h, state.position.offset[0])).collect();
+        assert_eq!(
+            others,
+            [(*habitus.of(player_kind).expect("player"), 3.0), (*habitus.of(other_kind).expect("other"), 5.0)],
+            "own is excluded; other players and mobs are kept as told"
+        );
+
+        // Full frame at MAX_ACTORS may have omitted an actor.
+        let full_count = u8::try_from(MAX_ACTORS).expect("MAX_ACTORS fits u8");
+        frame.begin(11, full_count);
+        for i in 0..full_count {
+            frame.push(wire(u16::from(i), player_kind, f32::from(i)));
+        }
+        assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
+
+        // An actor of an unknown kind cannot be bounded.
+        frame.begin(12, 2);
+        frame.push(wire(own, player_kind, 1.0));
+        frame.push(wire(10, u8::MAX, 2.0));
+        assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
+
+        // Clear resets to an empty frame.
+        frame.clear();
+        let cleared = frame.bystanders(&habitus, u32::from(own));
+        assert_eq!(cleared.others().count(), 0);
+        assert!(!cleared.frame_full());
+    }
+
+    #[test]
+    fn unwant_chunk_and_pump_without_actors_evict_entries_of_left_chunks() {
+        use std::alloc::{Layout, alloc_zeroed, dealloc};
+        use std::ffi::CString;
+        use std::ptr::null;
+
+        use mork_core::build::{Build, Look};
+        use mork_core::content::{ClientContent, Local};
+        use mork_core::movement::MoveInput;
+        use mork_core::predict::Sent;
+        use mork_core::world::VoxelPos;
+        use mork_test_support::Scratch;
+
+        let alloc = |fp: &MorkFootprint| {
+            let layout = Layout::from_size_align(fp.bytes, fp.alignment).expect("valid layout");
+            // SAFETY: non-zero layout.
+            (unsafe { alloc_zeroed(layout) }, layout)
+        };
+        let content_dir = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&content_dir).expect("the base content loads");
+        let client = ClientContent::load(&content_dir).expect("the base client content loads");
+        let (player_dir, cache_dir) = (Scratch::new("state-unwant-player"), Scratch::new("state-unwant-cache"));
+        let player_c = CString::new(player_dir.path().to_str().expect("utf8")).expect("no nul");
+        let cache_c = CString::new(cache_dir.path().to_str().expect("utf8")).expect("no nul");
+        let config = MorkConfig {
+            worker_threads: 1,
+            net_threads: 1,
+            link_latency_ms: 0,
+            link_loss_permille: 0,
+            link_seed: 0,
+            crash_log_path: null(),
+            player_dir: player_c.as_ptr(),
+            cache_dir: cache_c.as_ptr(),
+            remote_easing: client.world.remote_easing,
+            pump: client.pump,
+            profiling: client.profiling,
+            content_cache_entries: client.content_cache_entries,
+            check_pixels: 0,
+            check_light_exponent: 0.0,
+        };
+        let core_fp = footprint(&config).expect("valid config");
+        let (core_mem, core_layout) = alloc(&core_fp);
+        // SAFETY: `core_mem` is aligned and sized per `footprint`; strings are NUL-terminated.
+        let core = unsafe { init(core_mem, core_fp.bytes, &config) }.expect("core starts");
+
+        // SAFETY: unique borrow of API side during this single-threaded test.
+        let api = unsafe { CoreApi::of(core) };
+        let mut notes = CacheNotes::default();
+        let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
+        let content_fp = api.content_footprint(identity, &content_dir, None, &mut notes).expect("content footprint");
+        let (content_mem, content_layout) = alloc(&content_fp);
+        // SAFETY: `content_mem` outlives the core, which is shut down before `dealloc`.
+        unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, None, &mut notes) }
+            .expect("load content");
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 4,
+            columns: 32,
+            mesh_pages: 16,
+            actors: 0,
+            predicted_builds: 8,
+        };
+        let announcement = MorkAnnouncement::of_this_build(&shared);
+        (api.view.state, api.view.announcement, api.view.server_tick_hz) = (MorkConnState::Connected, announcement, 30);
+        let sess_fp = api.session_footprint(&spec, &announcement).expect("valid session spec");
+        let (sess_mem, sess_layout) = alloc(&sess_fp);
+        // SAFETY: `sess_mem` outlives the session, which is ended before `dealloc`.
+        assert_eq!(unsafe { api.begin_session(sess_mem, sess_fp.bytes, &spec) }, MorkResult::Ok);
+
+        let (origin, far) = (ChunkPos::new(0, 0, 0), ChunkPos::new(10, 0, 0));
+        assert_eq!((api.want_chunk(origin), api.want_chunk(far)), (MorkResult::Ok, MorkResult::Ok));
+        let look = Look::new([0, 0, 1]).expect("a look");
+        let input = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+        api.walking.record(Sent {
+            seq: 1,
+            stamp: 1,
+            input,
+            build: Some(Build::Break { at: VoxelPos::new(0, 0, 0), look }),
+        });
+        assert!(api.walking.land(1, 5));
+        api.walking.record(Sent {
+            seq: 2,
+            stamp: 2,
+            input,
+            build: Some(Build::Break { at: VoxelPos::new(160, 0, 0), look }),
+        });
+
+        // Unwanting and immediately re-wanting moves chunk_held Loading -> Absent -> Loading before any Actors frame.
+        assert_eq!((api.unwant_chunk(origin), api.want_chunk(origin)), (MorkResult::Ok, MorkResult::Ok));
+        assert_eq!(api.walking.entry(1), None, "unwant_chunk evicts entries before a re-want makes it Loading");
+
+        // look_from wants (0, 0, 1) with resident_chunks = 2, forcing replica.advance() to evict `far`.
+        assert_eq!(api.look_from(ChunkPos::new(0, 0, 1), MorkViewDistance::cube(0)), MorkResult::Ok);
+        api.pump_untimed();
+        assert_eq!(api.replica.as_ref().expect("session open").chunk_held(far), mork_core::replica::ChunkHeld::Absent);
+        assert_eq!(api.walking.entry(2), None, "pump_untimed evicts entries dropped without an Actors frame");
+
+        api.view.state = MorkConnState::Idle;
+        api.shutdown();
+        // SAFETY: session and core have shut down.
+        unsafe {
+            dealloc(sess_mem, sess_layout);
+            dealloc(content_mem, content_layout);
+            dealloc(core_mem, core_layout);
         }
     }
 }

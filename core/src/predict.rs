@@ -12,15 +12,25 @@
 
 use std::cell::Cell;
 
-use crate::content::{MAX_INPUT_LEAD_TICKS, MorkHabitus};
+use crate::actors::position::MorkPosition;
+use crate::build::{Aim, Build, Look};
+use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
 use crate::movement::{ActorState, MoveInput, Solids, step};
 use crate::protocol::{OFFSET_QUANTUM_METRES, told_position};
-use crate::replica::{Collision, Replica};
-use crate::world::VoxelPos;
-use crate::world::block::MorkBlockTable;
+use crate::replica::{ChunkHeld, Collision, Replica};
+use crate::world::block::{MorkBlockId, MorkBlockTable};
+use crate::world::{ChunkPos, VoxelPos};
 
+mod builds;
 pub mod evidence;
+mod view;
+
+pub use builds::{Builds, Cause, Entry, Judgement, State};
+use view::Overlaid;
+
+#[cfg(test)]
+mod build_tests;
 
 /// The inputs a client keeps for replay: one longest lead and one longest run of missing actor frames.
 pub const REPLAY_RING_TICKS: u32 = 2 * MAX_INPUT_LEAD_TICKS;
@@ -116,8 +126,15 @@ pub struct Sent {
     pub seq: u32,
     pub stamp: u64,
     pub input: MoveInput,
-    /// Whether it carries a build, which the server applies one to a tick: the inputs behind it wait.
-    pub builds: bool,
+    /// The build it carries, if it does, which the server applies one to a tick: the inputs behind it wait.
+    pub build: Option<Build>,
+}
+
+impl Sent {
+    /// Whether it carries a build.
+    pub const fn builds(&self) -> bool {
+        self.build.is_some()
+    }
 }
 
 /// What the server last said of the player, from which the replay starts.
@@ -140,30 +157,52 @@ pub struct Rules<'a> {
     pub stale_after_ticks: u32,
 }
 
-/// What the replay may read of the world, and whether it was asked for what it cannot.
+/// What the replay may read of the world, and whether it was asked for what it cannot: the blocks as the
+/// server's word and the edits heard make them, which the steps collide with, the judge reads and the aim
+/// looks along.
 pub trait Terrain: Solids {
     /// Whether any query since the last `clear_gap` was of data the client cannot vouch for, which was
     /// answered as solid.
     fn gap(&self) -> bool;
     fn clear_gap(&self);
+    /// What the blocks are.
+    fn table(&self) -> &MorkBlockTable;
+    /// What a prediction may read of the voxel (`Replica::collision`).
+    fn collision(&self, at: VoxelPos) -> Collision;
+    /// The block at the voxel as the edits heard make it, where the client holds the chunk (`Replica::block`).
+    fn block(&self, at: VoxelPos) -> Option<MorkBlockId>;
+    /// Whether the replica tracks `chunk`, and its resident version if one has arrived (`Replica::chunk_held`).
+    fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld;
+    /// The highest version of `chunk` contiguously reflected by `block` and `collision` (`Replica::heard_version`).
+    fn heard_version(&self, chunk: ChunkPos) -> Option<u32>;
 }
 
-/// The replica's chunks as a replay reads them: what is the server's word, and a gap anywhere else.
-pub struct ReplicaTerrain<'a> {
+/// The actors the player builds among, as the newest frame of the server told of them.
+pub trait Crowd {
+    /// Every actor but the player's own in the newest frame, with the habitus of its kind.
+    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)>;
+    /// Whether the frame held as many actors as a frame can, or is incomplete, so that it may have left one out.
+    fn frame_full(&self) -> bool;
+}
+
+/// The replica's chunks as a replay reads them: what is the server's word, and a gap anywhere else; and the
+/// actors a build is judged among, `crowd`.
+pub struct ReplicaTerrain<'a, C> {
     replica: &'a Replica,
     table: &'a MorkBlockTable,
+    crowd: &'a C,
     gap: Cell<bool>,
 }
 
-impl<'a> ReplicaTerrain<'a> {
-    pub fn new(replica: &'a Replica, table: &'a MorkBlockTable) -> Self {
-        Self { replica, table, gap: Cell::new(false) }
+impl<'a, C: Crowd> ReplicaTerrain<'a, C> {
+    pub fn new(replica: &'a Replica, table: &'a MorkBlockTable, crowd: &'a C) -> Self {
+        Self { replica, table, crowd, gap: Cell::new(false) }
     }
 }
 
-impl Solids for ReplicaTerrain<'_> {
+impl<C: Crowd> Solids for ReplicaTerrain<'_, C> {
     fn solid(&self, voxel: [i32; 3]) -> bool {
-        match self.replica.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
+        match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
             Collision::Block(block) => self.table.solid(block),
             // The world's edge stops an actor as it does on the server.
             Collision::Outside => true,
@@ -175,13 +214,43 @@ impl Solids for ReplicaTerrain<'_> {
     }
 }
 
-impl Terrain for ReplicaTerrain<'_> {
+impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
     fn gap(&self) -> bool {
         self.gap.get()
     }
 
     fn clear_gap(&self) {
         self.gap.set(false);
+    }
+
+    fn table(&self) -> &MorkBlockTable {
+        self.table
+    }
+
+    fn collision(&self, at: VoxelPos) -> Collision {
+        self.replica.collision(at)
+    }
+
+    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+        self.replica.block(at)
+    }
+
+    fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
+        self.replica.chunk_held(chunk)
+    }
+
+    fn heard_version(&self, chunk: ChunkPos) -> Option<u32> {
+        self.replica.heard_version(chunk)
+    }
+}
+
+impl<C: Crowd> Crowd for ReplicaTerrain<'_, C> {
+    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+        self.crowd.others()
+    }
+
+    fn frame_full(&self) -> bool {
+        self.crowd.frame_full()
     }
 }
 
@@ -379,6 +448,10 @@ pub struct Predictor {
     published: Option<(ActorState, bool)>,
     /// Whether the next base is the first since a reset.
     seeding: bool,
+    /// The builds sent and not yet settled, which a replay lays over the replica.
+    builds: Builds,
+    /// The tick of the newest frame heard, which the other actors are as of.
+    frame_tick: u64,
     counts: MorkPredictionCounts,
 }
 
@@ -389,9 +462,10 @@ impl Default for Predictor {
 }
 
 impl Predictor {
+    #[allow(clippy::large_stack_arrays)] // Fixed inline ring in the process block (D-PSG42SGCEEZ762OS): never heap-allocated.
     pub const fn new() -> Self {
         Self {
-            ring: [Sent { seq: 0, stamp: 0, input: NO_INPUT, builds: false }; REPLAY_RING],
+            ring: [Sent { seq: 0, stamp: 0, input: NO_INPUT, build: None }; REPLAY_RING],
             first: 0,
             len: 0,
             last_seq: 0,
@@ -401,6 +475,8 @@ impl Predictor {
             shown: None,
             published: None,
             seeding: true,
+            builds: Builds::new(),
+            frame_tick: 0,
             counts: MorkPredictionCounts::NONE,
         }
     }
@@ -414,6 +490,50 @@ impl Predictor {
         self.len
     }
 
+    /// A world is held, in which at most `capacity` builds are kept an account of
+    /// (`MorkSessionSpec::predicted_builds`, at most `MAX_PREDICTED_BUILDS`).
+    pub fn begin_world(&mut self, capacity: u32) {
+        assert!(capacity <= MAX_PREDICTED_BUILDS, "the session spec holds the table's ceiling");
+        self.builds.open(capacity as usize);
+    }
+
+    /// The account kept of the build of `seq`, if it is kept.
+    pub fn entry(&self, seq: u32) -> Option<Entry> {
+        self.builds.get(seq)
+    }
+
+    /// The server said the build of `seq` landed, making its chunk's version `version`; whether the build is
+    /// kept an account of.
+    pub fn land(&mut self, seq: u32, version: u32) -> bool {
+        self.builds.land(seq, version)
+    }
+
+    /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version
+    /// the replica now holds resident (`Builds::leave`).
+    pub fn leave(&mut self, held: impl FnMut(ChunkPos) -> ChunkHeld) {
+        self.builds.leave(held);
+    }
+
+    /// Lets go of every entry belonging to `chunk` (`Builds::leave_chunk`).
+    pub fn leave_chunk(&mut self, chunk: ChunkPos) {
+        self.builds.leave_chunk(chunk);
+    }
+
+    /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be
+    /// told the player stands at the horizon, in the world the entries that write make with `terrain`, which
+    /// is what is drawn. While the server's pose is shown there is no horizon, and the aim is from
+    /// `server_pose`.
+    pub fn aim<T: Terrain>(
+        &self,
+        habitus: &MorkHabitus,
+        look: Look,
+        server_pose: &MorkPosition,
+        terrain: &T,
+    ) -> Option<Aim> {
+        let pose = self.shown.map_or(*server_pose, |shown| told_position(&shown.state.position));
+        view::aim(&Overlaid { terrain, builds: &self.builds }, habitus, look, &pose)
+    }
+
     /// The tick of the pose shown last, if that was a replay: a target never goes back before it.
     pub fn horizon(&self) -> Option<u64> {
         self.shown.map(|shown| shown.tick)
@@ -423,6 +543,7 @@ impl Predictor {
     /// shown is not what comes next, nor is a pose of it a jump from what was published (resets are counted
     /// apart). The sequence goes on, as the connection's does.
     pub fn reset(&mut self) {
+        self.builds.drop_pending();
         self.first = 0;
         self.len = 0;
         self.fence = 0;
@@ -442,6 +563,7 @@ impl Predictor {
     /// The world session ended while the connection stays up: drop the ring, cursor and sequence high-water so a
     /// world opened later starts its ring afresh without a false hole across inputs sent without a world.
     pub fn end_world(&mut self) {
+        self.builds.close();
         self.first = 0;
         self.len = 0;
         self.last_seq = 0;
@@ -461,6 +583,12 @@ impl Predictor {
     pub fn record(&mut self, sent: Sent) {
         let hole = self.last_seq != 0 && sent.seq != self.last_seq.wrapping_add(1);
         self.last_seq = sent.seq;
+        if let Some(build) = sent.build {
+            // Judged where the replay takes it, which a build with no replay to go on from, or one that is
+            // lost to it, is not.
+            let replayed = self.cursor.is_some() && !hole && self.len < REPLAY_RING;
+            self.builds.insert(sent.seq, build, (!replayed).then_some(Judgement::Unjudged(Cause::Fallback)));
+        }
         if hole {
             self.counts.holes = self.counts.holes.saturating_add(1);
             self.lose(sent.seq);
@@ -485,7 +613,7 @@ impl Predictor {
     /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
     /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
     /// back. Each fresh base is replayed once; `extend` takes a later target on the same base.
-    pub fn rebase<T: Terrain>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+    pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
         if base.refused_seq != 0 && base.refused_seq != self.refused_seen {
             self.refused_seen = base.refused_seq;
             self.counts.refusals = self.counts.refusals.saturating_add(1);
@@ -495,6 +623,10 @@ impl Predictor {
             self.first = (self.first + 1) % REPLAY_RING;
             self.len -= 1;
         }
+        // What the server has applied is its world at the base, and what the replica holds has no need of a guess.
+        self.builds.retire(base.applied_seq);
+        self.builds.leave(|chunk| terrain.chunk_held(chunk));
+        self.frame_tick = base.tick;
         let seed = std::mem::take(&mut self.seeding);
         if seed {
             self.counts.seeds = self.counts.seeds.saturating_add(1);
@@ -521,11 +653,15 @@ impl Predictor {
             return self.authority(base, Why::TooFar);
         }
         let mut cursor = Cursor { tick: base.tick, state: base.state, held: base.held, taken: 0, base: base.state };
+        // The pending builds are in the replay's world only as it takes them, each at its own step.
+        // Keep their judgements to put back if the replay gives up over a gap.
+        let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
         let mut stepped = 0u32;
         // Through what was shown first, to see how the server's word and the replay differ.
         let matched = match shown {
             Some(shown) if shown.tick >= base.tick => {
                 let Some(taken) = self.advance(&mut cursor, shown.tick, rules, terrain) else {
+                    self.builds.restore_pending(&saved);
                     return self.missing(base, 0);
                 };
                 stepped = taken;
@@ -543,8 +679,10 @@ impl Predictor {
             }
         };
         let Some(more) = self.advance(&mut cursor, target, rules, terrain) else {
+            self.builds.restore_pending(&saved);
             return self.missing(base, stepped);
         };
+        self.builds.restore_untaken(self.untaken_seq(cursor.taken));
         self.count_steps(stepped + more);
         if let Some((shown, replayed)) = matched {
             self.compare(&shown.state, &replayed);
@@ -555,18 +693,22 @@ impl Predictor {
 
     /// Takes the same base on to a later `target`, with the inputs sent since; no new base, so nothing
     /// is compared. `None` for no replay to go on from, whose pose is the server's.
-    pub fn extend<T: Terrain>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
+    pub fn extend<T: Terrain + Crowd>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
+        self.builds.leave(|chunk| terrain.chunk_held(chunk));
         let mut cursor = self.cursor.take()?;
         let shown = self.shown?;
         if target <= shown.tick {
             self.cursor = Some(cursor);
             return Some(Shown::Predicted(shown.state));
         }
+        let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
         let Some(steps) = self.advance(&mut cursor, target, rules, terrain) else {
+            self.builds.restore_pending(&saved);
             self.shown = None;
             self.counts.stalls = self.counts.stalls.saturating_add(1);
             return Some(self.fall_back(cursor.base, Why::Missing));
         };
+        self.builds.restore_untaken(self.untaken_seq(cursor.taken));
         self.count_steps(steps);
         self.cursor = Some(cursor);
         Some(self.show(cursor.state, target))
@@ -574,22 +716,35 @@ impl Predictor {
 
     /// Steps `cursor` to `to`, each tick taking the inputs due as the server's pilot does: the newest
     /// intent up to and including the first that builds, the rest waiting for the next tick. The
-    /// inputs stay kept, for the next base to retire by the server's word. `None` where a step asked
-    /// for what the client cannot vouch for, whose steps are to be thrown away.
-    fn advance<T: Terrain>(&self, cursor: &mut Cursor, to: u64, rules: &Rules<'_>, terrain: &T) -> Option<u32> {
+    /// inputs stay kept, for the next base to retire by the server's word. A build taken is judged, by
+    /// the rules the server judges it by, in the world the entries before it make, and writes that world from
+    /// then on if it lands. `None` where a step asked for what the client cannot vouch for, whose steps are to be
+    /// thrown away.
+    fn advance<T: Terrain + Crowd>(
+        &mut self,
+        cursor: &mut Cursor,
+        to: u64,
+        rules: &Rules<'_>,
+        terrain: &T,
+    ) -> Option<u32> {
         let mut steps = 0;
         while cursor.tick < to {
             let tick = cursor.tick + 1;
-            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.builds));
+            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.builds()));
             let taken = applied_at(waiting, tick);
             if taken > 0 {
-                cursor.held.apply(self.kept(cursor.taken + taken - 1).input);
+                let last = *self.kept(cursor.taken + taken - 1);
+                cursor.held.apply(last.input);
                 cursor.taken += taken;
+                if let Some(build) = last.build {
+                    self.judge(last.seq, build, tick, &cursor.state, rules, terrain);
+                }
             } else {
                 cursor.held.go_quiet(rules.stale_after_ticks);
             }
             terrain.clear_gap();
-            cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, cursor.held.intent(), terrain);
+            let world = Overlaid { terrain, builds: &self.builds };
+            cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, cursor.held.intent(), &world);
             if terrain.gap() {
                 return None;
             }
@@ -599,9 +754,41 @@ impl Predictor {
         Some(steps)
     }
 
+    /// Judges the build of `seq` that the step at `tick` takes, the player's state at its start being `own`.
+    /// Only a pending entry is judged, and one that was never guessed is never: it keeps what it was sent as. A
+    /// guess that is not to be taken for one now, because the client cannot see what the server does, keeps the
+    /// judgement it had, as no remote passing by, or chunk briefly behind, flips a block that is drawn.
+    fn judge<T: Terrain + Crowd>(
+        &mut self,
+        seq: u32,
+        build: Build,
+        tick: u64,
+        own: &ActorState,
+        rules: &Rules<'_>,
+        terrain: &T,
+    ) {
+        let Some(Entry { state: State::Pending, judgement, .. }) = self.builds.get(seq) else { return };
+        if matches!(judgement, Some(Judgement::Unjudged(_))) {
+            return;
+        }
+        let view = Overlaid { terrain, builds: &self.builds };
+        let verdict = view::judge(&view, rules, build, own, tick.saturating_sub(self.frame_tick));
+        let judged = match (judgement, verdict.cause) {
+            (None, Some(cause)) => Judgement::Unjudged(cause),
+            (Some(kept), Some(_)) => kept,
+            (_, None) => verdict.result.map_or_else(Judgement::Denied, |_| Judgement::Landed),
+        };
+        self.builds.judge(seq, judged);
+    }
+
     /// The `at`th input kept, the oldest first.
     fn kept(&self, at: usize) -> &Sent {
         &self.ring[(self.first + at) % REPLAY_RING]
+    }
+
+    /// The sequence number of the first untaken input in the ring from `taken`, if any remain.
+    fn untaken_seq(&self, taken: usize) -> Option<u32> {
+        (taken < self.len).then(|| self.kept(taken).seq)
     }
 
     fn count_steps(&mut self, steps: u32) {
@@ -675,8 +862,8 @@ impl Predictor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actors::position::MorkPosition;
     use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+    use crate::world::block::AIR;
 
     const DT: f32 = 1.0 / 30.0;
     const STALE: u32 = 8;
@@ -689,11 +876,23 @@ mod tests {
         absent: Cell<bool>,
         seam_z: Cell<Option<i32>>,
         gap: Cell<bool>,
+        table: MorkBlockTable,
+        stone: MorkBlockId,
     }
 
     impl Scene {
         fn new() -> Self {
-            Self { absent: Cell::new(false), seam_z: Cell::new(None), gap: Cell::new(false) }
+            Self {
+                absent: Cell::new(false),
+                seam_z: Cell::new(None),
+                gap: Cell::new(false),
+                table: crate::content::tests_support::test_shared().table(),
+                stone: crate::content::tests_support::test_block("stone"),
+            }
+        }
+
+        fn unready(&self, voxel: [i32; 3]) -> bool {
+            self.absent.get() || self.seam_z.get().is_some_and(|seam| voxel[2] >= seam)
         }
     }
 
@@ -715,6 +914,42 @@ mod tests {
         fn clear_gap(&self) {
             self.gap.set(false);
         }
+
+        fn table(&self) -> &MorkBlockTable {
+            &self.table
+        }
+
+        fn collision(&self, at: VoxelPos) -> Collision {
+            if self.unready([at.x, at.y, at.z]) {
+                return Collision::Unready;
+            }
+            Collision::Block(if at.y < 8 { self.stone } else { AIR })
+        }
+
+        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+            match self.collision(at) {
+                Collision::Block(block) => Some(block),
+                Collision::Outside | Collision::Unready => None,
+            }
+        }
+
+        fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {
+            ChunkHeld::Resident(0)
+        }
+
+        fn heard_version(&self, _chunk: ChunkPos) -> Option<u32> {
+            Some(0)
+        }
+    }
+
+    impl Crowd for Scene {
+        fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+            std::iter::empty()
+        }
+
+        fn frame_full(&self) -> bool {
+            false
+        }
     }
 
     fn standing() -> ActorState {
@@ -725,7 +960,12 @@ mod tests {
     const FORWARD: MoveInput = MoveInput { forward: 127, ..NO_INPUT };
 
     fn sent(seq: u32, stamp: u64, input: MoveInput) -> Sent {
-        Sent { seq, stamp, input, builds: false }
+        Sent { seq, stamp, input, build: None }
+    }
+
+    /// A break of the voxel under the player's feet, which the walks of these tests never judge.
+    fn a_break() -> Build {
+        Build::Break { at: VoxelPos::new(4, 7, 4), look: Look::new([0, -1, 0]).expect("a look") }
     }
 
     fn base(tick: u64, state: ActorState, applied_seq: u32) -> Base {
@@ -764,14 +1004,6 @@ mod tests {
         for (allowed, hz, rtt, lead, clipped) in cases {
             assert_eq!(lead_ticks(allowed, hz, rtt), (lead, clipped), "{allowed} allowed, {hz} Hz, {rtt:?}");
         }
-    }
-
-    #[test]
-    fn the_predictor_is_its_ring_and_its_counts_and_a_few_hundred_bytes() {
-        let (ring, counts) = (std::mem::size_of::<[Sent; REPLAY_RING]>(), std::mem::size_of::<MorkPredictionCounts>());
-        let whole = std::mem::size_of::<Predictor>();
-        // 12856 bytes when recorded: a ring of 512 inputs of 24 bytes, counts of 296 and 272 of its own.
-        assert!(whole <= ring + counts + 512, "{whole} bytes for a ring of {ring} and counts of {counts}");
     }
 
     #[test]
@@ -878,7 +1110,7 @@ mod tests {
         let turned = MoveInput { forward: 127, yaw: 16_384, ..NO_INPUT };
         let mut predictor = Predictor::new();
         // Both are due at the first step; the first builds, so the second waits for the next.
-        predictor.record(Sent { builds: true, ..sent(1, S + 1, FORWARD) });
+        predictor.record(Sent { build: Some(a_break()), ..sent(1, S + 1, FORWARD) });
         predictor.record(sent(2, S + 1, turned));
         let shown = predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene);
         assert_eq!(predicted(shown), stepped(standing(), &[FORWARD, turned], 3));

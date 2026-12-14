@@ -45,7 +45,7 @@ use std::sync::atomic::{
 };
 
 use crate::actors::arena::Arena;
-use crate::content::MAX_SLOTS;
+use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
 use crate::protocol::MAX_ACTORS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
@@ -121,7 +121,8 @@ pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
 
 /// What the client asks of a session: how many chunks it holds resident, the spare slots in which
 /// a chunk's next version is built while its current one is in use, how many actors it draws, the
-/// chunk columns whose tops the sky light starts from, and the pages its meshes fill.
+/// chunk columns whose tops the sky light starts from, the pages its meshes fill, and how many builds
+/// of the player's own it predicts.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkSessionSpec {
@@ -131,6 +132,10 @@ pub struct MorkSessionSpec {
     pub actors: u32,
     pub columns: u32,
     pub mesh_pages: u32,
+    /// How many builds the player's own predictor keeps an account of (`predict`), which the session's
+    /// block does not hold: it travels with the spec the content makes, so that the client states
+    /// what it keeps of the world in one place. At most `MAX_PREDICTED_BUILDS`; 0 for none.
+    pub predicted_builds: u32,
 }
 
 impl MorkSessionSpec {
@@ -140,7 +145,7 @@ impl MorkSessionSpec {
     /// of the resident chunks and the spares.
     pub fn slots(&self) -> Option<u32> {
         let terrain = (1..=MAX_SLOTS).contains(&self.columns) && (1..=MAX_MESH_PAGES).contains(&self.mesh_pages);
-        (terrain && self.resident_chunks >= 1 && self.spare_slots >= 1)
+        (terrain && self.resident_chunks >= 1 && self.spare_slots >= 1 && self.predicted_builds <= MAX_PREDICTED_BUILDS)
             .then(|| self.resident_chunks.checked_add(self.spare_slots)?.checked_add(CONE_SLOT_RESERVE))
             .flatten()
             .filter(|slots| *slots <= MAX_SLOTS)
@@ -1289,8 +1294,14 @@ mod tests {
         MorkBlockTable { kinds, ..MorkBlockTable::default() }
     }
 
-    const SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0, columns: 4, mesh_pages: 8 };
+    const SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 4,
+        spare_slots: 1,
+        actors: 0,
+        columns: 4,
+        mesh_pages: 8,
+        predicted_builds: 0,
+    };
 
     /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
     fn session() -> (ApiSide, *mut u8, AllocLayout) {
@@ -1331,8 +1342,13 @@ mod tests {
             MorkSessionSpec { resident_chunks: 0, ..SPEC },
             MorkSessionSpec { columns: 0, ..SPEC },
             MorkSessionSpec { mesh_pages: MAX_MESH_PAGES + 1, ..SPEC },
+            MorkSessionSpec { predicted_builds: MAX_PREDICTED_BUILDS + 1, ..SPEC },
         ] {
             assert_eq!(footprint(&refused, &palette(9)), None, "{refused:?}");
+        }
+        for accepted in [0, MAX_PREDICTED_BUILDS] {
+            let spec = MorkSessionSpec { predicted_builds: accepted, ..SPEC };
+            assert_eq!(footprint(&spec, &palette(9)), footprint(&SPEC, &palette(9)), "no part of the block: {spec:?}");
         }
         assert_eq!(footprint(&SPEC, &palette(0)), None);
     }

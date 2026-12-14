@@ -3,11 +3,15 @@
 //! controls come in once a frame; whether an input goes with them, and the pose that follows, are the
 //! core's to say, so that no second sender or second replay is made anywhere.
 
+use mork_core::actors::position::MorkPosition;
+use mork_core::build::{Aim, Look};
 use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
 use mork_core::movement::{ActorState, step_seconds};
-use mork_core::predict::{Base, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain};
+use mork_core::predict::{Base, Crowd, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain};
 use mork_core::protocol::ActorsHeader;
+use mork_core::replica::ChunkHeld;
+use mork_core::world::ChunkPos;
 
 /// What the walk's inputs came to, as the view shows it.
 #[repr(C)]
@@ -70,6 +74,12 @@ impl Walking {
         self.shown_tick = None;
     }
 
+    /// A world is held, in which the player's builds are predicted up to `predicted_builds` at once
+    /// (`MorkSessionSpec::predicted_builds`).
+    pub fn begin_world(&mut self, predicted_builds: u32) {
+        self.predictor.begin_world(predicted_builds);
+    }
+
     /// The world session ended while the connection stays up: drop what belongs to that world's replay,
     /// keeping the connection's schedule, actor kind, rules and counts.
     pub fn end_world(&mut self) {
@@ -115,13 +125,13 @@ impl Walking {
     }
 
     /// The player is shown up to `tick`, for the inputs recorded: the pose to show, if there is one to go on from.
-    pub fn extend<T: Terrain>(&mut self, tick: u64, rules: &Rules<'_>, terrain: &T) -> Option<Showing> {
+    pub fn extend<T: Terrain + Crowd>(&mut self, tick: u64, rules: &Rules<'_>, terrain: &T) -> Option<Showing> {
         let shown = self.predictor.extend(tick, rules, terrain)?;
         Some(self.showing(shown, tick, rules.step_seconds))
     }
 
     /// The server's word on the player: the replay goes on from it to the horizon of the inputs stamped.
-    pub fn heard<T: Terrain>(
+    pub fn heard<T: Terrain + Crowd>(
         &mut self,
         header: &ActorsHeader,
         told: ActorState,
@@ -140,6 +150,30 @@ impl Walking {
         let target = self.schedule.horizon().unwrap_or(header.tick);
         let shown = self.predictor.rebase(&base, target, rules, terrain);
         self.showing(shown, header.tick, rules.step_seconds)
+    }
+
+    /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version
+    /// the replica now holds resident (`Predictor::leave`).
+    pub fn leave(&mut self, held: impl FnMut(ChunkPos) -> ChunkHeld) {
+        self.predictor.leave(held);
+    }
+
+    /// Lets go of every entry belonging to `chunk` (`Predictor::leave_chunk`).
+    pub fn leave_chunk(&mut self, chunk: ChunkPos) {
+        self.predictor.leave_chunk(chunk);
+    }
+
+    /// What the player aims at looking along `look` (`Predictor::aim`): from where the server will be told the
+    /// player stands at the horizon, and from `server_pose` where the server's own is what is shown.
+    pub fn aim<T: Terrain>(
+        &self,
+        habitus: &MorkHabitusTable,
+        look: Look,
+        server_pose: &MorkPosition,
+        terrain: &T,
+    ) -> Option<Aim> {
+        let habitus = self.kind.and_then(|kind| habitus.of(kind)).unwrap_or_else(|| habitus.player());
+        self.predictor.aim(habitus, look, server_pose, terrain)
     }
 
     /// The pose `shown` says, from the server's word where it names none, at `tick` unless the replay is further.
@@ -166,10 +200,116 @@ impl Walking {
             counts: *self.predictor.counts(),
         }
     }
+
+    #[cfg(test)]
+    pub fn entry(&self, seq: u32) -> Option<mork_core::predict::Entry> {
+        self.predictor.entry(seq)
+    }
+
+    #[cfg(test)]
+    pub fn land(&mut self, seq: u32, version: u32) -> bool {
+        self.predictor.land(seq, version)
+    }
 }
 
 impl Default for Walking {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use mork_core::content::SharedContent;
+    use mork_core::movement::Solids;
+    use mork_core::replica::{ChunkHeld, Collision};
+    use mork_core::world::block::{AIR, MorkBlockId, MorkBlockTable};
+    use mork_core::world::{ChunkPos, VoxelPos};
+
+    use super::*;
+
+    struct Floor {
+        table: MorkBlockTable,
+        stone: MorkBlockId,
+        gap: Cell<bool>,
+    }
+
+    impl Solids for Floor {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            voxel[1] < 8
+        }
+    }
+
+    impl Terrain for Floor {
+        fn gap(&self) -> bool {
+            self.gap.get()
+        }
+
+        fn clear_gap(&self) {
+            self.gap.set(false);
+        }
+
+        fn table(&self) -> &MorkBlockTable {
+            &self.table
+        }
+
+        fn collision(&self, at: VoxelPos) -> Collision {
+            Collision::Block(if at.y < 8 { self.stone } else { AIR })
+        }
+
+        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+            Some(if at.y < 8 { self.stone } else { AIR })
+        }
+
+        fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {
+            ChunkHeld::Resident(0)
+        }
+
+        fn heard_version(&self, _chunk: ChunkPos) -> Option<u32> {
+            Some(0)
+        }
+    }
+
+    #[test]
+    fn aim_uses_the_heard_actor_kinds_habitus_and_falls_back_to_player() {
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        let habitus = shared.actors().habitus_table();
+        let player_kind = shared.actors().player_kind();
+        let other_kind = (0..shared.actors().kinds.len())
+            .map(|i| u8::try_from(i).expect("kind index fits u8"))
+            .find(|&kind| {
+                kind != player_kind
+                    && habitus.of(kind).is_some_and(|h| {
+                        (h.eye_height - habitus.player().eye_height).abs() > 1e-3
+                            || (h.reach - habitus.player().reach).abs() > 1e-3
+                    })
+            })
+            .expect("base content has another kind with different eye height or reach");
+        let table = shared.table();
+        let stone = (1..table.kinds)
+            .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
+            .find(|&id| table.solid(id))
+            .expect("base content has a solid block");
+        let floor = Floor { table, stone, gap: Cell::new(false) };
+        let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
+        let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
+
+        let mut walking = Walking::new();
+        let expected_player =
+            mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, |at| floor.block(at));
+        let expected_other = mork_core::build::aim_from(
+            habitus.of(other_kind).expect("other kind exists"),
+            &floor.table,
+            &feet,
+            look,
+            |at| floor.block(at),
+        );
+        assert_ne!(expected_player, expected_other, "the two kinds aim at different floor voxels along this look");
+        assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_player, "falls back to player when unset");
+        walking.hear_kind(other_kind);
+        assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_other, "uses the heard kind's habitus");
     }
 }

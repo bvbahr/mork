@@ -5,9 +5,9 @@
 //! pose, never to invented ground.
 
 use super::{Entry, Replica};
-use crate::world::VoxelPos;
 use crate::world::block::MorkBlockId;
 use crate::world::store::ChunkState;
+use crate::world::{ChunkPos, VoxelPos};
 
 /// What the replica can say of one voxel for a prediction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,15 +20,28 @@ pub enum Collision {
     Unready,
 }
 
+/// Whether the replica tracks a chunk, and the version it holds resident if it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChunkHeld {
+    /// Not tracked: never wanted, let go (`Replica::unwant`), or the session is ending.
+    Absent,
+    /// Wanted and not yet resident.
+    Loading,
+    /// Resident at this chunk version.
+    Resident(u32),
+}
+
 impl Entry {
     /// Whether the chunk held is, with the edits that are in flight or queued behind it, exactly the
     /// state the server last told: a verified chunk, then edits that follow it one version at a time,
-    /// ending on the version and the hash of the server's word. A gap, a chunk that needs fetching
-    /// whole, a fetched one not yet installed and a job that is not an edit all say it is not, unless
-    /// what they bring is what is held: a chunk sent again as it stands (a want made twice) is replaced
-    /// with itself, and what is held is read until it is. `head` would call a chunk ready that only
-    /// waits for a whole chunk to be installed, and `asked_full` is cleared by the reply that is yet to
-    /// be built, so neither says.
+    /// ending on the version and the hash of the server's word. Contiguous live edits stay current up
+    /// to the in-flight edit plus `EditQueue`; a larger per-chunk burst between worker completions
+    /// overflows the queue into a whole-chunk repair (`Unready` until installed). A gap, a chunk that
+    /// needs fetching whole, a fetched one not yet installed and a job that is not an edit all say it
+    /// is not, unless what they bring is what is held: a chunk sent again as it stands (a want made
+    /// twice) is replaced with itself, and what is held is read until it is. `head` would call a
+    /// chunk ready that only waits for a whole chunk to be installed, and `asked_full` is cleared by
+    /// the reply that is yet to be built, so neither says.
     pub(super) fn is_current(&self) -> bool {
         let (Some(server), Some(held)) = (self.server, self.resident) else { return false };
         if self.needs_full || self.refused.is_some() || self.parcel.is_some_and(|(_, sent)| sent != held.state) {
@@ -53,9 +66,53 @@ impl Entry {
         }
         tip == server
     }
+
+    /// The highest chunk version contiguously heard from `resident` across `inflight` and `queued.edits`.
+    pub(super) fn heard_version(&self) -> Option<u32> {
+        let mut tip = self.resident?.state.version;
+        if let Some(job) = self.inflight
+            && let Some(queued) = job.edit
+        {
+            if queued.edit.version == tip.wrapping_add(1) {
+                tip = queued.edit.version;
+            } else {
+                return Some(tip);
+            }
+        }
+        for queued in self.queued.edits[..self.queued.len].iter().flatten() {
+            if queued.edit.version == tip.wrapping_add(1) {
+                tip = queued.edit.version;
+            } else {
+                break;
+            }
+        }
+        Some(tip)
+    }
 }
 
 impl Replica {
+    /// Whether `pos` is tracked by the replica, and its resident version if one has arrived: distinguishes a
+    /// chunk still loading (whose predicted entries wait for it) from one let go (whose entries leave).
+    pub fn chunk_held(&self, pos: ChunkPos) -> ChunkHeld {
+        if self.ending {
+            return ChunkHeld::Absent;
+        }
+        let Some(entry) = self.entry_of(pos).map(|index| &self.tables.entries[index]) else {
+            return ChunkHeld::Absent;
+        };
+        entry.resident.map_or(ChunkHeld::Loading, |held| ChunkHeld::Resident(held.state.version))
+    }
+
+    /// The highest version of `pos` contiguously reflected by `block` and `collision` (`resident`, plus any
+    /// contiguous inflight and queued edits ahead of it); `None` when the chunk is not resident or ending.
+    pub fn heard_version(&self, pos: ChunkPos) -> Option<u32> {
+        if self.ending {
+            return None;
+        }
+        let entry = self.entry_of(pos).map(|index| &self.tables.entries[index])?;
+        entry.heard_version()
+    }
+
     /// The block a prediction reads at `at`: what the chunk held and the edits heard of it make, where
     /// that is the server's own word (`Entry::is_current`), the world's edge where there is no world,
     /// and `Unready` for anything else, which the prediction treats as a reason to show the server's

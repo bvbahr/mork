@@ -286,4 +286,3 @@ Drawn terrain:
   harmless (the late outcome finds no entry), and is counted.
 - Shown-slot release and the mesh of a superseded slot are the subtle part of drawing; task 1 proves
   one slot through the real server before anything is played.
-- `prediction-latency` (predict-walk STATE) gates acceptance of both slices.

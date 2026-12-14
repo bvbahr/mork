@@ -82,8 +82,14 @@ fn legs() -> Vec<&'static Leg> {
 const REQUIRED: Requirements = Requirements { min_comparable: 20, min_path_metres: 1.0, manoeuvres: Manoeuvres::ALL };
 
 /// The chunks' room in the client's session for the course, with some to spare.
-const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 96, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
+const SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 96,
+    spare_slots: 16,
+    actors: 0,
+    columns: 64,
+    mesh_pages: 1024,
+    predicted_builds: 0,
+};
 
 /// The ground made flat and cleared above for the route, its ledge and its wall, in voxels from where the player
 /// stands: across, along the route, and up. A voxel is half a metre, the ledge a voxel high.

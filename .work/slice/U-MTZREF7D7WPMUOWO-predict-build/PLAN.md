@@ -9,17 +9,16 @@ A wait added to make a test pass is a bug report, not a fix.
 ## Steps
 
 - [ ] **1. One build guessed, told and drawn — tracer.**
-  Order: predict-walk task 2 is in flight (it adds `Sim::place` and changes `enqueue`), so the
-  server and wire commits come first and the predictor and capi commits after it merges. Each
-  sub-step is its own reviewed commit, with a STATE checkpoint (what landed, its checks, what is
-  next) in that commit.
-  1. *Server and wire* (now): per-seat outcome ring (`2 * R`), outcomes where `Sim::build` judges,
+  Order: predict-walk task 2 merged at `d0e41cac` (`Sim::place` and `enqueue`), so sub-step 1
+  landed first and sub-steps 2–4 follow on top of it. Each sub-step is its own reviewed commit,
+  with a STATE checkpoint (what landed, its checks, what is next) in that commit.
+  1. *Server and wire*: per-seat outcome ring (`2 * R`), outcomes where `Sim::build` judges,
      where `Pilot::stall` drops (one span) and where the pilot refuses on receipt (one span a tick);
      `Builds` queued before `Actors` in `tell`; outcome codes explicit in `protocol.rs`;
      `BUILD_OUTCOME_REPEATS` with its compile-time ceiling; full-datagram and malformed-count pins;
      re-pin the wire digest; the outbox per-tick accounting test counts the new datagram. Pilot
      tests: the ring survives `Pilot::restart` and is cleared by `Pilot::reset`.
-  2. *Predictor* (after predict-walk task 2): `Sent` carries the build; entry table (judgement and
+  2. *Predictor*: `Sent` carries the build; entry table (judgement and
      state, grouped by chunk, `world.predicted_builds`), entries leaving with their chunk; judge view
      with unready detection and the crowded rule (counted staleness, highest mode speed), both kept
      at the first judgement in replay; aim from `told_position` of the horizon.

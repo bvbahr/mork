@@ -14,6 +14,10 @@ export default {
     remote_actors: 16,
     remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
     mesh_pages_per_column: [72, 21, 13],
+    // A build a tick for the round trips of the longest lead the server allows would need more; at the rtt a
+    // player plays at, a tenth of a second, this holds the builds in flight, the landed ones waiting for their
+    // chunk's edit, and room to spare.
+    predicted_builds: 32,
   },
   controls: {
     full_turn_ms: 2850,

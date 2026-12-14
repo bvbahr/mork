@@ -24,10 +24,16 @@ const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
 const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64, predicted_builds: 0 };
 /// The session of a player that walks the wall's way ahead of the server's word: room for the chunks it walks in.
-const WAY_SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 16, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
+const WAY_SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 16,
+    spare_slots: 4,
+    actors: 0,
+    columns: 25,
+    mesh_pages: 256,
+    predicted_builds: 0,
+};
 
 fn metres(at: &MorkPosition) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(at.chunk[axis]) * f64::from(CHUNK_EDGE_METRES) + f64::from(at.offset[axis]))
@@ -435,10 +441,11 @@ fn fly_and_land_over_the_link(client: &mut ScriptedClient, name: &str) {
     assert_eq!(metres(&landed.position), metres(&landed.told_position), "{name}: shown is told on landing");
 }
 
-/// The wall is taken down by the server while the player stands at it: on a lossless link live contiguous `Edit`
-/// datagrams reach the replay during active walking with no stall; on a lossy link edits are held before walking so
-/// dropped edit datagrams do not mask prediction. Both prove predicted movement ahead of the server's word past the
-/// breached wall face, and exact settlement once the server's word covers the last input.
+/// The wall is taken down by the server while the player stands at it: on a lossless link the bulk of the wall is
+/// cleared and held while a blocking pillar remains, then the pillar's two voxels are removed live so contiguous
+/// `Edit` datagrams stay within the replica's edit queue and reach the replay with no stall; on a lossy link edits are
+/// held before walking so dropped edit datagrams do not mask prediction. Both prove predicted movement ahead of the
+/// server's word past the breached wall face, and exact settlement once the server's word covers the last input.
 fn walk_through_a_wall_taken_down_while_replaying(
     client: &mut ScriptedClient,
     server: &Server,
@@ -453,16 +460,27 @@ fn walk_through_a_wall_taken_down_while_replaying(
     assert!(at_the_wall <= way.front() - radius + 1e-3, "{name}: the wall did not stop the walk at z {at_the_wall}");
     assert!(at_the_wall >= way.front() - radius - 0.5, "{name}: stopped short of the wall at z {at_the_wall}");
 
-    let before = client.view().prediction.counts;
-    let through = if lossless {
-        support::fill(server, &way.wall(), AIR);
-        play(client, FORWARD, LOST_TICKS)
+    let (before, through) = if lossless {
+        let [vx, vy, _] = way.start;
+        // Two voxels tall (1.0 m > step_height) in one chunk: still blocks the player, and removing it fits
+        // the replica's edit queue without triggering a burst refetch.
+        let pillar = [VoxelPos::new(vx, vy, way.wall_z), VoxelPos::new(vx, vy + 1, way.wall_z)];
+        let rest_of_wall: Vec<VoxelPos> = way.wall().into_iter().filter(|at| !pillar.contains(at)).collect();
+        support::fill(server, &rest_of_wall, AIR);
+        way.hold_as_the_server_has_them(server, client);
+        let pushed = play(client, FORWARD, 2);
+        let against = metres(&pushed.last().expect("pushed").player.position)[2];
+        assert!(against <= way.front() - radius + 1e-3, "{name}: the pillar did not hold the player at z {against}");
+        let before = client.view().prediction.counts;
+        support::fill(server, &pillar, AIR);
+        (before, play(client, FORWARD, LOST_TICKS))
     } else {
+        let before = client.view().prediction.counts;
         let flush = 2 * u64::from(client.view().prediction.lead_ticks) + 10;
         play_and_settle(client, STILL, flush);
         support::fill(server, &way.wall(), AIR);
         way.hold_as_the_server_has_them(server, client);
-        play(client, FORWARD, LOST_TICKS)
+        (before, play(client, FORWARD, LOST_TICKS))
     };
     let ahead_past = through
         .iter()
@@ -476,7 +494,11 @@ fn walk_through_a_wall_taken_down_while_replaying(
     );
     let rest = settle(client, &through);
     if lossless {
-        assert_eq!(client.view().prediction.counts.stalls, before.stalls, "{name}: live wall edits stalled replay");
+        assert_eq!(
+            client.view().prediction.counts.stalls,
+            before.stalls,
+            "{name}: live pillar edits within the edit queue stalled replay"
+        );
     }
     assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told after the edit");
     let at = metres(&rest.position)[2];

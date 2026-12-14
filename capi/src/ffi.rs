@@ -1395,12 +1395,14 @@ pub unsafe extern "C" fn mork_core_walk(
 }
 
 /// What the player aims at looking along `direction[0..3]` (of any length but none, else
-/// `MorkResult_BadArgument`) from its eyes, where the view's player stands, as far as it reaches,
-/// stored in `out`: the first block of the chunks the client holds, the voxel a block placed
-/// against it would go in, and the look the direction was rounded to, which a build aimed so
-/// carries for the server to judge it along. The eyes and the reach are the content's the core was
-/// started with, which the server judges a build by. `MorkResult_BadState` until a session holds
-/// the world and the server has said where the player is.
+/// `MorkResult_BadArgument`) from its eyes, at `told_position` of the send horizon (or
+/// `told_position` while the server's pose is shown), as far as it reaches, stored in `out`: the
+/// first block of the chunks the client holds with writing predicted builds laid over them, the
+/// voxel a block placed against it would go in, and the look the direction was rounded to, which a
+/// build aimed so carries for the server to judge it along. The eyes and the reach are of the
+/// player's actor kind in the session's held content, which the server judges a build by.
+/// `MorkResult_BadState` until a session holds the world and the server has said where the player
+/// is.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `direction` null or valid for three

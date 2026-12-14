@@ -153,7 +153,14 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     assert_eq!(view.decline, MorkDecline::None, "a join starts afresh");
     assert_eq!(view.decline_detail, MorkDeclineDetail::NONE);
     assert_eq!(right.stats().content_sent, 0, "nothing was fetched");
-    client.begin_world(&MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0, columns: 9, mesh_pages: 64 });
+    client.begin_world(&MorkSessionSpec {
+        resident_chunks: 4,
+        spare_slots: 1,
+        actors: 0,
+        columns: 9,
+        mesh_pages: 64,
+        predicted_builds: 0,
+    });
     client.end_world();
 
     // A client of another protocol is declined by `right` at its hello with detail logged and counted.

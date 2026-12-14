@@ -1,0 +1,880 @@
+//! The predictor's account of the builds a player sends, tested as a module: no server, no replica. A
+//! `Field` stands for the world a replay reads, with a floor at 4 m, blocks that tests add, a seam
+//! past which the client cannot vouch for what it reads, and the other actors of the newest frame.
+
+use std::cell::Cell;
+
+use super::*;
+use crate::build::{self, Denied};
+use crate::content::tests_support::{test_block, test_habitus, test_shared};
+use crate::world::block::AIR;
+
+const DT: f32 = 1.0 / 30.0;
+const STALE: u32 = 8;
+/// The tick the first base is after.
+const S: u64 = 100;
+
+/// The world a replay reads: stone below 4 m, or only under a platform.
+struct Field {
+    table: MorkBlockTable,
+    stone: MorkBlockId,
+    /// Where the floor is, as the voxels along x and along z it is under, inclusive; everywhere if `None`.
+    platform: Option<([i32; 2], [i32; 2])>,
+    /// Voxels from this z on are in a chunk the client cannot vouch for.
+    seam_z: Option<i32>,
+    /// Chunks the replica holds no more.
+    gone: Vec<ChunkPos>,
+    /// Chunks wanted by the replica and not yet resident.
+    loading: Vec<ChunkPos>,
+    /// The version of every chunk held.
+    version: u32,
+    /// When set, the contiguous heard version ahead of `version` (inflight/queued edits).
+    heard: Option<u32>,
+    others: Vec<(MorkHabitus, ActorState)>,
+    /// The newest frame held as many actors as a frame can.
+    full: bool,
+    gap: Cell<bool>,
+}
+
+impl Field {
+    fn new() -> Self {
+        let shared = test_shared();
+        Self {
+            table: shared.table(),
+            stone: test_block("stone"),
+            platform: None,
+            seam_z: None,
+            gone: Vec::new(),
+            loading: Vec::new(),
+            version: 0,
+            heard: None,
+            others: Vec::new(),
+            full: false,
+            gap: Cell::new(false),
+        }
+    }
+
+    fn on_platform(x: [i32; 2], z: [i32; 2]) -> Self {
+        Self { platform: Some((x, z)), ..Self::new() }
+    }
+
+    fn at(&self, voxel: [i32; 3]) -> MorkBlockId {
+        let under =
+            self.platform.is_none_or(|(x, z)| (x[0]..=x[1]).contains(&voxel[0]) && (z[0]..=z[1]).contains(&voxel[2]));
+        if voxel[1] < 8 && under { self.stone } else { AIR }
+    }
+
+    fn unready(&self, voxel: [i32; 3]) -> bool {
+        let chunk = VoxelPos::new(voxel[0], voxel[1], voxel[2]).chunk();
+        self.seam_z.is_some_and(|seam| voxel[2] >= seam) || self.loading.contains(&chunk) || self.gone.contains(&chunk)
+    }
+}
+
+impl Solids for Field {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        if self.unready(voxel) {
+            self.gap.set(true);
+            return true;
+        }
+        self.table.solid(self.at(voxel))
+    }
+}
+
+impl Terrain for Field {
+    fn gap(&self) -> bool {
+        self.gap.get()
+    }
+
+    fn clear_gap(&self) {
+        self.gap.set(false);
+    }
+
+    fn table(&self) -> &MorkBlockTable {
+        &self.table
+    }
+
+    fn collision(&self, at: VoxelPos) -> Collision {
+        let voxel = [at.x, at.y, at.z];
+        if self.unready(voxel) { Collision::Unready } else { Collision::Block(self.at(voxel)) }
+    }
+
+    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+        let chunk = at.chunk();
+        (!self.gone.contains(&chunk) && !self.loading.contains(&chunk)).then(|| self.at([at.x, at.y, at.z]))
+    }
+
+    fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
+        if self.gone.contains(&chunk) {
+            ChunkHeld::Absent
+        } else if self.loading.contains(&chunk) {
+            ChunkHeld::Loading
+        } else {
+            ChunkHeld::Resident(self.version)
+        }
+    }
+
+    fn heard_version(&self, chunk: ChunkPos) -> Option<u32> {
+        if self.gone.contains(&chunk) || self.loading.contains(&chunk) {
+            None
+        } else {
+            Some(self.heard.unwrap_or(self.version))
+        }
+    }
+}
+
+impl Crowd for Field {
+    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+        self.others.iter().map(|(habitus, state)| (habitus, state))
+    }
+
+    fn frame_full(&self) -> bool {
+        self.full
+    }
+}
+
+fn habitus() -> MorkHabitus {
+    test_habitus()
+}
+
+/// The test content pack's crawler, a flightless kind that walks slower than the player flies.
+fn crawler() -> MorkHabitus {
+    test_shared().actors.kinds["mork.test:crawler"].habitus
+}
+
+fn rules(habitus: &MorkHabitus) -> Rules<'_> {
+    Rules { habitus, step_seconds: DT, stale_after_ticks: STALE }
+}
+
+/// On the floor with its feet at the corner of four voxels, `z` metres along.
+fn standing_at(z: f32) -> ActorState {
+    let position = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, z] };
+    ActorState { position, grounded: true, ..ActorState::default() }
+}
+
+fn standing() -> ActorState {
+    standing_at(2.0)
+}
+
+/// Standing elsewhere, as the actor of a frame.
+fn actor_at(x: f32, z: f32) -> ActorState {
+    let position = MorkPosition { chunk: [0, 0, 0], offset: [x, 4.0, z] };
+    ActorState { position, grounded: true, ..ActorState::default() }
+}
+
+fn base(tick: u64, state: ActorState, applied_seq: u32) -> Base {
+    Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0 }
+}
+
+fn voxel([x, y, z]: [i32; 3]) -> VoxelPos {
+    VoxelPos::new(x, y, z)
+}
+
+/// The look from the eyes of the player standing at `feet` to the point `towards` of the way from the middle of
+/// the voxel `from` to the middle of `to`.
+fn look_from(feet: &ActorState, from: [i32; 3], to: [i32; 3], towards: f32) -> Look {
+    let eye = build::eyes(&habitus(), &feet.position).expect("in the world");
+    let (from, to) = (MorkPosition::of_voxel_centre(from), MorkPosition::of_voxel_centre(to));
+    let point = from.moved(from.to(&to).map(|part| part * towards)).expect("near");
+    Look::along(eye.to(&point)).expect("a direction")
+}
+
+/// A break of `at`, aimed at its middle from the player standing at the origin of these tests.
+fn breaking(at: [i32; 3]) -> Build {
+    Build::Break { at: voxel(at), look: look_from(&standing(), at, at, 0.0) }
+}
+
+/// A placing of stone at `at`, aimed just inside the face of `against` that looks onto it.
+fn placing(at: [i32; 3], against: [i32; 3]) -> Build {
+    Build::Place { at: voxel(at), block: test_block("stone"), look: look_from(&standing(), against, at, 0.49) }
+}
+
+/// A predictor in a world of room for `capacity` builds, in the middle of a replay that began at `S`.
+fn started(capacity: u32, field: &Field, rules: &Rules<'_>) -> Predictor {
+    let mut predictor = Predictor::new();
+    predictor.begin_world(capacity);
+    predictor.rebase(&base(S, standing(), 0), S, rules, field);
+    predictor
+}
+
+fn send(predictor: &mut Predictor, seq: u32, stamp: u64, build: Build) {
+    predictor.record(Sent { seq, stamp, input: NO_INPUT, build: Some(build) });
+}
+
+fn judgement(predictor: &Predictor, seq: u32) -> Option<Judgement> {
+    predictor.entry(seq).and_then(|entry| entry.judgement)
+}
+
+fn writes(predictor: &Predictor, seq: u32) -> bool {
+    predictor.entry(seq).is_some_and(|entry| entry.writes())
+}
+
+fn replayed(predictor: &mut Predictor, field: &Field, habitus: &MorkHabitus, to: u64) -> Shown {
+    predictor.rebase(&base(S, standing(), 0), to, &rules(habitus), field)
+}
+
+fn predicted(shown: Shown) -> ActorState {
+    match shown {
+        Shown::Predicted(state) => state,
+        Shown::Authority(why) => panic!("the server's pose was shown: {why:?}"),
+    }
+}
+
+/// What the server's own judge makes of `build` for a player whose state is `state`, told as `state` or
+/// as the wire would have it, in `field`, among nobody else.
+fn served(field: &Field, build: Build, state: &ActorState, told: bool) -> Result<MorkBlockId, Denied> {
+    let habitus = habitus();
+    let judged = if told { ActorState { position: told_position(&state.position), ..*state } } else { *state };
+    let read = |at: VoxelPos| field.block(at);
+    build::judge(&habitus, &field.table, build, &judged, read, std::iter::once((&habitus, state)))
+}
+
+fn verdict(result: Result<MorkBlockId, Denied>) -> Judgement {
+    result.map_or_else(Judgement::Denied, |_| Judgement::Landed)
+}
+
+#[test]
+fn a_sent_build_is_judged_where_the_replay_takes_it_and_waits_for_the_server_as_pending() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 3, placing([4, 8, 7], [4, 7, 7]));
+    let entry = predictor.entry(1).expect("a build sent takes an entry");
+    assert_eq!((entry.state, entry.judgement, entry.writes()), (State::Pending, None, false), "nothing guessed yet");
+    replayed(&mut predictor, &field, &habitus, S + 2);
+    assert_eq!(judgement(&predictor, 1), None, "the step that takes it is not reached");
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert_eq!(predictor.entry(1).map(|entry| entry.state), Some(State::Pending));
+    assert!(writes(&predictor, 1), "a build that lands is drawn and collided with at once");
+}
+
+#[test]
+fn a_build_the_servers_rules_deny_is_judged_denied_for_the_reason_and_writes_nothing() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 7, 7], [4, 7, 8]));
+    send(&mut predictor, 2, S + 2, breaking([4, 9, 9]));
+    send(&mut predictor, 3, S + 3, breaking([4, 7, 40]));
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Denied(Denied::Taken)), "stone is there already");
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Empty)), "nothing to break");
+    assert_eq!(judgement(&predictor, 3), Some(Judgement::Denied(Denied::OutOfReach)));
+    assert!(!(1..=3).any(|seq| writes(&predictor, seq)));
+}
+
+#[test]
+fn a_replay_collides_with_the_builds_that_write_so_that_a_broken_floor_is_fallen_through_at_once() {
+    let (habitus, field) = (habitus(), Field::on_platform([3, 4], [3, 4]));
+    let rules = rules(&habitus);
+    let floor = [[3, 7, 3], [4, 7, 3], [3, 7, 4], [4, 7, 4]];
+    let mut breaking_it = started(8, &field, &rules);
+    let mut leaving_it = started(8, &field, &rules);
+    for (seq, at) in (1..).zip(floor) {
+        send(&mut breaking_it, seq, S + u64::from(seq), breaking(at));
+        leaving_it.record(Sent { seq, stamp: S + u64::from(seq), input: NO_INPUT, build: None });
+    }
+    let with = predicted(replayed(&mut breaking_it, &field, &habitus, S + 10));
+    let without = predicted(replayed(&mut leaving_it, &field, &habitus, S + 10));
+    assert!(
+        (1..=4).all(|seq| judgement(&breaking_it, seq) == Some(Judgement::Landed)),
+        "each is within reach and seen"
+    );
+    assert!(
+        (without.position.offset[1] - 4.0).abs() < 0.01,
+        "{:?}: the floor holds when nothing is broken",
+        without.position
+    );
+    assert!(with.position.offset[1] < 3.9, "{:?}: it is falling where the floor was broken", with.position);
+}
+
+#[test]
+fn a_chain_of_builds_unwinds_by_itself_when_the_one_it_rests_on_is_judged_denied_afresh() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    // The second block is placed on the first, seen from the player where it stands.
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, placing([4, 9, 7], [4, 8, 7]));
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(
+        (judgement(&predictor, 1), judgement(&predictor, 2)),
+        (Some(Judgement::Landed), Some(Judgement::Landed))
+    );
+    // The server's word puts the player back, out of reach of the first, which is denied, and the second has
+    // nothing to rest on.
+    let back = ActorState { position: MorkPosition { chunk: [0, 0, -1], offset: [2.0, 4.0, 6.0] }, ..standing() };
+    predictor.rebase(&base(S, back, 0), S + 4, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Denied(Denied::OutOfReach)));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Floating)), "judged in the world without it");
+    assert!(!writes(&predictor, 1) && !writes(&predictor, 2));
+    predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &field);
+    assert_eq!(
+        (judgement(&predictor, 1), judgement(&predictor, 2)),
+        (Some(Judgement::Landed), Some(Judgement::Landed))
+    );
+    assert!(writes(&predictor, 1) && writes(&predictor, 2), "and back again, as the replay says");
+}
+
+#[test]
+fn a_build_is_judged_from_the_position_the_server_is_told_and_not_the_one_the_replay_has() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    // A floor voxel five or so voxels ahead, broken along a look that meets it from the player at the origin of
+    // these tests: moving the player along z moves where the look meets the floor, across the edge of the voxel.
+    let build = Build::Break { at: voxel([4, 7, 12]), look: look_from(&standing(), [4, 7, 12], [4, 8, 12], 0.49) };
+    let wire = |z: f32| standing_at(z);
+    let steps = 8192.0_f32;
+    let ahead = |z: f32| served(&field, build, &wire(z), true);
+    // Where the told position first judges the build another way than the one before it.
+    let flip = (8192..24_576_u16)
+        .map(|step| f32::from(step) / steps)
+        .find(|&z| ahead(z) != ahead(z - 1.0 / steps))
+        .expect("the look meets the voxel's edge as the player moves");
+    let split: Vec<f32> = (1..10_u8)
+        .map(|tenth| flip - 1.0 / steps + f32::from(tenth) / (10.0 * steps))
+        .filter(|&z| served(&field, build, &wire(z), false) != served(&field, build, &wire(z), true))
+        .collect();
+    assert!(!split.is_empty(), "somewhere within a quantum of {flip} the told position and the exact one part ways");
+    for z in split {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, build);
+        predictor.rebase(&base(S, wire(z), 0), S + 1, &rules, &field);
+        let told = verdict(served(&field, build, &wire(z), true));
+        assert_eq!(judgement(&predictor, 1), Some(told), "at {z}, as the server judges it");
+        assert_ne!(Some(verdict(served(&field, build, &wire(z), false))), Some(told));
+    }
+}
+
+#[test]
+fn the_players_own_box_is_where_the_replay_has_it_exactly_and_a_placing_in_it_is_occupied() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    // Voxel [4, 8, 5] has z-centre 2.75 m; with radius 0.3 m + half-voxel 0.25 m = 0.55 m,
+    // z = 2.20001 lies inside the occupancy box while told_position rounds to 18022 / 8192 = 2.1999512 (outside).
+    let exact = standing_at(2.20001);
+    let told = ActorState { position: told_position(&exact.position), ..exact };
+    let build = Build::Place {
+        at: voxel([4, 8, 5]),
+        block: test_block("stone"),
+        look: look_from(&exact, [4, 7, 5], [4, 8, 5], 0.49),
+    };
+    let read = |at: VoxelPos| field.block(at);
+    assert_eq!(
+        build::judge(&habitus, &field.table, build, &told, read, std::iter::once((&habitus, &told))),
+        Ok(test_block("stone")),
+        "told_position alone would clear the occupancy box and land"
+    );
+    assert_eq!(
+        build::judge(&habitus, &field.table, build, &told, read, std::iter::once((&habitus, &exact))),
+        Err(Denied::Occupied),
+        "the exact replay pose overlaps the voxel"
+    );
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    predictor.rebase(&base(S, exact, 0), S, &rules, &field);
+    send(&mut predictor, 1, S + 1, build);
+    predictor.rebase(&base(S, exact, 0), S + 1, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Denied(Denied::Occupied)));
+}
+
+#[test]
+fn a_build_that_reads_what_the_client_cannot_vouch_for_is_not_guessed_and_is_never_taken_for_not_held() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    field.seam_z = Some(6);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, breaking([4, 7, 7]));
+    send(&mut predictor, 3, S + 3, placing([4, 8, 5], [4, 7, 5]));
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::Unready)), "its voxel is past the seam");
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Unjudged(Cause::Unready)), "a break as well");
+    assert_eq!(judgement(&predictor, 3), Some(Judgement::Landed), "short of it, the world is held");
+    assert!(!writes(&predictor, 1) && !writes(&predictor, 2));
+    // The chunk comes in: what was not guessed stays so, as it was sent without the guess.
+    field.seam_z = None;
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::Unready)));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Unjudged(Cause::Unready)));
+}
+
+#[test]
+fn a_judged_build_whose_chunk_is_not_current_in_a_later_replay_keeps_its_judgement() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, breaking([4, 8, 9]));
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(
+        (judgement(&predictor, 1), judgement(&predictor, 2)),
+        (Some(Judgement::Landed), Some(Judgement::Denied(Denied::Empty)))
+    );
+    field.seam_z = Some(6);
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed), "a chunk briefly behind flips no block");
+    assert!(writes(&predictor, 1), "and it stays drawn");
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Empty)), "a denial is kept too");
+}
+
+#[test]
+fn a_placing_beside_where_another_actor_may_have_moved_is_not_guessed_by_how_stale_the_frame_is() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    // The voxel's middle is at x 2.25 m, z 3.75 m; another player stands 1.3 m along x, clear of its box.
+    field.others.push((habitus, actor_at(3.55, 3.75)));
+    for (stamp, expected) in [(S + 1, Judgement::Landed), (S + 4, Judgement::Unjudged(Cause::Crowded))] {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, stamp, placing([4, 8, 7], [4, 7, 7]));
+        replayed(&mut predictor, &field, &habitus, stamp);
+        assert_eq!(judgement(&predictor, 1), Some(expected), "a frame {} ticks old", stamp - S);
+        assert_eq!(writes(&predictor, 1), expected == Judgement::Landed);
+    }
+}
+
+#[test]
+fn how_far_another_actor_may_have_moved_is_its_kinds_highest_speed_over_the_modes_it_has() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut results = Vec::new();
+    // A player flies at 8 m/s and a crawler walks at 2: six ticks on, 1.6 m and 0.4 m.
+    for kind in [habitus, crawler()] {
+        field.others = vec![(kind, actor_at(3.55, 3.75))];
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 6, placing([4, 8, 7], [4, 7, 7]));
+        replayed(&mut predictor, &field, &habitus, S + 6);
+        results.push(judgement(&predictor, 1));
+    }
+    assert_eq!(results, [Some(Judgement::Unjudged(Cause::Crowded)), Some(Judgement::Landed)]);
+}
+
+#[test]
+fn the_staleness_is_counted_from_the_newest_frame_to_the_step_that_takes_the_build() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    field.others.push((habitus, actor_at(3.55, 3.75)));
+    // The same build, taken at the same step, from a frame that is older or newer.
+    for (frame, expected) in [(S + 3, Judgement::Landed), (S - 3, Judgement::Unjudged(Cause::Crowded))] {
+        let mut predictor = Predictor::new();
+        predictor.begin_world(8);
+        predictor.rebase(&base(frame, standing(), 0), frame, &rules, &field);
+        send(&mut predictor, 1, S + 4, placing([4, 8, 7], [4, 7, 7]));
+        predictor.rebase(&base(frame, standing(), 0), S + 4, &rules, &field);
+        assert_eq!(judgement(&predictor, 1), Some(expected), "a frame at {}, a step at {}", frame, S + 4);
+    }
+}
+
+#[test]
+fn a_placing_among_actors_that_may_not_all_be_known_is_not_guessed_and_a_break_is() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    field.full = true;
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, breaking([4, 7, 7]));
+    replayed(&mut predictor, &field, &habitus, S + 3);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::FullFrame)));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed), "a break asks nothing of who stands where");
+}
+
+#[test]
+fn a_judged_build_that_comes_out_crowded_in_a_later_replay_keeps_its_judgement_and_an_unjudged_one_stays_so() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 2, placing([4, 8, 7], [4, 7, 7]));
+    replayed(&mut predictor, &field, &habitus, S + 3);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    // Someone steps into the voxel: the server's rule would say occupied, and the client did not know.
+    field.others.push((habitus, actor_at(2.25, 3.75)));
+    replayed(&mut predictor, &field, &habitus, S + 3);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed), "a remote passing by flips no block");
+    assert!(writes(&predictor, 1));
+    // The other way round: sent when the voxel was crowded, and so never guessed.
+    let mut unjudged = started(8, &field, &rules);
+    send(&mut unjudged, 1, S + 2, placing([4, 8, 7], [4, 7, 7]));
+    replayed(&mut unjudged, &field, &habitus, S + 3);
+    assert_eq!(judgement(&unjudged, 1), Some(Judgement::Unjudged(Cause::Crowded)));
+    field.others.clear();
+    replayed(&mut unjudged, &field, &habitus, S + 3);
+    assert_eq!(judgement(&unjudged, 1), Some(Judgement::Unjudged(Cause::Crowded)), "no guess is made of it later");
+    assert!(!writes(&unjudged, 1));
+}
+
+#[test]
+fn a_build_sent_while_the_server_is_shown_or_lost_to_the_ring_is_never_judged() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut fresh = Predictor::new();
+    fresh.begin_world(8);
+    send(&mut fresh, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    assert_eq!(judgement(&fresh, 1), Some(Judgement::Unjudged(Cause::Fallback)), "no replay to judge it in");
+    fresh.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
+    assert_eq!(judgement(&fresh, 1), Some(Judgement::Unjudged(Cause::Fallback)), "nor later");
+    assert!(!writes(&fresh, 1));
+    // A hole in the sequence leaves the player on the server's pose, and the build it is sent in with is not judged.
+    let mut holed = started(8, &field, &rules);
+    holed.record(Sent { seq: 1, stamp: S + 1, input: NO_INPUT, build: None });
+    send(&mut holed, 3, S + 3, placing([4, 8, 7], [4, 7, 7]));
+    assert_eq!(judgement(&holed, 3), Some(Judgement::Unjudged(Cause::Fallback)));
+    // The ring full: the build that overflows it is lost to the replay.
+    let mut full = started(8, &field, &rules);
+    (1..=REPLAY_RING_TICKS).for_each(|seq| full.record(Sent { seq, stamp: S + 1, input: NO_INPUT, build: None }));
+    send(&mut full, REPLAY_RING_TICKS + 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    assert_eq!(judgement(&full, REPLAY_RING_TICKS + 1), Some(Judgement::Unjudged(Cause::Fallback)));
+}
+
+#[test]
+fn a_table_that_is_full_leaves_the_build_untracked_and_a_world_of_no_room_tracks_nothing() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(2, &field, &rules);
+    for seq in 1..=3 {
+        send(&mut predictor, seq, S + u64::from(seq), breaking([4, 7, 7]));
+    }
+    assert_eq!(
+        (predictor.entry(1).is_some(), predictor.entry(2).is_some(), predictor.entry(3).is_some()),
+        (true, true, false)
+    );
+    let mut none = started(0, &field, &rules);
+    send(&mut none, 1, S + 1, breaking([4, 7, 7]));
+    assert_eq!(none.entry(1), None);
+    assert_eq!(none.pending(), 1, "the input is replayed all the same");
+}
+
+#[test]
+fn a_build_the_server_applied_is_retired_from_the_ring_and_applies_from_the_base_until_its_outcome() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, placing([4, 9, 7], [4, 8, 7]));
+    predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &field);
+    assert_eq!(predictor.pending(), 2);
+    // The server applied the first: its word says so, and the replay goes on from it with the second.
+    predictor.rebase(&base(S + 1, standing(), 1), S + 4, &rules, &field);
+    assert_eq!(predictor.pending(), 1, "retired by sequence");
+    let first = predictor.entry(1).expect("kept until its outcome");
+    assert_eq!((first.state, first.judgement, first.writes()), (State::Applied, Some(Judgement::Landed), true));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed), "judged again, with the first in the world");
+}
+
+#[test]
+fn a_landed_word_makes_an_entry_the_servers_until_the_replica_holds_the_version_and_a_chunk_gone_takes_every_entry() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, placing([4 + 16, 8, 7], [4 + 16, 7, 7]));
+    predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &field);
+    assert!(predictor.land(1, 5), "an entry of that build");
+    assert!(!predictor.land(9, 5), "no entry of that one");
+    field.version = 4;
+    predictor.rebase(&base(S + 1, standing(), 1), S + 3, &rules, &field);
+    assert_eq!(predictor.entry(1).map(|entry| entry.state), Some(State::Landed { version: 5 }), "version 4 is behind");
+    field.version = 5;
+    predictor.rebase(&base(S + 2, standing(), 1), S + 3, &rules, &field);
+    assert_eq!(predictor.entry(1), None, "the replica holds it now");
+    assert!(predictor.entry(2).is_some());
+    // Its chunk is let go as the player moves away: nothing it guesses can be drawn or collided with there.
+    field.gone.push(ChunkPos::new(1, 0, 0));
+    predictor.rebase(&base(S + 2, standing(), 1), S + 3, &rules, &field);
+    assert_eq!(predictor.entry(2), None, "a pending entry goes with its chunk too");
+    // A landed one whose edit was lost waits for a version that never comes, and goes the same way.
+    let mut lost = started(8, &field, &rules);
+    send(&mut lost, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    lost.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
+    lost.land(1, 99);
+    lost.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+    assert!(lost.entry(1).is_some());
+    field.gone.push(ChunkPos::new(0, 0, 0));
+    lost.rebase(&base(S + 2, standing(), 1), S + 3, &rules, &field);
+    assert_eq!(lost.entry(1), None);
+}
+
+#[test]
+fn a_placement_change_clears_the_pending_entries_and_a_world_ending_every_one() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    for seq in 1..=3 {
+        send(&mut predictor, seq, S + u64::from(seq), placing([4, 8, 7], [4, 7, 7]));
+    }
+    predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &field);
+    predictor.rebase(&base(S + 1, standing(), 1), S + 4, &rules, &field);
+    predictor.land(2, 7);
+    predictor.reset();
+    let kept: Vec<_> = (1..=3).map(|seq| predictor.entry(seq).map(|entry| entry.state)).collect();
+    assert_eq!(kept, [Some(State::Applied), Some(State::Landed { version: 7 }), None], "what the server has stays");
+    predictor.end_world();
+    assert_eq!((1..=3).filter_map(|seq| predictor.entry(seq)).count(), 0);
+    send(&mut predictor, 4, S + 5, breaking([4, 7, 7]));
+    assert_eq!(predictor.entry(4), None, "no world, no room");
+    predictor.begin_world(8);
+    send(&mut predictor, 5, S + 6, breaking([4, 7, 7]));
+    predictor.begin_session();
+    assert_eq!(predictor.entry(5), None, "a new session starts with nothing");
+}
+
+#[test]
+fn the_aim_is_from_the_position_the_server_is_told_at_the_horizon() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let look = look_from(&standing(), [4, 7, 12], [4, 8, 12], 0.49);
+    let aimed_from =
+        |position: &MorkPosition| build::aim_from(&habitus, &field.table, position, look, |at| field.block(at));
+    // The pose a replay of one step shows, which the one step the player takes standing may move off the floor by a
+    // hair.
+    let horizon = |z: f32| step(&habitus, DT, &standing_at(z), NO_INPUT, &field).position;
+    // Somewhere the exact pose and the told one see a different voxel along the look.
+    let found = (8192..24_576_u16).map(|step| f32::from(step) / 8192.0).find_map(|z| {
+        (1..10_u8).map(|tenth| z + f32::from(tenth) / 81_920.0).find(|&z| {
+            let exact = horizon(z);
+            aimed_from(&exact) != aimed_from(&told_position(&exact))
+        })
+    });
+    let z = found.expect("a pose whose told position aims at another voxel than it");
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    let shown = predicted(predictor.rebase(&base(S, standing_at(z), 0), S + 1, &rules, &field));
+    assert_eq!(shown.position, horizon(z));
+    let told = told_position(&shown.position);
+    assert_ne!(aimed_from(&shown.position), aimed_from(&told), "the two see different voxels");
+    assert_eq!(
+        predictor.aim(&habitus, look, &MorkPosition::default(), &field),
+        aimed_from(&told),
+        "not from the replay's own position, which no frame tells"
+    );
+}
+
+#[test]
+fn the_aim_is_from_the_server_pose_while_that_is_what_is_shown() {
+    let (habitus, field) = (habitus(), Field::new());
+    let look = look_from(&standing(), [4, 7, 7], [4, 8, 7], 0.5);
+    let predictor = Predictor::new();
+    let server = standing().position;
+    let expected = build::aim_from(&habitus, &field.table, &server, look, |at| field.block(at));
+    assert!(expected.is_some(), "the look meets the floor");
+    assert_eq!(predictor.aim(&habitus, look, &server, &field), expected, "no horizon, no replay");
+}
+
+#[test]
+fn the_aim_sees_what_the_replay_draws_a_block_placed_and_a_block_broken() {
+    let (habitus, field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    let (ahead, floor) = ([4, 8, 7], [4, 7, 7]);
+    let down = look_from(&standing(), floor, ahead, 0.49);
+    let hit = |predictor: &Predictor| predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit);
+    assert_eq!(hit(&predictor), Some(voxel(floor)), "the floor, as the replica has it");
+    send(&mut predictor, 1, S + 1, placing(ahead, floor));
+    replayed(&mut predictor, &field, &habitus, S + 2);
+    assert_eq!(hit(&predictor), Some(voxel(ahead)), "the block just placed is aimed at, as it is drawn");
+    send(&mut predictor, 2, S + 3, breaking(ahead));
+    replayed(&mut predictor, &field, &habitus, S + 4);
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+    assert_eq!(
+        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        Some(voxel(floor)),
+        "and not once it is broken"
+    );
+}
+
+#[test]
+fn a_replay_that_falls_back_keeps_pending_entries_last_judgement_and_writing() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    let (ahead, floor) = ([4, 8, 7], [4, 7, 7]);
+    send(&mut predictor, 1, S + 1, placing(ahead, floor));
+    replayed(&mut predictor, &field, &habitus, S + 2);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert!(writes(&predictor, 1));
+    // A chunk the player's own step collides with becomes unready: the rebase falls back to the server's pose,
+    // and the pending build keeps its last judgement and stays writing for aim and drawing.
+    field.seam_z = Some(3);
+    assert_eq!(replayed(&mut predictor, &field, &habitus, S + 2), Shown::Authority(Why::Missing));
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed), "last judgement kept on fallback");
+    assert!(writes(&predictor, 1), "entry stays writing while showing server's pose");
+    let down = look_from(&standing(), floor, ahead, 0.49);
+    assert_eq!(
+        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        Some(voxel(ahead)),
+        "aim still sees the drawn guess during fallback"
+    );
+}
+
+#[test]
+fn an_entry_over_an_unready_chunk_still_stalls_the_replay_with_missing() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    // Break a floor voxel ahead of the player so it is Landed and writing AIR.
+    let target = [4, 7, 5];
+    send(&mut predictor, 1, S + 1, breaking(target));
+    replayed(&mut predictor, &field, &habitus, S + 1);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert!(writes(&predictor, 1));
+    // Now mark z >= 5 unready: the writing AIR entry must neither mask Unready nor answer non-solid.
+    field.seam_z = Some(5);
+    field.clear_gap();
+    let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
+    assert_eq!(overlaid.collision(voxel(target)), Collision::Unready);
+    assert!(overlaid.solid(target), "an unready voxel stays solid even under a broken entry");
+    assert!(field.gap(), "querying it records the gap");
+    // Walking forward into z >= 5 stalls the replay with Missing.
+    let forward = MoveInput { forward: 127, ..NO_INPUT };
+    predictor.record(Sent { seq: 2, stamp: S + 2, input: forward, build: None });
+    assert_eq!(replayed(&mut predictor, &field, &habitus, S + 10), Shown::Authority(Why::Missing));
+}
+
+#[test]
+fn a_loading_chunk_keeps_its_entries_until_it_arrives_or_leaves() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    // Stand near the boundary of chunk (0, 0, 0) looking into chunk (0, 0, 1), which is wanted and still loading.
+    let near_edge = standing_at(7.0);
+    let target = [4, 8, 16];
+    let below = [4, 7, 16];
+    field.loading.push(ChunkPos::new(0, 0, 1));
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    predictor.rebase(&base(S, near_edge, 0), S, &rules, &field);
+    let build = Build::Place {
+        at: voxel(target),
+        block: test_block("stone"),
+        look: look_from(&near_edge, below, target, 0.49),
+    };
+    send(&mut predictor, 1, S + 1, build);
+    predictor.rebase(&base(S, near_edge, 0), S + 2, &rules, &field);
+    assert_eq!(
+        judgement(&predictor, 1),
+        Some(Judgement::Unjudged(Cause::Unready)),
+        "a wanted chunk still loading keeps its entry and marks it unready"
+    );
+    // Once the chunk is let go (Absent), the entry leaves.
+    field.loading.clear();
+    field.gone.push(ChunkPos::new(0, 0, 1));
+    predictor.rebase(&base(S, near_edge, 0), S + 3, &rules, &field);
+    assert_eq!(predictor.entry(1), None, "once the chunk leaves the replica, the entry leaves too");
+}
+
+#[test]
+fn an_already_judged_overdue_build_keeps_writing_across_a_zero_step_rebase_and_an_extend_stall() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    let (ahead, floor) = ([4, 8, 7], [4, 7, 7]);
+    let (closer, closer_floor) = ([4, 8, 6], [4, 7, 6]);
+    let down = look_from(&standing(), floor, ahead, 0.49);
+
+    // Build 1 (at z=7) and build 2 (at z=6, blocking sight to z=7 from the player) are judged by extend.
+    send(&mut predictor, 1, S + 1, placing(ahead, floor));
+    send(&mut predictor, 2, S + 2, placing(closer, closer_floor));
+    assert!(matches!(predictor.extend(S + 2, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(
+        (judgement(&predictor, 1), writes(&predictor, 1), judgement(&predictor, 2), writes(&predictor, 2)),
+        (Some(Judgement::Landed), true, Some(Judgement::Landed), true)
+    );
+
+    // Actors(tick = S + 2, applied_seq = 0) runs a 0-step rebase: neither overdue build is reached by advance,
+    // so both must keep their landed judgement and stay writing for aim and drawing.
+    assert!(matches!(predictor.rebase(&base(S + 2, standing(), 0), S + 2, &rules, &field), Shown::Predicted(_)));
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    assert!(writes(&predictor, 1), "untaken landed build 1 must stay writing after a 0-step rebase");
+    assert!(writes(&predictor, 2), "untaken landed build 2 must stay writing after a 0-step rebase");
+    assert_eq!(
+        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        Some(voxel(closer)),
+        "aim must still hit the predicted blocks after a 0-step rebase"
+    );
+
+    // Extending one tick takes only build 1 (one build per tick): build 2 (still untaken) must not occlude
+    // build 1 during build 1's step, and must be restored to writing once extend succeeds.
+    assert!(matches!(predictor.extend(S + 3, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed), "later untaken build 2 must not occlude build 1");
+    assert!(writes(&predictor, 1));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+    assert!(writes(&predictor, 2), "still-untaken build 2 stays writing after extend");
+
+    // Multi-step extend that hits Why::Missing mid-way: build 2 was previously Landed, build 3 is unjudged None,
+    // and walking forward hits seam_z = 5 on a later step after build 3 was touched. Restore puts both back.
+    send(&mut predictor, 3, S + 4, placing([4, 8, 8], [4, 7, 8]));
+    let forward = MoveInput { forward: 127, ..NO_INPUT };
+    predictor.record(Sent { seq: 4, stamp: S + 5, input: forward, build: None });
+    field.seam_z = Some(5);
+    assert_eq!(predictor.extend(S + 10, &rules, &field), Some(Shown::Authority(Why::Missing)));
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed), "build 2 keeps its prior judgement on extend stall");
+    assert!(writes(&predictor, 2), "build 2 stays writing on extend stall");
+    assert_eq!(judgement(&predictor, 3), None, "build 3 reverts to unjudged when the extend that touched it stalls");
+    assert!(!writes(&predictor, 3));
+}
+
+#[test]
+fn a_landed_entry_does_not_overwrite_a_newer_heard_edit_while_the_resident_chunk_is_behind() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    let (ahead, floor) = ([4, 8, 7], [4, 7, 7]);
+    let down = look_from(&standing(), floor, ahead, 0.49);
+
+    // Our build 1 places stone at `ahead` and lands at V = 11.
+    send(&mut predictor, 1, S + 1, placing(ahead, floor));
+    predictor.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
+    assert!(predictor.land(1, 11));
+
+    // Resident is still at 10 (worker hasn't installed V = 11 yet), while the replica already heard V = 11
+    // and another player's Break at V = 12 (so `field` reads AIR at `ahead`, with heard version 12).
+    field.version = 10;
+    field.heard = Some(12);
+    predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+
+    // The landed entry stays in Builds until resident >= 11 (for sub-step 4's overlay),
+    assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Landed { version: 11 }));
+    // ...but Overlaid must not clobber V = 12's AIR back to V = 11's stone for aim, collision, or judging.
+    assert_eq!(
+        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        Some(voxel(floor)),
+        "aim must see V = 12's AIR through the floor, not stale V = 11 stone"
+    );
+    let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
+    assert_eq!(overlaid.collision(voxel(ahead)), Collision::Block(AIR));
+    assert!(!overlaid.solid(ahead), "walk collision must see V = 12's AIR, not stale V = 11 stone");
+    send(&mut predictor, 2, S + 3, placing(ahead, floor));
+    predictor.rebase(&base(S + 1, standing(), 1), S + 3, &rules, &field);
+    assert_eq!(
+        judgement(&predictor, 2),
+        Some(Judgement::Landed),
+        "a new place at the broken voxel must land against V = 12, not be denied Taken by stale V = 11"
+    );
+}
+
+#[test]
+fn extending_evicts_entries_of_gone_chunks_and_reached_landed_versions() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
+    send(&mut predictor, 2, S + 2, placing([4 + 16, 8, 7], [4 + 16, 7, 7]));
+    assert!(matches!(predictor.extend(S + 2, &rules, &field), Some(Shown::Predicted(_))));
+    assert!(predictor.land(1, 5));
+    // Without another Actors frame (no rebase), chunk (0, 0, 0) reaches version 5 and chunk (1, 0, 0) leaves.
+    field.version = 5;
+    field.gone.push(ChunkPos::new(1, 0, 0));
+    assert!(matches!(predictor.extend(S + 3, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(predictor.entry(1), None, "landed entry leaves on extend once resident reaches its version");
+    assert_eq!(predictor.entry(2), None, "entry in an absent chunk leaves on extend");
+}
+
+#[test]
+fn the_predictor_is_its_ring_its_counts_its_table_and_a_few_hundred_bytes() {
+    let (ring, counts) = (std::mem::size_of::<[Sent; REPLAY_RING]>(), std::mem::size_of::<MorkPredictionCounts>());
+    let table = std::mem::size_of::<Builds>();
+    let whole = std::mem::size_of::<Predictor>();
+    assert!(
+        whole <= ring + counts + table + 512,
+        "{whole} bytes for a ring of {ring}, counts of {counts}, a table of {table}"
+    );
+    assert!(table <= 64 * 96, "{table} bytes for the table: the replay asks it at every voxel it reads");
+}

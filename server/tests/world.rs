@@ -46,8 +46,14 @@ const CLIENTS: usize = 3;
 /// The held volume: wide enough to stream a burst, small enough to keep the suite short.
 const SIDE: i32 = 4;
 const HEIGHT: i32 = 3;
-const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 64, spare_slots: 16, actors: 0, columns: 64, mesh_pages: 1024 };
+const SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 64,
+    spare_slots: 16,
+    actors: 0,
+    columns: 64,
+    mesh_pages: 1024,
+    predicted_builds: 0,
+};
 const TICK_HZ: u32 = 30;
 /// A generation thread's job, on its CPU (`generation_work`): a chunk generated and hashed for an
 /// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
@@ -567,8 +573,14 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them(server: &Server) 
     use mork_core::world::light::NEIGHBOUR_COLUMNS;
     const CENTRE: ChunkPos = ChunkPos::new(0, 0, 0);
     const RADIUS: i32 = 1;
-    const MESH_SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    const MESH_SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 27,
+        spare_slots: 8,
+        actors: 0,
+        columns: 25,
+        mesh_pages: 1024,
+        predicted_builds: 0,
+    };
     const FRAME: Duration = Duration::from_micros(16_667);
     const SETTLE_FRAMES: u32 = 600;
     let mut meshed = ScriptedClient::start(None);
@@ -750,8 +762,14 @@ mod roof {
 
     /// The chunks the client follows: three columns a side at the surface, a chunk above and below.
     const RADIUS: i32 = 1;
-    const SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    const SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 27,
+        spare_slots: 8,
+        actors: 0,
+        columns: 25,
+        mesh_pages: 1024,
+        predicted_builds: 0,
+    };
     /// The roof's height: in the chunk above the followed ones.
     const ROOF_Y: i32 = 36;
     /// How far the roof reaches past the followed columns, so that the light that floods in from its
@@ -1614,8 +1632,14 @@ mod dig {
 
     /// The chunks a client follows around where it stands: past the reach of any build.
     const VIEW: MorkViewDistance = MorkViewDistance::cube(1);
-    const SPEC: MorkSessionSpec =
-        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    const SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 27,
+        spare_slots: 8,
+        actors: 0,
+        columns: 25,
+        mesh_pages: 1024,
+        predicted_builds: 0,
+    };
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.

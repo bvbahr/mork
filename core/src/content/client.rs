@@ -43,6 +43,11 @@ pub const MAX_CONTENT_CACHE_ENTRIES: u32 = 4096;
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
 pub const MAX_DRAWN_ACTORS: u32 = 4096;
 
+/// The most builds the client keeps an account of at once, sent and not yet settled: a bound of the
+/// predictor's table, which a replay asks at every voxel it reads, so that it stays small
+/// (`predict::builds`). Content says how many its client keeps, at most this.
+pub const MAX_PREDICTED_BUILDS: u32 = 64;
+
 /// The window the client opens, in pixels. The world renders at a resolution of its own; this is
 /// the surface the UI draws on at native size.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -132,6 +137,10 @@ pub struct ClientWorldContent {
     /// with room to spare, since what a mesh takes is known only once it is built
     /// (D-VJ4AJBXXRDPTBKNA).
     pub mesh_pages_per_column: [u32; COARSE_LEVELS + 1],
+    /// How many of the player's own builds the client keeps an account of at once, sent and not yet
+    /// settled by the server, to show them at once and take them back if the server says otherwise;
+    /// 0 predicts none. A build sent past it is shown when the server's edit comes back.
+    pub predicted_builds: u32,
 }
 
 impl ClientWorldContent {
@@ -188,6 +197,7 @@ impl ClientWorldContent {
             actors: self.actors,
             columns: self.columns(),
             mesh_pages: self.mesh_pages(),
+            predicted_builds: self.predicted_builds,
         }
     }
 }
@@ -692,6 +702,7 @@ impl Content for ClientContent {
         }
         within("the view distance's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
+        between("world.predicted_builds", self.world.predicted_builds, 0, MAX_PREDICTED_BUILDS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         self.world.remote_easing.validate().map_err(|why| format!("world.remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
@@ -785,7 +796,7 @@ mod tests {
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
-                           "mesh_pages_per_column": [4, 2, 1]}},
+                           "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
                               "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
@@ -820,6 +831,21 @@ mod tests {
         );
         let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
         assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view distance that ends before it is coarser is voxel by voxel");
+    }
+
+    #[test]
+    fn the_builds_a_client_keeps_an_account_of_are_the_contents_up_to_the_tables_size_and_the_session_asks_for_them() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let keeping = |predicted_builds: u32| {
+            let content =
+                ClientContent { world: ClientWorldContent { predicted_builds, ..base.world.clone() }, ..base.clone() };
+            content.validate().map(|()| content.world.session().predicted_builds)
+        };
+        assert_eq!(keeping(8), Ok(8));
+        assert_eq!(keeping(0), Ok(0), "none predicts no build");
+        let most = MAX_PREDICTED_BUILDS;
+        assert_eq!(keeping(most), Ok(most));
+        assert_eq!(keeping(most + 1), Err(format!("world.predicted_builds {} is outside 0..={most}", most + 1)));
     }
 
     #[test]

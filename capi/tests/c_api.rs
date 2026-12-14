@@ -48,8 +48,8 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, MorkPumpLimits,
-    SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MAX_PREDICTED_BUILDS,
+    MorkProfiling, MorkPumpLimits, SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
@@ -624,7 +624,7 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
 
 /// A spec whose block `session_footprint` sizes.
 const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64 };
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 0, columns: 9, mesh_pages: 64, predicted_builds: 0 };
 
 fn session_footprint(
     core: *mut MorkCore,
@@ -674,6 +674,7 @@ fn the_session_footprint_writes_on_success_only() {
         MorkSessionSpec { columns: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },
+        MorkSessionSpec { predicted_builds: MAX_PREDICTED_BUILDS + 1, ..SPEC },
     ] {
         assert_eq!(session_footprint(core, Some(&refused), Some(&announcement)).err(), Some(MorkResult::BadArgument));
     }

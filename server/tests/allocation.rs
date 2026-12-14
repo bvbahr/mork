@@ -38,8 +38,14 @@ use support::{Player, ScriptedClient, start_server, start_server_of, start_serve
 static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
-const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 46, mesh_pages: 256 };
+const SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 64,
+    spare_slots: 8,
+    actors: 0,
+    columns: 46,
+    mesh_pages: 256,
+    predicted_builds: 0,
+};
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
 /// x, and in each span, for as long as it aims, for the chunk the player stands in and the ones above
 /// and below it, wherever the walk took it: a column of its own and the ring of eight around it. It
@@ -72,8 +78,14 @@ const LOOKING_DOWN: [[f32; 3]; 4] = [[0.6, -1.0, 0.0], [0.0, -1.0, 0.6], [-0.6, 
 const MESHED_EDGE: i32 = 3;
 /// The meshing client's session: the cube and its columns, with few spare slots, so that the 27
 /// meshes an edit asks for find no room in one pump and wait for the next.
-const MESHED_SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 27, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
+const MESHED_SPEC: MorkSessionSpec = MorkSessionSpec {
+    resident_chunks: 27,
+    spare_slots: 4,
+    actors: 0,
+    columns: 25,
+    mesh_pages: 256,
+    predicted_builds: 0,
+};
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
 /// Inputs sent with no word of the player coming back: past the replay ring, which holds `REPLAY_RING`, twice over,

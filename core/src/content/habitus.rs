@@ -170,6 +170,12 @@ impl MorkHabitus {
         self.flight.validate()
     }
 
+    /// The fastest the kind moves in any of its movement modes, in metres a second: walking, or flying
+    /// across or up and down. A fall or a jump is the world's doing and no mode's, so it is not counted.
+    pub fn highest_speed(&self) -> f32 {
+        self.flight().map_or(self.walk_speed, |flight| self.walk_speed.max(flight.speed).max(flight.climb_speed))
+    }
+
     /// How the kind flies; `None` for a kind that may not.
     pub fn flight(&self) -> Option<&MorkFlight> {
         (self.flight.able != 0).then_some(&self.flight)
@@ -212,5 +218,36 @@ impl MorkHabitus {
         ] {
             into.f32(*value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::tests_support::test_habitus;
+
+    fn walker(walk_speed: f32) -> MorkHabitus {
+        MorkHabitus {
+            walk_speed,
+            terminal_speed: 50.0,
+            jump_speed: 8.0,
+            flight: MorkFlight::default(),
+            ..test_habitus()
+        }
+    }
+
+    fn flier(speed: f32, climb_speed: f32) -> MorkFlight {
+        MorkFlight { able: 1, speed, climb_speed, acceleration: 5.0 }
+    }
+
+    #[test]
+    fn the_highest_speed_is_the_fastest_of_the_modes_the_kind_moves_in() {
+        assert_eq!(walker(4.0).highest_speed().to_bits(), 4.0_f32.to_bits(), "a fall and a jump are no mode");
+        let across = MorkHabitus { flight: flier(10.0, 3.0), ..walker(4.0) };
+        assert_eq!(across.highest_speed().to_bits(), 10.0_f32.to_bits(), "a flier's across");
+        let climbing = MorkHabitus { flight: flier(6.0, 9.0), ..walker(4.0) };
+        assert_eq!(climbing.highest_speed().to_bits(), 9.0_f32.to_bits(), "or its climb");
+        let slow = MorkHabitus { flight: flier(2.0, 1.0), ..walker(4.0) };
+        assert_eq!(slow.highest_speed().to_bits(), 4.0_f32.to_bits(), "or its walk, where that is faster");
     }
 }
