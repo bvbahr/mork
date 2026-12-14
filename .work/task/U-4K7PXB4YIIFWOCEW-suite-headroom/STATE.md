@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -109,11 +109,12 @@ Force-push `task/suite-headroom` (rebased onto `main` with all review findings f
   - `link.rs`: folded `a_client_that_quits_while_connected_still_says_goodbye` into `a_client_joins_hears_the_ticks_and_leaves_cleanly` (1 server removed).
   - `cache.rs`: folded 9 `start_server_of(OTHER, ...)` tests onto the shared `OTHER` server in `a_client_fetches_a_server_s_content_once_and_a_client_of_the_same_cache_fetches_nothing` (`4.54 s` -> `2.43 s` across `cache`; ~2.1 s saved).
   - Broken-version check: changing `SessionEnd::Lost` close code in `core/src/net/server.rs` from `CloseCode::Violation` to `CloseCode::Done` failed both `inputs::inputs_out_of_order_...` (`the hostile client was not told it broke the protocol: left: Some(Done), right: Some(Violation)`) and `cache::a_client_fetches_...` (`left: Some(Done), right: Some(Violation)`).
+- Merged at 737632c2 after carbon's verify (merge; its two comment Nits fixed in 05790860). Counted suite run of 05790860 on the reference machine: 107 s of 151 (other CPU 2.7 %), against 147 s on main, so 44 s of headroom. A first measured run of the same commit exited 4 four seconds into the rust tests with no test named; the repeat passed. On the merged result: check 17 s, suite 84 s and 85 s unmeasured, and one run with one unnamed failed test.
 
 ## Harvest
-- [ ] perf: no runtime performance surface changed; test-suite cycle headroom recovered by folding 47 redundant server-starting tests (`server/tests/servers.txt` 97 -> 50 before `main`'s +1, ~40 test-seconds saved on the build host), reusing the `world::crowd` crowd for `hunt` before `walk`, running `world::viewer` first in `.config/nextest.toml` (`priority = 25`), using `short-view-distance` in `scripts/window-ui.sh`, and closing `scripts/window-smoke.sh` once its two post-session viewpoints are shot (unmeasured build-host suite 107–120 s -> 79 s).
-- [ ] note: `scenarios::keys::a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of_one_who_stayed` failed once on an unchanged rejoin line right after `stranger.join` returned `Declined` (`ServerFull`), passing 5/5 on rerun; `server/src/session.rs#serve_session` drops `in_flight` and calls `session.end` after `lane.leave` / `session.decline`, matching the same connection-teardown race as `core/src/net/client.rs#join` returning `Decline::ServerFull` on `CONNECTION_REFUSED`.
-- [ ] note: `scenarios::walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says` failed once on unchanged `lose_each_stream_of_the_tick` (`rtt-100: shown 0 m from a word that did not come`), passing on rerun.
+- [x] perf (to the closing commit; learning L-BYCWSZLDV5GKW3NJ): no runtime performance surface changed; test-suite cycle headroom recovered by folding 47 redundant server-starting tests (`server/tests/servers.txt` 97 -> 50 before `main`'s +1, ~40 test-seconds saved on the build host), reusing the `world::crowd` crowd for `hunt` before `walk`, running `world::viewer` first in `.config/nextest.toml` (`priority = 25`), using `short-view-distance` in `scripts/window-ui.sh`, and closing `scripts/window-smoke.sh` once its two post-session viewpoints are shot (unmeasured build-host suite 107–120 s -> 79 s).
+- [x] note (backlog B-MS3OGKLE4HZWIDSJ): `scenarios::keys::a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of_one_who_stayed` failed once on an unchanged rejoin line right after `stranger.join` returned `Declined` (`ServerFull`), passing 5/5 on rerun; `server/src/session.rs#serve_session` drops `in_flight` and calls `session.end` after `lane.leave` / `session.decline`, matching the same connection-teardown race as `core/src/net/client.rs#join` returning `Decline::ServerFull` on `CONNECTION_REFUSED`.
+- [x] note (backlog B-OTCHUS6JUEIIBV3F): `scenarios::walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says` failed once on unchanged `lose_each_stream_of_the_tick` (`rtt-100: shown 0 m from a word that did not come`), passing on rerun.
 
 ## Log
 - 2026-12-14 initialized
@@ -128,3 +129,4 @@ Force-push `task/suite-headroom` (rebased onto `main` with all review findings f
 - 2026-12-14 overlapped `night.rs` walkway positioning with dusk fall (-2.5 s) and kept lossy `dig` standalone (-5.4 s vs folded lossy churn)
 - 2026-12-14 recorded back-to-back suite comparison, `mise run check`, and `dp check` evidence in `STATE.md`
 - 2026-12-14 rebased onto `main` (`29aa2e66`, servers.txt 51), fixed all 3 Musts (with break-then-pass and 10/10 under-load proofs), 3 Shoulds, and 3 Nits, and cut critical-path time in `window-ui.sh`, `window-smoke.sh`, `world::crowd`, and `.config/nextest.toml` (unmeasured suite 79 s, check 21 s)
+- 2026-12-14 phase execute → finalize
