@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MTZREF7D7WPMUOWO
 owner:
   - BR
@@ -43,15 +43,16 @@ Merged on main; deploy frame-build and scenario-world from the merge commit on t
 - Local software-rendered `MORK_SOFTWARE_RENDER=1 MORK_RUN_DIR=/scratch/agent1/mork/U-TLC3F3CCFHLA7CND/frame-eyes scripts/frame-players.sh eyes`: exit 0, zero `settled` lines in client or seat logs.
 - Review 1 (carbon): fix first, 0 Must, 1 Should (spent-claim walk left WalkReport::clear's moving seed untested), 2 Nit; all fixed in fb7d0abe with mutation trials failing then passing
 - Merged as 7d95b930: check, analysis, test (suite 92 s of 151) and dp check pass on the merged result
+- Measured on the reference machine (097a9f47, code of 7d95b930; rtt-100, powersave, others 0.2 %): frame-build exit 0, not void, unsynced gates pass; mark connect-to-settled 11697 ms; seats 5–7 settled at server ticks 737/782/803, before the windowed client's 880; settled builds sent 49. Criterion 7 holds, diagnosis confirmed: (a) fallback+unready 0, no-slot/table-full/full-frame 0 (1 crowded); (b) waits max 8190 us; (c) stationary fallbacks 0 <= refetches 0; (d) stalls 0 (af39b39c: 213). scenario-world from the same commit passed (tick p95 5887 us 74 %, join 3.23 s 65 %, steady 145 kbit/s 57 %, burst 5054 kbit/s 63 %).
 
 ## Harvest
-- [ ] perf: frame-build now reads builds, waits and frame time over a settled window: `connect-to-settled` (coarse view meshed, near meshed latched, replay live) plus 600 ticks. Before, it read a whole visit that was 38–53 % join.
-  - Result on the reference machine at `<commit>`: settled `<sent>` sent, unjudged `<n>` (`<f>` fallback / `<u>` unready / `<c>` crowded), waits `<n>` max `<us>`, stalls `<n>`, fallbacks `<n>`, refetches `<n>`, edit-shown p95 `<ms>`, worker-latency p99 `<ms>`, frame p99 `<us>`.
+- [x] perf (closing commit): frame-build now reads builds, waits and frame time over a settled window: `connect-to-settled` (coarse view meshed, near meshed latched, replay live) plus 600 ticks. Before, it read a whole visit that was 38–53 % join.
+  - Result on the reference machine at 097a9f47 (7d95b930's code), rtt-100, powersave, others 0.2 %: settled 49 sent, unjudged 1 (0 fallback / 0 unready / 1 crowded), waits 1 max 8190 us, stalls 0, fallbacks 0, refetches 0, edit-shown p95 45 ms, worker-latency p99 125 ms, frame p99 3999 us (thread cpu). Settled 11.7 s after connect.
   - Against af39b39c's whole visit: 20/45 unjudged, waits max 2.25 s, worker-latency p99 2.75 s.
   - Cost: one view byte, one C API call, zero allocations, no runtime change to the game.
   - Gap left: B-YINKYJDCGP5NEBNM.
-- [ ] backlog: frame-eyes, frame-walk and the beam runs still read whole visits that include the join (L-IB7KYENKBAM3YMSW); moving them to `--settle` changes their scenarios baselines, so it is a separate step, linked to B-DA4DK4U6PXFMSSZW.
-- [ ] learning: playable and near-meshed are not a settled view: coarse meshing drains for 2-3 s after both, and a build made then is judged against a worker queue seconds deep. Amend L-IB7KYENKBAM3YMSW's refs to the settled leg.
+- [x] backlog (B-O5JWFV5NJAD2Z6LT): frame-eyes, frame-walk and the beam runs still read whole visits that include the join (L-IB7KYENKBAM3YMSW); moving them to `--settle` changes their scenarios baselines, so it is a separate step, linked to B-DA4DK4U6PXFMSSZW.
+- [x] learning (L-4FEEEE7B4GDT2PWT; L-IB7KYENKBAM3YMSW amended): playable and near-meshed are not a settled view: coarse meshing drains for 2-3 s after both, and a build made then is judged against a worker queue seconds deep. Amend L-IB7KYENKBAM3YMSW's refs to the settled leg.
 
 ## Log
 - 2026-12-14 initialized
@@ -61,3 +62,4 @@ Merged on main; deploy frame-build and scenario-world from the merge commit on t
 - 2026-12-14 wired --settle into launch, visit, headless_main, window_main, and frame-players.sh build; release build and lint-c clean
 - 2026-12-14 verified criteria 1–5: check (16 s), analysis (11 s), full suite (91 s), dev-proc check ok, local software-rendered frame-players.sh build (48/48 judged, 0 waits) and eyes (no settled line)
 - 2026-12-14 fix round 1: fixed mid-walk clear test to assert `Sent` and proved it bites on `moving`/`moving_from_tick` and `told_tick`, tightened doc comments to state why/cue `settle.h`, inlined `DESIGN.md` §7 `perf:` sub-bullets into `STATE.md` Harvest; check (7 s), analysis (10 s), full suite (91 s), dev-proc check ok
+- 2026-12-14 phase execute → finalize

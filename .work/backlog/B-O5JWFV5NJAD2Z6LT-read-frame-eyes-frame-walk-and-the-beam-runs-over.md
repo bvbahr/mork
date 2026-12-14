@@ -1,0 +1,15 @@
+---
+created: 2026-12-14
+---
+
+# B-O5JWFV5NJAD2Z6LT Read frame-eyes, frame-walk and the beam runs over the settled leg
+
+## Why
+frame-eyes, frame-walk and the beam runs still read whole visits that include the join, so their figures mostly measure loading frames rather than the scene each part is named for (L-IB7KYENKBAM3YMSW). frame-build already reads only the settled leg (`--settle`, task frame-build-settled, 7d95b930).
+
+## Done-when
+- each of those runs passes `--settle` to its windowed client and seats, and reads its counts and timings over the settled leg
+- their scenarios baselines are re-anchored in the same change, with the old and new figures side by side
+
+## Notes
+Moving them changes their baselines, so it is a step of its own, after harness-process S7b has moved frame-players into the harness. Linked to B-DA4DK4U6PXFMSSZW (a window that tolerates edits).
