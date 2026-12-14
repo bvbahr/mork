@@ -497,3 +497,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-build task 1 sub-steps 1-2 merged, CI 49202778238; merge 1 of 3 since the review at 5bdc0cd4. Review 47 applied.
 - 2026-12-14 drive: predict-build sub-step 3 and task/walk-cursor started (neon); rejoin-seat fix in carbon's verify
 - 2026-12-14 drive: task/rejoin-seat merged (50d9573b, measured 113 s of 151) and closed; the dead-link case waits on the owner (B-QDQDREYDYFAKGPN6)
+- 2026-12-14 drive: task/walk-cursor merged (measured 112 s of 151) and closed; the impaired-walk flake B-OTCHUS6JUEIIBV3F is fixed
