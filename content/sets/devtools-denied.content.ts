@@ -1,4 +1,4 @@
-// A server that grants the devtools' mechanisms to nobody: window-ui.sh's client opens its panel
+// A server that grants the devtools' mechanisms to nobody: `harness run window-ui`'s client opens its panel
 // there and must find each tool denied, and say so.
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';

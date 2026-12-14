@@ -4,7 +4,7 @@ read_if:
   - a client-window script or test is slow, or you choose the content set for one
   - you add a window test that only needs the UI or a few chunks
 refs:
-  - scripts/window-ui.sh
+  - tools/harness/src/run/window_ui.rs#phase_trusted
   - client/src/visit.c
 ---
 

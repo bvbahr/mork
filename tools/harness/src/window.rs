@@ -327,14 +327,14 @@ pub enum DisplayTarget {
     /// Virtual X server started and owned by the harness (`MORK_DISPLAY=""`).
     Xvfb,
     /// Real X display named by `MORK_DISPLAY`.
-    #[allow(dead_code)] // Used by S4/S7/S8 runs that draw on MORK_DISPLAY.
+    #[allow(dead_code)] // Used by S7/S8 runs that draw on MORK_DISPLAY.
     Real(String),
 }
 
 impl DisplayTarget {
     /// Resolves the display target from the environment so headless runs stay on Xvfb unless a
     /// real display is requested.
-    #[allow(dead_code)] // Used by S4/S7/S8 runs.
+    #[allow(dead_code)] // Used by S7/S8 runs.
     pub fn from_env() -> Self {
         match std::env::var("MORK_DISPLAY") {
             Ok(display) if !display.is_empty() => Self::Real(display),
@@ -347,7 +347,6 @@ impl DisplayTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Assets {
     /// Default unpacked assets folder (`layout.assets_dir()`).
-    #[allow(dead_code)] // Used by S4/S7/S8 runs.
     Default,
     /// No `--assets` flag and a fresh empty working directory (`${log%.log}-no-assets`), so no
     /// default `assets` folder is found either.

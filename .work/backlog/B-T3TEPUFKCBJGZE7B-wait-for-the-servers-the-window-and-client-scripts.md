@@ -9,3 +9,4 @@ A measured suite run counts other processes' CPU against its 7 % (D-4DCUEZRCVRYP
 
 ## Notes
 If a run on the measuring host is voided by them, wait for each killed server in its script, as window_client does for Xvfb.
+- notes client-test (S2) and window-ui (S4) now run under the harness's Supervisor, which reaps every server it stops; what is left is the scripts harness-process S7 and S8 move (frames.sh and its runs, ui-screen, window-smoke), which close this item when they land.

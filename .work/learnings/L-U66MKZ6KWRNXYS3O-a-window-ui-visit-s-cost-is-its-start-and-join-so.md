@@ -1,10 +1,10 @@
 ---
 date: 2026-12-11
 read_if:
-  - adding a phase or check to scripts/window-ui.sh
+  - adding a phase or check to the harness's window-ui run
   - window ui's step grows in a suite run
 refs:
-  - scripts/window-ui.sh
+  - tools/harness/src/run/window_ui.rs#check_forget_and_denied_devtools
 ---
 
 # L-U66MKZ6KWRNXYS3O A window ui visit's cost is its start and join, so an in-world check rides a visit already in the world

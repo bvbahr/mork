@@ -6,7 +6,7 @@ read_if:
 refs:
   - client/src/window_main.c
   - client/src/launch.c#options_for_play
-  - scripts/window-ui.sh
+  - tools/harness/src/run/window_ui.rs#run_client
   - tools/harness/src/run/window_play.rs
   - client/src/window_close_main.c
 ---

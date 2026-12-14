@@ -1,12 +1,14 @@
-//! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
-//! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
-//! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), the
-//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), the
-//! measured scenarios judged by their budgets and kept and compared in the results store (scenarios/), the
-//! archives' sizes kept per commit (sizes.rs), a play
-//! profile read back (profile.rs), both reading the client's timing lines (timing.rs), and the
-//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's
-//! targets (`suite_times.rs`). The
+//! mork's test harness: the measurement law and supervised runs. The stamp every measurement
+//! carries (stamp.rs, with the identity of the code in identity.rs and the machine's figures in
+//! machine.rs), the measurement lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts
+//! on a run (verdict.rs), the run table (runs.rs), the trials that walk a load over runs to find a
+//! machine's limits (trial/), the measured scenarios judged by their budgets and kept and compared
+//! in the results store (scenarios/), the archives' sizes kept per commit (sizes.rs), a play
+//! profile read back (profile.rs), both reading the client's timing lines (timing.rs), the suite's
+//! shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's
+//! targets (`suite_times.rs`), and the supervision modules: checkout and bundle layout (layout.rs),
+//! process groups and signal handling (process.rs), server and headless player lifecycle
+//! (server.rs), windowed client supervision (window.rs), and the supervised runs (`run/`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -148,6 +150,7 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                scenarios under the harness supervisor
   run window-smoke             runs the windowed client without unpacked assets under Xvfb, checking
                                post-session viewpoint culling and parsing its report lines
+  run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr

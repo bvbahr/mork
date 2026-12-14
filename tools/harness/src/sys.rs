@@ -1,6 +1,7 @@
 //! The calls std does not offer, made through the system's C interface: a flock on a descriptor the
 //! harness inherits from the script that runs it, three of the system's configuration values, and what
-//! ending a trial's rung run takes (trial/rung.rs): the signals, adopting the processes a run leaves,
+//! every supervised run takes (`process.rs`, `trial/rung.rs`): signals, child process-group
+//! isolation, non-blocking pipes and descriptor inheritance, adopting the processes a run leaves,
 //! and reaping them.
 //! std's own file locks take a `File` the harness opened, and a lock on a description of its own
 //! would end with the harness; the measurement lock must outlive it, held by the script (lock.rs).
@@ -222,8 +223,8 @@ pub fn inherit_fd(command: &mut Command, src: RawFd, dst: RawFd) {
 }
 
 /// Makes this process the one the processes below it are given to when their parent ends
-/// (`PR_SET_CHILD_SUBREAPER`), so what a rung run leaves stays below its supervisor (trial/rung.rs
-/// `supervise`), which reaps it.
+/// (`PR_SET_CHILD_SUBREAPER`), serving every supervised run (`process.rs`, `trial/rung.rs`) so
+/// what a run leaves stays below its supervisor, which reaps it.
 pub fn adopt_orphans() -> Result<(), Exit> {
     // SAFETY: prctl with PR_SET_CHILD_SUBREAPER reads one integer and touches no memory of this
     // process's.
@@ -294,6 +295,12 @@ pub fn try_wait_group(pgid: u32) -> Option<(u32, Ended)> {
         return None;
     }
     try_wait_target(-pgid)
+}
+
+/// Whether the effective user id is root (`geteuid() == 0`), which bypasses directory write modes.
+pub fn is_root() -> bool {
+    // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no memory of this process's.
+    unsafe { libc::geteuid() == 0 }
 }
 
 /// The CPU time the calling thread has used (`CLOCK_THREAD_CPUTIME_ID`); zero where it cannot be read.

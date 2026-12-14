@@ -1,4 +1,4 @@
-// A server whose asset packs differ from the base set's (`window-ui.sh`, `ui-screen.sh`): a client
+// A server whose asset packs differ from the base set's (`harness run window-ui`, `ui-screen.sh`): a client
 // with an asset folder lacks the pack and declines the join; one without loads no kinds, fetches the
 // content and plays on it.
 import { added, change } from '../lib/overlay.ts';

@@ -1,0 +1,714 @@
+//! The windowed client's UI, on joins that end before the world and, for the devtools, in it, under
+//! a virtual X server: `harness run window-ui`. The client presses the base UI mod's buttons as a
+//! player would, through the UI's input, and shoots each screen it presses one on into the run's
+//! `window-ui-shots` folder. Every process guard is derived from compiled content plus
+//! `guards::GUARD_MARGIN`.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::layout::{Layout, Variant};
+use crate::process::{Supervisor, WaitOutcome, read_log};
+use crate::run::guards::{
+    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, ticks_span, visit_span,
+};
+use crate::server::{DataDir, Server, ServerOptions, Sessions};
+use crate::window::{Assets, DisplayTarget, WindowClient, WindowOptions};
+use crate::{Done, Exit, sys};
+
+/// Short visit length passed via `--ticks` for the UI scenarios.
+const VISIT_TICKS: u64 = 10;
+
+/// Scripted `--ui-clicks` for each joining scenario; shared between the client arguments and
+/// `Guards::derive` so a scenario's clicks and its attempt count cannot disagree.
+const DECLINED_CLICKS: &str = "trust,retry,quit";
+const TRUSTED_CLICKS: &str = "leave,retry,trust,key:devtools,key:F,key:F,key:devtools";
+const CHANGED_CLICKS: &str = "quit";
+const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
+const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
+const UNUSABLE_CLICKS: &str = "quit";
+
+/// Counts the join/forget timeout attempts a `--ui-clicks` script makes: the initial join plus
+/// each `retry` (another join) and `forget` (`client/src/visit.c#visit_forget` arms a fresh
+/// `visit_timeout_ms` deadline).
+fn visit_attempts(ui_clicks: &str) -> u32 {
+    ui_clicks
+        .split(',')
+        .filter(|&click| matches!(click, "retry" | "forget"))
+        .fold(1u32, |attempts, _| attempts.saturating_add(1))
+}
+
+/// Content-derived hang guards for every server and windowed client in `window-ui`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Guards {
+    declined_client: Duration,
+    declined_server: Duration,
+    trusted_client: Duration,
+    trusted_server: Duration,
+    changed_client: Duration,
+    unforgotten_client: Duration,
+    forget_client: Duration,
+    changed_server: Duration,
+    unusable_client: Duration,
+    unusable_server: Duration,
+    no_join_client: Duration,
+}
+
+impl Guards {
+    fn derive(
+        base_client: ClientTiming,
+        base_server: ServerTiming,
+        skewed_server: ServerTiming,
+        svd_client: ClientTiming,
+        denied_server: ServerTiming,
+    ) -> Self {
+        let declined_attempts = visit_attempts(DECLINED_CLICKS);
+        let declined_span = visit_span(declined_attempts, base_client.visit_timeout, Duration::ZERO);
+        let declined_client = client_guard(declined_attempts, base_client.visit_timeout, Duration::ZERO);
+        let declined_server = server_guard(&[declined_span], skewed_server.idle_timeout);
+
+        let trusted_attempts = visit_attempts(TRUSTED_CLICKS);
+        let trusted_stay = ticks_span(VISIT_TICKS, base_server.tick_hz);
+        let trusted_span = visit_span(trusted_attempts, svd_client.visit_timeout, trusted_stay);
+        let trusted_client = client_guard(trusted_attempts, svd_client.visit_timeout, trusted_stay);
+        let trusted_server = server_guard(&[trusted_span], base_server.idle_timeout);
+
+        let changed_attempts = visit_attempts(CHANGED_CLICKS);
+        let changed_span = visit_span(changed_attempts, base_client.visit_timeout, Duration::ZERO);
+        let changed_client = client_guard(changed_attempts, base_client.visit_timeout, Duration::ZERO);
+        let unforgotten_attempts = visit_attempts(UNFORGOTTEN_CLICKS);
+        let unforgotten_span = visit_span(unforgotten_attempts, base_client.visit_timeout, Duration::ZERO);
+        let unforgotten_client = client_guard(unforgotten_attempts, base_client.visit_timeout, Duration::ZERO);
+        let forget_attempts = visit_attempts(FORGET_CLICKS);
+        let forget_stay = ticks_span(VISIT_TICKS, denied_server.tick_hz);
+        let forget_span = visit_span(forget_attempts, svd_client.visit_timeout, forget_stay);
+        let forget_client = client_guard(forget_attempts, svd_client.visit_timeout, forget_stay);
+        // `changed` serves three windowed clients in turn on one session, so its guard covers all
+        // three spans in order plus one margin.
+        let changed_server = server_guard(&[changed_span, unforgotten_span, forget_span], denied_server.idle_timeout);
+
+        let unusable_attempts = visit_attempts(UNUSABLE_CLICKS);
+        let unusable_span = visit_span(unusable_attempts, base_client.visit_timeout, Duration::ZERO);
+        let unusable_client = client_guard(unusable_attempts, base_client.visit_timeout, Duration::ZERO);
+        let unusable_server = server_guard(&[unusable_span], base_server.idle_timeout);
+
+        let no_join_client = no_join_client_guard();
+
+        Self {
+            declined_client,
+            declined_server,
+            trusted_client,
+            trusted_server,
+            changed_client,
+            unforgotten_client,
+            forget_client,
+            changed_server,
+            unusable_client,
+            unusable_server,
+            no_join_client,
+        }
+    }
+}
+
+/// Temporarily removes write permission from a directory (`chmod a-w`) and restores its original
+/// mode on drop so a failed or signalled run never leaves a player folder unwritable.
+struct ReadOnlyDir {
+    path: PathBuf,
+    original_mode: u32,
+}
+
+impl ReadOnlyDir {
+    fn lock(path: &Path) -> Result<Self, Exit> {
+        let original_mode = fs::metadata(path)?.permissions().mode();
+        fs::set_permissions(path, fs::Permissions::from_mode(original_mode & !0o222))?;
+        Ok(Self { path: path.to_owned(), original_mode })
+    }
+}
+
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.original_mode));
+    }
+}
+
+fn fail(why: impl std::fmt::Display, log: &str) -> Exit {
+    Exit::fail(format!("FAIL: {why}:\n{log}"))
+}
+
+fn require_shot(path: &Path, description: &str, log: &str) -> Done {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > 0) { Ok(()) } else { Err(fail(description, log)) }
+}
+
+fn matches_cache_unusable_line(line: &str, cache_file: &str) -> bool {
+    let prefix = format!("the content cache in {cache_file} cannot be written: {cache_file}/content/");
+    let Some(rest) = line.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(before_paren) = rest.strip_suffix(')') else {
+        return false;
+    };
+    let Some((_, code)) = before_paren.rsplit_once("(os error ") else {
+        return false;
+    };
+    !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+struct ClientRun<'a> {
+    name: &'a str,
+    content: &'a Path,
+    shots_dir: &'a Path,
+    extra_args: &'a [&'a str],
+    address: &'a str,
+    guard: Duration,
+    expected_status: i32,
+}
+
+struct Context<'a> {
+    layout: Layout,
+    shots: PathBuf,
+    base: PathBuf,
+    skewed: PathBuf,
+    short_view_distance: PathBuf,
+    devtools_denied: PathBuf,
+    visit_ticks_arg: String,
+    guards: Guards,
+    out: &'a mut dyn Write,
+}
+
+impl Context<'_> {
+    fn serve(&self, name: &str, sessions: u32, listen: &str, content: &Path, guard: Duration) -> Result<Server, Exit> {
+        let log = self.layout.run_dir.join(format!("window-ui-{name}-server.log"));
+        Server::start(
+            &self.layout,
+            &ServerOptions {
+                variant: Variant::Linux,
+                log: &log,
+                content,
+                sessions,
+                listen,
+                data: DataDir::Temporary,
+                guard,
+            },
+        )
+    }
+
+    fn run_client(&self, spec: &ClientRun<'_>) -> Result<(PathBuf, String), Exit> {
+        let log = self.layout.run_dir.join(format!("window-ui-{}-client.log", spec.name));
+        let shots_arg = spec.shots_dir.to_string_lossy().into_owned();
+        let mut args = Vec::with_capacity(spec.extra_args.len() + 3);
+        args.push("--ui-shots");
+        args.push(&shots_arg);
+        args.extend_from_slice(spec.extra_args);
+        args.push(spec.address);
+
+        let client = WindowClient::start(
+            &self.layout,
+            &WindowOptions {
+                log: &log,
+                content: spec.content,
+                assets: Assets::Default,
+                display: DisplayTarget::Xvfb,
+                args: &args,
+            },
+        )?;
+        let (outcome, _) = client.finish(spec.guard)?;
+        let text = read_log(&log);
+        match outcome {
+            WaitOutcome::Exited(status) if status.code() == Some(spec.expected_status) => Ok((log, text)),
+            WaitOutcome::Exited(status) => {
+                let actual = status.code().map_or_else(|| status.to_string(), |code| code.to_string());
+                Err(fail(format!("the client ended with status {actual}, not {}", spec.expected_status), &text))
+            }
+            WaitOutcome::TimedOut => Err(fail(format!("the client timed out after {:?}", spec.guard), &text)),
+        }
+    }
+
+    /// The server's content wants an asset pack the client's asset folder lacks, so the client
+    /// declines the join at its content stage, each time, for `asset_pack_missing`.
+    fn phase_declined(&mut self) -> Done {
+        let server = self.serve("declined", 2, "127.0.0.1:0", &self.skewed, self.guards.declined_server)?;
+        let (_, log) = self.run_client(&ClientRun {
+            name: "declined",
+            content: &self.base,
+            shots_dir: &self.shots,
+            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", DECLINED_CLICKS],
+            address: server.address(),
+            guard: self.guards.declined_client,
+            expected_status: 0,
+        })?;
+        let declined_count =
+            log.lines().filter(|line| line.starts_with("declined: ") && line.contains("art your game lacks")).count();
+        if declined_count != 2 {
+            return Err(fail("the client did not decline twice", &log));
+        }
+        if !log.lines().any(|line| {
+            line.starts_with("the server's content cannot be held here: ") && line.contains("skelly.skewed")
+        }) {
+            return Err(fail("the client's log does not name the pack it lacks", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: clicked retry")) {
+            return Err(fail("retry was not clicked", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("retrying the join")) {
+            return Err(fail("retry did not join again", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: the player quit")) {
+            return Err(fail("quit did not end the client", &log));
+        }
+        server.end(Some(Sessions { started: 2, clean: 0, declined: 2, lost: 0 }))?;
+        writeln!(self.out, "ok: window UI declined, retried and quit")?;
+        Ok(())
+    }
+
+    /// The player trusts a new server; once in the world, that visit opens the devtools panel by
+    /// the keyboard alone, switches flight on and off, and closes it. Returns `(address,
+    /// trusting_player)` for the changed-key phases.
+    fn phase_trusted(&mut self) -> Result<(String, PathBuf), Exit> {
+        let server = self.serve("trusted", 1, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
+        let address = server.address().to_owned();
+        let shot_path = self.layout.run_dir.join("window-ui-trusted.png");
+        let shot_arg = shot_path.to_string_lossy().into_owned();
+        // Software rendering draws the base view distance a few frames a second, so in-world
+        // visits use `short-view-distance` (L-BYCWSZLDV5GKW3NJ); `--shot` makes the client quit
+        // after the visit (L-YRNJK3TXR3K7JSKU).
+        let (log_path, log) = self.run_client(&ClientRun {
+            name: "trusted",
+            content: &self.short_view_distance,
+            shots_dir: &self.shots,
+            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", TRUSTED_CLICKS, "--shot", &shot_arg],
+            address: &address,
+            guard: self.guards.trusted_client,
+            expected_status: 0,
+        })?;
+        let trusting_player = Layout::player_folder(&log_path);
+
+        if !log.lines().any(|line| line.starts_with("not trusting the server's key")) {
+            return Err(fail("leaving did not refuse the key", &log));
+        }
+        let asked_count = log.lines().filter(|line| line.starts_with("the server's key is new to this player")).count();
+        if asked_count != 2 {
+            return Err(fail("the player was not asked again", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("trusting the server's key")) {
+            return Err(fail("trusting did not take the key", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("joined")) {
+            return Err(fail("the client did not join once it trusted the server", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: devtools panel opened")) {
+            return Err(fail("the devtools key did not open the panel", &log));
+        }
+        let modes: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("devtools: flight asks for mode") || line.starts_with("movement: mode"))
+            .collect();
+        let expected_modes = [
+            "devtools: flight asks for mode fly",
+            "movement: mode fly",
+            "devtools: flight asks for mode walk",
+            "movement: mode walk",
+        ];
+        if modes != expected_modes {
+            return Err(fail(
+                format!(
+                    "flight's key on the open panel did not switch flight on and off, each granted: {}",
+                    modes.join(";")
+                ),
+                &log,
+            ));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: devtools panel closed")) {
+            return Err(fail("the devtools key did not close the panel", &log));
+        }
+        // The refusal costs the server nothing: the connection closes before a session would start.
+        server.end(Some(Sessions { started: 1, clean: 1, declined: 0, lost: 0 }))?;
+        for stage in ["trust", "untrusted"] {
+            require_shot(&self.shots.join(format!("{stage}.png")), &format!("no shot of the {stage} screen"), &log)?;
+        }
+        for shot in ["playing-5-F", "playing-6-F", "playing-7-devtools"] {
+            require_shot(
+                &self.shots.join(format!("{shot}.png")),
+                &format!("no shot of the devtools panel at {shot}"),
+                &log,
+            )?;
+        }
+        writeln!(self.out, "ok: window UI asked to trust, left, was asked again and trusted")?;
+        writeln!(
+            self.out,
+            "ok: window UI's devtools panel opened, switched flight on and off and closed, by the keyboard alone"
+        )?;
+        Ok((address, trusting_player))
+    }
+
+    /// A new server on the same address with a key of its own, granting devtools to nobody: the
+    /// earlier clients are refused before reaching its content, and the third forgets the old key,
+    /// trusts afresh, and checks the denied devtools panel.
+    fn phase_changed_and_forget(&mut self, address: &str, trusting_player: &Path) -> Done {
+        let server = self.serve("changed", 1, address, &self.devtools_denied, self.guards.changed_server)?;
+        let player_arg = trusting_player.to_string_lossy().into_owned();
+        let known_servers = trusting_player.join("known_servers").to_string_lossy().into_owned();
+
+        self.check_changed_refused(address, &player_arg, &known_servers)?;
+        if !sys::is_root() {
+            self.check_unforgotten(address, trusting_player, &player_arg, &known_servers)?;
+        }
+        self.check_forget_and_denied_devtools(address, &player_arg, server)
+    }
+
+    /// Plain refusal: the later `--player` is the one the client takes.
+    fn check_changed_refused(&mut self, address: &str, player_arg: &str, known_servers: &str) -> Done {
+        let (_, log) = self.run_client(&ClientRun {
+            name: "changed",
+            content: &self.base,
+            shots_dir: &self.shots,
+            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", CHANGED_CLICKS, "--player", player_arg],
+            address,
+            guard: self.guards.changed_client,
+            expected_status: 0,
+        })?;
+        if !log.lines().any(|line| line.starts_with("the server's key changed: it offers")) {
+            return Err(fail("the client did not refuse the changed key", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: the player quit")) {
+            return Err(fail("quit did not end the client", &log));
+        }
+        if log.lines().any(|line| line.starts_with("joined")) {
+            return Err(fail("the client joined a server whose key changed", &log));
+        }
+        require_shot(&self.shots.join("changed.png"), "no shot of the changed screen", &log)?;
+        if !log.contains(known_servers) {
+            return Err(fail("the client did not say where the trusted key is kept", &log));
+        }
+        writeln!(self.out, "ok: window UI refused a changed key")?;
+        Ok(())
+    }
+
+    /// A key the player cannot forget (read-only player folder): shots go into their own folder so
+    /// `shots/changed.png` stays the plain refusal (L-G43VZPUGZADF4NJD).
+    fn check_unforgotten(
+        &mut self,
+        address: &str,
+        trusting_player: &Path,
+        player_arg: &str,
+        known_servers: &str,
+    ) -> Done {
+        let unforgotten_shots = self.shots.join("unforgotten");
+        fs::create_dir_all(&unforgotten_shots)?;
+        let log = {
+            let _locked = ReadOnlyDir::lock(trusting_player)?;
+            let (_, log) = self.run_client(&ClientRun {
+                name: "unforgotten",
+                content: &self.base,
+                shots_dir: &unforgotten_shots,
+                extra_args: &[
+                    "--ticks",
+                    &self.visit_ticks_arg,
+                    "--ui-clicks",
+                    UNFORGOTTEN_CLICKS,
+                    "--player",
+                    player_arg,
+                ],
+                address,
+                guard: self.guards.unforgotten_client,
+                expected_status: 0,
+            })?;
+            log
+        };
+        let needle =
+            format!("could not forget the key trusted at {address}: {known_servers} could not be read or written");
+        if !log.contains(&needle) {
+            return Err(fail("the client did not say the key could not be forgotten", &log));
+        }
+        if log.lines().any(|line| line.starts_with("forgot the key")) {
+            return Err(fail("the client forgot a key it could not write away", &log));
+        }
+        for stage in ["changed", "known-server", "known-servers-unusable"] {
+            require_shot(
+                &unforgotten_shots.join(format!("{stage}.png")),
+                &format!("no shot of the {stage} screen"),
+                &log,
+            )?;
+        }
+        writeln!(self.out, "ok: window UI named the file when a key could not be forgotten")?;
+        Ok(())
+    }
+
+    /// Forget the old key, trust afresh, and verify devtools are denied and close on Escape.
+    fn check_forget_and_denied_devtools(&mut self, address: &str, player_arg: &str, server: Server) -> Done {
+        let forget_shots = self.shots.join("forget");
+        fs::create_dir_all(&forget_shots)?;
+        let shot_path = self.layout.run_dir.join("window-ui-forget.png");
+        let shot_arg = shot_path.to_string_lossy().into_owned();
+        let (_, log) = self.run_client(&ClientRun {
+            name: "forget",
+            content: &self.short_view_distance,
+            shots_dir: &forget_shots,
+            extra_args: &[
+                "--ticks",
+                &self.visit_ticks_arg,
+                "--ui-clicks",
+                FORGET_CLICKS,
+                "--shot",
+                &shot_arg,
+                "--player",
+                player_arg,
+            ],
+            address,
+            guard: self.guards.forget_client,
+            expected_status: 0,
+        })?;
+        if !log.lines().any(|line| line.starts_with("the server's key changed: it offers")) {
+            return Err(fail("the forget client did not meet the changed key", &log));
+        }
+        let forgot_prefix = format!("forgot the key trusted at {address}");
+        if !log.lines().any(|line| line.starts_with(&forgot_prefix)) {
+            return Err(fail("the key was not forgotten", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("the server's key is new to this player")) {
+            return Err(fail("the next join did not ask afresh", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("trusting the server's key")) {
+            return Err(fail("trusting after forgetting did not take the key", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("joined")) {
+            return Err(fail("the client did not join once it trusted the server's new key", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: devtools panel opened")) {
+            return Err(fail("the devtools key did not open the panel", &log));
+        }
+        if log.lines().any(|line| line.starts_with("devtools: ")) {
+            return Err(fail("a denied tool asked for its mode", &log));
+        }
+        if log.lines().any(|line| line.starts_with("movement: mode fly")) {
+            return Err(fail("the player flew on a server that grants flight to nobody", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: devtools panel closed")) {
+            return Err(fail("Escape did not close the panel", &log));
+        }
+        server.end(Some(Sessions { started: 1, clean: 1, declined: 0, lost: 0 }))?;
+        for stage in ["changed", "known-server", "forgotten", "trust"] {
+            require_shot(&forget_shots.join(format!("{stage}.png")), &format!("no shot of the {stage} screen"), &log)?;
+        }
+        for shot in ["playing-8-F", "playing-9-escape"] {
+            require_shot(
+                &forget_shots.join(format!("{shot}.png")),
+                &format!("no shot of the denied devtools panel at {shot}"),
+                &log,
+            )?;
+        }
+        writeln!(self.out, "ok: window UI forgot a changed key, was asked afresh and trusted")?;
+        writeln!(
+            self.out,
+            "ok: window UI's devtools panel said flight is not granted, kept it off and closed on Escape"
+        )?;
+        Ok(())
+    }
+
+    /// Damaged `known_servers`: no server can be judged, and the screen names the file to mend.
+    fn phase_known_servers_unusable(&mut self, address: &str, trusting_player: &Path) -> Done {
+        let server = self.serve("known-servers-unusable", 1, address, &self.base, self.guards.unusable_server)?;
+        let known_servers = trusting_player.join("known_servers");
+        fs::write(&known_servers, format!("{address} not a key\n"))?;
+        let player_arg = trusting_player.to_string_lossy().into_owned();
+
+        let (_, log) = self.run_client(&ClientRun {
+            name: "known-servers-unusable",
+            content: &self.base,
+            shots_dir: &self.shots,
+            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", UNUSABLE_CLICKS, "--player", &player_arg],
+            address,
+            guard: self.guards.unusable_client,
+            expected_status: 0,
+        })?;
+        let needle =
+            format!("the servers this player trusts could not be read or written: {}", known_servers.display());
+        if !log.contains(&needle) {
+            return Err(fail("the client did not name the damaged file", &log));
+        }
+        if log.lines().any(|line| line.starts_with("joined")) {
+            return Err(fail("the client joined a server it could not judge", &log));
+        }
+        require_shot(
+            &self.shots.join("known-servers-unusable.png"),
+            "no shot of the unusable known servers screen",
+            &log,
+        )?;
+        // No session started; stop and reap the server cleanly (B-T3TEPUFKCBJGZE7B).
+        server.stop();
+        writeln!(self.out, "ok: window UI named a damaged known servers file")?;
+        Ok(())
+    }
+
+    /// A player key readable by others: the game does not start, says why, offers to quit, and
+    /// ends with status 1 once the player quits. No server is asked.
+    fn phase_key_unusable(&mut self, address: &str, trusting_player: &Path) -> Done {
+        let key_file = trusting_player.join("player.key");
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o644))?;
+        let player_arg = trusting_player.to_string_lossy().into_owned();
+
+        let (_, log) = self.run_client(&ClientRun {
+            name: "key-unusable",
+            content: &self.base,
+            shots_dir: &self.shots,
+            extra_args: &["--ui-clicks", "quit", "--player", &player_arg],
+            address,
+            guard: self.guards.no_join_client,
+            expected_status: 1,
+        })?;
+        let needle =
+            format!("the player's key cannot be used: the key file {} may be read by others", key_file.display());
+        if !log.contains(&needle) {
+            return Err(fail("the client did not say why the key cannot be used", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("ui: the player quit")) {
+            return Err(fail("quit did not end the client", &log));
+        }
+        require_shot(&self.shots.join("not-started.png"), "no shot of the not-started screen", &log)?;
+        writeln!(self.out, "ok: window UI did not start on a key others may read, said why and quit with status 1")?;
+        Ok(())
+    }
+
+    /// A cache folder that is a file: the core starts, its seed cannot place the content, and the
+    /// game does not start, ending with status 1 once the player quits.
+    fn phase_cache_unusable(&mut self, address: &str) -> Done {
+        let cache_file = self.layout.run_dir.join("window-ui-cache-file");
+        let _ = fs::remove_dir_all(&cache_file);
+        fs::write(&cache_file, "not a folder\n")?;
+        let cache_shots = self.shots.join("cache-unusable");
+        fs::create_dir_all(&cache_shots)?;
+        let cache_arg = cache_file.to_string_lossy().into_owned();
+
+        let (_, log) = self.run_client(&ClientRun {
+            name: "cache-unusable",
+            content: &self.base,
+            shots_dir: &cache_shots,
+            extra_args: &["--ui-clicks", "quit", "--cache", &cache_arg],
+            address,
+            guard: self.guards.no_join_client,
+            expected_status: 1,
+        })?;
+        let Some(said) = log.lines().find(|line| matches_cache_unusable_line(line, &cache_arg)) else {
+            return Err(fail("the client did not name the cache folder and the system's error", &log));
+        };
+        writeln!(self.out, "said: {said}")?;
+        if !log.lines().any(|line| line.starts_with("ui: the player quit")) {
+            return Err(fail("quit did not end the client", &log));
+        }
+        require_shot(&cache_shots.join("not-started.png"), "no shot of the not-started screen", &log)?;
+        writeln!(
+            self.out,
+            "ok: window UI did not start on a cache folder that cannot be written, said where and why and quit with status 1"
+        )?;
+        Ok(())
+    }
+}
+
+pub fn run(out: &mut dyn Write) -> Done {
+    Supervisor::run(|| run_supervised(out))
+}
+
+fn run_supervised(out: &mut dyn Write) -> Done {
+    let layout = Layout::from_env().map_err(Exit::fail)?;
+    fs::create_dir_all(&layout.run_dir)?;
+
+    let shots = layout.run_dir.join("window-ui-shots");
+    let _ = fs::remove_dir_all(&shots);
+    fs::create_dir_all(&shots)?;
+
+    let base = layout.content_dir("base").map_err(Exit::fail)?;
+    let skewed = layout.content_dir("skewed").map_err(Exit::fail)?;
+    let short_view_distance = layout.content_dir("short-view-distance").map_err(Exit::fail)?;
+    let devtools_denied = layout.content_dir("devtools-denied").map_err(Exit::fail)?;
+
+    let base_client = ClientTiming::read(&base).map_err(Exit::fail)?;
+    let base_server = ServerTiming::read(&base).map_err(Exit::fail)?;
+    let skewed_server = ServerTiming::read(&skewed).map_err(Exit::fail)?;
+    let svd_client = ClientTiming::read(&short_view_distance).map_err(Exit::fail)?;
+    let denied_server = ServerTiming::read(&devtools_denied).map_err(Exit::fail)?;
+
+    let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, denied_server);
+
+    let mut ctx = Context {
+        layout,
+        shots,
+        base,
+        skewed,
+        short_view_distance,
+        devtools_denied,
+        visit_ticks_arg: VISIT_TICKS.to_string(),
+        guards,
+        out,
+    };
+
+    ctx.phase_declined()?;
+    let (address, trusting_player) = ctx.phase_trusted()?;
+    ctx.phase_changed_and_forget(&address, &trusting_player)?;
+    ctx.phase_known_servers_unusable(&address, &trusting_player)?;
+    ctx.phase_key_unusable(&address, &trusting_player)?;
+    ctx.phase_cache_unusable(&address)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::guards::GUARD_MARGIN;
+
+    #[test]
+    fn guards_derive_every_client_and_server_deadline_with_one_margin() {
+        let base_client = ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(30) };
+        let base_server = ServerTiming { tick_hz: 20, idle_timeout: Duration::from_secs(10) };
+        let skewed_server = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(12) };
+        let svd_client = ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(25) };
+        let denied_server = ServerTiming { tick_hz: 50, idle_timeout: Duration::from_secs(8) };
+
+        let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, denied_server);
+
+        // declined: 2 attempts (join + retry), no stay.
+        assert_eq!(guards.declined_client, Duration::from_secs(60) + GUARD_MARGIN);
+        assert_eq!(guards.declined_server, Duration::from_secs(60 + 12) + GUARD_MARGIN);
+
+        // trusted: 2 attempts (join + retry) + 10 ticks at base_server's 20 Hz (500 ms).
+        assert_eq!(guards.trusted_client, Duration::from_millis(50_000 + 500) + GUARD_MARGIN);
+        assert_eq!(guards.trusted_server, Duration::from_millis(50_000 + 500 + 10_000) + GUARD_MARGIN);
+
+        // changed server covers changed (1 attempt) + unforgotten (2 attempts: join + forget) +
+        // forget (3 attempts: join + forget + retry, plus 10 ticks at denied_server's 50 Hz = 200 ms)
+        // + idle timeout + one GUARD_MARGIN.
+        assert_eq!(guards.changed_client, Duration::from_secs(30) + GUARD_MARGIN);
+        assert_eq!(guards.unforgotten_client, Duration::from_secs(60) + GUARD_MARGIN);
+        assert_eq!(guards.forget_client, Duration::from_millis(75_000 + 200) + GUARD_MARGIN);
+        assert_eq!(guards.changed_server, Duration::from_millis(30_000 + 60_000 + 75_000 + 200 + 8_000) + GUARD_MARGIN);
+
+        // known-servers-unusable: 1 attempt, no stay.
+        assert_eq!(guards.unusable_client, Duration::from_secs(30) + GUARD_MARGIN);
+        assert_eq!(guards.unusable_server, Duration::from_secs(30 + 10) + GUARD_MARGIN);
+
+        // key-unusable and cache-unusable make no join attempt.
+        assert_eq!(guards.no_join_client, GUARD_MARGIN);
+    }
+
+    #[test]
+    fn cache_unusable_line_matcher_requires_folder_and_os_error() {
+        let cache = "/tmp/run/window-ui-cache-file";
+        assert!(matches_cache_unusable_line(
+            "the content cache in /tmp/run/window-ui-cache-file cannot be written: /tmp/run/window-ui-cache-file/content/install/abc.partial: Not a directory (os error 20)",
+            cache,
+        ));
+        assert!(!matches_cache_unusable_line(
+            "the content cache in /tmp/run/window-ui-cache-file cannot be written: /tmp/run/window-ui-cache-file/content/install/abc: Not a directory",
+            cache,
+        ));
+        assert!(!matches_cache_unusable_line(
+            "the content cache in /other cannot be written: /other/content/x: (os error 20)",
+            cache,
+        ));
+        assert!(!matches_cache_unusable_line(
+            "the content cache in /tmp/run/window-ui-cache-file cannot be written: /tmp/run/window-ui-cache-file/content/x (os error abc)",
+            cache,
+        ));
+    }
+}
