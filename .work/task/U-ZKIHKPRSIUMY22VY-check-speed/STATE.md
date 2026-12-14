@@ -43,7 +43,7 @@ in series.
 
 
 ## Next
-Stage 0 (cuts 1 and 2) is merged. Stage 1 waits on the redesign: the Opus designer revised /scratch/agent1/mork/U-ZKIHKPRSIUMY22VY-design/DESIGN.md after carbon's rework verdict; carbon re-reviews it, then its owner questions go on a sheet.
+Awaiting the owner on stage 1's design: sheet /opt/coding/share/mork/drive-calls/2026-12-14-check-speed-design.ask.json (5 questions; design beside it, approved with changes by carbon twice). Stage 0 merged as 5c011c6f.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
