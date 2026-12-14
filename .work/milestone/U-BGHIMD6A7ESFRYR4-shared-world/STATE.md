@@ -9,7 +9,7 @@ success_criteria:
   - Two clients and one server on a LAN share a generated cubic-chunk world, streamed as seed plus edits with hash checks
   - Players break and place blocks with predicted actions that the server acknowledges or denies, and every client sees the result
   - Own movement and block actions are predicted against voxel collision, and feel is measured under 100 ms latency with 2 % loss
-  - The server announces its build id, protocol digest, content identity and list of asset packs; a join with skew is declined with a message, and a client with a mismatched cache refuses or refetches before play
+  - The server announces its build id, worldgen version, protocol digest and content identity; a join with protocol or worldgen skew is declined with a message, differing content is fetched into the client's cache and verified before play, and a client missing an installed asset pack is declined
   - The zombie is posed by the composer in the core, held to conformance fixtures generated from skelly-assets' JavaScript
   - One zombie perceives players (light-aware) and chases them, simulated by the server
   - Night is pitch black where neither sky light nor a light source reaches, dimly moonlit wherever any sky light reaches, and moonlit blue under open sky; the spawn kit's glowstick comes from content
@@ -91,3 +91,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-10 slice/cache closed (4bca0f44): D-FTP7PMJWZJPWGMXM, D-J6WNW7CWF5FMQ7CZ; six decisions amended
 - 2026-12-11 slice/perf-hud delivered and closed: the in-game figures from the suite's instruments, a play profile the harness reads, the owner's four levels (D-IQJ6MADYRW2U22CP)
 - 2026-12-13 direction review after predict-walk task 1: keep tasks 2-3 (task 2 crosses peers first; task 3 measures both presets); predict-build design opened in parallel (U-MTZREF7D7WPMUOWO); zombie tasks 2-4 proceed while only the play verdict waits; tracer note tracer-predict-walk.md
+- 2026-12-14 owner's review-45 call criterion-4 (match-5c): criterion 4 restated to what slice 5c built and D-J6WNW7CWF5FMQ7CZ accepted
