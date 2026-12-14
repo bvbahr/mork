@@ -123,3 +123,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S5 frames judge merged (a45f0812): harness frames judge, shared report reader; measured c04d3d12 113 s of 151, others 2.5 %; merged suite 92 s
 - 2026-12-14 S7 split at the measured runs (PLAN's provision): S7a moves the stamped-run gate, the frames runner and the check runs (doll-grounded, glow, sky, darkened, coarse-look) while task/frame-build-settled changes frame-players.sh; S7b follows it. Opus planning S7a.
 - 2026-12-14 S5's CI 49356689594 on c04d3d12 passed: check 20 s, analysis 17 s, suite 104 s
+- 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) started: spec by Opus, carbon reviewed twice (5 Must applied, then approve; its Should and nits applied by the lead)
