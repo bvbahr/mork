@@ -60,20 +60,25 @@ plant timeouts core/tests/waits.rs 'fn waits() {' '    let _ = channel.recv_time
 expect timeouts fail "core/tests/waits.rs:2 $unmarked" "core/tests/waits.rs:3 $unmarked" \
     "core/tests/waits.rs:4 $unmarked" "core/tests/waits.rs:5 $unmarked" "core/tests/waits.rs:6 $unmarked"
 
-plant a-test-module server/src/sim.rs 'fn lateness(stats: &Stats) -> Duration { stats.lateness.percentile(0.5) }' \
+plant a-test-module server/src/sim.rs \
+    'fn lateness(stats: &Stats) -> Duration {' '    let x = 1;' '    stats.lateness.percentile(0.5)' '}' \
     '#[cfg(test)]' 'mod tests {' '    fn on_time(stats: Stats) { assert!(stats.lateness.percentile(0.5) < PERIOD); }' \
     '    fn overran(stats: Stats) { assert_eq!(stats.load_overruns + stats.missed_ticks, 0); }' '}' \
     'fn after() -> Instant { Instant::now() }'
-expect a-test-module fail "server/src/sim.rs:4 $unmarked" "server/src/sim.rs:5 $unmarked"
-not_said a-test-module "sim.rs:1 "
-not_said a-test-module "sim.rs:7 "
+expect a-test-module fail "server/src/sim.rs:7 $unmarked" "server/src/sim.rs:8 $unmarked"
+not_said a-test-module "sim.rs:3 "
+not_said a-test-module "sim.rs:10 "
 
 plant support server/tests/support/mod.rs 'pub fn took_ms(started: Instant) -> u128 { started.elapsed().as_millis() }'
 expect support fail "server/tests/support/mod.rs:1 $unmarked"
 
 plant like-a-comment server/tests/tally.rs 'fn tally(worst: &mut Duration, started: Instant) {' \
-    '    *worst = (*worst).max(started.elapsed());' '    /* x */ assert!(started.elapsed() < LIMIT);' '}'
-expect like-a-comment fail "server/tests/tally.rs:2 $unmarked" "server/tests/tally.rs:3 $unmarked"
+    '    *worst = (*worst).max(started.elapsed());' '    /* x */ assert!(started.elapsed() < LIMIT);' \
+    '    let u = "http://x"; assert!(started.elapsed() < LIMIT);' \
+    '    /* // */ assert!(started.elapsed() < LIMIT);' \
+    '    /*' '    // */ assert!(started.elapsed() < LIMIT);' '}'
+expect like-a-comment fail "server/tests/tally.rs:2 $unmarked" "server/tests/tally.rs:3 $unmarked" \
+    "server/tests/tally.rs:4 $unmarked" "server/tests/tally.rs:5 $unmarked" "server/tests/tally.rs:7 $unmarked"
 
 plant not-markers server/tests/marks.rs 'fn marks() {' '    let took = started.elapsed(); // wall: report' \
     '    // wall: guard plus anything' '    assert!(started.elapsed() < LIMIT);' \
@@ -83,13 +88,15 @@ expect not-markers fail "server/tests/marks.rs:2 $unmarked" "server/tests/marks.
     "server/tests/marks.rs:5 $unmarked" "client/src/ui_test_main.c:1 $unmarked"
 
 plant declared-modules core/src/lib.rs '#[cfg(test)] mod checks;' '#[cfg(test)]' 'pub(crate) mod helpers;' \
-    'pub fn now() -> Instant { Instant::now() }' '#[cfg(test)]' '#[path = "elsewhere/placed.rs"]' 'mod placed;'
+    'pub fn now() -> Instant { Instant::now() }' '#[cfg(test)]' '#[path = "elsewhere/placed.rs"]' 'mod placed;' \
+    'pub fn after_placed() -> Instant { Instant::now() }'
 plant declared-modules core/src/checks.rs 'fn checks() { assert!(started.elapsed() < LIMIT); }'
 plant declared-modules core/src/helpers.rs 'pub fn wait() { std::thread::sleep(WINDOW); }'
 plant declared-modules core/src/elsewhere/placed.rs 'fn placed() { let _ = SystemTime::now(); }'
 expect declared-modules fail "core/src/checks.rs:1 $unmarked" "core/src/helpers.rs:1 $unmarked" \
     "core/src/elsewhere/placed.rs:1 $unmarked"
 not_said declared-modules "lib.rs:4 "
+not_said declared-modules "lib.rs:8 "
 
 plant a-module-not-found core/src/lib.rs '#[cfg(test)]' 'mod gone;'
 expect a-module-not-found fail "core/src/lib.rs:2 declares a test module the wall check cannot find"
@@ -106,7 +113,12 @@ expect a-stale-window fail "lists a window no test has any more: server/tests/no
 plant passes server/tests/waits.rs 'fn waits() {' '    std::thread::sleep(FRAME); // wall: pace' '    // wall: guard' \
     '    let closed = timeout(HANG_GUARD, peer.closed());' '    std::thread::sleep(WINDOW);' \
     '    std::thread::sleep(WINDOW);' '    /* Instant::now() in a block comment is not read,' \
+    '       nor on a plain line: Instant::now()' \
     '       nor here: Instant::now() */ let said = "nor Instant::now() in a string";' \
+    '    let multi = "a multi-line string' \
+    '       Instant::now()' \
+    '    ";' \
+    '    let x = 1; // Instant::now()' \
     "    let quote = '\"'; let path = r#\"a \"raw\" .elapsed() string\"#;" \
     '    let window = Instant::now(); // wall: measure' '}'
 plant passes .config/wall-windows.txt 'server/tests/waits.rs: std::thread::sleep(WINDOW);' \

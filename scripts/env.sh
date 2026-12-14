@@ -230,6 +230,16 @@ process_stop() {
     wait "$1" 2> /dev/null || true
 }
 
+# kill_tree <pid>: the process and everything below it, children first. A script that starts its
+# work in the background (budget.sh's lanes, bundle-run.sh's run) ends it so on an interrupt; the
+# run scripts start their servers under timeout, which moves them to a process group of their own
+# that a hangup misses.
+kill_tree() {
+    local child
+    for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+    kill "$1" 2> /dev/null || true
+}
+
 # server_start <log> [seconds [set [sessions [persistent data]]]]: starts the Linux server on a free local port, logging
 # to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,

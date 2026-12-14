@@ -59,7 +59,7 @@ FNR == 1 {
 {
     code = strip($0)
     tested = region || whole
-    scan(code)
+    if (!whole) scan(code)
     if (tested) {
         if (code ~ ENVIRON["WALL_READS"]) print "hit", FILENAME, FNR
         declared(code)
@@ -69,6 +69,11 @@ FNR == 1 {
 # strip(line): the line's code, with its comments left out and its strings and characters emptied.
 # Keeps the state a string or block comment carries into the next line.
 function strip(line,    out, at, length_of, two, rest, hashes) {
+    if (nested == 0 && closing == "") {
+        if (line ~ /^[ \t]*\/\//) return ""
+        if (line !~ /\/[\/\*]|["']/) return line
+        if (line !~ /\/\*|["']/) { sub(/\/\/.*/, "", line); return line }
+    }
     out = ""
     at = 1
     length_of = length(line)
@@ -111,6 +116,7 @@ function strip(line,    out, at, length_of, two, rest, hashes) {
 # scan(code): follows the brackets of a line's code, and a test item's start and end in it; a line a
 # test item starts on is test code (`tested`).
 function scan(code,    at, length_of, c) {
+    if (!region && code !~ /#|[{}()\[\]]/) return
     length_of = length(code)
     for (at = 1; at <= length_of; at++) {
         c = substr(code, at, 1)

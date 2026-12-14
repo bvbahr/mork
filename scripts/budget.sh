@@ -46,6 +46,51 @@ drawn_step() { run_step drawn_step "$@"; }
 # that have nothing to do with how fast the suite is, so the budget does not count it.
 prepare() { run_step prepare "$@"; }
 
+# together <name> <lane>...: a counted step whose lanes run side by side, each lane a function of the
+# caller's that runs steps one after another. The budget counts the time the lanes took together,
+# first start to last end, as the one step <name>, not their steps' times added up, which overlap and
+# which sharing the machine stretches: a step's own line in its lane says what it took beside the
+# others. Each lane's output is held and printed in the order of the lanes once all have ended, so
+# that reports never interleave; a failed lane does not stop the others, and fails the step. A lane
+# is a subshell, so what its steps count is lost with it: the lanes' step runs the budget counts
+# is this one. Why lanes: a runner has a few cores, and a step that is mostly one process (cargo's
+# last crates, a typecheck) leaves the rest idle, which the lanes' CPU-bound steps fill.
+together() {
+    local name=$1
+    shift
+    step "$name" together_run "$@"
+}
+
+# together_run <lane>...: together's lanes, and the held output that is its report.
+together_run() {
+    local held lane i failed=0 lanes=("$@")
+    held=$(mktemp -d)
+    remove_on_exit "$held"
+    lane_pids=()
+    trap 'together_stop; exit 129' HUP
+    trap 'together_stop; exit 130' INT
+    trap 'together_stop; exit 143' TERM
+    for lane in "${lanes[@]}"; do
+        "$lane" > "$held/$lane.out" 2>&1 &
+        lane_pids+=("$!")
+    done
+    for i in "${!lanes[@]}"; do
+        wait "${lane_pids[i]}" || failed=1
+    done
+    trap - HUP INT TERM
+    for lane in "${lanes[@]}"; do
+        cat "$held/$lane.out"
+    done
+    return "$failed"
+}
+
+# together_stop: ends the lanes on an interrupt, and everything they started.
+# shellcheck disable=SC2329 # called by the trap
+together_stop() {
+    local pid
+    for pid in "${lane_pids[@]}"; do kill_tree "$pid"; done
+}
+
 # budget_hold <what> <seconds spent> <limit in seconds>: says what the run took of its budget, and
 # ends the script when it took more.
 budget_hold() { harness budget "$@" || exit $?; }

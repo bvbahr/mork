@@ -102,14 +102,6 @@ mkdir -p "$MORK_OUT/run"
 budget_run_tell "$run" "$MORK_OUT/run"
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_run_wait "$run" "$MORK_MEASURE_LOCK"
 
-# kill_tree <pid>: the process and everything below it, children first. The scripts start their
-# servers under timeout, which moves them to a process group of their own that a hangup misses.
-# shellcheck disable=SC2329 # called by the trap
-kill_tree() {
-    for child in $(pgrep -P "$1"); do kill_tree "$child"; done
-    kill "$1" 2> /dev/null || true
-}
-
 # When the connection that started the run drops, or the run is interrupted, nothing is left running.
 "$here/scripts/$script" "$@" &
 child=$!
