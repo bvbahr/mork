@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -61,3 +61,4 @@ Ready for unit review and merge.
 - 2026-12-14 verified check (5 s), analysis (11 s), suite (89 s; `client linux` 5 s, `client asan` 6 s), and Wine `client-test windows` (9.4 s)
 - 2026-12-14 addressed review findings: spawn-to-exit remaining guard in `Server::end`, single-margin `server_guard` with `visit_span`/`server_span`, `full_server` counting inner server starts and stop grace, pinned scenario guard unit test, dropped `(PLAN.md Q4)` comments, named scenario sets at scenarios 8–10, dropped unused `changed_server_guard`, `Drop` guard on `guards::tests` temp dir, why-comment on `ContentSet`
 - 2026-12-14 re-verified check (4 s), analysis (11 s), suite (98 s; 1214 rust tests, `client linux` 6 s, `client asan` 6 s), Wine `client-test windows` (9.4 s), and `dev-proc check`
+- 2026-12-14 phase execute → finalize
