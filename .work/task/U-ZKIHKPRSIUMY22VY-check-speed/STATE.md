@@ -7,7 +7,8 @@ owner:
 created: 2026-12-14
 success_criteria:
   - CI's linux check runs well inside its 60 s budget on a cold cache, its step times shown before and after from CI logs
-  - every lint the check ran still runs, with the same coverage
+  - every lint the check ran still runs on every CI run, with the same coverage
+  - shellcheck -x, clang's path analyzer and gcc -fanalyzer run once per CI run in a budgeted Analysis step (60 s), not in the per-commit check
 ---
 
 # task/check-speed
@@ -43,7 +44,7 @@ in series.
 
 
 ## Next
-Awaiting the owner on stage 1's design: sheet /opt/coding/share/mork/drive-calls/2026-12-14-check-speed-design.ask.json (5 questions; design beside it, approved with changes by carbon twice). Stage 0 merged as 5c011c6f.
+Stage 1 per DESIGN.md §5 (owner's answers below): neon codes it on task/check-speed from main, then carbon reviews. Stage 3 (wall-check and header naming into tools/harness) follows; harness step 2 (B-TFJJWMMNKLCORSTS) runs next once stage 1 merges.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -82,6 +83,7 @@ Awaiting the owner on stage 1's design: sheet /opt/coding/share/mork/drive-calls
   - `scripts/measure-test.sh` passes including the `together` lane tests with atomic PID creation and empty-PID guard.
   - Cut 1 (`scripts/check.sh`): on a fresh `CARGO_TARGET_DIR`, `prepare` ran `rust dependencies` (18 s) and timed `lints` finished in 24 s of 60 s (`capi-lib` 13 s, `clippy` 8 s); on the immediate warm re-run `rust dependencies` was skipped and `lints` finished in 13 s of 60 s (`capi-lib` 0 s, `clippy` 0 s). A planted `clippy::eq_op` warning in `core/src/lib.rs` on the warm target dir failed `mise run check` (exit 1) and was reverted. Temporarily breaking `rust_deps_cold` to require 3 files failed `mise run check` (exit 1) with `check: rust_deps_cold stayed true after check_rust_deps; update rust_deps_cold`, and was reverted.
   - Cut 2 (`scripts/lint-shell.sh`): passed under default `nproc`, `OMP_NUM_THREADS=4`, and `OMP_NUM_THREADS=200` (empty-batch guard); planted `SC2154` in `scripts/action.sh` and `SC2086` in library `scripts/budget.sh` both failed `scripts/lint-shell.sh` (exit 1) and were reverted. A planted `exit 2` in `awk`'s `BEGIN` block failed `scripts/lint-shell.sh` (exit 2) via `wait "$!"`, and was reverted.
+- Owner on sheet 2026-12-14-check-speed-design: analyzers-placement=ci-only, analysis-budget=sixty-now-tighten-later, check-implementation=shell-steps-rust-parsers, harness-step-2-timing=next-after-stage-1, stage-1-home=this-unit (all recommended).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
