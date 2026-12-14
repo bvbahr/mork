@@ -290,3 +290,4 @@ All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B
 - 2026-12-13 uv pinned in mise.toml (adb5d09a): the measuring host has no pipx, so clang-tidy's pipx install failed and the suite's measured run never started; proven by a uv-only install there
 - 2026-12-13 uv listed in the doctor's prerequisites, which the harness holds equal to mise.toml's tools
 - 2026-12-13 CI: records-only pushes start no run and each main commit keeps its own run, so a log commit no longer cancels a merge's verdict (the owner asked for it mechanical; carbon-reviewed)
+- 2026-12-14 check-speed (U-ZKIHKPRSIUMY22VY) delivered: CI check 20 s of 60 (was 61-62 s on the slowest runner), whole-tree analyzers in a budgeted CI Analysis step (19 s of 60); stage 3 and the budget tightening are backlog (B-R3INUPDN6LIEH65R, B-FVTK6MTMEVIS4AXG).

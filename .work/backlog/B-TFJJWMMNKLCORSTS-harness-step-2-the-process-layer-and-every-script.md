@@ -13,3 +13,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The starts return their failure to the gate since task/gate-startup (D-V5L3RY3OGNJDL3DT's Consequences); step 2 keeps that contract.
 - The scenarios are harness subcommands, not nextest tests.
 - Owner (check-speed design sheet, 2026-12-14): run next once check-speed stage 1 merges.
+- notes From check-speed (U-ZKIHKPRSIUMY22VY): splitting env.sh so frames.sh no longer pulls the whole library would also cut about 17.6 CPU-s of shell-library re-analysis in lint-shell.sh's analysis mode.
