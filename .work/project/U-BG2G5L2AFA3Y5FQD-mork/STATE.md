@@ -502,3 +502,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: review 48's predict-build DESIGN.md refresh (finding 4: `FullFrame` covers incomplete pumps and unknown kinds; `Builds::written` lands once `heard_version` reaches the build) is carried to the predict-build branch
 - 2026-12-14 drive: review 48 applied (8355dc17); predict-build sub-step 3 fix started (neon) with the reviewed design: a base past the shown horizon is a replay of no steps
 - 2026-12-14 drive: probe-drain merged (5f2810b3, counted merge 1 of 3 since review 48); predict-build sub-step 3 verified for merge
+- 2026-12-14 drive: predict-build sub-step 3 merged (1b9366fd, counted merge 2 of 3 since review 48); D-RQFWYSLSISYV7NTU recorded; sub-step 4 next

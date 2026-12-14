@@ -145,7 +145,8 @@ and the last published simulation pose and horizon. For each new base at S:
 Advance only as far as the last attempted horizon or the next eligible target, never backward on a
 lead reduction. Before submission stop just before the new target for aim; after submission take the
 last step with the command actually queued or held intent. Without a new target reconcile to the old
-horizon, or show the base if it has overtaken it. Rebuild once per pump at most, including retries,
+horizon, or show the base, a replay of no steps that keeps the cursor, if it has overtaken it
+(D-RQFWYSLSISYV7NTU). Rebuild once per pump at most, including retries,
 not once per queued snapshot. A skipped render tick isn't a skipped simulation step.
 
 **Snap** the simulated pose to the replay result on every rebase, with no epsilon and no correction

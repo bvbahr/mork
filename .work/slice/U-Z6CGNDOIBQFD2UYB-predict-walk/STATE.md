@@ -213,6 +213,7 @@ All runs taken on the reference machine from commit `198071b0c6766ff4757bbd80119
 - **Nit 3 (`scripts/frame-players.sh`):** Replaced `grep -oE ... | head -n 1 | tr -dc '0-9'` with `sed -nE "s/.*, $frames_walk_count ([0-9]+),.*/\1/p"` in `frames_walk_gates` so a missing field reaches `frames_fail` cleanly under `pipefail` + `inherit_errexit`.
 - **Overarching review 46 (`STATE.md`):** Updated `## Next` (task 2 merged at `d0e41cac`; next is owner feel judgement on clean `:7777` and impaired `:7778` running `78aaf23b` on fresh worlds, then slice close) and reconciled `## Harvest` with everything tasks 1–3 froze and measured.
 - `mise run check` 28 s of 60 s; `mise run test` 111 s of 151 s (unmeasured host; 1107 Rust tests, 51 s / 249.6 test-seconds; 1576 C unit checks linux + asan); `dp check` ok (1 root, 1.6 s).
+- Since 1b9366fd (D-RQFWYSLSISYV7NTU) a base past the horizon is a replay of no steps and Why::Overtaken is gone; the fallback counts measured at 198071b0 counted overtaken pauses as fallbacks and are not comparable with later runs.
 
 ## Harvest
 - [ ] decision: Why the core owns the stamp schedule and replay (`mork_core_walk`) and the C walk holds only what a skipped turn would have carried; and why the step lag follows the shown pose while the own light stays at the server's pose (owner's standing answer `own-light-lag`, accept-tracer; a predicted light is a separate question for the owner).
