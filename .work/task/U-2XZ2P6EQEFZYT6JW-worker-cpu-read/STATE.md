@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -64,13 +64,15 @@ Wait on dispatched CI for `task/worker-cpu-read` and record its run id.
   - `mise run check`: passed in 33 s (budget 60 s).
   - `mise run test`: passed (1,110 Rust tests, 1,576 C unit checks, 628/631 UI checks, client/window/ASan suites; suite 105 s, unmeasured).
   - `dp check`: `ok (1 root)`.
+- Merged at 7b6ca3b1 after carbon's review (merge; its Should and Nits applied in 66cc3383): check 24 s, suite 107 s unmeasured; two pool tests that split a job before the fix pass at 0.0 s
 
 ## Harvest
-- [ ] perf: one uncontended shared `RwLock::read` per completed worker job (zero worker-worker contention, zero heap allocation); no main-thread or pump hot-path change; `Timings::begin_frame` stays lock-free (D-I5GSIHYGAOW5AU7W); no measured-run gap left.
-- [ ] learning: taking two lock-free `Histogram::snapshot` scans sequentially (`Pool::timings`) races with active workers across the 2,240-bucket scan window; coupled histograms need a shared/exclusive gate around recording and whole-pool reads or clears.
+- [x] perf (to the closing commit): one uncontended shared `RwLock::read` per completed worker job (zero worker-worker contention, zero heap allocation); no main-thread or pump hot-path change; `Timings::begin_frame` stays lock-free (D-I5GSIHYGAOW5AU7W); no measured-run gap left.
+- [x] learning (L-H546MQYPGIWTA3RB): taking two lock-free `Histogram::snapshot` scans sequentially (`Pool::timings`) races with active workers across the 2,240-bucket scan window; coupled histograms need a shared/exclusive gate around recording and whole-pool reads or clears.
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 named the race in Pool::timings and Pool::clear_timings, reproduced it in unit tests, and fixed it with Pool::timing_gate
 - 2026-12-14 addressed review Should (non-tautological progress check in timings_never_split_a_job_between_service_and_latency) and Nits (Place enum for Timings::locate, Pool::timings doc comment), rebased onto main
+- 2026-12-14 phase execute → finalize
