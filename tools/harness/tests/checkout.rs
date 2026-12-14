@@ -209,6 +209,8 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
             printf 'server %s %s\n' "$v" "$(server_binary "$v")"
         done
         printf 'content %s\n' "$content_root"
+        printf 'assets %s\n' "$assets_dir"
+        printf 'window %s\n' "$(variant_dir linux)/client-window"
         printf 'wine %s\n' "$wine_runner"
         printf 'player %s\n' "$(player_folder foo.log)"
     "#;
@@ -226,6 +228,8 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
     for line in stdout.lines() {
         let (key, value) = match line.split_once(' ') {
             Some(("content", val)) => ("content".to_owned(), val),
+            Some(("assets", val)) => ("assets".to_owned(), val),
+            Some(("window", val)) => ("window".to_owned(), val),
             Some(("wine", val)) => ("wine".to_owned(), val),
             Some(("player", val)) => ("player".to_owned(), val),
             Some((kind, rest)) => {
@@ -243,8 +247,10 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
         assert_eq!(seen[&format!("server:{v}")], layout.server_binary(variant).to_str().unwrap());
     }
     assert_eq!(seen["content"], layout.content_root().to_str().unwrap());
+    assert_eq!(seen["assets"], layout.assets_dir().to_str().unwrap());
+    assert_eq!(seen["window"], layout.window_client_binary().to_str().unwrap());
     assert_eq!(seen["wine"], layout::wine_runner_line());
-    assert_eq!(seen["player"], format!("foo{}", layout::PLAYER_SUFFIX));
+    assert_eq!(seen["player"], layout::Layout::player_folder(Path::new("foo.log")).to_str().unwrap());
 
     let data_exclude = format!("--exclude='*{}'", layout::DATA_SUFFIX);
     let player_exclude = format!("--exclude='*{}'", layout::PLAYER_SUFFIX);

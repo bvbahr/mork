@@ -161,9 +161,9 @@ step "client linux" harness run client-test linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
-drawn_step "window without assets" scripts/window-smoke.sh
+drawn_step "window without assets" harness run window-smoke
 drawn_step "window ui" scripts/window-ui.sh
-drawn_step "window play" scripts/window-play.sh
+drawn_step "window play" harness run window-play
 step "client asan" harness run client-test asan
 step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan

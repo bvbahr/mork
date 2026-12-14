@@ -9,7 +9,7 @@
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
 # beside them, the licence of the font the client draws its text in; with linux, `window-close`,
-# which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
+# which closes a window as a window manager does (`tools/harness/src/window.rs`). --bundle, with linux only, adds
 # the server's optimised world tests, `world-test`, which only a bundle runs, not the suite, and
 # the release harness, `mork-harness`, which a bundle runs in place of a checkout's (env.sh's harness).
 # The top of the variant's folder holds this build's files alone, which a bundle ships whole.

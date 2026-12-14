@@ -2,6 +2,8 @@
 
 pub mod client_test;
 pub mod guards;
+pub mod window_play;
+pub mod window_smoke;
 
 use std::io::Write;
 
@@ -17,6 +19,8 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             })?;
             client_test::run(variant, out)
         }
+        ["window-smoke"] => window_smoke::run(out),
+        ["window-play"] => window_play::run(out),
         _ => Err(Exit::usage()),
     }
 }

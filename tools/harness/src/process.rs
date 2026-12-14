@@ -205,10 +205,21 @@ impl Process {
     /// stdout/stderr redirected to `log`, which is created and truncated before the child starts
     /// (`log_fresh`'s rule).
     pub fn spawn_logged(command: &mut Command, log: &Path) -> Result<Self, Exit> {
+        Self::spawn_logged_with_header(command, log, "")
+    }
+
+    /// Like `spawn_logged`, writing `header` to the freshly truncated `log` before the child runs
+    /// (for example, `gpus at launch:` ahead of a windowed client's output).
+    pub fn spawn_logged_with_header(command: &mut Command, log: &Path, header: &str) -> Result<Self, Exit> {
+        use std::io::Write;
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent)?;
         }
-        let file = File::create(log)?;
+        let mut file = File::create(log)?;
+        if !header.is_empty() {
+            file.write_all(header.as_bytes())?;
+            file.flush()?;
+        }
         let err = file.try_clone()?;
         command.stdin(Stdio::null()).stdout(Stdio::from(file)).stderr(Stdio::from(err));
         Self::spawn(command)
@@ -248,13 +259,13 @@ impl Process {
         Ok(None)
     }
 
-    /// Waits up to `deadline` for a line in `log` (CR-stripped) that `parse` accepts. Stops at
+    /// Waits up to `deadline` for a condition over the whole CR-stripped log to hold. Stops at
     /// once if the process exits first, or if HUP/INT/TERM is caught.
-    pub fn wait_for_line<T>(
+    pub fn wait_for_log<T>(
         &mut self,
         log: &Path,
         deadline: Duration,
-        mut parse: impl FnMut(&str) -> Option<T>,
+        mut check: impl FnMut(&str) -> Option<T>,
     ) -> Result<LineWait<T>, Exit> {
         let started = Instant::now();
         loop {
@@ -266,16 +277,45 @@ impl Process {
             // before exit is never missed.
             let ended = self.reaped || self.poll_exit()?.is_some();
             let text = read_log(log);
-            for line in text.lines() {
-                if let Some(found) = parse(line) {
-                    return Ok(LineWait::Found(found));
-                }
+            if let Some(found) = check(&text) {
+                return Ok(LineWait::Found(found));
             }
             if ended {
                 return Ok(LineWait::ProcessEnded { log: text });
             }
             if started.elapsed() >= deadline {
                 return Ok(LineWait::TimedOut { log: text });
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// Waits up to `deadline` for a line in `log` (CR-stripped) that `parse` accepts. Stops at
+    /// once if the process exits first, or if HUP/INT/TERM is caught.
+    pub fn wait_for_line<T>(
+        &mut self,
+        log: &Path,
+        deadline: Duration,
+        mut parse: impl FnMut(&str) -> Option<T>,
+    ) -> Result<LineWait<T>, Exit> {
+        self.wait_for_log(log, deadline, |text| text.lines().find_map(&mut parse))
+    }
+
+    /// Holds for `duration` while the process remains running. Returns `Ok(true)` if the process
+    /// stayed alive through `duration`, `Ok(false)` if it exited early, or `Err(signal_exit)` if
+    /// HUP/INT/TERM was caught.
+    pub fn hold_alive(&mut self, duration: Duration) -> Result<bool, Exit> {
+        let started = Instant::now();
+        loop {
+            if let Some(sig) = sys::caught_signal() {
+                self.stop();
+                return Err(sys::signal_exit(sig));
+            }
+            if self.reaped || self.poll_exit()?.is_some() {
+                return Ok(false);
+            }
+            if started.elapsed() >= duration {
+                return Ok(true);
             }
             thread::sleep(POLL);
         }

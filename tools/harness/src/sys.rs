@@ -9,7 +9,7 @@
 #![allow(unsafe_code)]
 
 use std::io;
-use std::os::fd::RawFd;
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -169,6 +169,52 @@ pub fn isolate_child(command: &mut Command) {
             }
             if libc::getppid() != parent {
                 libc::_exit(128 + libc::SIGTERM);
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Creates a `CLOEXEC` pipe whose read end is non-blocking, so a supervisor can poll for data
+/// (such as Xvfb's `-displayfd` number) alongside deadlines and caught signals.
+pub fn pipe_nonblocking_read() -> Result<(OwnedFd, OwnedFd), Exit> {
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: `pipe2` writes two valid file descriptors into `fds` on success.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(Exit::fail(format!("harness: pipe2 failed: {}", io::Error::last_os_error())));
+    }
+    // SAFETY: both descriptors were just created by `pipe2` and have no other owner.
+    let (read_fd, write_fd) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    // SAFETY: `fcntl(F_GETFL)` on a valid descriptor we own touches no memory.
+    let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFL) };
+    if flags < 0 {
+        return Err(Exit::fail(format!("harness: cannot read pipe flags: {}", io::Error::last_os_error())));
+    }
+    // SAFETY: `fcntl(F_SETFL)` on a valid descriptor we own touches no memory.
+    if unsafe { libc::fcntl(fds[0], libc::F_SETFL, flags | libc::O_NONBLOCK) } != 0 {
+        return Err(Exit::fail(format!("harness: cannot set O_NONBLOCK on pipe: {}", io::Error::last_os_error())));
+    }
+    Ok((read_fd, write_fd))
+}
+
+/// Makes `src` open in the child at descriptor number `dst` (without `FD_CLOEXEC`) after `fork`,
+/// while keeping `src` `O_CLOEXEC` in the parent so unrelated children never inherit it.
+///
+/// The caller must keep `src` open until `command.spawn()` returns, and ensure descriptors
+/// `3..=dst` are already allocated before `spawn()` so `std`'s internal error pipe cannot land on
+/// `dst`.
+pub fn inherit_fd(command: &mut Command, src: RawFd, dst: RawFd) {
+    assert!(src > 2 && dst > 2, "inherit_fd refuses stdio descriptors (src={src}, dst={dst})");
+    // SAFETY: the `pre_exec` closure runs between `fork` and `exec` and calls only
+    // async-signal-safe syscalls (`dup2`, `fcntl`) without allocating or locking.
+    unsafe {
+        command.pre_exec(move || {
+            if src == dst {
+                if libc::fcntl(dst, libc::F_SETFD, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            } else if libc::dup2(src, dst) < 0 {
+                return Err(io::Error::last_os_error());
             }
             Ok(())
         });

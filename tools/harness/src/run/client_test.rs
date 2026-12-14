@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn scenario_server_guards_match_content_spans_plus_one_margin() {
-        let client = ClientTiming { visit_timeout: Duration::from_secs(30) };
+        let client = ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(30) };
         let standard = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) };
         let short_idle = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) };
 

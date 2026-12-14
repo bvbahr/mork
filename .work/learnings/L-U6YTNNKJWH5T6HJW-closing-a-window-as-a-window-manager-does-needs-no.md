@@ -5,7 +5,7 @@ read_if:
   - you reach for xdotool or wmctrl under Xvfb
 refs:
   - client/src/window_close_main.c
-  - scripts/env.sh#window_close
+  - tools/harness/src/window.rs#close_window
 ---
 
 # L-U6YTNNKJWH5T6HJW Closing a window as a window manager does needs no window manager, only WM_DELETE_WINDOW

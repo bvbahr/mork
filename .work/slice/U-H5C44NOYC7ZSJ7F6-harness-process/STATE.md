@@ -110,3 +110,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S1 harness-supervisor merged (693596ec) and closed
 - 2026-12-14 S2 (U-V5IB2CVWOKTWZPID) and S3 (U-J7RBYGGXMEUBOO7L) started (b0d32542)
 - 2026-12-14 S2 harness-client-test-content merged (5cf96686) and closed: client-test on test content, guards from content plus one margin (run/guards.rs)
+- 2026-12-14 S3 harness-window (U-J7RBYGGXMEUBOO7L) merged: window-smoke and window-play run in the harness on S2's guards; records naming the deleted scripts repointed

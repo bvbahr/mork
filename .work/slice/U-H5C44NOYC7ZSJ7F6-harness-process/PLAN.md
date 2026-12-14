@@ -126,7 +126,7 @@ parallel, then S7, then S8, then S9.
   - Deletes: the base overlays only client-test used, if any (one-seat, scenario: checked at the step).
   - Suite time: low, likely down: test content is smaller than base, so joins and visits fill sooner.
 
-- [ ] **S3. The windowed client, and window-smoke and window-play on it.**
+- [x] **S3. The windowed client, and window-smoke and window-play on it.**
   - Moves: scripts/window-smoke.sh and scripts/window-play.sh.
   - Adds `window` to the harness:
     - Xvfb started with `-displayfd` on a pipe the harness reads, waited for and reaped by the supervisor (9da745b's

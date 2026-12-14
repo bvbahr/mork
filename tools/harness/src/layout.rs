@@ -89,6 +89,28 @@ impl Layout {
         }
     }
 
+    pub fn window_client_binary(&self) -> PathBuf {
+        self.variant_dir(Variant::Linux).join("client-window")
+    }
+
+    pub fn window_close_binary(&self) -> PathBuf {
+        self.variant_dir(Variant::Linux).join("window-close")
+    }
+
+    pub fn assets_dir(&self) -> PathBuf {
+        self.out.join("assets")
+    }
+
+    /// Strips a trailing `.log` suffix from `log` so sibling folders and helper logs share its stem.
+    pub fn log_stem(log: &Path) -> PathBuf {
+        log.to_str().and_then(|s| s.strip_suffix(".log")).map_or_else(|| log.to_owned(), PathBuf::from)
+    }
+
+    /// Player key folder beside `log` (`${log%.log}-player`), matching `env.sh`'s `player_folder`.
+    pub fn player_folder(log: &Path) -> PathBuf {
+        PathBuf::from(format!("{}{PLAYER_SUFFIX}", Self::log_stem(log).display()))
+    }
+
     pub fn server_binary(&self, variant: Variant) -> PathBuf {
         match variant {
             Variant::Windows => self.cargo.join("x86_64-pc-windows-gnu/release/mork-server.exe"),

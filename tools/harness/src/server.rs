@@ -25,7 +25,6 @@ pub struct Sessions {
 /// Where a server stores its world and key data.
 pub enum DataDir {
     /// Created beside the server log with the `-data` suffix and removed on drop.
-    #[allow(dead_code)] // Used by server.rs unit tests and later harness-process steps (S3+).
     Temporary,
     /// Caller-managed directory (not removed on drop).
     Provided(PathBuf),
@@ -195,7 +194,7 @@ impl Player {
 
 /// Creates a unique temporary server data folder beside `log` ending in `-data`.
 fn temp_data_dir(log: &Path) -> Result<PathBuf, Exit> {
-    let base = log.to_str().and_then(|s| s.strip_suffix(".log")).map_or_else(|| log.to_owned(), PathBuf::from);
+    let base = Layout::log_stem(log);
     let pid = std::process::id();
     for attempt in 0..1000u32 {
         let candidate = PathBuf::from(format!("{}-{pid}-{attempt}{DATA_SUFFIX}", base.display()));

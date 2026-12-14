@@ -14,6 +14,7 @@ pub const GUARD_MARGIN: Duration = Duration::from_secs(30);
 /// Timing fields read from a compiled content set's `client.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientTiming {
+    pub visit_ticks: u64,
     pub visit_timeout: Duration,
 }
 
@@ -28,11 +29,12 @@ impl ClientTiming {
     pub fn read(content_dir: &Path) -> Result<Self, String> {
         let path = content_dir.join("client.json");
         let root = read_json(&path)?;
+        let visit_ticks = require_u64(&root, &["visit", "ticks"], &path)?;
         let timeout_ms = require_u64(&root, &["visit", "timeout_ms"], &path)?;
         if timeout_ms == 0 {
             return Err(format!("{}: visit.timeout_ms must be at least 1", path.display()));
         }
-        Ok(Self { visit_timeout: Duration::from_millis(timeout_ms) })
+        Ok(Self { visit_ticks, visit_timeout: Duration::from_millis(timeout_ms) })
     }
 }
 
@@ -83,7 +85,7 @@ pub fn server_guard(spanned: &[Duration], idle_timeout: Duration) -> Duration {
     server_span(spanned, idle_timeout).saturating_add(GUARD_MARGIN)
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     serde_json::from_str(&text).map_err(|error| format!("cannot parse {}: {error}", path.display()))
 }
@@ -158,9 +160,12 @@ mod tests {
         fs::write(dir.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":2000}"#).unwrap();
 
         let client = ClientTiming::read(dir).unwrap();
-        assert_eq!(client, ClientTiming { visit_timeout: Duration::from_secs(30) });
+        assert_eq!(client, ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(30) });
         let server = ServerTiming::read(dir).unwrap();
         assert_eq!(server, ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) });
+
+        fs::write(dir.join("client.json"), r#"{"visit":{"timeout_ms":30000}}"#).unwrap();
+        assert!(ClientTiming::read(dir).unwrap_err().contains("visit.ticks"));
 
         fs::write(dir.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":0}}"#).unwrap();
         assert!(ClientTiming::read(dir).unwrap_err().contains("visit.timeout_ms"));

@@ -1448,7 +1448,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         .cleanup_cb = cleanup,
         .width = (int)app.settings.window_width,
         .height = (int)app.settings.window_height,
-        /* window-play.sh closes the window by this title (env.sh's window_close). */
+        /* The harness closes the window by this title (tools/harness/src/window.rs). */
         .window_title = "mork",
         .logger.func = slog_func,
     };

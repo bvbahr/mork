@@ -1,7 +1,7 @@
 /* window-close TITLE: closes the one window named TITLE on the X display that DISPLAY names, as a
    window manager does when its player closes a window: by the ICCCM's WM_DELETE_WINDOW message,
    which the window must list among its WM_PROTOCOLS. A script ends a played windowed client with
-   it the way its player would (window-play.sh), rather than by a signal. On a busy real display a
+   it the way its player would (`tools/harness/src/window.rs`), rather than by a signal. On a busy real display a
    window destroyed while the tree is walked raises BadWindow, which ends it; under Xvfb, where the
    client's is the only window, that cannot happen.
    It exits 0 once the message is sent, 1 when the display cannot be opened, when not exactly one

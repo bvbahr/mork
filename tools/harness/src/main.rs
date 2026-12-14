@@ -30,6 +30,7 @@ mod timing;
 mod trial;
 mod verdict;
 mod wait;
+mod window;
 
 use std::fs;
 use std::io::{self, Write};
@@ -144,7 +145,10 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                fails unless each test with a pinned target ran within it
   run client-test <linux|asan|windows>
                                drives the headless C client against a real server across the session
-                               scenarios under the harness supervisor";
+                               scenarios under the harness supervisor
+  run window-smoke             runs the windowed client without unpacked assets under Xvfb, checking
+                               post-session viewpoint culling and parsing its report lines
+  run window-play              runs the windowed client as a player under Xvfb and reads its profile";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.

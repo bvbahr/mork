@@ -7,7 +7,7 @@
 //! The harness links nothing of the workspace, so the writer and this reader are two files that must
 //! agree: a line that does not read as its kind or comes out of its order, a column this reader does
 //! not know and rows that count more than their summaries fail the read as a broken instrument, and
-//! the suite's play run (scripts/window-play.sh) has the client write a profile and this read it.
+//! the suite's play run (`harness run window-play`) has the client write a profile and this read it.
 
 use std::collections::BTreeMap;
 use std::io::Write;
