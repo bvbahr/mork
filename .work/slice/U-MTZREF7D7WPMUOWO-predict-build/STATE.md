@@ -24,6 +24,7 @@ Out: other players' or mobs' builds predicted; predicted column tops (sky light)
 Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerrain`, `Replica::collision`, `Sim::place`, and `enqueue` at `d0e41cac`; the drawn walk run and its acceptance route at `869b72c0`). The Actors datagram is full (L-LV4XWVD3MPHJB3NI); outcomes travel in a datagram of their own. Cornerstones D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC and D-KLDRXVXUNT5YLWRL hold, and so does the decision D-GYSU6IRHWRKW2AAF (one sky clock). DESIGN.md settles the boundaries; PLAN.md orders tracer, playable, hardening, measure and play.
 
 ## Next
+Step 4: the lead takes the two measured runs on the reference machine from one commit (mise run deploy predict-build scenario-world; mise run deploy predict-build frame-build), records them in Evidence, then gates the owner's play of predicted builds.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -189,3 +190,4 @@ Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerra
 - 2026-12-14 applied task 3 verify round 1 fixes (bounded takeoff-loss retry and dynamic `expected_sent` in `impaired_pillar_jump`, `DESIGN.md` outbox test name, truthful lossy-dig repeat comment in `world.rs`), verified with `mise run check` (23 s), `mise run test` (90 s), 20x impaired walk+build stress (20/20, 7m51s), and `dev-proc check` clean
 - 2026-12-14 Overarching review 51 finding 1: step 4's frame-eyes build gate depended on B-X2VESL2KXKIBHGN4 (MorkBuildCounts rollup/report line into core with Agreements check and report_window scoping); met by walk-report-core (merged db5940b3, closed 1302b1ad).
 - 2026-12-14 impaired-walk-trim merged (eb53defe) and closed: the impaired walk test runs 19.4 s (was 23.2 s), its pillar-jump race fixed; measured suite 115 s of 151. Step 4 (measured acceptance and the owner's play) is next.
+- 2026-12-14 task/predict-build-measure merged (560e1861) and closed: scenario-world's predict_build phase and the frame-build run
