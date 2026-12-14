@@ -15,4 +15,4 @@ Most likely the server still holds the leaving player's seat when the rejoin's H
 - Either a rejoin right after a leave is admitted by construction, or the test waits for the seat's release. Which one is the server's contract, so say why.
 
 ## Notes
-TODO
+- notes Seen again 2026-12-14 on task/suite-headroom: scenarios::keys::a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of_one_who_stayed declined with Decline::ServerFull right after a leave (server/tests/scenarios/keys.rs, the staying.enter after stranger.join). The client maps CONNECTION_REFUSED to ServerFull (core/src/net/client.rs); the server ends the session after lane.leave (server/src/session.rs#serve_session).
