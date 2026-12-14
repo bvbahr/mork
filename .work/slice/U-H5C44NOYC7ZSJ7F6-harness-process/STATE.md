@@ -6,15 +6,15 @@ owner:
   - claude
 created: 2026-12-14
 success_criteria:
-  - 'scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/ but bundle-run.sh''s'
-  - 'client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh and every script that sourced it (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every run keeps its bundle-run.sh name and runs as a harness subcommand from a checkout and from a bundle'
-  - 'one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline says what the log held when it fails'
-  - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no scenario process carries a literal guard: each guard comes from where the owner''s call (PLAN.md Q4) puts it'
+  - 'scripts/env.sh holds no process supervision (server_start, server_end, server_log_address, log_fresh, player_join, window_client, window_close, window_fresh, display_in_use, display_mode, display_refresh_hz, gpu_power, process_stop are gone), and rg finds no start of mork-server, a client or Xvfb under scripts/ or mise-tasks/'
+  - 'client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run'
+  - 'one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline stops as soon as its process ends and says what the log held when it fails, proven by a unit test of each'
+  - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no moved run carries a literal guard: each guard comes from where the owner''s call (PLAN.md Q4) puts it'
   - 'every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence'
   - 'measure-test.sh''s frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness''s one reader of the client''s report lines'
-  - 'a judged `mise run deploy <unit> scenarios` on the reference machine runs the moved frame runs through the bundle''s release harness'
-  - 'the harness''s cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O''s ceiling, measured where the owner''s call (PLAN.md Q5) says'
-  - 'no record, PILLARS.md, AGENTS.md or ci.yml line cites a deleted script or function, and dp check is clean'
+  - 'a judged `mise run deploy <unit> scenarios` on the reference machine runs every part of it through the bundle''s release harness, ui-screen included'
+  - 'the harness''s cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O''s ceiling, measured where the owner''s call (PLAN.md Q5) says, against a baseline taken at the slice''s first step'
+  - 'no record (decision, learning or backlog), open unit''s document, PILLARS.md, AGENTS.md, ci.yml line, or code or content comment cites a deleted script or function, and dp check is clean'
 ---
 
 # slice/harness-process
@@ -31,15 +31,18 @@ In:
   and play.
 - The harness's supervisor, windowed-client and frames-runner modules, and its one reader of the client's report
   lines.
-- The edits each move needs in bundle-run.sh's case table, test.sh's steps, scenarios.sh's parts, the trial
-  driver's rung table, ci.yml's Scenarios step and mise-tasks frame, shot and run.
-- B-MAD5VM4UTP2MHXDP's rest (test content, guards), B-FAVMUAPB7MRZ6YTC (met by construction), and per the owner's
-  calls bundle-run.sh's lists (B-4KMG5G4TFWBF2BCX) and B-HYBVQ3IN6YLZISO6.
+- The edits each move needs in its callers: bundle-run.sh's case table, test.sh's steps, scenarios.sh's parts,
+  the trial driver's rung table and its test, ci.yml's Scenarios step, mise-tasks frame, shot and run (and a new
+  mise-tasks/harness), measure-test.sh's cases, and code and content comments.
+- B-MAD5VM4UTP2MHXDP's rest (test content, guards), B-FAVMUAPB7MRZ6YTC and B-T3TEPUFKCBJGZE7B (met by
+  construction), and per the owner's calls bundle-run.sh's lists (B-4KMG5G4TFWBF2BCX) and B-HYBVQ3IN6YLZISO6.
 
 Out:
 - bundle-run.sh's process tree and kill_tree (step 3, B-4O4VMLQQ3L2N3C5S).
+- The runs that stay shell: scenarios, scenario-world, world and the trials.
 - The glue that stays shell: scenarios.sh, world.sh, trial.sh, test.sh's step list, deploy.sh, bundle.sh,
-  budget.sh's step runner and fd 9 wrappers, env.sh's paths.
+  unit-test.sh, ui-test.sh, budget.sh's step runner and fd 9 wrappers, env.sh's paths, wine_runner,
+  variant_runner and display_needed.
 - The stamp as JSON (B-MJPCCDU43GLLUEGS).
 - Changing what a scenario tests beyond B-MAD5VM4UTP2MHXDP's content move.
 - Running scenarios in parallel to cut suite time (a backlog candidate).
@@ -73,11 +76,13 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - Owner (check-speed design sheet, 2026-12-14): run next once check-speed stage 1 merges.
 - From check-speed (U-ZKIHKPRSIUMY22VY): splitting env.sh so frames.sh no longer pulls the whole library would also cut about 17.6 CPU-s of shell-library re-analysis in lint-shell.sh's analysis mode.
 - Since the design (read at 3298c05b): bench.sh and doll-close.sh are gone. frame-players.sh, walkers.sh, action.sh, first-person.sh, glow.sh, sky.sh, darkened.sh and coarse-look.sh have joined the frames family. The trial driver (trial/rung.rs) runs crowd.sh and frame-unsynced.sh as rung runs. sys.rs already holds signals, a subreaper and reaping for the trial's supervisor.
-- D-C7EIVDWGT2AQC2Z7 rules out the harness reading bundle-run.sh's lists. A frame run that is a harness process needs the answer in-process, hence PLAN.md Q3.
+- D-C7EIVDWGT2AQC2Z7 rules out the harness reading bundle-run.sh's lists, and structural D-EO3FNQ5PABCIKKM3 keeps them there until step 3. A frame run that is a harness process needs the answer in-process, hence PLAN.md Q3.
+- The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
 The owner's calls on PLAN.md's eight questions, on one sheet. Once they are in: S1 (the supervisor and client-test)
-and, if Q3 is "move the lists now", S6 (the run table) start in parallel, each on its own branch.
+and, if Q3 is "move the lists now", S6 (the run table) start in parallel, each on its own branch; S1 also takes
+the harness's build baseline on the measuring host if Q5 says so.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -96,3 +101,4 @@ and, if Q3 is "move the lists now", S6 (the run table) start in parallel, each o
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 planned at 3298c05b: PLAN.md's nine steps (S1 to S9), the records each touches, and eight questions for the owner
+- 2026-12-14 plan reviewed (approve with changes: 4 Must, 5 Should, 3 Nit); revised at d07ff4d7: wine_runner stays, every caller and test of what a step deletes is named in it, guards per Q4 in every step, path handoff and the bundle's layout held by a test, a shared stamped-run gate, records widened to backlog, open units and comments

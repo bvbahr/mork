@@ -1,33 +1,60 @@
 # Plan
 
 Harness step 2 (task/harness-language's DESIGN.md, Migration 2; `dp dig U-TVC5SXMRLGBEEUFG`): env.sh's process
-layer becomes the harness's supervisor, and every script that uses it moves with it. Read at 3298c05b. The
-owner's calls (below) shape S6 to S8; the steps before them hold whichever way those go.
+layer becomes the harness's supervisor, and every script that uses it moves with it. Read at 3298c05b, revised
+after the plan review at d07ff4d7. Which owner call shapes which step: Q1, Q2 and Q7 shape S1; Q4 shapes S1 to S4,
+S7 and S8; Q3 decides whether S6 runs; Q6 shapes S8; Q5 shapes S1 and S9; Q8 shapes how the steps are cut.
 
 ## What moves, as the tree is today
 
-The design's list predates several scripts; this is the list at 3298c05b, each a step below or named as staying.
+The design's list predates several scripts; this is the list at d07ff4d7, each a step below or named as staying.
 
 | Moves | Users of env.sh's process layer (server_start, server_end, player_join, log_fresh, server_log_address, window_client, window_close, window_fresh, display_*, gpu_power, process_stop) |
 |---|---|
-| S1 | client-test.sh (its own start_server, stop_server, `pkill -P`, its EXIT trap; wine_runner, wine_path, variant_runner's use) |
+| S1 | client-test.sh (its own start_server, stop_server, `pkill -P`, its EXIT trap; wine_path) |
 | S3 | window-smoke.sh, window-play.sh (its `sed` read of client.json and server.json, its `harness profile` call) |
 | S4 | window-ui.sh (its own serve, ended, fail, EXIT trap) |
-| S5, S7 | frames.sh and every frames_run user: frame.sh, frame-unsynced.sh, frame-players.sh (eight runs), crowd.sh, dig.sh, doll-grounded.sh, glow.sh (ten runs), sky.sh (four), darkened.sh (two), coarse-look.sh (two) |
+| S5, S7 | frames.sh and every frames_run user: frame.sh, frame-unsynced.sh, frame-players.sh (ten runs), crowd.sh, dig.sh, doll-grounded.sh, glow.sh (ten runs), sky.sh (four), darkened.sh (two), coarse-look.sh (two) |
 | S8 | pitch.sh, walkers.sh, action.sh (frames_shoot, frames_seat), first-person.sh, ui-screen.sh, play.sh (the shot and `mise run run`) |
 
 Stays shell (glue that runs things in a line, D-SW75FPCZYXXXX77O): scenarios.sh, world.sh, trial.sh, test.sh,
-deploy.sh, bundle.sh, budget.sh's step runner and fd 9 wrappers, env.sh's paths. bundle-run.sh stays until step 3
-(B-4O4VMLQQ3L2N3C5S); each step here edits its case table so every run keeps its name. kill_tree stays with it.
+deploy.sh, bundle.sh, unit-test.sh, ui-test.sh, budget.sh's step runner and fd 9 wrappers, env.sh's paths, its
+wine_runner and variant_runner (unit-test.sh and ui-test.sh run the windows variant through them), and
+display_needed (bundle-run.sh, scenarios.sh and trial.sh refuse through it before their first part, until step 3).
+bundle-run.sh stays until step 3 (B-4O4VMLQQ3L2N3C5S); each step here edits its case table so every run keeps its
+name and its arguments. kill_tree stays with it. scenarios, scenario-world, world and the trials stay shell runs.
+
+## Rules every step keeps
+
+- One coder run and one review; the merge stands alone with CI green (linux, windows, windows-run) and deletes
+  the shell it replaces.
+- Evidence: the suite's step lines from a local unmeasured run before and after for the steps it touches, and
+  check's and analysis's totals before and after.
+- Every caller of what it deletes is edited in the same merge: bundle-run.sh's cases, test.sh, scenarios.sh,
+  ci.yml, mise-tasks, measure-test.sh's cases, the harness's own tests, and code and content comments. Before
+  review the coder runs `rg` for each deleted script and function over the whole tree, .work included, and lists
+  what remains: records go to the lead to repoint (Records, below), open units' documents to their owners;
+  dated review files are history and stay.
+- A moved run's arguments stay as bundle-run.sh takes them today: `frame [ticks [set]]`,
+  `frame-unsynced [ticks|set]`, `crowd [actors]`, `dig [ticks]` (and its `builds:` line), `ui-screen [frames]`,
+  `shot [path]`; every other run refuses arguments.
+- Guards (hang deadlines) come from where Q4 says, in every step that moves a process with a guard; a moved
+  run carries no literal guard.
+- The supervisor's waits poll their child (`try_wait`, or `waitpid` with WNOHANG) with the deadline and the
+  signal flag, as std's blocking `wait` retries an interrupted call and would not see a signal. Children are
+  spawned from the main thread, as the parent-death signal fires when the spawning thread ends. A stamped run
+  adopts orphans (`sys::adopt_orphans`) and reaps every child before its stamp ends, so their CPU counts as the
+  run's own, not as other processes'.
+- Check stays within 60 s with the crate growing: the harness's new integration tests share one test binary
+  (L-N4C5LEJ6XSARLJVV), every wall read in a test carries its `// wall: guard` or `// wall: pace` mark, and the
+  signal and start-failure tests synchronize over FIFOs with short grace overrides, as tests/supervise.rs does,
+  never on second-scale sleeps.
 
 ## Steps
 
-Each step is one coder run and one review, merges alone with the suite green on CI (linux, windows, windows-run),
-and deletes the shell it replaces in the same merge. Each step's Evidence carries the suite's step lines from a
-local unmeasured run before and after for the steps it touches, and check's and analysis's totals before and after.
-
-Order and parallelism: S1 and S6 first, in parallel (no shared file but bundle-run.sh's case table, a one-line
-merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8, then S9.
+Order and parallelism: S1 and S6 first, in parallel; they share main.rs's USAGE, bundle-run.sh and
+measure-test.sh (different cases), so the second to merge rebases. Then S2 and S3 in parallel, then S4 and S5 in
+parallel, then S7, then S8, then S9.
 
 - [ ] **S1. The supervisor, and client-test on it.**
   - Moves: scripts/client-test.sh, whole, behaviour unchanged (same sets, same scenarios), so the port is diffable.
@@ -36,28 +63,40 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
       `PR_SET_PDEATHSIG` in the child before exec (each with its SAFETY reason, as sys.rs already holds).
     - `process`: one type that starts a child in a group of its own and owns it, ending and reaping the group on
       drop, on a panic and on a caught signal, with a deadline in place of `timeout`.
-    - One wait for a log line with a deadline that also stops once the process has ended, and on failure says
-      what the log held (CR-stripped, for wine).
+    - One wait for a log line with a deadline that stops at once when its process ends first, and on failure
+      says what the log held (CR-stripped, for wine).
     - A log emptied before its process starts (log_fresh's rule), and a server's data folder removed with it.
     - `server`: one start (variant, content set, sessions, address, data, guard) that returns the address from
       the `listening` line, one end that checks the `sessions:` line, and one headless player join.
-    - The subcommand per Q1/Q2: `harness run client-test <linux|asan|windows>`.
-  - Paths: the harness takes the binaries' and content's places from what env.sh's `harness` hands it, the
-    layout under MORK_OUT, with a checkout test holding the two together and an Agreements row in PILLARS.md, so
-    the layout keeps one home per language and a test where the two meet.
+    - The wine runner for the windows variant, the same command line as env.sh's wine_runner, held to it by the
+      layout test below.
+    - `harness run client-test <linux|asan|windows>` (Q1, Q2).
+  - Adds mise-tasks/harness (Q2), mode 100755, which sources env.sh and calls its `harness`, with no
+    `depends = ["build"]` so CI's Scenarios step reuses the Test step's build.
+  - Paths: env.sh's `harness` hands the harness the folders it has already resolved (MORK_OUT, CARGO_TARGET_DIR,
+    MORK_RUN_DIR) along with MORK_ROOT, so the layout's derivation keeps one home (env.sh) and a bundle, which
+    sets MORK_OUT and unsets CARGO_TARGET_DIR, reaches its own binaries. A checkout test (checkout.rs) holds what
+    the harness reads under them (the variants' binaries, the compiled content, the wine runner, and the `-data`
+    and `-player` suffixes deploy.sh and trial.sh leave out of fetched logs) to env.sh's, with an Agreements row
+    in PILLARS.md.
   - Proved by:
     - unit tests of the line wait (a line already there, one that comes late, never, a process that ended first);
     - an integration test in the manner of tests/supervise.rs: the harness over a stand-in that leaves a
       grandchild, signalled mid-run with each of HUP, INT and TERM, leaves nothing running, exits 128+n, and
       writes no verdict;
     - a start that fails says why, with the log;
-    - the suite's "client linux" and "client asan" steps, and `MORK_WINE=1` once locally for the windows
-      variant, in Evidence.
+    - the suite's "client linux" and "client asan" steps, and `MORK_WINE=1` locally for the windows variant and
+      unit-test.sh's and ui-test.sh's windows runs, in Evidence (CI runs no wine client-test);
+    - measure-test.sh's deploy cases (`deployed_with`), which deploy client-test to a stand-in bundle: its
+      stand-in harness answers `run client-test` itself (writes the run's log, exits TEST_DEPLOY_STATUS) and
+      forwards every other call to this checkout's harness, as its client-test.sh stand-in did.
     - The harness's own tests start no real server (stand-ins only), so server/tests/servers.txt is untouched and
       the real binaries are proved by the suite's scenario steps.
-  - Deletes: scripts/client-test.sh, and env.sh's wine_runner and wine_path, whose only user it was.
-  - Edits: test.sh's two or three steps, bundle-run.sh's `client-test` case, PILLARS.md's Agreements rows that name
-    client-test.sh, and server/tests/support/mod.rs's comment.
+  - Measures, per Q5: the harness's cold and warm dev build and its release build on the measuring host, as the
+    baseline the slice is judged against at S9.
+  - Deletes: scripts/client-test.sh and env.sh's wine_path, its only user's.
+  - Edits: test.sh's client steps, bundle-run.sh's `client-test` case, PILLARS.md's Agreements rows that name
+    client-test.sh, server/tests/support/mod.rs's comment.
   - Suite time: low. Two undrawn steps of about 7 s each, whose time is the server's and the clients'. The line
     wait polls finer than the shell's 0.1 s, so they should not grow. CI's 105 s hold covers them.
 
@@ -66,10 +105,13 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
   - Scenarios: each scenario names its set at the start. Those about how a session starts and ends run on `test`
     or an overlay of it (D-AMIDXHPWYNKEHYTE). Those that check the base world stay on base, with the reason beside
     them. The overlays it needs are written as overlays of test (short view distance, one seat, a short idle
-    timeout); test-skewed is there already.
-  - Guards: each process's guard comes from where Q4 says, and no literal `60` stays.
-  - Proved by: the client steps green on linux and asan; content.sh compiles the overlays; base-only overlays that
-    no longer have a user are deleted, or kept with the user named.
+    timeout); test-skewed is there already. short-view-distance's header names each of its users that stays
+    (windows-stage.sh and CI's windows-run among them), so no later cleanup deletes it from under them.
+  - Guards: per Q4, every client and server process in client-test, the background `full` server that spans the
+    scenarios after it included.
+  - Proved by: the client steps green on linux and asan, and `MORK_WINE=1` locally (the windows-only APPDATA
+    visit changes content here); content.sh compiles the overlays; base-only overlays that no longer have a user
+    are deleted, or kept with the user named.
   - Deletes: the base overlays only client-test used, if any (one-seat, scenario: checked at the step).
   - Suite time: low, likely down: test content is smaller than base, so joins and visits fill sooner.
 
@@ -85,20 +127,23 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
     - the close by `window-close`; the no-assets working folder.
   - Reads: window-play's ticks and tick rate are read from the compiled set's JSON with serde_json, not `sed`, and
     its profile through profile.rs in-process.
+  - Guards: per Q4; window-play's client stays for its hold, which its guard counts.
   - Proved by:
     - unit tests of the xrandr and display-line readers and of the render path's text;
     - the suite's "window without assets" and "window play" drawn steps green;
-    - window-smoke's client log read through the harness's report reader, which holds the client's report lines
-      and the reader together (the design's "Held together by tests"), the first half of S5's agreement.
-  - Deletes: window-smoke.sh, window-play.sh.
+    - window-smoke's client log read through trial/logs.rs's reader, which S5 widens to the one report reader.
+  - Deletes: window-smoke.sh, window-play.sh, and env.sh's window_close (their two were its only users).
+  - Edits: PILLARS.md's Agreements row (capi's profile ↔ the harness's, proved by window-play).
   - Suite time: low. 14 s and 4 s of drawn steps; their waits on shot lines and the playable mark poll finer;
     window-play's hold is the content's ticks, unchanged.
 
 - [ ] **S4. window-ui on the harness.**
   - Moves: scripts/window-ui.sh (its serve, ended and fail become S1's server start and end and S3's window).
+  - Guards: per Q4, the `changed` server that serves three windowed clients in turn on one session included.
   - Proved by: the "window ui" drawn step green, every shot it checks present; L-G43VZPUGZADF4NJD and
     L-BYCWSZLDV5GKW3NJ's points kept.
   - Deletes: window-ui.sh.
+  - Closes: B-T3TEPUFKCBJGZE7B by construction, as every suite step now reaps the servers it ends.
   - Suite time: low to medium. At 31 s it is the suite's longest scripted step and is serial visits; the port
     keeps them serial. A parallel split is a backlog candidate, not this step (Harvest).
 
@@ -112,8 +157,9 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
     parser of the format, and a subcommand frames.sh's frames_judge calls (`harness frames judge …`) until S7
     removes its caller.
   - Proved by: measure-test.sh's frames_judged cases and frames_unsynced_gates cases become unit tests, mapped one
-    by one in Evidence (as step 1 mapped stamp-test's); the report reader against a real client log (S3's
-    window-smoke check); CI's Scenarios step green (it runs the check runs).
+    by one in Evidence (as step 1 mapped stamp-test's); window-smoke's client log read through the one reader, its
+    `memory … frozen:`, `untimed gpu frames:`, `shot:` and `display:` lines included, which holds client/src's
+    report lines and the reader together, with an Agreements row in PILLARS.md; CI's Scenarios step green.
   - Deletes: those functions from frames.sh and their cases from measure-test.sh.
   - Suite time: likely down. The "measurement glue" step (about 10 s) loses its frame-judging cases to unit tests
     that cost milliseconds.
@@ -122,37 +168,44 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
   - Moves: bundle-run.sh's lists (runs, measurements, drawn, recorded).
   - Adds: one table in the harness, each run with its name, whether it measures, whether it draws, whether the
     store keeps it, and (once moved) how it runs. `harness runs <--list|--measurements|--drawn|--recorded>` answers
-    for bundle-run.sh, and budget.sh's budget_run_measures asks the harness. B-4KMG5G4TFWBF2BCX is met as the moved
-    runs are: a moved run that draws says so where it opens its window.
-  - Proved by: unit tests of the table's answers; measure-test.sh's `measures` rows unchanged and green;
-    checkout.rs's CI tests.
-  - Deletes: the lists from bundle-run.sh.
-  - Records: D-C7EIVDWGT2AQC2Z7 is superseded or edited, per Q3.
+    for bundle-run.sh, and budget.sh's budget_run_measures asks the harness.
+  - Proved by: unit tests of the table's answers, among them that a run taken out of the measurements neither
+    waits nor is judged, replacing measure-test.sh's `reclassed` cases (which override bundle-run.sh's
+    `--measurements` and so no longer reach the answer); measure-test.sh's `measures` rows green; checkout.rs's
+    CI tests.
+  - Deletes: the lists from bundle-run.sh, and measure-test.sh's `reclassed` cases.
+  - Edits: PILLARS.md's Agreements row for bundle-run.sh ↔ the harness.
+  - Records: D-C7EIVDWGT2AQC2Z7 superseded, D-EO3FNQ5PABCIKKM3's "lists remain bundle-run.sh's until step 3"
+    amended (structural, so on the owner's Q3 answer).
   - Suite time: none (measure-test's rows ask the harness's binary, 3 ms a call).
 
 - [ ] **S7. The frame runs on the harness.**
-  - Moves: frames.sh's frames_run, frames_shoot, frames_seat and the seats' liveness, and every frames_run user:
-    frame, frame-unsynced, frame-players (players, eyes, walk, beam, beam-night, beam-glow, beams, beams-coarse,
-    beam-near, beam-glow-near, with frames_walk_gates), crowd, dig, doll-grounded, glow (ten sets), sky (four),
-    darkened (two, the inverted pass), coarse-look (two).
-  - Adds: the frames runner, which settles what can end a run before its stamp begins, waits through the gate
-    in-process (run-wait, stamp begin and end, run-verdict), starts the server, its seats and the windowed client
-    through S1 and S3, and judges by S5; the runs as entries of the table (Q1).
+  - Moves: frames.sh's frames_run and the seats' liveness, and every frames_run user: frame, frame-unsynced,
+    frame-players (players, eyes, walk, beam, beam-night, beam-glow, beams, beams-coarse, beam-near,
+    beam-glow-near, with frames_walk_gates), crowd, dig, doll-grounded, glow (ten sets), sky (four), darkened (two,
+    the inverted pass), coarse-look (two).
+  - Adds:
+    - the stamped-run gate (run-wait, stamp begin and end, run-verdict, in-process), which settles what can end a
+      run before its stamp begins; S8's ui-screen, shot and evidence runs share it;
+    - the frames runner on top of it, which starts the server, its seats and the windowed client through S1 and
+      S3 and judges by S5; the runs as entries of the table (Q1), guards per Q4.
   - Callers:
-    - the trial driver's rung table (trial/rung.rs `script`) runs `harness run crowd` and `frame-unsynced` as its
-      child, not the shell scripts;
-    - scenarios.sh's parts, ci.yml's Scenarios step, mise-tasks/frame and bundle-run.sh's cases call the runs by
-      name (Q2).
+    - the trial driver's rung table (trial/rung.rs `script`) runs the harness's own `run crowd` and
+      `run frame-unsynced` as its child, not the shell scripts; tests/trial.rs keeps proving the driver (its rungs,
+      a void rung run again, a leftover grandchild) without a client by handing the driver a stand-in rung command
+      through the driver's library entry, not through a test-only variable read in production;
+    - scenarios.sh's parts, ci.yml's Scenarios step for these runs, mise-tasks/frame and bundle-run.sh's cases
+      call the runs by name (Q2).
   - Proved by:
-    - unit tests of each run's definition and of the runner's order (nothing fails a stamped run between its
-      stamp's begin and end; a start that fails reaches the verdict, D-V5L3RY3OGNJDL3DT);
-    - measure-test.sh's remaining frames cases (start failures reach the verdict) as integration tests over
-      stand-in binaries;
+    - unit tests of each run's definition and of the gate's order (nothing fails a stamped run between its stamp's
+      begin and end; a start that fails reaches the verdict, D-V5L3RY3OGNJDL3DT);
+    - measure-test.sh's `started` cases for frame and frame-players and its frames_run grep as harness integration
+      tests over stand-in binaries;
     - CI's Scenarios step green;
     - one `mise run deploy <unit> scenarios` on the reference machine, judged, whose parts frame-unsynced,
       frame-players and frame-eyes are moved runs, so the bundle's release harness is proved end to end.
   - Deletes: frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, dig.sh, doll-grounded.sh, glow.sh, sky.sh,
-    darkened.sh, coarse-look.sh, and frames.sh's frames_run, frames_judge and S5's `frames judge` subcommand.
+    darkened.sh, coarse-look.sh, frames.sh's frames_run and frames_judge, and S5's `frames judge` subcommand.
     frames.sh keeps only frames_shoot and frames_seat for pitch, walkers and action until S8 (Q8).
   - Suite time: low. The suite runs none of these; measure-test loses its frames cases. Analysis time drops as
     shellcheck stops following frames.sh into env.sh for ten scripts (check-speed measured about 17.6 CPU-s of
@@ -164,19 +217,27 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
 - [ ] **S8. The rest: the evidence runs, ui-screen and play; env.sh's process layer goes.**
   - Moves: pitch.sh, walkers.sh, action.sh (one seating mechanism, which closes B-FAVMUAPB7MRZ6YTC), first-person.sh,
     ui-screen.sh, and play.sh's shot and its `mise run run` play.
-  - Behaviour: the evidence runs take the stamp and the gate or not, per Q6.
+  - Behaviour, per Q6: pitch, walkers and action (one 300-tick visit each) run on the frames runner;
+    first-person (eight short visits against eight servers) and ui-screen and the shot take the stamped-run gate
+    without the frames gates, whose untimed-frame share is sized for hundreds of frames. Guards per Q4.
   - Deletes:
     - frames.sh, and the six scripts;
     - env.sh's server_start, server_end, server_log_address, log_fresh, server_data, player_folder,
-      player_join_seconds, player_join, window_fresh, window_client, window_close, display_in_use, display_mode,
-      display_refresh_hz, gpu_power, xvfb_render_path (test.sh's use moves to the harness's name for it) and
-      process_stop.
-    - stop_on_exit and remove_on_exit stay while measure-test.sh, prune-builds-test.sh, sizes.sh and the lints use
-      them: they are glue's cleanup, not supervision.
-  - Edits: mise-tasks/shot and mise-tasks/run.
-  - Proved by: CI's Scenarios step and the suite green; `mise run shot` locally with MORK_SOFTWARE_RENDER=1; rg
-    finds no start of a server, a client or Xvfb under scripts/ or mise-tasks/ but bundle-run.sh's.
-  - Suite time: none directly (the suite runs none of them). analysis drops further with env.sh's lines.
+      player_join_seconds, player_join, window_fresh, window_client, display_in_use, display_mode,
+      display_refresh_hz, gpu_power, xvfb_render_path and process_stop. test.sh asks the harness for Xvfb's render
+      path, which it hands to `harness stamp-end`, so the text has one home.
+    - Stay: display_needed (bundle-run.sh, scenarios.sh, trial.sh, until step 3); stop_on_exit and remove_on_exit,
+      glue's cleanup for measure-test.sh, prune-builds-test.sh, sizes.sh and the lints.
+  - Edits: bundle-run.sh's cases (pitch, walkers, action, first-person, ui-screen, shot), scenarios.sh's ui-screen
+    part, ci.yml's Scenarios lines for pitch, walkers, action and first-person, mise-tasks/shot and run, and
+    measure-test.sh: its `. frames.sh`, its render-path grep, its display refusal of play.sh, and its `started`
+    cases for play.sh and ui-screen.sh, which move to the harness's integration tests beside S7's.
+  - Proved by: CI's Scenarios step and the suite green; `mise run shot` and the ui-screen run locally with
+    MORK_SOFTWARE_RENDER=1; a judged `mise run deploy <unit> scenarios` on the reference machine, all five parts of
+    it now moved; `rg` finds no start of a server, a client or Xvfb under scripts/ or mise-tasks/.
+  - Closes: B-4KMG5G4TFWBF2BCX (if S6 ran), as every run that opens a window now does so through the table, which
+    checks its drawn bit there, and a unit test ties scenarios and the trials to whether any of their parts draws.
+  - Suite time: none directly (the suite runs none of them). Analysis drops further with env.sh's lines.
 
 - [ ] **S9. The slice's measurements and close.**
   - No code.
@@ -184,8 +245,7 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
     - one counted `mise run suite-measure` on the measuring host, its step lines in Evidence (AGENTS.md, Adding a
       test, item 5), within 151 s;
     - check and analysis on CI within 60 s each, against their values at 3298c05b;
-    - the harness's cold and warm dev build and release build against D-SW75FPCZYXXXX77O's ceiling, where Q5
-      says.
+    - the harness's cold and warm dev build and release build, judged against the ceiling where Q5 says.
   - Records: every record that cites a deleted script or function is repointed (the lead, per merge: Records,
     below); `dp check` clean.
   - Harvest, then finalize.
@@ -193,25 +253,35 @@ merge). Then S2 and S3 in parallel, then S4 and S5 in parallel, then S7, then S8
 ## Records the plan touches
 
 The lead repoints these on main in the merge that moves the code they name (AGENTS.md, Where unit records are
-edited). Found by `rg` over .work/decisions, .work/learnings, PILLARS.md, AGENTS.md, ci.yml and
-server/tests/support at 3298c05b, plus the design's Step 2 list.
+edited). Found by `rg` over .work (records of every kind and open units), PILLARS.md, AGENTS.md, ci.yml, code and
+content at d07ff4d7, plus the design's Step 2 list. Each step's own `rg` (Rules) catches what lands meanwhile.
 
 | Step | Records and files to repoint |
 |---|---|
-| S1 | L-MVCDRJGC2CP2SOMY (client-test half), L-S4C73MZL6PXGSMAZ, PILLARS.md Agreements (client-test.sh's two rows), server/tests/support/mod.rs's crash-scenario comment |
-| S2 | none beyond S1's (D-AMIDXHPWYNKEHYTE is met, not changed) |
-| S3 | L-YWYPHZCRLS5MYCWW and L-U6YTNNKJWH5T6HJW (window_close), L-YRNJK3TXR3K7JSKU (window-play half), L-QVANECC5AZS4TZCJ (log_fresh), PILLARS.md Agreements (window-play.sh reads the profile) |
-| S4 | L-G43VZPUGZADF4NJD, L-BYCWSZLDV5GKW3NJ, L-U66MKZ6KWRNXYS3O, L-YRNJK3TXR3K7JSKU (window-ui half) |
-| S5 | D-5Z5Q2DZOX7OJWKY5 (frames_unsynced_gates, frames_present_allowance_us, measure-test.sh#paced), D-XDQ52J3CWCCNGQVL (frames_checked), D-4DCUEZRCVRYPM5K4 (frames_judge), L-OZNIB5CZTFPYQMXY, L-EDMZOHMXVC3V3ADM (measure-test's fixed-tick stamps) |
-| S6 | D-C7EIVDWGT2AQC2Z7 (per Q3), D-V5L3RY3OGNJDL3DT and D-NBONQOCRU2UWE2FN (budget.sh#budget_run_measures), D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK, B-4O4VMLQQ3L2N3C5S's note, B-4KMG5G4TFWBF2BCX |
-| S7 | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-FH5GKM55Y3M6E3HQ, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh), ci.yml's Scenarios step |
-| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh, #display_needed if it moves), D-NBONQOCRU2UWE2FN and D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, B-FAVMUAPB7MRZ6YTC (met), B-HYBVQ3IN6YLZISO6 (per Q6) |
-| S9 | D-SW75FPCZYXXXX77O's Consequences ("until they land, the process layer, the scenarios and bundle-run stay shell" narrows to bundle-run) |
+| S1 | L-MVCDRJGC2CP2SOMY (client-test half), L-S4C73MZL6PXGSMAZ, L-FKDX656PBBRZCNXK and L-2XJVQS2LZWAM7ALV (the wine runner now has two holders), PILLARS.md Agreements (client-test.sh's rows, the new layout row), server/tests/support/mod.rs's crash-scenario comment, content/sets/one-seat's header |
+| S2 | content/sets/short-view-distance's header (D-AMIDXHPWYNKEHYTE is met, not changed) |
+| S3 | L-YWYPHZCRLS5MYCWW and L-U6YTNNKJWH5T6HJW (window_close), L-YRNJK3TXR3K7JSKU (window-play half), L-QVANECC5AZS4TZCJ (log_fresh), PILLARS.md Agreements (window-play reads the profile), profile.rs's comment |
+| S4 | L-G43VZPUGZADF4NJD, L-BYCWSZLDV5GKW3NJ, L-U66MKZ6KWRNXYS3O, L-YRNJK3TXR3K7JSKU (window-ui half), B-T3TEPUFKCBJGZE7B (closed) |
+| S5 | D-5Z5Q2DZOX7OJWKY5 (frames_unsynced_gates, frames_present_allowance_us, measure-test.sh#paced), D-XDQ52J3CWCCNGQVL (frames_checked), D-4DCUEZRCVRYPM5K4 (frames_judge), D-ECQHIVSISCPWTPCY (frames.sh), L-OZNIB5CZTFPYQMXY, L-EDMZOHMXVC3V3ADM, PILLARS.md Agreements (client report lines ↔ the reader), trial/logs.rs's and client/src's report-line comments (report.h, measure.h, walk_report.h, display.h) |
+| S6 | D-C7EIVDWGT2AQC2Z7 (superseded, per Q3), D-EO3FNQ5PABCIKKM3 (structural, amended per Q3), D-V5L3RY3OGNJDL3DT and D-NBONQOCRU2UWE2FN (budget.sh#budget_run_measures), D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK, B-4O4VMLQQ3L2N3C5S's note, PILLARS.md Agreements (bundle-run.sh's row), budget.sh's comments |
+| S7 | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-FH5GKM55Y3M6E3HQ, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh), ci.yml's Scenarios step, trial/plan.rs's and trial/rung.rs's comments, scenarios.sh's and trial.sh's comments, content/sets headers naming the frame scripts, core/src/content/view.rs's and client.rs's comments, window_main.c's and window_close_main.c's comments |
+| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh), D-NBONQOCRU2UWE2FN (play.sh, and its Consequences sentence on the unstamped evidence runs, per Q6), D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, B-FAVMUAPB7MRZ6YTC (met), B-HYBVQ3IN6YLZISO6 (per Q6), B-4KMG5G4TFWBF2BCX (met, if S6 ran), build.sh's comments, content/sets/first-person's header |
+| S9 | D-SW75FPCZYXXXX77O's Consequences: "until they land, the process layer, the scenarios and bundle-run stay shell" narrows to bundle-run, and the ceiling's home becomes Q5's |
+
+Backlog items whose text names a moved script, to be reworded by the lead in the merge that moves it (their work
+stands): B-Z66SR4LIKVJH2G75, B-M2226Y2YATSJREK5, B-RFY5V7LOMCFXGAT7, B-N76FUYA3BOUDAMV3, B-CIRWSNYZCCMJIJB7,
+B-BCBM5NPZW5TPH7GH, B-ZMJ5UBTQ43G7MLIE, B-TIMYKHMIKQH7BFTO, B-NDUF6IGMNBTIMFDF, B-6PXRH67DW35AI4PP,
+B-7DFWEFYU63FJGLLT, B-U6JXC36C2ZSQVE4V, B-DFD5E7ISSGPXTMQH, B-DA4DK4U6PXFMSSZW, B-X2VESL2KXKIBHGN4.
+
+Open units whose documents name a moved script, told by the lead when it moves: slice/test-shape (DESIGN.md),
+slice/avatar, slice/predict-build, slice/predict-walk, task/devtools-keys, task/devtools-tracer,
+task/walk-report-core, and the project's STATE.md.
 
 Checked and unchanged: D-K5AJIJIXNXIMPVTI and D-SW75FPCZYXXXX77O cite env.sh#harness, which stays;
 D-KMHXC6H3SEWTS7QP, L-HSRKGEAM5EU2C7AR and L-ILEDGQERSJCQIG42 cite env.sh's paths, which stay;
 L-DC3NCOM2VDYIVQR5, L-FXJDTYU3CTE6LPPL, L-OWVC7D42TOTTMAQK and D-PWALBU6IOERJVPIA cite bundle-run.sh, which is
-step 3's; L-V5YNDBTIY4ZU74UM cites measure-test.sh's lock cases, which stay.
+step 3's; L-V5YNDBTIY4ZU74UM cites measure-test.sh's lock cases, which stay. Dated review files under
+milestone/shared-world are history.
 
 ## Open questions for the owner
 
@@ -226,45 +296,54 @@ Each with its options, the recommendation first. None is decided here.
    - One-line shell scripts per run kept as entry points: no change for callers, but a dozen scripts that do
      nothing but name arguments.
 2. **Q2. How a checkout runs a moved run (CI's Scenarios step, mise-tasks/frame, shot and run, a person).**
-   - **Recommended: a mise task `harness` that sources env.sh and calls its `harness`**
+   - **Recommended: a mise task `harness`, added in S1, that sources env.sh and calls its `harness`**
      (`mise run harness -- run doll-grounded`). env.sh's function stays the one way to the harness, and run names
      stay bundle-run.sh's.
    - An executable `scripts/harness.sh`: the same without mise, a second entry beside the function.
    - A mise task per run: many small tasks that drift from the run table.
 3. **Q3. bundle-run.sh's lists (runs, measurements, drawn, recorded): move them into the harness now (S6), not in
    step 3.** A run that is a harness process must know in-process whether it measures. D-C7EIVDWGT2AQC2Z7 rules
-   out the harness reading bundle-run.sh's lists.
-   - **Recommended: move them now (S6),** superseding D-C7EIVDWGT2AQC2Z7 (or editing its Consequences); the
+   out the harness reading bundle-run.sh's lists, and structural D-EO3FNQ5PABCIKKM3 says they stay there until
+   step 3.
+   - **Recommended: move them now (S6),** superseding D-C7EIVDWGT2AQC2Z7 and amending D-EO3FNQ5PABCIKKM3; the
      harness is then the lists' one source and budget.sh asks it. Step 3 keeps bundle-run's process tree.
-     B-4KMG5G4TFWBF2BCX is closed by construction.
+     B-4KMG5G4TFWBF2BCX closes at S8, once every window opens through the table.
    - Keep them in bundle-run.sh until step 3; every caller of a moved run hands it `measures` or `nothing`: keeps
-     the decision, but the trial driver, scenarios.sh, CI and the mise tasks each compute the word first, or a
+     both decisions, but the trial driver, scenarios.sh, CI and the mise tasks each compute the word first, or a
      shell wrapper per measured run stays to do it.
    - Let the harness run `bundle-run.sh --measurements` until step 3: smallest change, against
      D-C7EIVDWGT2AQC2Z7's reason (a second reader of a shell script's output).
-4. **Q4. Where a scenario process's guard (hang deadline) comes from, in place of client-test's and window-ui's
-   `timeout 60`.**
-   - **Recommended: from content, plus one named margin.** The client's guard is the set's own visit timeout
-     plus a named start-up margin in the harness, and a server's is the sum of its sessions' guards. A content
-     retune then moves its guard with it.
-   - One suite limit in mise.toml (e.g. a scenario guard in seconds) beside the suite's other limits: one knob,
-     but one figure for very different visits.
+4. **Q4. Where a scenario process's guard (hang deadline) comes from, in place of the literal 60, 150 and 180 s
+   in client-test, the window scripts and the evidence runs.**
+   - **Recommended: from content, plus one named margin.** A client's guard is its set's visit timeout for each
+     join or forget attempt it makes, plus its ticks over the tick rate (or its hold), plus the margin; a seated
+     client that runs until stopped is guarded by its watcher's span. A server's guard is the guards of the
+     visits it spans, in order, plus the set's idle timeout, not its session count times one visit (window-ui's
+     `changed` serves three clients on one session; client-test's `full` spans three scenarios). A content
+     retune then moves its guards with it. Applied in S1 to S4, S7 and S8.
+   - One suite limit in mise.toml (a scenario guard in seconds) beside the suite's other limits: one knob, but
+     one figure for very different processes, sized for the slowest (wine, asan on a loaded host).
    - A named constant per scenario in the harness: explicit, but the restating of content B-MAD5VM4UTP2MHXDP
      names as the problem.
-5. **Q5. The harness build ceiling (dev cold 10 s, warm 2 s, release cold 15 s): where to measure it, as the
-   machine it was first measured on is now the reference machine, which builds nothing (D-RU5OXNOXJ2EKDEIZ).**
-   - **Recommended: on the measuring host, once at S9,** as a data point under the measuring host's lock beside
-     the suite's measured run; the ceiling stands as stated.
-   - On the build host under `flock -s`, as step 1 did when the build host was that machine: no extra trip, but a
-     loaded host.
+5. **Q5. The harness build ceiling (dev cold 10 s, warm 2 s, release cold 15 s): where it is judged, as the
+   machine it was set on is now the reference machine, which builds nothing (D-RU5OXNOXJ2EKDEIZ).**
+   - **Recommended: the measuring host becomes its judged home** (D-SW75FPCZYXXXX77O edited): a baseline at S1
+     and the judged reading at S9, each in a temporary target folder outside the checkout, under the measuring
+     host's exclusive lock after the quiet wait. If the S1 baseline is already over (the crate has grown well
+     past step 1's, serde_json included), the ceiling is reviewed against it, keep-then-review as
+     D-P3OJF4OCK3VFPXCE did for the suite.
+   - The build host under a shared lock, as step 1 did: no extra trip, but its load voids the timing
+     (D-P3OJF4OCK3VFPXCE).
    - Not measured unless the crate gains a dependency: cheapest, but the crate roughly doubles in this slice.
 6. **Q6. The evidence runs that draw (pitch, walkers, action, first-person) keep no stamp and never reach the
-   renderer check (B-HYBVQ3IN6YLZISO6). Once they share the frames runner (S8), do they take the stamp and the
-   gate?**
-   - **Recommended: yes, by construction.** One runner, one path. On a named display whose GL is a software
-     renderer they are refused as doll-grounded already is. CI keeps MORK_SOFTWARE_RENDER=1, which stays allowed.
-     It changes D-V5L3RY3OGNJDL3DT's Consequences sentence on the unstamped runs.
-   - No: S8 keeps them unstamped through a flag of the runner, and B-HYBVQ3IN6YLZISO6 stays open.
+   renderer check (B-HYBVQ3IN6YLZISO6; D-NBONQOCRU2UWE2FN's Consequences). Once they are harness runs, do they
+   take the stamp and the gate?**
+   - **Recommended: yes, through the stamped-run gate they share with ui-screen and the shot;** pitch, walkers
+     and action also take the frames runner (one long visit each), first-person does not (eight short visits,
+     where the frames gates' untimed-frame share would fail on start-up frames alone). On a named display whose
+     GL is a software renderer they are refused as doll-grounded already is; CI keeps MORK_SOFTWARE_RENDER=1,
+     which stays allowed. D-NBONQOCRU2UWE2FN's sentence on them changes.
+   - No: they stay unstamped through a flag of the runner, and B-HYBVQ3IN6YLZISO6 stays open.
 7. **Q7. A run ended by a signal: the harness now catches HUP, INT and TERM.**
    - **Recommended: keep today's rule, not judged** (D-4DCUEZRCVRYPM5K4); the harness ends and reaps its groups and
      exits 128+n with no verdict.
@@ -278,15 +357,19 @@ Each with its options, the recommendation first. None is decided here.
 ## Verification
 
 How each success criterion (STATE.md) is shown:
-1. env.sh's process layer gone, and no script starts a server, a client or Xvfb: `rg` at S8's merge, in Evidence.
-2. The scripts deleted and each run reachable by its name: `bundle-run.sh --list` against the harness's table;
-   CI's Scenarios step; the suite.
-3. One supervisor that ends and reaps on drop, panic and signal: S1's integration test, by name.
-4. client-test's sessions on test content, its guards from Q4's source: S2's diff and green client steps.
+1. env.sh's process layer gone, and nothing under scripts/ or mise-tasks/ starts a server, a client or Xvfb:
+   `rg` at S8's merge, in Evidence.
+2. The moved scripts deleted and each moved run reachable by its name: `bundle-run.sh --list` against the
+   harness's table; CI's Scenarios step; the suite.
+3. One supervisor that ends and reaps on drop, panic and signal, and a line wait that stops when its process
+   ends: S1's integration and unit tests, by name.
+4. client-test's sessions on test content, and no literal guard in any moved run: S2's diff and green client
+   steps; `rg` for `timeout` and literal guards in the moved runs at S8.
 5. Suite, check and analysis within budget at every merge and measured at the end: each merge's CI run id; S9's
    counted suite-measure step lines; check and analysis totals before and after.
 6. The frame judgement's cases as unit tests, mapped one by one, and the report reader held to the client's lines:
    S5's Evidence.
-7. The bundle's release harness runs a moved measured run: S7's judged deploy of `scenarios`.
-8. Harness build within its ceiling: S9, where Q5 says.
-9. Records repointed: `dp check` clean and `rg` finds no record that cites a deleted script or function.
+7. The bundle's release harness runs the moved scenarios parts: S7's and S8's judged deploys of `scenarios`.
+8. Harness build within its ceiling: S1's baseline and S9's reading, where Q5 says.
+9. Records repointed: `dp check` clean and `rg` finds no record, open unit, PILLARS.md, AGENTS.md, ci.yml or
+   code or content comment that cites a deleted script or function.
