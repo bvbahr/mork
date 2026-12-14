@@ -94,3 +94,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-14 owner's review-45 call criterion-4 (match-5c): criterion 4 restated to what slice 5c built and D-J6WNW7CWF5FMQ7CZ accepted
 - 2026-12-14 hunt-split-frame (U-AQ4Q2Q27UJXPQC47) merged as eb735bfe and closed: told_actors returns the last complete actors frame
 - 2026-12-14 Review 55 (69e2a060..a45f0812, review-overarching-2026-12-14j.md): 0 Must, 2 Should, 1 Nit; seven decisions raised to structural; finding 1 and nit 3 to B-VR2RH7FYQZKDBDNW; finding 2's records fixed by the lead (CI ids on the project log, S4/S5 evidence and close commits in harness-process, B-T3TEPUFKCBJGZE7B closed as met, devtools-keys and B-C2IJOED4D23UBM3S repointed)
+- 2026-12-14 predict-build (U-MTZREF7D7WPMUOWO) closed: predicted breaks and places drawn at once, judged by the server's own judge; at rtt-100 over the settled window 1 of 49 unjudged, 0 rollbacks; owner judged the feel good

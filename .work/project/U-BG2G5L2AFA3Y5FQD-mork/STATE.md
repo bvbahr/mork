@@ -548,3 +548,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-build frame-build-settled merged (7d95b930); measured frame-build and scenario-world running; merge 1 of 3 since review 55 at a45f0812
 - 2026-12-14 drive: frame-build-settled closed; measured frame-build and scenario-world pass, diagnosis confirmed
 - 2026-12-14 drive: harness-process S7a harness-frame-checks started on neon
+- 2026-12-14 drive: predict-build slice closed (four structural decisions recorded)
