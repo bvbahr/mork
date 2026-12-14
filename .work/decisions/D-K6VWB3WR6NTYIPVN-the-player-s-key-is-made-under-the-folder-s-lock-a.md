@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-08
 read_if:
   - you change how the player's or a server's key is made or stored

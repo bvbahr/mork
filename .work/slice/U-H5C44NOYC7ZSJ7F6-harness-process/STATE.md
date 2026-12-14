@@ -87,6 +87,12 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - Harness build baseline (S1, measuring host, base commit ac11adec, stamped and judged): dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during. S1 merged 693596ec (CI 49325282156): measured suite 122 s of 151 s.
 - S2 (harness-client-test-content) merged 5cf96686 (CI 49337423754): client-test on test content with content-derived guards; measured suite 125 s of 151 s; `MORK_WINE=1` Windows `client-test` 9.4 s.
 - S3 (harness-window) merged 3d2d8195 (CI 49343051962): window-smoke and window-play in the harness; measured suite 120 s of 151 s.
+- S4 (harness-window-ui) merged 556e4160, closed 198fa75f (CI 49354464080): `harness run window-ui` with guards derived from content and its scripted clicks; all 18 checked shots present; measured suite 117 s of 151 s (d6cb2cd6, others 3.9 %).
+- S5 (harness-frames-judge) merged a45f0812, closed 7065d1bc (CI 49356689594): `harness frames judge` and one client report reader (`tools/harness/src/report.rs`) that capi's builds-line test uses; measured suite 113 s of 151 s (c04d3d12, others 2.5 %). measure-test.sh's 21 `frames_judged` and 5 `paced` cases became `tools/harness/src/frames.rs` unit tests:
+  - `frames_judged` 188–213 (8 void-precedence cases) → `frames::tests::frame_judge_voids_measurements_before_client_or_gate_failures`;
+  - `frames_judged` 214–220 and 256–259 (5 evidence and llvmpipe cases) → `frame_judge_leaves_evidence_unjudged_and_enforces_software_renderer_rules`;
+  - `frames_judged` 230–253 (8 memory-at-exit and held-shot cases) → `frame_judge_enforces_memory_at_exit_and_held_shots`;
+  - `paced` 275–280 (5 cases) → `unsynced_gates_allow_presenting_cost_and_catch_limiters_and_vsync`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -148,7 +148,7 @@ parallel, then S7, then S8, then S9.
   - Suite time: low. 14 s and 4 s of drawn steps; their waits on shot lines and the playable mark poll finer;
     window-play's hold is the content's ticks, unchanged.
 
-- [x] **S4. window-ui on the harness.** Merged as `556e4160`.
+- [x] **S4. window-ui on the harness.** Merged as `556e4160` (closed `198fa75f`).
   - Moves: scripts/window-ui.sh (its serve, ended and fail become S1's server start and end and S3's window).
   - Guards: per Q4, the `changed` server that serves three windowed clients in turn on one session included.
   - Proved by: the "window ui" drawn step green, every shot it checks present; L-G43VZPUGZADF4NJD and
@@ -158,7 +158,7 @@ parallel, then S7, then S8, then S9.
   - Suite time: low to medium. At 31 s it is the suite's longest scripted step and is serial visits; the port
     keeps them serial. A parallel split is a backlog candidate, not this step (Harvest).
 
-- [x] **S5. The frame runs' judgement in the harness.** Merged as `a45f0812`.
+- [x] **S5. The frame runs' judgement in the harness.** Merged as `a45f0812` (closed `7065d1bc`).
   - Moves the judgement first and the supervision after, as step 1 did with the stamp, so each step stays one
     coder run.
   - Moves: frames.sh's frames_judge's window reasons, frames_gates, frames_held, frames_checked,
@@ -285,7 +285,7 @@ content at d07ff4d7, plus the design's Step 2 list. Each step's own `rg` (Rules)
 | S1 | L-MVCDRJGC2CP2SOMY (client-test half), L-S4C73MZL6PXGSMAZ, L-FKDX656PBBRZCNXK and L-2XJVQS2LZWAM7ALV (the wine runner now has two holders), PILLARS.md Agreements (client-test.sh's rows, the new layout row), server/tests/support/mod.rs's crash-scenario comment, content/sets/one-seat's header |
 | S2 | content/sets/short-view-distance's header (D-AMIDXHPWYNKEHYTE is met, not changed) |
 | S3 | L-YWYPHZCRLS5MYCWW and L-U6YTNNKJWH5T6HJW (window_close), L-YRNJK3TXR3K7JSKU (window-play half), L-QVANECC5AZS4TZCJ (log_fresh), PILLARS.md Agreements (window-play reads the profile), profile.rs's comment |
-| S4 | L-G43VZPUGZADF4NJD, L-BYCWSZLDV5GKW3NJ, L-U66MKZ6KWRNXYS3O, L-YRNJK3TXR3K7JSKU (window-ui half), B-T3TEPUFKCBJGZE7B (kept open: frames.sh, ui-screen and window-smoke still stop servers unreaped until S7/S8) |
+| S4 | L-G43VZPUGZADF4NJD, L-BYCWSZLDV5GKW3NJ, L-U66MKZ6KWRNXYS3O, L-YRNJK3TXR3K7JSKU (window-ui half), B-T3TEPUFKCBJGZE7B (closed after review 55: every measured suite step runs under the Supervisor) |
 | S5 | D-5Z5Q2DZOX7OJWKY5 (frames_unsynced_gates, frames_present_allowance_us, measure-test.sh#paced), D-XDQ52J3CWCCNGQVL (frames_checked), D-4DCUEZRCVRYPM5K4 (frames_judge), D-ECQHIVSISCPWTPCY (frames.sh), L-OZNIB5CZTFPYQMXY, L-EDMZOHMXVC3V3ADM (waits for S8: measure-test.sh keeps judged_stamp), PILLARS.md Agreements (client report lines ↔ the reader; `BuildReportLine` ↔ the harness report reader), `capi/src/walk_report.rs#builds_report_line_matches_frames_judge`, trial/logs.rs's and client/src's report-line comments (report.h, measure.h, display.h) |
 | S6 | D-C7EIVDWGT2AQC2Z7 (superseded, per Q3), D-EO3FNQ5PABCIKKM3 (structural, amended per Q3), D-V5L3RY3OGNJDL3DT and D-NBONQOCRU2UWE2FN (budget.sh#budget_run_measures), D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK, B-4O4VMLQQ3L2N3C5S's note, PILLARS.md Agreements (bundle-run.sh's row), budget.sh's comments |
 | S7 | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-FH5GKM55Y3M6E3HQ, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh; `capi/src/walk_report.rs` ↔ the harness frame gates), `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates`, ci.yml's Scenarios step, trial/plan.rs's and trial/rung.rs's comments, scenarios.sh's and trial.sh's comments, content/sets headers naming the frame scripts, core/src/content/view.rs's and client.rs's comments, window_main.c's and window_close_main.c's comments |

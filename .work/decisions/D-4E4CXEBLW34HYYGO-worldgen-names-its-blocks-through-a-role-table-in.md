@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-07
 read_if:
   - you change which blocks terrain is made of, or add a kind of terrain feature

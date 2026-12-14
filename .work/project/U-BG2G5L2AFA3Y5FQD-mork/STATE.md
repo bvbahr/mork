@@ -541,6 +541,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-build-findings merged (dc163efc), CI 49346632810, measured 116 s; merge 1 of 3 since the review at 69e2a060 (review 54 running); closed
 - 2026-12-14 drive: overarching review 54 (af39b39c..69e2a060) saved: 0 Must, 2 Should, 2 Nit; 5 decisions raised to structural; B-JGAP3VN4P77YEN75 and B-OHFFLBLIUHCFWKGM recorded, 2 stale backlog items dropped; record fixes to neon (review54-records). Next count runs from 69e2a060
 - 2026-12-14 drive: review 54's record fixes merged (10f29169), CI 49351665514; a review fix, not counted; S4 window-ui in review (carbon), CI 49351559717
-- 2026-12-14 drive: harness-process S4 window-ui merged (556e4160) and closed; measured 117 s of 151; merge 2 of 3 since the review at 69e2a060
-- 2026-12-14 drive: harness-process S5 frames-judge merged (a45f0812) and closed; measured 113 s of 151; merge 3 of 3 since 69e2a060, review 55 due
+- 2026-12-14 drive: harness-process S4 window-ui merged (556e4160) and closed, CI 49354464080; measured 117 s of 151; merge 2 of 3 since the review at 69e2a060
+- 2026-12-14 drive: harness-process S5 frames-judge merged (a45f0812) and closed, CI 49356689594; measured 113 s of 151; merge 3 of 3 since 69e2a060, review 55 due
 - 2026-12-14 drive: review 55 (carbon) started on 69e2a060..a45f0812; predict-build frame-build-settled started (neon)
+- 2026-12-14 drive: review 55 done (0 Must, 2 Should, 1 Nit), fixes applied; next review after 3 more merges, counting from a45f0812

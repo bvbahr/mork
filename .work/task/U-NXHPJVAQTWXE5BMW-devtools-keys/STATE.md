@@ -24,7 +24,7 @@ In:
 - client content: `key` on each tool in `devtools.tools` (`content/local/client.ts`, flight bound to `"F"`), validated at load in `core/src/content/client.rs` (known key name, unique among tools, neither `controls.devtools_key`, `debug_text_key`, `profile_key` nor Escape; play bindings may overlap), and carried to C in `MorkDevtool` (`capi/src/settings.rs`);
 - client routing: `devtools_keys` module (`client/src/devtools_keys.{h,c}`) and its `unit-test` checks (`client/src/devtools_keys_test.c`), wired into `ui_window.c` so a tool's key raises its `tool` intent while the panel is open, ignores denied tools, and passes through while closed;
 - UI view model and script: `key` on `UiTool` (`client/src/ui_view_model.{h,c}`, `client/src/ui_script.c`, `content/ui/types.luau`) and shown beside each tool's words in `content/ui/base.luau`;
-- verification: core content tests, `unit-test` routing checks, `ui-test` panel checks, and `scripts/window-ui.sh` shots taken by tool key presses on the base set and `devtools-denied`.
+- verification: core content tests, `unit-test` routing checks, `ui-test` panel checks, and `harness run window-ui` shots taken by tool key presses on the base set and `devtools-denied`.
 
 Out:
 - new devtools or mechanisms (flight remains the base tool);
@@ -33,7 +33,7 @@ Out:
 ## Context & constraints
 - D-UHPSJ722ZYLIDYK3: content names keys by `core/src/content/keys.rs#key_code` (sokol codes).
 - D-KLDRXVXUNT5YLWRL & D-XWZZ4ZLC54CTEBWR: the base UI is a Luau script; the script formats each tool's key beside its words so a modder can change how it reads with no code change.
-- AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`window-ui.sh`), add no new server.
+- AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`harness run window-ui`), add no new server.
 
 ## Next
 Awaiting the owner: the revised keys' look and feel in play. The demo delivered the keys at d5d52d5a (project Log); the shots are on the shelf in devtools-keys/. The reserved-key list is done (420ad4bd). When the owner has judged the feel, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.

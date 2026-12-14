@@ -17,4 +17,4 @@ From Overarching review 52, Finding 2 (`.work/milestone/U-BGHIMD6A7ESFRYR4-share
 - Reject a null `out` up front in both `mork_core_walk_report` and `mork_core_builds_report` before entering the core and formatting onto the stack (`capi/src/ffi.rs`).
 - Rename `write_path` in `capi/src/ffi.rs` (e.g. `write_cstr`) to match its multi-line report callers.
 - Move `BuildReportLine`'s cbindgen exclusion from an inline `/// cbindgen:ignore` to `capi/cbindgen.toml`'s `[export] exclude` (if kept `pub`).
-- Update `client/src/report.h`'s stale format list (including `scripts/frame.sh` -> `scripts/frames.sh`) and decide whether `report_walk` and `report_builds` belong beside `report_timings` in `client/src/report.{h,c}` rather than as `static` helpers in `client/src/window_main.c`.
+- Update `client/src/report.h`'s stale format list and decide whether `report_walk` and `report_builds` belong beside `report_timings` in `client/src/report.{h,c}` rather than as `static` helpers in `client/src/window_main.c`.
