@@ -4,17 +4,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::Exit;
 use crate::layout::{DATA_SUFFIX, Layout, Variant};
 use crate::process::{LineWait, Process, WaitOutcome, read_log};
 
 /// How long a server has to print its `listening <addr>` line (`env.sh`'s `server_log_address`).
-const SERVER_START_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// How long a headless player has to print its `joined` line (`env.sh`'s `player_join_seconds`).
-pub const PLAYER_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
+pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Expected session counts on a server's `sessions:` summary line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +59,7 @@ pub struct Server {
     log: PathBuf,
     address: String,
     guard: Duration,
+    started: Instant,
     #[allow(dead_code)] // Held for its Drop implementation, after `process` drops.
     temp_data: Option<TempDir>,
 }
@@ -87,13 +85,14 @@ impl Server {
             .arg(options.content)
             .arg("--data")
             .arg(&data_dir);
+        let started = Instant::now();
         let mut process = Process::spawn_logged(&mut command, options.log)?;
         let waited = process.wait_for_line(options.log, SERVER_START_TIMEOUT, |line| {
             line.strip_prefix("listening ").and_then(|rest| rest.split_whitespace().next()).map(str::to_owned)
         })?;
         match waited {
             LineWait::Found(address) => {
-                Ok(Self { process, log: options.log.to_owned(), address, guard: options.guard, temp_data })
+                Ok(Self { process, log: options.log.to_owned(), address, guard: options.guard, started, temp_data })
             }
             LineWait::ProcessEnded { log } => {
                 Err(Exit::fail(format!("server did not start (exited early); log:\n{log}")))
@@ -117,10 +116,11 @@ impl Server {
         read_log(&self.log).lines().find_map(|line| line.strip_prefix("key ").map(str::to_owned))
     }
 
-    /// Waits for the server to exit cleanly within its guard and checks its `sessions:` line when
-    /// `expected` is given.
+    /// Waits for the server to exit cleanly within the remainder of its spawn-to-exit guard and
+    /// checks its `sessions:` line when `expected` is given.
     pub fn end(mut self, expected: Option<Sessions>) -> Result<(), Exit> {
-        match self.process.wait_within(self.guard)? {
+        let remaining = self.guard.saturating_sub(self.started.elapsed());
+        match self.process.wait_within(remaining)? {
             WaitOutcome::Exited(status) if status.success() => {}
             WaitOutcome::Exited(status) => {
                 let log = read_log(&self.log);
@@ -158,7 +158,8 @@ pub struct Player {
 
 impl Player {
     /// Empties `player_dir` and `log`, starts the headless client against `address`, and waits up
-    /// to `PLAYER_JOIN_TIMEOUT` for a `joined` line.
+    /// to `guard` for a `joined` line.
+    #[allow(clippy::too_many_arguments)]
     pub fn join(
         layout: &Layout,
         variant: Variant,
@@ -167,22 +168,21 @@ impl Player {
         content: &Path,
         address: &str,
         extra_args: &[&str],
+        guard: Duration,
     ) -> Result<Self, Exit> {
         let _ = fs::remove_dir_all(player_dir);
         let mut command = Layout::command(variant, &layout.client_binary(variant));
         command.arg("--content").arg(content).arg("--player").arg(player_dir).args(extra_args).arg(address);
         let mut process = Process::spawn_logged(&mut command, log)?;
-        let waited =
-            process.wait_for_line(log, PLAYER_JOIN_TIMEOUT, |line| line.starts_with("joined").then_some(()))?;
+        let waited = process.wait_for_line(log, guard, |line| line.starts_with("joined").then_some(()))?;
         match waited {
             LineWait::Found(()) => Ok(Self { process }),
             LineWait::ProcessEnded { log: text } => {
                 Err(Exit::fail(format!("the player logging to {} exited before joining:\n{text}", log.display())))
             }
             LineWait::TimedOut { log: text } => Err(Exit::fail(format!(
-                "the player logging to {} did not join within {} s:\n{text}",
+                "the player logging to {} did not join within {guard:?}:\n{text}",
                 log.display(),
-                PLAYER_JOIN_TIMEOUT.as_secs()
             ))),
         }
     }

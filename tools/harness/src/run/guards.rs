@@ -1,0 +1,174 @@
+//! Hang guards derived from compiled content plus one named margin, so a content retune moves
+//! every scenario's deadlines with it instead of duplicating numbers in code.
+
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// Process startup, teardown and scheduling headroom added once to every content-derived process
+/// guard, sized for Wine and `ASan` on a loaded host.
+pub const GUARD_MARGIN: Duration = Duration::from_secs(30);
+
+/// Timing fields read from a compiled content set's `client.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientTiming {
+    pub visit_timeout: Duration,
+}
+
+/// Timing fields read from a compiled content set's `server.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerTiming {
+    pub tick_hz: u32,
+    pub idle_timeout: Duration,
+}
+
+impl ClientTiming {
+    pub fn read(content_dir: &Path) -> Result<Self, String> {
+        let path = content_dir.join("client.json");
+        let root = read_json(&path)?;
+        let timeout_ms = require_u64(&root, &["visit", "timeout_ms"], &path)?;
+        if timeout_ms == 0 {
+            return Err(format!("{}: visit.timeout_ms must be at least 1", path.display()));
+        }
+        Ok(Self { visit_timeout: Duration::from_millis(timeout_ms) })
+    }
+}
+
+impl ServerTiming {
+    pub fn read(content_dir: &Path) -> Result<Self, String> {
+        let path = content_dir.join("server.json");
+        let root = read_json(&path)?;
+        let tick_hz_raw = require_u64(&root, &["tick_hz"], &path)?;
+        let tick_hz = u32::try_from(tick_hz_raw)
+            .ok()
+            .filter(|&hz| hz > 0)
+            .ok_or_else(|| format!("{}: tick_hz {tick_hz_raw} must be in 1..={}", path.display(), u32::MAX))?;
+        let idle_timeout_ms = require_u64(&root, &["idle_timeout_ms"], &path)?;
+        Ok(Self { tick_hz, idle_timeout: Duration::from_millis(idle_timeout_ms) })
+    }
+}
+
+/// Wall span of `ticks` at `tick_hz`, rounded up to whole milliseconds.
+pub const fn ticks_span(ticks: u64, tick_hz: u32) -> Duration {
+    Duration::from_millis(ticks.saturating_mul(1000).div_ceil(tick_hz as u64))
+}
+
+/// Content-derived span of a client visit before adding `GUARD_MARGIN`: `attempts` join/forget
+/// timeouts plus its stay `span`.
+pub fn visit_span(attempts: u32, visit_timeout: Duration, span: Duration) -> Duration {
+    visit_timeout.saturating_mul(attempts).saturating_add(span)
+}
+
+/// Guard for a client process: its `visit_span` plus `GUARD_MARGIN`.
+pub fn client_guard(attempts: u32, visit_timeout: Duration, span: Duration) -> Duration {
+    visit_span(attempts, visit_timeout, span).saturating_add(GUARD_MARGIN)
+}
+
+/// Guard for a client that exits before making any network or join attempt.
+pub const fn no_join_client_guard() -> Duration {
+    GUARD_MARGIN
+}
+
+/// Content-derived span of a server before adding `GUARD_MARGIN`: the sum of the spans it covers
+/// in order, plus the server set's `idle_timeout`.
+pub fn server_span(spanned: &[Duration], idle_timeout: Duration) -> Duration {
+    spanned.iter().copied().fold(Duration::ZERO, Duration::saturating_add).saturating_add(idle_timeout)
+}
+
+/// Spawn-to-exit guard for a server process: its `server_span` plus one `GUARD_MARGIN`, so
+/// multi-visit servers do not stack one margin per visit.
+pub fn server_guard(spanned: &[Duration], idle_timeout: Duration) -> Duration {
+    server_span(spanned, idle_timeout).saturating_add(GUARD_MARGIN)
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("cannot parse {}: {error}", path.display()))
+}
+
+fn require_u64(root: &Value, keys: &[&str], path: &Path) -> Result<u64, String> {
+    let mut current = root;
+    for &key in keys {
+        current = current.get(key).ok_or_else(|| format!("{}: missing {}", path.display(), keys.join(".")))?;
+    }
+    current.as_u64().ok_or_else(|| format!("{}: {} is not a non-negative integer", path.display(), keys.join(".")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    struct Work(PathBuf);
+
+    impl Work {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("mork-harness-{}-guards-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("work dir created");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Work {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn ticks_span_rounds_up_to_milliseconds() {
+        assert_eq!(ticks_span(0, 30), Duration::ZERO);
+        assert_eq!(ticks_span(10, 30), Duration::from_millis(334));
+        assert_eq!(ticks_span(30, 30), Duration::from_secs(1));
+        assert_eq!(ticks_span(300, 30), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn client_and_server_guards_add_one_margin_without_stacking() {
+        let visit_timeout = Duration::from_secs(30);
+        let stay = ticks_span(10, 30);
+        let span = visit_span(1, visit_timeout, stay);
+        assert_eq!(span, visit_timeout + stay);
+
+        let one_visit = client_guard(1, visit_timeout, stay);
+        assert_eq!(one_visit, span + GUARD_MARGIN);
+
+        let no_join = no_join_client_guard();
+        assert_eq!(no_join, GUARD_MARGIN);
+
+        let idle = Duration::from_secs(2);
+        assert_eq!(server_span(&[span, span], idle), span + span + idle);
+        assert_eq!(server_guard(&[span, span], idle), span + span + idle + GUARD_MARGIN);
+    }
+
+    #[test]
+    fn timing_readers_parse_valid_json_and_refuse_missing_or_zero_fields() {
+        let work = Work::new("readers");
+        let dir = work.path();
+
+        fs::write(dir.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).unwrap();
+        fs::write(dir.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":2000}"#).unwrap();
+
+        let client = ClientTiming::read(dir).unwrap();
+        assert_eq!(client, ClientTiming { visit_timeout: Duration::from_secs(30) });
+        let server = ServerTiming::read(dir).unwrap();
+        assert_eq!(server, ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) });
+
+        fs::write(dir.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":0}}"#).unwrap();
+        assert!(ClientTiming::read(dir).unwrap_err().contains("visit.timeout_ms"));
+
+        fs::write(dir.join("server.json"), r#"{"tick_hz":0,"idle_timeout_ms":2000}"#).unwrap();
+        assert!(ServerTiming::read(dir).unwrap_err().contains("tick_hz"));
+
+        fs::write(dir.join("server.json"), r#"{"tick_hz":30}"#).unwrap();
+        assert!(ServerTiming::read(dir).unwrap_err().contains("idle_timeout_ms"));
+    }
+}

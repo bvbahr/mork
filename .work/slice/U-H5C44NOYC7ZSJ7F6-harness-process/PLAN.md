@@ -110,7 +110,8 @@ parallel, then S7, then S8, then S9.
   - Suite time: low. Two undrawn steps of about 7 s each, whose time is the server's and the clients'. The line
     wait polls finer than the shell's 0.1 s, so they should not grow. CI's 105 s hold covers them.
 
-- [ ] **S2. client-test's sessions on test content, its guards from content (the rest of B-MAD5VM4UTP2MHXDP).**
+- [x] **S2. client-test's sessions on test content, its guards from content (the rest of B-MAD5VM4UTP2MHXDP).**
+  Merged as the commit "Run client-test on test content with guards derived from content".
   - Moves: nothing more; it changes what S1 ported.
   - Scenarios: each scenario names its set at the start. Those about how a session starts and ends run on `test`
     or an overlay of it (D-AMIDXHPWYNKEHYTE). Those that check the base world stay on base, with the reason beside

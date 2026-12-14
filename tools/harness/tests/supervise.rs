@@ -158,8 +158,14 @@ fn standin_client_test_layout(work: &Work, server_script: &str) -> (PathBuf, Pat
     let out = work.file("out");
     let cargo = work.file("cargo");
     let run_dir = work.file("run");
-    fs::create_dir_all(out.join("content/base")).expect("base content dir");
-    fs::create_dir_all(out.join("content/short-view-distance")).expect("short-view-distance dir");
+    fs::create_dir_all(out.join("content/test")).expect("test content dir");
+    fs::create_dir_all(out.join("content/test-short-view-distance")).expect("test-short-view-distance dir");
+    for set in ["test", "test-short-view-distance"] {
+        fs::write(out.join("content").join(set).join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#)
+            .expect("client.json");
+        fs::write(out.join("content").join(set).join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#)
+            .expect("server.json");
+    }
     fs::create_dir_all(&run_dir).expect("run dir");
     write_script(
         &out.join("linux/client-other-digest"),

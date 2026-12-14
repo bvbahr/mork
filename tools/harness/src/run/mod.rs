@@ -1,6 +1,7 @@
 //! Supervised runs executed directly by `mork-harness` (`harness run <name> [args]`).
 
 pub mod client_test;
+pub mod guards;
 
 use std::io::Write;
 

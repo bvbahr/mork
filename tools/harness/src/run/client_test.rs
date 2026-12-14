@@ -1,6 +1,7 @@
 //! Drives the headless C client against a real server: `harness run client-test <linux|asan|windows>`.
-//! S1 keeps the session scenarios on their existing sets with named guard constants (S2 moves them
-//! to test content and derives guards from content).
+//! Every scenario here tests how a session starts, runs and ends, so each runs on `test` or an
+//! overlay of it (D-AMIDXHPWYNKEHYTE), with every process guard derived from its content set plus
+//! `guards::GUARD_MARGIN`.
 
 use std::fs;
 use std::io::Write;
@@ -9,15 +10,19 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::layout::{DATA_SUFFIX, Layout, PLAYER_SUFFIX, Variant, wine_command, wine_path};
-use crate::process::{Process, Supervisor, WaitOutcome, read_log};
-use crate::server::{DataDir, Player, Server, ServerOptions, Sessions};
+use crate::process::{DEFAULT_GRACE, Process, Supervisor, WaitOutcome, read_log};
+use crate::run::guards::{
+    ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, server_span,
+    ticks_span, visit_span,
+};
+use crate::server::{DataDir, Player, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions};
 use crate::{Done, Exit};
 
-/// Per-process hang guard kept as a named constant in S1 until S2 derives guards from content.
-const GUARD: Duration = Duration::from_secs(60);
+/// Short visit length passed via `--ticks` for the session lifecycle checks.
+const VISIT_TICKS: u64 = 10;
 
-/// Guard for the `full` server, which stays alive across the scenarios that follow it until S2.
-const FULL_SERVER_GUARD: Duration = Duration::from_secs(180);
+/// Long visit length for a seated player that stays connected until killed by the scenario.
+const SEATED_TICKS: &str = "1000000";
 
 /// Temporary directory removed on drop so failed or signalled runs leave no server data behind.
 struct TempDir(PathBuf);
@@ -28,17 +33,71 @@ impl Drop for TempDir {
     }
 }
 
+/// Keeps a content set's directory and parsed timings together so every scenario's process args
+/// and hang guards come from the same set.
+struct ContentSet {
+    path: PathBuf,
+    client: ClientTiming,
+    server: ServerTiming,
+}
+
+fn single_visit_server_guard(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
+    let span = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    server_guard(&[span], server.idle_timeout)
+}
+
+fn fetched_server_guard(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
+    let span = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    server_guard(&[span, span], server.idle_timeout)
+}
+
+fn abrupt_server_span(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
+    let crash = visit_span(1, client.visit_timeout, Duration::ZERO);
+    let killed = visit_span(1, client.visit_timeout, Duration::ZERO);
+    let survivor = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    server_span(&[crash, killed, survivor], server.idle_timeout)
+}
+
+fn abrupt_server_guard(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
+    abrupt_server_span(server, client, ticks).saturating_add(GUARD_MARGIN)
+}
+
+fn full_server_guard(
+    full: ServerTiming,
+    changed: ServerTiming,
+    abrupt: ServerTiming,
+    client: ClientTiming,
+    ticks: u64,
+) -> Duration {
+    let seated = visit_span(1, client.visit_timeout, Duration::ZERO);
+    let unseated = visit_span(1, client.visit_timeout, ticks_span(ticks, full.tick_hz));
+    let changed_client = visit_span(1, client.visit_timeout, ticks_span(ticks, changed.tick_hz));
+    let abrupt_span = abrupt_server_span(abrupt, client, ticks);
+    // Full stays up across scenarios 8-10, so its span covers the two inner server starts and
+    // changed_server's stop grace in addition to the spanned visits; scenario 9 makes no join
+    // attempt and adds no content span.
+    server_guard(
+        &[seated, unseated, SERVER_START_TIMEOUT, changed_client, DEFAULT_GRACE, SERVER_START_TIMEOUT, abrupt_span],
+        full.idle_timeout,
+    )
+}
+
 struct Context<'a> {
     layout: Layout,
     variant: Variant,
     run_dir: PathBuf,
     worlds: TempDir,
-    base: PathBuf,
-    short_view_distance: PathBuf,
     out: &'a mut dyn Write,
 }
 
 impl Context<'_> {
+    fn content(&self, set: &str) -> Result<ContentSet, Exit> {
+        let path = self.layout.content_dir(set).map_err(Exit::fail)?;
+        let client = ClientTiming::read(&path).map_err(Exit::fail)?;
+        let server = ServerTiming::read(&path).map_err(Exit::fail)?;
+        Ok(ContentSet { path, client, server })
+    }
+
     fn player(&self, name: &str) -> PathBuf {
         self.run_dir.join("spieler-äö-日本").join(format!("{name}{PLAYER_SUFFIX}"))
     }
@@ -67,6 +126,7 @@ impl Context<'_> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_client_raw(
         &self,
         binary: &Path,
@@ -75,28 +135,37 @@ impl Context<'_> {
         extra_args: &[&str],
         address: &str,
         log: &Path,
+        guard: Duration,
     ) -> Result<std::process::ExitStatus, Exit> {
         let mut command = Layout::command(self.variant, binary);
         command.arg("--content").arg(content).arg("--player").arg(player_dir).args(extra_args).arg(address);
         let mut process = Process::spawn_logged(&mut command, log)?;
-        match process.wait_within(GUARD)? {
+        match process.wait_within(guard)? {
             WaitOutcome::Exited(status) => Ok(status),
             WaitOutcome::TimedOut => {
                 let text = read_log(log);
-                Err(Exit::fail(format!("FAIL: client timed out after {GUARD:?} ({}):\n{text}", log.display())))
+                Err(Exit::fail(format!("FAIL: client timed out after {guard:?} ({}):\n{text}", log.display())))
             }
         }
     }
 
-    fn run_client(&self, name: &str, address: &str, extra_args: &[&str]) -> Result<PathBuf, Exit> {
+    fn run_client(
+        &self,
+        name: &str,
+        content: &Path,
+        address: &str,
+        extra_args: &[&str],
+        guard: Duration,
+    ) -> Result<PathBuf, Exit> {
         let log = self.run_dir.join(format!("client-{name}.log"));
         let status = self.run_client_raw(
             &self.layout.client_binary(self.variant),
-            &self.short_view_distance,
+            content,
             &self.player(name),
             extra_args,
             address,
             &log,
+            guard,
         )?;
         let text = read_log(&log);
         if !status.success() {
@@ -108,10 +177,25 @@ impl Context<'_> {
         Ok(log)
     }
 
-    fn visit(&mut self, name: &str, extra_args: &[&str]) -> Result<(String, Option<String>, PathBuf), Exit> {
-        let server = self.start_server(name, 1, &self.base, "127.0.0.1:0", GUARD)?;
+    fn visit(
+        &mut self,
+        name: &str,
+        server_set: &str,
+        client_set: &str,
+        ticks: u64,
+        extra_args: &[&str],
+    ) -> Result<(String, Option<String>, PathBuf), Exit> {
+        let server_content = self.content(server_set)?;
+        let client_content = self.content(client_set)?;
+        let c_guard =
+            client_guard(1, client_content.client.visit_timeout, ticks_span(ticks, server_content.server.tick_hz));
+        let s_guard = single_visit_server_guard(server_content.server, client_content.client, ticks);
+        let server = self.start_server(name, 1, &server_content.path, "127.0.0.1:0", s_guard)?;
         let addr = server.address().to_owned();
-        let log = self.run_client(name, &addr, extra_args)?;
+        let ticks_arg = ticks.to_string();
+        let mut args = vec!["--ticks", ticks_arg.as_str()];
+        args.extend_from_slice(extra_args);
+        let log = self.run_client(name, &client_content.path, &addr, &args, c_guard)?;
         let key = server.logged_key();
         server.end(Some(Sessions { started: 1, clean: 1, declined: 0, lost: 0 }))?;
         writeln!(self.out, "ok: {name}")?;
@@ -139,20 +223,20 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     fs::create_dir_all(&run_dir)?;
     let worlds_path = run_dir.join(format!("client-test{DATA_SUFFIX}"));
     fs::create_dir_all(&worlds_path)?;
-    let base = layout.content_dir("base").map_err(Exit::fail)?;
-    let short_view_distance = layout.content_dir("short-view-distance").map_err(Exit::fail)?;
 
-    let mut ctx = Context { layout, variant, run_dir, worlds: TempDir(worlds_path), base, short_view_distance, out };
+    let mut ctx = Context { layout, variant, run_dir, worlds: TempDir(worlds_path), out };
+    let visit_ticks_arg = VISIT_TICKS.to_string();
 
-    // 1. A client whose header carries another digest stops before the core writes anything.
+    // 1. No content loaded: a client whose header carries another digest stops before loading content.
     let mismatch_log = ctx.run_dir.join("client-other-digest.log");
     let status = ctx.run_client_raw(
         &ctx.layout.other_digest_client_binary(variant),
         &ctx.run_dir.join("no-content"),
         &ctx.player("other-digest"),
-        &["--ticks", "10"],
+        &["--ticks", &visit_ticks_arg],
         "127.0.0.1:9",
         &mismatch_log,
+        no_join_client_guard(),
     )?;
     let said = read_log(&mismatch_log);
     if status.code() != Some(1) {
@@ -165,8 +249,9 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     }
     writeln!(ctx.out, "ok: another digest stops the client first")?;
 
-    // 2. Clean visit; its player trusts this server for the changed-key scenario below.
-    let (trusted_addr, trusted_key, _) = ctx.visit("clean", &["--ticks", "10"])?;
+    // 2. Clean visit (`test` server, `test-short-view-distance` client); its player trusts this
+    // server for the changed-key scenario below.
+    let (trusted_addr, trusted_key, _) = ctx.visit("clean", "test", "test-short-view-distance", VISIT_TICKS, &[])?;
     if !is_non_empty_file(&ctx.player("clean").join("player.key")) {
         return Err(Exit::fail(format!("FAIL: no key in {}", ctx.player("clean").display())));
     }
@@ -174,11 +259,19 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         .filter(|k| !k.is_empty())
         .ok_or_else(|| Exit::fail("FAIL: the clean visit's server did not log its key"))?;
 
-    // 3. Conditioned visit over a slow and lossy link.
-    ctx.visit("conditioned", &["--ticks", "10", "--latency-ms", "20", "--loss-permille", "200", "--seed", "7"])?;
+    // 3. Conditioned visit over a slow and lossy link (`test` server, `test-short-view-distance` client).
+    ctx.visit(
+        "conditioned",
+        "test",
+        "test-short-view-distance",
+        VISIT_TICKS,
+        &["--latency-ms", "20", "--loss-permille", "200", "--seed", "7"],
+    )?;
 
-    // 4. Hand past the kit is dropped once the player is in the world.
-    let (_, _, hand_log) = ctx.visit("hand-past-the-kit", &["--ticks", "10", "--hand", "8"])?;
+    // 4. Hand past the kit is dropped once the player is in the world (`test` server,
+    // `test-short-view-distance` client).
+    let (_, _, hand_log) =
+        ctx.visit("hand-past-the-kit", "test", "test-short-view-distance", VISIT_TICKS, &["--hand", "8"])?;
     let hand_text = read_log(&hand_log);
     let dropped_hand = hand_text.lines().any(|line| {
         line.strip_prefix("walk: slot 8 is past this world's kit of ")
@@ -189,24 +282,34 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         return Err(Exit::fail(format!("FAIL: the client did not drop a hand past the kit:\n{hand_text}")));
     }
 
-    // 5. Windows only: non-ASCII APPDATA without --player.
+    // 5. Windows only: non-ASCII APPDATA without --player (`test` server, `test-short-view-distance` client).
     if variant == Variant::Windows {
+        let server_set = ctx.content("test")?;
+        let client_set = ctx.content("test-short-view-distance")?;
+        let c_guard =
+            client_guard(1, client_set.client.visit_timeout, ticks_span(VISIT_TICKS, server_set.server.tick_hz));
+        let s_guard = single_visit_server_guard(server_set.server, client_set.client, VISIT_TICKS);
         let appdata = ctx.run_dir.join("benutzer-äö-日本");
         fs::create_dir_all(&appdata)?;
-        let server = ctx.start_server("appdata", 1, &ctx.base, "127.0.0.1:0", GUARD)?;
+        let server = ctx.start_server("appdata", 1, &server_set.path, "127.0.0.1:0", s_guard)?;
         let appdata_w = wine_path(&appdata).map_err(Exit::fail)?;
         let client_w = wine_path(&ctx.layout.client_binary(variant)).map_err(Exit::fail)?;
-        let svd_w = wine_path(&ctx.short_view_distance).map_err(Exit::fail)?;
-        let cmd_line =
-            format!("set APPDATA={appdata_w}&& {client_w} --content {svd_w} --ticks 10 {}", server.address());
+        let svd_w = wine_path(&client_set.path).map_err(Exit::fail)?;
+        let cmd_line = format!(
+            "set APPDATA={appdata_w}&& {client_w} --content {svd_w} --ticks {VISIT_TICKS} {}",
+            server.address()
+        );
         let log = ctx.run_dir.join("client-appdata.log");
         let mut command = wine_command();
         command.env("LC_ALL", "C.UTF-8").args(["cmd", "/c", &cmd_line]);
         let mut process = Process::spawn_logged(&mut command, &log)?;
-        let status = match process.wait_within(GUARD)? {
+        let status = match process.wait_within(c_guard)? {
             WaitOutcome::Exited(status) => status,
             WaitOutcome::TimedOut => {
-                return Err(Exit::fail(format!("FAIL: client appdata timed out:\n{}", read_log(&log))));
+                return Err(Exit::fail(format!(
+                    "FAIL: client appdata timed out after {c_guard:?}:\n{}",
+                    read_log(&log)
+                )));
             }
         };
         let text = read_log(&log);
@@ -223,20 +326,29 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         writeln!(ctx.out, "ok: APPDATA named in more than ASCII")?;
     }
 
-    // 6. A server of other content, fetched once and cached for the second visit.
-    let skewed = ctx.layout.content_dir("skewed").map_err(Exit::fail)?;
-    let fetched_server = ctx.start_server("fetched", 2, &skewed, "127.0.0.1:0", GUARD)?;
+    // 6. A server of other content (`test-skewed` server, `test-short-view-distance` client),
+    // fetched once and cached for the second visit.
+    let fetched_server_set = ctx.content("test-skewed")?;
+    let fetched_client_set = ctx.content("test-short-view-distance")?;
+    let fetched_visit_guard = client_guard(
+        1,
+        fetched_client_set.client.visit_timeout,
+        ticks_span(VISIT_TICKS, fetched_server_set.server.tick_hz),
+    );
+    let fetched_guard = fetched_server_guard(fetched_server_set.server, fetched_client_set.client, VISIT_TICKS);
+    let fetched_server = ctx.start_server("fetched", 2, &fetched_server_set.path, "127.0.0.1:0", fetched_guard)?;
     let fetched_addr = fetched_server.address().to_owned();
     let fetched_log_path = fetched_server.log().to_owned();
     for visit in ["first", "second"] {
         let log = ctx.run_dir.join(format!("client-fetched-{visit}.log"));
         let status = ctx.run_client_raw(
             &ctx.layout.client_binary(variant),
-            &ctx.short_view_distance,
+            &fetched_client_set.path,
             &ctx.player("fetched"),
-            &["--ticks", "10"],
+            &["--ticks", &visit_ticks_arg],
             &fetched_addr,
             &log,
+            fetched_visit_guard,
         )?;
         let text = read_log(&log);
         if !status.success() {
@@ -268,9 +380,22 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     }
     writeln!(ctx.out, "ok: a server of other content, fetched once")?;
 
-    // 7. Full server (one seat): stays running across scenarios 8-10 while its lost seat times out.
-    let one_seat = ctx.layout.content_dir("one-seat").map_err(Exit::fail)?;
-    let full_server = ctx.start_server("full", 1, &one_seat, "127.0.0.1:0", FULL_SERVER_GUARD)?;
+    // 7. Full server: stays running across scenarios 8-10 while its lost seat times out, so its
+    // guard sums the spans it covers in order plus its idle timeout and one GUARD_MARGIN.
+    let full_set = ctx.content("test-one-seat")?;
+    let full_client_set = ctx.content("test-short-view-distance")?;
+    let seated_join_guard = client_guard(1, full_client_set.client.visit_timeout, Duration::ZERO);
+    let unseated_guard =
+        client_guard(1, full_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, full_set.server.tick_hz));
+    let full_guard = full_server_guard(
+        full_set.server,
+        ctx.content("test")?.server,
+        ctx.content("test-short-idle")?.server,
+        full_client_set.client,
+        VISIT_TICKS,
+    );
+
+    let full_server = ctx.start_server("full", 1, &full_set.path, "127.0.0.1:0", full_guard)?;
     let full_addr = full_server.address().to_owned();
     let full_log_path = full_server.log().to_owned();
     let seated = Player::join(
@@ -278,18 +403,20 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         variant,
         &ctx.run_dir.join("client-seated.log"),
         &ctx.player("seated"),
-        &ctx.base,
+        &full_client_set.path,
         &full_addr,
-        &["--ticks", "1000000"],
+        &["--ticks", SEATED_TICKS],
+        seated_join_guard,
     )?;
     let full_client_log = ctx.run_dir.join("client-full.log");
     let unseated_status = ctx.run_client_raw(
         &ctx.layout.client_binary(variant),
-        &ctx.base,
+        &full_client_set.path,
         &ctx.player("unseated"),
-        &["--ticks", "10"],
+        &["--ticks", &visit_ticks_arg],
         &full_addr,
         &full_client_log,
+        unseated_guard,
     )?;
     seated.kill_now();
     let full_client_text = read_log(&full_client_log);
@@ -303,17 +430,23 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     }
 
     // 8. Changed server key on the trusted address is refused with both keys shown.
-    let changed_server = ctx.start_server("changed", 1, &ctx.base, &trusted_addr, GUARD)?;
+    let changed_set = ctx.content("test")?;
+    let changed_client_set = ctx.content("test-short-view-distance")?;
+    let changed_client_guard =
+        client_guard(1, changed_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, changed_set.server.tick_hz));
+    // Stopped explicitly after the refused join; never waited on in Server::end.
+    let changed_server = ctx.start_server("changed", 1, &changed_set.path, &trusted_addr, Duration::ZERO)?;
     let changed_addr = changed_server.address().to_owned();
     let changed_key = changed_server.logged_key().unwrap_or_default();
     let changed_client_log = ctx.run_dir.join("client-changed.log");
     let changed_status = ctx.run_client_raw(
         &ctx.layout.client_binary(variant),
-        &ctx.base,
+        &changed_client_set.path,
         &ctx.player("clean"),
-        &["--ticks", "10"],
+        &["--ticks", &visit_ticks_arg],
         &changed_addr,
         &changed_client_log,
+        changed_client_guard,
     )?;
     changed_server.stop();
     let changed_text = read_log(&changed_client_log);
@@ -333,8 +466,9 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     }
     writeln!(ctx.out, "ok: changed key refused")?;
 
-    // 9. Exposed key permissions (Unix only).
+    // 9. Exposed key permissions (Unix only; stops before joining).
     if variant != Variant::Windows {
+        let exposed_client_set = ctx.content("test-short-view-distance")?;
         let exposed = ctx.player("exposed");
         fs::create_dir_all(&exposed)?;
         let exposed_key = exposed.join("player.key");
@@ -343,11 +477,12 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         let exposed_log = ctx.run_dir.join("client-exposed.log");
         let exposed_status = ctx.run_client_raw(
             &ctx.layout.client_binary(variant),
-            &ctx.base,
+            &exposed_client_set.path,
             &exposed,
-            &["--ticks", "10"],
+            &["--ticks", &visit_ticks_arg],
             &trusted_addr,
             &exposed_log,
+            no_join_client_guard(),
         )?;
         let exposed_text = read_log(&exposed_log);
         if exposed_status.success() {
@@ -367,16 +502,23 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         writeln!(ctx.out, "ok: exposed key named")?;
     }
 
-    // 10. Abrupt ends (deliberate crash + SIGKILL), followed by a clean survivor visit.
+    // 10. Abrupt ends: deliberate crash + SIGKILL, followed by a clean survivor visit.
+    let abrupt_set = ctx.content("test-short-idle")?;
+    let abrupt_client_set = ctx.content("test-short-view-distance")?;
+    let crash_guard = client_guard(1, abrupt_client_set.client.visit_timeout, Duration::ZERO);
+    let killed_join_guard = client_guard(1, abrupt_client_set.client.visit_timeout, Duration::ZERO);
+    let survivor_guard =
+        client_guard(1, abrupt_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, abrupt_set.server.tick_hz));
+    let abrupt_guard = abrupt_server_guard(abrupt_set.server, abrupt_client_set.client, VISIT_TICKS);
+
     let crash_log = ctx.run_dir.join("crash.log");
-    let scenario = ctx.layout.content_dir("scenario").map_err(Exit::fail)?;
-    let abrupt_server = ctx.start_server("abrupt", 3, &scenario, "127.0.0.1:0", GUARD)?;
+    let abrupt_server = ctx.start_server("abrupt", 3, &abrupt_set.path, "127.0.0.1:0", abrupt_guard)?;
     let abrupt_addr = abrupt_server.address().to_owned();
 
     let mut crash_cmd = Layout::command(variant, &ctx.layout.client_binary(variant));
     crash_cmd
         .arg("--content")
-        .arg(&ctx.base)
+        .arg(&abrupt_client_set.path)
         .arg("--player")
         .arg(ctx.player("crash"))
         .arg("--crash-log")
@@ -384,10 +526,12 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         .arg("--crash-test")
         .arg(&abrupt_addr);
     let mut crash_proc = Process::spawn_quiet(&mut crash_cmd)?;
-    match crash_proc.wait_within(GUARD)? {
+    match crash_proc.wait_within(crash_guard)? {
         WaitOutcome::Exited(status) if !status.success() => {}
         WaitOutcome::Exited(_) => return Err(Exit::fail("FAIL: the crash test exited cleanly")),
-        WaitOutcome::TimedOut => return Err(Exit::fail("FAIL: the crash test timed out")),
+        WaitOutcome::TimedOut => {
+            return Err(Exit::fail(format!("FAIL: the crash test timed out after {crash_guard:?}")));
+        }
     }
     let crash_text = read_log(&crash_log);
     if !crash_text.contains("mork-client FATAL") {
@@ -400,13 +544,14 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         variant,
         &ctx.run_dir.join("client-killed.log"),
         &ctx.player("killed"),
-        &ctx.base,
+        &abrupt_client_set.path,
         &abrupt_addr,
-        &["--ticks", "1000000"],
+        &["--ticks", SEATED_TICKS],
+        killed_join_guard,
     )?;
     killed.kill_now();
 
-    ctx.run_client("survivor", &abrupt_addr, &["--ticks", "10"])?;
+    ctx.run_client("survivor", &abrupt_client_set.path, &abrupt_addr, &["--ticks", &visit_ticks_arg], survivor_guard)?;
     abrupt_server.end(Some(Sessions { started: 3, clean: 1, declined: 0, lost: 2 }))?;
     writeln!(ctx.out, "ok: abrupt ends")?;
 
@@ -419,4 +564,24 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     writeln!(ctx.out, "ok: full server")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scenario_server_guards_match_content_spans_plus_one_margin() {
+        let client = ClientTiming { visit_timeout: Duration::from_secs(30) };
+        let standard = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) };
+        let short_idle = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) };
+
+        assert_eq!(single_visit_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(70_334));
+        assert_eq!(fetched_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(100_668));
+        assert_eq!(abrupt_server_guard(short_idle, client, VISIT_TICKS), Duration::from_millis(122_334));
+        assert_eq!(
+            full_server_guard(short_idle, standard, short_idle, client, VISIT_TICKS),
+            Duration::from_millis(237_002),
+        );
+    }
 }
