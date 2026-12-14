@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-13
+awaiting: owner
 success_criteria:
   - Own walking is predicted against real voxel collision and reconciled to the server's authority, with bounded input history, reset on join and on an authoritative relocation
   - The step gives the same result on every host the game targets (portable maths), proven by a cross-host or bit-exact test
@@ -38,7 +39,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Task 1 merged at `94509a84`, task 2 merged at `d0e41cac`, and task 3's engineering, reference-machine measurements (`198071b0`) and review fixes are complete on `task/predict-walk` (merged with `main` `423d4824`). Next:
+Held for the owner's feel judgement in play (criterion 5), which only the owner can give. Tasks 1, 2 and 3 are merged (`94509a84`, `d0e41cac`, `869b72c0`). Next:
 - the owner's feel judgement on the clean `:7777` and impaired `:7778` demo servers, which run `78aaf23b` on fresh worlds (`impaired-play: second-server`, `rtt-100`: turns, release, jump, wall and ledge, including whether the rare `0.236 m` correction tail when 2% upstream loss coincides with a key transition is acceptable; no feel threshold is invented here);
 - the slice's close.
 
