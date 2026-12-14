@@ -5,6 +5,8 @@ read_if:
   - a check passes here and fails on a slower host
 refs:
   - scripts/env.sh#log_fresh
+  - tools/harness/src/process.rs#spawn_logged
+  - tools/harness/src/window.rs#WindowClient::start
 ---
 
 # L-QVANECC5AZS4TZCJ On a slow host, checks wait on the client's log from an emptied log, run without fixed lengths, and size fixtures for the slowest build

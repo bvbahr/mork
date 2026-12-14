@@ -134,6 +134,18 @@ Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerra
   - **Checks**: `timeout 10m mise x -- mise run check` 23 s (budget 60 s); `timeout 10m mise x -- mise run test` 90 s suite / 2m06s wall (budget 151 s, 1185 Rust tests + 9 doc tests + 1581 unit-test checks + Linux/ASan suites, 51 server tests unchanged); 20× stress of `walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says` passed 20/20 in 7m51s; `dev-proc check` clean.
 - Step 3 merged: carbon review fix-first, verify fix-first (takeoff-loss flake), verify2 merge with no findings. CI 49290019781 on 44f24ba3: linux/windows/windows-run passed, check 53 s, suite 119 s. Measured suite-measure 44f24ba3: 119 s of 151 s, other 2.6 % (counts). Impaired walk stress 20/20.
 - Step 4 prep (`task/predict-build-measure`, `U-IEDC3OGCEKIP2ZI3`, merged `560e1861`, closed `af39b39c`): added `builds_datagrams_sent`/`builds_bytes_sent` to `ServerStats`, the two-player `rtt-100` `predict_build` phase with zero-predicted-build rejection to `scenario-world` (`server/tests/world.rs`, `tools/harness/src/scenarios/mod.rs`), and the `frame-build` run (`tools/harness/src/runs.rs#TABLE`, `scripts/frame-players.sh`, `frames_build_gates`, `capi/src/walk_report.rs#builds_report_line_satisfies_frames_build_gates`). Carbon review fix-first (3 Must), verify merge with no findings; CI 49333194145 green (check 20 s, analysis 18 s, suite 109 s); measured suite on `841c6f55` 119 s of 151 s (others 2.3 % / 2.9 %); merged tree check 6 s, analysis 10 s, suite 95 s, `dev-proc check` ok.
+- Step 4's measured runs on the reference machine, from af39b39c, `rtt-100`:
+  - `scenario-world` (`20261214T164328Z-scenario-world`) exited 1: the figure reader refused `walk.network.live_bytes_growth -2394 bytes`, which was 0 in every earlier run.
+  - Its `predict_build` phase read:
+    - 34 builds sent, 33 judged landed, 1 unjudged, 0 rollbacks;
+    - tick p95 cpu 149 us and wall 159 us, 0 missed ticks;
+    - 9.6 Builds bytes per tick in 131 datagrams.
+  - `frame-build` exited 0, with its gates held:
+    - 45 builds sent, 25 judged landed, 20 unjudged;
+    - shown-slot waits 10, totalling 7.2 s, the longest 2.25 s;
+    - frame p99 2.9 ms thread cpu, frame-interval p99 16.4 ms;
+    - other CPU 0.3 %.
+  - Both findings went to task/predict-build-findings (`U-QHM4TBWF5HEOY3EL`) before the owner plays.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -152,18 +164,6 @@ Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerra
 - [x] process (done on main: predict-walk DESIGN and Evidence note): On main, update `predict-walk` (`U-Z6CGNDOIBQFD2UYB`) records (`DESIGN.md:147-148`, `STATE.md:72, 88, 199, 224`) with the matching note that `Why::Overtaken` was removed (a base past the horizon is a replay of no steps) and that `198071b0`'s `frame-walk` fallback counts predate it (branch cannot edit another unit's `.work/` files per AGENTS.md).
 - [x] learning (folded into D-RQFWYSLSISYV7NTU's Why): Prediction's cursor-loss bugs are the same rule twice (`==`, then `>`): a base the replay has nothing left to do for is a replay of no steps.
 - [ ] perf: sub-step 1 keeps the per-seat outcome ring inline in `Pilot` (zero heap allocations, verified by `block::tests`), sends no `Builds` datagram when idle and at most 74 bytes/tick (8 entries) when active; sub-step 2 keeps `Builds` (64 entries) and `FrameActors` (31 actors) inline in the process block with zero per-tick allocations, skips table lookups in `Overlaid::solid` when empty, and binary-searches one chunk range in `Builds::written`; sub-step 3 keeps `MorkBuildCounts` inline in `Predictor`/`MorkPrediction` (verified by `the_predictor_is_its_ring_its_counts_its_table_and_a_few_hundred_bytes`), matches outcomes in-place with zero heap allocations and no stack copy buffer (`StrikeOutcome` dropped), and bounds `Predictor::extend` to `REPLAY_RING` steps (`Why::TooFar`); sub-step 4 lays `OverlayRecord`s (one per shown slot) and `free_shown_slots` in the session block from declared `predicted_slots`, and `ShownState`s bounded by `MAX_PREDICTED_BUILDS` since only writing chunks hold one (zero per-frame/per-tick heap allocations, verified by `a_shown_slot_is_built_read_by_chunk_and_neighbour_meshes_keeps_settled_false_and_releases_after_landed_mesh`), keeps `SlotHeader` at 128 bytes and `Entry` compact (a `u32` shown index, a `u8` shown-slot count in existing padding, a `releasing` flag and a `u32` release version), and scans only active shown chunks (`O(active)`, zero work when idle); task 2 raises base `world.predicted_slots` to `2 * C = 54` in the session block, adds zero per-frame/per-tick heap allocations (verified across predicted place + break in `allocation::the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed`), and splits `Replica::touch_meshes` so overlay completion and release avoid redundant actor-light and beam-cone jobs over unchanged resident chunks; reference-machine `scenario-world` (`20261214T083925Z` at `fdf6036e`, passed within every budget: world.tick worst desk 5567 us of 8000, steady walk 144 of 256 kbit/s, burst 4663 of 8000 kbit/s, edit_drawn 2 of 4 frames) and `frame-eyes` (`83cdd521`, 36 breaks and 33 placings predicted, unsynced frames beating 60.02 Hz) are recorded above; task 3 adds `overlay_jobs` and `shown_remeshes` (16 B inline in `MorkBuildCounts`, zero heap allocations) to the client run summary (`BuildReportLine` / `mork_core_builds_report` / `scripts/frames.sh`, moved into the core in `walk-report-core` `db5940b3`) so `frame-eyes` reports predicted-build cost apart, and records worst-case per-pump and per-tick overlay/remesh bounds in `DESIGN.md` with no unbounded path; `impaired-walk-trim` (`eb53defe`) trimmed the impaired walk+build scenario by 3.74 s (23.2 s to 19.4 s mean on the build host); `task/predict-build-measure` (`560e1861`) added two `Relaxed` atomic `Builds` counters in `server/src/sim.rs#tell` (zero allocations, zero idle overhead), `scenario-world`'s `rtt-100` `predict_build` phase, and `frame-build` (measured suite 119 s of 151 s, CI 49333194145), leaving reference-machine runs for the lead.
-- Step 4's measured runs on the reference machine, from af39b39c, `rtt-100`:
-  - `scenario-world` (`20261214T164328Z-scenario-world`) exited 1: the figure reader refused `walk.network.live_bytes_growth -2394 bytes`, which was 0 in every earlier run.
-  - Its `predict_build` phase read:
-    - 34 builds sent, 33 judged landed, 1 unjudged, 0 rollbacks;
-    - tick p95 cpu 149 us and wall 159 us, 0 missed ticks;
-    - 9.6 Builds bytes per tick in 131 datagrams.
-  - `frame-build` exited 0, with its gates held:
-    - 45 builds sent, 25 judged landed, 20 unjudged;
-    - shown-slot waits 10, totalling 7.2 s, the longest 2.25 s;
-    - frame p99 2.9 ms thread cpu, frame-interval p99 16.4 ms;
-    - other CPU 0.3 %.
-  - Both findings went to task/predict-build-findings (`U-QHM4TBWF5HEOY3EL`) before the owner plays.
 - [x] backlog (done in task 3 checkpoint 1): print MorkBuildCounts (overlay jobs, waits, wait lengths, remeshes) in the client's run summary so frame-eyes reports predicted-build cost apart
 
 ## Log

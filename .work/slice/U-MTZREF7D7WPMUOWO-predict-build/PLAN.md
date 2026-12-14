@@ -108,7 +108,7 @@ A wait added to make a test pass is a bug report, not a fix.
 
 ## Children
 
-- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`), `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4, merged `560e1861`, closed `af39b39c`).
+- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`), `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4, merged `560e1861`, closed `af39b39c`), `task/predict-build-findings` (`U-QHM4TBWF5HEOY3EL`, merged `dc163efc`, closed `5dc9352d`; perf gap to `B-YINKYJDCGP5NEBNM`).
 
 ## Verification
 

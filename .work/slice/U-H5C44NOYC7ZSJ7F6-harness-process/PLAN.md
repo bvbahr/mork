@@ -111,7 +111,7 @@ parallel, then S7, then S8, then S9.
     wait polls finer than the shell's 0.1 s, so they should not grow. CI's 105 s hold covers them.
 
 - [x] **S2. client-test's sessions on test content, its guards from content (the rest of B-MAD5VM4UTP2MHXDP).**
-  Merged as the commit "Run client-test on test content with guards derived from content".
+  Merged as `5cf96686` (closed `c02637d1`).
   - Moves: nothing more; it changes what S1 ported.
   - Scenarios: each scenario names its set at the start. Those about how a session starts and ends run on `test`
     or an overlay of it (D-AMIDXHPWYNKEHYTE). Those that check the base world stay on base, with the reason beside
@@ -126,7 +126,7 @@ parallel, then S7, then S8, then S9.
   - Deletes: the base overlays only client-test used, if any (one-seat, scenario: checked at the step).
   - Suite time: low, likely down: test content is smaller than base, so joins and visits fill sooner.
 
-- [x] **S3. The windowed client, and window-smoke and window-play on it.**
+- [x] **S3. The windowed client, and window-smoke and window-play on it.** Merged as `3d2d8195` (closed `69e2a060`).
   - Moves: scripts/window-smoke.sh and scripts/window-play.sh.
   - Adds `window` to the harness:
     - Xvfb started with `-displayfd` on a pipe the harness reads, waited for and reaped by the supervisor (9da745b's

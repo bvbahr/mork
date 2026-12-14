@@ -84,7 +84,9 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - S6 (harness-run-table) merged c494772f (CI 49315048024): run table moved to `tools/harness/src/runs.rs#TABLE`; measured suite 118 s of 151 s.
-- Harness build baseline (S1, measuring host, base commit ac11adec, stamped and judged): dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during. S1 merged 693596ec: measured suite 122 s of 151 s.
+- Harness build baseline (S1, measuring host, base commit ac11adec, stamped and judged): dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during. S1 merged 693596ec (CI 49325282156): measured suite 122 s of 151 s.
+- S2 (harness-client-test-content) merged 5cf96686 (CI 49337423754): client-test on test content with content-derived guards; measured suite 125 s of 151 s; `MORK_WINE=1` Windows `client-test` 9.4 s.
+- S3 (harness-window) merged 3d2d8195 (CI 49343051962): window-smoke and window-play in the harness; measured suite 120 s of 151 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -110,4 +112,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S1 harness-supervisor merged (693596ec) and closed
 - 2026-12-14 S2 (U-V5IB2CVWOKTWZPID) and S3 (U-J7RBYGGXMEUBOO7L) started (b0d32542)
 - 2026-12-14 S2 harness-client-test-content merged (5cf96686) and closed: client-test on test content, guards from content plus one margin (run/guards.rs)
-- 2026-12-14 S3 harness-window (U-J7RBYGGXMEUBOO7L) merged: window-smoke and window-play run in the harness on S2's guards; records naming the deleted scripts repointed
+- 2026-12-14 S3 harness-window (U-J7RBYGGXMEUBOO7L) merged (3d2d8195) and closed (69e2a060): window-smoke and window-play run in the harness on S2's guards; records naming the deleted scripts repointed

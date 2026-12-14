@@ -1,8 +1,8 @@
 // The test set with an asset pack that no asset folder holds: content a scenario's client holds none
-// of until it fetches it from a server of it (server/tests/scenarios/cache.rs), which a client with an
-// asset folder declines for the pack it lacks and one with none loads without kinds. Its local files
-// are other than the test set's (another block placed, another UI grace), which a server of it never
-// sends.
+// of until it fetches it from a server of it (server/tests/scenarios/cache.rs, harness run
+// client-test), which a client with an asset folder declines for the pack it lacks and one with none
+// loads without kinds. Its local files are other than the test set's (another block placed, another
+// UI grace), which a server of it never sends.
 import { ids } from '../packs.ts';
 import { added, change } from '../lib/overlay.ts';
 import test from './test.content.ts';
