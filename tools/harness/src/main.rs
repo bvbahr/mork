@@ -4,15 +4,17 @@
 //! on a run (verdict.rs), the run table (runs.rs), the trials that walk a load over runs to find a
 //! machine's limits (trial/), the measured scenarios judged by their budgets and kept and compared
 //! in the results store (scenarios/), the archives' sizes kept per commit (sizes.rs), a play
-//! profile read back (profile.rs), both reading the client's timing lines (timing.rs), the suite's
-//! shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's
-//! targets (`suite_times.rs`), and the supervision modules: checkout and bundle layout (layout.rs),
-//! process groups and signal handling (process.rs), server and headless player lifecycle
-//! (server.rs), windowed client supervision (window.rs), and the supervised runs (`run/`). The
+//! profile read back (profile.rs), the frame runs' judgement (frames.rs), all reading the client's
+//! report and timing lines (report.rs, timing.rs), the suite's shape: its ledger of server tests
+//! (ledger.rs) and its tests' times and the shared world's targets (`suite_times.rs`), and the
+//! supervision modules: checkout and bundle layout (layout.rs), process groups and signal handling
+//! (process.rs), server and headless player lifecycle (server.rs), windowed client supervision
+//! (window.rs), and the supervised runs (`run/`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
 
+mod frames;
 mod identity;
 mod layout;
 mod ledger;
@@ -28,11 +30,12 @@ mod sizes;
 mod stamp;
 mod suite_times;
 mod sys;
-mod timing;
 mod trial;
 mod verdict;
 mod wait;
 mod window;
+
+use mork_harness::{report, timing};
 
 use std::fs;
 use std::io::{self, Write};
@@ -151,7 +154,11 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   run window-smoke             runs the windowed client without unpacked assets under Xvfb, checking
                                post-session viewpoint culling and parsing its report lines
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
-  run window-play              runs the windowed client as a player under Xvfb and reads its profile";
+  run window-play              runs the windowed client as a player under Xvfb and reads its profile
+  frames judge <name> <stamp> <status> <client-log> <server-log> <window|ticks> <synced|unsynced> <render-path> [--eyes] [--check [--need <kind>]...] [--on-work <timing>]...
+                               judges a finished frame run's stamp, window, timings, shots and light check
+  frames held <client-log> [--eyes]
+                               fails unless the client shot its viewpoints (or eyes) while its session held";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -305,6 +312,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
             suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
         ["run", rest @ ..] => run::dispatch(rest, out),
+        ["frames", rest @ ..] => frames::dispatch(rest, out),
         _ => Err(Exit::usage()),
     }
 }
@@ -430,6 +438,76 @@ mod tests {
         let (status, _, said) = called(&["run", "client-test", "bogus"]);
         assert_eq!(status, 2, "run client-test with unknown variant");
         assert!(said.contains("unknown variant 'bogus'"), "expected variant error on stderr, got {said:?}");
+
+        check_frames_dispatch(&work, stamp);
+    }
+
+    fn check_frames_dispatch(work: &Path, stamp: &str) {
+        use std::fmt::Write as _;
+
+        // frames held <client-log> [--eyes] and frames judge ... [--eyes] [--check [--need <kind>]...] [--on-work <timing>]...
+        let held_log = work.join("frames-held.log");
+        fs::write(&held_log, "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n").unwrap();
+        let held_log = held_log.to_str().unwrap();
+        assert_eq!(called(&["frames", "held", held_log]).0, 0, "frames held with viewpoint shot");
+        let (status, _, said) = called(&["frames", "held", held_log, "--eyes"]);
+        assert_eq!(status, 1, "frames held --eyes without eyes shot");
+        assert!(said.contains("did not shoot from its eyes"), "{said}");
+
+        let judge_log = work.join("frames-judge.log");
+        let mut body = String::new();
+        for mark in frames::REPORTED_MARKS {
+            let _ = writeln!(body, "mark {mark}: 1.000 ms");
+        }
+        for block in frames::REPORTED_FROZEN_MEMORY {
+            let _ =
+                writeln!(body, "memory {block} frozen: block 1024 bytes, footprints 4096 bytes, resident 8192 bytes");
+        }
+        for name in frames::REPORTED_TIMINGS {
+            let _ = writeln!(
+                body,
+                "timing {name} [wall]: p50 100..200 p95 200..300 p99 300..400 max 500 mean 150 us, 10 counted"
+            );
+        }
+        fs::write(&judge_log, body).unwrap();
+        let server_log = work.join("frames-server.log");
+        fs::write(&server_log, "").unwrap();
+        let (judge_log, server_log) = (judge_log.to_str().unwrap(), server_log.to_str().unwrap());
+
+        let (status, _, said) = called(&[
+            "frames",
+            "judge",
+            "doll-grounded",
+            stamp,
+            "0",
+            judge_log,
+            server_log,
+            "ticks",
+            "unsynced",
+            "",
+            "--check",
+            "--need",
+            "carried",
+            "--on-work",
+            "custom-job",
+        ]);
+        assert_eq!(status, 1, "frames judge missing custom --on-work timing: {said}");
+        assert!(said.contains("the client did not report 'timing custom-job ['"), "{said}");
+        let bad = called(&[
+            "frames",
+            "judge",
+            "doll-grounded",
+            stamp,
+            "0",
+            judge_log,
+            server_log,
+            "window",
+            "unsynced",
+            "",
+            "--bogus",
+        ]);
+        assert_eq!(bad.0, 2, "frames judge with unknown flag");
+        assert_eq!(called(&["frames"]).0, 2, "frames with no subcommand");
     }
 
     #[test]

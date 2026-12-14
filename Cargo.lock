@@ -360,6 +360,7 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "mork-core",
+ "mork-harness",
  "mork-heap",
  "mork-test-support",
  "serde_json",

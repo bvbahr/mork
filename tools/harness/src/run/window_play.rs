@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::layout::{Layout, Variant};
 use crate::process::{LineWait, Process, Supervisor, WaitOutcome, read_log};
 use crate::profile;
+use crate::report::{self, SessionState, Shot};
 use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, visit_span,
 };
@@ -138,7 +139,7 @@ fn run_ticks_zero(layout: &Layout, content: &Path, address: &str, ticks: u64, gu
         },
     )?;
     let waited = ticks0.wait_for_line(guard, |line| {
-        (line.starts_with("shot: viewpoint ") && line.ends_with(", session ended")).then_some(())
+        matches!(report::parse_shot(line), Some(Shot::Viewpoint { session: SessionState::Ended, .. })).then_some(())
     })?;
     if !matches!(waited, LineWait::Found(())) {
         let text = ticks0.read_log();
@@ -184,13 +185,16 @@ fn run_played_visit(
             args: &["--ui-clicks", "trust", address],
         },
     )?;
-    let playable =
-        match played.wait_for_line(guard, |line| line.strip_prefix("mark connect-to-playable: ").map(str::to_owned))? {
-            LineWait::Found(span) => span,
-            LineWait::ProcessEnded { log: text } | LineWait::TimedOut { log: text } => {
-                return Err(Exit::fail(format!("FAIL: the played client did not become playable:\n{text}")));
-            }
-        };
+    let playable = match played.wait_for_line(guard, |line| {
+        report::parse_mark(line)
+            .filter(|(name, _)| *name == "connect-to-playable")
+            .and_then(|_| line.split_once(": ").map(|(_, span)| span.to_owned()))
+    })? {
+        LineWait::Found(span) => span,
+        LineWait::ProcessEnded { log: text } | LineWait::TimedOut { log: text } => {
+            return Err(Exit::fail(format!("FAIL: the played client did not become playable:\n{text}")));
+        }
+    };
     if !played.hold_alive(hold)? {
         let text = played.read_log();
         return Err(Exit::fail(format!("FAIL: the played client ended by itself:\n{text}")));

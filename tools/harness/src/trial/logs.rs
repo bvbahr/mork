@@ -1,8 +1,7 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
-//! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h), its
-//! `memory at exit:` line (client/src/report.h), its marks and `queue:` line, the server's
-//! `tick busy` line (server/src/stats.rs), and the players scenario's `players:` and `trial:` lines
-//! (server/tests/world.rs).
+//! KPIs): the client's report lines via the shared reader (`report.rs`, on top of `timing.rs`),
+//! the server's `tick busy` line (`server/src/stats.rs`), and the players scenario's `players:`
+//! and `trial:` lines (`server/tests/world.rs`).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
 //!
 //! A line of a kind the reader knows that does not read as that kind is a broken instrument, and so
@@ -12,19 +11,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::timing::{TIMINGS, Timing, broken, summary, timing};
+use crate::report::{ClientReport, WindowReport};
+pub use crate::report::{Memory, Queue, Window};
+use crate::timing::{TIMINGS, Timing, broken, summary};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
-
-/// What the `window:` line says: what is reported of it, and what it says against it (`Logs::unwhole`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Window {
-    pub frames: u64,
-    pub fps: f64,
-    /// The view was not whole as the window closed (`; not whole at close`).
-    pub not_whole_at_close: bool,
-    /// The window closed short of the frames a p99 needs (`; short of <n> frames`).
-    pub short: bool,
-}
 
 /// How a measured window says the view was not whole, where that is all its line says against it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,16 +23,6 @@ pub enum Unwhole {
     Unopened,
     /// It closed with its frames, the view no longer whole (`walk::Outcome::VoidUnwhole`).
     AtClose,
-}
-
-/// What the client held as its visit ended, by its `memory at exit:` line, which every visit prints,
-/// measured or not (client/src/measure.h says why). Each is `None` where the client could not read it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Memory {
-    /// `None` is a broken read, as the system always says what a process holds.
-    pub resident: Option<u64>,
-    /// `None` where the driver does not say: not judged, never held.
-    pub gpu_memory: Option<u64>,
 }
 
 /// The figures the players scenario judges itself on (server/tests/world.rs `players_trial::verdict`),
@@ -68,15 +48,6 @@ impl Scenario {
             ("load_overruns", self.load_overruns, false),
         ]
     }
-}
-
-/// The client workers' queue pressure over the whole run, its join included (core/src/workers.rs):
-/// the tasks refused at the bound, the most ever out, and the bound, the queues' capacity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Queue {
-    pub refused: u64,
-    pub most_out: u64,
-    pub capacity: u64,
 }
 
 /// A rung run's figures.
@@ -105,31 +76,6 @@ pub struct Logs {
     pub verdict: Option<String>,
     /// The lines that say what load was drawn or seated: `actors:` and `players:`.
     pub load: Vec<String>,
-}
-
-/// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; view ...[; not whole at close][; short
-/// of <n> frames]`.
-fn window(line: &str) -> Option<Window> {
-    let parts: Vec<&str> = line.strip_prefix("window: ")?.split("; ").collect();
-    let first: Vec<&str> = parts.first()?.split_whitespace().collect();
-    Some(Window {
-        frames: first.first()?.parse().ok()?,
-        fps: first.get(first.iter().position(|word| *word == "fps")?.checked_sub(1)?)?.parse().ok()?,
-        not_whole_at_close: parts.contains(&"not whole at close"),
-        short: parts.iter().any(|part| part.starts_with("short of ")),
-    })
-}
-
-/// `memory at exit: resident <bytes> bytes|unknown; gpu memory <bytes> bytes|unknown`.
-fn memory(line: &str) -> Option<Memory> {
-    let (resident, gpu_memory) = line.strip_prefix("memory at exit: resident ")?.split_once("; gpu memory ")?;
-    let bytes = |said: &str| -> Option<Option<u64>> {
-        match said {
-            "unknown" => Some(None),
-            _ => Some(Some(said.strip_suffix(" bytes")?.parse().ok()?)),
-        }
-    };
-    Some(Memory { resident: bytes(resident)?, gpu_memory: bytes(gpu_memory)? })
 }
 
 /// The mark the join is read from.
@@ -161,18 +107,6 @@ fn own_first_frame(marks: &BTreeMap<String, Option<u64>>) -> Figure {
         }
         _ => Figure::Missing,
     }
-}
-
-/// `mark <name>: <ms>.<thousandths> ms`, in microseconds, or `mark <name>: unknown, <why>` (client/src/
-/// report.h), as `None`.
-fn mark(line: &str) -> Option<(&str, Option<u64>)> {
-    let (name, said) = line.strip_prefix("mark ")?.split_once(": ")?;
-    if said.starts_with("unknown, ") {
-        return Some((name, None));
-    }
-    let (whole, thousandths) = said.strip_suffix(" ms")?.split_once('.')?;
-    let (whole, part): (u64, u64) = (whole.parse().ok()?, thousandths.parse().ok()?);
-    (thousandths.len() == 3).then_some((name, Some(whole * 1000 + part)))
 }
 
 /// The `players:` line's tick on the sim thread's CPU: `tick busy [<clock>] <summary>, [<clock>] ...`.
@@ -216,56 +150,47 @@ fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     ))
 }
 
-/// `queue: <n> refused, at most <n> out of <n>` (client/src/report.c `report_queue`).
-fn queue(line: &str) -> Option<Queue> {
-    let words: Vec<&str> = line.strip_prefix("queue: ")?.split_whitespace().collect();
-    match words[..] {
-        [refused, "refused,", "at", "most", most_out, "out", "of", capacity] => Some(Queue {
-            refused: refused.parse().ok()?,
-            most_out: most_out.parse().ok()?,
-            capacity: capacity.parse().ok()?,
-        }),
-        _ => None,
-    }
-}
-
 impl Logs {
     /// The figures in a rung run's log; refused, saying which, for a line of a kind it knows that
     /// does not read as that kind.
     pub fn read(text: &str) -> Result<Self, String> {
-        let mut logs = Self::default();
+        let client = ClientReport::read(text)?;
+        let join_us = match client.marks.get(JOIN_MARK) {
+            Some(Some(us)) => Some(*us),
+            Some(None) => {
+                let line = text.lines().find(|line| line.starts_with("mark connect-to-playable:")).unwrap_or(JOIN_MARK);
+                return Err(broken(line));
+            }
+            None => None,
+        };
+        let window = match client.window {
+            Some(WindowReport::Opened(w)) => Some(w),
+            _ => None,
+        };
+        let mut logs = Self {
+            timings: client.timings,
+            window,
+            window_line: client.window_line,
+            memory: client.memory,
+            marks: client.marks,
+            join_us,
+            scenario: None,
+            queue: client.queue,
+            tick: None,
+            verdict: None,
+            load: client.actors,
+        };
         for line in text.lines() {
-            if line.starts_with("timing ") {
-                let (name, _, figures) = timing(line).ok_or_else(|| broken(line))?;
-                logs.timings.insert(name.to_owned(), figures);
-            } else if line.starts_with("window: ") {
-                if !line.starts_with("window: none") {
-                    logs.window = Some(window(line).ok_or_else(|| broken(line))?);
-                }
-                logs.window_line = Some(line.to_owned());
-            } else if line.starts_with("memory at exit: ") {
-                logs.memory = Some(memory(line).ok_or_else(|| broken(line))?);
-            } else if line.starts_with("mark ") {
-                let (name, span) = mark(line).ok_or_else(|| broken(line))?;
-                // Through join_us, which the players scenario's line gives as well.
-                if name == JOIN_MARK {
-                    logs.join_us = Some(span.ok_or_else(|| broken(line))?);
-                }
-                logs.marks.insert(name.to_owned(), span);
-            } else if let Some(verdict) = line.strip_prefix("trial: ") {
+            if let Some(verdict) = line.strip_prefix("trial: ") {
                 logs.verdict = Some(verdict.to_owned());
             } else if line.starts_with("players: ") {
                 let tick = tick(line).ok_or_else(|| broken(line))?;
                 let (scenario, join) = scenario(line, &tick).ok_or_else(|| broken(line))?;
                 (logs.tick, logs.scenario, logs.join_us) = (Some(tick), Some(scenario), Some(join));
                 logs.load.push(line.to_owned());
-            } else if line.starts_with("queue: ") {
-                logs.queue = Some(queue(line).ok_or_else(|| broken(line))?);
             } else if let Some(figures) = line.strip_prefix("tick busy [thread cpu]: ") {
                 let whole = summary(figures).ok_or_else(|| broken(line))?;
                 logs.tick.get_or_insert(whole);
-            } else if line.starts_with("actors: ") {
-                logs.load.push(line.to_owned());
             }
         }
         Ok(logs)
@@ -273,12 +198,12 @@ impl Logs {
 
     /// How the client's measured window says the view was not whole, where its line says nothing else
     /// against it: a window that closed short of its frames as well is not the view's alone. The
-    /// reasons weighed are those scripts/frames.sh's `frames_judge` voids a window run on.
+    /// reasons weighed are those `report::WindowReport::void_reason` voids a window run on.
     pub fn unwhole(&self) -> Option<Unwhole> {
         if self.window_line.as_deref().is_some_and(|line| line.starts_with("window: none")) {
             return Some(Unwhole::Unopened);
         }
-        self.window.as_ref().filter(|window| window.not_whole_at_close && !window.short).map(|_| Unwhole::AtClose)
+        self.window.as_ref().filter(|window| window.not_whole_at_close && !window.is_short()).map(|_| Unwhole::AtClose)
     }
 
     /// Sokol's making of the window and graphics context, the span the client's own first frame leaves
@@ -574,7 +499,7 @@ pub mod tests {
             }
         );
         assert_eq!(logs.timings.len(), 5);
-        assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9, not_whole_at_close: false, short: false }));
+        assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9, not_whole_at_close: false, short_of: None }));
         assert_eq!(logs.memory, Some(Memory { resident: Some(300_000_000), gpu_memory: Some(200_000_000) }));
         assert_eq!(logs.join_us, Some(2_345_678));
         assert_eq!(logs.marks["launch-to-init"], Some(210_500));
@@ -606,7 +531,7 @@ pub mod tests {
             Some((1500, true))
         );
         let also_short = closed("; not whole at close; short of 2000 frames");
-        assert!(also_short.window.as_ref().is_some_and(|window| window.short));
+        assert!(also_short.window.as_ref().is_some_and(Window::is_short));
         assert_eq!(also_short.unwhole(), None, "short of its frames as well");
         assert_eq!(closed("; short of 2000 frames").unwhole(), None, "short alone");
     }

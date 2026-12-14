@@ -33,7 +33,7 @@ walker run --hold forward,turn-left
 
 frames_shoot walkers "$guard" --content "$content" --ticks 300 "$address" \
     || { echo "the watching client failed:" >&2; cat "$frames_client_log" >&2; exit 1; }
-frames_held
+harness frames held "$frames_client_log"
 grep '^shot: viewpoint ' "$frames_client_log"
 # The walkers kept walking to the last shot.
 frames_seats_held

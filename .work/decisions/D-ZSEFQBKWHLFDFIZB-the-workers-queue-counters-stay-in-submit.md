@@ -6,7 +6,7 @@ read_if:
   - the cost of submit
 refs:
   - core/src/workers.rs#submit
-  - tools/harness/src/trial/logs.rs#Queue
+  - tools/harness/src/report.rs#Queue
 ---
 
 # D-ZSEFQBKWHLFDFIZB The workers' queue counters stay in submit

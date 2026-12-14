@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
 # What the frame runs share (frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, darkened.sh, dig.sh,
 # doll-grounded.sh, glow.sh, sky.sh, ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server,
-# judged under D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no
-# frames, seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
-# measure-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
+# judged under D-NBONQOCRU2UWE2FN's gates by `harness frames judge` (tools/harness/src/frames.rs) and reported under
+# the run's stamp. pitch.sh, walkers.sh and action.sh, which judge no frames, seat the players they watch with
+# frames_seat and shoot their visit with frames_shoot. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -21,7 +21,7 @@
 # frames_server_args, an array set before the call, passes extra arguments to `server_start` via
 # `server_extra_args` (e.g. link-impairment flags for `frame-build`).
 #
-# Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
+# Every viewpoint is shot while the session is held (`harness frames held` / `frames::check_held`): the windowed client keeps it while
 # its camera flies the path and it draws actors. frames_eyes=1, set before the call, has the windowed
 # client see from its player's eyes instead (--eyes), its own body drawn below them, as play sees; it
 # flies no viewpoint, and shoots the world from the eyes once it has heard its ticks, its session held.
@@ -30,7 +30,7 @@
 # by the never-darker check (client/src/light_check.h) and fails on a pixel darker than the sim, a frame
 # that proves too little or a viewpoint never judged (window_main.c's check_failure); each shot's counts
 # are reported, and a shot without them, or a set judging none of the pixels frames_check_needs names,
-# fails the run (frames_checked). frames_check_darken=terrain|actors darkens that part's light on
+# fails the run (`frames::check_light`). frames_check_darken=terrain|actors darkens that part's light on
 # purpose, which darkened.sh runs to see the check fail.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
@@ -66,79 +66,11 @@ frames_guard_base_seconds=120
 # What a window run is given in place of its ticks: the longest a measured viewpoint may hold the
 # camera, waiting for the view, warming up and measuring (core/src/content/view.rs, MAX_MEASURE_MS).
 frames_window_guard_seconds=240
-# Frames the GPU may leave untimed, in percent: the first, and those whose results were still out
-# when the client shut down, are a handful of a run's hundreds.
-frames_untimed_percent_limit=5
-# How much slower than the refresh, or than the work in them, the frames may come at their median,
-# in tenths.
-frames_interval_tenths_limit=15
-# What presenting an unsynced frame may add to its interval beyond that, in microseconds: a cost per
-# frame that neither the GPU's timer nor the main thread's CPU counts, and that light work leaves larger
-# than the gate's share of it; set from the reference machine's measured cost with margin, and far
-# below the interval of a 120 fps frame limiter's cap (D-5Z5Q2DZOX7OJWKY5).
-frames_present_allowance_us=2000
-# An unsynced run whose work takes at most this much of a refresh, in tenths, must bring its frames
-# in at most this much of one: a wait on the refresh would hold them to a whole one.
-frames_unsynced_work_tenths=8
-frames_unsynced_interval_tenths=9
-
-# The starts of the lines a run reports, one a line. Each must be there: a missing one is an
-# instrument that went quiet. The timings among them are taken on every frame, or, as pump and
-# terrain-pages, on every frame a session is held, which every visit's frames are.
-frames_reported='mark launch-to-main:
-mark settings-load:
-mark launch-to-main-end:
-mark launch-to-init:
-mark content-seed:
-mark content-footprint:
-mark content-load:
-mark scene-build:
-mark launch-to-init-end:
-mark launch-to-first-frame:
-mark connect-to-joined:
-mark connect-to-first-chunk:
-mark connect-to-near-meshed:
-mark connect-to-playable:
-memory process frozen:
-memory ui frozen:
-memory content frozen:
-memory session frozen:
-timing gpu [
-timing gpu-upload [
-timing gpu-actors [
-timing gpu-terrain [
-timing terrain-upload [
-timing terrain-pages [
-timing terrain-cull [
-timing frame [
-timing frame-interval [
-timing draw [
-timing visit [
-timing pump [
-timing actors-pump [
-timing actors-script [
-timing ui [
-untimed gpu frames:'
-frames_exposure='beam-exposure all
-beam-exposure gpu-terrain
-beam-exposure gpu p99'
-# The timings taken only when there is work for them: a visit always has some, as the world is
-# meshed and the UI's script runs as it loads, but a measured window held on a still view may not.
-frames_reported_on_work='timing mesh-job [
-timing worker-job [
-timing ui-script ['
 
 frames_fail() {
     echo "$1" >&2
     cat "$frames_client_log" >&2
     exit 1
-}
-
-# frames_p50 <timing>: the bounds of the timing's median in the client's log, in microseconds, as
-# `<low> <high>`. `timing <name> [<clock>]: p50 <low>..<high> ...`.
-frames_p50() {
-    awk -v name="$1" '$1 == "timing" && $2 == name { split($0, p, /p50 /); split(p[2], b, /[. ]+/); print b[1], b[2] }' \
-        "$frames_client_log"
 }
 
 # frames_shoot <name> <seconds> [client arguments...]: one visit in the windowed client, ended within
@@ -196,20 +128,6 @@ frames_seats_left_why="a seated player left before the shots were taken, so the 
 # frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing.
 frames_seats_held() {
     frames_seats_playing || frames_fail "$frames_seats_left_why"
-}
-
-# frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
-# each while its session was held, or, given frames_eyes=1, shot from its eyes while it was held: the
-# actors are placed by the session's pump, which a shot after the session ended would not show.
-frames_held() {
-    if [ "${frames_eyes:-0}" = 1 ]; then
-        grep -q '^shot: eyes, .*, session held$' "$frames_client_log" \
-            || frames_fail "the client did not shoot from its eyes while its session held"
-        return 0
-    fi
-    grep -q '^shot: viewpoint ' "$frames_client_log" || frames_fail "the client shot no viewpoint"
-    ! grep -q '^shot: viewpoint .*, session ended$' "$frames_client_log" \
-        || frames_fail "a viewpoint was shot after the session ended, its actors placed about an earlier eye"
 }
 
 frames_run() {
@@ -286,141 +204,28 @@ frames_run() {
 }
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
-# <status> being the one the run would exit with. Its stamp is ended (`harness stamp-end`) and its
-# numbers reported under it, and the run is judged void (budget_run_verdict) before anything fails it:
-# a run whose measurement did not hold is void whatever its client or its frames did. A run that
-# counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
-# does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
-# fails it at once.
+# <status> being the one the run would exit with. Its stamp is ended (`harness stamp-end`) and
+# `harness frames judge` (tools/harness/src/frames.rs) reports its numbers, runs the void verdict
+# and checks the frame gates; then the run's own script gates (`frames_run_gates`) run when defined.
 frames_judge() {
     harness stamp-end "$2" $$ "$3" "$frames_client_log" "$render_path" || exit $?
-    # A window run's own reasons to be void: a window that never opened, or one whose view did not
-    # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
-    # window not reported at all is a gate's to fail. The view trial reads the first two, alone, as its
-    # cap (tools/harness/src/trial/logs.rs `unwhole`), so a reason added here is weighed there too.
-    frames_void_why=""
-    frames_window=""
-    if [ "$frames_ticks" = window ]; then
-        frames_window=$(grep -m1 '^window: ' "$frames_client_log" || true)
-        case "$frames_window" in
-            "") ;;
-            "window: none"*) frames_void_why="its measured window never opened: ${frames_window#window: none, }" ;;
-            *)
-                case "$frames_window" in
-                    *"; not whole at close"*) frames_void_why="the view was not whole as its measured window closed" ;;
-                esac
-                case "$frames_window" in
-                    *"; short of "*)
-                        frames_void_why="${frames_void_why:+$frames_void_why, and }its measured window closed short of ${frames_window##*; short of }"
-                        ;;
-                esac
-                ;;
-        esac
+    local mode=ticks
+    [ "$frames_ticks" != window ] || mode=window
+    local args=()
+    [ "${frames_eyes:-0}" != 1 ] || args+=(--eyes)
+    if [ "${frames_check:-0}" = 1 ]; then
+        args+=(--check)
+        local need
+        for need in ${frames_check_needs:-}; do
+            args+=(--need "$need")
+        done
     fi
-
-    cat "$2"
-    grep -E '^(display|window|actors|check|walk moving|walk stationary|builds predicted): ' "$frames_client_log" || true
-    grep -F -- "$frames_reported
-$frames_reported_on_work
-$frames_exposure" "$frames_client_log" || true
-    echo "server:"
-    grep -v '^listening ' "$run_dir/$1-server.log" || true
-    budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
-    [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
-    frames_gates "$1"
-}
-
-# frames_gates <name>: the gates frames_run's frames must pass once its verdict has not voided it; each that
-# does not fails the run (frames_fail): every line the run reports is there, its memory at exit as the
-# harness reads it, the GPU timed its frames, on a real display the frames came as their sync says, and
-# every viewpoint was shot while the session was held (frames_held); then those of the run's own script,
-# its function `frames_run_gates <name>` when it defines one.
-frames_gates() {
-    [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
-    frames_wanted_all=$frames_reported
-    [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
-$frames_reported_on_work"
-    case "$1" in
-        frame-beam*) frames_wanted_all="$frames_wanted_all
-$frames_exposure" ;;
-    esac
-    frames_old_ifs=$IFS
-    IFS='
-'
-    set -f
-    for frames_wanted in $frames_wanted_all; do
-        grep -qF -- "$frames_wanted" "$frames_client_log" || frames_fail "the client did not report '$frames_wanted'"
+    local timing
+    for timing in ${frames_reported_on_work:-}; do
+        args+=(--on-work "$timing")
     done
-    set +f
-    IFS=$frames_old_ifs
-    # The line the harness reads resident and GPU memory from (trial/logs.rs `memory`), which every
-    # visit prints as it ends, whether it opened a window or not; the system always says resident.
-    grep -qE '^memory at exit: resident [0-9]+ bytes; gpu memory ([0-9]+ bytes|unknown)$' "$frames_client_log" \
-        || frames_fail "the client did not report its memory at exit as the harness reads it"
-
-    # `timing gpu [gpu timer]: ... <counted> counted` and `untimed gpu frames: <untimed> of <frames>`.
-    frames_gpu_counted=$(awk '/^timing gpu \[/ { print $(NF - 1) }' "$frames_client_log")
-    frames_untimed=$(awk '/^untimed gpu frames: / { print $4 }' "$frames_client_log")
-    frames_count=$(awk '/^untimed gpu frames: / { print $6 }' "$frames_client_log")
-    [ "$((frames_gpu_counted + frames_untimed))" -le "$frames_count" ] \
-        || frames_fail "the GPU timed $frames_gpu_counted frames and left $frames_untimed untimed, of only $frames_count"
-    [ "$((frames_untimed * 100))" -le "$((frames_count * frames_untimed_percent_limit))" ] \
-        || frames_fail "the GPU left $frames_untimed of $frames_count frames untimed, past $frames_untimed_percent_limit%"
-
-    if [ -n "${MORK_DISPLAY:-}" ]; then
-        frames_refresh_hz=$(display_refresh_hz)
-        [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
-        if [ "$frames_sync" = synced ]; then
-            frames_interval_us=$(frames_p50 frame-interval | awk '{ print $1 }')
-            awk -v us="$frames_interval_us" -v hz="$frames_refresh_hz" -v tenths="$frames_interval_tenths_limit" \
-                'BEGIN { exit !(us * hz <= 1e6 * tenths / 10) }' \
-                || frames_fail "frames came every $frames_interval_us us at their median, slower than $frames_interval_tenths_limit tenths of a $frames_refresh_hz Hz refresh"
-        else
-            # Upper bounds throughout, so that neither side of a comparison is given its bucket's slack.
-            frames_interval_us=$(frames_p50 frame-interval | awk '{ print $2 }')
-            # The slower of the GPU's frame, its uploads included, and the main thread's.
-            frames_work_us=$({ frames_p50 gpu; frames_p50 frame; } | awk '$2 > most { most = $2 } END { print most }')
-            frames_unsynced_gates "$frames_interval_us" "$frames_work_us" "$frames_refresh_hz"
-        fi
-    fi
-    frames_held
-    [ "${frames_check:-0}" != 1 ] || frames_checked
+    harness frames judge "$1" "$2" "$3" "$frames_client_log" "$run_dir/$1-server.log" \
+        "$mode" "$frames_sync" "$render_path" "${args[@]}" || exit $?
     # The gates of the run itself, when its script defines them.
     ! declare -F frames_run_gates > /dev/null || frames_run_gates "$1"
-}
-
-# frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last
-# frames_shoot shot, a shot without its counts having gone unjudged, and its viewpoints between them judged
-# some pixels of each kind frames_check_needs names (lit, carried, beamed, coarse-beamed, actors): a set made to show a carried
-# light or an actor proves nothing of it when none of its judged pixels is one.
-frames_checked() {
-    frames_shots=$(grep -c '^shot: viewpoint ' "$frames_client_log" || true)
-    frames_judged=$(grep -c '^check: viewpoint .* samples, ' "$frames_client_log" || true)
-    [ "$frames_judged" -eq "$frames_shots" ] \
-        || frames_fail "the light check judged $frames_judged of the $frames_shots viewpoints shot"
-    for frames_need in ${frames_check_needs:-}; do
-        frames_count=$(grep '^check: viewpoint .* samples, ' "$frames_client_log" \
-            | grep -oE "[0-9]+ $frames_need," | awk '{ sum += $1 } END { print sum + 0 }')
-        [ "$frames_count" -gt 0 ] || frames_fail "the light check judged no $frames_need pixel in any viewpoint"
-    done
-}
-
-# frames_unsynced_gates <interval us> <work us> <refresh Hz>: the gates an unsynced run's frames pass on
-# a real display, given the median frame interval and the work in a frame; each that does not fails the
-# run (frames_fail). The frames come within frames_interval_tenths_limit of their work plus what
-# presenting a frame may add (frames_present_allowance_us), so that a throttle, a frame limiter among
-# them, is caught however light the work; and work that leaves a refresh room for the wait must bring
-# them in faster than the refresh, which shows the wait was off.
-frames_unsynced_gates() {
-    awk -v us="$1" -v work="$2" -v tenths="$frames_interval_tenths_limit" -v present="$frames_present_allowance_us" \
-        'BEGIN { exit !(us * 10 <= work * tenths + present * 10) }' \
-        || frames_fail "frames came every $1 us at their median, slower than $frames_interval_tenths_limit tenths of the $2 us of work in them and $frames_present_allowance_us us of presenting"
-    # Heavier work hides the wait, and the run says so.
-    if awk -v work="$2" -v hz="$3" -v tenths="$frames_unsynced_work_tenths" 'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
-        awk -v us="$1" -v hz="$3" -v tenths="$frames_unsynced_interval_tenths" 'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
-            || frames_fail "frames came every $1 us at their median, not faster than a $3 Hz refresh: the wait on it was not turned off"
-        echo "unsynced: frames beat the $3 Hz refresh"
-    else
-        echo "unsynced: the $2 us of work fills most of a $3 Hz refresh, so the frames cannot show the wait was off"
-    fi
 }

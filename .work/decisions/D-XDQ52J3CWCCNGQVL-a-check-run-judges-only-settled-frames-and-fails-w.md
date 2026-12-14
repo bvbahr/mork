@@ -9,7 +9,7 @@ refs:
   - client/src/window_main.c#check_failure
   - client/src/window_main.c#CHECK_MOST_SKIPPED_PERCENT
   - core/src/replica.rs#settled
-  - scripts/frames.sh#frames_checked
+  - tools/harness/src/frames.rs#check_light
 ---
 
 # D-XDQ52J3CWCCNGQVL A check run judges only settled frames and fails when it proves too little

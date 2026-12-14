@@ -20,7 +20,7 @@ frames_seat "$run_dir/pitch-down.log" "$guard" "$content" --pitch -0.2
 
 frames_shoot pitch "$guard" --content "$content" --ticks 300 "$address" \
     || { echo "the watching client failed:" >&2; cat "$frames_client_log" >&2; exit 1; }
-frames_held
+harness frames held "$frames_client_log"
 grep '^shot: viewpoint ' "$frames_client_log"
 # The pitched players held their pitches to the last shot.
 frames_seats_held

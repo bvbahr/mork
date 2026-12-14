@@ -158,7 +158,6 @@ pub fn display_mode_text(mode: Option<&DisplayMode>) -> String {
 }
 
 /// Returns the refresh rate of `display`'s active mode (`env.sh`'s `display_refresh_hz`).
-#[allow(dead_code)] // Used by S7/S8 frame and ui-screen runs.
 pub fn display_refresh_hz(display: &str) -> Option<String> {
     query_display_mode(display).map(|mode| mode.refresh_hz)
 }
@@ -205,9 +204,10 @@ pub fn wake_display(display: &str) -> Result<(), Exit> {
     Ok(())
 }
 
-/// Reads the first `display: ...` line the client logged (`client/src/display.c`).
+/// Reads the first `display: ...` line the client logged (`client/src/display.c`) via the shared
+/// report reader (`report.rs`).
 pub fn parse_display_line(client_log: &str) -> Option<&str> {
-    client_log.lines().find_map(|line| line.strip_prefix("display: "))
+    crate::report::first_display_in(client_log)
 }
 
 /// The render-path prefix before the client's own `display:` line.

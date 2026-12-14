@@ -1,6 +1,6 @@
 //! What a scripted player's walk and predicted builds came to over a visit, for the runs that judge
 //! the cost of walking and building predicted (`scripts/frame-players.sh` `walk` and `eyes`, and
-//! `scripts/frames.sh`). Observed inside `CoreApi` from the server's own words on the player and
+//! `tools/harness/src/{report,frames}.rs`). Observed inside `CoreApi` from the server's own words on the player and
 //! formatted behind the C API (`mork_core_walk_report`, `mork_core_builds_report`) so that moving-phase
 //! deltas come directly from `MorkPredictionCounts::since`, distance and moving speed from
 //! `predict::evidence`, and build rollups from `MorkBuildCounts::rollup` (`D-EXHBTKQYWWCHTYMC`,
@@ -551,10 +551,9 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
     }
 
     /// Agreement: `core/src/predict/builds.rs#BuildReportLine` (and `capi/src/walk_report.rs`) ↔
-    /// `scripts/frames.sh#frames_judge`.
+    /// `tools/harness/src/report.rs` (`ClientReport::read`, `parse_builds_predicted`).
     #[test]
     fn builds_report_line_matches_frames_judge() {
-        let root = workspace_root();
         let mut report = WalkReport::new();
         let pred = MorkPrediction {
             builds: MorkBuildCounts {
@@ -585,47 +584,36 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
         let builds_text = builds_string(&report);
         let log_body = format!("{walk_text}{builds_text}");
 
-        let output = Command::new("bash")
-            .arg("-euc")
-            .arg(
-                r#"
-                tmp=$(mktemp -d)
-                trap 'rm -rf "$tmp"' EXIT
-                cat > "$tmp/frame-eyes-client.log"
-                : > "$tmp/frame-eyes-server.log"
-                : > "$tmp/frame-eyes.stamp"
-                . "$1/scripts/env.sh"
-                . "$1/scripts/frames.sh"
-                harness() { :; }
-                budget_run_verdict() { :; }
-                frames_gates() { :; }
-                run_dir=$tmp
-                frames_client_log=$tmp/frame-eyes-client.log
-                frames_ticks=600
-                render_path="software"
-                frames_judge frame-eyes "$tmp/frame-eyes.stamp" 0
-                "#,
-            )
-            .arg(root.join("scripts/frames-judge-agreement"))
-            .arg(root)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                use std::io::Write as _;
-                child.stdin.take().expect("piped stdin").write_all(log_body.as_bytes())?;
-                child.wait_with_output()
-            })
-            .expect("bash runs frames_judge");
-        assert!(output.status.success(), "frames_judge failed: {}", String::from_utf8_lossy(&output.stderr));
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for expected in [builds_text.trim_end(), walk_text.lines().next().unwrap(), walk_text.lines().nth(1).unwrap()] {
-            assert!(
-                stdout.lines().any(|line| line == expected),
-                "frames_judge omitted expected line:\n  wanted: {expected}\n  got:\n{stdout}"
-            );
-        }
+        let parsed = mork_harness::report::ClientReport::read(&log_body)
+            .expect("harness report reader must parse walk and builds report lines");
+        assert_eq!(parsed.walk_moving.as_deref(), walk_text.lines().next());
+        assert_eq!(parsed.walk_stationary.as_deref(), walk_text.lines().nth(1));
+        let builds = parsed.builds_predicted.as_ref().expect("builds predicted line parsed");
+        assert_eq!(
+            builds,
+            &mork_harness::report::BuildsReport {
+                raw: builds_text.trim_end().to_owned(),
+                sent: 14,
+                judged_landed: 10,
+                judged_denied: 3,
+                judged_unjudged: 1,
+                unjudged_causes: mork_harness::report::UnjudgedCauses { crowded: 1, ..Default::default() },
+                outcomes_landed: 9,
+                outcomes_denied: 3,
+                outcomes_unstored: 1,
+                outcomes_dropped: 0,
+                outcomes_refused: 1,
+                rollbacks: 2,
+                mispredicted: 2,
+                missed: 0,
+                overlays: 11,
+                remeshes: 29,
+                slots_peak: 3,
+                waits: 4,
+                wait_total_us: 1250,
+                wait_max_us: 500,
+            }
+        );
     }
 
     fn run_frames_build_gates(log: &str) -> (bool, String) {

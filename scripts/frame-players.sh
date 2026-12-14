@@ -41,7 +41,7 @@ frames_seats=(
     "--place-every 24 --break-every 33"
     "--place-every 27 --break-every 39"
 )
-# frames_walk_gates: what a `walk` run must show on top of the frames' own gates (frames_gates): that the windowed
+# frames_walk_gates: what a `walk` run must show on top of the frames' own gates (tools/harness/src/frames.rs): that the windowed
 # player walked, by the server's own word of it, and that the walk's replays were compared while it did, not the
 # seats' totals, and that the rows the walk is charged in were counted on the frames it walked.
 frames_walk_gates() {
@@ -62,7 +62,7 @@ frames_walk_gates() {
     done
 }
 
-# frames_build_gates: what a `build` run must show on top of the frames' own gates (frames_gates): that the
+# frames_build_gates: what a `build` run must show on top of the frames' own gates (tools/harness/src/frames.rs): that the
 # windowed player predicted at least one build, had at least one build outcome land, and ran at least one
 # overlay job in the visit.
 frames_build_gates() {

@@ -5,7 +5,7 @@
 
 #include "mork_core.h"
 
-/* The client's measurements, as lines a run's log is searched for (scripts/frame.sh):
+/* The client's measurements, as lines the harness report reader parses (tools/harness/src/report.rs):
      mark <name>: <ms> ms
      memory <block> frozen: block <bytes> bytes, footprints <bytes> bytes, resident <bytes> bytes
      memory at exit: resident <bytes> bytes|unknown; gpu memory <bytes> bytes|unknown

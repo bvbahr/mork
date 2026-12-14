@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use crate::layout::{Layout, Variant};
 use crate::process::{LineWait, Supervisor, WaitOutcome, read_log};
+use crate::report::{self, ClientReport, SessionState, Shot};
 use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions};
-use crate::trial::logs::Logs;
 use crate::window::{Assets, DisplayTarget, ViewTiming, WindowClient, WindowOptions};
 use crate::{Done, Exit};
 
@@ -26,7 +26,7 @@ const ENDED_SHOTS_WANTED: usize = 2;
 const SMOKE_TICKS: u64 = 10;
 
 fn is_ended_shot(line: &str) -> bool {
-    line.starts_with("shot: viewpoint ") && line.ends_with(", session ended")
+    matches!(report::parse_shot(line), Some(Shot::Viewpoint { session: SessionState::Ended, .. }))
 }
 
 pub fn run(out: &mut dyn Write) -> Done {
@@ -176,18 +176,28 @@ fn run_without_assets(layout: &Layout, short_view_distance: &Path, address: &str
         return Err(Exit::fail(format!("FAIL: the visit without assets failed:\n{text}")));
     }
 
-    // Parse the real client log through trial/logs.rs's reader (PLAN.md S3, widened in S5).
-    let parsed = Logs::read(&text)
+    // Parse the real client log through the shared report reader (`report.rs`), holding
+    // `client/src`'s report lines and the reader together (PILLARS.md Agreements).
+    let parsed = ClientReport::read(&text)
         .map_err(|why| Exit::fail(format!("FAIL: window-smoke client log did not parse ({why}):\n{text}")))?;
-    if parsed.join_us.is_none()
+    let join_us = parsed.marks.get("connect-to-playable").copied().flatten();
+    if join_us.is_none()
         || parsed.memory.and_then(|memory| memory.resident).is_none()
         || parsed.timings.is_empty()
+        || parsed.frozen_memory.is_empty()
+        || parsed.untimed_gpu.is_none()
+        || parsed.shots.is_empty()
+        || parsed.display.is_none()
     {
         return Err(Exit::fail(format!(
-            "FAIL: window-smoke client log missed expected report figures (join={:?}, memory={:?}, timings={}):\n{text}",
-            parsed.join_us,
+            "FAIL: window-smoke client log missed expected report figures (join={join_us:?}, memory={:?}, \
+             timings={}, frozen={}, untimed_gpu={:?}, shots={}, display={}):\n{text}",
             parsed.memory,
-            parsed.timings.len()
+            parsed.timings.len(),
+            parsed.frozen_memory.len(),
+            parsed.untimed_gpu,
+            parsed.shots.len(),
+            parsed.display.is_some()
         )));
     }
     Ok(())

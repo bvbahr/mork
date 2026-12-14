@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Proves the scripts' side of the measurement law, whose rules the harness's own tests prove
 # (tools/harness): that a bundle waits for a build that ran after its caller's and refuses it if it
-# is of other code, and refuses a checkout that moved since its build; that a frame run is judged
-# void before anything fails it (frames_judge), while evidence, which measures nothing
-# (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# run that draws with no display must ask for by name (display_needed), refused otherwise, bundled
-# or not, before it waits or starts anything (budget_run_display), and deployed, with no logs to fetch;
-# while one drawn by a software renderer on a named display is refused before its verdict (the
-# harness's gate), and every stamped drawn run (frames, ui-screen, the shot) hands the gate its
+# is of other code, and refuses a checkout that moved since its build; that evidence, which measures
+# nothing (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run,
+# which a run that draws with no display must ask for by name (display_needed), refused otherwise,
+# bundled or not, before it waits or starts anything (budget_run_display), and deployed, with no
+# logs to fetch; while every stamped drawn run (frames, ui-screen, the shot) hands the gate its
 # render path, though the harness's drawn list, which the display refusal asks, is not itself
 # checked against the scripts that draw; and a stamped run whose server, seat or window does not
 # start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
@@ -28,8 +26,6 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
-# frames.sh sources budget.sh, and gives the lines a frame run reports.
-. "$(dirname "$0")/frames.sh"
 # Each run works in a folder of its own under the run folder, removed however the run ends: two suites
 # of one checkout at once would otherwise clear and fill each other's. Everything the glue writes goes
 # under it (its stand-ins' MORK_OUT, MORK_RUN_DIR, locks and deploy target among it); what else it
@@ -62,10 +58,6 @@ judged_stamp() {
 }
 judged_stamp powersave 6.8 > "$work/counts.stamp"
 judged_stamp powersave 28.16 > "$work/busy.stamp"
-# The same, drawn by llvmpipe as the client's gpu line names it.
-llvmpipe='gpu vendor Mesa | renderer llvmpipe (LLVM 19.1.7, 256 bits) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
-{ without "$work/counts.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe.stamp"
-{ without "$work/busy.stamp" '^gpu '; echo "$llvmpipe"; } > "$work/llvmpipe-busy.stamp"
 
 # machine <name> <governor>: a made-up machine of two cores on that governor, for MORK_STAMP_SYS.
 machine() {
@@ -140,145 +132,6 @@ bundled "a build of the caller's code that ran after its build" "$work/moved.ide
 bundled "a build of other code that ran after the caller's" "$work/other.identity" \
     '^bundle: the build is other, not moved, the build this bundle is of'
 
-# A frame run that measures is judged void before anything fails it (frames_judge): a power line
-# that changed during it, or a window that closed short, voids it even when its client failed or its
-# frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
-# left half its frames untimed. How a stamp ends is the harness's to prove, and each end samples the
-# machine's load, so here the stamps have ended already, and the end before the judgement does
-# nothing.
-{ without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
-    > "$work/frames-power-changed.stamp"
-# frames_log <window line> [<untimed>]: a window run's client log, every line it reports there and its
-# memory at exit, the GPU leaving <untimed> of its 100 frames untimed, 50 unless given.
-frames_log() {
-    printf '%s\n' "$radeon" "$1"
-    printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
-    echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
-    echo "untimed gpu frames: ${2:-50} of 100"
-    echo "memory at exit: resident 123 bytes; gpu memory unknown"
-}
-frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
-frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
-: > "$work/frame-server.log"
-: > "$work/doll-grounded-server.log"
-# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run> [<display>]]:
-# the run is frame, a measurement, unless named, on X display :0 unless one is given, empty for none;
-# others' limit is 7 %, which counts.stamp keeps to and busy.stamp passes.
-frames_judged() {
-    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame} frames_judged_display=${8-:0}
-    cp "$3" "$work/frames.stamp"
-    status=0
-    # It exits with its verdict, so it runs in a shell of its own, unmeasured, whose $0 is in scripts/
-    # for env.sh to find the checkout by.
-    # shellcheck disable=SC2016 # that shell expands the arguments
-    frames_eyes=${frames_judged_eyes:-0} MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' \
-        bash -euc \
-        '. "$1/scripts/env.sh"; . "$here/scripts/frames.sh"
-        eval "harness_real() $(declare -f harness | tail -n +2)"
-        harness() { [ "$1" = stamp-end ] || harness_real "$@"; }
-        run_dir=$2 frames_client_log=$3 frames_ticks=window frames_sync=unsynced render_path="window on X display :0"
-        frames_judge "$6" "$4" "$5"' \
-        "$here/scripts/frames-judged" "$here" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
-        > "$work/out" 2>&1 || status=$?
-    [ "$status" -eq "$want" ] || { echo "measure-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    grep -q "^$said" "$work/out" || { echo "measure-test: $what did not say '$said':" >&2; cat "$work/out" >&2; failed=1; }
-    ! grep -q " is void, " "$work/out" || [ "$want" -eq "$void" ] \
-        || { echo "measure-test: $what said it was void:" >&2; cat "$work/out" >&2; failed=1; }
-}
-frames_judged 1 "a frame run that holds, whose frames fail a gate" "$work/counts.stamp" "$work/frames-whole.log" 0 \
-    "the GPU left 50 of 100 frames untimed"
-frames_judged "$void" "a frame run whose power changed, whose frames fail a gate" \
-    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 0 \
-    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
-frames_judged "$void" "a frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
-    "$work/frames-short.log" 0 \
-    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
-frames_judged "$void" "a frame run whose power changed, whose client failed" \
-    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 124 \
-    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
-frames_judged "$void" "a frame run whose window closed short, whose client failed" "$work/counts.stamp" \
-    "$work/frames-short.log" 124 \
-    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
-frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.stamp" "$work/frames-whole.log" 124 \
-    "other processes used "
-# A frame run on a named display whose GL is llvmpipe is refused before its verdict and its client's
-# failure (the harness's gate): on a loaded host, its client failed, it is neither void nor failed as
-# its client did.
-frames_judged 2 "a frame run drawn by llvmpipe on a named display, loaded, whose client failed" \
-    "$work/llvmpipe-busy.stamp" "$work/frames-whole.log" 124 "frame drew with a software renderer on X display :0"
-# On a host past the load limit, a measurement is void, while evidence (doll-grounded), which measures
-# nothing, is not judged: it fails as its frames or its client did, and is never void.
-frames_judged "$void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
-    "$work/frames-whole.log" 0 \
-    "frame is void, neither pass nor fail: other processes used more than 7 % of the machine's CPU; run it again"
-frames_judged 1 "an evidence frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
-    "$work/frames-whole.log" 0 "the GPU left 50 of 100 frames untimed" doll-grounded
-frames_judged 124 "an evidence frame run on a loaded host, whose client failed" "$work/busy.stamp" \
-    "$work/frames-whole.log" 124 "window: 1200 frames" doll-grounded
-frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
-    "$work/frames-short.log" 0 "doll-grounded is not judged, as it measures nothing: its measured window closed short" \
-    doll-grounded
-
-# A frame run fails, as its last gate, unless it shot a viewpoint and shot each with its session held
-# (frames_held). Each case is an evidence run off any display whose GPU timed all but 2 of its frames,
-# so that every gate before passes; the run whose shots were held is the control: the same log passes.
-frames_log "window: 1200 frames over 20000 ms, 60 fps" 2 > "$work/frames-unshot.log"
-{ cat "$work/frames-unshot.log"; echo "shot: viewpoint near, 10 runs of 64 quads drawn, session held"; } \
-    > "$work/frames-held.log"
-{ cat "$work/frames-held.log"; echo "shot: viewpoint far, 10 runs of 64 quads drawn, session ended"; } \
-    > "$work/frames-ended.log"
-frames_judged 0 "a frame run whose every viewpoint was shot with its session held" "$work/counts.stamp" \
-    "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
-# Nor does one pass whose client did not say its memory at exit as the harness reads it.
-without "$work/frames-held.log" '^memory at exit: ' > "$work/frames-silent.log"
-{ cat "$work/frames-silent.log"; echo "memory at exit: resident unknown; gpu memory 5 bytes"; } > "$work/frames-unread.log"
-frames_judged 1 "a frame run whose client did not say its memory at exit" "$work/counts.stamp" \
-    "$work/frames-silent.log" 0 "the client did not report its memory at exit" doll-grounded ""
-frames_judged 1 "a frame run whose client could not read its resident" "$work/counts.stamp" \
-    "$work/frames-unread.log" 0 "the client did not report its memory at exit" doll-grounded ""
-frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
-    "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-grounded ""
-frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
-    "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-grounded ""
-# A run from the eyes (frames_eyes=1) shoots no viewpoint, and passes on its one shot from the eyes, taken while
-# its session held; it fails when that shot is missing, or was taken once its session ended.
-eyes_shot="shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before"
-{ cat "$work/frames-unshot.log"; echo "$eyes_shot, session held"; } > "$work/frames-eyes-held.log"
-{ cat "$work/frames-unshot.log"; echo "$eyes_shot, session ended"; } > "$work/frames-eyes-ended.log"
-frames_judged_eyes=1 frames_judged 0 "a run from the eyes shot while its session held" "$work/counts.stamp" \
-    "$work/frames-eyes-held.log" 0 "window: 1200 frames" doll-grounded ""
-frames_judged_eyes=1 frames_judged 1 "a run from the eyes that shot nothing" "$work/counts.stamp" \
-    "$work/frames-unshot.log" 0 "the client did not shoot from its eyes while its session held" doll-grounded ""
-frames_judged_eyes=1 frames_judged 1 "a run from the eyes shot after its session ended" "$work/counts.stamp" \
-    "$work/frames-eyes-ended.log" 0 "the client did not shoot from its eyes while its session held" doll-grounded ""
-# Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
-# where a software renderer is what was asked for.
-frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
-    "$work/frames-held.log" 0 "doll-grounded drew with a software renderer on X display :0" doll-grounded
-frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
-    "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
-
-# An unsynced run's frames on a 60 Hz screen (frames_unsynced_gates), each case its median interval and
-# the slower of its GPU's and main thread's work, in microseconds: light work whose frames come a
-# presenting cost behind it passes, as the view trial's 32 m rung on the reference machine's integrated
-# GPU (887 against 575) and on its Radeon (3,551 against 2,495) did, while a frame limiter at 120 fps
-# over the same light work, which beats the refresh, is still caught, and so is the first interval past
-# the work's share and the presenting allowance (D-5Z5Q2DZOX7OJWKY5).
-# paced <exit wanted> <what> <interval> <work> <line wanted>
-paced() {
-    status=0
-    (frames_client_log=/dev/null; frames_unsynced_gates "$3" "$4" 60) > "$work/out" 2>&1 || status=$?
-    [ "$status" -eq "$1" ] || { echo "measure-test: $2 exited $status, not $1:" >&2; cat "$work/out" >&2; failed=1; }
-    grep -qF -- "$5" "$work/out" || { echo "measure-test: $2 did not say '$5':" >&2; cat "$work/out" >&2; failed=1; }
-}
-slower="slower than $frames_interval_tenths_limit tenths of the 575 us of work in them"
-paced 0 "light work a presenting cost behind, on an integrated GPU" 887 575 "unsynced: frames beat the 60 Hz refresh"
-paced 0 "light work a presenting cost behind, on a Radeon" 3551 2495 "unsynced: frames beat the 60 Hz refresh"
-paced 1 "a 120 fps frame limiter over light work on a 60 Hz screen" 8333 575 "frames came every 8333 us at their median, $slower"
-past=$((575 * frames_interval_tenths_limit / 10 + frames_present_allowance_us + 1))
-paced 1 "frames just past the work's share and the presenting allowance" "$past" 575 "frames came every $past us at their median, $slower"
-paced 0 "frames at the work's share and the presenting allowance" "$((past - 1))" 575 "unsynced: frames beat the 60 Hz refresh"
-
 # A world run's log (libtest_lines): libtest's announcement of a test is ended where the scenario's
 # first line follows it on the same line, as the players trial's first rung on the reference machine
 # printed it (its figures cut short here; tools/harness/src/trial/logs.rs reads the whole line from the
@@ -294,12 +147,15 @@ printf '%s\n' "" "running 2 tests" "test players_limit ..." "$players_said" "tri
 cmp -s "$work/world.log" "$work/world-wanted.log" \
     || { echo "measure-test: libtest_lines did not end libtest's announcements:" >&2; diff "$work/world-wanted.log" "$work/world.log" >&2 || true; failed=1; }
 
-# Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
-# ui-screen and the shot.
-for script in frames.sh ui-screen.sh play.sh; do
+# Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs
+# (via `harness frames judge`), ui-screen and the shot.
+for script in ui-screen.sh play.sh; do
     grep -Eq '^ *budget_run_verdict .* "\$\{?render_path' "$here/scripts/$script" \
         || { echo "measure-test: $script does not hand budget_run_verdict its render path" >&2; failed=1; }
 done
+# shellcheck disable=SC2016 # literal variable names in frames.sh
+grep -Eq '"\$mode" "\$frames_sync" "\$render_path"' "$here/scripts/frames.sh" \
+    || { echo "measure-test: frames.sh does not hand harness frames judge its render path" >&2; failed=1; }
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked

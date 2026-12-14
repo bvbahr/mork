@@ -4,7 +4,7 @@ read_if:
   - you judge an unsynced frame run's interval against its work
   - you read frame rates far above the refresh
 refs:
-  - scripts/frames.sh#frames_unsynced_gates
+  - tools/harness/src/frames.rs#unsynced_gates
 ---
 
 # L-OZNIB5CZTFPYQMXY Presenting a frame costs a fixed time per frame that neither the GPU timer nor the main thread's CPU counts

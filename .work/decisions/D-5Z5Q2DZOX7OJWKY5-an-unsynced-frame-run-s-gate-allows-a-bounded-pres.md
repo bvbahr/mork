@@ -2,12 +2,12 @@
 status: accepted
 date: 2026-12-10
 read_if:
-  - you change frames.sh's unsynced gates or their presenting allowance
+  - you change the frame judge's unsynced gates or their presenting allowance
   - you judge a throughput frame run whose work is light
 refs:
-  - scripts/frames.sh#frames_unsynced_gates
-  - scripts/frames.sh#frames_present_allowance_us
-  - scripts/measure-test.sh#paced
+  - tools/harness/src/frames.rs#unsynced_gates
+  - tools/harness/src/frames.rs#PRESENT_ALLOWANCE_US
+  - tools/harness/src/frames.rs#unsynced_gates_allow_presenting_cost_and_catch_limiters_and_vsync
 ---
 
 # D-5Z5Q2DZOX7OJWKY5 An unsynced frame run's gate allows a bounded presenting cost measured on the reference machine
@@ -22,4 +22,4 @@ An unsynced run's frames pass when they come within the gate's tenths of their w
 A cost that stays the same per frame as the work grows is added, not multiplied: a ratio alone fails light work for presenting it, and widening the ratio instead would let a throttle hide behind heavy work. A bounded allowance keeps the gate a throttle detector: a frame limiter at 120 fps on a 60 Hz screen, which beats the refresh and so passes that gate, still comes in far behind light work and its allowance. The margin is for runs of the same machine; another machine's presenting cost is a new measurement, not a reason to raise the number by drift.
 
 ## Consequences
-A limiter whose cap is faster than the work's share plus the allowance passes unseen: a 120 fps cap is caught, a much faster one need not be. measure-test.sh proves both sides on the measured shapes.
+A limiter whose cap is faster than the work's share plus the allowance passes unseen: a 120 fps cap is caught, a much faster one need not be. The frame judge's tests prove both sides on the measured shapes.

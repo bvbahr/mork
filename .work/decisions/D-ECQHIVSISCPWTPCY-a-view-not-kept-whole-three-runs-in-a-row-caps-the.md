@@ -13,7 +13,7 @@ refs:
 # D-ECQHIVSISCPWTPCY A view not kept whole three runs in a row caps the view trial
 
 ## Context
-The view trial's rung run is void when its measured window closes with the view not whole (frames.sh), so a view too far for the machine to keep whole would end the trial void after three runs, not as a limit. The join cap already reads the analogous case, a window that never opened, as a limit.
+The view trial's rung run is void when its measured window closes with the view not whole (the frame judge), so a view too far for the machine to keep whole would end the trial void after three runs, not as a limit. The join cap already reads the analogous case, a window that never opened, as a limit.
 
 ## Decision
 A view rung run void only because its window closed with the view not whole, on a host its own gate found quiet, is run again as any void; the third such in a row at a rung caps the view trial, `capped-whole`.

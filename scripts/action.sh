@@ -31,7 +31,7 @@ action_player placer --place-every 7 --break-every 10
 
 frames_shoot action "$guard" --content "$content" --ticks 300 "$address" \
     || { echo "the watching client failed:" >&2; cat "$frames_client_log" >&2; exit 1; }
-frames_held
+harness frames held "$frames_client_log"
 grep '^shot: viewpoint ' "$frames_client_log"
 # The players stayed to the last shot.
 for pid in $action_players; do

@@ -16,7 +16,7 @@ refs:
   - scripts/bundle-run.sh
   - tools/harness/src/verdict.rs#stamp_end
   - scripts/budget.sh#budget_run_measures
-  - scripts/frames.sh#frames_judge
+  - tools/harness/src/frames.rs#judge
   - mise.toml
   - .github/workflows/ci.yml
 supersedes:

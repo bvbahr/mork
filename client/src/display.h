@@ -2,7 +2,7 @@
 #define MORK_CLIENT_DISPLAY_H
 
 /* Prints the one line, starting `display: `, that says how the client's frames reach the screen,
-   for the render path of the run's stamp (scripts/frames.sh):
+   for the render path of the run's stamp (tools/harness/src/report.rs, window.rs):
      display: <x11|xwayland|windows>, compositor <on|off>, window manager <name|none>, window <w>x<h>
    A compositor on means frames pass through one before they show: under Xwayland always, as its
    Wayland compositor composites every window; on another X server when a compositing manager owns
