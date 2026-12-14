@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -28,7 +28,7 @@ Out: Measured frame runs (`frame`, `frame-unsynced`, `frame-players`, `crowd`, `
 - Records outside this unit's `.work/` folder are not edited here; repoints are listed in Harvest for the lead at merge.
 
 ## Next
-Merge on main, then finalize and close.
+Close.
 
 ## Evidence
 - **Before first change (baseline):**
@@ -56,14 +56,14 @@ Merge on main, then finalize and close.
 - Lead review: carbon verdict merge (0 Must, 1 Should, 3 Nit), all applied in b05f21cd with the flaky surviving-group-member test made FIFO-synchronised (50/50). Branch CI 49374905565 green on linux, windows and windows-run (earlier 49371447570 failed only on that pre-existing race). Records repointed at merge: L-FH5GKM55Y3M6E3HQ, D-V5L3RY3OGNJDL3DT, B-7DFWEFYU63FJGLLT, B-ZMJ5UBTQ43G7MLIE.
 
 ## Harvest
-- [ ] perf: the check runs' gate and runner moved from shell to the harness. The suite's Rust tests at merge are `<n>` s against `<m>` s on main. CI Scenarios is `<s>` s against `<t>` s. Check is `6` s against `16` s, and analysis `12` s against `10` s. The runs are not measured, so this is cost only.
-- [ ] learning: a check run's client guard has to count the light check's settle frames per viewpoint. A software-rendered check frame can take about 190 ms (`frame-interval [wall]` max), which the camera path alone does not cover.
-- [ ] backlog: S7b carries: `frame`, `frame-unsynced`, `frame-players` (with `--settle` and `--on-work`), `crowd` and `dig`, through the same gate and runner; `ServerOptions.extra_args`, unsynced, window mode and eyes; deleting `frames_run`, `frames_judge` and `harness frames judge`.
-- [ ] process: lead to repoint L-FH5GKM55Y3M6E3HQ (`scripts/glow.sh` → `tools/harness/src/run/frame_run.rs`)
-- [ ] process: lead to repoint B-7DFWEFYU63FJGLLT (`scripts/glow.sh` → `harness run glow-cave-day`)
-- [ ] process: lead to repoint B-ZMJ5UBTQ43G7MLIE (`doll-grounded.sh` → `harness run doll-grounded`)
-- [ ] process: lead to repoint D-V5L3RY3OGNJDL3DT (add ref `tools/harness/src/run/gate.rs`)
-- [ ] process: lead to update slice `U-H5C44NOYC7ZSJ7F6` PLAN/STATE (S7a done; split S7 records row into S7a and S7b)
+- [x] perf (closing commit): unmeasured cost only. On main at merge, check took 10 s, analysis 15 s and the suite 96 s of 151 s, against 92 s at the previous merge (7d95b930).
+- [x] learning: L-AMCQCTZTQQHZVAVO
+- [x] backlog: S7b's scope is in the slice PLAN's S7 item (S7a done, S7b the measured runs) and its S7b records row
+- [x] process: L-FH5GKM55Y3M6E3HQ repointed at merge (bddb7f11)
+- [x] process: B-7DFWEFYU63FJGLLT repointed at merge
+- [x] process: B-ZMJ5UBTQ43G7MLIE noted at merge
+- [x] process: D-V5L3RY3OGNJDL3DT gained the gate.rs ref at merge
+- [x] process: slice PLAN marks S7a done, records row split into S7a and S7b
 
 ## Log
 - 2026-12-14 initialized
@@ -72,3 +72,4 @@ Merge on main, then finalize and close.
 - 2026-12-14 updated callers (`bundle-run.sh`, `ci.yml`, `frames.sh`, `budget.sh`, `runs.rs`, `frames.rs`, 15 content headers) and deleted the five moved scripts; `rg` outside `.work/` clean
 - 2026-12-14 verified `check` (4 s), `analysis` (10 s), `test` (93 s), five local `MORK_SOFTWARE_RENDER=1` runs, and `dev-proc check`; ready to push for CI
 - 2026-12-14 fix round 1: applied review Should and Nits (`server::SEATED_TICKS`, `GLOW_BEAM`/`COARSE_LOOK_48` why comments, private internals and why comments in `gate.rs`/`frame_run.rs`, `truncate_log` helper and missing `visit-result OK` test), fixed FIFO synchronization race in `process_stop_ends_surviving_group_member_after_leader_already_exited` (50/50 passes), and re-verified `check` (6 s), `analysis` (12 s), `test` (88 s), and `dev-proc check`
+- 2026-12-14 phase execute → finalize
