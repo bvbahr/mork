@@ -24,7 +24,6 @@ Out: other players' or mobs' builds predicted; predicted column tops (sky light)
 Predict-walk tasks 1 to 3 are on main (replay ring, rebase, fence, `ReplicaTerrain`, `Replica::collision`, `Sim::place`, and `enqueue` at `d0e41cac`; the drawn walk run and its acceptance route at `869b72c0`). The Actors datagram is full (L-LV4XWVD3MPHJB3NI); outcomes travel in a datagram of their own. Cornerstones D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC and D-KLDRXVXUNT5YLWRL hold, and so does the decision D-GYSU6IRHWRKW2AAF (one sky clock). DESIGN.md settles the boundaries; PLAN.md orders tracer, playable, hardening, measure and play.
 
 ## Next
-Step 4: measured acceptance on the reference machine, then the owner's play on the measured build.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
