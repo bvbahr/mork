@@ -531,3 +531,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-build step 4 started as task/predict-build-measure (U-IEDC3OGCEKIP2ZI3, neon); S1 rebasing onto S6 (neon)
 - 2026-12-14 drive: overarching review 52 (range 5f4634da..3ec19248) filed: 0 Must, 3 Should, 1 Nit, 7 decisions raised to structural; its record and doc fixes and two backlog items under way
 - 2026-12-14 drive: review 52's record and doc fixes merged, no CI run (records only); uncounted. New backlog B-C2IJOED4D23UBM3S (exhaustive report rollups) and B-VXFH7TNEBEOFEL3L (scenario wait helpers); B-JIGSNOXCL7GQDU6Q dropped; 7 decisions raised to structural
+- 2026-12-14 drive: harness-supervisor (S1) merged (693596ec, CI 49325282156, measured 122 s; merge 2 of 3 since the review at 3ec19248) and closed; crowd-hunt flake recorded B-ESKC5RMST2NMGDNH

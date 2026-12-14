@@ -106,3 +106,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 owner took the recommended option on Q1–Q8 (drive-calls/2026-12-14-harness-process.ask.json); S1 (U-B7PGINYE6JNXPNCL) and S6 (U-UD6LTXMH5TRXCMSO) started
 - 2026-12-14 S6 (harness-run-table) merged as c494772f and closed: the run table lives in tools/harness/src/runs.rs; measured 118 s of 151.
+- 2026-12-14 S1 harness-supervisor merged (693596ec) and closed
