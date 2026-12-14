@@ -527,7 +527,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: harness-process gated, then released on the owner's Q1–Q8 (all recommended); S1 harness-supervisor and S6 harness-run-table started; walk-report-core reviewed fix-first (measured 115 s)
 - 2026-12-14 drive: walk-report-core merged (db5940b3, CI 49303589221, measured 115 s; merge 2 of 3 since the review at 5f4634da) and closed; impaired-walk-trim's measured run failed at walk.rs:805 on the measuring host, back to neon with the review's Must
 - 2026-12-14 drive: impaired-walk-trim merged (eb53defe, CI 49313565131; merge 3 of 3 since the review at 5f4634da) and closed; harness-run-table (S6) verified, measured 118 s, waits on CI
-- 2026-12-14 drive: harness-process S6 merged (c494772f) and closed; overarching review 52 running; S1 fixed, harness build baseline on ac11adec taken
+- 2026-12-14 drive: harness-process S6 merged (c494772f, CI 49315048024, measured 118 s; merge 1 of 3 since the review at 3ec19248) and closed; overarching review 52 running; S1 fixed, harness build baseline on ac11adec taken
 - 2026-12-14 drive: predict-build step 4 started as task/predict-build-measure (U-IEDC3OGCEKIP2ZI3, neon); S1 rebasing onto S6 (neon)
 - 2026-12-14 drive: overarching review 52 (range 5f4634da..3ec19248) filed: 0 Must, 3 Should, 1 Nit, 7 decisions raised to structural; its record and doc fixes and two backlog items under way
 - 2026-12-14 drive: review 52's record and doc fixes merged, no CI run (records only); uncounted. New backlog B-C2IJOED4D23UBM3S (exhaustive report rollups) and B-VXFH7TNEBEOFEL3L (scenario wait helpers); B-JIGSNOXCL7GQDU6Q dropped; 7 decisions raised to structural

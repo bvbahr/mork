@@ -346,7 +346,7 @@ Adding an entry is a line in the merge diff that the reviewer sees, and removing
 - **Command.** `mise run deploy <unit> scenarios`.
   - deploy builds the bundle on the build host (`build.sh linux --bundle`, which builds the release world-test, D-OYBWMZNHOF2TQXQH) and ships it. It builds nothing on the reference machine (D-RU5OXNOXJ2EKDEIZ).
   - The bundle run `scenarios` (scripts/scenarios.sh) runs five parts in order, each under its own stamp: `world` (`world.sh --ignored --exact scenario::world`), `frame-unsynced` (`frame-unsynced.sh`), `frame-players` (`frame-players.sh players`), `frame-eyes` (`frame-players.sh eyes`) and `ui-screen` (`ui-screen.sh`).
-- **Drawn** (R2-17). With `frame-unsynced` and `ui-screen` in it, `scenarios` is a drawn run, so it is listed in bundle-run.sh's `drawn` list as well as its `measurements` (bundle-run.sh:19-25), and a software-render environment voids all of it. A second run, `scenario-world`, runs only `world` and is undrawn, for a target or a moment without a display.
+- **Drawn** (R2-17). With `frame-unsynced` and `ui-screen` in it, `scenarios` is a drawn run, so it is listed as drawn and measured in `tools/harness/src/runs.rs#TABLE`, and a software-render environment voids all of it. A second run, `scenario-world`, runs only `world` and is undrawn, for a target or a moment without a display.
 - **The lock.** `scenarios` is a measurement (`budget_run_measures`).
   - It waits for a quiet machine without the lock, then takes `MORK_DEPLOY_LOCK` exclusively for the whole run.
   - Each script finds itself measured and doesn't wait again, as a trial's rungs don't.

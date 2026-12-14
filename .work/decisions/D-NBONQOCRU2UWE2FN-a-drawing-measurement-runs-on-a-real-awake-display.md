@@ -11,6 +11,7 @@ refs:
   - server/src/generation.rs#work
   - scripts/env.sh#display_needed
   - scripts/budget.sh#budget_run_display
+  - tools/harness/src/runs.rs#TABLE
   - scripts/play.sh
   - core/src/thread_cpu.rs#since
   - capi/src/state.rs#pump

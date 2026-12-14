@@ -100,16 +100,15 @@ A wait added to make a test pass is a bug report, not a fix.
 - [ ] **4. Measure and play.**
   Run DESIGN's measured acceptance on the reference machine from one commit, `rtt-100`, two
   players building.
-  `scenario-world` for tick and bandwidth; `frame-eyes`' builder, or predict-walk's `frame-walk`
-  variant given the builder's script if it has landed, for frame time. Reject runs with no predicted
+  `scenario-world` for tick and bandwidth; `frame-build` (`tools/harness/src/runs.rs#TABLE`,
+  `scripts/frame-players.sh build`) for frame time. Reject runs with no predicted
   build in the timed window. Owner plays the measured build under the answered preset through dert
   and judges the feel; findings resolved before close.
   Done when: the three success criteria have evidence in STATE.
 
 ## Children
 
-- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`).
-- Open: `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4).
+- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`), `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4, merged `560e1861`, closed `af39b39c`).
 
 ## Verification
 

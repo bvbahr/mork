@@ -72,7 +72,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - the dig clean and lossy tests are either folded into the build phase with every assertion they hold, or stay, and the step says which.
 - [ ] **6. The measured run.**
   - Work:
-    - `scenarios` in bundle-run.sh and scripts/scenarios.sh, listed as drawn and measured; `scenario-world`, `world` alone, undrawn.
+    - `scenarios` in `tools/harness/src/runs.rs#TABLE`, bundle-run.sh and scripts/scenarios.sh, listed as drawn and measured; `scenario-world`, `world` alone, undrawn.
     - `harness scenarios judge|record|compare` with the baseline, the anchor, the fixed shares and the zero counts' allowance (C4): `judge` runs only on a valid run (void first); a valid run over budget is recorded failed at once, `load_overruns` or `missed_ticks` above 0 included; `compare` records the run ids of the references it used, and a confirming run is compared with those same ids; an unconfirmed run enters no baseline.
     - The results store (owner question 1), one immutable entry per run with its report, stamp, logs and kind (main, branch, bisect); void runs recorded as void; a coverage cursor per scenario (C4b).
     - The server's budgets added to trials.json's `budgets`, as agreed with slice/limits.

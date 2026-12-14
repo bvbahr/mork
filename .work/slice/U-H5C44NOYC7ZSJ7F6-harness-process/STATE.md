@@ -76,13 +76,14 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - Owner (check-speed design sheet, 2026-12-14): run next once check-speed stage 1 merges.
 - From check-speed (U-ZKIHKPRSIUMY22VY): splitting env.sh so frames.sh no longer pulls the whole library would also cut about 17.6 CPU-s of shell-library re-analysis in lint-shell.sh's analysis mode.
 - Since the design (read at 3298c05b): bench.sh and doll-close.sh are gone. frame-players.sh, walkers.sh, action.sh, first-person.sh, glow.sh, sky.sh, darkened.sh and coarse-look.sh have joined the frames family. The trial driver (trial/rung.rs) runs crowd.sh and frame-unsynced.sh as rung runs. sys.rs already holds signals, a subreaper and reaping for the trial's supervisor.
-- D-C7EIVDWGT2AQC2Z7 rules out the harness reading bundle-run.sh's lists, and structural D-EO3FNQ5PABCIKKM3 keeps them there until step 3. A frame run that is a harness process needs the answer in-process, hence PLAN.md Q3.
+- D-I3UKZSZE2QMU7C2C (superseding D-C7EIVDWGT2AQC2Z7, with structural D-EO3FNQ5PABCIKKM3 amended) puts the single run table in `tools/harness/src/runs.rs#TABLE`; both the harness's gate in-process and the remaining shell wrappers ask `Run::measures_in` whether a run measures.
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- S6 (harness-run-table) merged c494772f (CI 49315048024): run table moved to `tools/harness/src/runs.rs#TABLE`; measured suite 118 s of 151 s.
 - Harness build baseline (S1, measuring host, base commit ac11adec, stamped and judged): dev cold 5.363 s / 10 s, dev warm 0.407 s / 2 s, release cold 10.177 s / 15 s, other CPU 1.5 % during. S1 merged 693596ec: measured suite 122 s of 151 s.
 
 ## Harvest
@@ -107,4 +108,5 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 owner took the recommended option on Q1–Q8 (drive-calls/2026-12-14-harness-process.ask.json); S1 (U-B7PGINYE6JNXPNCL) and S6 (U-UD6LTXMH5TRXCMSO) started
 - 2026-12-14 S6 (harness-run-table) merged as c494772f and closed: the run table lives in tools/harness/src/runs.rs; measured 118 s of 151.
 - 2026-12-14 S1 harness-supervisor merged (693596ec) and closed
+- 2026-12-14 S2 (U-V5IB2CVWOKTWZPID) and S3 (U-J7RBYGGXMEUBOO7L) started (b0d32542)
 - 2026-12-14 S2 harness-client-test-content merged (5cf96686) and closed: client-test on test content, guards from content plus one margin (run/guards.rs)
