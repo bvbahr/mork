@@ -27,3 +27,4 @@ State is robust and bounded. Events give clients the causes (who broke the door)
 - The sim runs at 30 Hz as the starting point.
 - Skylight column heights are the one derived value networked, as versioned state of their own (D-IS7LJOMNXTXGBNBB, under D-DN5S2O3ILYK6OQWP): a client cannot rebuild them from the chunks it holds.
 - An actor's last build, which others see as a strike, travels as state with its age, not as an event (D-N6QU5CUSP5XM562R).
+- The outcomes of a player's own builds are a hint repeated a fixed number of ticks (D-6UTZ2BJ7UOSJJHUM); the replica stays the truth a predicted build hands over to.

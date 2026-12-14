@@ -28,3 +28,4 @@ The check's oracle is computed afresh from the replica, so it must judge a frame
 ## Consequences
 - Check runs take standing viewpoints with idle players; what moves is held to the sim by the CPU tests.
 - Content tunes the settle wait; a set that cannot settle within it fails as such.
+- A frame drawn from a predicted build's shown slot is unsettled, since it is not the replica's state (D-FJ7Q2TFMHGGSNBPI).

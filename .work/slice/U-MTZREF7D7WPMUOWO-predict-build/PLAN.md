@@ -97,7 +97,7 @@ A wait added to make a test pass is a bug report, not a fix.
   recorded, no unbounded path.
   Measured: `rtt-100`, `MorkBuildCounts` per run.
 
-- [ ] **4. Measure and play.**
+- [x] **4. Measure and play.** Measured at 7d95b930's code over the settled window (frame-build-settled); the owner judged the feel good.
   Run DESIGN's measured acceptance on the reference machine from one commit, `rtt-100`, two
   players building.
   `scenario-world` for tick and bandwidth; `frame-build` (`tools/harness/src/runs.rs#TABLE`,
@@ -108,7 +108,7 @@ A wait added to make a test pass is a bug report, not a fix.
 
 ## Children
 
-- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`), `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4, merged `560e1861`, closed `af39b39c`), `task/predict-build-findings` (`U-QHM4TBWF5HEOY3EL`, merged `dc163efc`, closed `5dc9352d`; perf gap to `B-YINKYJDCGP5NEBNM`).
+- Closed: `task/walk-report-core` (`U-7T52WVLOAAGKEEV7`, merged `db5940b3`, closed `1302b1ad`), `task/impaired-walk-trim` (`U-AGHPJ73LWXZ72AC2`, merged `eb53defe`, closed `3ec19248`), `task/predict-build-measure` (`U-IEDC3OGCEKIP2ZI3`, step 4, merged `560e1861`, closed `af39b39c`), `task/predict-build-findings` (`U-QHM4TBWF5HEOY3EL`, merged `dc163efc`, closed `5dc9352d`; perf gap to `B-YINKYJDCGP5NEBNM`), `task/frame-build-settled` (`U-TLC3F3CCFHLA7CND`, merged `7d95b930`, closed `34b685d3`).
 
 ## Verification
 
