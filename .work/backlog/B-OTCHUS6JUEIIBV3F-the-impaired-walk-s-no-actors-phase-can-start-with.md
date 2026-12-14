@@ -1,5 +1,6 @@
 ---
 created: 2026-12-14
+priority: '1'
 ---
 
 # B-OTCHUS6JUEIIBV3F The impaired walk's no-actors phase can start with no cursor after a lost actors frame
@@ -14,3 +15,4 @@ The phase seeds a cursor before it ignores actors, or it waits for one, and a st
 
 ## Notes
 - server/tests/scenarios/walk.rs#lose_each_stream_of_the_tick
+- Seen again 2026-12-14 on the merge of predict-build: SIGABRT at walk.rs:393, 'rtt-100: shown 0 m from a word that did not come', unmatched_overtaken 4.

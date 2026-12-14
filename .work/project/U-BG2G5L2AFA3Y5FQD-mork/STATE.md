@@ -494,3 +494,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: worker-cpu-read merged, CI 49197066821 (success); merge 2 of 3 since the review at 9150e86b; merged at 7b6ca3b1 and closed (B-7CO75WAKE5XRBRJI's cause: two histogram scans raced finishing jobs)
 - 2026-12-14 drive: suite-headroom merged, CI 49202343510 (failure: check 66 s of its 60 s budget); merge 3 of 3 since the review at 9150e86b, so overarching review 47 is due; merged at 737632c2 and closed (counted suite 107 s of 151, was 147)
 - 2026-12-14 drive: overarching review 47 started (carbon), range 9150e86b..5bdc0cd4; predict-build rebased to 4e8c4584 and being measured
+- 2026-12-14 drive: predict-build task 1 sub-steps 1-2 merged, CI 49202778238; merge 1 of 3 since the review at 5bdc0cd4. Review 47 applied.
