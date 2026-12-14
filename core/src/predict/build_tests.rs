@@ -869,7 +869,8 @@ fn extending_evicts_entries_of_gone_chunks_and_reached_landed_versions() {
 
 #[test]
 fn the_predictor_is_its_ring_its_counts_its_table_and_a_few_hundred_bytes() {
-    let (ring, counts) = (std::mem::size_of::<[Sent; REPLAY_RING]>(), std::mem::size_of::<MorkPredictionCounts>());
+    let ring = std::mem::size_of::<[Sent; REPLAY_RING]>();
+    let counts = std::mem::size_of::<MorkPredictionCounts>() + std::mem::size_of::<MorkBuildCounts>();
     let table = std::mem::size_of::<Builds>();
     let whole = std::mem::size_of::<Predictor>();
     assert!(
@@ -877,4 +878,444 @@ fn the_predictor_is_its_ring_its_counts_its_table_and_a_few_hundred_bytes() {
         "{whole} bytes for a ring of {ring}, counts of {counts}, a table of {table}"
     );
     assert!(table <= 64 * 96, "{table} bytes for the table: the replay asks it at every voxel it reads");
+}
+
+#[test]
+fn every_outcome_kind_against_a_landed_judgement_matches_counts_and_ignores_repeats() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    // Send 5 builds judged Landed on consecutive ticks, spaced along x in front of the player.
+    for seq in 1..=5_u32 {
+        let x = 1 + seq.cast_signed();
+        send(&mut predictor, seq, S + u64::from(seq), placing([x, 8, 6], [x, 7, 6]));
+        assert!(matches!(predictor.extend(S + u64::from(seq), &rules, &field), Some(Shown::Predicted(_))));
+        assert_eq!(judgement(&predictor, seq), Some(Judgement::Landed));
+        assert_eq!(predictor.take_strike(), Some((seq, BuildKind::Place)));
+    }
+    assert_eq!(predictor.build_counts().sent, 5);
+    assert_eq!(predictor.build_counts().judged_landed, 5);
+    assert_eq!(predictor.build_counts().entries_high_water, 5);
+
+    // Retire all 5 so they are Applied.
+    predictor.rebase(&base(S + 5, standing(), 5), S + 5, &rules, &field);
+
+    // 1: Landed -> stays writing, repeat ignored.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+    assert_eq!(predictor.entry(1).map(|e| (e.state, e.writes())), Some((State::Landed { version: 3 }, true)));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+    assert_eq!(predictor.build_counts().outcomes_landed, 1);
+
+    // 2: Denied -> entry removed, misprediction + rollback counted, repeat ignored.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Taken }));
+    assert_eq!(predictor.entry(2), None);
+    assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Taken }));
+
+    // 3: Unstored -> entry removed, rollback counted.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Unstored { seq: 3 }));
+    assert_eq!(predictor.entry(3), None);
+
+    // 4: Dropped -> entry removed, rollback counted.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Dropped { first: 4, last: 4 }));
+    assert_eq!(predictor.entry(4), None);
+
+    // 5: Refused (already Applied) -> entry removed, rollback counted, no fence raised.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Refused { first: 5, last: 5 }));
+    assert_eq!(predictor.entry(5), None);
+    assert_eq!(predictor.counts().refusals, 0, "an already-applied refused entry does not fence");
+
+    let counts = predictor.build_counts();
+    assert_eq!(counts.outcomes_landed, 1);
+    assert_eq!(counts.outcomes_denied[Denied::Taken.index()], 1);
+    assert_eq!(counts.mispredicted_denied[Denied::Taken.index()], 1);
+    assert_eq!(counts.outcomes_unstored, 1);
+    assert_eq!(counts.outcomes_dropped, 1);
+    assert_eq!(counts.outcomes_refused, 1);
+    assert_eq!(counts.rollbacks, 4);
+    assert_eq!(counts.outcomes_heard(), 5);
+}
+
+#[test]
+fn outcomes_while_pending_keep_denied_build_slot_clear_dropped_build_and_fence_refused() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+
+    // Denied/Unstored while pending: entry goes, Sent keeps its build (one build per tick), replay writes nothing.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        send(&mut predictor, 2, S + 1, placing([5, 8, 6], [5, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+        assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+        assert_eq!(judgement(&predictor, 2), None, "one build per tick: seq 2 waits for S + 2");
+
+        // Deny seq 1 while still pending.
+        assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: Denied::Empty }));
+        assert_eq!(predictor.entry(1), None);
+
+        // Rebase to S + 1: seq 1 still consumes tick S + 1 as a build, so seq 2 still waits for S + 2.
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &field);
+        assert_eq!(judgement(&predictor, 2), None, "seq 1 kept its build bit, so seq 2 still waits");
+        assert!(matches!(predictor.extend(S + 2, &rules, &field), Some(Shown::Predicted(_))));
+        assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
+    }
+
+    // Unstored while pending behaves the same way: keeps build slot, writes nothing.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        send(&mut predictor, 2, S + 1, placing([5, 8, 6], [5, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+        assert!(!predictor.on_build_outcome(BuildOutcome::Unstored { seq: 1 }));
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &field);
+        assert_eq!(judgement(&predictor, 2), None, "unstored keeps its build bit in Sent");
+    }
+
+    // Dropped while pending: entry goes AND Sent.build is cleared, so seq 2 folds into tick S + 1!
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        send(&mut predictor, 2, S + 1, placing([5, 8, 6], [5, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+        assert_eq!(judgement(&predictor, 2), None, "before drop, seq 2 waited behind seq 1");
+
+        assert!(!predictor.on_build_outcome(BuildOutcome::Dropped { first: 1, last: 1 }));
+        assert_eq!(predictor.entry(1), None);
+
+        // Rebase to S + 1: seq 1's build was cleared, so applied_at folds seq 1 + seq 2 onto S + 1!
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &field);
+        assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed), "dropped cleared seq 1's build in Sent");
+    }
+
+    // Refused while pending: entry goes and raises the walk fence on rebase.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+        assert!(predictor.on_build_outcome(BuildOutcome::Refused { first: 1, last: 1 }));
+        assert_eq!(predictor.entry(1), None);
+        assert_eq!(predictor.counts().refusals, 1);
+        assert_eq!(predictor.rebase(&base(S + 1, standing(), 0), S + 2, &rules, &field), Shown::Authority(Why::Fenced));
+    }
+}
+
+#[test]
+fn a_refusal_in_an_outcome_and_in_a_frame_for_the_same_seq_fences_only_once() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+
+    // Order A: BuildOutcome::Refused arrives before the Actors frame carrying refused_seq.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+
+        predictor.on_build_outcome(BuildOutcome::Refused { first: 1, last: 1 });
+        assert_eq!(predictor.counts().refusals, 1);
+
+        // Frame arrives with the same refused_seq and applied_seq still below it: fences once, does not recount.
+        let refused_frame = Base { refused_seq: 1, ..base(S + 1, standing(), 0) };
+        assert_eq!(predictor.rebase(&refused_frame, S + 2, &rules, &field), Shown::Authority(Why::Fenced));
+        assert_eq!(predictor.counts().refusals, 1, "same seq in frame does not recount");
+        assert_eq!(predictor.counts().fenced, 1);
+
+        // Server applies past seq 1 while still reporting refused_seq == 1: fence clears and does not re-fence.
+        let cleared = Base { refused_seq: 1, ..base(S + 2, standing(), 1) };
+        assert!(matches!(predictor.rebase(&cleared, S + 3, &rules, &field), Shown::Predicted(_)));
+        assert_eq!(predictor.counts().refusals, 1);
+        assert_eq!(predictor.counts().fenced, 1);
+    }
+
+    // Order B: Actors frame carrying refused_seq arrives before BuildOutcome::Refused.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+
+        let refused_frame = Base { refused_seq: 1, ..base(S + 1, standing(), 0) };
+        assert_eq!(predictor.rebase(&refused_frame, S + 2, &rules, &field), Shown::Authority(Why::Fenced));
+        assert_eq!(predictor.counts().refusals, 1);
+
+        // Outcome arrives while entry is still pending (or after fence cleared): does not recount or re-fence.
+        predictor.on_build_outcome(BuildOutcome::Refused { first: 1, last: 1 });
+        assert_eq!(predictor.counts().refusals, 1, "same seq in outcome does not recount");
+
+        let cleared = Base { refused_seq: 1, ..base(S + 2, standing(), 1) };
+        assert!(matches!(predictor.rebase(&cleared, S + 3, &rules, &field), Shown::Predicted(_)));
+        assert_eq!(predictor.counts().refusals, 1);
+    }
+}
+
+#[test]
+fn a_two_build_chain_unwinds_when_the_first_is_rolled_back_by_an_outcome() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    // Place block A on the floor, then block B on top of A.
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    send(&mut predictor, 2, S + 2, placing([4, 9, 6], [4, 8, 6]));
+    assert!(matches!(predictor.extend(S + 2, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!((judgement(&predictor, 1), writes(&predictor, 1)), (Some(Judgement::Landed), true));
+    assert_eq!((judgement(&predictor, 2), writes(&predictor, 2)), (Some(Judgement::Landed), true));
+
+    // Server denies block A; next rebase re-judges block B against the world without A -> Floating!
+    predictor.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: Denied::Taken });
+    assert_eq!(predictor.entry(1), None);
+    predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+    assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Floating)));
+    assert!(!writes(&predictor, 2), "the dependent build stopped writing when its base rolled back");
+}
+
+#[test]
+fn a_covered_build_with_no_outcome_is_missed_at_strictly_cover_plus_repeats_plus_one() {
+    use crate::protocol::BUILD_OUTCOME_REPEATS;
+
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let repeats = u64::from(BUILD_OUTCOME_REPEATS);
+
+    // Covered by applied_seq >= seq.
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+
+        let cover = S + 2;
+        predictor.rebase(&base(cover, standing(), 1), cover, &rules, &field);
+        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick), Some(cover));
+        assert_eq!(predictor.build_counts().missed, 0);
+
+        // Through cover + R: still held.
+        predictor.rebase(&base(cover + repeats, standing(), 1), cover + repeats, &rules, &field);
+        assert!(predictor.entry(1).is_some(), "still held at cover + R");
+        assert_eq!(predictor.build_counts().missed, 0);
+
+        // At cover + R + 1: missed and dropped.
+        predictor.rebase(&base(cover + repeats + 1, standing(), 1), cover + repeats + 1, &rules, &field);
+        assert_eq!(predictor.entry(1), None, "dropped at cover + R + 1");
+        assert_eq!(predictor.build_counts().missed, 1);
+    }
+
+    // Covered by refused_seq == seq (while applied_seq < seq).
+    {
+        let mut predictor = started(8, &field, &rules);
+        send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+        assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+
+        let cover = S + 2;
+        let refused_base = |tick| Base { refused_seq: 1, ..base(tick, standing(), 0) };
+        predictor.rebase(&refused_base(cover), cover, &rules, &field);
+        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick), Some(cover));
+
+        predictor.rebase(&refused_base(cover + repeats), cover + repeats, &rules, &field);
+        assert!(predictor.entry(1).is_some(), "still held at cover + R");
+        assert_eq!(predictor.build_counts().missed, 0);
+
+        predictor.rebase(&refused_base(cover + repeats + 1), cover + repeats + 1, &rules, &field);
+        assert_eq!(predictor.entry(1), None, "dropped at cover + R + 1");
+        assert_eq!(predictor.build_counts().missed, 1);
+    }
+}
+
+#[test]
+fn strike_follows_first_judgement_and_denials_after_stamp_gap_and_mispredicted_landed_count() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    // Denied on first judgement (breaking air): no strike emitted, judged_denied counted.
+    send(&mut predictor, 1, S + 1, breaking([4, 9, 6]));
+    assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Denied(Denied::Empty)));
+    assert_eq!(predictor.take_strike(), None, "denied at send does not start a strike");
+    assert_eq!(predictor.build_counts().judged_denied[Denied::Empty.index()], 1);
+
+    // Server says seq 1 actually landed (misprediction): entry writes, mispredicted_landed counted.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 }));
+    assert_eq!(predictor.entry(1).map(|e| (e.state, e.writes())), Some((State::Landed { version: 2 }, true)));
+    assert_eq!(predictor.build_counts().mispredicted_landed, 1);
+
+    // Stamp gap: S + 1 -> S + 4 (gap > 1 tick). Build judged Landed, then denied by server.
+    send(&mut predictor, 2, S + 4, placing([4, 8, 6], [4, 7, 6]));
+    assert!(matches!(predictor.extend(S + 4, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(predictor.take_strike(), Some((2, BuildKind::Place)));
+    predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::OutOfReach });
+    assert_eq!(predictor.build_counts().denials_after_stamp_gap, 1);
+
+    // Denied where Denied was judged: no rollback.
+    send(&mut predictor, 3, S + 5, breaking([4, 9, 6]));
+    assert!(matches!(predictor.extend(S + 5, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(predictor.take_strike(), None);
+    let rollbacks_before = predictor.build_counts().rollbacks;
+    assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 3, reason: Denied::Empty }));
+    assert_eq!(predictor.build_counts().rollbacks, rollbacks_before);
+    assert_eq!(predictor.build_counts().denials_after_stamp_gap, 1, "consecutive stamp did not add a gap denial");
+}
+
+#[test]
+fn placement_reset_clears_pending_entries_while_applied_entries_still_resolve_on_outcome() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    send(&mut predictor, 2, S + 2, placing([5, 8, 6], [5, 7, 6]));
+    assert!(matches!(predictor.extend(S + 2, &rules, &field), Some(Shown::Predicted(_))));
+    // Retire seq 1 (Applied), leave seq 2 Pending.
+    predictor.rebase(&base(S + 1, standing(), 1), S + 2, &rules, &field);
+    assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Applied));
+    assert_eq!(predictor.entry(2).map(|e| e.state), Some(State::Pending));
+
+    // Placement change (Sim::place -> Predictor::reset): pending goes, applied stays.
+    predictor.reset();
+    assert_eq!(predictor.entry(2), None, "pending entry cleared by placement reset");
+    assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Applied), "applied entry kept");
+
+    // Outcome for applied seq 1 still resolves after the reset.
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 4 }));
+    assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Landed { version: 4 }));
+}
+
+#[test]
+fn a_build_sent_after_an_overtaking_base_is_judged() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    // Non-integer, wire-quantised position so `told_position` idempotence is exercised on fractional steps.
+    let quantised = told_position(&MorkPosition { chunk: [0, 0, 0], offset: [2.123, 4.0, 2.345] });
+    let pose = ActorState { position: quantised, grounded: true, ..ActorState::default() };
+
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    predictor.rebase(&base(S, pose, 0), S, &rules, &field);
+    // Overtaking base: target S < base.tick S + 5.
+    let shown = predictor.rebase(&base(S + 5, pose, 0), S, &rules, &field);
+    assert_eq!(shown, Shown::Predicted(pose));
+
+    // Aim from the zero-step horizon equals aim from `server_pose`.
+    let down = look_from(&pose, [4, 7, 6], [4, 8, 6], 0.49);
+    let expected_aim = build::aim_from(&habitus, field.table(), &quantised, down, |at| field.block(at));
+    assert!(expected_aim.is_some());
+    assert_eq!(predictor.aim(&habitus, down, &quantised, &field), expected_aim);
+
+    // A build sent after the overtaking base is judged by extend, not sent unjudged_fallback.
+    let build = Build::Place { at: voxel([4, 8, 6]), block: test_block("stone"), look: down };
+    send(&mut predictor, 1, S + 6, build);
+    assert!(matches!(predictor.extend(S + 6, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(predictor.build_counts().judged_landed, 1);
+    assert_eq!(predictor.build_counts().unjudged_fallback, 0);
+}
+
+#[test]
+fn a_refused_outcome_without_an_actors_frame_fences_aim_record_and_extend() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    // Move forward so the predicted horizon is ahead of `server_pose`.
+    let forward = MoveInput { forward: 127, ..NO_INPUT };
+    for step in 1..=6u32 {
+        predictor.record(Sent { seq: step, stamp: S + u64::from(step), input: forward, build: None });
+    }
+    let build = placing([4, 8, 6], [4, 7, 6]);
+    send(&mut predictor, 7, S + 7, build);
+    assert!(matches!(predictor.extend(S + 7, &rules, &field), Some(Shown::Predicted(_))));
+    assert!(predictor.horizon().is_some());
+
+    // Refused outcome arrives without an Actors frame in the same pump: raises the fence at once,
+    // deferring fallback publication until the end of the pump.
+    assert!(predictor.on_build_outcome(BuildOutcome::Refused { first: 7, last: 7 }));
+    assert_eq!(predictor.horizon(), None, "fenced predictor reports no horizon");
+    assert_eq!(predictor.counts().fallbacks_entered, 0, "fallback publication is deferred to end of pump");
+
+    // Aim reads server_pose rather than the fenced horizon.
+    let server_pose = standing().position;
+    let look = look_from(&standing(), [4, 7, 6], [4, 8, 6], 0.49);
+    let expected = build::aim_from(&habitus, field.table(), &server_pose, look, |at| field.block(at));
+    assert_eq!(predictor.aim(&habitus, look, &server_pose, &field), expected);
+
+    // End of pump with no Actors frame publishes the fenced fallback once.
+    assert_eq!(predictor.fall_back_fenced(standing()), Shown::Authority(Why::Fenced));
+    assert_eq!(predictor.counts().fallbacks_entered, 1, "deferred fallback enters fallback");
+    assert_eq!(predictor.counts().fallback_jumps, 1, "snapping back from moved horizon counts as a fallback jump");
+
+    // New build recorded while fenced is Unjudged(Fallback) and extend does not run.
+    send(&mut predictor, 8, S + 8, build);
+    assert_eq!(predictor.entry(8).and_then(|e| e.judgement), Some(Judgement::Unjudged(Cause::Fallback)));
+    assert_eq!(predictor.build_counts().unjudged_fallback, 1);
+    assert_eq!(predictor.extend(S + 8, &rules, &field), None, "extend does not run on a fenced horizon");
+}
+
+#[test]
+fn end_world_keeps_refused_seen_across_world_sessions() {
+    let field = Field::new();
+    let habitus = habitus();
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+
+    // Refusal of seq 5 in the first world session.
+    let first_refused = Base { refused_seq: 5, ..base(S + 1, standing(), 4) };
+    assert_eq!(predictor.rebase(&first_refused, S + 2, &rules, &field), Shown::Authority(Why::Fenced));
+    assert_eq!(predictor.counts().refusals, 1);
+
+    // World session ends while the connection stays up; Pilot keeps echoing refused_seq = 5.
+    predictor.end_world();
+    predictor.begin_world(8);
+    let next_world_base = Base { refused_seq: 5, ..base(S + 10, standing(), 4) };
+    let shown = predictor.rebase(&next_world_base, S + 10, &rules, &field);
+    assert_eq!(predictor.counts().refusals, 1, "end_world must not double-count an old refusal");
+    assert_eq!(shown, Shown::Predicted(standing()), "old echoed refusal must not re-fence the new world");
+}
+
+#[test]
+fn a_build_first_judged_unjudged_fallback_on_retire_or_outcome_still_starts_its_strike() {
+    let habitus = habitus();
+    let rules = rules(&habitus);
+
+    // Path A: extend stalls on Why::Missing (restore_pending keeps judgement None), then retire marks Unjudged(Fallback).
+    let mut field = Field::new();
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    field.seam_z = Some(3);
+    assert_eq!(predictor.extend(S + 1, &rules, &field), Some(Shown::Authority(Why::Missing)));
+    assert_eq!(predictor.entry(1).and_then(|e| e.judgement), None, "restore_pending leaves judgement None");
+    assert_eq!(predictor.take_strike(), None, "no strike started when extend stalled");
+    field.seam_z = None;
+    predictor.rebase(&base(S + 1, standing(), 1), S + 1, &rules, &field);
+    assert_eq!(predictor.entry(1).and_then(|e| e.judgement), Some(Judgement::Unjudged(Cause::Fallback)));
+    assert_eq!(predictor.build_counts().unjudged_fallback, 1, "counted once on retire, not again in commit");
+    assert_eq!(
+        predictor.take_strike(),
+        Some((1, BuildKind::Place)),
+        "retire starts the strike for newly unjudged build"
+    );
+    // A subsequent rebase must neither re-count nor re-start the strike for the already-applied entry.
+    predictor.rebase(&base(S + 2, standing(), 1), S + 2, &rules, &field);
+    assert_eq!(predictor.build_counts().unjudged_fallback, 1);
+    assert_eq!(predictor.take_strike(), None);
+
+    // Path B: extend stalls on Why::Missing, then Landed outcome arrives before retire.
+    let mut field = Field::new();
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
+    field.seam_z = Some(3);
+    assert_eq!(predictor.extend(S + 1, &rules, &field), Some(Shown::Authority(Why::Missing)));
+    assert_eq!(predictor.take_strike(), None);
+    predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 });
+    assert_eq!(predictor.entry(1).and_then(|e| e.judgement), Some(Judgement::Unjudged(Cause::Fallback)));
+    assert_eq!(
+        predictor.take_strike(),
+        Some((1, BuildKind::Place)),
+        "Landed outcome starts the strike for a build first judged Unjudged(Fallback)"
+    );
 }

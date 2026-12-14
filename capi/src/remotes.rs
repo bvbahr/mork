@@ -5,10 +5,10 @@
 //! anchored alike: each word says how many ticks ago it took effect, and the table plays it on from
 //! there by frame time until the next word.
 //!
-//! The player's own actor is told alike, but for two things. Its build plays from the moment the
-//! player asked for it (`start_own_action`), so the server's word on it is not heard, which would
-//! play it again; once the server's word shows the build did not take effect, the strike is cut
-//! short, as the others, who never see it, would have it (`hear_own_build`). Seen from its eyes, it
+//! The player's own actor is told alike, but for two things. Its build plays from its first
+//! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
+//! again; once the server's `Builds` outcome shows the build did not take effect, the strike is cut
+//! short, as the others, who never see it, would have it (`cut_own_action`). Seen from its eyes, it
 //! stands each frame where the server last said, as the camera over it does, neither eased nor
 //! carried on, but for a step up: the sim lifts a walker up a step at once (D-4DJW22T654YXHX4K),
 //! which would jolt the view, so the own actor and the eye with it are drawn lagging below it and
@@ -133,14 +133,6 @@ impl Remote {
     }
 }
 
-/// The player's own build that plays from the click, while the server is yet to say whether it took effect: the
-/// sequence number of the input that carries it, and the tick that input was stamped for.
-#[derive(Clone, Copy)]
-struct OwnBuild {
-    seq: u32,
-    tick: u64,
-}
-
 pub struct Remotes {
     entries: Vec<Remote>,
     easing: Easing,
@@ -150,9 +142,10 @@ pub struct Remotes {
     tick_seconds: f64,
     /// Actors of the frame being read that are yet to arrive.
     expecting: u8,
-    /// What the frame being read says of the client's inputs.
+    /// Header of the frame being read (`tick` dates remote actors' build actions).
     heard: ActorsHeader,
-    own_build: Option<OwnBuild>,
+    /// Sequence number of the own build currently swinging while awaiting its server outcome.
+    own_build: Option<u32>,
 }
 
 impl Remotes {
@@ -229,13 +222,32 @@ impl Remotes {
         self.entries.iter().find(|remote| remote.own).map_or(0.0, |remote| remote.step.metres)
     }
 
-    /// The player's own actor plays a build of `kind` from its start, as the player asks for it in the input of
-    /// sequence number `seq`, stamped for `tick`.
-    pub fn start_own_action(&mut self, table: &mut Table<'_>, kind: BuildKind, seq: u32, tick: u64) {
+    /// The player's own actor plays a build of `kind` from its start, as judged for the input of
+    /// sequence number `seq`.
+    pub fn start_own_action(&mut self, table: &mut Table<'_>, kind: BuildKind, seq: u32) {
         if let Some(handle) = self.own() {
             // The handle is the table's own, and the start is a finite time.
             let _ = table.set_action(handle, Some(Action::playing(kind, 0.0)));
-            self.own_build = Some(OwnBuild { seq, tick });
+            self.own_build = Some(seq);
+        }
+    }
+
+    /// The server said the build of `seq` landed: if it is the strike currently playing, let it play on.
+    pub fn keep_own_action(&mut self, seq: u32) {
+        if self.own_build == Some(seq) {
+            self.own_build = None;
+        }
+    }
+
+    /// The server said builds in `first..=last` did not take effect: if the own strike currently playing
+    /// belongs to one of them, cut it short so it fades out.
+    pub fn cut_own_action(&mut self, table: &mut Table<'_>, first: u32, last: u32) {
+        if self.own_build.is_some_and(|seq| seq >= first && seq <= last) {
+            self.own_build = None;
+            if let Some(handle) = self.own() {
+                // The handle is the table's own.
+                let _ = table.cut_action(handle);
+            }
         }
     }
 
@@ -251,29 +263,6 @@ impl Remotes {
                 // The handle is the table's own.
                 let _ = table.cut_action(remote.handle);
             }
-        }
-    }
-
-    /// Hears in the frame being read, whose word on the own actor `handle` says its last build is `last_build`,
-    /// whether the own build that plays from the click took effect. It did if the last build landed no earlier than
-    /// the tick its input was stamped for, as an input applies at that tick or, late, after it; it did not if the
-    /// input was applied or refused without that: the rules denied the build, or the sim dropped it while it waited
-    /// on its chunks. Then the strike is cut short, so that the player sees no more of a build than the others, who
-    /// are told of none. Only the newest build is followed, a click restarting the strike: of two sent close
-    /// together, an earlier one landing late can stand for the newer.
-    fn hear_own_build(&mut self, table: &mut Table<'_>, handle: MorkActorHandle, last_build: Option<LastBuild>) {
-        let Some(build) = self.own_build else { return };
-        let ActorsHeader { tick, applied_seq, refused_seq, .. } = self.heard;
-        let landed = last_build
-            .and_then(LastBuild::ticks)
-            .and_then(|age| tick.checked_sub(u64::from(age)))
-            .is_some_and(|landed| landed >= build.tick);
-        if landed {
-            self.own_build = None;
-        } else if applied_seq >= build.seq || refused_seq == build.seq {
-            // The handle is the table's own.
-            let _ = table.cut_action(handle);
-            self.own_build = None;
         }
     }
 
@@ -326,8 +315,6 @@ impl Remotes {
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, motion);
         if own {
-            let handle = remote.handle;
-            self.hear_own_build(table, handle, wire.last_build);
             return;
         }
         // A build whose age saturated is long past, and plays nothing.

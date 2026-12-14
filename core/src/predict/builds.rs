@@ -8,14 +8,140 @@
 //! The table is as large as the content says (`world.predicted_builds`), at most `MAX_PREDICTED_BUILDS`:
 //! it allocates nothing, and a build sent with the table full is not tracked.
 
-use crate::build::{Build, Denied};
+use crate::build::{Build, BuildKind, Denied};
 use crate::content::MAX_PREDICTED_BUILDS;
+use crate::protocol::BUILD_OUTCOME_REPEATS;
 use crate::replica::ChunkHeld;
 use crate::world::block::{AIR, MorkBlockId};
 use crate::world::{ChunkPos, VoxelPos};
 
 /// The table's room in entries.
 const TABLE: usize = MAX_PREDICTED_BUILDS as usize;
+
+/// How many `Denied` reasons there are, for the per-reason tables in `MorkBuildCounts`.
+pub const DENIED_REASONS: usize = 8;
+const _: () = assert!(DENIED_REASONS == Denied::all().len());
+
+/// What the predicted builds came to: counts, saturating, and no trace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct MorkBuildCounts {
+    /// Builds sent while a world was held.
+    pub sent: u64,
+    /// Builds whose first judgement was landed.
+    pub judged_landed: u64,
+    /// Builds whose first judgement was denied, indexed by `Denied::index`.
+    pub judged_denied: [u64; 8],
+    /// Builds sent without a guess, by cause.
+    pub unjudged_fallback: u64,
+    pub unjudged_unready: u64,
+    pub unjudged_crowded: u64,
+    pub unjudged_full_frame: u64,
+    pub unjudged_no_slot: u64,
+    pub unjudged_table_full: u64,
+    /// Server outcomes matched to tracked builds.
+    pub outcomes_landed: u64,
+    pub outcomes_denied: [u64; 8],
+    pub outcomes_unstored: u64,
+    pub outcomes_dropped: u64,
+    pub outcomes_refused: u64,
+    /// Mispredictions: judged landed but server denied (by reason), or judged denied but server landed.
+    pub mispredicted_denied: [u64; 8],
+    pub mispredicted_landed: u64,
+    /// Server denials of builds whose stamp followed the previous input's stamp by more than one tick.
+    pub denials_after_stamp_gap: u64,
+    /// Landed guesses undone by a server denial, unstored, dropped or refused outcome.
+    pub rollbacks: u64,
+    /// Tracked builds whose outcome was never heard before cover + R + 1 ticks.
+    pub missed: u64,
+    /// High-water marks.
+    pub entries_high_water: u32,
+    pub shown_slots_high_water: u32,
+}
+
+impl MorkBuildCounts {
+    pub const NONE: Self = Self {
+        sent: 0,
+        judged_landed: 0,
+        judged_denied: [0; DENIED_REASONS],
+        unjudged_fallback: 0,
+        unjudged_unready: 0,
+        unjudged_crowded: 0,
+        unjudged_full_frame: 0,
+        unjudged_no_slot: 0,
+        unjudged_table_full: 0,
+        outcomes_landed: 0,
+        outcomes_denied: [0; DENIED_REASONS],
+        outcomes_unstored: 0,
+        outcomes_dropped: 0,
+        outcomes_refused: 0,
+        mispredicted_denied: [0; DENIED_REASONS],
+        mispredicted_landed: 0,
+        denials_after_stamp_gap: 0,
+        rollbacks: 0,
+        missed: 0,
+        entries_high_water: 0,
+        shown_slots_high_water: 0,
+    };
+
+    /// Records the first judgement of a tracked build.
+    pub(super) fn record_first_judgement(&mut self, judgement: Judgement) {
+        match judgement {
+            Judgement::Landed => self.judged_landed = self.judged_landed.saturating_add(1),
+            Judgement::Denied(reason) => {
+                let slot = &mut self.judged_denied[reason.index()];
+                *slot = slot.saturating_add(1);
+            }
+            Judgement::Unjudged(cause) => match cause {
+                Cause::Fallback => self.unjudged_fallback = self.unjudged_fallback.saturating_add(1),
+                Cause::Unready => self.unjudged_unready = self.unjudged_unready.saturating_add(1),
+                Cause::Crowded => self.unjudged_crowded = self.unjudged_crowded.saturating_add(1),
+                Cause::FullFrame => self.unjudged_full_frame = self.unjudged_full_frame.saturating_add(1),
+            },
+        }
+    }
+
+    /// Total outcomes heard across every kind and reason.
+    pub fn outcomes_heard(&self) -> u64 {
+        let denied: u64 = self.outcomes_denied.iter().sum();
+        self.outcomes_landed
+            .saturating_add(denied)
+            .saturating_add(self.outcomes_unstored)
+            .saturating_add(self.outcomes_dropped)
+            .saturating_add(self.outcomes_refused)
+    }
+
+    /// What was counted since `earlier`, a copy of these counts taken before. The high-waters,
+    /// which no difference says, are the most up to now.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        let by = |now: u64, before: u64| now.saturating_sub(before);
+        let by_reason = |now: &[u64; 8], before: &[u64; 8]| std::array::from_fn(|i| by(now[i], before[i]));
+        Self {
+            sent: by(self.sent, earlier.sent),
+            judged_landed: by(self.judged_landed, earlier.judged_landed),
+            judged_denied: by_reason(&self.judged_denied, &earlier.judged_denied),
+            unjudged_fallback: by(self.unjudged_fallback, earlier.unjudged_fallback),
+            unjudged_unready: by(self.unjudged_unready, earlier.unjudged_unready),
+            unjudged_crowded: by(self.unjudged_crowded, earlier.unjudged_crowded),
+            unjudged_full_frame: by(self.unjudged_full_frame, earlier.unjudged_full_frame),
+            unjudged_no_slot: by(self.unjudged_no_slot, earlier.unjudged_no_slot),
+            unjudged_table_full: by(self.unjudged_table_full, earlier.unjudged_table_full),
+            outcomes_landed: by(self.outcomes_landed, earlier.outcomes_landed),
+            outcomes_denied: by_reason(&self.outcomes_denied, &earlier.outcomes_denied),
+            outcomes_unstored: by(self.outcomes_unstored, earlier.outcomes_unstored),
+            outcomes_dropped: by(self.outcomes_dropped, earlier.outcomes_dropped),
+            outcomes_refused: by(self.outcomes_refused, earlier.outcomes_refused),
+            mispredicted_denied: by_reason(&self.mispredicted_denied, &earlier.mispredicted_denied),
+            mispredicted_landed: by(self.mispredicted_landed, earlier.mispredicted_landed),
+            denials_after_stamp_gap: by(self.denials_after_stamp_gap, earlier.denials_after_stamp_gap),
+            rollbacks: by(self.rollbacks, earlier.rollbacks),
+            missed: by(self.missed, earlier.missed),
+            entries_high_water: self.entries_high_water,
+            shown_slots_high_water: self.shown_slots_high_water,
+        }
+    }
+}
 
 /// Why a build was sent without the client's guess of what the server will make of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,8 +150,8 @@ pub enum Cause {
     Fallback,
     /// The judge read a voxel the client cannot vouch for: judging it would say it is not held.
     Unready,
-    /// A place, while the newest frame held as many actors as a frame can, so that it may have
-    /// left one out.
+    /// A place while the newest `Actors` frame may omit a bystander: the frame is full, incomplete
+    /// mid-pump, or names an actor kind with no habitus.
     FullFrame,
     /// A place whose voxel lies where another actor may have moved to since the frame it was seen in.
     Crowded,
@@ -62,6 +188,10 @@ pub struct Entry {
     /// `None` until the replay has judged it, which a build the server's pose was shown for never is.
     pub judgement: Option<Judgement>,
     pub state: State,
+    /// The tick of the first frame in this placement that covered the build (`applied_seq >= seq || refused_seq == seq`).
+    pub cover_tick: Option<u64>,
+    /// Whether this build's stamp followed the previous input's stamp by more than one tick.
+    pub after_stamp_gap: bool,
     writes: bool,
 }
 
@@ -144,10 +274,23 @@ impl Builds {
 
     /// Makes an entry for the build of `seq`, pending; `false` for a table with no room.
     pub fn insert(&mut self, seq: u32, build: Build, judgement: Option<Judgement>) -> bool {
+        self.insert_with_gap(seq, build, judgement, false)
+    }
+
+    /// Makes an entry for the build of `seq`, pending, noting whether its stamp followed a gap; `false`
+    /// for a table with no room.
+    pub(super) fn insert_with_gap(
+        &mut self,
+        seq: u32,
+        build: Build,
+        judgement: Option<Judgement>,
+        after_stamp_gap: bool,
+    ) -> bool {
         if self.len >= self.capacity {
             return false;
         }
-        let entry = Entry { seq, build, judgement, state: State::Pending, writes: false };
+        let entry =
+            Entry { seq, build, judgement, state: State::Pending, cover_tick: None, after_stamp_gap, writes: false };
         let key = (build.at().chunk(), seq);
         let at = self.entries[..self.len].partition_point(|held| {
             let held = held.as_ref().expect("an entry below the table's length");
@@ -239,26 +382,133 @@ impl Builds {
         }
     }
 
+    /// Commits the first judgements made during a completed replay: counts each pending entry that moved
+    /// from `None` to `Some(judgement)` and returns the newest `(seq, kind)` whose first judgement lets
+    /// the own strike play (`Landed` or `Unjudged`).
+    pub(super) fn commit_first_judgements(
+        &self,
+        saved: &SavedPending,
+        counts: &mut MorkBuildCounts,
+    ) -> Option<(u32, BuildKind)> {
+        let mut strike: Option<(u32, BuildKind)> = None;
+        for (at, &before) in saved.judgements.iter().enumerate().take(self.len) {
+            let entry = self.entry(at);
+            if entry.state == State::Pending
+                && before.is_none()
+                && let Some(judged) = entry.judgement
+            {
+                counts.record_first_judgement(judged);
+                if matches!(judged, Judgement::Landed | Judgement::Unjudged(_))
+                    && strike.is_none_or(|(seq, _)| entry.seq > seq)
+                {
+                    strike = Some((entry.seq, entry.build.kind()));
+                }
+            }
+        }
+        strike
+    }
+
     /// The server has applied every input through `applied_seq`: the entries of those are no longer
-    /// pending. One no replay ever took was never judged, and says so.
-    pub fn retire(&mut self, applied_seq: u32) {
+    /// pending. One no replay ever took was never judged, and says so; returns how many were newly
+    /// marked unjudged for want of a replay and the newest `(seq, kind)` among them so its strike
+    /// can start.
+    pub fn retire(&mut self, applied_seq: u32) -> (u64, Option<(u32, BuildKind)>) {
+        let mut newly_unjudged = 0;
+        let mut strike: Option<(u32, BuildKind)> = None;
         for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending && entry.seq <= applied_seq {
-                let judgement = *entry.judgement.get_or_insert(Judgement::Unjudged(Cause::Fallback));
+                if entry.judgement.is_none() {
+                    entry.judgement = Some(Judgement::Unjudged(Cause::Fallback));
+                    newly_unjudged += 1;
+                    if strike.is_none_or(|(seq, _)| entry.seq > seq) {
+                        strike = Some((entry.seq, entry.build.kind()));
+                    }
+                }
+                let judgement = entry.judgement.expect("judgement set above");
                 (entry.state, entry.writes) = (State::Applied, judgement == Judgement::Landed);
             }
         }
+        (newly_unjudged, strike)
     }
 
-    /// The server said the build of `seq` landed, making its chunk's version `version`; whether there is
-    /// an entry for it. The entry writes from now on, whatever the client judged.
-    pub fn land(&mut self, seq: u32, version: u32) -> bool {
-        let Some(at) = self.position(seq) else { return false };
+    /// Marks every unresolved entry covered by this frame (`applied_seq >= seq || refused_seq == seq`)
+    /// with `frame_tick` as its cover tick if not yet set, and drops any unresolved entry whose outcome
+    /// was missed (`frame_tick > cover_tick + BUILD_OUTCOME_REPEATS`).
+    pub(super) fn cover_and_expire(
+        &mut self,
+        frame_tick: u64,
+        applied_seq: u32,
+        refused_seq: u32,
+        counts: &mut MorkBuildCounts,
+    ) {
+        let repeats = u64::from(BUILD_OUTCOME_REPEATS);
+        for at in 0..self.len {
+            let entry = self.entry_mut(at);
+            if matches!(entry.state, State::Pending | State::Applied)
+                && (applied_seq >= entry.seq || refused_seq == entry.seq)
+            {
+                entry.cover_tick.get_or_insert(frame_tick);
+            }
+        }
+        self.retain(|entry| {
+            let missed = matches!(entry.state, State::Pending | State::Applied)
+                && entry.cover_tick.is_some_and(|cover| frame_tick > cover.saturating_add(repeats));
+            if missed {
+                counts.missed = counts.missed.saturating_add(1);
+                if entry.judgement.is_none() {
+                    counts.unjudged_fallback = counts.unjudged_fallback.saturating_add(1);
+                }
+            }
+            !missed
+        });
+    }
+
+    /// The server said the build of `seq` landed, making its chunk's version `version`: matches an
+    /// unresolved entry (`Pending` or `Applied`) and ignores repeats of an already-landed entry.
+    /// Returns the entry as it stood before landing.
+    pub(super) fn land_unresolved(&mut self, seq: u32, version: u32) -> Option<Entry> {
+        let at = self.position(seq)?;
         let entry = self.entry_mut(at);
+        if matches!(entry.state, State::Landed { .. }) {
+            return None;
+        }
+        let prior = *entry;
         entry.judgement.get_or_insert(Judgement::Unjudged(Cause::Fallback));
         (entry.state, entry.writes) = (State::Landed { version }, true);
-        true
+        Some(prior)
+    }
+
+    /// The server said the build of `seq` landed, making its chunk's version `version`; whether an
+    /// unresolved entry matched it. The entry writes from now on, whatever the client judged.
+    pub fn land(&mut self, seq: u32, version: u32) -> bool {
+        self.land_unresolved(seq, version).is_some()
+    }
+
+    /// Removes and returns the unresolved entry (`Pending` or `Applied`) for `seq`, if any.
+    pub(super) fn remove_unresolved(&mut self, seq: u32) -> Option<Entry> {
+        let at = self.position(seq)?;
+        let entry = *self.entry(at);
+        if matches!(entry.state, State::Landed { .. }) {
+            return None;
+        }
+        self.entries.copy_within(at + 1..self.len, at);
+        self.len -= 1;
+        self.entries[self.len] = None;
+        Some(entry)
+    }
+
+    /// Removes every unresolved entry (`Pending` or `Applied`) whose sequence lies in `first..=last`,
+    /// calling `on_removed` for each.
+    pub(super) fn remove_unresolved_in(&mut self, first: u32, last: u32, mut on_removed: impl FnMut(Entry)) {
+        self.retain(|entry| {
+            let matched =
+                matches!(entry.state, State::Pending | State::Applied) && entry.seq >= first && entry.seq <= last;
+            if matched {
+                on_removed(*entry);
+            }
+            !matched
+        });
     }
 
     /// Keeps the entries `keep` says, in their order.

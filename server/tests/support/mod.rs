@@ -449,7 +449,16 @@ impl ScriptedClient {
     /// from the clock and the round trip and sends it, or spends the frame's attempt. The client must hold a world,
     /// which a walk is predicted over.
     pub fn play(&mut self, input: MoveInput) -> MorkWalked {
-        let walked = self.core().walk(Controls { input, hand: None, build: None, mode: None });
+        self.play_controls(Controls { input, hand: None, build: None, mode: None })
+    }
+
+    /// Offers `input` with `build` through `CoreApi::walk`, claiming a schedule tick and predicting the build.
+    pub fn play_build(&mut self, input: MoveInput, build: Build) -> MorkWalked {
+        self.play_controls(Controls { input, hand: None, build: Some(build), mode: None })
+    }
+
+    fn play_controls(&mut self, controls: Controls) -> MorkWalked {
+        let walked = self.core().walk(controls);
         let walked = walked.expect("a player the server has placed is walked");
         if walked.outcome == MorkWalkOutcome::Sent {
             self.unapplied.push_back((walked.seq, Stopwatch::start()));
@@ -697,6 +706,11 @@ impl ScriptedClient {
     pub fn own_input(&mut self) -> ActorInput {
         let at = self.player().position;
         assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        self.own_input_now()
+    }
+
+    /// Reads the own actor's current figure input without advancing the actor animation clock.
+    pub fn own_input_now(&mut self) -> ActorInput {
         let actors = self.core().actors().expect("the core runs");
         let view = actors.view().expect("a session holds actors");
         // SAFETY: the view is valid until the next actors call, and this reads it at once.

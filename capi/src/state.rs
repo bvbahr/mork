@@ -35,7 +35,7 @@ use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::predict::evidence::MOVING_SPEED;
 use mork_core::predict::{Crowd, ReplicaTerrain, Sent, Stamp};
-use mork_core::protocol::{ActorWire, ActorsHeader, MAX_ACTORS};
+use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, MAX_ACTORS};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
@@ -834,6 +834,8 @@ pub struct CoreApi {
     /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
     /// shown at is made from.
     own_word: Option<(ActorsHeader, ActorState)>,
+    /// Whether a newly seen pending refusal fenced the predictor during the current pump's events.
+    outcome_fenced: bool,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
     skipping: u8,
     /// The actors of the newest frame received from the server, for build prediction and tests (zero heap).
@@ -1006,6 +1008,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             own: Own::default(),
             walking: Walking::new(),
             own_word: None,
+            outcome_fenced: false,
             skipping: 0,
             frame_actors: FrameActors::new(),
             clock: Clock::default(),
@@ -1275,6 +1278,7 @@ impl CoreApi {
         self.actors.end_session();
         self.walking.end_world();
         self.own_word = None;
+        self.outcome_fenced = false;
         self.view.player.position = self.view.player.told_position;
         if let Some(replica) = &mut self.replica {
             replica.begin_end();
@@ -1409,13 +1413,17 @@ impl CoreApi {
         let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
         let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
         let showing = rules.and_then(|rules| self.walking.extend(tick, &rules, &terrain));
+        if let Some((strike_seq, kind)) = self.walking.take_strike() {
+            self.actors.start_own_action(kind, strike_seq);
+        }
         if let Some(showing) = showing {
             self.show(&showing);
         }
         Ok(MorkWalked { outcome: MorkWalkOutcome::Sent, seq, tick })
     }
 
-    /// Queues the input for the server, its sequence number the next, and the player's own build plays from now.
+    /// Queues the input for the server, its sequence number the next, and starts the own strike if
+    /// the build is untracked or immediately judged unjudged.
     fn enqueue(
         &mut self,
         tick: u64,
@@ -1434,10 +1442,11 @@ impl CoreApi {
         // ring would fill and fence for nothing. A world held later starts its ring at its first input.
         if self.replica.as_ref().is_some_and(|replica| !replica.is_ending()) {
             self.walking.record(Sent { seq, stamp: tick, input, build });
-        }
-        // The player's own build plays as it is asked for, not when the server's word on it comes back.
-        if let Some(build) = build {
-            self.actors.start_own_action(build.kind(), seq, tick);
+            if let Some((strike_seq, kind)) = self.walking.take_strike() {
+                self.actors.start_own_action(kind, strike_seq);
+            }
+        } else if let Some(build) = build {
+            self.actors.start_own_action(build.kind(), seq);
         }
         Ok(seq)
     }
@@ -1888,6 +1897,8 @@ impl CoreApi {
         self.clock = Clock::default();
         self.frame_actors.clear();
         self.walking.end_session();
+        self.own_word = None;
+        self.outcome_fenced = false;
     }
 
     /// A frame of `count` actors begins. Its tick is heard and the others it names are framed at once, but what its
@@ -1924,6 +1935,7 @@ impl CoreApi {
             self.actors.reset_own();
             self.walking.restart();
             self.own_word = None;
+            self.outcome_fenced = false;
         }
         let (Some(state), Some(commit)) = (self.actors.on_actor(wire, own), commit) else { return };
         let (player, header) = (&mut self.view.player, commit.header);
@@ -1954,6 +1966,8 @@ impl CoreApi {
                 admissions,
             } => {
                 self.walking.begin_session(stale_after_ticks);
+                self.own_word = None;
+                self.outcome_fenced = false;
                 self.view.server_tick_hz = tick_hz;
                 self.view.mode_admissions = admissions;
                 self.clock = Clock::welcomed(tick);
@@ -1995,20 +2009,27 @@ impl CoreApi {
             }
             Event::ActorsFrame { header, count } => self.hear_frame(header, count),
             Event::Actor(wire) => self.hear_actor(&wire),
+            Event::BuildOutcome(outcome) => self.hear_build_outcome(outcome),
             Event::Closed => {
                 self.frame_actors.clear();
                 self.walking.end_session();
+                self.own_word = None;
+                self.outcome_fenced = false;
                 self.view.state = MorkConnState::Closed;
             }
             Event::Replaced => {
                 self.frame_actors.clear();
                 self.walking.end_session();
+                self.own_word = None;
+                self.outcome_fenced = false;
                 self.view.state = MorkConnState::Replaced;
             }
             Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
                 self.frame_actors.clear();
                 self.walking.end_session();
+                self.own_word = None;
+                self.outcome_fenced = false;
                 self.view.failure = failure;
                 if failure == MorkFailure::Cache {
                     self.view.decline_detail = self.shared.decline_detail();
@@ -2043,21 +2064,51 @@ impl CoreApi {
         replica.light_actor(lit);
     }
 
+    /// Matches a server build outcome against tracked builds, starts/keeps/cuts the own strike
+    /// accordingly (including untracked builds whose strike played from send), and notes if a newly
+    /// seen pending refusal fenced the predictor so `show_own_word` can publish the fallback once at
+    /// the end of the pump when no `Actors` frame arrives.
+    fn hear_build_outcome(&mut self, outcome: BuildOutcome) {
+        if self.walking.on_build_outcome(outcome) {
+            self.outcome_fenced = true;
+        }
+        if let Some((strike_seq, kind)) = self.walking.take_strike() {
+            self.actors.start_own_action(kind, strike_seq);
+        }
+        match outcome {
+            BuildOutcome::Landed { seq, .. } => self.actors.keep_own_action(seq),
+            BuildOutcome::Denied { seq, .. } | BuildOutcome::Unstored { seq } => {
+                self.actors.cut_own_action(seq, seq);
+            }
+            BuildOutcome::Dropped { first, last } | BuildOutcome::Refused { first, last } => {
+                self.actors.cut_own_action(first, last);
+            }
+        }
+    }
+
     /// Shows the player where the core predicts it by the tick of the inputs it has sent, from the newest word of the
-    /// server on it heard since the last pump: once, however many frames the pump merged.
+    /// server on it heard since the last pump — or snaps to the server's last told pose if a refusal outcome fenced
+    /// the predictor in a pump with no fresh word: at most once per pump, however many events it merged.
     fn show_own_word(&mut self) {
-        let Some((header, told)) = self.own_word.take() else { return };
-        let (Some(content), Some(replica)) = (self.actors.content(), self.replica.as_ref()) else { return };
-        // With no world held, or one being let go, the player is shown where the server says, as heard.
-        let Some(rules) =
-            self.walking.rules(&content.habitus, self.view.server_tick_hz).filter(|_| !replica.is_ending())
-        else {
-            return;
-        };
-        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
-        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
-        let showing = self.walking.heard(&header, told, &rules, &terrain);
-        self.show(&showing);
+        let outcome_fenced = std::mem::take(&mut self.outcome_fenced);
+        if let Some((header, told)) = self.own_word.take() {
+            let (Some(content), Some(replica)) = (self.actors.content(), self.replica.as_ref()) else { return };
+            // With no world held, or one being let go, the player is shown where the server says, as heard.
+            let Some(rules) =
+                self.walking.rules(&content.habitus, self.view.server_tick_hz).filter(|_| !replica.is_ending())
+            else {
+                return;
+            };
+            let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+            let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
+            let showing = self.walking.heard(&header, told, &rules, &terrain);
+            if let Some((strike_seq, kind)) = self.walking.take_strike() {
+                self.actors.start_own_action(kind, strike_seq);
+            }
+            self.show(&showing);
+        } else if outcome_fenced && let Some(showing) = self.walking.fenced_fallback() {
+            self.show(&showing);
+        }
     }
 
     /// The player is shown at `showing`: by the camera and by its own body.
@@ -2241,29 +2292,35 @@ mod tests {
         assert_eq!((api.want_chunk(origin), api.want_chunk(far)), (MorkResult::Ok, MorkResult::Ok));
         let look = Look::new([0, 0, 1]).expect("a look");
         let input = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
-        api.walking.record(Sent {
-            seq: 1,
-            stamp: 1,
-            input,
-            build: Some(Build::Break { at: VoxelPos::new(0, 0, 0), look }),
-        });
+        let at = |x| Some(Build::Break { at: VoxelPos::new(x, 0, 0), look });
+        api.walking.record(Sent { seq: 1, stamp: 1, input, build: at(0) });
         assert!(api.walking.land(1, 5));
-        api.walking.record(Sent {
-            seq: 2,
-            stamp: 2,
-            input,
-            build: Some(Build::Break { at: VoxelPos::new(160, 0, 0), look }),
-        });
+        api.walking.record(Sent { seq: 2, stamp: 2, input, build: at(160) });
 
         // Unwanting and immediately re-wanting moves chunk_held Loading -> Absent -> Loading before any Actors frame.
         assert_eq!((api.unwant_chunk(origin), api.want_chunk(origin)), (MorkResult::Ok, MorkResult::Ok));
         assert_eq!(api.walking.entry(1), None, "unwant_chunk evicts entries before a re-want makes it Loading");
 
+        // Outcome events update MorkBuildCounts and pending_builds in the C view.
+        api.apply(Event::BuildOutcome(BuildOutcome::Denied { seq: 2, reason: mork_core::build::Denied::Taken }));
+        api.pump_untimed();
+        let builds = api.view().prediction.builds;
+        assert_eq!(
+            (builds.sent, builds.outcomes_denied[mork_core::build::Denied::Taken.index()], builds.entries_high_water),
+            (2, 1, 2)
+        );
+        assert_eq!(api.view().prediction.pending_builds, 0, "seq 2 was removed by its Denied outcome");
+
+        // Re-insert into `far` to verify pump_untimed evicts entries of chunks dropped by look_from.
+        api.walking.record(Sent { seq: 3, stamp: 3, input, build: at(160) });
+        assert_eq!(api.walking.entry(3).map(|e| e.seq), Some(3));
+
         // look_from wants (0, 0, 1) with resident_chunks = 2, forcing replica.advance() to evict `far`.
         assert_eq!(api.look_from(ChunkPos::new(0, 0, 1), MorkViewDistance::cube(0)), MorkResult::Ok);
         api.pump_untimed();
         assert_eq!(api.replica.as_ref().expect("session open").chunk_held(far), mork_core::replica::ChunkHeld::Absent);
-        assert_eq!(api.walking.entry(2), None, "pump_untimed evicts entries dropped without an Actors frame");
+        assert_eq!(api.walking.entry(3), None, "pump_untimed evicts entries dropped without an Actors frame");
+        assert_eq!(api.view().prediction.pending_builds, 0);
 
         api.view.state = MorkConnState::Idle;
         api.shutdown();
@@ -2273,5 +2330,548 @@ mod tests {
             dealloc(content_mem, content_layout);
             dealloc(core_mem, core_layout);
         }
+    }
+
+    struct StateFixture {
+        core: NonNull<MorkCore>,
+        core_mem: *mut u8,
+        core_layout: std::alloc::Layout,
+        content_mem: *mut u8,
+        content_layout: std::alloc::Layout,
+        sess_mem: *mut u8,
+        sess_layout: std::alloc::Layout,
+        _dirs: (mork_test_support::Scratch, mork_test_support::Scratch),
+        shared: SharedContent,
+        surface_y: i32,
+        standing: MorkPosition,
+    }
+
+    impl StateFixture {
+        fn start(predicted_builds: u32) -> Self {
+            use std::alloc::{Layout, alloc_zeroed};
+            use std::ffi::CString;
+            use std::ptr::null;
+
+            use mork_core::actors::stamp::STAMP_FILE;
+            use mork_core::content::{ClientContent, Local};
+            use mork_core::movement::MorkModeAdmission;
+            use mork_test_support::Scratch;
+
+            let alloc = |fp: &MorkFootprint| {
+                let layout = Layout::from_size_align(fp.bytes, fp.alignment).expect("valid layout");
+                // SAFETY: non-zero layout.
+                (unsafe { alloc_zeroed(layout) }, layout)
+            };
+            let content_dir = mork_test_support::content::compiled("base");
+            let assets_dir = mork_test_support::assets::unpacked(STAMP_FILE);
+            let shared = SharedContent::load(&content_dir).expect("the base content loads");
+            let client = ClientContent::load(&content_dir).expect("the base client content loads");
+            let dirs = (Scratch::new("state-strike-player"), Scratch::new("state-strike-cache"));
+            let player_c = CString::new(dirs.0.path().to_str().expect("utf8")).expect("no nul");
+            let cache_c = CString::new(dirs.1.path().to_str().expect("utf8")).expect("no nul");
+            let config = MorkConfig {
+                worker_threads: 1,
+                net_threads: 1,
+                link_latency_ms: 0,
+                link_loss_permille: 0,
+                link_seed: 0,
+                crash_log_path: null(),
+                player_dir: player_c.as_ptr(),
+                cache_dir: cache_c.as_ptr(),
+                remote_easing: client.world.remote_easing,
+                pump: client.pump,
+                profiling: client.profiling,
+                content_cache_entries: client.content_cache_entries,
+                check_pixels: 0,
+                check_light_exponent: 0.0,
+            };
+            let core_fp = footprint(&config).expect("valid config");
+            let (core_mem, core_layout) = alloc(&core_fp);
+            // SAFETY: `core_mem` is aligned and sized per `footprint`; strings are NUL-terminated.
+            let core = unsafe { init(core_mem, core_fp.bytes, &config) }.expect("core starts");
+            // SAFETY: unique borrow of API side during this single-threaded test.
+            let api = unsafe { CoreApi::of(core) };
+
+            let mut notes = CacheNotes::default();
+            let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
+            let content_fp =
+                api.content_footprint(identity, &content_dir, Some(&assets_dir), &mut notes).expect("content fp");
+            let (content_mem, content_layout) = alloc(&content_fp);
+            // SAFETY: `content_mem` outlives the core, which is shut down in `Drop`.
+            unsafe {
+                api.load_content(content_mem, content_fp.bytes, identity, &content_dir, Some(&assets_dir), &mut notes)
+            }
+            .expect("load content");
+
+            let spec = MorkSessionSpec {
+                resident_chunks: 16,
+                spare_slots: 8,
+                columns: 32,
+                mesh_pages: 64,
+                actors: 4,
+                predicted_builds,
+            };
+            let announcement = MorkAnnouncement::of_this_build(&shared);
+            api.apply(Event::Connected {
+                tick_hz: 30,
+                tick: 100,
+                terrain_seed: 0,
+                actor: 1,
+                input_lead_ticks: 8,
+                stale_after_ticks: 8,
+                game_time_at_start_ms: 0,
+                admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
+            });
+            api.view.announcement = announcement;
+            let sess_fp = api.session_footprint(&spec, &announcement).expect("valid session spec");
+            let (sess_mem, sess_layout) = alloc(&sess_fp);
+            // SAFETY: `sess_mem` outlives the session, which is ended in `Drop`.
+            assert_eq!(unsafe { api.begin_session(sess_mem, sess_fp.bytes, &spec) }, MorkResult::Ok);
+            let (surface_y, standing) = Self::install_ground(api, &shared);
+            Self {
+                core,
+                core_mem,
+                core_layout,
+                content_mem,
+                content_layout,
+                sess_mem,
+                sess_layout,
+                _dirs: dirs,
+                shared,
+                surface_y,
+                standing,
+            }
+        }
+
+        fn install_ground(api: &mut CoreApi, shared: &SharedContent) -> (i32, MorkPosition) {
+            use std::time::Duration;
+
+            use mork_core::replica::ChunkHeld;
+            use mork_core::world::store::ChunkState;
+            use mork_core::world::{ChunkPos, VoxelPos};
+
+            let worldgen = shared.worldgen();
+            let mut generator = mork_core::world::worldgen::Generator::new();
+            let mut scratch_blocks = mork_core::world::chunk::air();
+            let mut surface_y = None;
+            for cy in (-4..=32_i32).rev() {
+                generator.generate_chunk(&worldgen, 0, ChunkPos::new(0, cy, 0), &mut scratch_blocks);
+                if let Some(ly) = (0..16_i32).rev().find(|&ly| {
+                    (2..=6_i32).any(|lx| {
+                        (2..=6_i32)
+                            .any(|lz| scratch_blocks[VoxelPos::new(lx, ly, lz).index()] != mork_core::world::block::AIR)
+                    })
+                }) {
+                    surface_y = Some(cy * 16 + ly);
+                    break;
+                }
+            }
+            let surface_y = surface_y.expect("solid surface in base worldgen");
+            let base_cy = surface_y.div_euclid(16);
+            let around = [
+                ChunkPos::new(0, base_cy - 1, 0),
+                ChunkPos::new(0, base_cy, 0),
+                ChunkPos::new(0, base_cy + 1, 0),
+                ChunkPos::new(0, base_cy, 1),
+                ChunkPos::new(0, base_cy + 1, 1),
+                ChunkPos::new(1, base_cy, 0),
+                ChunkPos::new(1, base_cy + 1, 0),
+            ];
+            for pos in around {
+                generator.generate_chunk(&worldgen, 0, pos, &mut scratch_blocks);
+                let hash = mork_core::world::codec::chunk_hash(scratch_blocks.iter().copied());
+                assert_eq!(api.want_chunk(pos), MorkResult::Ok);
+                api.apply(Event::ChunkState { pos, state: ChunkState { version: 0, hash }, parcel: None });
+            }
+            for _ in 0..500 {
+                api.pump_untimed();
+                if around
+                    .iter()
+                    .all(|&pos| matches!(api.replica.as_ref().expect("open").chunk_held(pos), ChunkHeld::Resident(_)))
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2)); // wall: pace
+            }
+            assert!(
+                around
+                    .iter()
+                    .all(|&pos| matches!(api.replica.as_ref().expect("open").chunk_held(pos), ChunkHeld::Resident(_))),
+                "chunks installed"
+            );
+            let feet_y = f32::from(i16::try_from(surface_y + 1).expect("y fits")) * 0.5;
+            (surface_y, MorkPosition::at_metres([2.0, f64::from(feet_y), 2.0]).expect("in world"))
+        }
+
+        fn api(&mut self) -> &mut CoreApi {
+            // SAFETY: unique borrow of API side during this single-threaded test.
+            unsafe { CoreApi::of(self.core) }
+        }
+
+        fn queue_actors_at(&mut self, tick: u64, applied_seq: u32, refused_seq: u32, position: MorkPosition, kind: u8) {
+            use mork_core::movement::ActorState;
+            use mork_core::protocol::{ActorWire, ActorsHeader};
+
+            let api = self.api();
+            let header = ActorsHeader {
+                tick,
+                placement: 1,
+                applied_seq,
+                applied_tick: tick,
+                refused_seq,
+                ..ActorsHeader::default()
+            };
+            let wire = ActorWire {
+                id: 1,
+                incarnation: 1,
+                kind,
+                state: ActorState { position, grounded: true, ..ActorState::default() },
+                wielded: 0,
+                chasing: false,
+                last_build: None,
+            };
+            api.apply(Event::ActorsFrame { header, count: 1 });
+            api.apply(Event::Actor(wire));
+        }
+
+        fn feed_actors(&mut self, tick: u64, applied_seq: u32, refused_seq: u32) {
+            let player_kind = self.shared.actors().player_kind();
+            let standing = self.standing;
+            self.queue_actors_at(tick, applied_seq, refused_seq, standing, player_kind);
+            self.api().pump_untimed();
+        }
+
+        fn own_action(&mut self) -> Option<mork_core::actors::compose::Action> {
+            use mork_core::actors::compose::FigureInput;
+
+            let api = self.api();
+            let at = api.view().player.position;
+            assert_eq!(api.pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+            let view = api.actors.view().expect("actors view");
+            // SAFETY: view is valid until next actors call.
+            let handles = unsafe { std::slice::from_raw_parts(view.handles, view.rows as usize) };
+            let row = handles.iter().position(|h| Some(*h) == api.actors.own()).expect("own row");
+            match api.actors.input_at(row).expect("own input").figure {
+                FigureInput::Doll(doll) => doll.action,
+                FigureInput::Mob(_) => panic!("player is a doll"),
+            }
+        }
+
+        fn placeable_dir(&mut self) -> [f32; 3] {
+            let api = self.api();
+            [[0.0, -1.0, 1.0], [1.0, -1.0, 0.0], [0.0, -0.5, 1.0], [1.0, -0.5, 0.0], [0.5, -0.8, 0.5]]
+                .into_iter()
+                .find(|&dir| api.aim(dir).ok().flatten().and_then(|a| a.before).is_some())
+                .expect("a placeable floor direction")
+        }
+
+        fn stone(&self) -> mork_core::world::block::MorkBlockId {
+            let table = self.shared.table();
+            (1..table.kinds)
+                .map(|id| mork_core::world::block::MorkBlockId::try_from(id).expect("block id fits"))
+                .find(|&id| table.solid(id) && table.placeable(id))
+                .expect("placeable solid block")
+        }
+    }
+
+    impl Drop for StateFixture {
+        fn drop(&mut self) {
+            let api = self.api();
+            api.view.state = MorkConnState::Idle;
+            api.shutdown();
+            // SAFETY: session and core have shut down.
+            unsafe {
+                std::alloc::dealloc(self.sess_mem, self.sess_layout);
+                std::alloc::dealloc(self.content_mem, self.content_layout);
+                std::alloc::dealloc(self.core_mem, self.core_layout);
+            }
+        }
+    }
+
+    #[test]
+    fn refused_outcome_without_actors_snaps_shown_pose_and_fences_in_same_pump() {
+        use mork_core::build::{Build, BuildKind, Look};
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+
+        let mut fx = StateFixture::start(4);
+        let stone = fx.stone();
+        let forward = MoveInput { forward: 127, ..MoveInput::default() };
+
+        fx.feed_actors(100, 0, 0);
+        let w1 = fx.api().walk(Controls { input: forward, hand: None, build: None, mode: None }).expect("walk 1");
+        assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+        let p1 = fx.api().view().player;
+        assert_ne!(p1.position, p1.told_position, "moved ahead of told");
+
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        let down_dir = fx.placeable_dir();
+        let down_look = Look::along(down_dir).expect("look");
+        let aim_ahead = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place_ahead = Build::Place { at: aim_ahead.before.expect("placeable"), block: stone, look: aim_ahead.look };
+        let w2 = fx
+            .api()
+            .walk(Controls { input: forward, hand: None, build: Some(place_ahead), mode: None })
+            .expect("walk 2");
+        assert_eq!(w2.outcome, MorkWalkOutcome::Sent);
+
+        // Must 2: Refused outcome arrives with NO Actors frame in the same pump.
+        // Even without calling `walk` (Skipped/Full frame), view.player.position snaps to told_position.
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: w2.seq, last: w2.seq }));
+        fx.api().pump_untimed();
+        let snapped = fx.api().view().player;
+        assert_eq!(
+            snapped.position, snapped.told_position,
+            "refused outcome without Actors frame snaps shown pose to told in the same pump"
+        );
+        assert_eq!(fx.api().view().prediction.counts.fallbacks_entered, 1);
+        let habitus = fx.shared.actors().habitus_table();
+        let table = fx.shared.table();
+        let standing = fx.standing;
+        let expected_server_aim = {
+            let replica = fx.api().replica.as_ref().expect("open");
+            mork_core::build::aim_from(habitus.player(), &table, &standing, down_look, |at| replica.block(at))
+        };
+        assert_eq!(fx.api().aim(down_dir), Ok(expected_server_aim), "aim reads server_pose while fenced");
+
+        // While fenced, a build sent via walk is Unjudged(Fallback) and does not move shown pose.
+        fx.api().clock.hear(102);
+        fx.api().pump_untimed();
+        let w3 = fx
+            .api()
+            .walk(Controls { input: forward, hand: None, build: Some(place_ahead), mode: None })
+            .expect("walk 3 while fenced");
+        assert_eq!(w3.outcome, MorkWalkOutcome::Sent);
+        let p3 = fx.api().view().player;
+        assert_eq!(p3.position, p3.told_position, "extend fenced");
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().view().prediction.builds.unjudged_fallback, 1);
+        assert_eq!(fx.own_action().map(|a| (a.kind, a.cut)), Some((BuildKind::Place, None)), "Unjudged starts strike");
+        fx.api()
+            .apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w3.seq, reason: mork_core::build::Denied::Taken }));
+        fx.api().pump_untimed();
+        assert!(fx.own_action().is_some_and(|a| a.cut.is_some()), "Denied outcome cuts Unjudged strike");
+    }
+
+    #[test]
+    fn own_strike_glue_follows_first_judgement_and_outcomes() {
+        use mork_core::build::{Build, BuildKind, Denied, Look};
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+        use mork_core::world::VoxelPos;
+
+        let mut fx = StateFixture::start(2);
+        let stone = fx.stone();
+        let still = MoveInput::default();
+        fx.feed_actors(110, 0, 0);
+
+        // (a) Judged Denied (breaking air above the player) -> no strike started.
+        let air_voxel = VoxelPos::new(4, fx.surface_y + 4, 4);
+        let break_air = Build::Break { at: air_voxel, look: Look::along([0.0, 1.0, 0.0]).expect("up") };
+        fx.api().clock.hear(111);
+        fx.api().pump_untimed();
+        let w1 = fx.api().walk(Controls { input: still, hand: None, build: Some(break_air), mode: None }).expect("w1");
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().view().prediction.builds.judged_denied[Denied::Empty.index()], 1);
+        assert!(fx.own_action().is_none(), "judged Denied does not start a new own strike");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w1.seq, reason: Denied::Empty }));
+        fx.api().pump_untimed();
+
+        // (b) Judged Landed -> starts strike, Landed outcome keeps it.
+        let down_dir = fx.placeable_dir();
+        let aim_now = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place_ok = Build::Place { at: aim_now.before.expect("placeable"), block: stone, look: aim_now.look };
+        fx.api().clock.hear(112);
+        fx.api().pump_untimed();
+        let w2 = fx.api().walk(Controls { input: still, hand: None, build: Some(place_ok), mode: None }).expect("w2");
+        assert_eq!(fx.own_action().map(|a| (a.kind, a.cut)), Some((BuildKind::Place, None)));
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Landed { seq: w2.seq, version: 2 }));
+        fx.api().pump_untimed();
+        assert_eq!(fx.own_action().map(|a| (a.kind, a.cut)), Some((BuildKind::Place, None)), "Landed keeps strike");
+
+        // (c) Fill table (predicted_builds == 2), then overflow (unjudged_table_full): strike starts and is cut.
+        let break_floor = Build::Break { at: aim_now.hit, look: aim_now.look };
+        fx.api().clock.hear(113);
+        fx.api().pump_untimed();
+        let _w3 =
+            fx.api().walk(Controls { input: still, hand: None, build: Some(break_floor), mode: None }).expect("w3");
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().view().prediction.pending_builds, 2);
+        fx.api().clock.hear(114);
+        fx.api().pump_untimed();
+        let w4 = fx.api().walk(Controls { input: still, hand: None, build: Some(place_ok), mode: None }).expect("w4");
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().view().prediction.builds.unjudged_table_full, 1);
+        assert_eq!(fx.own_action().map(|a| (a.kind, a.cut)), Some((BuildKind::Place, None)), "table-full starts");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w4.seq, reason: Denied::Taken }));
+        fx.api().pump_untimed();
+        assert!(fx.own_action().is_some_and(|a| a.cut.is_some()), "outcome cuts table-full strike");
+    }
+
+    #[test]
+    fn refused_outcome_then_actors_in_same_pump_shows_once_at_t1() {
+        use mork_core::build::Build;
+        use mork_core::movement::{ActorState, MoveInput};
+        use mork_core::protocol::BuildOutcome;
+
+        // (a) Horizontal move + active StepLag: Builds(Refused) then Actors(T1 == P2) in one pump.
+        // StepLag must not be wiped and fallback_jumps must be judged against T1 (0 jumps, not 1).
+        {
+            let mut fx = StateFixture::start(4);
+            let stone = fx.stone();
+            let player_kind = fx.shared.actors().player_kind();
+            let forward = MoveInput { forward: 127, ..MoveInput::default() };
+
+            fx.feed_actors(100, 0, 0);
+            let down_dir = fx.placeable_dir();
+            let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+            let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+            let mut climbed_pos = fx.standing;
+            climbed_pos.offset[1] += 0.25;
+            fx.queue_actors_at(101, 0, 0, climbed_pos, player_kind);
+            fx.api().pump_untimed();
+            assert!((fx.api().actors.own_step_lag() - 0.25).abs() < 1e-5, "step lag seeded at 0.25");
+
+            fx.api().clock.hear(102);
+            fx.api().pump_untimed();
+            let w1 = fx.api().walk(Controls { input: forward, hand: None, build: None, mode: None }).expect("walk 1");
+            assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+
+            fx.api().clock.hear(103);
+            fx.api().pump_untimed();
+            let w2 =
+                fx.api().walk(Controls { input: forward, hand: None, build: Some(place), mode: None }).expect("walk 2");
+            assert_eq!(w2.outcome, MorkWalkOutcome::Sent);
+            let p2 = fx.api().view().player.position;
+            assert_ne!(p2, climbed_pos, "predicted pose moved ahead of T0");
+
+            // Same pump: Refused for w2, then Actors(T1) at p2 with applied_seq < w2.seq.
+            fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: w2.seq, last: w2.seq }));
+            fx.queue_actors_at(104, w1.seq, 0, p2, player_kind);
+            fx.api().pump_untimed();
+
+            let player = fx.api().view().player;
+            let counts = fx.api().view().prediction.counts;
+            assert_eq!(player.position, p2, "shown once at T1");
+            assert!((player.step_lag - 0.25).abs() < 1e-5, "StepLag not wiped: {}", player.step_lag);
+            assert!(
+                (fx.api().actors.own_step_lag() - 0.25).abs() < 1e-5,
+                "StepLag not doubled: {}",
+                fx.api().actors.own_step_lag()
+            );
+            assert_eq!(counts.fallbacks_entered, 1);
+            assert_eq!(counts.fallback_jumps, 0, "fallback_jumps judged against T1, not T0");
+        }
+
+        // (b) Climbed step on T0 -> T1 already shown by prediction: Refused then Actors(T1) must not double StepLag.
+        {
+            let mut fx = StateFixture::start(4);
+            let stone = fx.stone();
+            let player_kind = fx.shared.actors().player_kind();
+            let still = MoveInput::default();
+
+            fx.feed_actors(100, 0, 0);
+            let down_dir = fx.placeable_dir();
+            let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+            let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+            fx.api().clock.hear(101);
+            fx.api().pump_untimed();
+            let w1 =
+                fx.api().walk(Controls { input: still, hand: None, build: Some(place), mode: None }).expect("walk 1");
+            assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+
+            let t0_state = ActorState { position: fx.standing, grounded: true, ..ActorState::default() };
+            let mut t1_pos = fx.standing;
+            t1_pos.offset[1] += 0.25;
+            let t1_state = ActorState { position: t1_pos, grounded: true, ..ActorState::default() };
+            fx.api().actors.show_own(&t0_state, 1.0 / 30.0);
+            fx.api().actors.show_own(&t1_state, 1.0 / 30.0);
+            assert!((fx.api().actors.own_step_lag() - 0.25).abs() < 1e-5);
+
+            fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: w1.seq, last: w1.seq }));
+            fx.queue_actors_at(101, 0, 0, t1_pos, player_kind);
+            fx.api().pump_untimed();
+
+            assert!(
+                (fx.api().actors.own_step_lag() - 0.25).abs() < 1e-5,
+                "StepLag must not double on T0 -> T1 echo: {}",
+                fx.api().actors.own_step_lag()
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_refused_in_same_pump_as_applied_actors_keeps_prediction() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+
+        let mut fx = StateFixture::start(4);
+        let stone = fx.stone();
+        let player_kind = fx.shared.actors().player_kind();
+        let forward = MoveInput { forward: 127, ..MoveInput::default() };
+
+        fx.feed_actors(100, 0, 0);
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        let w1 =
+            fx.api().walk(Controls { input: forward, hand: None, build: Some(place), mode: None }).expect("walk 1");
+        assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+
+        fx.api().clock.hear(102);
+        fx.api().pump_untimed();
+        let w2 = fx.api().walk(Controls { input: forward, hand: None, build: None, mode: None }).expect("walk 2");
+        assert_eq!(w2.outcome, MorkWalkOutcome::Sent);
+
+        // Same pump: repeated Refused for w1 alongside Actors(T2) that already applied w2 (> w1).
+        let standing = fx.standing;
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: w1.seq, last: w1.seq }));
+        fx.queue_actors_at(102, w2.seq, 0, standing, player_kind);
+        fx.api().pump_untimed();
+
+        let counts = fx.api().view().prediction.counts;
+        assert_eq!(counts.fallbacks_entered, 0, "no fallback entered when Actors already passed fence: {counts:?}");
+        assert_eq!(counts.fallbacks_exited, 0, "no fallback exited in the same pump: {counts:?}");
+        assert_eq!(counts.fallback_jumps, 0, "no fallback jump in the same pump: {counts:?}");
+        assert_eq!(counts.comparable, 1, "shown pose kept and compared on rebase: {counts:?}");
+        assert_eq!(counts.unmatched_unshown, 0, "shown was not wiped before rebase: {counts:?}");
+    }
+
+    #[test]
+    fn actor_then_refused_with_early_return_keeps_told_position() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+
+        let mut fx = StateFixture::start(4);
+        let stone = fx.stone();
+        let forward = MoveInput { forward: 127, ..MoveInput::default() };
+
+        fx.feed_actors(100, 0, 0);
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        let w1 =
+            fx.api().walk(Controls { input: forward, hand: None, build: Some(place), mode: None }).expect("walk 1");
+        assert_eq!(w1.outcome, MorkWalkOutcome::Sent);
+
+        // Same pump: Actor(T1) with unknown kind (so show_own_word returns early), then BuildOutcome::Refused.
+        let mut t1_pos = fx.standing;
+        t1_pos.offset[0] += 1.0;
+        fx.queue_actors_at(101, 0, 0, t1_pos, u8::MAX);
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: w1.seq, last: w1.seq }));
+        fx.api().pump_untimed();
+
+        let player = fx.api().view().player;
+        assert_eq!(player.told_position, t1_pos);
+        assert_eq!(player.position, player.told_position, "Refused must not overwrite T1 back to stale T0");
     }
 }

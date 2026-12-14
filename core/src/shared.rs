@@ -16,7 +16,7 @@ use crate::inbox::{Inbox, Parcel};
 use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
-use crate::protocol::{ActorWire, ActorsHeader, Decline, MorkDeclineDetail, Refusal};
+use crate::protocol::{ActorWire, ActorsHeader, BuildOutcome, Decline, MorkDeclineDetail, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
@@ -93,6 +93,8 @@ pub enum Event {
         count: u8,
     },
     Actor(ActorWire),
+    /// One outcome of the player's own builds from a `Builds` datagram.
+    BuildOutcome(BuildOutcome),
     /// The content the server announced is in the content cache, fetched or verified there, under
     /// the server's fingerprint (`Shared::server`) or `install`: the join waits for a
     /// `Command::Join` or `Command::DeclineJoin` once the client holds it, or a disconnect.

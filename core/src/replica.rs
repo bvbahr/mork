@@ -1224,6 +1224,7 @@ impl Replica {
             Event::Connected { .. }
             | Event::ActorsFrame { .. }
             | Event::Actor(_)
+            | Event::BuildOutcome(_)
             | Event::AwaitingContent
             | Event::Declined(_)
             | Event::Trust(_)

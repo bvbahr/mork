@@ -360,32 +360,6 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
 /// Ticks of each walk while a stream of the server's is lost: a second's worth or less at the scenarios' rate.
 const LOST_TICKS: u64 = 12;
 
-/// Starts ignoring `Actors` datagrams only once the predictor holds a live replay cursor. A preceding `settle` stops
-/// sending inputs; if the `Actors` frame for that walk's last tick is lost on a lossy link, `settle` ends on a later
-/// tick (`Why::Overtaken`), which clears the cursor so `extend` has nothing to step from while actors are ignored.
-/// Balanced fallback counts mean a live cursor only while the session's first publication was predicted, so the
-/// helper is for walks before any placement reset or `end_world`.
-fn ignore_actors_with_cursor(client: &mut ScriptedClient, name: &str) -> u64 {
-    wait_for(
-        &format!("{name}: a live replay cursor before actors are ignored"),
-        || {
-            let stamp = play(client, STILL, 1)[0].walked.tick;
-            let before_tick = client.core().view().player.tick;
-            client.pump_until("an actors frame to rebase onto", |view| view.player.tick > before_tick);
-            client.ignore_actors(true);
-            let view = client.view();
-            let counts = view.prediction.counts;
-            let ready = view.player.tick <= stamp && counts.fallbacks_entered == counts.fallbacks_exited;
-            if !ready {
-                client.ignore_actors(false);
-            }
-            ready
-        },
-        |&seeded| seeded,
-    );
-    client.core().view().player.tick
-}
-
 /// The server's tick reaches the client in two datagrams, a `Tick` and the actors frame, which also carries the
 /// server's word of the player: the walk goes on when either is lost, shows ahead of the word when only the actors
 /// are lost and meets it again when they return, and claims nothing while both are lost, since no tick is heard.
@@ -407,8 +381,12 @@ fn lose_each_stream_of_the_tick(client: &mut ScriptedClient, server: &Server, na
     assert_eq!(metres(&back.position), metres(&back.told_position), "{name}: shown is told with no Tick");
     client.ignore_ticks(false);
 
-    // No actors: the clock goes on and the walk is shown ahead of a word that does not come.
-    let told = ignore_actors_with_cursor(client, name);
+    // No actors: let the server's word overtake the last walked stamp so the horizon is stale, then lose actors;
+    // the clock goes on and the walk is shown ahead of a word that does not come.
+    let last_stamp = played.last().expect("played").walked.tick;
+    client.pump_until("the server's word to pass the last walked stamp", |view| view.player.tick > last_stamp);
+    client.ignore_actors(true);
+    let told = client.view().player.tick;
     let played = play(client, FORWARD, LOST_TICKS);
     // Ahead in whichever way the replay of the keys goes: over a slow link the first of them is the held `BACK` still.
     let apart = played
@@ -534,7 +512,7 @@ fn walk_through_a_wall_taken_down_while_replaying(
 /// `told_position` even when no `Actors` frame arrives before the session reaches `Absent`.
 fn end_world_returns_shown_pose_to_authority(client: &mut ScriptedClient) {
     const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
-    let _ = ignore_actors_with_cursor(client, "whole link");
+    client.ignore_actors(true);
     let _ = play(client, BACK, 4);
     let ahead = client.core().view().player;
     assert!(

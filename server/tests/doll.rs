@@ -167,13 +167,23 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
         );
     }
     // The voxel is broken now, so breaking it again is denied: the builder swings at the click, and cuts the swing
-    // short once the server says the input applied with no build, as its watchers see none.
+    // short once the server's Builds outcome comes back, as its watchers see none.
     let seq = builder.build(breaking);
     assert_eq!(own_strike(builder).map(|own| own.cut), Some(None), "it swings at the click");
-    builder.pump_until("the denied build's input to be applied", |view| view.player.applied_seq >= seq);
-    let own = own_strike(builder).expect("still fading out");
+    let own = wait_for(
+        "the denied build's outcome to cut the own strike",
+        || {
+            builder.view();
+            match builder.own_input_now().figure {
+                FigureInput::Doll(doll) => doll.action,
+                FigureInput::Mob(_) => panic!("the builder is drawn as the doll"),
+            }
+        },
+        |own| own.is_some_and(|action| action.cut.is_some()),
+    )
+    .expect("still fading out");
     assert_eq!(own.kind, BuildKind::Break);
-    assert!(own.cut.is_some(), "the denied swing is cut short: {own:?}");
+    builder.pump_until("the denied build's input to be applied", |view| view.player.applied_seq >= seq);
     let applied = builder.view().player.applied_tick;
     for watcher in watchers {
         watcher.pump_until("the watcher to hear the denial's tick", |view| view.player.tick > applied);

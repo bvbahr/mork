@@ -306,15 +306,16 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert!(row[head * 12..][..12].iter().enumerate().all(|(at, value)| at % 4 == 3 || *value == 0.0));
         assert_eq!(table.placements()[0].yaw, eye.yaw, "it faces the eye's way");
 
-        // The click sends input 1, stamped for tick 2.
-        remotes.start_own_action(table, BuildKind::Break, 1, 2);
-        assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.0)), "at the click");
+        // The first judgement plays input 1's strike.
+        remotes.start_own_action(table, BuildKind::Break, 1);
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.0)), "at the first judgement");
         from_its_eyes(&mut remotes, table, 0.0625);
-        // The server's echo, some ticks on, is what this client started: it plays on by frame time.
+        // The server's echo on the own actor is never played, and a Landed outcome lets the strike play on.
         own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 2 });
         let applied =
             |tick, seq| ActorsHeader { tick, applied_seq: seq, applied_tick: tick, ..ActorsHeader::default() };
         receive(&mut remotes, rigs, table, &told(applied(4, 1), &[own]));
+        remotes.keep_own_action(1);
         from_its_eyes(&mut remotes, table, 0.0625);
         assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.125)), "not started again");
         // Nor does a strike told of the own actor that this client did not start, say on rejoining.
@@ -323,18 +324,16 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         from_its_eyes(&mut remotes, table, 0.05);
         assert_eq!(playing(table).map(|action| action.kind), Some(BuildKind::Break));
 
-        // A build the rules deny, sent as input 2 for tick 7, swings until the server says the input applied with no
-        // build landing from its tick on: then it fades out over the layer's fade, and ends.
-        remotes.start_own_action(table, BuildKind::Place, 2, 7);
+        // A build the server denies (input 2) swings until the outcome cuts it, then fades out over the
+        // layer's fade, and ends; an unrelated cut (seq 1) leaves it swinging.
+        remotes.start_own_action(table, BuildKind::Place, 2);
         from_its_eyes(&mut remotes, table, 0.0625);
-        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 1 });
-        receive(&mut remotes, rigs, table, &told(applied(6, 1), &[own]));
+        remotes.cut_own_action(table, 1, 1);
         from_its_eyes(&mut remotes, table, 0.0);
-        assert_eq!(playing(table), Some(Action::playing(BuildKind::Place, 0.0625)), "the server has not said yet");
-        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 2 });
-        receive(&mut remotes, rigs, table, &told(applied(7, 2), &[own]));
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Place, 0.0625)), "unrelated seq does not cut");
+        remotes.cut_own_action(table, 2, 2);
         let cut = Action { cut: Some(0.0625), ..Action::playing(BuildKind::Place, 0.0625) };
-        assert_eq!(playing(table), Some(cut), "cut where it was when the word came");
+        assert_eq!(playing(table), Some(cut), "cut where it was when the outcome came");
         let fade = doll.action.fade_seconds;
         #[allow(clippy::cast_possible_truncation)] // a fade's seconds
         let half_fade = (fade / 2.0) as f32;
@@ -345,15 +344,15 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert!(at_cut > 0.0 && (weight - at_cut / 2.0).abs() < 1e-6, "half of {at_cut} half way through the fade");
         from_its_eyes(&mut remotes, table, half_fade);
         assert_eq!(playing(table), None, "over a fade from the cut, well before its clip of {span} s ends");
-        // An input refused, too far ahead, cuts its build alike.
-        remotes.start_own_action(table, BuildKind::Break, 3, 40);
+        // A span covering the active strike (dropped or refused) cuts it alike.
+        remotes.start_own_action(table, BuildKind::Break, 3);
         from_its_eyes(&mut remotes, table, 0.0625);
-        receive(&mut remotes, rigs, table, &told(ActorsHeader { refused_seq: 3, ..applied(8, 2) }, &[own]));
-        assert_eq!(playing(table).and_then(|action| action.cut), Some(0.0625), "cut as its refusal comes");
+        remotes.cut_own_action(table, 2, 4);
+        assert_eq!(playing(table).and_then(|action| action.cut), Some(0.0625), "cut as its span comes");
 
         // A build that waits for the server's word when the server puts the player somewhere else is cut where it was,
         // and nothing the new placement says of inputs is read as that build's word.
-        remotes.start_own_action(table, BuildKind::Break, 4, 50);
+        remotes.start_own_action(table, BuildKind::Break, 4);
         from_its_eyes(&mut remotes, table, 0.0625);
         assert_eq!(playing(table).and_then(|action| action.cut), None, "swinging");
         remotes.reset_own(table);

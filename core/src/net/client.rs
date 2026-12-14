@@ -609,8 +609,9 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
             }
         }
         Some(Tag::Builds) => {
-            // Validated on arrival and ignored for now; matched to predicted builds in sub-step 3.
-            let _ = builds_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+            for outcome in builds_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
+                shared.emit(Event::BuildOutcome(outcome)).await;
+            }
         }
         Some(Tag::Actors) => {
             let (header, actors) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
@@ -962,22 +963,31 @@ mod tests {
             }
         };
 
-        let valid = Message::Builds(vec![
+        let expected = [
             BuildOutcome::Landed { seq: 9999, version: 3 },
             BuildOutcome::Denied { seq: 10000, reason: Denied::Taken },
             BuildOutcome::Dropped { first: 10001, last: 10005 },
-        ])
-        .encode();
-        assert!(run(&valid, &mut newest_actors).is_ok(), "unknown seqs are ignored cleanly");
-        assert!(shared.poll_event().is_none(), "no failure or unexpected event emitted");
+        ];
+        let valid = Message::Builds(expected.to_vec()).encode();
+        assert!(run(&valid, &mut newest_actors).is_ok(), "valid Builds datagram emits one event per entry");
+        let mut emitted = Vec::new();
+        while let Some(event) = shared.poll_event() {
+            match event {
+                Event::BuildOutcome(outcome) => emitted.push(outcome),
+                _ => panic!("expected only BuildOutcome events"),
+            }
+        }
+        assert_eq!(emitted, expected);
 
         let mut malformed = valid;
         malformed[1] = 200; // past MAX_BUILD_OUTCOMES
         assert!(matches!(run(&malformed, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
+        assert!(shared.poll_event().is_none(), "malformed count emits nothing");
 
         let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
         zero_seq[2..6].fill(0);
         assert!(matches!(run(&zero_seq, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
+        assert!(shared.poll_event().is_none(), "malformed entry emits nothing");
     }
 
     fn test_server_config() -> crate::content::ServerConfig {

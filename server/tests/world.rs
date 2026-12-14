@@ -306,8 +306,9 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
-    let seen = dig::run_on(&scenario.server, &mut scenario.clients);
+    let (seen, last_walked) = dig::run_on(&scenario.server, &mut scenario.clients, true);
     assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
+    dig::contested(&scenario.server, &mut scenario.clients, &last_walked);
     scenario.finish("world.edits.clean", &measured);
 }
 
@@ -1626,6 +1627,12 @@ mod players_trial {
 mod dig {
     use std::collections::BTreeSet;
 
+    use mork_capi::state::MorkWalkOutcome;
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::build::{Build, Denied};
+    use mork_core::movement::MoveInput;
+    use mork_core::predict::MorkBuildCounts;
+    use mork_core::world::VoxelPos;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;
@@ -1638,7 +1645,7 @@ mod dig {
         actors: 0,
         columns: 25,
         mesh_pages: 1024,
-        predicted_builds: 0,
+        predicted_builds: 32,
     };
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
@@ -1652,7 +1659,39 @@ mod dig {
         client.pump_until("the chunks around it", |view| {
             view.world.view_distance_chunks > 0 && world::is_drawn(&view.world)
         });
+        // Wait for one Actors frame with the world held so the predictor seeds a replay cursor.
+        let tick = client.view().player.tick;
+        client.pump_until("a word after world start", |view| view.player.tick > tick);
         centre
+    }
+
+    /// Pumps `client` until `play_build` claims a schedule tick and sends `build`.
+    fn play_build_once(client: &mut ScriptedClient, build: Build) -> mork_capi::state::MorkWalked {
+        let mut guard = HangGuard::start();
+        loop {
+            let walked = client.play_build(MoveInput::default(), build);
+            if walked.outcome == MorkWalkOutcome::Sent {
+                return walked;
+            }
+            let view = client.view();
+            guard.saw((view.clock_tick, view.pumps));
+            guard.check("the client to claim a schedule tick for a predicted build");
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+    }
+
+    /// Pumps every client until all tracked predicted builds have settled (heard + version reached, or missed).
+    fn settle_builds(clients: &mut [ScriptedClient], what: &str) {
+        let mut guard = HangGuard::start();
+        loop {
+            let remaining: u32 = clients.iter_mut().map(|c| c.view().prediction.pending_builds).sum();
+            if remaining == 0 {
+                return;
+            }
+            guard.saw((u64::from(remaining), 0));
+            guard.check(format_args!("predicted build entries to clear after {what}"));
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
     }
 
     /// Pumps until every client holds, drawn, each of the `touched` chunks as the server has it,
@@ -1686,8 +1725,8 @@ mod dig {
     }
 
     /// Runs the players' dig-and-build phase on an already-started server and its joined clients, returning
-    /// the clients' world counters over this phase alone.
-    pub(super) fn run_on(server: &Server, clients: &mut [ScriptedClient]) -> MorkWorldStats {
+    /// the clients' world counters over this phase alone and each seat's latest walked stamp tick.
+    pub(super) fn run_on(server: &Server, clients: &mut [ScriptedClient], clean: bool) -> (MorkWorldStats, Vec<u64>) {
         const ROUNDS: usize = 8;
         let placed = support::placed_block();
         for client in &mut *clients {
@@ -1710,13 +1749,16 @@ mod dig {
             .collect();
 
         let start_stats = server.stats();
+        let before_builds: Vec<MorkBuildCounts> = clients.iter_mut().map(|c| c.view().prediction.builds).collect();
         let before_edits = start_stats.edits_applied + start_stats.builds_ignored();
         let (mut sent, mut touched) = (0, BTreeSet::new());
+        let mut last_walked_tick = vec![0u64; clients.len()];
         for round in 0..ROUNDS {
             let before = server.stats().edits_applied;
             for (seat, client) in clients.iter_mut().enumerate() {
                 if let Some(build) = world::build_of(client, round + 2 * seat, placed) {
-                    client.build(build);
+                    let walked = play_build_once(client, build);
+                    last_walked_tick[seat] = last_walked_tick[seat].max(walked.tick);
                     sent += 1;
                     let chunk = build.at().chunk();
                     touched.insert([chunk.x, chunk.y, chunk.z]);
@@ -1730,6 +1772,12 @@ mod dig {
             assert!(taken.edits_applied > before, "round {round} changed nothing");
             settle(clients, server, &touched, "a round of builds");
         }
+        settle_builds(clients, "the dig rounds");
+
+        let end_stats = server.stats();
+        let server_applied = end_stats.edits_applied - start_stats.edits_applied;
+        let (total_heard, total_missed) =
+            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean);
 
         let mut seen = MorkWorldStats::default();
         for (client, before) in clients.iter_mut().zip(&pre_columns) {
@@ -1748,12 +1796,12 @@ mod dig {
             seen.refetches += view.world.refetches + view.world.column_refetches;
             seen.digests_differing += view.world.digests_differing;
         }
-        let end_stats = server.stats();
         println!(
             "dig: {} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
+             outcomes heard {total_heard} (missed {total_missed}); \
              the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
             clients.len(),
-            end_stats.edits_applied - start_stats.edits_applied,
+            server_applied,
             end_stats.builds_ignored() - start_stats.builds_ignored(),
             touched.len(),
             seen.edits_applied,
@@ -1761,7 +1809,185 @@ mod dig {
             seen.digests_differing,
             tick_busy(&end_stats)
         );
-        seen
+        (seen, last_walked_tick)
+    }
+
+    /// Checks that every client's sent builds were heard or counted missed, no entry remains, and no
+    /// heard outcome contradicts the server's stats; returns `(total_heard, total_missed)`.
+    fn verify_build_outcomes(
+        clients: &mut [ScriptedClient],
+        before_builds: &[MorkBuildCounts],
+        start_stats: &mork_server::stats::ServerStats,
+        end_stats: &mork_server::stats::ServerStats,
+        clean: bool,
+    ) -> (u64, u64) {
+        let mut total_landed_heard = 0u64;
+        let mut total_denied_heard = [0u64; 8];
+        let mut total_unstored_heard = 0u64;
+        let mut total_dropped_heard = 0u64;
+        let mut total_refused_heard = 0u64;
+        let mut total_missed = 0u64;
+        let mut total_heard = 0u64;
+        for (client, before_build) in clients.iter_mut().zip(before_builds) {
+            let view = client.view();
+            assert_eq!(view.prediction.pending_builds, 0, "no predicted build entry left after settle");
+            let delta = view.prediction.builds.since(before_build);
+            assert_eq!(
+                delta.outcomes_heard() + delta.missed,
+                delta.sent,
+                "every sent build is heard or counted missed: {delta:?}"
+            );
+            if clean {
+                assert_eq!(
+                    (
+                        delta.unjudged_fallback,
+                        delta.unjudged_unready,
+                        delta.unjudged_full_frame,
+                        delta.unjudged_table_full
+                    ),
+                    (0, 0, 0, 0),
+                    "clean link must judge every non-crowded build: {delta:?}"
+                );
+                let judged = delta.judged_landed + delta.judged_denied.iter().sum::<u64>();
+                assert_eq!(
+                    judged + delta.unjudged_crowded,
+                    delta.sent,
+                    "every clean-link build is either judged or crowded: {delta:?}"
+                );
+                assert!(judged > 0, "clean link must predict at least one build: {delta:?}");
+            }
+            total_heard += delta.outcomes_heard();
+            total_missed += delta.missed;
+            total_landed_heard += delta.outcomes_landed;
+            for (slot, count) in total_denied_heard.iter_mut().zip(delta.outcomes_denied) {
+                *slot += count;
+            }
+            total_unstored_heard += delta.outcomes_unstored;
+            total_dropped_heard += delta.outcomes_dropped;
+            total_refused_heard += delta.outcomes_refused;
+        }
+        let server_applied = end_stats.edits_applied - start_stats.edits_applied;
+        assert!(
+            total_landed_heard <= server_applied,
+            "heard landed ({total_landed_heard}) cannot exceed server applied ({server_applied})"
+        );
+        for reason in Denied::all() {
+            let server_reason = end_stats.builds_denied[reason.index()] - start_stats.builds_denied[reason.index()];
+            let heard_reason = total_denied_heard[reason.index()];
+            assert!(
+                heard_reason <= server_reason,
+                "heard denied {reason:?} ({heard_reason}) cannot exceed server ({server_reason})"
+            );
+        }
+        assert!(total_unstored_heard <= end_stats.builds_unstored - start_stats.builds_unstored);
+        assert!(total_dropped_heard <= end_stats.builds_stalled - start_stats.builds_stalled);
+        assert!(total_refused_heard <= end_stats.inputs_refused - start_stats.inputs_refused);
+        (total_heard, total_missed)
+    }
+
+    /// Finds an air voxel resting on a solid face that both `clients[0]` and `clients[1]` can aim at
+    /// for placement, outside every player's grown box (`build::stands_within`) at clean-link staleness.
+    fn find_contested_voxel(clients: &mut [ScriptedClient], placed: MorkBlockId) -> (VoxelPos, Build, Build) {
+        const CONTESTED_STALE_TICKS: f32 = 6.0;
+        let player_habitus = *support::shared().actors().habitus_table().player();
+        let tick_hz = clients[0].view().server_tick_hz;
+        let margin =
+            player_habitus.highest_speed() * CONTESTED_STALE_TICKS * mork_core::movement::step_seconds(tick_hz);
+        let positions: Vec<MorkPosition> = clients.iter_mut().map(|c| c.player().told_position).collect();
+        let eye_of = |feet: &MorkPosition| feet.moved([0.0, player_habitus.eye_height, 0.0]).expect("eye in world");
+        let (eye0, eye1) = (eye_of(&positions[0]), eye_of(&positions[1]));
+        let [bx, by, bz] = positions[0].voxel();
+        for dz in -8..=8_i32 {
+            for dx in -8..=8_i32 {
+                for dy in -2..=3_i32 {
+                    let at = VoxelPos::new(bx + dx, by + dy, bz + dz);
+                    if positions.iter().any(|p| mork_core::build::stands_within(&player_habitus, p, at, margin)) {
+                        continue;
+                    }
+                    let against = MorkPosition::of_voxel_centre([at.x, at.y - 1, at.z]);
+                    let face_point = against.moved([0.0, 0.24, 0.0]).expect("near");
+                    let (dir0, dir1) = (eye0.to(&face_point), eye1.to(&face_point));
+                    let (Some(aim0), Some(aim1)) = (clients[0].aim(dir0), clients[1].aim(dir1)) else {
+                        continue;
+                    };
+                    if aim0.before == Some(at) && aim1.before == Some(at) {
+                        let b0 = Build::Place { at, block: placed, look: aim0.look };
+                        let b1 = Build::Place { at, block: placed, look: aim1.look };
+                        return (at, b0, b1);
+                    }
+                }
+            }
+        }
+        panic!("found no shared placeable voxel within reach and outside every player's grown box");
+    }
+
+    /// Contested phase on a clean link (no waits): two players stand within reach of a shared voxel
+    /// and outside each other's grown box, pump until each can claim a clock past its last walked
+    /// stamp, and both `walk` a place into that voxel before either pumps again. Both predict Landed;
+    /// the server applies one and denies the other `Taken`; no heard outcome contradicts the server
+    /// and both settle to the server's chunk.
+    pub(super) fn contested(server: &Server, clients: &mut [ScriptedClient], last_walked_tick: &[u64]) {
+        assert!(clients.len() >= 2, "contested phase needs two players");
+        let (target, build0, build1) = find_contested_voxel(clients, support::placed_block());
+
+        // Pump both clients until each can claim a clock (`clock >= last_walked_tick` ensures both
+        // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`).
+        let mut guard = HangGuard::start();
+        loop {
+            let c0 = clients[0].view().clock_tick;
+            let c1 = clients[1].view().clock_tick;
+            if c0 >= last_walked_tick[0] && c1 >= last_walked_tick[1] {
+                break;
+            }
+            guard.saw((c0, c1));
+            guard.check("both clients to reach a clock tick past their last walked stamp");
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+
+        let before_stats = server.stats();
+        let before_total = before_stats.edits_applied + before_stats.builds_ignored();
+        let before0 = clients[0].view().prediction.builds;
+        let before1 = clients[1].view().prediction.builds;
+
+        // Both clients walk their place into the same voxel before either pumps again.
+        let w0 = clients[0].play_build(MoveInput::default(), build0);
+        let w1 = clients[1].play_build(MoveInput::default(), build1);
+        assert_eq!((w0.outcome, w1.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
+
+        let after_stats = wait_for(
+            "the server to judge both contested places",
+            || server.stats(),
+            |stats| stats.edits_applied + stats.builds_ignored() - before_total == 2,
+        );
+        assert_eq!(after_stats.edits_applied - before_stats.edits_applied, 1, "exactly one contested place lands");
+        assert_eq!(
+            after_stats.builds_denied[Denied::Taken.index()] - before_stats.builds_denied[Denied::Taken.index()],
+            1,
+            "the other contested place is denied Taken"
+        );
+
+        let mut touched = BTreeSet::new();
+        let chunk = target.chunk();
+        touched.insert([chunk.x, chunk.y, chunk.z]);
+        settle(clients, server, &touched, "contested place");
+        settle_builds(&mut clients[..2], "contested place");
+
+        let d0 = clients[0].view().prediction.builds.since(&before0);
+        let d1 = clients[1].view().prediction.builds.since(&before1);
+        assert_eq!(d0.judged_landed, 1, "client 0 predicted Landed: {d0:?}");
+        assert_eq!(d1.judged_landed, 1, "client 1 predicted Landed: {d1:?}");
+        assert_eq!(d0.outcomes_heard() + d0.missed, 1, "client 0 heard or missed its contested build: {d0:?}");
+        assert_eq!(d1.outcomes_heard() + d1.missed, 1, "client 1 heard or missed its contested build: {d1:?}");
+        assert!(d0.outcomes_landed + d1.outcomes_landed <= 1, "at most one client heard Landed");
+        assert!(
+            d0.outcomes_denied[Denied::Taken.index()] + d1.outcomes_denied[Denied::Taken.index()] <= 1,
+            "at most one client heard Taken"
+        );
+        assert_eq!(
+            (clients[0].view().prediction.pending_builds, clients[1].view().prediction.pending_builds),
+            (0, 0),
+            "no entry left after contested place"
+        );
     }
 
     #[test]
@@ -1777,7 +2003,7 @@ mod dig {
         for client in &mut clients {
             client.enter(server.local_addr());
         }
-        let seen = run_on(&server, &mut clients);
+        let (seen, _) = run_on(&server, &mut clients, false);
         let stats = server.stop();
         assert_tick_budget(&stats, TICK_HZ);
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");

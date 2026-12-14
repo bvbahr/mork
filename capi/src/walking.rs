@@ -4,16 +4,18 @@
 //! core's to say, so that no second sender or second replay is made anywhere.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Aim, Look};
+use mork_core::build::{Aim, BuildKind, Look};
 use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
 use mork_core::movement::{ActorState, step_seconds};
-use mork_core::predict::{Base, Crowd, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain};
-use mork_core::protocol::ActorsHeader;
+use mork_core::predict::{
+    Base, Crowd, MorkBuildCounts, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown, Stamp, Terrain,
+};
+use mork_core::protocol::{ActorsHeader, BuildOutcome};
 use mork_core::replica::ChunkHeld;
 use mork_core::world::ChunkPos;
 
-/// What the walk's inputs came to, as the view shows it.
+/// What the walk's inputs and predicted builds came to, as the view shows it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkPrediction {
@@ -24,8 +26,12 @@ pub struct MorkPrediction {
     pub clipped: u64,
     /// How many inputs wait for the server to apply them.
     pub pending: u32,
+    /// How many predicted builds are still tracked (pending, applied, or waiting for their chunk version).
+    pub pending_builds: u32,
     /// What the replays came to.
     pub counts: MorkPredictionCounts,
+    /// What the predicted builds came to.
+    pub builds: MorkBuildCounts,
 }
 
 /// The pose to show the player, and how long after the one shown before it.
@@ -190,14 +196,36 @@ impl Walking {
         Showing { pose, seconds }
     }
 
-    /// The view's account of the walk.
+    /// Takes the newest build whose first judgement allows the own strike to play (`Predictor::take_strike`).
+    pub fn take_strike(&mut self) -> Option<(u32, BuildKind)> {
+        self.predictor.take_strike()
+    }
+
+    /// Matches a server build outcome against tracked builds (`Predictor::on_build_outcome`).
+    /// Returns whether a newly seen pending refusal fenced the predictor.
+    pub fn on_build_outcome(&mut self, outcome: BuildOutcome) -> bool {
+        self.predictor.on_build_outcome(outcome)
+    }
+
+    /// Publishes a fenced fallback to the server's last told pose when a refusal fenced the predictor
+    /// in a pump that received no fresh `Actors` frame for the player.
+    pub fn fenced_fallback(&mut self) -> Option<Showing> {
+        let pose = self.told?;
+        self.predictor.fall_back_fenced(pose);
+        self.shown_tick = Some(self.predictor.frame_tick());
+        Some(Showing { pose, seconds: 0.0 })
+    }
+
+    /// The view's account of the walk and predicted builds.
     pub fn prediction(&self, rtt_ns: Option<u64>) -> MorkPrediction {
         MorkPrediction {
             rtt_ns: rtt_ns.unwrap_or(0),
             lead_ticks: self.schedule.lead(),
             clipped: self.schedule.clipped(),
             pending: u32::try_from(self.predictor.pending()).unwrap_or(u32::MAX),
+            pending_builds: u32::try_from(self.predictor.pending_builds()).unwrap_or(u32::MAX),
             counts: *self.predictor.counts(),
+            builds: *self.predictor.build_counts(),
         }
     }
 
@@ -270,6 +298,66 @@ mod tests {
         fn heard_version(&self, _chunk: ChunkPos) -> Option<u32> {
             Some(0)
         }
+    }
+
+    impl Crowd for Floor {
+        fn others(&self) -> impl Iterator<Item = (&mork_core::content::MorkHabitus, &ActorState)> {
+            std::iter::empty()
+        }
+
+        fn frame_full(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        let habitus = shared.actors().habitus_table();
+        let player_kind = shared.actors().player_kind();
+        let table = shared.table();
+        let stone = (1..table.kinds)
+            .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
+            .find(|&id| table.solid(id))
+            .expect("base content has a solid block");
+        let floor = Floor { table, stone, gap: Cell::new(false) };
+        let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
+        let standing = ActorState { position: feet, grounded: true, ..ActorState::default() };
+
+        let mut walking = Walking::new();
+        walking.begin_session(8);
+        walking.hear_kind(player_kind);
+        walking.begin_world(8);
+        let rules = walking.rules(&habitus, 30).expect("player rules");
+
+        let header = |tick, applied_seq| ActorsHeader { tick, applied_seq, ..ActorsHeader::default() };
+        // Seed on tick 100, then walk once (claiming stamp 101).
+        walking.heard(&header(100, 0), standing, &rules, &floor);
+        let Stamp::At(first_stamp) = walking.claim(100, 8, 30, None) else { panic!("first claim") };
+        walking.record(Sent { seq: 1, stamp: first_stamp, input: MoveInput::default(), build: None });
+        assert!(walking.extend(first_stamp, &rules, &floor).is_some());
+
+        // Feed Actors frames past the schedule horizon without walking (more than lead ticks).
+        for tick in (first_stamp + 1)..=(first_stamp + 10) {
+            walking.heard(&header(tick, 1), standing, &rules, &floor);
+        }
+
+        // Now walk with a build: it must be judged, not sent unjudged_fallback.
+        let clock = first_stamp + 10;
+        let Stamp::At(build_stamp) = walking.claim(clock, 8, 30, None) else { panic!("build claim") };
+        let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
+        let aim = walking.aim(&habitus, look, &feet, &floor).expect("aims at floor");
+        let build = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+        walking.record(Sent { seq: 2, stamp: build_stamp, input: MoveInput::default(), build: Some(build) });
+        assert!(walking.extend(build_stamp, &rules, &floor).is_some());
+
+        let builds = walking.prediction(None).builds;
+        assert_eq!(builds.judged_landed, 1, "build after idle actors frames is judged: {builds:?}");
+        assert_eq!(builds.unjudged_fallback, 0, "no fallback after idle actors frames: {builds:?}");
     }
 
     #[test]

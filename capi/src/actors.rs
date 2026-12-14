@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use mork_core::actors::arena::Arena;
-#[cfg(feature = "test-inputs")]
+#[cfg(any(test, feature = "test-inputs"))]
 use mork_core::actors::compose::ActorInput;
 use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
@@ -519,11 +519,25 @@ impl Actors {
         }
     }
 
-    /// The player asked for a build of `kind` in the input of sequence number `seq`, stamped for `tick`: its own
-    /// actor plays it from now, before the server says whether it took effect, and is cut short if it did not.
-    pub fn start_own_action(&mut self, kind: BuildKind, seq: u32, tick: u64) {
+    /// The player's build of `kind` in the input of sequence number `seq` passed its first judgement:
+    /// its own actor plays it from now, and is cut short if the server's outcome says it did not take effect.
+    pub fn start_own_action(&mut self, kind: BuildKind, seq: u32) {
         if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
-            remotes.start_own_action(table, kind, seq, tick);
+            remotes.start_own_action(table, kind, seq);
+        }
+    }
+
+    /// The server said the build of `seq` landed (`Remotes::keep_own_action`).
+    pub fn keep_own_action(&mut self, seq: u32) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.keep_own_action(seq);
+        }
+    }
+
+    /// The server said builds in `first..=last` did not take effect (`Remotes::cut_own_action`).
+    pub fn cut_own_action(&mut self, first: u32, last: u32) {
+        if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
+            remotes.cut_own_action(table, first, last);
         }
     }
 
@@ -586,7 +600,7 @@ impl Actors {
 
     /// What the last pump composed the actor drawn at `row` from, as the view's rows are ordered: how a
     /// scripted client watches a figure's state, which the C API does not carry.
-    #[cfg(feature = "test-inputs")]
+    #[cfg(any(test, feature = "test-inputs"))]
     pub fn input_at(&self, row: usize) -> Result<ActorInput, MorkResult> {
         let (Some(rigs), Some(table)) = (self.rigs(), &self.table) else { return Err(MorkResult::BadState) };
         let handle = *table.row_handles().get(row).ok_or(MorkResult::BadArgument)?;
@@ -594,7 +608,7 @@ impl Actors {
     }
 
     /// The player's own actor in the table, as a scripted client tells its row from the others'.
-    #[cfg(feature = "test-inputs")]
+    #[cfg(any(test, feature = "test-inputs"))]
     pub fn own(&self) -> Option<MorkActorHandle> {
         self.remotes.as_ref().and_then(Remotes::own)
     }

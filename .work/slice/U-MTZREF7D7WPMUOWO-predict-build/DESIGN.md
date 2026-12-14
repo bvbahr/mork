@@ -29,7 +29,10 @@ tick, the steady case. It replaces task 1's deviation (raw shown pose, predict-w
 stamp skips ticks, the aim's pose and the judging pose differ by the held-input steps between; the
 build keeps its target and look (never re-aimed, as dig.c holds it) and the judge at the consuming
 step decides, as the server will. While the walk shows the server's pose (fallback, fence, no rules)
-the click is aimed from that pose but judged lead ticks later, and is sent unpredicted. Both are
+the click is aimed from that pose but judged lead ticks later, and is sent unpredicted. A base past
+the shown horizon is a replay of no steps at that base, not a fallback: the cursor stays live at
+the base's tick (with any overdue inputs folding on the next step as the pilot does), so a pause
+between inputs does not drop prediction. Both are
 counted: denials of builds whose stamp followed the previous by more than one tick, and builds sent
 while the server's pose was shown.
 
@@ -47,7 +50,8 @@ mobs included, and when the placed voxel lies inside another actor's box grown b
 highest speed over any of its modes (a player flies at 10 m/s) times the staleness, the build is
 sent unpredicted rather than guessed. Staleness is counted, not assumed: the consuming step's tick
 minus the newest frame's tick. A full Actors frame (31
-actors, L-LV4XWVD3MPHJB3NI) may omit an actor, so a place while the frame is full goes unpredicted.
+actors, L-LV4XWVD3MPHJB3NI), an incomplete mid-frame pump, or an unknown actor kind may omit a
+bystander, so a place in any of those cases goes unpredicted (`Cause::FullFrame`).
 Both are counted.
 
 **Unready.** `judge` reads a voxel it cannot see as `NotHeld` (`build.rs#judge`), a denial the
@@ -75,8 +79,10 @@ it. Every sent build takes an entry and keeps it until resolved; an entry holds 
   unplaceable) exactly as the server will judge it.
 - **applied**: retired from the ring by `applied_seq`, outcome not yet heard. Keeps its last
   judgement and applies from the replay's base, since it is in the server's world at the base tick.
-- **landed at V**: the server said it landed at chunk version V. Applies from the base until the
-  replica holds that chunk at version V or later, then leaves the table.
+- **landed at V**: the server said it landed at chunk version V. `Builds::written` yields the entry
+  once the replica's contiguous `heard_version` covers V (so later edits already heard are not
+  masked by an older guess), and the entry leaves the table once the replica holds that chunk
+  resident at version V or later.
 
 An entry of any state also leaves when its chunk leaves the replica (let go as the player moves
 away): nothing it guesses can be drawn or collided with there, and a landed entry whose Edit was lost

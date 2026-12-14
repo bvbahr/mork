@@ -13,11 +13,11 @@
 use std::cell::Cell;
 
 use crate::actors::position::MorkPosition;
-use crate::build::{Aim, Build, Look};
+use crate::build::{Aim, Build, BuildKind, Look};
 use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
 use crate::movement::{ActorState, MoveInput, Solids, step};
-use crate::protocol::{OFFSET_QUANTUM_METRES, told_position};
+use crate::protocol::{BuildOutcome, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkHeld, Collision, Replica};
 use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::{ChunkPos, VoxelPos};
@@ -26,7 +26,7 @@ mod builds;
 pub mod evidence;
 mod view;
 
-pub use builds::{Builds, Cause, Entry, Judgement, State};
+pub use builds::{Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, State};
 use view::Overlaid;
 
 #[cfg(test)]
@@ -261,9 +261,6 @@ pub enum Why {
     Fenced,
     /// The base is further behind the target than the ring holds.
     TooFar,
-    /// The base is past the tick that would be shown; at it, the server has said all there is to replay and the
-    /// replay of no steps is shown.
-    Overtaken,
     /// The replay asked for what the client cannot vouch for.
     Missing,
 }
@@ -431,6 +428,15 @@ struct Horizon {
     state: ActorState,
 }
 
+/// Accounts for a removed unresolved build entry (rollback or unjudged fallback).
+fn account_removed(counts: &mut MorkBuildCounts, entry: Entry) {
+    if entry.judgement == Some(Judgement::Landed) {
+        counts.rollbacks = counts.rollbacks.saturating_add(1);
+    } else if entry.judgement.is_none() {
+        counts.unjudged_fallback = counts.unjudged_fallback.saturating_add(1);
+    }
+}
+
 /// The player's own replay: the inputs sent and not yet applied, what is shown, and what the replays
 /// came to. Its storage is its own size, set by the content's bounds: it allocates nothing.
 pub struct Predictor {
@@ -439,6 +445,8 @@ pub struct Predictor {
     len: usize,
     /// The sequence number last recorded, to see a hole in the sequence.
     last_seq: u32,
+    /// The stamp of the input last recorded, to tell when a build followed a stamp gap.
+    last_stamp: Option<u64>,
     /// Until the server has applied this sequence, nothing is replayed.
     fence: u32,
     refused_seen: u32,
@@ -450,9 +458,12 @@ pub struct Predictor {
     seeding: bool,
     /// The builds sent and not yet settled, which a replay lays over the replica.
     builds: Builds,
+    /// The newest build whose first judgement lets the own strike play, drained by the caller.
+    strike_to_start: Option<(u32, BuildKind)>,
     /// The tick of the newest frame heard, which the other actors are as of.
     frame_tick: u64,
     counts: MorkPredictionCounts,
+    build_counts: MorkBuildCounts,
 }
 
 impl Default for Predictor {
@@ -469,6 +480,7 @@ impl Predictor {
             first: 0,
             len: 0,
             last_seq: 0,
+            last_stamp: None,
             fence: 0,
             refused_seen: 0,
             cursor: None,
@@ -476,8 +488,10 @@ impl Predictor {
             published: None,
             seeding: true,
             builds: Builds::new(),
+            strike_to_start: None,
             frame_tick: 0,
             counts: MorkPredictionCounts::NONE,
+            build_counts: MorkBuildCounts::NONE,
         }
     }
 
@@ -485,9 +499,23 @@ impl Predictor {
         &self.counts
     }
 
+    pub fn build_counts(&self) -> &MorkBuildCounts {
+        &self.build_counts
+    }
+
     /// How many inputs wait for the server's word.
     pub fn pending(&self) -> usize {
         self.len
+    }
+
+    /// How many predicted builds are still tracked (pending, applied, or waiting for their chunk version).
+    pub fn pending_builds(&self) -> usize {
+        self.builds.len()
+    }
+
+    /// Takes the newest build whose first judgement allows the own strike to play, if any.
+    pub fn take_strike(&mut self) -> Option<(u32, BuildKind)> {
+        self.strike_to_start.take()
     }
 
     /// A world is held, in which at most `capacity` builds are kept an account of
@@ -521,8 +549,8 @@ impl Predictor {
 
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be
     /// told the player stands at the horizon, in the world the entries that write make with `terrain`, which
-    /// is what is drawn. While the server's pose is shown there is no horizon, and the aim is from
-    /// `server_pose`.
+    /// is what is drawn. While the server's pose is shown (or the replay is fenced) there is no horizon, and
+    /// the aim is from `server_pose`.
     pub fn aim<T: Terrain>(
         &self,
         habitus: &MorkHabitus,
@@ -530,13 +558,29 @@ impl Predictor {
         server_pose: &MorkPosition,
         terrain: &T,
     ) -> Option<Aim> {
-        let pose = self.shown.map_or(*server_pose, |shown| told_position(&shown.state.position));
+        let pose = if self.fence != 0 {
+            *server_pose
+        } else {
+            self.shown.map_or(*server_pose, |shown| told_position(&shown.state.position))
+        };
         view::aim(&Overlaid { terrain, builds: &self.builds }, habitus, look, &pose)
     }
 
-    /// The tick of the pose shown last, if that was a replay: a target never goes back before it.
+    /// The tick of the pose shown last, if that was an unfenced replay: a target never goes back before it.
     pub fn horizon(&self) -> Option<u64> {
-        self.shown.map(|shown| shown.tick)
+        (self.fence == 0).then_some(self.shown?.tick)
+    }
+
+    /// The tick of the newest frame heard (`base.tick` of the last `rebase`).
+    pub fn frame_tick(&self) -> u64 {
+        self.frame_tick
+    }
+
+    /// Records the newest build whose first judgement lets the own strike play.
+    fn offer_strike(&mut self, seq: u32, kind: BuildKind) {
+        if self.strike_to_start.is_none_or(|(current, _)| seq > current) {
+            self.strike_to_start = Some((seq, kind));
+        }
     }
 
     /// The player is somewhere else, or at a new join: what was sent was of a place left, and what was
@@ -546,8 +590,10 @@ impl Predictor {
         self.builds.drop_pending();
         self.first = 0;
         self.len = 0;
+        self.last_stamp = None;
         self.fence = 0;
         self.refused_seen = 0;
+        self.strike_to_start = None;
         self.cursor = None;
         self.shown = None;
         self.published = None;
@@ -561,13 +607,16 @@ impl Predictor {
     }
 
     /// The world session ended while the connection stays up: drop the ring, cursor and sequence high-water so a
-    /// world opened later starts its ring afresh without a false hole across inputs sent without a world.
+    /// world opened later starts its ring afresh without a false hole across inputs sent without a world. Keeps
+    /// `refused_seen`, as the server's `Pilot` keeps echoing the connection's last `refused_seq`.
     pub fn end_world(&mut self) {
         self.builds.close();
         self.first = 0;
         self.len = 0;
         self.last_seq = 0;
+        self.last_stamp = None;
         self.fence = 0;
+        self.strike_to_start = None;
         self.cursor = None;
         self.shown = None;
         self.published = None;
@@ -577,17 +626,33 @@ impl Predictor {
     /// Clears the counters and high-waters at the start of a measured window, keeping the ring and horizon intact.
     pub fn clear_counts(&mut self) {
         self.counts = MorkPredictionCounts::NONE;
+        self.build_counts = MorkBuildCounts::NONE;
     }
 
     /// An input the server was sent, in the order it was sent.
     pub fn record(&mut self, sent: Sent) {
         let hole = self.last_seq != 0 && sent.seq != self.last_seq.wrapping_add(1);
+        let after_stamp_gap = self.last_stamp.is_some_and(|prev| sent.stamp > prev.saturating_add(1));
         self.last_seq = sent.seq;
+        self.last_stamp = Some(sent.stamp);
         if let Some(build) = sent.build {
-            // Judged where the replay takes it, which a build with no replay to go on from, or one that is
-            // lost to it, is not.
-            let replayed = self.cursor.is_some() && !hole && self.len < REPLAY_RING;
-            self.builds.insert(sent.seq, build, (!replayed).then_some(Judgement::Unjudged(Cause::Fallback)));
+            self.build_counts.sent = self.build_counts.sent.saturating_add(1);
+            // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
+            // that is lost to it, is not.
+            let replayed = self.fence == 0 && self.cursor.is_some() && !hole && self.len < REPLAY_RING;
+            let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
+            if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
+                let len = u32::try_from(self.builds.len()).expect("table length fits u32");
+                self.build_counts.entries_high_water = self.build_counts.entries_high_water.max(len);
+                if initial.is_some() {
+                    self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+                    self.offer_strike(sent.seq, build.kind());
+                }
+            } else {
+                self.build_counts.unjudged_table_full = self.build_counts.unjudged_table_full.saturating_add(1);
+                // Untracked: its strike plays on as before this slice.
+                self.offer_strike(sent.seq, build.kind());
+            }
         }
         if hole {
             self.counts.holes = self.counts.holes.saturating_add(1);
@@ -601,6 +666,120 @@ impl Predictor {
         }
     }
 
+    /// Records a refusal of `seq` (from either an `Actors` frame's `refused_seq` or a `Builds`
+    /// outcome's `Refused` span), fencing replays until the server applies past it. Only a newer
+    /// refused sequence than already seen counts and raises the fence, so an outcome and a frame
+    /// naming the same refusal fence once. Returns whether `seq` was a newly seen refusal.
+    fn note_refusal(&mut self, seq: u32) -> bool {
+        if seq != 0 && seq > self.refused_seen {
+            self.refused_seen = seq;
+            self.counts.refusals = self.counts.refusals.saturating_add(1);
+            self.fence = self.fence.max(seq);
+            return true;
+        }
+        false
+    }
+
+    /// Matches a server `BuildOutcome` against the unresolved entries in the build table (ignoring
+    /// unknown seqs and repeats of already-applied outcomes), updates counts, clears dropped builds
+    /// from the replay ring, and raises the walk fence for newly refused pending builds. Returns
+    /// whether a newly seen pending refusal fenced the predictor (the caller defers any fallback
+    /// publication until the end of the pump if no fresh `rebase` arrives).
+    pub fn on_build_outcome(&mut self, outcome: BuildOutcome) -> bool {
+        match outcome {
+            BuildOutcome::Landed { seq, version } => {
+                let Some(prior) = self.builds.land_unresolved(seq, version) else {
+                    return false;
+                };
+                self.build_counts.outcomes_landed = self.build_counts.outcomes_landed.saturating_add(1);
+                match prior.judgement {
+                    Some(Judgement::Denied(_)) => {
+                        self.build_counts.mispredicted_landed = self.build_counts.mispredicted_landed.saturating_add(1);
+                    }
+                    None => {
+                        self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+                        self.offer_strike(seq, prior.build.kind());
+                    }
+                    Some(Judgement::Landed | Judgement::Unjudged(_)) => {}
+                }
+                false
+            }
+            BuildOutcome::Denied { seq, reason } => {
+                let Some(entry) = self.builds.remove_unresolved(seq) else {
+                    return false;
+                };
+                let slot = &mut self.build_counts.outcomes_denied[reason.index()];
+                *slot = slot.saturating_add(1);
+                if entry.after_stamp_gap {
+                    self.build_counts.denials_after_stamp_gap =
+                        self.build_counts.denials_after_stamp_gap.saturating_add(1);
+                }
+                if entry.judgement == Some(Judgement::Landed) {
+                    let mis = &mut self.build_counts.mispredicted_denied[reason.index()];
+                    *mis = mis.saturating_add(1);
+                }
+                if self.strike_to_start.is_some_and(|(s, _)| s == seq) {
+                    self.strike_to_start = None;
+                }
+                account_removed(&mut self.build_counts, entry);
+                false
+            }
+            BuildOutcome::Unstored { seq } => {
+                let Some(entry) = self.builds.remove_unresolved(seq) else {
+                    return false;
+                };
+                self.build_counts.outcomes_unstored = self.build_counts.outcomes_unstored.saturating_add(1);
+                if self.strike_to_start.is_some_and(|(s, _)| s == seq) {
+                    self.strike_to_start = None;
+                }
+                account_removed(&mut self.build_counts, entry);
+                false
+            }
+            BuildOutcome::Dropped { first, last } => self.on_build_span(first, last, false),
+            BuildOutcome::Refused { first, last } => self.on_build_span(first, last, true),
+        }
+    }
+
+    /// Handles a `Dropped` (`refused = false`) or `Refused` (`refused = true`) outcome span; returns
+    /// whether a newly seen pending refusal fenced the predictor.
+    fn on_build_span(&mut self, first: u32, last: u32, refused: bool) -> bool {
+        if self.strike_to_start.is_some_and(|(s, _)| s >= first && s <= last) {
+            self.strike_to_start = None;
+        }
+        let mut max_pending_refused = 0u32;
+        for at in 0..self.len {
+            let sent = &mut self.ring[(self.first + at) % REPLAY_RING];
+            if sent.seq >= first && sent.seq <= last {
+                if refused {
+                    max_pending_refused = max_pending_refused.max(sent.seq);
+                } else {
+                    sent.build = None;
+                }
+            }
+        }
+        let build_counts = &mut self.build_counts;
+        self.builds.remove_unresolved_in(first, last, |entry| {
+            if refused {
+                build_counts.outcomes_refused = build_counts.outcomes_refused.saturating_add(1);
+                if entry.state == State::Pending {
+                    max_pending_refused = max_pending_refused.max(entry.seq);
+                }
+            } else {
+                build_counts.outcomes_dropped = build_counts.outcomes_dropped.saturating_add(1);
+            }
+            account_removed(build_counts, entry);
+        });
+        max_pending_refused != 0 && self.note_refusal(max_pending_refused)
+    }
+
+    /// Publishes a fenced fallback to `told` when a refusal fenced the predictor in a pump with no
+    /// fresh `rebase`: clears `cursor` and `shown` and records the authority publication (`Why::Fenced`).
+    pub fn fall_back_fenced(&mut self, told: ActorState) -> Shown {
+        self.shown = None;
+        self.cursor = None;
+        self.fall_back(told, Why::Fenced)
+    }
+
     /// Inputs through `seq` cannot be replayed whole: what was kept is let go, and the server's pose is
     /// shown until it has applied past them. The inputs that follow are still kept.
     fn lose(&mut self, seq: u32) {
@@ -612,19 +791,21 @@ impl Predictor {
 
     /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
     /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
-    /// back. Each fresh base is replayed once; `extend` takes a later target on the same base.
+    /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
+    /// base is replayed once; `extend` takes a later target on the same base.
     pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
-        if base.refused_seq != 0 && base.refused_seq != self.refused_seen {
-            self.refused_seen = base.refused_seq;
-            self.counts.refusals = self.counts.refusals.saturating_add(1);
-            self.fence = self.fence.max(base.refused_seq);
-        }
+        self.note_refusal(base.refused_seq);
         while self.len > 0 && self.ring[self.first].seq <= base.applied_seq {
             self.first = (self.first + 1) % REPLAY_RING;
             self.len -= 1;
         }
         // What the server has applied is its world at the base, and what the replica holds has no need of a guess.
-        self.builds.retire(base.applied_seq);
+        let (unjudged, retired_strike) = self.builds.retire(base.applied_seq);
+        self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(unjudged);
+        if let Some((seq, kind)) = retired_strike {
+            self.offer_strike(seq, kind);
+        }
+        self.builds.cover_and_expire(base.tick, base.applied_seq, base.refused_seq, &mut self.build_counts);
         self.builds.leave(|chunk| terrain.chunk_held(chunk));
         self.frame_tick = base.tick;
         let seed = std::mem::take(&mut self.seeding);
@@ -640,13 +821,7 @@ impl Predictor {
             return self.authority(base, Why::Fenced);
         }
         self.fence = 0;
-        let target = target.max(shown.map_or(0, |shown| shown.tick));
-        if target < base.tick {
-            if shown.is_some() {
-                self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
-            }
-            return self.authority(base, Why::Overtaken);
-        }
+        let target = target.max(shown.map_or(0, |shown| shown.tick)).max(base.tick);
         let steps = target - base.tick;
         if steps > REPLAY_RING as u64 {
             self.counts.too_far = self.counts.too_far.saturating_add(1);
@@ -683,6 +858,9 @@ impl Predictor {
             return self.missing(base, stepped);
         };
         self.builds.restore_untaken(self.untaken_seq(cursor.taken));
+        if let Some((seq, kind)) = self.builds.commit_first_judgements(&saved, &mut self.build_counts) {
+            self.offer_strike(seq, kind);
+        }
         self.count_steps(stepped + more);
         if let Some((shown, replayed)) = matched {
             self.compare(&shown.state, &replayed);
@@ -695,11 +873,21 @@ impl Predictor {
     /// is compared. `None` for no replay to go on from, whose pose is the server's.
     pub fn extend<T: Terrain + Crowd>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
         self.builds.leave(|chunk| terrain.chunk_held(chunk));
+        if self.fence != 0 {
+            self.cursor = None;
+            self.shown = None;
+            return None;
+        }
         let mut cursor = self.cursor.take()?;
         let shown = self.shown?;
         if target <= shown.tick {
             self.cursor = Some(cursor);
             return Some(Shown::Predicted(shown.state));
+        }
+        if target.saturating_sub(self.frame_tick) > REPLAY_RING as u64 {
+            self.shown = None;
+            self.counts.too_far = self.counts.too_far.saturating_add(1);
+            return Some(self.fall_back(cursor.base, Why::TooFar));
         }
         let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
         let Some(steps) = self.advance(&mut cursor, target, rules, terrain) else {
@@ -709,6 +897,9 @@ impl Predictor {
             return Some(self.fall_back(cursor.base, Why::Missing));
         };
         self.builds.restore_untaken(self.untaken_seq(cursor.taken));
+        if let Some((seq, kind)) = self.builds.commit_first_judgements(&saved, &mut self.build_counts) {
+            self.offer_strike(seq, kind);
+        }
         self.count_steps(steps);
         self.cursor = Some(cursor);
         Some(self.show(cursor.state, target))
@@ -1163,7 +1354,68 @@ mod tests {
         let counts = predictor.counts();
         assert_eq!((counts.seeds, counts.eligible, counts.comparable, counts.unmatched_overtaken), (1, 1, 0, 1));
         let behind = predictor.rebase(&base(S + 12, standing(), 1), S + 9, &rules, &scene);
-        assert_eq!(behind, Shown::Authority(Why::Overtaken), "a base past the target is shown as it is");
+        assert_eq!(behind, Shown::Predicted(standing()), "a base past the target is the replay of no steps");
+        assert_eq!(predictor.horizon(), Some(S + 12));
+        let counts = predictor.counts();
+        assert_eq!((counts.unmatched_overtaken, counts.fallbacks_entered), (2, 0));
+    }
+
+    #[test]
+    fn a_base_past_the_horizon_is_the_replay_of_no_steps_and_what_the_next_input_goes_on_from() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &scene);
+
+        let after = stepped(standing(), &[FORWARD], 1);
+        let first_idle = predictor.rebase(&base(S + 5, after, 1), S + 1, &rules, &scene);
+        assert_eq!(first_idle, Shown::Predicted(after));
+        assert_eq!(predictor.horizon(), Some(S + 5));
+        assert_eq!((predictor.counts().unmatched_overtaken, predictor.counts().fallbacks_entered), (1, 0));
+
+        let second_idle = predictor.rebase(&base(S + 6, after, 1), S + 1, &rules, &scene);
+        assert_eq!(second_idle, Shown::Predicted(after));
+        assert_eq!(predictor.horizon(), Some(S + 6));
+        assert_eq!((predictor.counts().unmatched_overtaken, predictor.counts().fallbacks_entered), (2, 0));
+
+        predictor.record(sent(2, S + 7, FORWARD));
+        let next = predictor.extend(S + 7, &rules, &scene).expect("a live cursor at the S + 6 base");
+        assert_eq!(next, Shown::Predicted(stepped(after, &[FORWARD], 1)));
+        assert_eq!(predictor.counts().fallbacks_entered, 0);
+    }
+
+    #[test]
+    fn an_overdue_input_past_an_overtaking_base_is_taken_on_the_first_step_after_it() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &scene);
+        // Two overdue non-build inputs stamped before the overtaking base and not yet applied:
+        // the pilot's due-prefix rule folds them on the first step after the base (taking the newest intent).
+        let right = MoveInput { strafe: 127, ..NO_INPUT };
+        predictor.record(sent(2, S + 2, FORWARD));
+        predictor.record(sent(3, S + 3, right));
+
+        let overtaken = predictor.rebase(&base(S + 5, standing(), 1), S + 1, &rules, &scene);
+        assert_eq!(overtaken, Shown::Predicted(standing()));
+        assert_eq!(predictor.horizon(), Some(S + 5));
+        let next = predictor.extend(S + 6, &rules, &scene).expect("a live cursor at S + 5");
+        assert_eq!(next, Shown::Predicted(stepped(standing(), &[right], 1)), "both overdue inputs fold to the newest");
+    }
+
+    #[test]
+    fn extend_past_the_replay_ring_falls_back_too_far() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.rebase(&base(S, standing(), 0), S, &rules, &scene);
+        let far = predictor.extend(S + REPLAY_RING as u64 + 1, &rules, &scene);
+        assert_eq!(far, Some(Shown::Authority(Why::TooFar)));
+        assert_eq!(predictor.horizon(), None);
+        assert_eq!((predictor.counts().too_far, predictor.counts().steps_high_water), (1, 0));
+        assert_eq!(predictor.counts().fallbacks_entered, 1);
     }
 
     #[test]
@@ -1369,8 +1621,11 @@ mod tests {
 
         let mut gapped = Predictor::new();
         gapped.record(sent(1, S + 1, FORWARD));
+        assert!(matches!(gapped.rebase(&base(S, standing(), 0), S + 1, &rules, &scene), Shown::Predicted(_)));
+        assert_eq!(gapped.horizon(), Some(S + 1));
         gapped.record(sent(3, S + 3, FORWARD));
         assert_eq!((gapped.counts().holes, gapped.pending()), (1, 0));
+        assert_eq!(gapped.horizon(), None, "a fenced predictor has no horizon");
         let fenced = gapped.rebase(&base(S, standing(), 2), S + 3, &rules, &scene);
         assert_eq!(fenced, Shown::Authority(Why::Fenced), "the lost input's number is not passed");
     }
