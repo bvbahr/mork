@@ -17,6 +17,7 @@ use mork_capi::state::MorkConnState;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::movement::MoveInput;
+use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
@@ -80,6 +81,57 @@ pub struct Spans {
 
 pub const SUITE: Spans = Spans { walk: 300, build: 240, hunt: 60 };
 pub const MEASURED: Spans = Spans { walk: 1000, build: 1000, hunt: 1000 };
+
+/// Ticks in each bookend floor window of `Crowd::walk`: long enough to catch a quiet between-tick
+/// trough past single-tick datagram spikes, short enough to reflect the walk's start and end
+/// rather than averaging over its middle.
+pub const WALK_FLOOR_TICKS: u64 = TICK_HZ as u64;
+/// Ticks skipped at the start of `Crowd::walk` so the preceding `Crowd::build`'s outcome repeats
+/// drain before the opening floor is sampled.
+pub const WALK_FLOOR_DRAIN_TICKS: u64 = BUILD_OUTCOME_REPEATS as u64;
+
+const _: () = assert!(
+    WALK_FLOOR_DRAIN_TICKS + 2 * WALK_FLOOR_TICKS <= SUITE.walk && SUITE.walk <= MEASURED.walk,
+    "walk's opening and closing floor windows must not overlap over SUITE.walk or MEASURED.walk",
+);
+
+/// Accumulates the minimum network live-bytes floor over `Crowd::walk`'s opening and closing
+/// windows so transient datagram spikes do not skew the delta while growth across the walk still
+/// shows in full (D-NQZOY45L24TQMRQ7).
+pub struct WalkFloor {
+    opening_start: u64,
+    opening_end: u64,
+    closing_start: u64,
+    closing_end: u64,
+    opening: Option<i64>,
+    closing: Option<i64>,
+}
+
+impl WalkFloor {
+    pub fn new(start_tick: u64, ticks: u64) -> Self {
+        assert!(
+            ticks >= WALK_FLOOR_DRAIN_TICKS + 2 * WALK_FLOOR_TICKS,
+            "walk span ({ticks}) is too short for non-overlapping bookend floor windows"
+        );
+        let opening_start = start_tick + WALK_FLOOR_DRAIN_TICKS;
+        let opening_end = opening_start + WALK_FLOOR_TICKS;
+        let closing_end = start_tick + ticks;
+        let closing_start = closing_end - WALK_FLOOR_TICKS;
+        Self { opening_start, opening_end, closing_start, closing_end, opening: None, closing: None }
+    }
+
+    pub fn sample(&mut self, tick: u64, live_bytes: i64) {
+        if (self.opening_start..self.opening_end).contains(&tick) {
+            self.opening = Some(self.opening.map_or(live_bytes, |floor| floor.min(live_bytes)));
+        } else if (self.closing_start..self.closing_end).contains(&tick) {
+            self.closing = Some(self.closing.map_or(live_bytes, |floor| floor.min(live_bytes)));
+        }
+    }
+
+    pub fn growth(&self) -> Option<i64> {
+        Some(self.closing? - self.opening?)
+    }
+}
 
 /// The checks of a run, each named by its phase; the test asserts them once, at its end.
 #[derive(Default)]
@@ -739,16 +791,27 @@ impl<'a> Crowd<'a> {
     /// more, so that they leave one another behind and each walks into ground that no one held, all
     /// of it held first. The steps stalled for chunks show whether the loads the content allows keep
     /// ahead of walkers who diverge.
-    pub fn walk(&mut self, ticks: u64, checks: &mut Checks) {
+    ///
+    /// Returns the change in the network group's live-bytes floor across the walk, or `None` if a
+    /// floor window went unsampled. Floors are compared rather than single instants so transient
+    /// in-flight datagram buffers do not skew the figure (D-NQZOY45L24TQMRQ7).
+    pub fn walk(&mut self, ticks: u64, checks: &mut Checks) -> Option<i64> {
+        use mork_test_support::{Group, group_live_bytes};
+
         assert!(ticks >= SUITE.walk, "the walk's floor holds over the suite's span or a longer one");
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
         let from: Vec<_> = self.players.iter_mut().map(|player| player.player().position).collect();
         let way = u16::try_from(65536 / self.players.len()).expect("a turn is shared among a few");
         let (before, took) = (self.server.stats(), Stopwatch::start());
-        let peak = for_ticks(self.server, ticks, &mut self.players, |n, player| {
+        let mut floor = WalkFloor::new(before.ticks, ticks);
+        let server = self.server;
+        let peak = for_ticks(server, ticks, &mut self.players, |n, player| {
             let yaw = way * u16::try_from(n).expect("a few players");
             // Jumping, so that the hills of the terrain do not stop a walker for the run.
             player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false });
+            if n == 0 {
+                floor.sample(server.stats().ticks, group_live_bytes(Group::Network));
+            }
         });
         let (after, over) = (self.server.stats(), took.wall());
         let walked: Vec<f32> = self
@@ -777,6 +840,9 @@ impl<'a> Crowd<'a> {
         // let it join and send, so whether the loads keep ahead of them all does too
         // (D-XZPKTZAKR3B25SHE).
         report("walk.steps_stalled", after.steps_stalled - before.steps_stalled, "steps");
+        let growth = floor.growth();
+        checks.check("walk", growth.is_some(), || "a network live-bytes floor window went unsampled".to_owned());
+        growth
     }
 
     /// Every player leaves, and the server frees every seat.

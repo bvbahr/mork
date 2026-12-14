@@ -21,8 +21,9 @@ const NANOS_PER_MILLI: u64 = 1_000_000;
 /// The longest the walk report's text is, both lines with its NUL; held by `worst_case_reports_fit_their_bounds`.
 pub const MORK_WALK_REPORT_BYTES: usize = 2048;
 
-/// The longest the predicted-builds summary line is, with its NUL; held by `worst_case_reports_fit_their_bounds`.
-pub const MORK_BUILDS_REPORT_BYTES: usize = 640;
+/// Fixed buffer ceiling covering the longest predicted-builds summary line, with its NUL; held by
+/// `worst_case_reports_fit_their_bounds`.
+pub const MORK_BUILDS_REPORT_BYTES: usize = 1024;
 
 /// Fixed-buffer `fmt::Write` writer with no heap allocation (`D-PSG42SGCEEZ762OS`); leaves room for a NUL byte.
 struct BufWriter<'a> {
@@ -670,9 +671,26 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
             builds_string(&report)
         };
 
-        let active =
-            MorkBuildCounts { sent: 5, judged_landed: 4, outcomes_landed: 4, overlay_jobs: 4, ..MorkBuildCounts::NONE };
-        let (ok, out) = run_frames_build_gates(&format_counts(active));
+        let active = MorkBuildCounts {
+            sent: 11,
+            judged_landed: 4,
+            unjudged_fallback: 1,
+            unjudged_unready: 2,
+            unjudged_crowded: 1,
+            unjudged_full_frame: 1,
+            unjudged_no_slot: 1,
+            unjudged_table_full: 1,
+            outcomes_landed: 4,
+            overlay_jobs: 4,
+            ..MorkBuildCounts::NONE
+        };
+        let active_line = format_counts(active);
+        assert!(
+            active_line
+                .contains("7 unjudged (1 fallback / 2 unready / 1 crowded / 1 full-frame / 1 no-slot / 1 table-full)"),
+            "builds report line missing unjudged causes: {active_line}"
+        );
+        let (ok, out) = run_frames_build_gates(&active_line);
         assert!(ok, "active predicted builds should pass frames_build_gates:\n{out}");
 
         let no_predicted = MorkBuildCounts { judged_landed: 0, ..active };

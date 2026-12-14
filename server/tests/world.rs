@@ -26,7 +26,7 @@ use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
 use support::Server;
-use support::world::{self, Checks, Crowd, Opening, Viewer, phase};
+use support::world::{self, Checks, Crowd, Opening, Viewer, WalkFloor, phase};
 use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
@@ -982,7 +982,9 @@ fn crowd() {
     // avoiding a second 8-player join and view opening.
     crowd.gather();
     phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
-    phase("walk", || crowd.walk(world::SUITE.walk, &mut checks));
+    phase("walk", || {
+        let _ = crowd.walk(world::SUITE.walk, &mut checks);
+    });
     phase("leave", || crowd.leave());
     drop(crowd);
     checks.tick_budget(&server.stop());
@@ -1043,9 +1045,11 @@ mod scenario {
         measured(&server, "open", || crowd.open());
         let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk));
         let built = measured(&server, "build", || crowd.build(world::MEASURED.build, &mut checks));
-        let network = group_live_bytes(Group::Network);
-        let walked = measured(&server, "walk", || crowd.walk(world::MEASURED.walk, &mut checks));
-        report("walk.network.live_bytes_growth", group_live_bytes(Group::Network) - network, "bytes");
+        let mut network_growth = None;
+        let walked = measured(&server, "walk", || network_growth = crowd.walk(world::MEASURED.walk, &mut checks));
+        if let Some(growth) = network_growth {
+            report("walk.network.live_bytes_growth", growth, "bytes");
+        }
         for (phase, ticks) in [("stand", stood), ("build", built), ("walk", walked)] {
             checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
                 format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
@@ -3128,4 +3132,58 @@ fn the_join_reports_the_near_part_meshed_before_held_as_its_step() {
     let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
     assert_eq!(tail.step_names(), ["meshed"], "the near part is not reported twice");
     assert!(tail.continues(&join), "the tail starts where the join's last step ended");
+}
+
+#[test]
+fn walk_floor_tracks_bookend_windows_past_build_tail_and_spikes() {
+    let start = 1_000;
+    let ticks = world::SUITE.walk;
+    let drain = world::WALK_FLOOR_DRAIN_TICKS;
+    let window = world::WALK_FLOOR_TICKS;
+
+    // (a) Opening build-tail ticks before `start + drain` are excluded: sampling only during the
+    // drain plus the closing window leaves the opening window unsampled (never a fabricated 0),
+    // and a lower or higher value during the drain does not affect the opening floor.
+    let mut drain_only = WalkFloor::new(start, ticks);
+    for tick in start..start + drain {
+        drain_only.sample(tick, 12_394);
+    }
+    for tick in start + ticks - window..start + ticks {
+        drain_only.sample(tick, 10_000);
+    }
+    assert_eq!(drain_only.growth(), None, "samples only in the build-tail drain must not satisfy the opening window");
+
+    // (a)+(b)+(c) Build-tail spike at the opening, single-tick spikes in both bookend windows, and
+    // steady growth that happens in the second half (`tick > ticks / 2`).
+    let mut floor = WalkFloor::new(start, ticks);
+    for offset in 0..ticks {
+        let tick = start + offset;
+        let live = if offset < drain {
+            // Build-tail spike (2394 bytes above baseline).
+            12_394
+        } else if offset == drain + 5 {
+            // Single-tick spike inside the opening window.
+            14_096
+        } else if offset <= ticks / 2 + 10 {
+            // Flat baseline past the midpoint so a half-split latches 10_000 for closing_floor.
+            10_000
+        } else if offset == ticks - 5 {
+            // Single-tick spike inside the closing window.
+            22_000
+        } else {
+            // Second-half growth of +4_000 bytes retained through the closing window.
+            14_000
+        };
+        floor.sample(tick, live);
+    }
+    assert_eq!(
+        floor.growth(),
+        Some(4_000),
+        "bookend floors must ignore the build-tail and single-tick spikes and report second-half growth"
+    );
+
+    // Unsampled closing window returns None.
+    let mut opening_only = WalkFloor::new(start, ticks);
+    opening_only.sample(start + drain, 10_000);
+    assert_eq!(opening_only.growth(), None, "an unsampled closing window must return None");
 }

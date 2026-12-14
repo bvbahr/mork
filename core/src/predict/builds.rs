@@ -55,7 +55,8 @@ impl fmt::Display for BuildReportLine<'_> {
         let rollup = builds.rollup();
         writeln!(
             f,
-            "builds predicted: sent {}, judged {} landed / {} denied / {} unjudged, \
+            "builds predicted: sent {}, judged {} landed / {} denied / {} unjudged \
+             ({} fallback / {} unready / {} crowded / {} full-frame / {} no-slot / {} table-full), \
              outcomes {} landed / {} denied / {} unstored / {} dropped / {} refused, \
              rollbacks {}, mispredicted {}, missed {}, overlays {}, remeshes {}, \
              slots peak {}, waits {} (total {} us, max {} us)",
@@ -63,6 +64,12 @@ impl fmt::Display for BuildReportLine<'_> {
             builds.judged_landed,
             rollup.judged_denied,
             rollup.unjudged,
+            builds.unjudged_fallback,
+            builds.unjudged_unready,
+            builds.unjudged_crowded,
+            builds.unjudged_full_frame,
+            builds.unjudged_no_slot,
+            builds.unjudged_table_full,
             builds.outcomes_landed,
             rollup.outcomes_denied,
             builds.outcomes_unstored,
@@ -1042,11 +1049,26 @@ mod tests {
         );
         assert_eq!(
             BuildReportLine(&counts).to_string(),
-            "builds predicted: sent 14, judged 10 landed / 3 denied / 1 unjudged, \
+            "builds predicted: sent 14, judged 10 landed / 3 denied / 1 unjudged \
+             (0 fallback / 0 unready / 1 crowded / 0 full-frame / 0 no-slot / 0 table-full), \
              outcomes 9 landed / 3 denied / 1 unstored / 0 dropped / 1 refused, \
              rollbacks 2, mispredicted 2, missed 0, overlays 11, remeshes 29, \
              slots peak 3, waits 4 (total 1250 us, max 500 us)\n"
         );
+        let unjudged = MorkBuildCounts {
+            sent: 21,
+            unjudged_fallback: 1,
+            unjudged_unready: 2,
+            unjudged_crowded: 3,
+            unjudged_full_frame: 4,
+            unjudged_no_slot: 5,
+            unjudged_table_full: 6,
+            ..MorkBuildCounts::NONE
+        };
+        assert!(BuildReportLine(&unjudged).to_string().contains(
+            "judged 0 landed / 0 denied / 21 unjudged \
+             (1 fallback / 2 unready / 3 crowded / 4 full-frame / 5 no-slot / 6 table-full)"
+        ));
 
         let maxed = MorkBuildCounts {
             sent: u64::MAX,
