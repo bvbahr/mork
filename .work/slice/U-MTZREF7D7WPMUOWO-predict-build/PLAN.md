@@ -8,7 +8,7 @@ A wait added to make a test pass is a bug report, not a fix.
 
 ## Steps
 
-- [ ] **1. One build guessed, told and drawn — tracer.**
+- [x] **1. One build guessed, told and drawn — tracer.**
   Order: predict-walk task 2 merged at `d0e41cac` (`Sim::place` and `enqueue`), so sub-step 1
   landed first and sub-steps 2–4 follow on top of it. Each sub-step is its own reviewed commit,
   with a STATE checkpoint (what landed, its checks, what is next) in that commit.

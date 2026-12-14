@@ -505,3 +505,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: predict-build sub-step 3 merged (1b9366fd, counted merge 2 of 3 since review 48); D-RQFWYSLSISYV7NTU recorded; sub-step 4 next
 - 2026-12-14 drive: predict-build task 1 sub-step 4 merged (fdf6036e, counted merge 3 of 3 since review 48: overarching review 49 due); scenario-world measurement started
 - 2026-12-14 drive: overarching review 49 running (carbon, range 6bf741a6..e884d471)
+- 2026-12-14 drive: predict-build task 1 measured on the reference machine (scenario-world within every budget) and ticked; task 2 started (neon)
