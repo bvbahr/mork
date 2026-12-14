@@ -16,6 +16,10 @@
 # (`show_own_word`), the frame whole in `frame`. It is a measurement of the prediction's cost with no budget
 # of its own, the standing frame's budgets applying to its frame as they do to eyes', and no scenario holds it
 # (frames_walk_gates, below, rejects a run whose player did not walk).
+# `build` is `eyes` under the owner's `rtt-100` impairment (50 ms latency and 2% loss each way, seeds 1 and 2, with
+# the seven seats impaired symmetrically), recording frame time with overlay jobs charged in `worker-job`,
+# `mesh-job`, `pump` and `frame` plus `builds predicted:` counts; `frames_build_gates` rejects a run with no
+# predicted build or no overlay job in the visit.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -58,6 +62,23 @@ frames_walk_gates() {
     done
 }
 
+# frames_build_gates: what a `build` run must show on top of the frames' own gates (frames_gates): that the
+# windowed player predicted at least one build, had at least one build outcome land, and ran at least one
+# overlay job in the visit.
+frames_build_gates() {
+    frames_builds_line=$(grep -m1 '^builds predicted: ' "$frames_client_log" || true)
+    [ -n "$frames_builds_line" ] || frames_fail "the client reported no predicted builds"
+    frames_builds_landed=$(sed -nE 's/^builds predicted: sent [0-9]+, judged ([0-9]+) landed .*/\1/p' <<< "$frames_builds_line")
+    [ "${frames_builds_landed:-0}" -ge 1 ] \
+        || frames_fail "the client predicted ${frames_builds_landed:-0} builds in the visit, fewer than 1"
+    frames_builds_outcomes=$(sed -nE 's/.*, outcomes ([0-9]+) landed .*/\1/p' <<< "$frames_builds_line")
+    [ "${frames_builds_outcomes:-0}" -ge 1 ] \
+        || frames_fail "the client had ${frames_builds_outcomes:-0} build outcomes land in the visit, fewer than 1"
+    frames_builds_overlays=$(sed -nE 's/.*, overlays ([0-9]+),.*/\1/p' <<< "$frames_builds_line")
+    [ "${frames_builds_overlays:-0}" -ge 1 ] \
+        || frames_fail "the client ran ${frames_builds_overlays:-0} overlay jobs in the visit, fewer than 1"
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "${1:-}" in
         players) frames_run frame-players frame-players "$frames_standing_ticks" unsynced ;;
@@ -80,6 +101,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
             frames_walk_path_least_metres=1
             frames_run_gates() { frames_walk_gates; }
             frames_run frame-walk frame-eyes "$frames_standing_ticks" unsynced --hold forward,turn-left --pace 0.3
+            ;;
+        build)
+            # As eyes (whole visit of standing ticks, unsynced, per L-IB7KYENKBAM3YMSW), under the owner's rtt-100
+            # impairment (50 ms + 2% loss each way): server seed 1, windowed builder seed 2, seats seeds 3..9.
+            frames_eyes=1
+            frames_server_args=(--link-latency-ms 50 --link-loss-permille 20 --link-seed 1)
+            for frames_seat_idx in "${!frames_seats[@]}"; do
+                frames_seats[frames_seat_idx]="${frames_seats[frames_seat_idx]} --latency-ms 50 --loss-permille 20 --seed $((frames_seat_idx + 3))"
+            done
+            frames_run_gates() { frames_build_gates; }
+            frames_run frame-build frame-eyes "$frames_standing_ticks" unsynced \
+                --latency-ms 50 --loss-permille 20 --seed 2 --place-every 21 --break-every 30
             ;;
         beam-night)
             # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
@@ -107,6 +140,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
             esac
             frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
             ;;
-        *) echo "usage: frame-players.sh players|eyes|walk|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
+        *) echo "usage: frame-players.sh players|eyes|walk|build|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
     esac
 fi

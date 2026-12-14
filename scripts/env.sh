@@ -240,7 +240,8 @@ kill_tree() {
 # server_start <log> [seconds [set [sessions [persistent data]]]]: starts the Linux server on a free local port, logging
 # to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
-# and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
+# and stops once <sessions> sessions have ended, one unless named. When set, the `server_extra_args` array
+# appends extra arguments to the server command line. It is stopped when the script exits.
 # A server that does not start is stopped, server_pid left empty, and server_start fails, saying why:
 # unguarded, the script ends; a stamped run carries the failure to its verdict (budget.sh's gate), so
 # its stamp still ends. Its caller may handle the failure, which turns errexit off in here, so the
@@ -256,12 +257,14 @@ server_start() {
     fi
     server_start_content=$(content_dir "${3:-base}") || return 1
     server_start_sessions=${4:-1}
+    server_start_extra=()
+    [ -z "${server_extra_args+set}" ] || server_start_extra=("${server_extra_args[@]}")
     if [ -n "${2:-}" ]; then
         timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
-            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
+            --content "$server_start_content" --data "$server_start_data" "${server_start_extra[@]}" > "$1" 2>&1 &
     else
         "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
-            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
+            --content "$server_start_content" --data "$server_start_data" "${server_start_extra[@]}" > "$1" 2>&1 &
     fi
     server_pid=$!
     stop_on_exit "$server_pid"

@@ -1010,8 +1010,9 @@ fn viewer() {
 /// its machine with a client (D-B55FU43Y54ZJ5EEM); the per-client figures are the viewer's alone, as
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
 /// for. The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
-/// of the shared world is, and the dearest cut of the save (`checkpoint`) on one more. Run by name:
-/// `world.sh --ignored --exact scenario::world`.
+/// of the shared world is, followed by the dearest cut of the save (`checkpoint`) and the
+/// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
+/// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
@@ -1090,6 +1091,7 @@ mod scenario {
             roof.server.stop();
         }
         checkpoint(&mut checks);
+        predict_build(&mut checks);
         checks.print();
     }
 
@@ -1147,6 +1149,316 @@ mod scenario {
         });
         checks.check("checkpoint", after.checkpoint_failures == 0, || "a cut failed".into());
         server.stop();
+    }
+
+    /// The owner's `prediction-latency: rtt-100` impairment: 50 ms latency and 2% loss per sending end.
+    const RTT_100_LATENCY: Duration = Duration::from_millis(50);
+    const RTT_100_LOSS: f64 = 0.02;
+    const RTT_100_SEEDS: [u64; 3] = [1, 2, 3];
+    /// Ticks in the `predict_build` timed window (5 s at 30 Hz), enough for dozens of predicted builds
+    /// and `Builds` datagrams from both players without bloating `scenario-world`.
+    const PREDICT_BUILD_TICKS: u64 = 150;
+    /// Beat in ticks between builds per player in `predict_build`.
+    const PREDICT_BUILD_EVERY: u64 = 9;
+    /// Pitch below level (turns) for `predict_build`, matching `dig.c`'s scripted builder.
+    const PREDICT_BUILD_PITCH_RAD: f32 = -0.1 * std::f32::consts::TAU;
+    /// Horizontal spawn spacing (voxels) for `predict_build`: both players share one `cube(1)` view
+    /// while aiming away keeps each target outside the other's grown occupancy box.
+    const PREDICT_BUILD_SPAWN_SPACING: i32 = 12;
+
+    /// Session spec for `predict_build`: client content's prediction capacities narrowed to the
+    /// 1-chunk arena bounds.
+    fn predict_build_spec() -> MorkSessionSpec {
+        MorkSessionSpec {
+            resident_chunks: 27,
+            spare_slots: 8,
+            columns: 25,
+            mesh_pages: 1024,
+            ..support::client_view_distance().0
+        }
+    }
+
+    fn rtt_100_end(seed: u64) -> LinkConditions {
+        LinkConditions::new(RTT_100_LATENCY, RTT_100_LOSS, seed).expect("rtt-100 link is valid")
+    }
+
+    /// Checks the `predict_build` timed window: rejects any run where either player predicted no
+    /// build, ran no overlay job, or had no build outcome land, or where the server applied no
+    /// edits or sent no `Builds` datagram bytes.
+    fn check_predict_build_window(
+        checks: &mut Checks,
+        deltas: &[mork_core::predict::MorkBuildCounts; 2],
+        builds_bytes: u64,
+        edits_applied: u64,
+    ) {
+        for (seat, delta) in deltas.iter().enumerate() {
+            checks.check("predict_build", delta.judged_landed > 0, || {
+                format!("seat {seat} predicted no build in the timed window (sent {})", delta.sent)
+            });
+            checks.check("predict_build", delta.overlay_jobs > 0, || {
+                format!("seat {seat} ran no overlay job in the timed window")
+            });
+            checks.check("predict_build", delta.outcomes_landed > 0, || {
+                format!("seat {seat} had no build outcome land in the timed window (sent {})", delta.sent)
+            });
+        }
+        checks
+            .check("predict_build", edits_applied > 0, || "the server applied no edits in the timed window".to_owned());
+        checks.check("predict_build", builds_bytes > 0, || {
+            "no Builds datagram bytes were sent in the timed window".to_owned()
+        });
+    }
+
+    /// Connects both `rtt-100` builders, levels a flat floor around them, opens their views and warms
+    /// them up until both are grounded, applying inputs, and at rest, then clears their prediction
+    /// counts.
+    fn open_predict_build_clients(server: &Server) -> [ScriptedClient; 2] {
+        use mork_core::movement::MoveInput;
+
+        let mut c0 = ScriptedClient::start(Some(rtt_100_end(RTT_100_SEEDS[1])));
+        c0.enter(server.local_addr());
+        let s0 = c0.stepping();
+        let [x0, y0, z0] = s0.position.voxel();
+        let floor_y = y0 - 1;
+        // Level a flat arena covering both seats and their reach before seat 1 joins so both spawn
+        // on the same floor (L-K4KMHLRHVYSYNFWS: terrain near spawn is sloped).
+        support::lay_level(server, x0 - 12..=x0 + PREDICT_BUILD_SPAWN_SPACING + 12, z0 - 12..=z0 + 12, floor_y, 24);
+        let mut c1 = ScriptedClient::start(Some(rtt_100_end(RTT_100_SEEDS[2])));
+        c1.enter(server.local_addr());
+        let s1 = c1.stepping();
+        let mut clients = [c0, c1];
+        let standings = [s0, s1];
+        let spec = predict_build_spec();
+        let view_dist = MorkViewDistance::cube(1);
+        for (client, standing) in clients.iter_mut().zip(&standings) {
+            let [cx, cy, cz] = standing.position.chunk;
+            client.begin_world(&spec);
+            client.look_from(ChunkPos::new(cx, cy, cz), view_dist);
+        }
+        let [c0, c1] = &mut clients;
+        let mut guard = HangGuard::start();
+        loop {
+            let drawn = |v: &mork_capi::state::MorkView| {
+                v.world.view_distance_chunks > 0 && world::is_drawn(&v.world) && v.player.tick > 0
+            };
+            let (ready0, meshed0, pumps0) = {
+                let v0 = c0.view();
+                (drawn(v0), v0.world.view_distance_meshed, v0.pumps)
+            };
+            let (ready1, meshed1, pumps1) = {
+                let v1 = c1.view();
+                (drawn(v1), v1.world.view_distance_meshed, v1.pumps)
+            };
+            if ready0 && ready1 && c0.is_at_rest() && c1.is_at_rest() && server.stats().residency_settled {
+                break;
+            }
+            guard.saw((u64::from(meshed0 + meshed1), pumps0 + pumps1));
+            guard.check("predict_build chunks to be drawn, at rest, and residency settled");
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+        let start_seqs = [c0.view().player.applied_seq, c1.view().player.applied_seq];
+        let mut guard = HangGuard::start();
+        loop {
+            let _ = c0.play(MoveInput::default());
+            let _ = c1.play(MoveInput::default());
+            let ready = |v: &mork_capi::state::MorkView, seq: u32| v.player.applied_seq > seq && v.player.grounded != 0;
+            let (ready0, clock0, pumps0) = {
+                let v0 = c0.view();
+                (ready(v0, start_seqs[0]), v0.clock_tick, v0.pumps)
+            };
+            let (ready1, clock1, pumps1) = {
+                let v1 = c1.view();
+                (ready(v1, start_seqs[1]), v1.clock_tick, v1.pumps)
+            };
+            if ready0 && ready1 && c0.is_at_rest() && c1.is_at_rest() {
+                break;
+            }
+            guard.saw((clock0 + clock1, pumps0 + pumps1));
+            guard.check("predict_build warm-up inputs applied and at rest");
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+        c0.clear_prediction_counts();
+        c1.clear_prediction_counts();
+        clients
+    }
+
+    /// Two players building through `CoreApi::walk` under `rtt-100` (50 ms + 2% loss each way), on a
+    /// server of their own with a levelled floor so both reliably hit solid ground outside each other's
+    /// grown occupancy box. Records `MorkBuildCounts` and `Builds` datagram bytes per tick over the
+    /// timed window, and fails its check if either player predicts no build in the window.
+    fn predict_build(checks: &mut Checks) {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+
+        let server = start_server_with(TICK_HZ, Some(rtt_100_end(RTT_100_SEEDS[0])), |content| {
+            let mut content = support::laying_desk(content);
+            content.players.spawn_spacing_voxels = PREDICT_BUILD_SPAWN_SPACING;
+            content
+        });
+        let mut clients = open_predict_build_clients(&server);
+
+        // Aim each player horizontally away from the other, pitched down at `dig.c`'s angle, so the
+        // target voxel is within reach of self and outside the other player's grown occupancy box.
+        let p0 = clients[0].player().told_position;
+        let p1 = clients[1].player().told_position;
+        let [dx, _, dz] = p1.to(&p0);
+        let dist = dx.hypot(dz);
+        let (hx, hz) = if dist > 0.01 { (dx / dist, dz / dist) } else { (0.0, 1.0) };
+        let (sp, cp) = PREDICT_BUILD_PITCH_RAD.sin_cos();
+        let looks = [[hx * cp, sp, hz * cp], [-hx * cp, sp, -hz * cp]];
+        let placed = support::placed_block();
+
+        let counts_before = [clients[0].view().prediction.builds, clients[1].view().prediction.builds];
+        let mut last_clock = [clients[0].view().clock_tick, clients[1].view().clock_tick];
+        let server_before = server.stats();
+        let target_tick = server_before.last_tick() + PREDICT_BUILD_TICKS;
+
+        let window_ticks = measured(&server, "predict_build", || {
+            let mut step = [0_u64, 0_u64];
+            let mut guard = HangGuard::start();
+            loop {
+                let now_tick = server.stats().last_tick();
+                if now_tick >= target_tick {
+                    break;
+                }
+                for i in 0..2 {
+                    let clock = clients[i].view().clock_tick;
+                    if clock > last_clock[i] {
+                        last_clock[i] = clock;
+                        step[i] += 1;
+                        let build = if (step[i] - 1).is_multiple_of(PREDICT_BUILD_EVERY) {
+                            let place = ((step[i] - 1) / PREDICT_BUILD_EVERY).is_multiple_of(2);
+                            clients[i].aim(looks[i]).and_then(|aim| {
+                                if place {
+                                    aim.before.map(|at| Build::Place { at, look: aim.look, block: placed })
+                                } else {
+                                    Some(Build::Break { at: aim.hit, look: aim.look })
+                                }
+                            })
+                        } else {
+                            None
+                        };
+                        match build {
+                            Some(build) => {
+                                let _ = clients[i].play_build(MoveInput::default(), build);
+                            }
+                            None => {
+                                let _ = clients[i].play(MoveInput::default());
+                            }
+                        }
+                    }
+                }
+                guard.saw((now_tick, last_clock[0].saturating_add(last_clock[1])));
+                guard.check("predict_build timed window to advance");
+                std::thread::sleep(Duration::from_millis(1)); // wall: pace
+            }
+        });
+
+        let server_after = server.stats();
+        let counts_after = [clients[0].view().prediction.builds, clients[1].view().prediction.builds];
+        let window_deltas = [counts_after[0].since(&counts_before[0]), counts_after[1].since(&counts_before[1])];
+        let builds_datagrams = server_after.builds_datagrams_sent.saturating_sub(server_before.builds_datagrams_sent);
+        let builds_bytes = server_after.builds_bytes_sent.saturating_sub(server_before.builds_bytes_sent);
+        let edits_applied = server_after.edits_applied.saturating_sub(server_before.edits_applied);
+
+        report_predict_build(&window_deltas, builds_datagrams, builds_bytes, edits_applied, window_ticks);
+        check_predict_build_window(checks, &window_deltas, builds_bytes, edits_applied);
+
+        for client in &mut clients {
+            client.disconnect();
+            client.pump_until("predict_build client to close", |view| view.state == MorkConnState::Closed);
+        }
+        drop(clients);
+        server.stop();
+    }
+
+    /// Prints `BuildReportLine` per seat and reports `MorkBuildCounts` and `Builds` bytes per tick
+    /// figures for the `predict_build` timed window.
+    fn report_predict_build(
+        deltas: &[mork_core::predict::MorkBuildCounts; 2],
+        builds_datagrams: u64,
+        builds_bytes: u64,
+        edits_applied: u64,
+        window_ticks: u64,
+    ) {
+        use mork_core::predict::BuildReportLine;
+
+        for (seat, delta) in deltas.iter().enumerate() {
+            print!("predict_build seat {seat}: {}", BuildReportLine(delta));
+        }
+        println!(
+            "predict_build: the wire carried {builds_bytes} Builds bytes in {builds_datagrams} datagrams over \
+             {window_ticks} ticks ({edits_applied} server edits)"
+        );
+        let r0 = deltas[0].rollup();
+        let r1 = deltas[1].rollup();
+        report("predict_build.sent", deltas[0].sent + deltas[1].sent, "builds");
+        report("predict_build.judged_landed", deltas[0].judged_landed + deltas[1].judged_landed, "builds");
+        report("predict_build.judged_denied", r0.judged_denied + r1.judged_denied, "builds");
+        report("predict_build.unjudged", r0.unjudged + r1.unjudged, "builds");
+        report("predict_build.outcomes_landed", deltas[0].outcomes_landed + deltas[1].outcomes_landed, "builds");
+        report("predict_build.outcomes_denied", r0.outcomes_denied + r1.outcomes_denied, "builds");
+        report("predict_build.rollbacks", deltas[0].rollbacks + deltas[1].rollbacks, "builds");
+        report("predict_build.mispredicted", r0.mispredicted + r1.mispredicted, "builds");
+        report("predict_build.missed", deltas[0].missed + deltas[1].missed, "builds");
+        report("predict_build.overlay_jobs", deltas[0].overlay_jobs + deltas[1].overlay_jobs, "jobs");
+        report("predict_build.shown_remeshes", deltas[0].shown_remeshes + deltas[1].shown_remeshes, "meshes");
+        report(
+            "predict_build.shown_slots_peak",
+            deltas[0].shown_slots_high_water.max(deltas[1].shown_slots_high_water),
+            "slots",
+        );
+        report("predict_build.shown_slot_waits", deltas[0].shown_slot_waits + deltas[1].shown_slot_waits, "waits");
+        report("predict_build.builds_datagrams", builds_datagrams, "datagrams");
+        #[allow(clippy::cast_precision_loss)]
+        let bytes_per_tick = builds_bytes as f64 / window_ticks.max(1) as f64;
+        report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
+    }
+
+    #[test]
+    fn predict_build_window_rejects_a_run_with_no_predicted_build() {
+        use mork_core::predict::MorkBuildCounts;
+
+        let active =
+            MorkBuildCounts { sent: 4, judged_landed: 4, outcomes_landed: 4, overlay_jobs: 4, ..MorkBuildCounts::NONE };
+        let empty = MorkBuildCounts::NONE;
+
+        let mut ok = Checks::default();
+        check_predict_build_window(&mut ok, &[active, active], 44, 8);
+        ok.assert_all();
+
+        let mut no_build = Checks::default();
+        check_predict_build_window(&mut no_build, &[active, empty], 44, 8);
+        let err = std::panic::catch_unwind(|| no_build.assert_all()).expect_err("zero judged_landed must fail");
+        let msg = err.downcast_ref::<String>().expect("panic string");
+        assert!(msg.contains("seat 1 predicted no build in the timed window"), "{msg}");
+
+        let mut no_overlay = Checks::default();
+        let unlaid = MorkBuildCounts { overlay_jobs: 0, ..active };
+        check_predict_build_window(&mut no_overlay, &[active, unlaid], 44, 8);
+        let err = std::panic::catch_unwind(|| no_overlay.assert_all()).expect_err("zero seat overlay_jobs must fail");
+        let msg = err.downcast_ref::<String>().expect("panic string");
+        assert!(msg.contains("seat 1 ran no overlay job"), "{msg}");
+
+        let mut no_outcome = Checks::default();
+        let unlanded = MorkBuildCounts { outcomes_landed: 0, ..active };
+        check_predict_build_window(&mut no_outcome, &[active, unlanded], 44, 8);
+        let err =
+            std::panic::catch_unwind(|| no_outcome.assert_all()).expect_err("zero seat outcomes_landed must fail");
+        let msg = err.downcast_ref::<String>().expect("panic string");
+        assert!(msg.contains("seat 1 had no build outcome land"), "{msg}");
+
+        let mut no_edits = Checks::default();
+        check_predict_build_window(&mut no_edits, &[active, active], 44, 0);
+        let err = std::panic::catch_unwind(|| no_edits.assert_all()).expect_err("zero server edits must fail");
+        let msg = err.downcast_ref::<String>().expect("panic string");
+        assert!(msg.contains("the server applied no edits"), "{msg}");
+
+        let mut no_bytes = Checks::default();
+        check_predict_build_window(&mut no_bytes, &[active, active], 0, 8);
+        let err = std::panic::catch_unwind(|| no_bytes.assert_all()).expect_err("zero builds bytes must fail");
+        let msg = err.downcast_ref::<String>().expect("panic string");
+        assert!(msg.contains("no Builds datagram bytes"), "{msg}");
     }
 
     /// What the server's running and final cuts cost, as `name`'s figures: how many were published,

@@ -1439,7 +1439,11 @@ impl Sim {
         let mut outcomes = [BuildOutcome::Unstored { seq: 1 }; BUILD_OUTCOME_RING];
         let count = client.pilot.outcomes_for(tick, &mut outcomes);
         if count > 0 {
-            queued |= send(lane, shared, &Datagram::of_builds(&outcomes[..count]));
+            let datagram = Datagram::of_builds(&outcomes[..count]);
+            if send(lane, shared, &datagram) {
+                shared.stats.builds_datagram_sent(datagram.as_slice().len() as u64);
+                queued = true;
+            }
         }
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
@@ -3953,6 +3957,8 @@ mod tests {
         builders.tick += 1;
         builders.sim.run_tick(&builders.shared, builders.tick);
         assert_eq!(drain_builds_before_actors(&builders.shared.lanes[0]), None, "silent after R ticks");
+        let (after, r) = (sim_stats(&builders.shared), u64::from(BUILD_OUTCOME_REPEATS));
+        assert_eq!((after.builds_datagrams_sent, after.builds_bytes_sent), (r, r * 11));
 
         // Denied break of the now-empty ground voxel carries Denied::Empty.
         let denied_tick = builders.tick + 1;

@@ -135,6 +135,9 @@ pub struct ServerStats {
     pub builds_unstored: u64,
     /// Builds made while their player was stalled, as the sim cannot see what they would build on.
     pub builds_stalled: u64,
+    /// `Builds` outcome datagrams queued to clients' outboxes, and their wire bytes.
+    pub builds_datagrams_sent: u64,
+    pub builds_bytes_sent: u64,
     /// Movement modes players asked for that the server does not admit for them: the player moves on
     /// as it did, and stays.
     pub modes_denied: u64,
@@ -260,6 +263,8 @@ pub(crate) struct Counters {
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_stalled: AtomicU64,
+    builds_datagrams_sent: AtomicU64,
+    builds_bytes_sent: AtomicU64,
     modes_denied: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
@@ -319,6 +324,8 @@ impl Default for Counters {
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_stalled: AtomicU64::default(),
+            builds_datagrams_sent: AtomicU64::default(),
+            builds_bytes_sent: AtomicU64::default(),
             modes_denied: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
@@ -489,6 +496,11 @@ impl Counters {
         self.builds_stalled.fetch_add(count as u64, Relaxed);
     }
 
+    pub(crate) fn builds_datagram_sent(&self, bytes: u64) {
+        self.builds_datagrams_sent.fetch_add(1, Relaxed);
+        self.builds_bytes_sent.fetch_add(bytes, Relaxed);
+    }
+
     pub(crate) fn mode_denied(&self) {
         self.modes_denied.fetch_add(1, Relaxed);
     }
@@ -567,6 +579,8 @@ impl Counters {
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_stalled: self.builds_stalled.load(Relaxed),
+            builds_datagrams_sent: self.builds_datagrams_sent.load(Relaxed),
+            builds_bytes_sent: self.builds_bytes_sent.load(Relaxed),
             modes_denied: self.modes_denied.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
@@ -655,7 +669,7 @@ impl std::fmt::Display for ServerStats {
         for (reason, denied) in self.denials() {
             write!(f, " {reason:?} {denied}")?;
         }
-        writeln!(f)?;
+        writeln!(f, "; outcomes {} datagrams {} bytes", self.builds_datagrams_sent, self.builds_bytes_sent)?;
         writeln!(
             f,
             "connections: ended {} sent {} bytes received {} bytes in {} ms, peak send {} kbit/s",

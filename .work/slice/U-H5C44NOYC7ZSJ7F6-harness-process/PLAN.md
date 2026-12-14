@@ -162,7 +162,8 @@ parallel, then S7, then S8, then S9.
     coder run.
   - Moves: frames.sh's frames_judge's window reasons, frames_gates, frames_held, frames_checked,
     frames_unsynced_gates and frames_p50, with their constants (the lines a run reports, the untimed and interval
-    limits, the present allowance).
+    limits, the present allowance), and frames_reported_on_work's `timing worker-job [` row (task/predict-build-measure),
+    which is how a work run shows its overlay jobs were charged.
   - Adds: one reader of the client's report lines, shared with trial/logs.rs and timing.rs, so the crate keeps one
     parser of the format, and a subcommand frames.sh's frames_judge calls (`harness frames judge …`) until S7
     removes its caller.
@@ -194,7 +195,10 @@ parallel, then S7, then S8, then S9.
 - [ ] **S7. The frame runs on the harness.**
   - Moves: frames.sh's frames_run and the seats' liveness, and every frames_run user: frame, frame-unsynced,
     frame-players (players, eyes, walk, beam, beam-night, beam-glow, beams, beams-coarse, beam-near,
-    beam-glow-near, with frames_walk_gates), crowd, dig, doll-grounded, glow (ten sets), sky (four), darkened (two,
+    beam-glow-near, with frames_walk_gates, and build with frames_build_gates, task/predict-build-measure; its
+    server and window take rtt-100 link options, so the harness's server launcher carries a run's extra server
+    arguments as frames_server_args does; capi's builds_report_line_satisfies_frames_build_gates and its
+    PILLARS.md Agreements row repoint with walk_report_text_satisfies_frames_walk_gates), crowd, dig, doll-grounded, glow (ten sets), sky (four), darkened (two,
     the inverted pass), coarse-look (two).
   - Adds:
     - the stamped-run gate (run-wait, stamp begin and end, run-verdict, in-process), which settles what can end a

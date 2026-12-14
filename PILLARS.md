@@ -80,7 +80,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `tools/harness/trials.json` ↔ `content/sets/`, `scripts/scenarios.sh`, `server/tests/support/mod.rs` | `tools/harness/src/trial/plan.rs` checkout and view-rung tests; `harness scenarios judge` |
 | `capi/src/{timings,profile}.rs` ↔ `tools/harness/src/{timing,profile}.rs` | `scripts/window-play.sh` reads the played client's profile |
 | `capi/src/walk_report.rs` ↔ `scripts/frame-players.sh#frames_walk_gates` | `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates` |
-| `core/src/predict/builds.rs#BuildReportLine` ↔ `scripts/frames.sh#frames_judge` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` |
+| `core/src/predict/builds.rs#BuildReportLine` ↔ `scripts/frames.sh#frames_judge` and `scripts/frame-players.sh#frames_build_gates` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` and `builds_report_line_satisfies_frames_build_gates` |
 | `scripts/{test,budget,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,runs,stamp,verdict,wait}.rs` | `scripts/measure-test.sh`; `bundle_run_handles_every_run_in_the_harness_table`; `a_client_and_a_server_built_from_different_code_name_nothing` |
 | `tools/harness/src/layout.rs` ↔ `scripts/{env,deploy,trial}.sh` | `tools/harness/tests/checkout.rs` (`the_harness_layout_agrees_with_env_deploy_and_trial`) |
 

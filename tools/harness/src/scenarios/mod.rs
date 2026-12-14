@@ -85,6 +85,11 @@ pub fn world_figures(log: &str) -> Result<Figures, String> {
             return Err(format!("the figure {name} is printed twice"));
         }
     }
+    if figures.contains_key("predict_build.ticks")
+        && !figures.get("predict_build.judged_landed").is_some_and(|f| f.value > 0.0)
+    {
+        return Err("the predict_build timed window had no predicted build".into());
+    }
     Ok(figures)
 }
 
@@ -479,6 +484,20 @@ pub mod tests {
         assert!(tick.figures.contains_key("roof.clean.tick.cpu.p95"), "{tick:?}");
         let in_pages = world_log(500, 0, 80).replace("walk.missed_ticks 0 ticks", "walk.missed_ticks 0 pages");
         assert!(judged_logs(&in_pages, &frame).unwrap_err().contains("not judged in"), "no count but listed units");
+        let pred_phase = world_log(500, 0, 80)
+            + "figure predict_build.ticks 150 ticks\nfigure predict_build.tick.cpu.p95 900 us\n\
+               figure predict_build.missed_ticks 0 ticks\n";
+        let no_pred = pred_phase.clone() + "figure predict_build.judged_landed 0 builds\n";
+        assert!(
+            judged_logs(&no_pred, &frame).unwrap_err().contains("predict_build timed window had no predicted build"),
+            "zero predicted builds in predict_build window must be rejected"
+        );
+        assert!(
+            judged_logs(&pred_phase, &frame).unwrap_err().contains("predict_build timed window had no predicted build"),
+            "omitted predict_build.judged_landed must be rejected"
+        );
+        let some_pred = pred_phase + "figure predict_build.judged_landed 12 builds\n";
+        assert!(judged_logs(&some_pred, &frame).is_ok(), "positive predicted builds pass");
     }
 
     #[test]

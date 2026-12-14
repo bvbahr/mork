@@ -626,4 +626,65 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
             );
         }
     }
+
+    fn run_frames_build_gates(log: &str) -> (bool, String) {
+        let root = workspace_root();
+        let output = Command::new("bash")
+            .arg("-euc")
+            .arg(
+                r#"
+                tmp=$(mktemp)
+                trap 'rm -f "$tmp"' EXIT
+                cat > "$tmp"
+                . "$1/scripts/env.sh"
+                . "$1/scripts/frame-players.sh"
+                frames_client_log=$tmp
+                frames_build_gates
+                "#,
+            )
+            .arg(root.join("scripts/frames-build-gates-agreement"))
+            .arg(root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write as _;
+                child.stdin.take().expect("piped stdin").write_all(log.as_bytes())?;
+                child.wait_with_output()
+            })
+            .expect("bash runs frames_build_gates");
+        let combined =
+            format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        (output.status.success(), combined)
+    }
+
+    /// Agreement: `core/src/predict/builds.rs#BuildReportLine` (and `capi/src/walk_report.rs`) ↔
+    /// `scripts/frame-players.sh#frames_build_gates`.
+    #[test]
+    fn builds_report_line_satisfies_frames_build_gates() {
+        let format_counts = |builds: MorkBuildCounts| {
+            let mut report = WalkReport::new();
+            let pred = MorkPrediction { builds, ..Default::default() };
+            report.observe(MorkConnState::Connected, MorkSessionState::Open, &word(1, 0.0, 0.0), &pred);
+            builds_string(&report)
+        };
+
+        let active =
+            MorkBuildCounts { sent: 5, judged_landed: 4, outcomes_landed: 4, overlay_jobs: 4, ..MorkBuildCounts::NONE };
+        let (ok, out) = run_frames_build_gates(&format_counts(active));
+        assert!(ok, "active predicted builds should pass frames_build_gates:\n{out}");
+
+        let no_predicted = MorkBuildCounts { judged_landed: 0, ..active };
+        let (ok, out) = run_frames_build_gates(&format_counts(no_predicted));
+        assert!(!ok && out.contains("predicted 0 builds"), "zero predicted builds must fail:\n{out}");
+
+        let no_outcomes = MorkBuildCounts { outcomes_landed: 0, ..active };
+        let (ok, out) = run_frames_build_gates(&format_counts(no_outcomes));
+        assert!(!ok && out.contains("0 build outcomes land"), "zero landed outcomes must fail:\n{out}");
+
+        let no_overlays = MorkBuildCounts { overlay_jobs: 0, ..active };
+        let (ok, out) = run_frames_build_gates(&format_counts(no_overlays));
+        assert!(!ok && out.contains("0 overlay jobs"), "zero overlay jobs must fail:\n{out}");
+    }
 }

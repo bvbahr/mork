@@ -61,7 +61,7 @@ case "$run" in
     scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
     frame) script=frame.sh ;;
     frame-unsynced) script=frame-unsynced.sh ;;
-    frame-players | frame-eyes | frame-walk | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=frame-players.sh; set -- "${run#frame-}" ;;
+    frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=frame-players.sh; set -- "${run#frame-}" ;;
     crowd) script=crowd.sh ;;
     doll-grounded) no_arguments "$@"; script=doll-grounded.sh ;;
     pitch) no_arguments "$@"; script=pitch.sh ;;

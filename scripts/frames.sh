@@ -18,6 +18,9 @@
 # have no orderly stop: they are stopped once the windowed client is done, and the server waits for their
 # sessions to be counted lost after the set's idle_timeout_ms.
 #
+# frames_server_args, an array set before the call, passes extra arguments to `server_start` via
+# `server_extra_args` (e.g. link-impairment flags for `frame-build`).
+#
 # Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
 # its camera flies the path and it draws actors. frames_eyes=1, set before the call, has the windowed
 # client see from its player's eyes instead (--eyes), its own body drawn below them, as play sees; it
@@ -122,6 +125,7 @@ beam-exposure gpu p99'
 # The timings taken only when there is work for them: a visit always has some, as the world is
 # meshed and the UI's script runs as it loads, but a measured window held on a still view may not.
 frames_reported_on_work='timing mesh-job [
+timing worker-job [
 timing ui-script ['
 
 frames_fail() {
@@ -245,6 +249,8 @@ frames_run() {
     frames_status=0
     frames_seat_count=0
     [ -z "${frames_seats+set}" ] || frames_seat_count=${#frames_seats[@]}
+    server_extra_args=()
+    [ -z "${frames_server_args+set}" ] || server_extra_args=("${frames_server_args[@]}")
     server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$((frames_seat_count + 1))" \
         || frames_status=$?
     for ((frames_at = 0; frames_status == 0 && frames_at < frames_seat_count; frames_at++)); do

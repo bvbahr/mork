@@ -62,6 +62,7 @@ pub const TABLE: &[Run] = &[
     Run::entry("frame-players", true, true, false),
     Run::entry("frame-eyes", true, true, false),
     Run::entry("frame-walk", true, true, false),
+    Run::entry("frame-build", true, true, false),
     Run::entry("frame-beam", true, true, false),
     Run::entry("frame-beam-night", true, true, false),
     Run::entry("frame-beam-glow", true, true, false),
