@@ -1,7 +1,7 @@
 //! The verdicts on a run (D-4DCUEZRCVRYPM5K4): a run whose conditions make its time or its failure
-//! mean nothing is void, neither pass nor fail, and is run again. The two rules are applied here
-//! alone: the load rule (`quiet`) and the governor rule (`powersave`). The suite judges its own run
-//! (`judge`); the runs that measure apart from it are held to the same rules by the limits mise.toml
+//! mean nothing is void, neither pass nor fail, and is run again. The suite (`judge`) shares the load
+//! and governor rules with the reference machine, whose power profile and supply also matter. The
+//! runs that measure apart from the suite use the same limits mise.toml
 //! sets, `TEST_OTHERS_PERCENT` and `TEST_QUIET_WAIT_SECONDS`, which a bundle carries in its
 //! measure.env, through budget.sh's gate: its verdict (`run_verdict`), and the answer whether a run
 //! measures, which the run's logs carry back to deploy.sh (`run_tell`, `logs_hold`).
@@ -100,20 +100,20 @@ pub fn stamp_end(file: &Path, pid: u32, status: u8, client: Option<(&Path, &str)
     Err(Exit { status: if status == 0 { 1 } else { status }, said: Some("the run could not end its stamp".into()) })
 }
 
-/// Whether the run is judged by the governor rule: only a measured one is.
+/// Both locked measurements require powersave, but the suite runs on a separate measuring host.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Measured {
-    Yes,
-    No,
+enum Measurement {
+    Unlocked,
+    Suite,
+    Reference,
 }
 
 /// Why a run whose stamp has ended is void, each reason in turn, none when it counts; it says the
 /// share and the governor it judged by. Void when the stamp does not hold (`stamp::verify` refuses an
 /// unknown governor or power line, one that changed during the run among them), or other processes'
 /// share passed the limit (`quiet`); and, on a measured run only, when its governor is not powersave
-/// (`powersave`). Which power profile and supply it ran on are recorded, not judged
-/// (B-AHDLGENGYCIIONZC).
-fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) -> Result<Vec<String>, Exit> {
+/// (`powersave`). The reference machine must also have started on the budget's power settings.
+fn why_void(file: &Path, limit: f64, measurement: Measurement, out: &mut dyn Write) -> Result<Vec<String>, Exit> {
     if let Err(refused) = stamp::verify(file) {
         if let Some(said) = refused.said {
             eprintln!("{said}");
@@ -128,8 +128,19 @@ fn why_void(file: &Path, limit: f64, measured: Measured, out: &mut dyn Write) ->
     }
     let governor = stamp::part(&file.to_string_lossy(), "governor")?;
     writeln!(out, "governor {governor}")?;
-    if measured == Measured::Yes && !powersave(&governor) {
+    if measurement != Measurement::Unlocked && !powersave(&governor) {
         why.push("its CPU governor is not powersave".into());
+    }
+    if measurement == Measurement::Reference {
+        let power = stamp::part(&file.to_string_lossy(), "power")?;
+        writeln!(out, "power {power}")?;
+        let (profile, supply) = power.split_once(", ").unwrap_or((&power, ""));
+        if profile != "profile performance" {
+            why.push("its firmware power profile is not performance".into());
+        }
+        if supply != "on AC" {
+            why.push("its supply does not report AC online".into());
+        }
     }
     Ok(why)
 }
@@ -172,8 +183,8 @@ const SOFTWARE_RENDERERS: [&str; 3] = ["llvmpipe", "softpipe", "swrast"];
 /// its stamp keeps says, measurement or evidence alike: such a run measures nothing of the GPU
 /// (D-NBONQOCRU2UWE2FN), and running it again would not change that. A run with no display is a
 /// software run asked for by name (env.sh's `display_needed`), and is not refused. A run that measures
-/// ends void for any reason `why_void` finds, the governor's only on a measured run (one that holds
-/// `MORK_MEASURE_LOCK` exclusively), for its own reason, or, on a measured run that drew, for a
+/// ends void for any reason `why_void` finds, the governor and power rules only on a run that holds
+/// `MORK_MEASURE_LOCK` exclusively, for its own reason, or, on a measured run that drew, for a
 /// compositor between its frames and the screen that its render path names; otherwise it returns, and
 /// counts. A run that measures nothing is not judged, and says any such reason it has.
 pub fn run_verdict(name: &str, stamp: &Path, why: &str, render_path: &str, out: &mut dyn Write) -> Done {
@@ -255,7 +266,8 @@ fn void_reasons(
     if measured {
         writeln!(out, "the run held {lock} exclusively")?;
     }
-    let mut reasons = why_void(run.stamp, others()?, if measured { Measured::Yes } else { Measured::No }, out)?;
+    let measurement = if measured { Measurement::Reference } else { Measurement::Unlocked };
+    let mut reasons = why_void(run.stamp, others()?, measurement, out)?;
     if !why.is_empty() {
         reasons.push(why);
     }
@@ -390,7 +402,7 @@ pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
         return Err(void(out, what, &why));
     }
     writeln!(out, "the run held {lock} exclusively")?;
-    let why = why_void(stamp, others, Measured::Yes, out)?;
+    let why = why_void(stamp, others, Measurement::Suite, out)?;
     if !why.is_empty() {
         let mut why = why.join("; ");
         if status != 0 {
@@ -435,6 +447,7 @@ pub(crate) mod tests {
     pub(crate) fn judged_stamp(folder: &Path, name: &str, governor: &str, others: f64) -> std::path::PathBuf {
         let hz = ticks_f64(sys::ticks_per_second().unwrap());
         let text = with(&good(), "governor", &[&format!("governor {governor}")]);
+        let text = with(&text, "power", &["power profile performance, on AC"]);
         let text = with(&text, "ticks-before", &["ticks-before 0 0 0 1 0 1000.0"]);
         let text = with(&text, "ticks-after", &[&format!("ticks-after {} 0 0 1 0 1050.0", others * hz)]);
         let file = folder.join(name);
@@ -523,6 +536,9 @@ pub(crate) mod tests {
         use {Hold::*, Verdict::*};
         let work = work("judge");
         let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        // The suite's measuring host need not describe laptop power settings.
+        let desktop = with(&fs::read_to_string(&counts).unwrap(), "power", &["power profile none, no mains described"]);
+        fs::write(&counts, desktop).unwrap();
         // 7.04 %, which reads 7.0 once rounded: the share is judged before it is rounded.
         let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
         let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
@@ -612,6 +628,32 @@ pub(crate) mod tests {
             "{case}: {said}{refused}"
         );
         (said, refused)
+    }
+
+    #[test]
+    fn only_a_locked_measurement_on_the_reference_machine_requires_performance_and_reported_ac() {
+        let work = work("reference-power");
+        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let text = fs::read_to_string(counts).unwrap();
+        let stamp = work.join("power.stamp");
+        let (lock, _held) = held_lock(&work, &Hold::Exclusive);
+        let lock = lock.to_string_lossy();
+        let profile = "its firmware power profile is not performance";
+        let supply = "its supply does not report AC online";
+        for (power, reason) in [
+            ("profile balanced, on AC", profile),
+            ("profile none, on AC", profile),
+            ("profile performance, on battery", supply),
+            ("profile performance, no mains described", supply),
+            ("profile performance", supply),
+        ] {
+            fs::write(&stamp, with(&text, "power", &[&format!("power {power}")])).unwrap();
+            let run = Run { name: "world", stamp: &stamp, why: "", render_path: "", measures: Measures::Yes };
+            let (said, _) = gated(VOID, power, &run, "", &lock);
+            assert!(said.contains(&format!("neither pass nor fail: {reason}; run it again")), "{said}");
+            gated(0, power, &run, "", "");
+            gated(0, power, &Run { measures: Measures::Nothing, ..run }, "", &lock);
+        }
     }
 
     /// The gate's verdict on a run (world, scenarios or shot by name; whether it measures is the gate's

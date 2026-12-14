@@ -1,6 +1,5 @@
 ---
-phase: execute
-awaiting: owner
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -38,7 +37,7 @@ perf. Left: a power rule beside the governor rule (tools/harness/src/verdict.rs,
 
 
 ## Next
-Awaiting the owner: set the reference machine's firmware profile to performance (root: write performance to /sys/firmware/acpi/platform_profile; it does not survive a reboot unless made persistent) and say when it is ready. Then the full measured scenarios run at performance, compared with the balanced anchor, and branch CI. The rule is not merged before that: while the machine stays balanced it would void every new locked measurement, daily runs included. The balanced anchor itself stays comparable.
+Merge, close.
 
 ## Evidence
 - Read-only check: the reference machine reported `balanced`, `Mains` online and CPU governor `powersave`. The firmware offers `performance`; its selector is root-owned mode 0644, not writable by the deploy user. No `powerprofilesctl` was found. The scripts read the setting, not set it. No host change or deploy.
@@ -46,11 +45,14 @@ Awaiting the owner: set the reference machine's firmware profile to performance 
 - `mise run check` passed (33 s of 60, 37 s wall); `mise run test` passed unmeasured (107 s of 151, 203 s wall including builds; Rust 971 passed, 11 skipped in 43 s; measurement glue 9 s). `dev-proc check` passed. Branch CI pending.
 - Balanced anchor: 20261212T224335Z, identified through the scenarios store. No replacement pinned.
 - Review (astra, 2026-12-13): merge once the performance run exists; no must; the hold's rationale corrected (merging voids new balanced measurements, not the anchor).
+- Rebased onto main 65cc588d (2026-12-14): check 17 s of 60, suite 91 s of 151 (unmeasured, build host).
+- Measured at performance (2026-12-14): 20261214T205359Z-scenarios at 984bd691, every stamp 'power profile performance, on AC', governor powersave, others 0.7–1.3 %; all 15 budgets held, tightest system.max 2971 of 3000 us (99 %), join 73 %, world.tick 67 %. 37 figures worse than the balanced anchor 20261212T224335Z (32ca1bdb), which mixes about 220 commits with the profile change. Astra reviewed (pin, merge after CI, no Must): possible regressions for the owner are frame-unsynced.system.max (a 2.9 ms terrain cull spike), frame-players.worker-latency.p99 2.98 s vs 1.82 s (queue peak 5188 vs 3889), build traffic +22 % per applied build; server.block.per_character 858 B is play-fraction storage, already so at balanced. Pinned 20261214T205359Z-scenarios as the anchor. Branch CI 49390395736 green.
 
 ## Harvest
-- [ ] decision: update D-V5L3RY3OGNJDL3DT for the owner's locked reference power rule; the separate suite host keeps its own policy.
-- [ ] learning: correct L-AHDU7P6UGMQZ33RI: absent mains now voids a locked reference measurement, including an unrecognised USB supply.
-- [ ] perf: no game-path change. The gate judges a stamp after measurement. The full scenarios comparison is still owed.
+- [x] decision: D-V5L3RY3OGNJDL3DT updated: the reference machine's power is judged; the suite's host is not
+- [x] learning: L-AHDU7P6UGMQZ33RI corrected: absent mains voids a locked reference measurement
+- [x] perf (closing commit): no game-path change; the budgets re-established at performance, anchor 20261214T205359Z-scenarios
+- [x] backlog: the frame's system.max at 99 % and frame-players' worker-latency queueing, from the performance run (recorded at close)
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -62,3 +64,4 @@ Awaiting the owner: set the reference machine's firmware profile to performance 
 - 2026-12-13 initialized
 - 2026-12-13 phase initialize → execute
 - 2026-12-13 checked the locked power verdict and its controls locally. Reference settings inspected read-only; held on the owner for the firmware change.
+- 2026-12-14 phase execute → finalize
