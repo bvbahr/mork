@@ -520,3 +520,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: residency-wait-tests merged b4d10644, CI 49267724510; merge 1 of 3 since the review at 83cdd521; closed
 - 2026-12-14 drive: predict-build step 2 done on the owner's answers (feel good, server keeps column tops); step 3 passed CI and its measured run, in review; check-speed plan approved, neon codes it; sheet check-speed raised
 - 2026-12-14 drive: check-speed stage 0 (U-ZKIHKPRSIUMY22VY) merged as 5c011c6f, CI 49284709459, measured 117 s; merge 2 of 3 since the review at 83cdd521
+- 2026-12-14 drive: predict-build step 3 (U-MTZREF7D7WPMUOWO) merged as 9edde5d1, CI 49290019781, measured 119 s; merge 3 of 3 since the review at 83cdd521, overarching review due. Check-speed stage 1 coded; CI probe 49292185449 proved Analysis fails on a planted null dereference while Check passes.
