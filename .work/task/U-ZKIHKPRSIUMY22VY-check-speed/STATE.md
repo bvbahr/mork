@@ -36,8 +36,7 @@ in series.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Plan written at /scratch/agent1/mork/U-ZKIHKPRSIUMY22VY-plan/PLAN.md (dependency checking moved to prepare, shellcheck batched; cold slowest runner projected 62-66 s → ~51 s). Carbon reviews it (herder task check-speed-plan-review); then neon implements, first verifying clippy reuses cargo check's dependency artifacts.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
