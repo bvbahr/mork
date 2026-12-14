@@ -527,3 +527,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: harness-process gated, then released on the owner's Q1–Q8 (all recommended); S1 harness-supervisor and S6 harness-run-table started; walk-report-core reviewed fix-first (measured 115 s)
 - 2026-12-14 drive: walk-report-core merged (db5940b3, measured 115 s) and closed; impaired-walk-trim's measured run failed at walk.rs:805 on the measuring host, back to neon with the review's Must
 - 2026-12-14 drive: impaired-walk-trim merged (eb53defe) and closed; harness-run-table (S6) verified, measured 118 s, waits on CI
+- 2026-12-14 drive: harness-process S6 merged (c494772f) and closed; overarching review 52 running; S1 fixed, harness build baseline on ac11adec taken

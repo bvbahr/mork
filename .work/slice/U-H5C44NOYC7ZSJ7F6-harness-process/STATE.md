@@ -102,3 +102,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 plan re-reviewed (approve with changes: 1 Should, 3 Nit); revised at 140dc934: Q4's client span covers view.json's and ui-screen's spans, S1 keeps client-test's guards and S2 replaces them, every supervised run adopts orphans, the build baseline is taken on S1's base commit, and pitch, walkers and action get a short idle timeout
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 owner took the recommended option on Q1–Q8 (drive-calls/2026-12-14-harness-process.ask.json); S1 (U-B7PGINYE6JNXPNCL) and S6 (U-UD6LTXMH5TRXCMSO) started
+- 2026-12-14 S6 (harness-run-table) merged as c494772f and closed: the run table lives in tools/harness/src/runs.rs; measured 118 s of 151.
