@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -77,3 +77,4 @@ Ready for unit review and integration on `task/harness-run-table`.
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 moved bundle-run.sh run lists into tools/harness/src/runs.rs, wired harness runs / run-verdict / run-tell / run-wait and budget.sh, replaced reclassed with unit tests, added checkout.rs agreement test, superseded D-C7EIVDWGT2AQC2Z7 with D-I3UKZSZE2QMU7C2C, amended D-EO3FNQ5PABCIKKM3, and verified check/analysis/test/dev-proc check
 - 2026-12-14 addressed unit review (Must 1–3, Should 4–5, Nit 6): fatal harness errors in budget_run_measures/budget_run_listed, bundle-run.sh MORK_OUT isolation when bundle harness is missing, exclusive lock acquisition in wait::run_wait/run_wait_for for non-measuring runs (with lock::take_exclusive and exclusive-lock assertion), D-I3UKZSZE2QMU7C2C prose/refs and D-V5L3RY3OGNJDL3DT/D-ZPKOLVF6FK4D3ZIK refs, stale comments/dead gated checkout scaffolding removed, PILLARS Agreements row updated, and before/after timings recorded
+- 2026-12-14 phase execute → finalize
