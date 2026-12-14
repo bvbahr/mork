@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -81,11 +81,12 @@ Merged to main; finalize: harvest, then close.
 - Lead: carbon review 1 (fix first: 1 Must, 1 Should, 2 Nit) fixed in 737af81e and checked by the lead; records repointed on the branch (d553827a): the four window-ui learnings now cite tools/harness/src/run/window_ui.rs, test-shape DESIGN's guard row drops window-ui.sh, B-T3TEPUFKCBJGZE7B stays open with a note (frames.sh, ui-screen, window-smoke still kill servers unreaped until S7/S8). CI 49354464080 on d6cb2cd6: check 21 s, analysis 20 s, suite 99 s. Counted measured run of d6cb2cd6 on the measuring host: 117 s of 151, others 3.9 %, powersave.
 
 ## Harvest
-- [ ] perf: no performance work beyond keeping L-BYCWSZLDV5GKW3NJ (`short-view-distance`) and L-U66MKZ6KWRNXYS3O (devtools riding `trusted`/`forget`); `window ui` step dropped from 4 s to 3 s locally (unmeasured), `check` 7 s / 60 s, `analysis` 11 s / 60 s, `test` 91 s / 151 s. Parallelizing independent `window-ui` visits remains a separate backlog candidate on the parent slice.
-- [ ] records (lead on main): repoint `scripts/window-ui.sh` to `tools/harness/src/run/window_ui.rs` (`harness run window-ui`) in `L-G43VZPUGZADF4NJD`, `L-BYCWSZLDV5GKW3NJ`, `L-U66MKZ6KWRNXYS3O`, and `L-YRNJK3TXR3K7JSKU` (window-ui half); close `B-T3TEPUFKCBJGZE7B` (met by construction); note open units naming `window-ui.sh` (`slice/test-shape/DESIGN.md`, `task/devtools-keys/STATE.md`, `task/devtools-tracer/STATE.md`).
+- [x] perf: no performance work beyond keeping L-BYCWSZLDV5GKW3NJ (`short-view-distance`) and L-U66MKZ6KWRNXYS3O (devtools riding `trusted`/`forget`); `window ui` step dropped from 4 s to 3 s locally (unmeasured), `check` 7 s / 60 s, `analysis` 11 s / 60 s, `test` 91 s / 151 s. Parallelizing independent `window-ui` visits remains a separate backlog candidate on the parent slice.
+- [x] records (lead on main; done in d553827a, B-T3TEPUFKCBJGZE7B kept open with a note; the devtools units' mentions are evidence of their time and stay): repoint `scripts/window-ui.sh` to `tools/harness/src/run/window_ui.rs` (`harness run window-ui`) in `L-G43VZPUGZADF4NJD`, `L-BYCWSZLDV5GKW3NJ`, `L-U66MKZ6KWRNXYS3O`, and `L-YRNJK3TXR3K7JSKU` (window-ui half); close `B-T3TEPUFKCBJGZE7B` (met by construction); note open units naming `window-ui.sh` (`slice/test-shape/DESIGN.md`, `task/devtools-keys/STATE.md`, `task/devtools-tracer/STATE.md`).
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 ported window-ui to `harness run window-ui`, updated crate/sys docs (B-FTCFRFB27HLH6SND), deleted `scripts/window-ui.sh`, verified check/analysis/test green
 - 2026-12-14 addressed review 1 findings (derived visit attempts from named `--ui-clicks` constants including `forget`, switched `trusted`/`forget` stay to `ticks_span` and dropped `ViewTiming`, shared `VISIT_TICKS` with `--ticks`, narrowed `window.rs` allow comments and fixed shot count to 18); re-verified check/analysis/test/dev-proc check
+- 2026-12-14 phase execute → finalize
