@@ -114,15 +114,16 @@ fn own_strike(builder: &mut ScriptedClient) -> Option<Action> {
     }
 }
 
-#[test]
-fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_alike() {
-    support::choose_content("test-doll");
-    let server = start_server_with(TICK_HZ, None, support::laying_desk);
-    let mut builder = join(&server);
-    let mut left = join(&server);
-    let mut right = join(&server);
-    lay_floor(&server, &mut builder);
-    for watcher in [&mut left, &mut right] {
+/// Two watchers see a place and a break start on the tick the edit lands, alike, and see nothing of a denied break
+/// while the builder's own strike plays from the click and cuts short. Runs as a phase of
+/// `a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch` on its shared server and floor.
+fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_alike(
+    server: &Server,
+    builder: &mut ScriptedClient,
+    left: &mut ScriptedClient,
+) {
+    let mut right = join(server);
+    for watcher in [&mut *left, &mut right] {
         wait_for("the watcher to see the others", || watcher.others_inputs().len(), |seen| *seen == 2);
     }
     // The builder aims, as a client does, in the chunks it holds: the one it stands in and those above and below.
@@ -143,9 +144,9 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
     let placing =
         builder.aim([0.0, -1.0, 0.6]).and_then(|aim| aim.placing(support::rock())).expect("aimed at the floor");
     let breaking = Build::Break { at: placing.at(), look: placing.look() };
-    let mut watchers = [&mut left, &mut right];
+    let mut watchers = [left, &mut right];
     for (build, kind) in [(placing, BuildKind::Place), (breaking, BuildKind::Break)] {
-        let ([left_seen, right_seen], applied) = strike(&mut builder, &mut watchers, build);
+        let ([left_seen, right_seen], applied) = strike(builder, &mut watchers, build);
         println!("{kind:?} applied at tick {applied}: left saw {left_seen:?}, right saw {right_seen:?}");
         // Alike: each draws, in every frame it strikes, the one strike of the build, from the tick it landed; how
         // many frames each draws is the watcher's own pace.
@@ -153,7 +154,7 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
             assert!(!seen.is_empty(), "each watcher sees the {kind:?}");
             assert!(seen.iter().all(|&strike| strike == (kind, applied)), "from the edit's tick: {seen:?}");
         }
-        let own = own_strike(&mut builder).expect("the builder's own strike plays from its click");
+        let own = own_strike(builder).expect("the builder's own strike plays from its click");
         assert_eq!((own.kind, own.cut), (kind, None), "a build that took effect plays on");
         let edited = server.chunk_state(build.at().chunk());
         wait_for(
@@ -168,9 +169,9 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
     // The voxel is broken now, so breaking it again is denied: the builder swings at the click, and cuts the swing
     // short once the server says the input applied with no build, as its watchers see none.
     let seq = builder.build(breaking);
-    assert_eq!(own_strike(&mut builder).map(|own| own.cut), Some(None), "it swings at the click");
+    assert_eq!(own_strike(builder).map(|own| own.cut), Some(None), "it swings at the click");
     builder.pump_until("the denied build's input to be applied", |view| view.player.applied_seq >= seq);
-    let own = own_strike(&mut builder).expect("still fading out");
+    let own = own_strike(builder).expect("still fading out");
     assert_eq!(own.kind, BuildKind::Break);
     assert!(own.cut.is_some(), "the denied swing is cut short: {own:?}");
     let applied = builder.view().player.applied_tick;
@@ -181,7 +182,6 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
     let stats = server.stats();
     assert_eq!((stats.breaks_applied, stats.placings_applied), (1, 1), "the two builds were applied");
     assert_eq!(stats.denied_for(Denied::Empty), 1, "the third was denied");
-    server.stop();
 }
 
 /// The walker sends `input` for each of the next `ticks` ticks, and the watcher draws a frame after each.
@@ -238,15 +238,14 @@ const SOLE_SLACK_METRES: f32 = 0.01;
 /// (slice/avatar DESIGN section 4).
 const HEIGHT_SLACK_METRES: f32 = 0.05;
 
-#[test]
-fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box() {
-    support::choose_content("test-doll");
-    let server = start_server_with(TICK_HZ, None, support::laying_desk);
-    let mut walker = join(&server);
-    let mut watcher = join(&server);
-    let floor = lay_floor(&server, &mut walker);
-    wait_for("the watcher to see the walker", || watched(&mut watcher), Option::is_some);
-    drive(&mut walker, &mut watcher, STILL, 20);
+/// Standing on the laid floor after `STILL`, the drawn doll's soles sit on the floor and its height matches
+/// the player's collision box. Runs as a phase of
+/// `a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch`.
+fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box(
+    walker: &mut ScriptedClient,
+    watcher: &mut ScriptedClient,
+    floor: MorkPosition,
+) {
     // The drawn walker eases toward where the server has it; it is measured once it is there.
     wait_for(
         "the watcher to draw the walker where the server has it",
@@ -266,7 +265,6 @@ fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box() {
         (height - box_height).abs() <= HEIGHT_SLACK_METRES,
         "the doll is as tall as the box it moves as: {height} m against {box_height} m"
     );
-    server.stop();
 }
 
 #[test]
@@ -276,10 +274,10 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pi
     let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut walker = join(&server);
     let mut watcher = join(&server);
-    lay_floor(&server, &mut walker);
+    let floor = lay_floor(&server, &mut walker);
     wait_for("the watcher to see the walker", || watched(&mut watcher), Option::is_some);
 
-    // Idle: standing, its phase still, on the ground pose.
+    // Idle: standing, its phase still, on the ground pose, with soles on the floor and box height.
     let idle = drive(&mut walker, &mut watcher, STILL, 20);
     for (input, doll) in settled(&idle) {
         assert_eq!(input.speed, 0.0, "the walker stands: {input:?}");
@@ -287,6 +285,7 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pi
     }
     let phase = settled(&idle)[0].1.gait_phase;
     assert!(settled(&idle).iter().all(|(_, doll)| doll.gait_phase == phase), "an idle doll keeps its phase");
+    a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box(&mut walker, &mut watcher, floor);
 
     // Walk, then run, on the laid floor: the speed the server moves the walker at, on the ground every frame,
     // the phase going round with the distance.
@@ -360,5 +359,6 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pi
         let (input, doll) = seen.last().expect("seen");
         println!("{stage}: speed {:.3} {doll:?}", input.speed);
     }
+    two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_alike(&server, &mut walker, &mut watcher);
     server.stop();
 }

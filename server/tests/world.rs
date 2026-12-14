@@ -115,7 +115,11 @@ struct Scenario {
 
 impl Scenario {
     fn start(link: impl Fn(u64) -> Option<LinkConditions>) -> Self {
-        let server = start_server(TICK_HZ, link(100));
+        let server = start_server_with(TICK_HZ, link(100), |mut content| {
+            // Two metres apart, so that the dig phase that follows builds in one another's reach.
+            content.players.spawn_spacing_voxels = 4;
+            content
+        });
         let clients = (0..CLIENTS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
         Self { server, clients, truth: HashMap::new(), peak: Kbit::default() }
     }
@@ -296,6 +300,8 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
+    let seen = dig::run_on(&scenario.server, &mut scenario.clients);
+    assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
     scenario.finish("world.edits.clean", &measured);
 }
 
@@ -309,24 +315,6 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     scenario.finish("world.edits.lossy", &measured);
 }
 
-/// A client that asks faster than the sim takes fills its input ring, and its control stream is
-/// then not read until the sim has taken from the ring: it waits, it is counted, and it is served.
-#[test]
-fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still_served() {
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.input_ring = 1;
-        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (2, 2);
-        content
-    });
-    let mut client = ScriptedClient::start(None);
-
-    join_and_stream(&mut client, &server);
-
-    let stats = server.stats();
-    assert!(stats.want_pushbacks > 0, "a ring of one took a held volume's wants without ever being full");
-    assert_eq!(client.view().world.wants_refused, 0);
-}
-
 /// Edits every chunk of the held volume, so that each is answered whole and so paced. Asked of the
 /// desk together, as each edit alone would wait a tick for the sim.
 fn edit_window(server: &Server) {
@@ -334,75 +322,14 @@ fn edit_window(server: &Server) {
     support::fill(server, &voxels, support::lamp());
 }
 
-/// An answer that takes longer than a tick to pace must not stop a pushed-back client's answers
-/// from leaving: the sim takes more wants only as slots come back, and they come back by delivery.
-#[test]
-fn a_pushed_back_client_is_served_when_one_answer_takes_longer_than_a_tick_to_pace() {
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.input_ring = 2;
-        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (2, 2);
-        content.world.stream_kbit_per_s = 300;
-        content
-    });
-    edit_window(&server);
-    let mut client = ScriptedClient::start(None);
-
-    join_and_stream(&mut client, &server);
-
-    assert!(server.stats().want_pushbacks > 0, "the ring never filled, so nothing was tested");
-    assert_eq!(client.view().world.wants_refused, 0);
-}
-
-/// Answers that carry blocks wait for a chunk buffer while the others go on without one: a
-/// held volume of edited chunks is still served whole through a single buffer.
-#[test]
-fn edited_chunks_are_served_through_fewer_buffers_than_answers() {
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.chunk_answers_in_flight = 1;
-        content
-    });
-    edit_window(&server);
-    let mut client = ScriptedClient::start(None);
-
-    join_and_stream(&mut client, &server);
-
-    assert_eq!(client.view().world.wants_refused, 0);
-}
-
-/// A client that leaves while its asks wait in a full ring, and its answers wait on a slow wire,
-/// gives its seat up all the same.
-#[test]
-fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.players = 1;
-        content.capacity.input_ring = 1;
-        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (1, 1);
-        content.world.stream_kbit_per_s = 50;
-        content
-    });
-    edit_window(&server);
-    let mut leaves = ScriptedClient::start(None);
-    leaves.enter(server.local_addr());
-    leaves.begin_world(&SPEC);
-    for pos in held_volume() {
-        leaves.want(pos);
-    }
-    leaves.pump_until("the ring to fill", |_| server.stats().want_pushbacks > 0);
-
-    leaves.disconnect();
-    leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
-    let mut takes_over = ScriptedClient::start(None);
-    takes_over.enter(server.local_addr());
-}
-
 /// A client whose chunk asks are pushed back, its control stream unread while the sim's one answer
 /// slot crawls down a slow wire, still has its inputs taken in time, and a build among them
-/// applies: they come on a stream of their own.
+/// applies (they come on a stream of their own); and leaving while still pushed back frees its seat.
 #[test]
 fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     const TICKS: u64 = 30;
     let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.players = 1;
         content.capacity.input_ring = 1;
         (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (1, 1);
         content.world.stream_kbit_per_s = 50;
@@ -443,6 +370,13 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     );
     assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
     assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
+
+    // Still pushed back on its slow wire, disconnecting frees the sole seat for the next client.
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let mut takes_over = ScriptedClient::start(None);
+    takes_over.enter(server.local_addr());
 }
 
 /// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
@@ -516,6 +450,11 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     /// whole answer to be a small part of it.
     const WINDOW_FRAMES: u32 = 250;
     let server = start_server_with(TICK_HZ, None, |mut content| {
+        // Also tests want pushback (a ring smaller than the 48-chunk burst) and pacing answers
+        // that take longer than a tick to pace. Twelve ring/answer slots let an unpaced 48-chunk
+        // stream finish in ~4 ticks (~0.13 s, far below `spaced`), so a broken pacer fails below.
+        content.capacity.input_ring = 12;
+        (content.capacity.answers_in_flight, content.capacity.chunk_answers_in_flight) = (12, 12);
         content.world.stream_kbit_per_s = u32::try_from(STREAM_KBIT).expect("a small rate");
         content
     });
@@ -568,6 +507,8 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         world.digests_differing
     );
     rate.peak().report("world.low_rate.peak");
+    assert!(server.stats().want_pushbacks > 0, "the ring never filled, so pushback was not exercised");
+    assert_eq!(world.wants_refused, 0, "every chunk and probe was served whole");
     assert!(took >= spaced, "the stream took {took:?}, less than the pacer spaces it by, {spaced:?}");
 }
 
@@ -579,16 +520,22 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.world.view_distance.horizontal_m = 0;
         content.world.view_distance.vertical_m = 0;
+        // Also tests serving edited chunks through a single chunk buffer while column answers and
+        // refusals go on through the remaining answer slots (`answers_in_flight > 1`).
+        content.capacity.chunk_answers_in_flight = 1;
+        assert!(content.capacity.answers_in_flight > 1, "more answers than chunk buffers");
         assert_eq!(content.world.max_subscriptions() as usize, LIMIT);
         content
     });
+    let chunks = held_volume();
+    let edited: Vec<_> = chunks[..LIMIT].iter().map(|&pos| voxel_in(pos, 0)).collect();
+    support::fill(&server, &edited, support::lamp());
     let mut greedy = ScriptedClient::start(None);
     let mut modest = ScriptedClient::start(None);
     for client in [&mut greedy, &mut modest] {
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
     }
-    let chunks = held_volume();
     for pos in &chunks[..LIMIT + 2] {
         greedy.want(*pos);
     }
@@ -605,6 +552,53 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     assert_eq!(view.state, MorkConnState::Connected, "a refusal is an answer, not a violation");
     assert_eq!(modest.view().world.wants_refused, 0);
     assert_eq!(server.stats().sessions_ended_lost, 0);
+
+    for client in [&mut greedy, &mut modest] {
+        client.disconnect();
+        client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    }
+    wait_for("greedy and modest seats to be free", || server.stats(), |stats| stats.seats_taken == 0);
+
+    a_chunk_whose_neighbours_are_refused_is_meshed_without_them(&server);
+}
+
+/// A chunk whose neighbours are refused after it arrives is meshed without them.
+fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them(server: &Server) {
+    use mork_core::world::light::NEIGHBOUR_COLUMNS;
+    const CENTRE: ChunkPos = ChunkPos::new(0, 0, 0);
+    const RADIUS: i32 = 1;
+    const MESH_SPEC: MorkSessionSpec =
+        MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
+    const FRAME: Duration = Duration::from_micros(16_667);
+    const SETTLE_FRAMES: u32 = 600;
+    let mut meshed = ScriptedClient::start(None);
+    meshed.enter(server.local_addr());
+    meshed.begin_world(&MESH_SPEC);
+    let served_before = server.stats().chunks_served;
+    meshed.want(CENTRE);
+    meshed.view();
+    wait_for(
+        "the centre's answers to be sent",
+        || server.stats().chunks_served - served_before,
+        |&served| served == 1 + NEIGHBOUR_COLUMNS as u64,
+    );
+    let neighbours: Vec<ChunkPos> = (-RADIUS..=RADIUS)
+        .flat_map(|dx| {
+            (-RADIUS..=RADIUS).flat_map(move |dy| {
+                (-RADIUS..=RADIUS).map(move |dz| ChunkPos::new(CENTRE.x + dx, CENTRE.y + dy, CENTRE.z + dz))
+            })
+        })
+        .collect();
+    for pos in neighbours.iter().copied().filter(|pos| *pos != CENTRE) {
+        meshed.want(pos);
+    }
+    meshed.frames_until(FRAME, SETTLE_FRAMES, |client| client.mesh_version(CENTRE).is_some());
+    let off_the_layer = neighbours.iter().filter(|pos| pos.y != CENTRE.y).count();
+    assert_eq!(
+        meshed.view().world.wants_refused as usize,
+        off_the_layer,
+        "the wants past the nine followed, as many as lie off the layer, were refused"
+    );
 }
 
 /// The voxel an edit of a pass makes: a chunk of the pass's own for each, or a row of voxels that
@@ -648,6 +642,8 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     const IDLE_TICKS: u64 = 60;
     /// The least an edit is held to: three times D-RST3TMLDWCF77PJZ's worst debug mean of one, 0.52 ms.
     const LEAST_EDIT_LIMIT: Duration = Duration::from_micros(1_560);
+    /// Rounds of full-tick fresh-chunk edits checked against the tick budget.
+    const ROUNDS: i32 = 12;
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
         ("a fresh chunk each", in_a_fresh_chunk, rock),
@@ -682,22 +678,22 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         );
         assert!(cost <= limit, "an edit costs {cost:?}, more than {limit:?}");
     }
-    server.stop();
-}
-
-/// The worst tick the desk allows: as many edits as it takes, each to a chunk never edited, made
-/// together so that they share ticks.
-#[test]
-fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
-    const ROUNDS: i32 = 12;
-    let rock = support::rock();
+    // The worst tick the desk allows: as many edits as it takes, each to a chunk never edited, made
+    // together so that they share ticks.
     let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
-    let server = start_server(TICK_HZ, None);
+    let before_burst = server.stats().busy_cpu;
     for round in 0..ROUNDS {
-        support::fill(&server, &(0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect::<Vec<_>>(), rock);
+        support::fill(
+            &server,
+            &(0..at_once).map(|n| in_a_fresh_chunk(EDITS + round * at_once + n)).collect::<Vec<_>>(),
+            rock,
+        );
     }
     let stats = server.stop();
-    println!("edit cost: fresh chunks {at_once} at once: {}", tick_busy(&stats));
+    let burst = stats.busy_cpu.since(&before_burst);
+    let (burst_p99, p99_limit) = (burst.percentile(0.99), support::tick_p99_limit(TICK_HZ));
+    println!("edit cost: fresh chunks {at_once} at once: {}; burst {burst}", tick_busy(&stats));
+    assert!(burst_p99 <= p99_limit, "fresh-chunk burst tick p99 is {burst_p99:?}, over {p99_limit:?}: {burst}");
     assert_tick_budget(&stats, TICK_HZ);
 }
 
@@ -948,8 +944,8 @@ mod roof {
 
 /// The crowd (`support::world`): eight players at a short view distance join, as strangers and as
 /// players the server knows, open their views at once, see the last of them leave and another join
-/// among them, build about one another at every tick, walk apart into ground no one held, and
-/// leave. The tick budget holds over the whole run.
+/// among them, build about one another at every tick, gather and outlast a daylight hunt, walk
+/// apart into ground no one held, and leave. The tick budget holds over the whole run.
 #[test]
 fn crowd() {
     let server = world::start_world_server();
@@ -959,17 +955,13 @@ fn crowd() {
     phase("open", || crowd.open());
     phase("join_among", || crowd.join_last_among_the_others());
     phase("build", || crowd.build(world::SUITE.build, &mut checks));
+    // Gather and hunt while the crowd is still near spawn, before `walk` spreads them apart,
+    // avoiding a second 8-player join and view opening.
+    crowd.gather();
+    phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
     phase("walk", || crowd.walk(world::SUITE.walk, &mut checks));
     phase("leave", || crowd.leave());
     drop(crowd);
-    // The hunt has a crowd of its own, near the spawn, as the walkers are far from one another
-    // and there is no way back to gather them.
-    let mut hunters = Crowd::start(&server, world::CROWD);
-    hunters.seat();
-    hunters.gather();
-    phase("hunt", || hunters.hunt(world::SUITE.hunt, &mut checks));
-    hunters.leave();
-    drop(hunters);
     checks.tick_budget(&server.stop());
     checks.assert_all();
 }
@@ -1625,13 +1617,6 @@ mod dig {
     const SPEC: MorkSessionSpec =
         MorkSessionSpec { resident_chunks: 27, spare_slots: 8, actors: 0, columns: 25, mesh_pages: 1024 };
 
-    /// Enters every client, one after another, so that their players stand together.
-    fn enter_all(server: &Server, clients: &mut [ScriptedClient]) {
-        for client in clients {
-            client.enter(server.local_addr());
-        }
-    }
-
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
     fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
@@ -1676,23 +1661,32 @@ mod dig {
         }
     }
 
-    fn scenario(link: impl Fn(u64) -> Option<LinkConditions>) -> MorkWorldStats {
-        const PLAYERS: usize = 3;
+    /// Runs the players' dig-and-build phase on an already-started server and its joined clients, returning
+    /// the clients' world counters over this phase alone.
+    pub(super) fn run_on(server: &Server, clients: &mut [ScriptedClient]) -> MorkWorldStats {
         const ROUNDS: usize = 8;
-        // Two metres apart, so that they build in one another's reach and follow the same chunks.
-        let server = start_server_with(TICK_HZ, link(100), |mut content| {
-            content.players.spawn_spacing_voxels = 4;
-            content
-        });
         let placed = support::placed_block();
-        let mut clients: Vec<ScriptedClient> =
-            (0..PLAYERS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
-        enter_all(&server, &mut clients);
+        for client in &mut *clients {
+            client.end_world();
+        }
         let centre = stand_and_follow(&mut clients[0], None);
         for client in &mut clients[1..] {
             stand_and_follow(client, Some(centre));
         }
+        let pre_columns: Vec<HashMap<_, _>> = clients
+            .iter_mut()
+            .map(|client| {
+                (-2..=2)
+                    .flat_map(|dx| {
+                        (-2..=2).map(move |dz| ChunkPos::new(centre.x + dx, centre.y, centre.z + dz).column())
+                    })
+                    .map(|column| (column, client.column_state(column).unwrap_or(UNTOUCHED)))
+                    .collect()
+            })
+            .collect();
 
+        let start_stats = server.stats();
+        let before_edits = start_stats.edits_applied + start_stats.builds_ignored();
         let (mut sent, mut touched) = (0, BTreeSet::new());
         for round in 0..ROUNDS {
             let before = server.stats().edits_applied;
@@ -1707,51 +1701,61 @@ mod dig {
             let taken = wait_for(
                 "the server to take the builds",
                 || server.stats(),
-                |stats| stats.edits_applied + stats.builds_ignored() == sent,
+                |stats| stats.edits_applied + stats.builds_ignored() - before_edits == sent,
             );
             assert!(taken.edits_applied > before, "round {round} changed nothing");
-            settle(&mut clients, &server, &touched, "a round of builds");
+            settle(clients, server, &touched, "a round of builds");
         }
 
         let mut seen = MorkWorldStats::default();
-        for client in &mut clients {
+        for (client, before) in clients.iter_mut().zip(&pre_columns) {
             let relit = touched
                 .iter()
                 .map(|&[x, y, z]| ChunkPos::new(x, y, z).column())
-                .filter(|&column| client.column_state(column).is_some_and(|state| state != UNTOUCHED))
+                .filter(|&column| {
+                    let prev = before.get(&column).copied().unwrap_or(UNTOUCHED);
+                    client.column_state(column).is_some_and(|state| state.version > prev.version)
+                })
                 .count();
-            assert!(relit > 0, "no client holds a height that a build changed");
+            assert!(relit > 0, "no client holds a height that a dig build advanced");
             let view = client.view();
             assert_eq!((view.workers.mismatched, view.workers.failed), (0, 0), "{:?}", view.workers);
             seen.edits_applied += view.world.edits_applied;
             seen.refetches += view.world.refetches + view.world.column_refetches;
             seen.digests_differing += view.world.digests_differing;
         }
-        let stats = server.stop();
+        let end_stats = server.stats();
         println!(
-            "dig: {PLAYERS} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
+            "dig: {} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
              the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
-            stats.edits_applied,
-            stats.builds_ignored(),
+            clients.len(),
+            end_stats.edits_applied - start_stats.edits_applied,
+            end_stats.builds_ignored() - start_stats.builds_ignored(),
             touched.len(),
             seen.edits_applied,
             seen.refetches,
             seen.digests_differing,
-            tick_busy(&stats)
+            tick_busy(&end_stats)
         );
-        assert_tick_budget(&stats, TICK_HZ);
         seen
     }
 
     #[test]
-    fn clients_agree_on_every_chunk_after_players_dig_and_build() {
-        let seen = scenario(|_| None);
-        assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
-    }
-
-    #[test]
     fn clients_agree_on_every_chunk_after_players_dig_and_build_on_a_lossy_link() {
-        let seen = scenario(|seed| LinkConditions::new(Duration::from_millis(10), 0.2, seed));
+        const PLAYERS: usize = 3;
+        let link = |seed| LinkConditions::new(Duration::from_millis(10), 0.2, seed);
+        let server = start_server_with(TICK_HZ, link(100), |mut content| {
+            content.players.spawn_spacing_voxels = 4;
+            content
+        });
+        let mut clients: Vec<ScriptedClient> =
+            (0..PLAYERS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
+        for client in &mut clients {
+            client.enter(server.local_addr());
+        }
+        let seen = run_on(&server, &mut clients);
+        let stats = server.stop();
+        assert_tick_budget(&stats, TICK_HZ);
         assert!(seen.refetches + seen.digests_differing > 0, "nothing was lost on a link that loses a fifth");
     }
 }

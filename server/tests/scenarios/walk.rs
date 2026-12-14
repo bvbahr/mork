@@ -165,7 +165,12 @@ impl Way {
 
     /// Has the client hold the chunks of the way, as the server has them now, which a walk is predicted over.
     fn open(&self, server: &Server, client: &mut ScriptedClient) {
-        client.begin_world(&WAY_SPEC);
+        self.open_with(server, client, &WAY_SPEC);
+    }
+
+    /// Like `open`, with an explicit session spec (e.g. with actor slots when actors are loaded).
+    fn open_with(&self, server: &Server, client: &mut ScriptedClient, spec: &MorkSessionSpec) {
+        client.begin_world(spec);
         for pos in self.chunks() {
             client.want(pos);
         }
@@ -191,6 +196,11 @@ impl Way {
 fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let server = start_server(TICK_HZ, None);
     let mut client = join(&server);
+    client.load_actors();
+    let mut watcher = join(&server);
+    watcher.load_actors();
+    watcher.begin_world(&SPEC);
+    watcher.stepping();
 
     let spawned = {
         client.pump_until("the first word of the player", |view| view.player.tick > 0);
@@ -200,10 +210,17 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let start = client.stepping();
     assert_eq!(metres(&start.position), metres(&spawned.position), "the player moved from where it spawned");
     assert!(start.grounded != 0 && start.velocity[1] == 0.0, "a player on the ground has no vertical speed");
+    assert_ne!(client.view().player_actor, watcher.view().player_actor, "two players are one actor");
 
     let radius = f64::from(support::player_habitus().radius);
     let way = Way::lay(&server, &start.position);
-    way.open(&server, &mut client);
+    way.open_with(&server, &mut client, &MorkSessionSpec { actors: 4, ..WAY_SPEC });
+    let seen = wait_for(
+        "each to see the other",
+        || (other_offset(&mut client), other_offset(&mut watcher)),
+        |(by_walker, by_watcher)| by_walker.is_some() && by_watcher.is_some(),
+    );
+    let watched_before = seen.1.expect("seen");
 
     // It walks ahead of the server's word of each step, and no pose it is shown is past the wall.
     let played = play(&mut client, FORWARD, 75);
@@ -227,16 +244,45 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     assert!(counts.distance_max < AGREE_METRES, "a replay of the server's word differed by {} m", counts.distance_max);
     assert_eq!((counts.stalls, counts.fallback_jumps), (0, 0), "the world held was not enough to predict: {counts:?}");
 
-    // It stands where it stopped once it stops asking to walk.
+    // It stands where it stopped once it stops asking to walk, and the watcher sees it where it stopped.
     let played = play(&mut client, STILL, 15);
     let rest = settle(&mut client, &played);
     assert_eq!(metres(&rest.position), to, "the player moved with nothing asked of it");
     assert_eq!(metres(&rest.position), metres(&rest.told_position), "what is shown is what the server says");
+    let truth = |walker: &MorkPlayer, watcher: &MorkPlayer| {
+        let [wx, wy, wz] = metres(&walker.position);
+        let [vx, vy, vz] = metres(&watcher.position);
+        [wx - vx, wy - vy, wz - vz]
+    };
+    wait_for(
+        "the watcher to see the walker where it stopped",
+        || {
+            let drawn = other_offset(&mut watcher).expect("the walker is still there");
+            let (walker, watcher) = (client.player(), watcher.player());
+            let truth = truth(&walker, &watcher);
+            (0..3).map(|axis| (f64::from(drawn[axis]) - truth[axis]).abs()).fold(0.0, f64::max)
+        },
+        |&error| error < 0.1,
+    );
+    let watched_after = other_offset(&mut watcher).expect("seen");
+    assert!(
+        watched_after[2] - watched_before[2] > 2.0,
+        "the walker was seen to move {} m",
+        watched_after[2] - watched_before[2]
+    );
 
     fly_under_a_ceiling_and_land(&server, &mut client, &way);
     lose_each_stream_of_the_tick(&mut client, &server, "whole link");
     walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, "whole link", true);
     end_world_returns_shown_pose_to_authority(&mut client);
+    a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it(&server, &mut client);
+    an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused(&server, &mut client);
+
+    // Dropping the walker removes it from the watcher's world and frees its seat cleanly.
+    drop(client);
+    wait_for("the walker to be gone from the watcher's world", || other_offset(&mut watcher), Option::is_none);
+    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_taken == 1);
+    assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
 }
 
@@ -513,24 +559,26 @@ fn a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_
     server.stop();
 }
 
-#[test]
-fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
+/// One voxel, half a metre, which is under the content's step height: a slab laid just ahead on flat ground,
+/// climbed by walking without jumping, as a phase of `a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall`.
+fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it(server: &Server, client: &mut ScriptedClient) {
     /// How far the ledge reaches ahead of its face, in voxels, and how many each side of the player's column it spans.
-    const LEDGE_DEPTH: i32 = 16;
+    const LEDGE_DEPTH: i32 = 10;
     const LEDGE_SIDE: i32 = 1;
     /// Ticks enough to reach the face and climb on, and not to walk off the far end.
-    const WALKING_TICKS: u64 = 45;
-    let server = start_server(TICK_HZ, None);
-    let mut client = join(&server);
-    let start = client.stepping();
+    const WALKING_TICKS: u64 = 24;
+    let stop = client.walk(STILL);
+    client.pump_until("walker at rest before ledge", |view| {
+        view.player.applied_seq >= stop
+            && view.player.grounded != 0
+            && view.player.velocity.iter().all(|s| s.abs() < 1e-3)
+    });
+    let start = client.player();
 
-    // One voxel, half a metre, which is under the content's step height: a slab from its face on,
-    // at the layer the player's feet are in, over ground made flat where the player stands, so that
-    // the step up is the slab's alone.
     let [vx, vy, vz] = voxel_of(&start.position);
-    let face = vz + 8;
+    let face = vz + 2;
     support::level(
-        &server,
+        server,
         vx - LEDGE_SIDE - 1..=vx + LEDGE_SIDE + 1,
         vz - 1..=face + LEDGE_DEPTH + 1,
         vy - 1,
@@ -539,9 +587,9 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
     let ledge: Vec<VoxelPos> = (vx - LEDGE_SIDE..=vx + LEDGE_SIDE)
         .flat_map(|x| (face..face + LEDGE_DEPTH).map(move |z| VoxelPos::new(x, vy, z)))
         .collect();
-    support::fill(&server, &ledge, support::lamp());
+    support::fill(server, &ledge, support::lamp());
 
-    hold(&mut client, FORWARD, WALKING_TICKS);
+    hold(client, FORWARD, WALKING_TICKS);
     let player = client.player();
     let (from, to) = (metres(&start.position), metres(&player.position));
     let (face, far_end) = (f64::from(face) * voxel(), f64::from(face + LEDGE_DEPTH) * voxel());
@@ -557,18 +605,17 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
         to[1] - from[1]
     );
     assert!(player.grounded != 0, "a player on a ledge stands on it");
-    server.stop();
 }
 
-#[test]
-fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused() {
-    let server = start_server(TICK_HZ, None);
-    let mut client = join(&server);
+fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is_refused(
+    server: &Server,
+    client: &mut ScriptedClient,
+) {
     let welcome = client.view().player_actor;
     let lead = u64::from(client.view().input_lead_ticks);
     assert!(lead > 0 && welcome < 16, "the welcome says which actor is the player's and how far ahead inputs may go");
-    client.stepping();
 
+    let late_before = server.stats().inputs_late;
     let heard = client.view().last_server_tick;
     let late = client.send_input(1, FORWARD);
     client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
@@ -581,14 +628,14 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
         "an input stamped for tick 1 was applied at {}, after tick {heard} was heard and told at {told_at}",
         player.applied_tick
     );
-    assert!(server.stats().inputs_late >= 1, "the server did not count the late input");
+    assert!(server.stats().inputs_late > late_before, "the server did not count the late input");
 
+    let refused_before = server.stats().inputs_refused;
     let heard = client.view().last_server_tick;
     let too_far = client.send_input(heard + lead + 100, FORWARD);
     client.pump_until("the refusal", |view| view.player.refused_seq == too_far);
-    assert!(server.stats().inputs_refused >= 1, "the server did not count the refused input");
+    assert!(server.stats().inputs_refused > refused_before, "the server did not count the refused input");
     assert_ne!(client.player().applied_seq, too_far, "an input past the lead window was applied");
-    server.stop();
 }
 
 /// Where the other player is, in metres from this one, once the actors' view has eased onto it.
@@ -598,53 +645,6 @@ fn other_offset(client: &mut ScriptedClient) -> Option<[f32; 3]> {
         [offset] => Some(offset),
         ref more => panic!("one other player, not {}", more.len()),
     }
-}
-
-#[test]
-fn two_clients_see_each_other_move_and_leave() {
-    let server = start_server(TICK_HZ, None);
-    let mut walker = join(&server);
-    let mut watcher = join(&server);
-    for client in [&mut walker, &mut watcher] {
-        client.load_actors();
-        client.begin_world(&SPEC);
-    }
-    walker.stepping();
-    watcher.stepping();
-    assert_ne!(walker.view().player_actor, watcher.view().player_actor, "two players are one actor");
-    let seen = wait_for(
-        "each to see the other",
-        || (other_offset(&mut walker), other_offset(&mut watcher)),
-        |(by_walker, by_watcher)| by_walker.is_some() && by_watcher.is_some(),
-    );
-    let before = seen.1.expect("seen");
-
-    hold(&mut walker, FORWARD, 30);
-    hold(&mut walker, STILL, 30);
-    // The watcher's picture of the walker catches up with where the server has it.
-    let truth = |walker: &MorkPlayer, watcher: &MorkPlayer| {
-        let [wx, wy, wz] = metres(&walker.position);
-        let [vx, vy, vz] = metres(&watcher.position);
-        [wx - vx, wy - vy, wz - vz]
-    };
-    wait_for(
-        "the watcher to see the walker where it stopped",
-        || {
-            let drawn = other_offset(&mut watcher).expect("the walker is still there");
-            let (walker, watcher) = (walker.player(), watcher.player());
-            let truth = truth(&walker, &watcher);
-            (0..3).map(|axis| (f64::from(drawn[axis]) - truth[axis]).abs()).fold(0.0, f64::max)
-        },
-        |&error| error < 0.1,
-    );
-    let after = other_offset(&mut watcher).expect("seen");
-    assert!(after[2] - before[2] > 2.0, "the walker was seen to move {} m", after[2] - before[2]);
-
-    drop(walker);
-    wait_for("the walker to be gone from the watcher's world", || other_offset(&mut watcher), Option::is_none);
-    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_taken == 1);
-    assert_eq!(stats.sessions_ended_lost, 0);
-    server.stop();
 }
 
 /// How many players walk the same walk in the determinism scenario: enough seats that the order of

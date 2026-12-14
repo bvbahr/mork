@@ -29,9 +29,7 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{
-    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkPumpLimits, ServerContent, SharedContent,
-};
+use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::{MorkMovementMode, MoveInput};
@@ -238,32 +236,18 @@ impl ScriptedClient {
     /// A client of a new player whose cache is `other`'s, as two clients of one user's install
     /// share it, holding the content as `start` does.
     pub fn start_sharing_cache(other: &Self) -> Self {
-        let mut client = Self::start_on_cache(&Player::new(), None, Some(other.cache.clone()), None);
-        client.load_content(None);
-        client
-    }
-
-    /// A client of a new player whose pump takes `events` events of the session's stream and no more, so that a
-    /// pump ends wherever the stream is cut: between the header of an actors frame and its actors.
-    pub fn start_taking_events(events: u32) -> Self {
-        let mut client = Self::start_on_cache(&Player::new(), None, None, Some(events));
+        let mut client = Self::start_on_cache(&Player::new(), None, Some(other.cache.clone()));
         client.load_content(None);
         client
     }
 
     /// A client of `player` whose core holds no content yet: what `start_as` makes before its load.
     pub fn start_holding_nothing(player: &Player, link: Option<LinkConditions>) -> Self {
-        Self::start_on_cache(player, link, None, None)
+        Self::start_on_cache(player, link, None)
     }
 
-    /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own, taking `events`
-    /// events a pump when given, else as many as the client's content lets.
-    fn start_on_cache(
-        player: &Player,
-        link: Option<LinkConditions>,
-        shared: Option<PathBuf>,
-        events: Option<u32>,
-    ) -> Self {
+    /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own.
+    fn start_on_cache(player: &Player, link: Option<LinkConditions>, shared: Option<PathBuf>) -> Self {
         ledger::hold_the_running_test();
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass. Under the suite each test has a
@@ -289,7 +273,7 @@ impl ScriptedClient {
             player_dir: folder.as_ptr(),
             cache_dir: cache_dir.as_ptr(),
             remote_easing: client.world.remote_easing,
-            pump: events.map_or(client.pump, |events| MorkPumpLimits { events, ..client.pump }),
+            pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,

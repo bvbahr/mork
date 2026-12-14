@@ -1263,6 +1263,92 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// A frame of actors names each actor once and the light slots count them down, so a pump that ends inside a
+/// frame — between the own actor (whose pose `show_own_word` shows at the end of the pump) and another actor —
+/// still keeps every actor's light lit. Taking one event a pump cuts the stream after every event in the frame.
+#[test]
+fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let player = Player::new();
+    let one_event =
+        MorkConfig { player_dir: player.dir.as_ptr(), pump: MorkPumpLimits { events: 1, ..config().pump }, ..config() };
+    let process_block = Block::of(&footprint(&one_event).expect("accepted"));
+    let (result, core) = init(process_block.0, process_block.1.size(), &raw const one_event);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    server.join(core);
+    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+
+    let items = shared().items();
+    let wielded = items.spawn_kit().items()[0];
+    assert!(items.wielded_light(wielded).is_some(), "the test set's first spawn-kit item gives light");
+    let wire = |id, chunk_x, z| ActorWire {
+        id,
+        incarnation: 0,
+        kind: 0,
+        state: ActorState {
+            position: MorkPosition { chunk: [chunk_x, 0, 0], offset: [2.0, 4.0, z] },
+            grounded: true,
+            ..ActorState::default()
+        },
+        last_build: None,
+        chasing: false,
+        wielded,
+    };
+    let lit = || {
+        let slots = light_slots(core).expect("a session's world is held");
+        let live = |at: &usize| slots.live & 1 << at != 0;
+        let mut told: Vec<u32> = (0..slots.slots.len()).filter(live).map(|at| slots.slots[at].actor).collect();
+        told.sort_unstable();
+        told
+    };
+    let header = |tick| ActorsHeader { tick, applied_tick: tick, ..ActorsHeader::default() };
+
+    // First frame puts `other` before `own` so both actors publish their lights even if an extra own-light call
+    // were to exhaust the frame count on `own`.
+    let ids = [0u32, 1];
+    server.send_actors(header(1), vec![wire(1, 3, 2.0), wire(0, 0, 2.0)]);
+    let guard = HangGuard::start();
+    while lit() != ids {
+        assert_eq!(pump(core), MorkResult::Ok);
+        guard.check("both actors' lights to be published");
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+    }
+
+    // Subsequent frames put `own` before `other`: with one event a pump, the pump taking `own` ends inside the
+    // frame and runs `show_own_word` before `other` arrives. Neither light may go out on any pump.
+    for tick in 2u16..=12 {
+        let z = 2.0 + f32::from(tick) * 0.05;
+        let tick = u64::from(tick);
+        server.send_actors(header(tick), vec![wire(0, 0, z), wire(1, 3, 2.0)]);
+        let guard = HangGuard::start();
+        loop {
+            assert_eq!(pump(core), MorkResult::Ok);
+            assert_eq!(lit(), ids, "a light went out inside frame {tick}");
+            // SAFETY: the live core's view, read at once.
+            if unsafe { &*mork_core_view(core) }.player.tick >= tick {
+                break;
+            }
+            guard.check("the frame's own actor to be pumped");
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+        // Drain the remaining event (`other`) and give workers pumps to publish any relight.
+        for _ in 0..8 {
+            assert_eq!(pump(core), MorkResult::Ok);
+            assert_eq!(lit(), ids, "a light went out after frame {tick}");
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+    }
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
 /// What `mork_core_check_light` writes, or its error, for which it writes nothing.
 fn check_light(
     core: *mut MorkCore,

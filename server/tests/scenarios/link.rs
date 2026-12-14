@@ -70,6 +70,14 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     // wall: guard
     assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
 
+    // A client that shuts down while connected (what closing the window does) still says goodbye.
+    let mut quitting = ScriptedClient::start(None);
+    quitting.enter(server.local_addr());
+    drop(quitting);
+    let stats =
+        wait_for("the server to count the second goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 2);
+    assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (2, 0));
+
     // The tick budget is a percentile: the loop's work fits it at p99 on the sim thread's CPU, read
     // from a histogram, not derived from a total and a maximum. Every tick's work is counted by the
     // wall clock too. When ticks start is the sim's clock's, which its own tests hold on synthetic
@@ -105,20 +113,6 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert!(stats.link.datagrams_dropped > 0, "the server's link conditioner dropped nothing");
     assert_eq!(stats.sessions_ended_lost, 0);
-    server.stop();
-}
-
-#[test]
-fn a_client_that_quits_while_connected_still_says_goodbye() {
-    let server = start_server(TICK_HZ, None);
-    let mut client = ScriptedClient::start(None);
-    client.enter(server.local_addr());
-
-    // Shutting the core down is what closing the window does.
-    drop(client);
-
-    let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
-    assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
     server.stop();
 }
 

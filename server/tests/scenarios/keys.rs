@@ -6,7 +6,8 @@
 use std::ffi::c_char;
 
 use crate::support::{
-    ANY_PORT, Player, ScriptedClient, server_log_line, start_server, start_server_keyed, start_server_with, wait_for,
+    ANY_PORT, Player, ScriptedClient, server_log_line, shared, start_server, start_server_keyed, start_server_with,
+    wait_for,
 };
 use mork_capi::state::{MorkConnState, MorkDecline, MorkPlayer, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
@@ -52,25 +53,17 @@ fn standing(client: &mut ScriptedClient) -> MorkPlayer {
     client.stepping()
 }
 
-/// The facing a player is left with, a quarter turn from the one it joins with, and a nonzero pitch that must not
-/// survive into the next session.
+/// The facings a player is left with across sessions, distinct from each other and from the spawn facing (0),
+/// and a nonzero pitch that must not survive into the next session.
 const LEFT_FACING: u16 = 0x4000;
+const TAKEN_FACING: u16 = 0x8000;
 const LEFT_PITCH: i16 = -1000;
 
-/// Walks the player away from where it stood, turned a quarter, stops on the ground, then lifts straight up in Fly
-/// with a nonzero pitch and upward velocity so nothing of pitch, mode or momentum may survive into the next session;
-/// returns the ground pose beneath it (exact horizontal x, z and saved yaw).
-fn walk_away(client: &mut ScriptedClient) -> MorkPlayer {
-    let stood = standing(client);
-    hold(client, MoveInput { yaw: LEFT_FACING, ..FORWARD }, 30);
-    hold(client, MoveInput { yaw: LEFT_FACING, ..STILL }, 10);
-    let ground = client.player();
-    assert!(distance(&stood.position, &ground.position) > 2.0, "the player did not walk away");
-    assert_eq!(ground.yaw, LEFT_FACING, "the player was left facing the way it walked");
-    assert!(ground.grounded != 0, "stopped on the ground before lifting off");
-
+/// Lifts a player standing on `ground` straight up in Fly with `facing`, nonzero pitch and upward velocity so
+/// nothing of pitch, mode or momentum may survive into the next session.
+fn lift_into_pitched_flight(client: &mut ScriptedClient, ground: &MorkPlayer, facing: u16) {
     assert_eq!(client.choose_mode(MorkMovementMode::Fly).mode, MorkMovementMode::Fly);
-    let rise = MoveInput { yaw: LEFT_FACING, pitch: LEFT_PITCH, jump: true, ..STILL };
+    let rise = MoveInput { yaw: facing, pitch: LEFT_PITCH, jump: true, ..STILL };
     let hovering = wait_for(
         "pitched vertical flight",
         || {
@@ -86,6 +79,20 @@ fn walk_away(client: &mut ScriptedClient) -> MorkPlayer {
     );
     let [dx, _, dz] = ground.position.to(&hovering.position);
     assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "vertical flight drifted horizontally: ({dx}, {dz})");
+}
+
+/// Walks the player away from where it stood facing `facing`, stops on the ground, then lifts straight up in Fly
+/// with a nonzero pitch and upward velocity so nothing of pitch, mode or momentum may survive into the next session;
+/// returns the ground pose beneath it (exact horizontal x, z and saved yaw).
+fn walk_away(client: &mut ScriptedClient, facing: u16) -> MorkPlayer {
+    let stood = standing(client);
+    hold(client, MoveInput { yaw: facing, ..FORWARD }, 30);
+    hold(client, MoveInput { yaw: facing, ..STILL }, 10);
+    let ground = client.player();
+    assert!(distance(&stood.position, &ground.position) > 2.0, "the player did not walk away");
+    assert_eq!(ground.yaw, facing, "the player was left facing the way it walked");
+    assert!(ground.grounded != 0, "stopped on the ground before lifting off");
+    lift_into_pitched_flight(client, &ground, facing);
     ground
 }
 
@@ -142,7 +149,7 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
     first.enter(server.local_addr());
     // Hold a world in the first session so prediction accumulates history that an in-process rejoin must clear.
     first.begin_world(&SPEC);
-    let left = walk_away(&mut first);
+    let left = walk_away(&mut first, LEFT_FACING);
     assert!(first.view().prediction.counts.eligible > 0, "first session ran prediction before leaving");
     first.end_world();
     leave(&mut first);
@@ -165,29 +172,30 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
         metres(&left.position)
     );
 
-    let mut stranger = ScriptedClient::start(None);
-    stranger.enter(server.local_addr());
-    let new = standing(&mut stranger);
-    assert!(distance(&new.position, &left.position) > 1.0, "a new player took the other's place");
-    server.stop();
-}
-
-#[test]
-fn a_player_who_joins_from_a_second_client_takes_their_character_over() {
-    let server = start_server(TICK_HZ, None);
-    let mut first = ScriptedClient::start(None);
-    first.enter(server.local_addr());
-    let left = walk_away(&mut first);
-
+    // Walk to a second ground point with a different yaw and lift into pitched flight before a second client
+    // of the same player takes the character over: proves supersede teardown saves the live pose rather than
+    // falling back to session 1's clean-leave record.
+    let taken_from = walk_away(&mut first, TAKEN_FACING);
+    assert!(distance(&left.position, &taken_from.position) > 2.0, "the second session moved away from left");
     let mut second = ScriptedClient::start_as(&first.player_folder(), None);
     second.enter(server.local_addr());
     first.pump_until("the first session to be told it was replaced", |view| view.state == MorkConnState::Replaced);
-    restored(&mut second, &left);
-    let taken = landed_at_rest(&mut second, left.yaw);
-    assert!(distance(&taken.position, &left.position) < 1e-3, "the character was not taken over where it stood");
-
+    restored(&mut second, &taken_from);
+    let taken = landed_at_rest(&mut second, taken_from.yaw);
+    assert!(
+        distance(&taken.position, &taken_from.position) < 1e-3,
+        "the character was not taken over where it stood: {:?} vs {:?}",
+        metres(&taken.position),
+        metres(&taken_from.position)
+    );
     let stats = wait_for("the first session to be counted", || server.stats(), |stats| stats.sessions_replaced == 1);
     assert_eq!((stats.seats_taken, stats.sessions_ended_lost), (1, 0), "one character, played once");
+
+    let mut stranger = ScriptedClient::start(None);
+    stranger.enter(server.local_addr());
+    let new = standing(&mut stranger);
+    assert!(distance(&new.position, &left.position) > 1.0, "a new player took the first session's place");
+    assert!(distance(&new.position, &taken_from.position) > 1.0, "a new player took the taken-over place");
     server.stop();
 }
 
@@ -230,8 +238,15 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
         content
     });
     let address = server.local_addr();
+    let kit = shared().items().spawn_kit();
+    let spawn_kit = kit.items();
+    let spawn_wielded = spawn_kit[0];
+    assert_ne!(spawn_kit[1], spawn_wielded, "the second slot holds a different item");
     let mut passing = ScriptedClient::start(None);
     passing.enter(address);
+    let changed = passing.choose_hand(1);
+    passing.pump_until("the passing player's hand to change", |view| view.player.applied_seq >= changed);
+    assert_eq!(passing.player().wielded, spawn_kit[1]);
     leave(&mut passing);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
@@ -239,6 +254,7 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     staying.enter(address);
     assert_eq!(server.stats().characters_replaced, 1, "the character of the one who came and went was not replaced");
     standing(&mut staying);
+    assert_eq!(staying.player().wielded, spawn_wielded, "a replaced character starts with the spawn kit's first slot");
     hold(&mut staying, STILL, u64::from(KEEP_AFTER_S * TICK_HZ) * 3 / 2);
     leave(&mut staying);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
@@ -259,67 +275,47 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
 }
 
 #[test]
-fn a_new_server_is_asked_about_once_and_then_joined_on_its_pin() {
-    let key = Credential::generate();
-    let server = start_server_keyed(TICK_HZ, &key, ANY_PORT);
-    let address = server.local_addr();
-    let mut client = ScriptedClient::start(None);
-
-    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting);
-    let trust = client.view().trust;
-    assert_eq!(trust.verdict, MorkTrustVerdict::Asked);
-    // The text the server's operator reads in its log, where `main` prints the key's `Display`.
-    assert_eq!(shown(&trust.offered), key.fingerprint().to_string(), "the player is shown the key the server proved");
-    assert_eq!(shown(&trust.pinned), "", "a new server has no pin");
-    assert_eq!(server.stats().sessions_started, 0, "nothing is said to a server the player has not trusted");
-
-    client.trust(true);
-    client.finish_join();
-    assert_eq!(client.view().state, MorkConnState::Connected, "the trusted server welcomes the player");
-    let pins = client.player_folder().pins();
-    assert_eq!(pins.judge(address, key.fingerprint()).expect("the pins read"), Judgement::Pinned);
-    leave(&mut client);
-
-    assert_eq!(
-        connect_to_question(&mut client, address),
-        MorkConnState::Connected,
-        "a pinned server is not asked about"
-    );
-    assert_eq!(client.view().trust.verdict, MorkTrustVerdict::None);
-    server.stop();
-}
-
-#[test]
-fn a_server_the_player_does_not_trust_is_never_joined_and_is_asked_about_again() {
-    let server = start_server(TICK_HZ, None);
-    let address = server.local_addr();
-    let mut client = ScriptedClient::start(None);
-
-    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting);
-    let offered = client.view().trust.offered;
-    client.trust(false);
-    client.pump_until("the refusal", |view| view.state == MorkConnState::Untrusted);
-    assert_eq!(client.view().trust.verdict, MorkTrustVerdict::Refused);
-    let stats = server.stats();
-    assert_eq!((stats.sessions_started, stats.seats_taken), (0, 0), "the server never heard from the player");
-    let pins = client.player_folder().pins();
-    let offered = Fingerprint::parse(&shown(&offered)).expect("the key's text reads back");
-    assert_eq!(pins.judge(address, offered).expect("the pins read"), Judgement::Unknown);
-
-    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting, "a refusal is not remembered");
-    client.disconnect();
-    client.pump_until("the question to be dropped", |view| view.state == MorkConnState::Closed);
-    server.stop();
-}
-
-#[test]
 fn a_server_that_comes_back_with_another_key_is_refused_without_a_question() {
     let kept = Credential::generate();
     let server = start_server_keyed(TICK_HZ, &kept, ANY_PORT);
     let address = server.local_addr();
     let player = Player::new();
     let mut client = ScriptedClient::start_as(&player, None);
-    client.enter(address);
+
+    // Refusing trust leaves no pin, starts no session, and asks again next time.
+    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting);
+    let trust = client.view().trust;
+    assert_eq!(trust.verdict, MorkTrustVerdict::Asked);
+    // The text the server's operator reads in its log, where `main` prints the key's `Display`.
+    assert_eq!(shown(&trust.offered), kept.fingerprint().to_string(), "the player is shown the key the server proved");
+    assert_eq!(shown(&trust.pinned), "", "a new server has no pin");
+    assert_eq!(server.stats().sessions_started, 0, "nothing is said to a server the player has not trusted");
+    let offered = Fingerprint::parse(&shown(&trust.offered)).expect("the key's text reads back");
+    client.trust(false);
+    client.pump_until("the refusal", |view| view.state == MorkConnState::Untrusted);
+    assert_eq!(client.view().trust.verdict, MorkTrustVerdict::Refused);
+    let stats = server.stats();
+    assert_eq!((stats.sessions_started, stats.seats_taken), (0, 0), "the server never heard from the player");
+    assert_eq!(player.pins().judge(address, offered).expect("the pins read"), Judgement::Unknown);
+
+    // Asked again, dropping the question leaves no pin either.
+    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting, "a refusal is not remembered");
+    client.disconnect();
+    client.pump_until("the question to be dropped", |view| view.state == MorkConnState::Closed);
+
+    // Trusting pins the server's key, and the next join connects on its pin without asking.
+    assert_eq!(connect_to_question(&mut client, address), MorkConnState::Trusting);
+    client.trust(true);
+    client.finish_join();
+    assert_eq!(client.view().state, MorkConnState::Connected, "the trusted server welcomes the player");
+    assert_eq!(player.pins().judge(address, kept.fingerprint()).expect("the pins read"), Judgement::Pinned);
+    leave(&mut client);
+    assert_eq!(
+        connect_to_question(&mut client, address),
+        MorkConnState::Connected,
+        "a pinned server is not asked about"
+    );
+    assert_eq!(client.view().trust.verdict, MorkTrustVerdict::None);
     leave(&mut client);
     server.stop();
 

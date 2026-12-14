@@ -11,5 +11,4 @@ mod handshake;
 mod inputs;
 mod keys;
 mod link;
-mod terrain;
 mod walk;

@@ -15,84 +15,36 @@ fn input(seq: u32, tick: u64) -> Message {
     Message::Input { seq, placement: 0, tick, input: MoveInput::default(), hand: None, build: None, mode: None }
 }
 
-/// Joins a server beside a stranger, misbehaves on the input stream as `misbehave` says, and
-/// checks that the server closes that session as a breach and frees its seat alone, while the
-/// stranger, who joined first, still hears the ticks.
-fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
-    let server = start_server(TICK_HZ, None);
-    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
-    let mut stranger = ScriptedClient::start(None);
-    stranger.enter(server.local_addr());
+/// Misbehaves on the input stream against `server` beside `stranger`, and checks that the server closes
+/// that session as a breach and frees its seat alone, while `stranger` still hears the ticks.
+fn refused_as_a_breach(
+    what: &str,
+    server: &mork_server::Server,
+    runtime: &tokio::runtime::Runtime,
+    stranger: &mut ScriptedClient,
+    lost: &mut u64,
+    misbehave: impl AsyncFnOnce(&mut InputWriter),
+) {
     let closed = runtime.block_on(async {
-        let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
+        let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key())
+            .await
+            .unwrap_or_else(|err| panic!("{what}: joined: {err:?}"));
         misbehave(&mut hostile).await;
         // wall: guard
-        tokio::time::timeout(HANG_GUARD, hostile.closed_with()).await.expect("the server closed the session")
+        tokio::time::timeout(HANG_GUARD, hostile.closed_with())
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the server closed the session"))
     });
-    assert_eq!(closed, Some(CloseCode::Violation), "the hostile client was not told it broke the protocol");
+    assert_eq!(closed, Some(CloseCode::Violation), "{what}: the hostile client was not told it broke the protocol");
+    *lost += 1;
     // The hostile client's seat is freed, and only its seat.
     wait_for(
-        "the breach to be counted and its seat freed",
+        &format!("{what}: the breach to be counted and its seat freed"),
         || server.stats(),
-        |stats| stats.sessions_ended_lost == 1 && stats.seats_taken == 1,
+        |stats| stats.sessions_ended_lost == *lost && stats.seats_taken == 1,
     );
     let heard = stranger.view().last_server_tick;
-    stranger.pump_until("the stranger to hear on", |view| view.last_server_tick > heard + 2);
-    server.stop();
-}
-
-#[test]
-fn an_input_stream_the_client_resets_ends_its_session() {
-    refused_as_a_breach(async |hostile| {
-        hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.reset().expect("reset");
-    });
-}
-
-#[test]
-fn an_input_stream_the_client_finishes_ends_its_session() {
-    refused_as_a_breach(async |hostile| {
-        hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
-        hostile.finish().expect("finished");
-    });
-}
-
-#[test]
-fn a_byte_that_is_no_tag_on_the_input_stream_ends_its_session() {
-    refused_as_a_breach(async |hostile| hostile.send_bytes(&[0xff]).await.expect("sent"));
-}
-
-#[test]
-fn a_control_message_on_the_input_stream_ends_its_session() {
-    refused_as_a_breach(async |hostile| {
-        hostile.send(&Message::Want { pos: ChunkPos::new(0, 0, 0), full: true }).await.expect("sent");
-    });
-}
-
-#[test]
-fn a_large_message_on_the_input_stream_is_refused_at_its_tag_before_its_body_comes() {
-    // A chunk's answer is the largest message there is; only its tag is ever sent, so the server
-    // can end the session only by refusing it at the tag.
-    refused_as_a_breach(async |hostile| hostile.send_bytes(&[Tag::ChunkState as u8]).await.expect("sent"));
-}
-
-#[test]
-fn an_input_that_does_not_decode_ends_its_session() {
-    refused_as_a_breach(async |hostile| {
-        let mut bytes = input(1, hostile.joined_tick).encode();
-        // The last byte is the look's, which an input without a build has none of.
-        *bytes.last_mut().expect("bytes") = 1;
-        hostile.send_bytes(&bytes).await.expect("sent");
-    });
-}
-
-#[test]
-fn an_input_stream_half_a_message_long_ends_its_session_when_it_ends() {
-    refused_as_a_breach(async |hostile| {
-        let bytes = input(1, hostile.joined_tick).encode();
-        hostile.send_bytes(&bytes[..bytes.len() / 2]).await.expect("sent");
-        hostile.finish().expect("finished");
-    });
+    stranger.pump_until(&format!("{what}: the stranger to hear on"), |view| view.last_server_tick > heard + 2);
 }
 
 /// Reads the server's acknowledgements until one says `seq` applied, and returns every applied
@@ -109,6 +61,9 @@ async fn applied_until(hostile: &InputWriter, seq: u32) -> Vec<u32> {
 fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_on() {
     let server = start_server(TICK_HZ, None);
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
+    let mut stranger = ScriptedClient::start(None);
+    stranger.enter(server.local_addr());
+
     let (heard, stats) = runtime.block_on(async {
         let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
         let tick = hostile.joined_tick;
@@ -129,5 +84,44 @@ fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_o
     assert!(heard.iter().all(|seq| [0, 5, 6, 8].contains(seq)), "applied what the sim drops or refuses: {heard:?}");
     assert_eq!(stats.inputs_refused, 1, "the input stamped past the lead");
     assert_eq!(stats.sessions_ended_lost, 0);
+    // Dropping `hostile` above leaves without a goodbye; wait for its seat to clear before the breach phases.
+    let mut lost = wait_for(
+        "the out-of-order peer's seat to be free",
+        || server.stats(),
+        |stats| stats.seats_taken == 1 && stats.sessions_ended_lost == 1,
+    )
+    .sessions_ended_lost;
+
+    // Each malformed or terminated input stream ends that session as a breach while `stranger` hears on.
+    refused_as_a_breach("stream reset", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
+        hostile.reset().expect("reset");
+    });
+    refused_as_a_breach("stream finish", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        hostile.send(&input(1, hostile.joined_tick)).await.expect("sent");
+        hostile.finish().expect("finished");
+    });
+    refused_as_a_breach("unknown tag", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        hostile.send_bytes(&[0xff]).await.expect("sent");
+    });
+    refused_as_a_breach("control message", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        hostile.send(&Message::Want { pos: ChunkPos::new(0, 0, 0), full: true }).await.expect("sent");
+    });
+    // A chunk's answer is the largest message there is; only its tag is ever sent, so the server
+    // can end the session only by refusing it at the tag.
+    refused_as_a_breach("oversized tag", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        hostile.send_bytes(&[Tag::ChunkState as u8]).await.expect("sent");
+    });
+    refused_as_a_breach("trailing byte", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        let mut bytes = input(1, hostile.joined_tick).encode();
+        // The last byte is the look's, which an input without a build has none of.
+        *bytes.last_mut().expect("bytes") = 1;
+        hostile.send_bytes(&bytes).await.expect("sent");
+    });
+    refused_as_a_breach("truncated input", &server, &runtime, &mut stranger, &mut lost, async |hostile| {
+        let bytes = input(1, hostile.joined_tick).encode();
+        hostile.send_bytes(&bytes[..bytes.len() / 2]).await.expect("sent");
+        hostile.finish().expect("finished");
+    });
     server.stop();
 }

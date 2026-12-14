@@ -666,6 +666,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     for pos in aim {
         clients[0].unwant(pos);
     }
+    a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads(&server, &mut clients);
     exercise_hunt_lifecycle(&server, &mut clients);
     let (sim, generation) = {
         let after = owned_threads_allocations();
@@ -827,25 +828,25 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     assert_eq!(allocations, 0, "the client's pumps allocated");
 }
 
-#[test]
-fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads() {
-    name_server_groups();
-    let server = start_server(TICK_HZ, None);
-    let mut stays = vec![join(&server)];
-    let mut leaves = join(&server);
-    pump_ticks(&mut stays, WARM_UP_TICKS, |_, _| {});
-
+/// A leave and a join that reuse a seat allocate nothing on the sim and generation threads; runs as a phase of
+/// `steady_ticks_allocate_nothing_on_the_sim_and_generation_threads` after its 120-tick warm-up.
+fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads(
+    server: &Server,
+    clients: &mut Vec<ScriptedClient>,
+) {
     let before = owned_threads_allocations();
+    let mut leaves = clients.pop().expect("two clients");
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
     // The returning client is seated, holds its ground and steps onto more, so the sim has seated
     // it and served it, and plays on with both.
-    let mut returns = join(&server);
+    let mut returns = join(server);
     wait_for("the seat to be taken again", || server.stats(), |stats| stats.seats_taken == 2);
     walk_to(&mut returns, 1);
-    pump_ticks(&mut stays, SPAN_TICKS, |_, _| {});
+    pump_ticks(clients, SPAN_TICKS, |_, _| {});
     let after = owned_threads_allocations();
+    clients.push(returns);
 
     println!(
         "a leave and a join: the sim made {} allocations, the generation threads {}",

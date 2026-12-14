@@ -30,6 +30,9 @@ cd "$here"
 shots=$run_dir/window-ui-shots
 rm -rf -- "$shots"
 mkdir -p "$shots"
+# The software renderer draws the base set's view distance a few frames a second, so the visits
+# that enter the world use the short view distance (same shared content, UI and devtools).
+short_view_distance=$(content_dir short-view-distance)
 
 server_pid=""
 worlds=$(server_data "$run_dir/window-ui.log")
@@ -97,7 +100,8 @@ echo "ok: window UI declined, retried and quit"
 # the devtools key closes it; the server grants each mode in turn. Each key's shot is named for its
 # step, as all share the stage, and shows the screen the key is pressed on.
 serve trusted 1 127.0.0.1:0
-client trusted --ticks 10 --ui-clicks leave,retry,trust,key:devtools,key:F,key:F,key:devtools \
+client trusted --ticks 10 --content "$short_view_distance" \
+    --ui-clicks leave,retry,trust,key:devtools,key:F,key:F,key:devtools \
     --shot "$run_dir/window-ui-trusted.png"
 trusting_player=$(player_folder "$log")
 grep -q "^not trusting the server's key" "$log" || fail "leaving did not refuse the key"
@@ -162,7 +166,7 @@ fi
 # closes it.
 forget_shots=$shots/forget
 mkdir -p "$forget_shots"
-client forget --ticks 10 \
+client forget --ticks 10 --content "$short_view_distance" \
     --ui-clicks known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape \
     --ui-shots "$forget_shots" --shot "$run_dir/window-ui-forget.png" --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the forget client did not meet the changed key"

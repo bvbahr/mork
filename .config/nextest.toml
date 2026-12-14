@@ -27,10 +27,13 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 test-threads = 6
 
 # Only the viewer needs the other tests held back: its two workers generate and mesh the whole
-# view distance while the rest of the run reaches the CPU-heavy content and core tests. Leave one
-# place for those tests to keep moving, rather than five competing with the join on CI's runner.
+# view distance, so one place is left for the tick-paced server tests to keep moving, rather than
+# five competing with the join on CI's runner. It goes first (priority 25 > `crowd`'s 20): started
+# after `crowd`, it waited for five running places to drain. `crowd` then takes the world group
+# beside five places of the rest.
 [[profile.suite.overrides]]
 filter = "binary_id(mork-server::world) & test(=viewer)"
+priority = 25
 threads-required = 5
 
 [profile.suite.junit]

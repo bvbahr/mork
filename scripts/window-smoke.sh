@@ -33,18 +33,37 @@ MORK_DISPLAY="" window_client "$given_log" 60 --ticks 10 --assets "$run_dir/no-a
 [ "$status" -ne 0 ] || { echo "FAIL: the window client started with --assets naming no folder:" >&2; cat "$given_log" >&2; exit 1; }
 grep -q -- '^--assets .* is no folder of unpacked assets' "$given_log" \
     || { echo "FAIL: the window client did not say its --assets names no folder:" >&2; cat "$given_log" >&2; exit 1; }
-# None given, and no default folder.
+# None given, and no default folder. Close the window once enough post-session viewpoints are shot
+# rather than flying the remaining distant/underground viewpoints that draw nothing at short view
+# distance.
+client_pid=""
+trap 'on_exit; [ -z "$client_pid" ] || pkill -P "$client_pid" 2> /dev/null || true' EXIT
+: > "$log"
+window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 \
+    --viewpoint-shots "$viewpoints" --content "$short_view_distance" "$address" &
+client_pid=$!
+for _ in $(seq 600); do
+    ended_shots=$(grep -c '^shot: viewpoint .*, session ended$' "$log" || true)
+    [ "$ended_shots" -lt "$ended_shots_wanted" ] || break
+    kill -0 "$client_pid" 2> /dev/null || break
+    sleep 0.1
+done
+ended_shots=$(grep -c '^shot: viewpoint .*, session ended$' "$log" || true)
+[ "$ended_shots" -ge "$ended_shots_wanted" ] \
+    || { echo "FAIL: $ended_shots viewpoints shot after the session ended, not $ended_shots_wanted:" >&2; cat "$log" >&2; exit 1; }
+MORK_DISPLAY="" window_close "$log" \
+    || { echo "FAIL: the window client without assets could not be closed:" >&2; cat "$log" >&2; exit 1; }
 status=0
-window_no_assets=yes MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$run_dir/window-smoke.png" \
-    --viewpoint-shots "$viewpoints" --content "$short_view_distance" "$address" || status=$?
+wait "$client_pid" || status=$?
+client_pid=""
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }
 grep -q '^actors: left out, as there are no unpacked assets' "$log" \
     || { echo "FAIL: the window client did not say it left the actors out:" >&2; cat "$log" >&2; exit 1; }
 if grep -q "^camera: the player's eyes" "$log"; then
     echo "FAIL: the scenario's camera went to the player's eyes:" >&2; cat "$log" >&2; exit 1
 fi
-ended_shots=$(grep -c '^shot: viewpoint .*, session ended$' "$log" || true)
-[ "$ended_shots" -ge "$ended_shots_wanted" ] \
-    || { echo "FAIL: $ended_shots viewpoints shot after the session ended, not $ended_shots_wanted:" >&2; cat "$log" >&2; exit 1; }
+if grep -q '^FAIL: ' "$log"; then
+    echo "FAIL: the visit without assets failed:" >&2; cat "$log" >&2; exit 1
+fi
 wait "$server_pid"
 echo "ok: window client without assets, its viewpoints culled after the session"

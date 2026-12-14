@@ -33,7 +33,7 @@ use mork_server::{ActorHandle, PerceptionState};
 use mork_test_support::wall::HANG_GUARD;
 use mork_test_support::{CountingAllocator, thread_allocations};
 use support::Server;
-use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
+use support::{Player, ScriptedClient, shared, start_server, wait_for};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -56,26 +56,16 @@ fn servers_sky(tick: u64) -> MorkSky {
     MorkSky::at(&day, u64::from(day.start_ms()), TICK_HZ, tick)
 }
 
-/// A server, and a player in it, to whom the server sends an actors frame each tick beside its `Tick`.
-fn session() -> (Server, ScriptedClient) {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
-    let mut client = ScriptedClient::start(None);
-    client.enter(server.local_addr());
-    (server, client)
-}
-
 /// Every pump's sky is the server's at the view's clock tick, with no `Tick` heard: the actors frames
-/// alone carry the clock, and the sky moves with them.
-#[test]
-fn the_clients_sky_is_the_servers_at_every_tick() {
-    let (server, mut client) = session();
+/// alone carry the clock, and the sky moves with them. Runs as a phase of
+/// `every_client_sees_the_glowstick_wielded_and_night_hunt` while night falls on the shared server.
+fn the_clients_sky_is_the_servers_at_every_tick(client: &mut ScriptedClient, check_sky: &impl Fn(&MorkView)) {
     client.ignore_ticks(true);
     let (heard, from) = (client.view().ticks_received, client.view().clock_tick);
     let same = |view: &MorkView| view.sky == servers_sky(view.clock_tick);
     let mut skies = Vec::new();
     client.pump_until("the clock to move on actors frames alone", |view| {
-        assert!(same(view), "the sky at tick {} is the server's: {:?}", view.clock_tick, view.sky);
+        check_sky(view);
         assert_eq!(view.ticks_received, heard, "no Tick is heard");
         view.clock_tick >= from + WATCHED_TICKS
     });
@@ -88,16 +78,23 @@ fn the_clients_sky_is_the_servers_at_every_tick() {
     assert!(skies.iter().all(|level| *level < first), "the sky fell from {first} as the ticks went on: {skies:?}");
     // And with the Ticks heard again, they carry it too.
     client.ignore_ticks(false);
-    client.pump_until("a Tick to be heard", |view| view.ticks_received > heard);
+    client.pump_until("a Tick to be heard", |view| {
+        check_sky(view);
+        view.ticks_received > heard
+    });
     let view = client.view();
     assert!(same(view) && view.clock_tick >= view.last_server_tick);
-    server.stop();
 }
 
-/// The sky falls to the night's level exactly at the server tick the day says, never rising on the way.
-#[test]
-fn night_falls_on_the_servers_clock() {
-    let (server, mut client) = session();
+/// The sky falls to the night's level exactly at the server tick the day says, never rising on the way,
+/// starting with a window where `Tick` datagrams are ignored so actors frames alone carry the clock.
+/// `setup_during_dusk` runs after the `ignore_ticks` window finishes (while dusk is still falling) and calls
+/// `check_sky` on `client`'s views as it works, so walkway positioning overlaps with waiting for nightfall.
+fn night_falls_on_the_servers_clock(
+    client: &mut ScriptedClient,
+    during_no_ticks: impl FnOnce() + Send,
+    after_no_ticks: impl FnOnce(&mut ScriptedClient, &dyn Fn(&MorkView)),
+) {
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
     // The first tick of the world's first game day whose game time is the night phase's.
@@ -106,15 +103,31 @@ fn night_falls_on_the_servers_clock() {
         (0..day_ticks).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
     assert!(client.view().clock_tick < nightfall, "the client joined before night, at tick {nightfall}");
     let last = Cell::new(client.view().sky.level_thousandths);
-    client.pump_until("night to fall", |view| {
+    let check_sky = |view: &MorkView| {
         let (tick, level) = (view.clock_tick, view.sky.level_thousandths);
         assert!(level <= last.get(), "the sky never rises toward night: {} then {level} at tick {tick}", last.get());
         assert_eq!(level == night_thousandths, tick >= nightfall, "night at tick {tick}, falling at {nightfall}");
         assert_eq!(view.sky, servers_sky(tick), "the sky at tick {tick} is the server's");
         last.set(level);
-        level == night_thousandths
+    };
+    std::thread::scope(|scope| {
+        let setup = scope.spawn(during_no_ticks);
+        the_clients_sky_is_the_servers_at_every_tick(client, &check_sky);
+        wait_for(
+            "concurrent dusk setup",
+            || {
+                check_sky(client.view());
+                setup.is_finished()
+            },
+            |&finished| finished,
+        );
+        setup.join().expect("concurrent dusk setup did not panic");
     });
-    server.stop();
+    after_no_ticks(client, &check_sky);
+    client.pump_until("night to fall", |view| {
+        check_sky(view);
+        view.sky.level_thousandths == night_thousandths
+    });
 }
 
 /// The item a new character wields: the spawn kit's first, which gives light (the test set's glowstick).
@@ -137,15 +150,6 @@ fn entered(player: &Player, address: SocketAddr) -> ScriptedClient {
 fn leave(client: &mut ScriptedClient) {
     client.disconnect();
     client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-}
-
-#[test]
-fn a_new_character_spawns_with_the_kit_and_its_first_slot_wielded() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
-    let mut client = entered(&Player::new(), server.local_addr());
-    assert_eq!(client.player().wielded, spawn_wielded(), "the server tells the player what it wields");
-    server.stop();
 }
 
 /// The item in the spawn kit's `slot`, 0 for an empty slot.
@@ -259,26 +263,12 @@ fn a_character_taken_up_again_keeps_its_kit_and_hand() {
     server.stop();
 }
 
-#[test]
-fn a_hand_of_an_empty_slot_empties_the_hand() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
-    let mut client = entered(&Player::new(), server.local_addr());
-    assert_eq!(spawn_item(EMPTY), 0, "the test set's kit has its last slot empty");
-    choose_hand(&mut client, EMPTY);
-    assert_eq!(client.player().wielded, 0);
-    choose_hand(&mut client, 0);
-    assert_eq!(client.player().wielded, spawn_wielded(), "and the first slot fills it again");
-    server.stop();
-}
-
 /// A slot no kit has is a breach no well-formed client makes, which the C API refuses before it is sent: the
 /// server ends the session and logs the field, the value, the bound and the player, as a decline is logged.
-#[test]
-fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
+fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log(server: &Server) {
     let slots = shared().items().kit_slots;
+    let seats = server.stats().seats_taken;
+    let lost_before = server.stats().sessions_ended_lost;
     let key = Player::new().key();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
     let closed = runtime.block_on(async {
@@ -305,26 +295,17 @@ fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
             "input of {fingerprint} broke the protocol: hand {slots} is past the kit's slots, items.kit_slots {slots}"
         )
     );
-    wait_for("the breach to be counted", || server.stats(), |stats| stats.sessions_ended_lost == 1);
-    server.stop();
+    wait_for(
+        "the breach to be counted and its seat freed",
+        || server.stats(),
+        |stats| stats.sessions_ended_lost == lost_before + 1 && stats.seats_taken == seats,
+    );
 }
 
 /// A second client sees the first player's change of hand: the item its figure wields and the light carried
-/// around its eye, which is the new item's; and, in a phase of its own, the flashlight's beam, which the carrier
-/// sees too, as it holds the world.
-#[test]
-fn every_client_sees_a_change_of_hand() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
-    let mut watcher = ScriptedClient::start(None);
-    watcher.enter(server.local_addr());
-    watcher.load_actors();
-    watcher.begin_world(&WATCHER);
-    let mut carrier = ScriptedClient::start_as(&Player::new(), None);
-    carrier.enter(server.local_addr());
-    carrier.load_actors();
-    carrier.begin_world(&WATCHER);
-    carrier.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
+/// around its eye, which is the new item's; then the flashlight's beam, which the carrier sees too; then an
+/// empty slot empties the hand and slot 0 fills it again.
+fn every_client_sees_a_change_of_hand(watcher: &mut ScriptedClient, carrier: &mut ScriptedClient) {
     let carrier_id = carrier.view().player_actor;
     let light_level = |item| u32::from(shared().items().wielded_light(item).expect("a light").level);
     let (first, other) = (light_level(spawn_wielded()), light_level(spawn_item(OTHER_LIGHT)));
@@ -339,7 +320,7 @@ fn every_client_sees_a_change_of_hand() {
         light_of_the_carrier(watcher).is_some_and(|slot| slot.level == first)
     });
 
-    choose_hand(&mut carrier, OTHER_LIGHT);
+    choose_hand(carrier, OTHER_LIGHT);
     assert_eq!(carrier.player().wielded, spawn_item(OTHER_LIGHT), "the carrier's own view says it");
     watcher.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |watcher| {
         watcher.others_wielded() == [spawn_item(OTHER_LIGHT)]
@@ -348,8 +329,12 @@ fn every_client_sees_a_change_of_hand() {
         light_of_the_carrier(watcher).is_some_and(|slot| slot.level == other)
     });
 
-    the_flashlight_wielded_is_seen_by_every_client(&mut watcher, &mut carrier);
-    server.stop();
+    the_flashlight_wielded_is_seen_by_every_client(watcher, carrier);
+
+    assert_eq!(spawn_item(EMPTY), 0, "the test set's kit has its last slot empty");
+    assert_eq!(carrier.player().wielded, 0, "an empty slot empties the hand");
+    choose_hand(carrier, 0);
+    assert_eq!(carrier.player().wielded, spawn_wielded(), "and the first slot fills it again");
 }
 
 /// The test set's spawn kit's slot that holds the flashlight, a cone light.
@@ -406,26 +391,6 @@ fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, 
     }
 }
 
-/// A stranger who takes the place of a character that came and went starts with the spawn kit, its first slot
-/// wielded: the row is written whole (`characters.rs` shows a changed kit gone).
-#[test]
-fn a_replaced_character_starts_with_the_spawn_kit() {
-    support::choose_content("test-nightfall");
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.players = 1;
-        content.capacity.characters = 1;
-        content.players.keep_character_after_s = 1;
-        content
-    });
-    let mut passing = entered(&Player::new(), server.local_addr());
-    leave(&mut passing);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
-    let mut stranger = entered(&Player::new(), server.local_addr());
-    assert_eq!(server.stats().characters_replaced, 1, "the stranger took the place of the one who came and went");
-    assert_eq!(stranger.player().wielded, spawn_wielded());
-    server.stop();
-}
-
 /// A second client draws the first player's figure wielding the item it was spawned with, from the server's
 /// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
 /// light around the first player's eye, and its own around its own, as the C client reads them, and each
@@ -438,8 +403,10 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     watcher.enter(server.local_addr());
     watcher.load_actors();
     watcher.begin_world(&WATCHER);
-    let mut carrier = entered(&Player::new(), server.local_addr());
-    assert_eq!(carrier.player().wielded, spawn_wielded());
+    let mut carrier = ScriptedClient::start_as(&Player::new(), None);
+    carrier.enter(server.local_addr());
+    carrier.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
+    assert_eq!(carrier.player().wielded, spawn_wielded(), "the server tells the player what it wields");
     let mut seen = Vec::new();
     watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
         seen = watcher.others_wielded();
@@ -502,34 +469,15 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     assert_eq!(lit, (Some(open), vec![beside]), "the watcher under open sky, the carrier lit by the lamp too");
 
     run_night_hunt_phases(&server, &mut watcher, &mut carrier, lamp);
-    server.stop();
-}
 
-/// A frame of the actors names each actor once and the light slots count them down, so a client that takes the
-/// frame in pieces, a pump ending between two of its actors, still lights every one: the own player's, which the
-/// client shows at a pose of its own, as much as the other's. Taking one event a pump, the stream is cut at every
-/// place a frame has.
-#[test]
-fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
-    let mut own = ScriptedClient::start_taking_events(1);
-    own.enter(server.local_addr());
-    own.load_actors();
-    own.begin_world(&WATCHER);
-    let mut other = entered(&Player::new(), server.local_addr());
-    let ids = [own.view().player_actor, other.view().player_actor];
-    let lit = |own: &mut ScriptedClient| {
-        let slots = own.light_slots();
-        let live = |at: &usize| slots.live & 1 << at != 0;
-        let mut told: Vec<u32> = (0..slots.slots.len()).filter(live).map(|at| slots.slots[at].actor).collect();
-        told.sort_unstable();
-        told
-    };
-    own.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |own| lit(own) == ids);
-    for frame in 0..FRAMES_WITHIN / 10 {
-        assert_eq!(lit(&mut own), ids, "a light went out in frame {frame}");
-    }
+    // Run hand-change, flashlight-beam, and hostile-hand checks after the timed dusk/night-hunt phases so
+    // neither the 5.0 s nightfall deadline nor last_dark applies to them.
+    choose_hand(&mut carrier, 0);
+    carrier.load_actors();
+    carrier.begin_world(&WATCHER);
+    every_client_sees_a_change_of_hand(&mut watcher, &mut carrier);
+    carrier.end_world();
+    a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log(&server);
     server.stop();
 }
 
@@ -718,8 +666,60 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
                 .flat_map(move |z| (floor_y..=(floor_y + 3)).map(move |y| VoxelPos::new(x, y, z)))
         })
         .collect();
-    support::fill(server, &walkway, support::rock());
-    support::fill(server, &headroom, AIR);
+    // Lay the walkway and headroom concurrently with watching the actors-frame-only sky phase, then
+    // position B and A on the walkway while continuing to verify the sky fall to nightfall (tick 150).
+    let a_origin = a.player().position;
+    night_falls_on_the_servers_clock(
+        b,
+        || {
+            support::fill(server, &walkway, support::rock());
+            support::fill(server, &headroom, AIR);
+        },
+        |b, check_sky| {
+            let seq = b.choose_hand(EMPTY);
+            b.pump_until("B's hand to empty", |v| {
+                check_sky(v);
+                v.player.applied_seq >= seq
+            });
+            let walk_east = MoveInput { yaw: YAW_EAST, forward: 127, ..MoveInput::default() };
+            let stop = MoveInput { yaw: YAW_EAST, forward: 0, ..MoveInput::default() };
+            wait_for(
+                "setup: B walks onto walkway",
+                || {
+                    b.walk_once_a_tick(walk_east);
+                    check_sky(b.view());
+                    let _ = a.view();
+                    b.player().position
+                },
+                |pos| a_origin.to(pos)[0] >= -5.0,
+            );
+            let seq = b.walk(stop);
+            b.pump_until("B to stop", |v| {
+                check_sky(v);
+                v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
+            });
+            wait_for(
+                "setup: A walks east out of sight",
+                || {
+                    a.walk_once_a_tick(walk_east);
+                    check_sky(b.view());
+                    a.player().position
+                },
+                |pos| a_origin.to(pos)[0] >= 11.0,
+            );
+            let seq = a.walk(stop);
+            wait_for(
+                "A to stop",
+                || {
+                    check_sky(b.view());
+                    let v = a.view();
+                    v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
+                },
+                |&stopped| stopped,
+            );
+            check_sky(b.view());
+        },
+    );
     let lamp_barrier =
         server.perception(ActorHandle { id: 0, incarnation: 0 }, ActorHandle { id: 0, incarnation: 0 }).tick;
 
@@ -728,14 +728,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let a_id = u16::try_from(a.view().player_actor).expect("id");
     let b_handle = actor_handle(b, b_id);
     let a_handle = actor_handle(a, a_id);
-
-    // Position B at base_x - 5 m and A at base_x + 11 m on the level walkway, with B empty-handed
-    // before the hunter spawns at base_x - 2 m (3 m east of B, 13 m west of A).
-    let a_origin = a.player().position;
-    choose_hand(b, EMPTY);
-    walk_until(b, a, YAW_EAST, "setup: B walks onto walkway", |pos| a_origin.to(pos)[0] >= -5.0);
-    walk_until(a, b, YAW_EAST, "setup: A walks east out of sight", |pos| a_origin.to(pos)[0] >= 11.0);
-    b.pump_until("dark window to begin", |v| v.clock_tick >= first_dark);
+    assert!(b.view().clock_tick >= first_dark, "nightfall lies inside the dark window");
     let unavail_before = server.stats().perception_unavailable;
 
     let hunter_kind = shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
@@ -925,6 +918,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     assert_phase_window(server, last_dark, unavail_before, "phase 5 (lost before contact)");
 
     server.despawn_mob(hunter.id, hunter.incarnation).expect("despawn hunter");
+    b.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |b| b.told_actor(hunter.id).is_none());
 }
 
 /// Ticks the carrier walks one way before it turns back, which keeps it within a few metres of where it

@@ -118,11 +118,10 @@ impl Pumped {
     }
 }
 
-#[test]
-fn a_chunk_let_go_is_followed_no_longer() {
-    name_server_groups();
-    let server = start_server(TICK_HZ, None);
-    let mut client = joined(&server, &SPEC);
+/// Letting go of a chunk stops the server following it or sending its edits, and wanting it again delivers
+/// its current state; runs as a phase of
+/// `a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothing`.
+fn a_chunk_let_go_is_followed_no_longer(server: &Server, client: &mut ScriptedClient) {
     let (kept, gone) = (ChunkPos::new(0, 0, 0), ChunkPos::new(4, 0, 0));
     client.want(kept);
     client.want(gone);
@@ -167,6 +166,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     name_server_groups();
     let server = start_server(TICK_HZ, None);
     let mut walker = Pumped { client: joined(&server, &SPEC), pumps: 0, allocations: 0, most: Most::default() };
+    a_chunk_let_go_is_followed_no_longer(&server, &mut walker.client);
     walker.client.look_from(START, VIEW_DISTANCE);
     let world = walker.until_the_view_distance_is_there("the first view distance");
     assert!(
@@ -180,6 +180,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     (walker.pumps, walker.allocations) = (0, 0);
     let owners_before = (group_allocations(Group::Sim), group_allocations(Group::Generation));
     let served_before = server.stats().chunks_served;
+    let let_go_before = walker.client.view().world.chunks_let_go;
     let walking = Stopwatch::start();
 
     // A walk: each step waits for all within the view distance.
@@ -189,7 +190,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     }
     let walk_took = walking.wall();
     walk_took.report("interest.walk.seconds");
-    let let_go_walking = walker.client.view().world.chunks_let_go;
+    let let_go_walking = walker.client.view().world.chunks_let_go - let_go_before;
     // A run: the held volume is centred anew before its chunks arrive, so chunks are let go while
     // they are on their way, and their answers arrive for nobody.
     for leap in 1..=LEAPS {
@@ -208,7 +209,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
         walker.pumps,
         walker.allocations,
         walker.most,
-        world.chunks_let_go,
+        world.chunks_let_go - let_go_before,
         world.jobs_orphaned,
         stats.chunks_served - served_before,
         stats.answers_dropped,
