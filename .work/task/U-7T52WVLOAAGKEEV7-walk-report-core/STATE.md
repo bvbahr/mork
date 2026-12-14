@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MTZREF7D7WPMUOWO
 owner:
   - BR
@@ -72,10 +72,11 @@ Ready for re-review after addressing review findings.
 - merged as db5940b3: CI 49303589221 green (check 29 s, analysis 31 s, suite 121 s); measured run on 51e9a62e 115 s of 151 s (other CPU 3.1/2.7 %); carbon review fix-first, fixed in c4740e1d; merged tree check 42 s, analysis 34 s, test 140 s (build host loaded)
 
 ## Harvest
-- [ ] perf: no performance surface; `WalkReport` is an inline fixed-size struct in `CoreApi` (zero heap allocation, `D-PSG42SGCEEZ762OS`), `observe` does one `u64` tick check per pump/walk, and formatting runs once at visit/window end into fixed stack buffers (`MORK_WALK_REPORT_BYTES`, `MORK_BUILDS_REPORT_BYTES`).
+- [x] perf: no performance surface (nothing to record; measured suite 115 s); `WalkReport` is an inline fixed-size struct in `CoreApi` (zero heap allocation, `D-PSG42SGCEEZ762OS`), `observe` does one `u64` tick check per pump/walk, and formatting runs once at visit/window end into fixed stack buffers (`MORK_WALK_REPORT_BYTES`, `MORK_BUILDS_REPORT_BYTES`).
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 moved walk report and build rollup/formatting into core behind C API (`mork_core_walk_report`, `mork_core_builds_report`, `MorkBuildRollup`), reconciled `report_window`, added agreement tests and `PILLARS.md` rows; check (7 s), analysis (16 s), and test (87 s) all green.
 - 2026-12-14 review (`mork.walk-report-core-review.01M9TDPX3YMHDXNWRNZASD5Q0H.9.md`, fix first: 0 Must, 1 Should, 2 Nits) addressed: passed `<root>/scripts/...` as `$0` in both agreement-test `bash -euc` calls, reset `walk_report` in `CoreApi::connect` as well as `Event::Connected`, and narrowed `WalkReport` and its methods to `pub(crate)`; check (25 s), analysis (31 s), and test (153 s unmeasured) all green.
+- 2026-12-14 phase execute → finalize
