@@ -36,10 +36,11 @@ in series.
 
 
 ## Next
-Plan approved with changes by carbon (re-review); neon implements both cuts on task/check-speed (herder task check-speed-cuts), with a temporary branch-only cold-cache CI commit. Owner sheet /opt/coding/share/mork/drive-calls/2026-12-14-check-speed.ask.json asks whether ~51 s closes the task.
+Owner chose split-now and asked to rethink where shellcheck runs (merge-time) and whether the harness belongs in shell. Opus designer writes /scratch/agent1/mork/U-ZKIHKPRSIUMY22VY-design/DESIGN.md; carbon reviews it. Neon's cuts 1-2 on task/check-speed continue meanwhile and land as the first step.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Owner on sheet 2026-12-14-check-speed (11:58Z): split-now, not close at ~51 s. Comment: shellcheck once per PR/merge is enough; is shell the proper place for these checks, re-think the implementation.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
