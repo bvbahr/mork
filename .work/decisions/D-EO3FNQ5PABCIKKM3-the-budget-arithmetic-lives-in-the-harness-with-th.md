@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you change the suite's or check's time budget or how a step is timed
@@ -15,7 +16,7 @@ refs:
 task/harness-language's design first left the budget arithmetic (what a run took of its budget, and whether it went over) in budget.sh and moved only the verdicts into the harness. The suite's judgement needs took and over between its void and its fail verdicts.
 
 ## Decision
-The budget arithmetic moved into the harness with the verdicts (`harness budget`), so the step runner and the judge hold one copy. budget.sh keeps the step runner (run_step, step, drawn_step, prepare, and budget_hold, one call of `harness budget`, with budget_finish), the fd 9 wrappers (budget_lock_shared, budget_lock_exclusive, budget_wait_quiet, budget_run_wait) and budget_run_measures, whose lists are bundle-run.sh's until step 3.
+The budget arithmetic moved into the harness with the verdicts (`harness budget`), so the step runner and the judge hold one copy. `scripts/budget.sh` keeps the step runner (calling `harness budget` once to judge a run), the fd 9 lock and wait wrappers, and the measurement-run wrapper whose lists remain `scripts/bundle-run.sh`'s until step 3.
 
 ## Why
 Left in shell, the rule would have had a second copy in the harness's judge, or the judge would have called back into the shell for it. One rule in one place outweighs keeping a sum in shell.

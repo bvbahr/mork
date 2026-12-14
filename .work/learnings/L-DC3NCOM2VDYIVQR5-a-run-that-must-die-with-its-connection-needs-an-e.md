@@ -5,6 +5,7 @@ read_if:
   - a server outlives the script or connection that started it
 refs:
   - scripts/bundle-run.sh
+  - scripts/env.sh#kill_tree
 ---
 
 # L-DC3NCOM2VDYIVQR5 A run that must die with its connection needs an explicit process-tree kill

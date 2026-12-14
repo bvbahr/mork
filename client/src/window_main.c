@@ -119,7 +119,7 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
-    /* What the walk came to, for the runs that judge it (walk_report.h). */
+    /* What the walk and predicted builds came to, for the runs that judge them (walk_report.h). */
     WalkReport walk_report;
     /* The mode the player moves in as last said (say_mode). */
     MorkMovementMode mode_said;

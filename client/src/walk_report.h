@@ -6,17 +6,18 @@
 
 #include "mork_core.h"
 
-/* What a scripted player's walk came to over a visit, for the runs that judge the cost of walking
-   predicted (frame-players.sh `walk`): the server's own word of where the player went, and the
-   replays counted before the player first moved and after, so that a run whose player stood still,
-   or whose replays were never compared, shows it. The moving part is read from the first word that
-   tells the player at a speed (MORK_WALK_MOVING_SPEED), the stationary part is everything before;
-   a visit that walks on, as a script's does, has no stationary part after. Reads the view only;
-   counts nothing on its own. */
+/* What a scripted player's walk and predicted builds came to over a visit, for the runs that judge
+   the cost of walking and building predicted (frame-players.sh `walk` and `eyes`): the server's
+   own word of where the player went, the replays counted before the player first moved and after
+   (so that a run whose player stood still, or whose replays were never compared, shows it), and
+   the predicted-builds summary line (`walk_report_builds_text`). The moving part is read from the
+   first word that tells the player at a speed (MORK_WALK_MOVING_SPEED), the stationary part is
+   everything before; a visit that walks on, as a script's does, has no stationary part after.
+   Reads the view only; counts nothing on its own. */
 
 /* The longest the report's text is, both lines. */
 constexpr size_t WALK_REPORT_TEXT = 1024;
-/* The longest the predicted-builds summary line is (549 B at UINT64_MAX/UINT32_MAX + NUL). */
+/* The longest the predicted-builds summary line is, with its end; walk_report_test.c holds the bound. */
 constexpr size_t WALK_REPORT_BUILDS_TEXT = 640;
 
 typedef struct WalkReport {

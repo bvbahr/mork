@@ -310,8 +310,8 @@ Drawn terrain:
   read while the table moves, or every mesh header would carry the whole list.
 - The voxel list in every chunk slot's header: widens thousands of headers for a handful of slots.
 - Drawing the guess as separate geometry over the chunk mesh: cannot hide a broken block.
-- Predicted column tops for sky light: a second writer of tops, against D-DN5S2O3ILYK6OQWP; asked of
-  the owner after play (STATE).
+- Predicted column tops for sky light: a second writer of tops, against D-DN5S2O3ILYK6OQWP; the owner
+  ruled `keep-server-tops` on sheet `2026-12-14-predict-build` (STATE).
 
 ## Risks & open questions
 

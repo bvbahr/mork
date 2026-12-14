@@ -200,7 +200,8 @@ impl Walking {
     }
 
     /// Syncs the replica's shown slots with the entries currently writing the view, and updates the
-    /// shown-slot high-water mark and wait counts in `MorkBuildCounts`.
+    /// shown-slot high-water mark, wait counts/durations, and overlay/remesh job counts in
+    /// `MorkBuildCounts`.
     pub fn sync_overlays(&mut self, replica: &mut Replica) {
         self.predictor.sync_overlays(replica);
         let waits = replica.shown_slot_waits();

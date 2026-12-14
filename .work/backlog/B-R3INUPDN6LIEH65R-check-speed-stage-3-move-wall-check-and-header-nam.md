@@ -11,4 +11,4 @@ Performance work. The owner's check-implementation=shell-steps-rust-parsers (she
 They are subcommands of tools/harness, check.sh and analysis.sh prepare the harness build and reach it through MORK_HARNESS, the awk is deleted, and the check's times are shown before and after.
 
 ## Notes
-TODO
+- Overarching review 51, finding 4: register standalone pool-interrupt cleanup (stop_on_exit / signal trap) for background analyzer jobs in scripts/lint-c.sh and scripts/lint-shell.sh, and reap the remaining process substitutions (diff <(...) <(...) in scripts/lint-shell.sh and done < <(git ls-files ...) in scripts/wall-check.sh before wall-check moves to Rust).
