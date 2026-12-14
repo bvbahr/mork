@@ -47,6 +47,7 @@
 #include "ui_window.h"
 #include "visit.h"
 #include "walk.h"
+#include "walk_report.h"
 #include "world_target.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
@@ -118,6 +119,8 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
+    /* What the walk came to, for the runs that judge it (walk_report.h). */
+    WalkReport walk_report;
     /* The mode the player moves in as last said (say_mode). */
     MorkMovementMode mode_said;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
@@ -1247,6 +1250,7 @@ static void frame(void)
         return;
     }
     say_mode(view);
+    walk_report_observe(&app.walk_report, view);
     const MorkView *in_world = playing(view) ? view : nullptr;
     act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
     free_pointer_for_ui();
@@ -1326,6 +1330,18 @@ static void frame(void)
     }
 }
 
+/* What the player's walk came to over the visit, on the log's lines (walk_report.h). */
+static void report_walk(void)
+{
+    char text[WALK_REPORT_TEXT];
+    if (walk_report_text(&app.walk_report, text, sizeof text) == 0) {
+        fprintf(stderr, "the walk's report did not fit its text\n");
+        return;
+    }
+    fputs(text, stdout);
+    fflush(stdout);
+}
+
 static void cleanup(void)
 {
     bool not_started = app.host.core == nullptr;
@@ -1342,6 +1358,7 @@ static void cleanup(void)
         if (view != nullptr) {
             report_queue(&view->workers);
         }
+        report_walk();
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);

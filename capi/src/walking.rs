@@ -83,6 +83,12 @@ impl Walking {
         *self = Self::new();
     }
 
+    /// Clears the replay counters and high-waters at a measured window's start, keeping the ring and horizon.
+    #[cfg(feature = "test-inputs")]
+    pub fn clear_counts(&mut self) {
+        self.predictor.clear_counts();
+    }
+
     /// The server tells the player is an actor of `kind`, whose habitus its steps are of.
     pub fn hear_kind(&mut self, kind: u8) {
         self.kind = Some(kind);

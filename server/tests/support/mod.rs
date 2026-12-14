@@ -888,6 +888,11 @@ impl ScriptedClient {
         self.core().ignore_actors(ignore);
     }
 
+    /// Clears the predictor's counters and high-waters at the start of a measured leg, keeping its ring and horizon.
+    pub fn clear_prediction_counts(&mut self) {
+        self.core().clear_prediction_counts();
+    }
+
     pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }

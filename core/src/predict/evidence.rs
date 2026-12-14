@@ -70,7 +70,7 @@ impl BitOr for Manoeuvres {
 
 /// Metres a second under which the player is at rest, and over which it is moving.
 const REST_SPEED: f32 = 0.05;
-const MOVING_SPEED: f32 = 0.5;
+pub const MOVING_SPEED: f32 = 0.5;
 /// How far the route must travel to have travelled, in metres.
 const TRAVEL_METRES: f64 = 1.0;
 /// The least rise between two ticks, grounded at both, that is a step up a ledge, in metres.

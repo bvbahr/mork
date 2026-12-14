@@ -313,7 +313,7 @@ frames_judge() {
     fi
 
     cat "$2"
-    grep -E '^(display|window|actors|check): ' "$frames_client_log" || true
+    grep -E '^(display|window|actors|check|walk moving|walk stationary): ' "$frames_client_log" || true
     grep -F -- "$frames_reported
 $frames_reported_on_work
 $frames_exposure" "$frames_client_log" || true
@@ -327,7 +327,8 @@ $frames_exposure" "$frames_client_log" || true
 # frames_gates <name>: the gates frames_run's frames must pass once its verdict has not voided it; each that
 # does not fails the run (frames_fail): every line the run reports is there, its memory at exit as the
 # harness reads it, the GPU timed its frames, on a real display the frames came as their sync says, and
-# every viewpoint was shot while the session was held (frames_held).
+# every viewpoint was shot while the session was held (frames_held); then those of the run's own script,
+# its function `frames_run_gates <name>` when it defines one.
 frames_gates() {
     [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
     frames_wanted_all=$frames_reported
@@ -378,6 +379,8 @@ $frames_exposure" ;;
     fi
     frames_held
     [ "${frames_check:-0}" != 1 ] || frames_checked
+    # The gates of the run itself, when its script defines them.
+    ! declare -F frames_run_gates > /dev/null || frames_run_gates "$1"
 }
 
 # frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last

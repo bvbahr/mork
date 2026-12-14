@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The eight players' frame, two parts of the measured scenarios (scenarios.sh), `frame-players.sh <players|eyes>`
-# (and the beam runs below, which are no part of them):
+# (and the beam runs and the walk run below, which are no part of them):
 # the server's eight seats taken on content/sets/players.ts's roof, seven by headless players each moving its
 # own way, walking, stepping sideways, backing away, jumping or building, and the eighth by the windowed client.
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
@@ -10,6 +10,12 @@
 # (frames.sh).
 # Neither judges the join, as frame-unsynced does: the windowed client joins as the seven seats load the same world
 # on the same machine, so its join measures their load as much as its own.
+# `walk` is `eyes` with the windowed player walking where the seats do instead of building, so that what the
+# frame is made of is the walk predicted: its stamp and replay in `actors-script` (the C walk's `play_step`,
+# which holds the walk's preparation and the pose it shows at the end of the frame) and the rebase in `pump`
+# (`show_own_word`), the frame whole in `frame`. It is a measurement of the prediction's cost with no budget
+# of its own, the standing frame's budgets applying to its frame as they do to eyes', and no scenario holds it
+# (frames_walk_gates, below, rejects a run whose player did not walk).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -31,6 +37,27 @@ frames_seats=(
     "--place-every 24 --break-every 33"
     "--place-every 27 --break-every 39"
 )
+# frames_walk_gates: what a `walk` run must show on top of the frames' own gates (frames_gates): that the windowed
+# player walked, by the server's own word of it, and that the walk's replays were compared while it did, not the
+# seats' totals, and that the rows the walk is charged in were counted on the frames it walked.
+frames_walk_gates() {
+    frames_walk_moving=$(grep -m1 '^walk moving: ' "$frames_client_log" || true)
+    [ -n "$frames_walk_moving" ] || frames_fail "the client reported no walk"
+    frames_walk_path=$(sed -nE 's/^walk moving: path ([0-9.]+) m .*/\1/p' <<< "$frames_walk_moving")
+    awk -v path="$frames_walk_path" -v least="$frames_walk_path_least_metres" 'BEGIN { exit !(path + 0 > least + 0) }' \
+        || frames_fail "the server's word has the player walk ${frames_walk_path:-no} m, at most $frames_walk_path_least_metres m: it stood still"
+    for frames_walk_count in comparable steps; do
+        frames_walk_n=$(sed -nE "s/.*, $frames_walk_count ([0-9]+),.*/\1/p" <<< "$frames_walk_moving")
+        [ "${frames_walk_n:-0}" -ge "$frames_walk_least" ] \
+            || frames_fail "the walk counted ${frames_walk_n:-0} $frames_walk_count while it moved, fewer than $frames_walk_least"
+    done
+    for frames_walk_row in pump actors-script frame; do
+        frames_walk_rows=$(awk -v name="$frames_walk_row" '$1 == "timing" && $2 == name { print $(NF - 1) }' "$frames_client_log")
+        [ "${frames_walk_rows:-0}" -ge "$frames_walk_least" ] \
+            || frames_fail "the $frames_walk_row row counted ${frames_walk_rows:-0} frames, fewer than the $frames_walk_least a walk of this visit takes"
+    done
+}
+
 case "${1:-}" in
     players) frames_run frame-players frame-players "$frames_standing_ticks" unsynced ;;
     eyes)
@@ -40,6 +67,18 @@ case "${1:-}" in
         # past the player's reach and finds nothing more to build at: at -0.2 it built once in every visit, at -0.18
         # in one visit of three. At -0.1 it built all visit in every run.
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
+        ;;
+    walk)
+        # As eyes, the windowed player walking the circle the seats walk (frames_seats' first), not building: it
+        # keeps the roof under it and its eyes where eyes' look down at, and holds its keys once the server has
+        # stepped it and it stands (walk.c). One a tick as the walk is sent, so that a visit of
+        # frames_standing_ticks has the replays it is judged by: at least a tenth of them compared over the walk,
+        # a tenth being what a join's first second and the circle's turns leave of a whole visit's ticks with room.
+        frames_eyes=1
+        frames_walk_least=$((frames_standing_ticks / 10))
+        frames_walk_path_least_metres=1
+        frames_run_gates() { frames_walk_gates; }
+        frames_run frame-walk frame-eyes "$frames_standing_ticks" unsynced --hold forward,turn-left --pace 0.3
         ;;
     beam-night)
         # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
@@ -67,5 +106,5 @@ case "${1:-}" in
         esac
         frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
         ;;
-    *) echo "usage: frame-players.sh players|eyes|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
+    *) echo "usage: frame-players.sh players|eyes|walk|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
 esac
