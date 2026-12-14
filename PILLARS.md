@@ -73,7 +73,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
 | `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |
 | `mise.toml` ↔ `mise-tasks/prerequisites.tsv`, `scripts/{build,env}.sh` | `tools/harness/tests/checkout.rs` setup test; `scripts/prune-builds-test.sh` checkout key |
-| `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{test,ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests; `windows-run` checks the staged binaries and test names |
+| `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{test,ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests (including check → analysis → test order); `windows-run` checks the staged binaries and test names |
 | `client/deps.pin` ↔ vendor sources; `client/*.txt` ↔ client includes and calls | `scripts/{deps,build,lint-c}.sh` |
 | `.config/{nextest.toml,test-targets.txt}` ↔ `server/tests/servers.txt` and server tests (including `world.rs`) | `tools/harness/src/suite_times.rs` world group test; `scripts/test.sh` ledger and CI suite-targets; `server/tests/support/ledger.rs` |
 | `.config/wall-windows.txt` ↔ tests | `scripts/{wall-check,wall-check-test}.sh` |
@@ -109,17 +109,21 @@ can go stale.
 
 ## Static analysis
 
-Each defect a tool can find is found before a test or a player finds it, so the check runs in CI,
-which is the gate (`mise-tasks/check`, `.github/workflows/ci.yml`), and before each commit in a
-clone that enables the hook (`.githooks/pre-commit`, whose header says how). It has a time budget,
-enforced where it runs, because a check that is slow gets skipped.
+Each defect a tool can find is found before a test or a player finds it, so the check runs before
+each commit in a clone that enables the hook (`.githooks/pre-commit`, whose header says how) and in
+CI (`mise-tasks/check`, `.github/workflows/ci.yml`), and the whole-tree analysis runs in CI between
+the check and the tests (`mise-tasks/analysis`, available locally on demand). Both have time
+budgets (`CHECK_BUDGET_SECONDS`, `ANALYSIS_BUDGET_SECONDS`), enforced where they run: a slow check
+gets skipped, and the analysis's budget keeps the cycle lean so times stay visible and never rise by
+drift.
 
 What each language is held to is configured, not described: Rust in `Cargo.toml` and
 `clippy.toml`, TypeScript content in `content/tsconfig.json` and the JavaScript that remains (the
 evaluator, `tools/fixtures`) type-checked in `scripts/check.sh`, so that no JavaScript goes unchecked, C in `.clang-tidy`, `scripts/lint-c.sh` and the lists under `client/`, shell in
 `scripts/lint-shell.sh` (one shell, bash, failing on a failed pipeline head; git's recorded mode
-tells a script from a library, so a lost exec bit fails the check rather than skip the lint), CI by
-the tools `mise-tasks/check` runs. Memory safety is the reason `unsafe` and the C banned-function list exist:
+tells a script from a library, so a lost exec bit fails the check rather than skip the lint; its
+rules run in check and shellcheck in analysis), CI by the tools `mise-tasks/check`
+and `mise-tasks/analysis` run. Memory safety is the reason `unsafe` and the C banned-function list exist:
 Rust denies `unsafe` except in modules that say why at their top, and C has no type system to stop a
 bad call, so a list does. Third-party C is compiled apart and is not held to these.
 

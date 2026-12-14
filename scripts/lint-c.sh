@@ -1,40 +1,56 @@
 #!/usr/bin/env bash
-# Static analysis of the client's own C: no banned function, no unapproved system header, and
-# every source passes clang-tidy and compiles clean under strict warnings and gcc's static analyzer.
+# Static checks and analysis of the client's own C (PILLARS.md, "Static analysis"):
+#   rules     banned functions, approved headers, generated header, strict syntax-only compile,
+#             clang-tidy without clang-analyzer-*, and the ignored-result negative control
+#   analysis  full clang-tidy (.clang-tidy as configured) and gcc -fanalyzer over every TU
 # Third-party code (client/vendor, sokol) is not held to this.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
+
+mode=${1:-}
+if [ "$#" -ne 1 ] || { [ "$mode" != rules ] && [ "$mode" != analysis ]; }; then
+    echo "usage: lint-c.sh <rules|analysis>" >&2
+    exit 2
+fi
+
 cd "$here/client"
 
 sources=(src/*.c)
-all_files=$(ls src/*.c src/*.h)
 failed=0
 
 # Names of a list file without its comments and blank lines.
 entries() { grep -v -e '^#' -e '^$' "$1"; }
 
-for name in $(entries banned-functions.txt); do
-    # shellcheck disable=SC2086 # all_files is a list of paths without spaces
-    if grep -nE "(^|[^A-Za-z0-9_])${name}[[:space:]]*\(" $all_files; then
-        echo "lint-c: $name is banned (client/banned-functions.txt)" >&2
+if [ "$mode" = rules ]; then
+    all_files=$(ls src/*.c src/*.h)
+    for name in $(entries banned-functions.txt); do
+        # shellcheck disable=SC2086 # all_files is a list of paths without spaces
+        if grep -nE "(^|[^A-Za-z0-9_])${name}[[:space:]]*\(" $all_files; then
+            echo "lint-c: $name is banned (client/banned-functions.txt)" >&2
+            failed=1
+        fi
+    done
+
+    # Every angle-bracket include that approved-headers.txt does not list.
+    approved=$(entries approved-headers.txt)
+    # shellcheck disable=SC2086
+    unapproved=$(grep -ho '^#[[:space:]]*include <[^>]*>' $all_files | sed 's/.*<\(.*\)>/\1/' | sort -u \
+        | grep -vxF "$approved" || true)
+    for header in $unapproved; do
+        echo "lint-c: <$header> is not approved (client/approved-headers.txt)" >&2
         failed=1
-    fi
-done
+    done
+    [ "$failed" -eq 0 ] || exit 1
 
-# Every angle-bracket include that approved-headers.txt does not list.
-approved=$(entries approved-headers.txt)
-# shellcheck disable=SC2086
-unapproved=$(grep -ho '^#[[:space:]]*include <[^>]*>' $all_files | sed 's/.*<\(.*\)>/\1/' | sort -u \
-    | grep -vxF "$approved" || true)
-for header in $unapproved; do
-    echo "lint-c: <$header> is not approved (client/approved-headers.txt)" >&2
-    failed=1
-done
-[ "$failed" -eq 0 ] || exit 1
+    "$here/scripts/header.sh"
+fi
 
-"$here/scripts/header.sh"
 "$here/scripts/deps.sh"
+if [ ! -s "$include_dir/mork_core.h" ]; then
+    echo "lint-c: $include_dir/mork_core.h is missing or empty; run scripts/header.sh first" >&2
+    exit 1
+fi
 sokol=$(dep_dir sokol) luau=$(dep_dir luau) dcimgui=$(dep_dir dcimgui) tlsf=$(dep_dir tlsf)
 flags=(-std=c23 -DSOKOL_GLCORE -Isrc -isystem "$sokol" -isystem "$sokol/util" -isystem "$luau/VM/include"
        -isystem "$luau/Compiler/include" -isystem "$dcimgui/src" -isystem "$tlsf")
@@ -53,12 +69,12 @@ if [ "$magic" = '#!' ]; then
     fi
 fi
 # Keep gcc's checks on the generated API, but hold only our own sources and headers to clang-tidy.
-# Run both analyzers in one parallel pool, largest translation units first, so the heaviest files
+# Run both tools in one parallel pool, largest translation units first, so the heaviest files
 # start together instead of sitting alone at the tail of two separate barriers. Each job holds its
-# output and status in a file and reports in order once all finish, as lint-shell.sh does. GCC's
-# analyzer runs after parsing, so compile to nowhere.
+# output and status in a file and reports in order once all finish, as lint-shell.sh does.
 jobs=$(nproc)
 mapfile -t by_size < <(stat -c '%s %n' "${sources[@]}" | sort -rn | cut -d' ' -f2-)
+wait "$!"
 [ "${#by_size[@]}" -eq "${#sources[@]}" ]
 reports=$(mktemp -d)
 remove_on_exit "$reports"
@@ -73,8 +89,16 @@ run_slot() {
     } &
 }
 for source in "${by_size[@]}"; do
-    run_slot "$clang_tidy" --quiet "$source" -- "${flags[@]}" -isystem "$include_dir"
-    run_slot gcc "${flags[@]}" -I"$include_dir" -Wall -Wextra -Wpedantic -Werror -fanalyzer -c -o /dev/null "$source"
+    if [ "$mode" = rules ]; then
+        # .clang-tidy stays the one list of checks; subtracting clang-analyzer-* keeps the cheap
+        # bugprone and cert rules per commit without maintaining a second list.
+        run_slot "$clang_tidy" --quiet --checks=-clang-analyzer-* "$source" -- "${flags[@]}" -isystem "$include_dir"
+        run_slot gcc "${flags[@]}" -I"$include_dir" -Wall -Wextra -Wpedantic -Werror -fsyntax-only "$source"
+    else
+        run_slot "$clang_tidy" --quiet "$source" -- "${flags[@]}" -isystem "$include_dir"
+        # GCC's analyzer runs after parsing, so compile to nowhere.
+        run_slot gcc "${flags[@]}" -I"$include_dir" -Wall -Wextra -Wpedantic -Werror -fanalyzer -c -o /dev/null "$source"
+    fi
 done
 wait
 for ((i = 0; i < job_index; i++)); do
@@ -83,16 +107,18 @@ for ((i = 0; i < job_index; i++)); do
 done
 [ "$failed" -eq 0 ] || exit 1
 
-# Negative control: a client that ignores an error must not compile, and for that reason, or the
-# attribute checked above in the header protects nothing.
-ignored='#include "mork_core.h"
+if [ "$mode" = rules ]; then
+    # Negative control: a client that ignores an error must not compile, and for that reason, or the
+    # attribute checked above in the header protects nothing.
+    ignored='#include "mork_core.h"
 void f(MorkCore *core) { mork_core_connect(core, "127.0.0.1:1"); }'
-if diagnostics=$(printf '%s\n' "$ignored" | gcc -std=c23 -Wall -Wextra -Werror -I"$include_dir" -x c -c - -o /dev/null 2>&1); then
-    echo "lint-c: ignoring a mork_core_connect result compiled; MORK_NODISCARD does not bite" >&2
-    exit 1
-fi
-if ! command grep -qF 'ignoring return value' <<< "$diagnostics"; then
-    echo "lint-c: the ignored-result snippet failed for another reason:" >&2
-    echo "$diagnostics" >&2
-    exit 1
+    if diagnostics=$(printf '%s\n' "$ignored" | gcc -std=c23 -Wall -Wextra -Werror -I"$include_dir" -x c -c - -o /dev/null 2>&1); then
+        echo "lint-c: ignoring a mork_core_connect result compiled; MORK_NODISCARD does not bite" >&2
+        exit 1
+    fi
+    if ! command grep -qF 'ignoring return value' <<< "$diagnostics"; then
+        echo "lint-c: the ignored-result snippet failed for another reason:" >&2
+        echo "$diagnostics" >&2
+        exit 1
+    fi
 fi

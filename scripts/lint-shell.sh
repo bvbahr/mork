@@ -7,10 +7,18 @@
 #   a library  100644, sourced by scripts, never run; `# shellcheck shell=bash` first
 #   data       mise-tasks/prerequisites.tsv, the one data file
 # A script whose mode git lost would neither run nor be linted, and fails here instead of silently.
-# Then every script and every library is linted by shellcheck.
+#   rules     the mode gate and one-shell lines (per-commit check)
+#   analysis  weighted shellcheck -x over every script and library (CI analysis)
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
+
+mode=${1:-}
+if [ "$#" -ne 1 ] || { [ "$mode" != rules ] && [ "$mode" != analysis ]; }; then
+    echo "usage: lint-shell.sh <rules|analysis>" >&2
+    exit 2
+fi
+
 cd "$here"
 
 data=mise-tasks/prerequisites.tsv
@@ -33,25 +41,32 @@ script_opens() {
 listed=$(git ls-files -s scripts mise-tasks .githooks)
 linted=()
 libs=()
-while read -r mode _ _ path; do
+while read -r mode_bits _ _ path; do
     [ "$path" != "$data" ] || continue
-    first=$(head -n 1 "$path")
-    case $mode in
-        100755)
-            [ "$first" = "#!/usr/bin/env bash" ] || fail "$path is a script (100755) whose first line is not #!/usr/bin/env bash"
-            script_opens "$path" || fail "$path is a script whose first commands are not set -euo pipefail and shopt -s inherit_errexit"
-            ;;
-        100644)
-            case $first in
-                "# shellcheck shell=bash"*) ;;
-                *) fail "$path is a library (100644) whose first line is not # shellcheck shell=bash; a script is 100755" ;;
-            esac
-            libs+=("$path")
-            ;;
-        *) fail "$path has mode $mode: a script is 100755, a library 100644" ;;
-    esac
-    linted+=("$path")
+    if [ "$mode" = rules ]; then
+        first=$(head -n 1 "$path")
+        case $mode_bits in
+            100755)
+                [ "$first" = "#!/usr/bin/env bash" ] || fail "$path is a script (100755) whose first line is not #!/usr/bin/env bash"
+                script_opens "$path" || fail "$path is a script whose first commands are not set -euo pipefail and shopt -s inherit_errexit"
+                ;;
+            100644)
+                case $first in
+                    "# shellcheck shell=bash"*) ;;
+                    *) fail "$path is a library (100644) whose first line is not # shellcheck shell=bash; a script is 100755" ;;
+                esac
+                ;;
+            *) fail "$path has mode $mode_bits: a script is 100755, a library 100644" ;;
+        esac
+    else
+        [ "$mode_bits" != 100644 ] || libs+=("$path")
+        linted+=("$path")
+    fi
 done <<< "$listed"
+
+if [ "$mode" = rules ]; then
+    exit "$failed"
+fi
 
 # Under -x, shellcheck re-parses every library a file sources, which dominates its cost; weighting
 # by own bytes alone would treat leaf libraries as heavy and skew batches. Splitting into batches

@@ -25,10 +25,7 @@
 # run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
 # a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
 # and that a trial run from a bundle leaves its results archive however it ended, keys left out
-# (trial.sh); that the size trend records each archive once, by its commit (sizes.sh); and that a
-# check's lanes run side by side, count the one step's time, report in the lanes' order, fail the step
-# when one fails without stopping the others, and are ended with all they started on an interrupt
-# (budget.sh's together).
+# (trial.sh); and that the size trend records each archive once, by its commit (sizes.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -995,85 +992,5 @@ fi
 : > "$target_checkout/stray"
 measured_with 2 "a run in a checkout with a file of its own" 0 \
     "suite-measure: not started: $target_checkout has changes of its own, so nothing is measured"
-
-# Lanes (budget.sh's together). Each case runs in a shell of its own, given budget.sh's own `$0` for
-# `here`, with errexit on as a script's steps have it, which a call under `||` would turn off. The
-# lanes wait on each other's files, so that lanes run in turn never end: until_file's minute is a
-# guard against a hang, not a measure of time.
-lane_dir=$work/lanes
-mkdir -p "$lane_dir"
-until_file() {
-    local i
-    for i in $(seq 1200); do
-        [ ! -e "$1" ] || return 0
-        sleep 0.05
-    done
-    return 1
-}
-read -r -d '' lanes_cases << 'CASES' || true
-set -euo pipefail
-shopt -s inherit_errexit
-. "$(dirname "$0")/env.sh"
-. "$(dirname "$0")/budget.sh"
-lane_a() { step "a" until_file "$lane_dir/b"; echo "a ended"; }
-lane_b() { step "b" touch "$lane_dir/b"; echo "b ended"; }
-lane_bad() { touch "$lane_dir/bad"; step "bad" false; echo "never"; }
-lane_waits() { step "waits" until_file "$lane_dir/bad"; echo "waits ended"; }
-lane_hang() { step "hang" bash -c 'echo $$ > "$1.tmp" && mv "$1.tmp" "$1"; exec sleep 600' hang "$lane_dir/hang.pid"; }
-case $1 in
-    pair) together pair lane_a lane_b; echo "counted $budget_spent" ;;
-    fail) together fail lane_bad lane_waits ;;
-    hang) together hang lane_hang ;;
-esac
-CASES
-lanes_cases="$(declare -f until_file)"$'\n'"$lanes_cases"
-# lanes_case <case>: the case's output in $work/lanes.out, its exit status in lanes_status.
-lanes_case() {
-    lanes_status=0
-    lane_dir=$lane_dir bash -c "$lanes_cases" "$here/scripts/budget-lanes" "$1" > "$work/lanes.out" 2>&1 || lanes_status=$?
-}
-lanes_case pair
-# The lanes' steps' times differ from run to run; the order of the lines does not. b ended before a
-# did, as a waited for it, and its report is still the second.
-expected=$(printf '%s\n' "--- pair" "--- a" "--- a: T s" "a ended" "--- b" "--- b: T s" "b ended" "--- pair: T s")
-reported=$(grep -v '^counted ' "$work/lanes.out" | sed 's/: [0-9]* s$/: T s/')
-took=$(sed -n 's/^--- pair: \([0-9]*\) s$/\1/p' "$work/lanes.out")
-counted=$(sed -n 's/^counted //p' "$work/lanes.out")
-if [ "$lanes_status" -ne 0 ] || [ "$reported" != "$expected" ] || [ -z "$took" ] || [ "$counted" != "$took" ]; then
-    echo "measure-test: two lanes waiting on each other exited $lanes_status, reported not as wanted or counted $counted s, not the step's $took s:" >&2
-    cat "$work/lanes.out" >&2
-    failed=1
-fi
-lanes_case fail
-if [ "$lanes_status" -eq 0 ] || ! grep -qxF "waits ended" "$work/lanes.out" || grep -qxF never "$work/lanes.out" \
-    || grep -q '^--- fail: ' "$work/lanes.out"; then
-    echo "measure-test: a failed lane exited $lanes_status, not nonzero, or stopped a lane that was not its own, or stopped nothing after it, or its step was counted:" >&2
-    cat "$work/lanes.out" >&2
-    failed=1
-fi
-# An interrupt: the script is told to end once its lane has started its process, and neither may
-# outlive it. A process that was killed is gone once its parent has been, so what is waited for is
-# its exit, up to the same guard.
-lane_dir=$lane_dir bash -c "$lanes_cases" "$here/scripts/budget-lanes" hang > "$work/lanes.out" 2>&1 &
-hanging=$!
-stop_on_exit "$hanging"
-until_file "$lane_dir/hang.pid" || true
-kill -TERM "$hanging"
-lanes_status=0
-wait "$hanging" || lanes_status=$?
-hung=$(cat "$lane_dir/hang.pid" 2> /dev/null || echo 0)
-gone=no
-for _ in $(seq 1200); do
-    if ! kill -0 "$hung" 2> /dev/null; then
-        gone=yes
-        break
-    fi
-    sleep 0.05
-done
-if [ -z "$hung" ] || [ "$hung" = 0 ] || [ "$lanes_status" -ne 143 ] || [ "$gone" != yes ]; then
-    echo "measure-test: lanes interrupted exited $lanes_status, not 143, or left the process they started ($hung) running:" >&2
-    cat "$work/lanes.out" >&2
-    failed=1
-fi
 
 exit "$failed"

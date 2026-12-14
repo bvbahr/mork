@@ -137,12 +137,22 @@ fn ci_keeps_the_reports_the_scripts_ask_for() {
     assert!(shots.contains("--pattern 'shots-*'"));
 }
 
-/// The workflow itself runs each task, but cannot flag a step someone removed.
+/// The workflow itself runs each task, but cannot flag a step someone removed or reordered.
 #[test]
 fn ci_runs_the_gates_and_names_executable_tasks() {
     let ci = include_str!("../../../.github/workflows/ci.yml");
+    let lines: Vec<_> = ci.lines().filter(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#')).collect();
+    let linux = workflow_block(&lines, "linux:");
+    let linux_commands: Vec<_> = linux.iter().filter_map(|line| line.trim().strip_prefix("run: mise run ")).collect();
+    let check_pos = linux_commands.iter().position(|c| *c == "check").expect("linux runs mise run check");
+    let analysis_pos = linux_commands.iter().position(|c| *c == "analysis").expect("linux runs mise run analysis");
+    let test_pos = linux_commands.iter().position(|c| *c == "test").expect("linux runs mise run test");
+    assert!(
+        check_pos < analysis_pos && analysis_pos < test_pos,
+        "linux must run check, analysis, then test; found {linux_commands:?}"
+    );
     let commands: Vec<_> = ci.lines().filter_map(|line| line.trim().strip_prefix("run: mise run ")).collect();
-    for gate in ["check", "test", "assets -- --remote", "build-windows"] {
+    for gate in ["check", "analysis", "test", "assets -- --remote", "build-windows"] {
         assert!(commands.contains(&gate), "CI no longer runs mise run {gate}");
     }
     for command in commands {

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The pre-commit check: formatting and static analysis for Rust, C, shell, the CI workflow, the
-# TypeScript content and the JavaScript that remains (evaluator, fixtures), and the wall check of
-# test code (wall-check.sh).
-# Runs no tests. Its lints run side by side, and it fails if they take longer than CHECK_BUDGET_SECONDS.
+# The pre-commit check: formatting and per-commit lints for Rust, the CI workflow, the wall check
+# of test code (wall-check.sh), TypeScript content, the JavaScript that remains (evaluator,
+# fixtures), and the cheap C and shell rules. Whole-tree C and shell analysis runs in analysis.sh.
+# Runs no tests, and fails if its counted steps take longer than CHECK_BUDGET_SECONDS.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -53,8 +53,8 @@ check_js() {
     tsc -p tools/fixtures --typeRoots "$types_root"
 }
 
-# Shared package/target/feature selections for cargo check (in prepare when cold) and cargo clippy
-# (in lane_rust), so the two cannot drift.
+# Shared package/target/feature selections for cargo check (in prepare when cold) and cargo clippy,
+# so the two cannot drift.
 rust_lib_selection=(-p mork-capi --lib --features heap-counts)
 rust_ws_selection=(--workspace --all-targets)
 
@@ -79,7 +79,7 @@ rust_deps_cold() {
 
 # Warm third-party check artifacts outside the timed budget when cold (D-SC4FSQVV67QKFLLA). Clippy
 # reuses cargo check's dependency artifacts but never its workspace artifacts (clippy-driver is
-# hashed into workspace units only), so every workspace crate still runs clippy inside lane_rust.
+# hashed into workspace units only), so every workspace crate still runs clippy inside the budget.
 check_rust_deps() {
     cargo check "${rust_lib_selection[@]}" --quiet
     cargo check "${rust_ws_selection[@]}" --quiet
@@ -95,26 +95,17 @@ if rust_deps_cold; then
     prepare "rust dependencies" check_rust_deps
 fi
 
-# The lanes of the check, which run side by side (budget.sh's together): two lanes so a 4-core
-# runner stays busy without heavy oversubscription. The Rust lane runs the single-core client
-# library clippy first while C analysis fills the rest, then workspace clippy and the short checks
-# beside shell analysis.
-lane_rust() {
-    step "rust format" cargo fmt --all --check
-    # The C client's library as build.sh builds it, alone: its counting allocator, which no workspace
-    # target installs, as it would clash with theirs, and none of the test builds' features.
-    step "rust clippy, the client's library" cargo clippy "${rust_lib_selection[@]}" --quiet -- -D warnings
-    step "rust clippy" cargo clippy "${rust_ws_selection[@]}" --quiet -- -D warnings
-    step "actionlint" jactionlint
-    step "wall check" scripts/wall-check.sh
-    step "content typecheck" tsc -p content
-    step "impure content refused" check_impure_content
-    step "javascript typecheck" check_js
-}
-lane_other() {
-    step "c analysis" scripts/lint-c.sh
-    step "shell analysis" scripts/lint-shell.sh
-}
-together "lints" lane_rust lane_other
+step "rust format" cargo fmt --all --check
+# The C client's library as build.sh builds it, alone: its counting allocator, which no workspace
+# target installs, as it would clash with theirs, and none of the test builds' features.
+step "rust clippy, the client's library" cargo clippy "${rust_lib_selection[@]}" --quiet -- -D warnings
+step "rust clippy" cargo clippy "${rust_ws_selection[@]}" --quiet -- -D warnings
+step "actionlint" jactionlint
+step "wall check" scripts/wall-check.sh
+step "content typecheck" tsc -p content
+step "impure content refused" check_impure_content
+step "javascript typecheck" check_js
+step "c rules" scripts/lint-c.sh rules
+step "shell rules" scripts/lint-shell.sh rules
 
 budget_finish check "${CHECK_BUDGET_SECONDS:?CHECK_BUDGET_SECONDS is set in mise.toml}"

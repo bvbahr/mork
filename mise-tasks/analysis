@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Whole-tree static analysis for C and shell (CI), within a time budget"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/analysis.sh

@@ -25,7 +25,7 @@ cmake = "3.31.6"
 # Installs clang-tidy's Python package: mise's pipx backend uses uv when it is present, so a host
 # without pipx (the measuring host) installs it too.
 uv = "0.13.1"
-# Static analysis of the client, the scripts and the CI workflow, run by `mise run check`.
+# Static analysis of the client, the scripts and the CI workflow, run by `mise run check` and `mise run analysis`.
 "pipx:clang-tidy" = "23.1.6"
 shellcheck = "0.11.0"
 # The maintained fork of actionlint, which mise has deprecated.
@@ -43,10 +43,12 @@ MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 # that checkout's mise.toml first, so an inherited value would put both in the parent's folder.
 MORK_OUT = "{{ env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12)) }}"
 CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
-# The time budgets, in seconds, that `check` (run in CI, the gate, and before each commit in a clone
-# that enables .githooks) and the suite's own steps (not its builds, which a cold cache makes slow)
-# fail beyond. check's holds wherever it runs.
+# The time budgets, in seconds, that `check` (run in CI and before each commit in a clone that
+# enables .githooks), `analysis` (whole-tree C and shell analysis, run in CI between check and
+# test and on demand locally) and the suite's own steps (not its builds, which a cold cache
+# makes slow) fail beyond. check's and analysis's hold wherever they run.
 CHECK_BUDGET_SECONDS = "60"
+ANALYSIS_BUDGET_SECONDS = "60"
 # The whole suite's, held off CI, judged on the measuring host at each overarching review and
 # milestone measure (D-4DCUEZRCVRYPM5K4).
 TEST_BUDGET_SECONDS = "151"

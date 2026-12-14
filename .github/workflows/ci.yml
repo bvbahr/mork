@@ -88,6 +88,8 @@ jobs:
           key: third-party-${{ env.THIRD_PARTY_COMPILERS }}-${{ hashFiles('client/deps.pin', 'client/vendor/luau_config.h', 'scripts/env.sh', 'scripts/deps.sh', 'scripts/embed.sh', 'scripts/vendor.sh', 'scripts/build.sh', 'scripts/ui-analyze.sh') }}
       - name: Check
         run: mise run check
+      - name: Analysis
+        run: mise run analysis
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
       # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
       # budget is judged on the measuring host (AGENTS.md, Drive).

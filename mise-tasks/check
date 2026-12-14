@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Formatting and static analysis for Rust, C, TypeScript, JavaScript, shell and the CI workflow, within a time budget"
+#MISE description="Formatting, Rust, TypeScript, JavaScript and CI lints, and C and shell rules, within a time budget"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/check.sh

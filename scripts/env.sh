@@ -231,9 +231,9 @@ process_stop() {
 }
 
 # kill_tree <pid>: the process and everything below it, children first. A script that starts its
-# work in the background (budget.sh's lanes, bundle-run.sh's run) ends it so on an interrupt; the
-# run scripts start their servers under timeout, which moves them to a process group of their own
-# that a hangup misses.
+# work in the background (bundle-run.sh's run) ends it so on an interrupt; the run scripts start
+# their servers under timeout, which moves them to a process group of their own that a hangup
+# misses.
 kill_tree() {
     local child
     for child in $(pgrep -P "$1"); do kill_tree "$child"; done
