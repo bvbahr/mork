@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MTZREF7D7WPMUOWO
 owner:
   - BR
@@ -69,3 +69,4 @@ mise run deploy predict-build frame-build
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 added Builds byte counters, scenario-world rtt-100 predict_build phase, and frame-build run; proved unmeasured locally
 - 2026-12-14 rebased onto main (S1) and addressed review findings (Must 1–3, Should 4–7, Nits 8–10); re-proved scenario::world on base content and frame-players.sh build locally
+- 2026-12-14 phase execute → finalize
