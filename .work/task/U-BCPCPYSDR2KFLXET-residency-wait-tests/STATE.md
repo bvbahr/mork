@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -55,12 +55,14 @@ Ready for review and integration.
   - `mise x -- mise run check`: passed in 18 s (budget 60 s), including `wall check` (2 s).
   - `timeout 10m mise x -- mise run test`: passed in 89 s suite time / 2m2s wall (unmeasured; 1176 Rust tests, doc tests, C/UI/window/ASan suites, `server/tests/servers.txt` unchanged at 51 entries).
   - `dev-proc check`: `ok`.
+- merged b4d10644: CI 49267724510 (check 49 s, suite 109 s); measured 115 s of 151 on the measuring host at 1ff033b7, other CPU 3.2 %; main check 18 s, suite 90 s; carbon verify merge, no findings; fail-first shown for all three slow-case tests
 
 ## Harvest
-- [ ] perf: no performance surface — test-only changes in `server/src/residency.rs` and `server/src/sim.rs` (`#[cfg(test)]`); removing `thread::sleep(5ms)` speeds up the two residency tests to 4 ms and 18 ms.
+- [x] perf (closing commit): no performance surface — test-only changes in `server/src/residency.rs` and `server/src/sim.rs` (`#[cfg(test)]`); removing `thread::sleep(5ms)` speeds up the two residency tests to 4 ms and 18 ms.
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 switched both residency slow-load tests to `Loads::next_waited` with exact overrun assertions (verified fail-first); check, suite, stress-count 20, and dev-proc check green
 - 2026-12-14 review 1 fix: shared `Building`, `StopWaiting`, and `Loads::with_builder` in `server/src/residency.rs` across `residency::tests` and `sim::tests`; re-verified fail-first on all three slow-case tests, stress-count 20, check, suite, and dev-proc check
+- 2026-12-14 phase execute → finalize
