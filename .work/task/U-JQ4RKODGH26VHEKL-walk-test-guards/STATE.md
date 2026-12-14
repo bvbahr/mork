@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -61,13 +61,15 @@ Ready for review and integration.
   - `timeout 10m mise x -- mise run test`: passed in 89 s suite time / 121 s wall (unmeasured; 1160 Rust tests, doc tests, C/UI/window/ASan suites, `server/tests/servers.txt` unchanged at 51 entries).
   - Stress run (`cargo nextest run --stress-count 20` on `the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do` and `a_late_input_applies_at_the_next_tick_and_one_too_far_ahead_is_refused`): 20/20 passed in 2.09 s.
   - `dev-proc check`: `ok (1 root)`.
+- Merged 12d69a35: branch CI 49260958055 check 41 s, suite 97 s; measured run 702db5ba 114 s of 151 s, other CPU 2.9 %; main check 18 s, suite 90 s. Carbon verify: merge, no findings; both sim tests 20/20 under stress.
 
 ## Harvest
-- [ ] perf: no performance surface — test-only changes (`#[cfg(test)]` hook on `Loads`, sim unit tests, scenario assertion cleanup); removing `thread::sleep(3ms)` from the walk determinism test speeds it up from ~0.5 s to 0.09 s.
-- [ ] backlog: switch `server/src/residency.rs`'s two sleeping slow-load tests (`a_chunk_is_held_exactly_load_ticks_after_it_is_sent_whatever_the_thread_did` and `tops_are_absent_until_load_ticks_after_send_whatever_the_thread_did`) to `Loads::next_waited` / `Loads::stop_waiting` so they also drop `thread::sleep` and assert exact overruns.
+- [x] perf: no performance surface — test-only changes (`#[cfg(test)]` hook on `Loads`, sim unit tests, scenario assertion cleanup); removing `thread::sleep(3ms)` from the walk determinism test speeds it up from ~0.5 s to 0.09 s.
+- [x] backlog (B-72NRDOCU5NUHQBFW): switch `server/src/residency.rs`'s two sleeping slow-load tests (`a_chunk_is_held_exactly_load_ticks_after_it_is_sent_whatever_the_thread_did` and `tops_are_absent_until_load_ticks_after_send_whatever_the_thread_did`) to `Loads::next_waited` / `Loads::stop_waiting` so they also drop `thread::sleep` and assert exact overruns.
 
 ## Log
 - 2026-12-14 initialized
 - 2026-12-14 phase initialize → execute
 - 2026-12-14 tightened walk determinism slow case, added sim-level late-input test (both verified fail-first), and dropped the weak upper bound in the late-input scenario phase; check, suite, and dev-proc check green
 - 2026-12-14 addressed review 1: note waiter once before condvar loop in Loads::wait_built; gave too_far distinct yaw and stepped through next + lead + 1 (verified fail-first against planted Pilot::receive fault); check, suite, stress-count 20, and dev-proc check green
+- 2026-12-14 phase execute → finalize
