@@ -21,12 +21,26 @@ frontier; no two frontier slices run together.
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
 
-**Which slice proves which workload.**
-- In view, 256 of the approved mix, by day and at night with a glowstick and a flashlight: slice 2 on the bench, then slice 8 in the frame scenario with the actors told by the server.
-- Downlink: slice 1 gates 128, concentrated and spread. Slice 5 gates 256, concentrated and spread, at full view.
-- 256 pursuers of eight players with an edit burst: slice 5, on the measured world scenario. Slice 8's two-player night cannot stand in for it.
-- 512 live of the approved mix: slice 5.
-- 2,048 abstract beside 512 live: slice 6.
+**Workloads.** These are the proposed workloads of call 2, in integer counts. The second kind is gorehorn, given
+hunt and sight content in slice 1 (call 2).
+- Concentration and spread apply to the replication workloads only.
+- The tick workloads are distributed, so that no player's interest holds more than 256 actors.
+- "Interest" counts players too.
+
+| Workload | zombie_1 | gorehorn | Players (dolls) | Placement | Judged in |
+|---|---|---|---|---|---|
+| D128 in view | 94 | 32 | 2 | framed in one client's view | slice 2 (bench), slice 1's gate (server-told) |
+| D256 in view | 190 | 64 | 2 | framed in one client's view | slice 2 (bench), slice 8 (server-told) |
+| R128 replication | 120 | 0 | 8 | concentrated: all 120 mobs within 16 m of player A, the seven others within A's interest; spread: the 120 mobs even through A's interest | slice 1's gate |
+| R256 replication | 186 | 62 | 8 | as R128, with 248 mobs | slice 5 |
+| P256 pursuit | 192 | 64 | 8 | four sites at least 200 m apart (beyond each other's ±96 m interest), two players and 64 pursuers (48 + 16) at each site, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
+| L512 live | 380 | 124 | 8 | four sites as P256, each with 2 players and 126 mobs (95 + 31) spread through its interest, 128 in any interest | slice 5 |
+| A2048 abstract | 1,536 | 512 | none | 16 hordes of 128 (96 + 32), out of every interest, beside L512 | slice 6 |
+
+The slice 2 bench draws D128 and D256 through the crowd, whose content gains a count per kind for this. Its
+players' dolls are drawn as two crowd actors of the player's kind. By day and at night, a glowstick and a
+flashlight are carried in view (call 3). Replication workloads are judged by the busiest of eight concurrent
+full-view clients after settling.
 
 ## 1. told: more than 31 server zombies followed by two players, seen early on the demo [4]
 
@@ -37,56 +51,73 @@ downlink. The first demo comes as soon as that works, and 128 is the slice's sca
 - **Tracer.** The clean and impaired demo servers run a horde set with at least 48 zombies within the sim's 16 m
   reach of the spawn. Two players following them see every one, and the owner has seen it in play. The tracer
   note and direction review follow.
-- **Wire.** Module and scenario tests show the bounded policy: the own actor every tick, the K highest-priority
-  others every tick, every other told actor sent within 0.5 s, and overload handled by the approved policy and
-  counted. Under scripted loss, including the loss of every repeat of a departure, no ghost outlives the maximum
-  age plus its margin and no living actor is dropped. Updates reordered across a departure, a re-entry and a slot
-  reuse are rejected.
-- **Consumers.** Every consumer of the actors frame takes partial snapshots: the client's receive path, remotes,
-  placement judgement (conservative on incomplete or overloaded told sets), and the test view. Each has a
-  regression test written before the sender changed.
-- **Identity.** The server's actor handle is generational end to end (desk, hunt targets, wander streams), and the
-  wire keeps the slot as its id.
-- **Scale gate.** The measured world scenario on the reference machine runs a horde phase at 128, concentrated near
-  one player and spread through the interest. The busiest client's steady downlink, measured at full view, is at
-  most 500 kbit/s, and tick CPU p99 is at most 8 ms. D-CBCY4M2MH23FPM7A says 500, and `world.steady` holds the
-  horde figure. If tick CPU at 128 fails before tiers, or the frame fails before crowd-draw, the slice closes on
-  the tracer, the wire and the figures, and the 128 gate moves to slice 5 or slice 2 by name, so the frontier is
-  not held.
+- **Wire.** Module and scenario tests show the bounded policy:
+  - the own actor and the K highest-priority others every tick;
+  - every other told actor sent within 0.5 s;
+  - overload handled by the approved policy, and counted.
+- **Expiry and ordering.** Under the scripted trace DESIGN.md defines, no ghost outlives E (1.6 s by default) after its last word, and no living actor within the trace is expired. Every case of DESIGN.md's expiry tests passes: a delayed word after expiry or after departure is dropped by the per-slot watermark, every repeat of a departure is lost, and 32 respawns wrap the incarnation.
+- **Consumers.** Every consumer of the actors frame takes partial snapshots:
+  - the client's receive path;
+  - remotes;
+  - placement judgement, conservative on incomplete or overloaded told sets;
+  - the test view;
+  - the replica's actor lights.
+
+  Each has a regression test written before the sender changed.
+- **Identity.** The server's actor handle is generational end to end (desk, hunt targets, wander streams), and the wire keeps the slot as its id.
+- **Scale gate.** On the reference machine:
+  - The measured world scenario runs R128, concentrated and spread. The busiest of eight concurrent full-view clients holds a steady downlink of at most 500 kbit/s, and tick CPU p99 is at most 8 ms.
+  - The frame scenario holds D128, told by the server, by day.
+  - D-CBCY4M2MH23FPM7A says 500, and `world.steady` holds the horde figure.
+
+  If tick CPU at 128 fails before tiers, or the frame fails before crowd-draw, the slice closes on the tracer, the wire and the figures, so the frontier is not held. The failed gate moves by name and binds its new slice:
+  - slice 5 reruns R128's tick;
+  - after slice 2, the D128 server-told frame is rerun, at the latest as part of slice 8. The bench alone cannot close it.
 
 ### Steps
 Each step is one task with its tests, in order.
-1. **Measure first: extend the existing hunt.**
-   - In the shared world scenario, after `stand8`, the desk spawns 32 and then 128 hunters within the 16 m reach of the crowd, the players walk, and the mobs are despawned at the end. Spawning at runtime keeps `world.mobs` out of the earlier phases and the control.
-   - Report tick CPU p99 and p95, active hunters, stalled mobs, light recomputations, and actors in interest against actors told a tick.
-   - Add the busiest client's steady downlink at the full 128/48 m view: one full-view client among the crowd's reduced views is enough.
+1. **Measure first: extend the existing hunt, on today's sender.**
+   - The scenario's `capacity.actors` rises to 136 (128 hunters and eight players).
+   - After `stand8`, the desk spawns 32 hunters within the 16 m reach of the crowd while the players walk, despawns them, then spawns 128 the same way and despawns them at the end. Spawning at runtime keeps `world.mobs` out of the earlier phases and the control.
+   - Report:
+     - tick CPU p99 and p95;
+     - active hunters and stalled mobs;
+     - world-light floods, counted apart from light computations that reused the cached world light;
+     - actors in interest against actors told a tick.
+   - Add a phase of eight concurrent full-view (128/48 m) clients standing, and record the busiest connection after settling. The crowd's reduced-view figure stays as the control.
    - Amend D-CBCY4M2MH23FPM7A to 500 kbit/s at this step's start (B-2A7BOWBMRMBGMAOP). Record that the owner's edit-burst limit is applied by B-JSYFN2YQEJG2PN7A and B-JSKIPV35F4COEEVF, not here.
-   - Run: `scenario-world` on today's code. This is the baseline every later step is judged against.
-2. **Handle.** The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn).
-3. **Consumers and wire, design first.**
-   - Make a decision record for the wire: parts of a tick, the class guarantees, maximum age and expiry, departures, and per-actor ordering.
-   - Write regression tests for each consumer DESIGN.md lists.
-   - Change the receive path, `FrameActors` and the placement judgement, and the test view, while the server still sends one part.
-   - Size light slots apart from `MAX_ACTORS`, within the ABI's mask or with the ABI changed.
-4. **Sender and remotes** (gated on the owner's refresh and overload call).
+   - Run: `scenario-world`. This is the unchanged-sender baseline. The post-wire figures are step 6's.
+2. **Handle and kind.**
+   - The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn).
+   - Gorehorn gains the hunt and sight content of call 2.
+3. **Consumers and wire, design first** (the wire's decision waits on call 4, whose answer sets expiry).
+   - Make a decision record for the wire: parts of a tick, the class guarantees, the loss trace with the expiry derived from it, departures, and per-slot ordering by tick.
+   - Write regression tests for each consumer DESIGN.md lists, the replica's lights included.
+   - While the server still sends one part, change:
+     - the receive path;
+     - `FrameActors` and the placement judgement;
+     - the test view;
+     - the replica's light membership and its bounded slot assignment, with slots sized apart from `MAX_ACTORS` (within the ABI's mask, or with the ABI changed).
+4. **Sender and remotes.**
    - A static per-seat priority table over `capacity.actors`, and the byte budget a tick from content.
-   - The client's remote table moves into the session block, sized from the actor capacity the announcement carries and indexed by id (B-YPZKNWQ6F4WOIWVI's remote half).
-   - Remotes hold a silent actor to the maximum age, then expire it, and snap a teleport (B-NOR756USZ5J22677).
-5. **Demo.** The horde set on the clean and impaired demo servers, for the owner's play.
-6. **Scale gate.** Run `scenario-world` at 128, concentrated and spread, and the frame scenario at 128 told actors in view.
+   - The client's remote table moves into the session block, sized from the actor capacity the announcement carries and indexed by id, with the per-slot watermarks beside it (B-YPZKNWQ6F4WOIWVI's remote half).
+   - Remotes keep a silent actor until the decision's E, then expire it, and snap a teleport (B-NOR756USZ5J22677).
+5. **Demo.** A 48-zombie horde set on the clean and impaired demo servers, for the owner's play. This comes before the scale gate.
+6. **Scale gate.** Run `scenario-world` with R128, concentrated and spread, and the frame scenario with D128 told by the server.
 
 ## 2. crowd-draw: the approved mix drawn within the actors' share [1]
 
 Goal: 256 actors of the approved mix, drawn and posed on the reference machine within the 4 ms GPU share and the
 3 ms actors-pump, by day and at night.
 
-Done when: the target workload holds the actors' GPU share and every frame limit at 256, its counts checked as
-drawn. The target workload is the approved mix, by day and at night with a glowstick and a flashlight carried in
-view through the existing frame path. The pump spikes at 256 are explained or bounded (B-Y2USTBOURUFGQ3NX). The
-comparable bogling bench is kept as it is, and moving D-NDLPFZEBKPAENHEZ's reference is the owner's call.
+Done when:
+- **Frame.** D256 holds the actors' GPU share and every frame limit on the bench, by day and at night with a glowstick and a flashlight carried in view, its counts checked as drawn.
+- **Pump.** The pump spikes at 256 are explained or bounded (B-Y2USTBOURUFGQ3NX).
+- **Comparison.** The comparable bogling bench is kept as it is. Moving D-NDLPFZEBKPAENHEZ's reference is the owner's call.
+- **Moved gate.** If slice 1 moved its D128 server-told gate here, that frame is rerun on the merged code once both have landed.
 
 Steps:
-1. Measure the target workload at 128 and 256. Other rungs run only when they answer a named blocker.
+1. The crowd's content gains a count per kind. Measure D128 and D256. Other rungs run only when they answer a named blocker.
 2. Mesh LOD by distance, derived deterministically from the pinned meshes (B-H4A3HQP4RZLBSDJG's candidates, biggest first).
 3. Composer LOD: far actors posed every k frames, staggered by id, with B-YQYKVBXID4UQALRM's cycle cuts.
 4. Cheaper vertices, only if still needed.
@@ -127,12 +158,17 @@ Goal: actors near a player step fully, and those beyond step reduced and stagger
 actors of the approved mix fit the 8 ms tick.
 
 Done when:
-- **Tick.** With 512 live and eight players, the measured world scenario holds tick CPU p99 at most 8 ms.
-- **Reduced tier.** A reduced-tier mob moves beyond the 16 m reach instead of freezing. Every promotion lands on standable ground, which a module test checks and the scenario counts.
+- **Tick.** With L512, the measured world scenario holds tick CPU p99 at most 8 ms.
+- **Reduced tier.**
+  - A reduced-tier mob moves beyond the 16 m reach instead of freezing, on the column tops DESIGN.md describes.
+  - Every promotion to the full tier is checked against held blocks. A module test checks it, and the scenario counts promotions that were moved or held back.
 - **Determinism.** Tiers and staggering follow tick, id and position only, and replay identically on the same build.
 - **Perception.** Perception is staggered or cached (B-YHZKS4NJBEIHOW4T).
-- **Pursuit at scale.** 256 pursuers of eight players with an edit burst hold the tick (criterion 2's scale).
-- **Downlink at scale.** The busiest client at full view with 256 in interest, concentrated and spread, holds 500 kbit/s (criterion 4's scale).
+- **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
+  - Its edit burst reuses the roof phase's edit volume and cadence, but lays walls across the pursuers' active routes, not above the followed chunks.
+  - The run shows that route rebuilds occurred.
+- **Downlink at scale.** With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s (criterion 4's scale).
+- **Moved gate.** If slice 1 moved its R128 tick gate here, R128 is rerun too.
 
 ## 6. hordes: unwatched regions stay alive [3]
 
@@ -140,14 +176,21 @@ Goal: actors outside every player's volume fold into abstract regional hordes th
 the approved catch-up policy when a player comes near.
 
 Done when:
-- **Policy.** The catch-up policy is the owner's. Its pieces are a reference position (where the horde's abstract motion puts it at the unfold tick), an observation boundary, a deterministic admission order and a deferral rule, a maximum lag or a stated exception, and the count conserved across pending unfolds and restarts.
+- **Policy.** The catch-up policy is the owner's (call 5). Its pieces are:
+  - a reference position: where the horde's abstract motion puts it at the unfold tick;
+  - an observation boundary;
+  - legality: standable (DESIGN.md's ground rule) and outside every player's observation, both always required;
+  - a deterministic admission order;
+  - a displacement that widens after a set time;
+  - indefinite deferral when no legal place or capacity exists, with pending members and their ages counted;
+  - the count conserved across pending unfolds and restarts.
 - **Scenario tests.** Fold a horde, move it with no player near, and unfold it under that policy, including:
   - with no legal ground near the reference position;
   - with two players approaching from opposite sides;
   - with the live table full.
 - **Save.** Abstract hordes and pending unfolds are in the save image and survive a restart (D-REPCQO4RHZF3I3F3's rule extended).
 - **Seeding.** Seeded hordes are placed from content at world creation.
-- **Tick.** The tick holds with 2,048 actors abstract beside 512 live.
+- **Tick.** The tick holds with A2048 beside L512.
 
 ## 7. widen: the prediction verdict [4]
 
@@ -164,7 +207,7 @@ Done when, under rtt-100 with slice 1's horde:
 Goal: the milestone's figures together, in play.
 
 Done when:
-- **Frame.** On the reference machine, the frame scenario holds criterion 1 with 256 of the approved mix told by the server and in view, at night with a glowstick and a flashlight.
+- **Frame.** On the reference machine, the frame scenario holds criterion 1 with D256 told by the server and in view, by day and at night with a glowstick and a flashlight. It also holds D128 server-told, if that gate was moved and not yet closed.
 - **Play.** Two clients play against a horde at night, with tiers and abstract hordes beyond.
 - **Figures.** Slices 5 and 6's figures still hold on the merged code.
 - **Owner.** The owner has played it with a second player, and the numbers are recorded.
@@ -177,39 +220,56 @@ blocker.
 Each call has a recommended default first, and each says what waits on it. The criteria in STATE.md are
 provisional on these.
 
-**Confirmations.** These follow accepted decisions or earlier rulings and need only a yes:
-- C1. Criterion 1's "instanced GPU skinning" means D-BRIC4XEFD4VCJ7SO's instanced rigid bones, and is reworded so.
-- C2. Hordes move while a server runs, with or without players, and never while it is stopped (D-JVZKFAZKHJMQBQBJ, D-ACRGUUGY43XFEXGW).
-- C3. Horde records the prediction verdict only. Building it is a later unit (the owner's ruling, 2026-12-04).
+**Settled, for the record.** Criterion 1's "instanced GPU skinning" was reworded to D-BRIC4XEFD4VCJ7SO's instanced
+rigid bones, which that decision specifies.
+
+**Confirmations,** which need only a yes:
+- **C2. Hordes move on an empty server.** *Default:* deadvox's abstract hordes move while a server runs, with or without players, and never while it is stopped. D-ACRGUUGY43XFEXGW settles the clock. D-JVZKFAZKHJMQBQBJ lets hordes move on an empty server but does not require it, so requiring it is the proposed deadvox behaviour. *Gates:* slice 6.
+- **C3. Horde records the prediction verdict only.** Building it is a later unit. The original milestone criterion asks only to decide from measurements whether prediction widens, and the owner's ruling of 2026-12-04 left only that to horde.
 
 **Calls.**
 1. **Scale targets.** *Default:* 256 in view, 512 live and 2,048 abstract, as proposed targets and not measured capacity. *Why:* 256 is the most the single-kind GPU share held, and is "hundreds". 512 leaves the tiers room beyond view, and abstract hordes are records. *Gates:* the judged runs of slices 2, 5 and 6, not their building.
-2. **The workload behind the counts.** *Default:*
-   - Mobs are zombie_1, with a quarter of them another bestiary kind, so the draw is mixed.
-   - Players are drawn as dolls: two in slice 8, eight in slice 5.
-   - In view: 256, the players' dolls among them.
-   - Live: 512, eight players among them, at most 256 in any one player's interest.
-   - Pursuit: 256 pursuers spread over eight players, with the edit burst of the roof phase.
-   - Each count is measured both concentrated (within 16 m of one player) and spread through the interest.
+2. **The workload behind the counts.** *Default:* the workload table at the top of this plan.
+   - About three zombie_1 to every gorehorn, the players' dolls counted in view.
+   - Concentration and spread apply to replication only. Pursuit and live workloads are distributed over four sites, so no interest holds more than 256.
+   - Gorehorn becomes the second hunter, with this content:
+     - sight: 16 m, 90°;
+     - hunt: give up after 8 s;
+     - wander: 0.5 m/s, 3 to 6 s pauses, 8 m radius;
+     - its chase at its walk speed of 1.4 m/s.
 
-   *Why:* zombies are deadvox's horde, and the doll is the costliest mesh, so a mix without it flatters the draw. *Gates:* the same judged runs as call 1.
+   *Why:*
+   - Zombies are deadvox's horde, and the doll is the costliest mesh, so a mix without it flatters the draw.
+   - Gorehorn is the pinned bestiary's other walker: a slower, larger body class, which also tests routes per body.
+   - Only hunters can be spawned by the desk today, so the second kind needs hunt and sight content.
+
+   *Alternative:* a zombie-only horde, with the mix left to survival-loop's content. *Gates:* the same judged runs as call 1, and gorehorn's content in slice 1, step 2.
 3. **The night workload.** *Default:* judged by day and at night with a glowstick and a flashlight carried in view, not eight beams. *Why:* `frame-beams` already has its own exception round, and crowded light per fragment is the risk night's tracer named. *Gates:* slices 2 and 8's judged runs.
 4. **Refresh and overload.** *Default:*
    - The own actor, and the 16 highest-priority others, every tick.
    - Every other told actor at least every 0.5 s.
    - When that does not fit 500 kbit/s, the lowest-priority actors leave the told set, told as departures and counted, so no told actor ages past 0.5 s and the client can expire by it.
 
-   *Alternative:* every told actor ages evenly past 0.5 s under overload. *Why:* a hard ceiling keeps expiry sound, and the farthest actors are the ones a player misses least. At about 400 actors at the floor, 256 fits either way. *Gates:* slice 1's step 4.
-5. **Catch-up when its aims conflict.** *Default precedence:*
-   1. Never placed in any player's view.
-   2. On standable ground.
-   3. The count conserved: deferred, never dropped.
-   4. Within 8 m of the reference position.
-   5. Immediately.
+   - Expiry follows from it: a client drops an actor unheard for E = (L + 1) × 0.5 s + 0.1 s, which is 1.6 s with L = 2 consecutive losses covered.
 
-   "In view" means inside a player's horizontal field of view with its margin and in line of sight from the eye, so visible terrain beyond the interest edge does not forbid every place behind a ridge or a wall. A horde with no legal place stays pending and abstract. Its members are placed in a deterministic order (by id) as places open. After a maximum lag of 10 s, a member may be placed up to 32 m off, counted as an exception. A full live table defers the unfold.
+   *Alternative:* every told actor ages evenly past 0.5 s under overload. That changes the expiry contract too: E must then grow with the overload, or living actors are expired.
 
-   *Why:* a zombie appearing in sight breaks the game. A late or off-position one is only counted. *Gates:* slice 6's design.
+   *Why:* a hard ceiling keeps expiry fixed and sound, and the farthest actors are the ones a player misses least. At about 400 actors at the floor, 256 fits either way.
+
+   *Gates:* slice 1, step 3's wire decision.
+5. **Catch-up when its aims conflict.** *Default:*
+   - **Legality, always required.** A member is placed only on standable ground and outside every player's observation. Observation means inside a player's horizontal field of view with its margin, and in line of sight from the eye, so visible terrain beyond the interest edge does not forbid every place behind a ridge or a wall.
+   - **Within legality:**
+     - members are placed within 8 m of the reference position, in a deterministic order (by id);
+     - after 10 s pending, the permitted displacement widens to 32 m, each such placement counted as an exception;
+     - if no legal ground or no live capacity exists even then, the members are deferred indefinitely, staying abstract, with pending members and their ages counted;
+     - the count is never dropped.
+
+   *Why:* a zombie appearing in sight, or inside a wall, breaks the game. A late or displaced one is only counted. Waiting forever is honest where the world gives no place.
+
+   *Alternative:* after a cap, place members in view at the observation edge.
+
+   *Gates:* slice 6's design.
 6. **Stairs.** *Default:* staircases of whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`). Stair blocks stay out (B-H2OKIPFGUELPROWL). *Why:* the owner noted stair blocks as future work, not to be built before the owner picks them up. *Gates:* nothing; slice 3 assumes it.
 7. **Who climbs.** *Default:* zombie_1 climbs ladders but not bare walls. A test kind proves wall climbing, and a wall-climbing deadvox kind is a later content call. *Why:* wall-climbing zombies change every base's safety, so it is a taste call made knowingly. *Gates:* slice 4's content only.
 8. **Bashing.** *Default:* out of horde, to survival-loop with block damage. This amends D-ZCXI4AUT53R6AEKI's "measured in horde", and the walkability graph keeps room for a costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design; the amendment is recorded at its start.

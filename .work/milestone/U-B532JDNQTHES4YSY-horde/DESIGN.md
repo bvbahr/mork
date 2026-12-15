@@ -21,6 +21,7 @@ slice's own DESIGN.md settles its mechanism; this page says where the pressure i
   - `capi/src/remotes.rs#Remotes::end_frame` despawns what a frame does not name.
   - `capi/src/state.rs#FrameActors` keeps one 31-actor frame. Its `frame_full` makes `core/src/predict/view.rs#crowded` withhold a predicted placement, and it takes a short, complete frame as the truth about bystanders.
   - The test view (`CoreApi::told_actors`) returns the last complete frame.
+  - The replica's actor lights: `capi/src/state.rs` opens a light frame with each actors header and feeds it every actor heard. `core/src/replica/lights.rs#Replica::light_frame` clears every slot's membership, and `end_light_frame` withdraws the light of every actor the frame did not name. `tell_light` assumes a frame tells of no more actors than there are slots, and panics otherwise. A later part, or a silent tick for an actor at the refresh floor, would withdraw every light that part did not carry.
 - **Client actors.**
   - `capi/src/remotes.rs#Remotes` eases each told actor, carrying it on at its velocity for `carry_ms` (250 ms in `content/local/client.ts`). Its entries are a `Vec` found by a linear search, outside the session block (B-YPZKNWQ6F4WOIWVI).
   - Light slots are sized by `MAX_ACTORS` (`core/src/session.rs#LIGHT_SLOTS`). The C API restates them as `MORK_LIGHT_SLOTS` 31, each slot a bit of a 64-bit mask (`capi/src/lights.rs`).
@@ -33,6 +34,8 @@ slice's own DESIGN.md settles its mechanism; this page says where the pressure i
   - 300 single-kind spawns (301 drawn) took 4.374 ms of actors plus 0.197 ms of upload, 4.571 ms against the 4 ms share (B-H4A3HQP4RZLBSDJG).
   - The earlier 733k-triangle mixed figure was taken on different geometry. In any mix the player doll's 14,914 triangles dominate.
   - On the server, the shared world scenario's hunt phase (`server/tests/support/world.rs`, the crowd's `hunt`) spawns **one** hunter against eight stationary, empty-handed players at a 40/24 m view. Its tick CPU p99 was 355 to 379 µs, against 299 to 315 µs standing (slice/zombie's Evidence).
+  - Only zombie_1 hunts: it alone has `sight` and `hunt` content (`content/packs/mork.bestiary.ts`), and `server/src/sim.rs#Sim::register_mob` refuses a kind without them. Bogling and gorehorn are bodies only. Gorehorn is a second body class (radius 0.5 m, height 2.2 m, 1.4 m/s).
+  - `Sim::perceive_targets` counts `perception_lights` on every light computed for a target. A target that has not moved since the world last changed reuses the cached world light, so that count is not a count of floods.
   - Eight standing players' busiest downlink, at that reduced view, was 151 kbit/s (B-2A7BOWBMRMBGMAOP's notes). The steady downlink at the full view has not been measured.
 - **Movement.** `core/src/movement.rs#MorkMovementMode` has walk, fly and fly-through in two wire bits, so one value is spare for a climb mode. A block is 0.5 m, and zombie_1's `step_height` is 0.6 m, so it auto-steps one block. No block is climbable.
 - **Navigation.** None: no walkability, no flow field, no separation between actors.
@@ -52,19 +55,63 @@ other actor costs 72 B/s at the 0.5 s floor. The budget of 500 kbit/s is 62.5 kB
 non-actor steady traffic assumed until slice 1 measures it at full view, 50 kB/s is left. That holds about 400
 further actors at the floor, so 256 fits whether concentrated or spread, without a smaller record.
 
-Correctness rests on the maximum age, not on delivery:
-- A client expires an actor it has not heard of for the maximum age plus a margin. Explicit departures (repeated, as build outcomes are) only make the expiry sooner.
-- Updates are ordered per actor by (id, incarnation, tick): a word older than the newest held for that actor, or older than its departure, is dropped. Re-entry and slot reuse arrive as newer words or a new incarnation.
-- Sending is distinguished from receiving. The server's deadlines are sending deadlines. The client's received age is judged against a defined loss trace: scripted drops, including every repeat of a departure. Random loss is not the test.
+### Expiry and ordering
 
-Each consumer above changes with the wire:
-- The client accepts every part of a tick and rejects reordered older words per actor.
-- The own state and its acknowledgements ride the first part.
-- Placement judgement treats each bystander's uncertainty by its own age, and stays conservative while the told set is incomplete or overloaded.
-- The test view exposes the told set, together with the ages of its actors.
-- Light slots are sized apart from `MAX_ACTORS`. The ABI's 64-bit mask bounds them, or changes, and the slotless default stays the fallback.
+Correctness rests on expiry, not on delivery. The contract is derived from a stated loss trace, not from a
+hoped-for link.
 
-Regression tests for every consumer come before the sender changes.
+**The covered trace.** The scripted trace, which the impaired demo's link (50 ms and 2% loss each way) lies
+within:
+- up to L = 2 consecutive lost updates of any one actor;
+- any loss of departures, every repeat included;
+- delay up to 100 ms, with reordering across parts and ticks within it.
+
+L is content; 2 is the default.
+
+**Expiry, derived from the trace.** A client expires a told actor it has not heard of for
+E = (L + 1) × the maximum age + the delay bound. With the defaults that is 3 × 0.5 s + 0.1 s = 1.6 s.
+- Every told actor shares this one E: a full-rate actor may drop to the floor in any tick, and E is what bounds a ghost.
+- A departure that arrives removes the actor at once. One that is lost leaves a ghost for at most E after its last word.
+- Beyond the trace, an actor silent longer than E is expired anyway. On its next word it reappears, counted as a pop. With independent 2% loss, three losses in a row are about 8 in a million updates.
+
+**Ordering, per slot by authoritative tick.** The client keeps a watermark per slot: the newest server tick it
+has heard for that slot, whether as an update or a departure. Rules:
+- A word for the slot at or below its watermark is dropped.
+- The watermark outlives removal by departure or expiry. It lives in a static array of the session block, sized by the announced actor capacity, and resets only with the session.
+- Incarnations are compared only for equality: same actor, or the slot was given to another. They wrap at five bits (`server/src/actors.rs#ActorTable::spawn`) and are never taken as newer or older.
+- A word with a different incarnation replaces the held actor, and its light, at once.
+- Ticks are the header's u64 and do not wrap.
+
+**Tests** (module, with scripted traces):
+- a delayed update arriving after its actor's expiry;
+- one arriving after its departure;
+- the loss of every repeat of a departure;
+- 32 respawns of one slot, wrapping the incarnation;
+- reordering of parts within a tick and across ticks.
+
+Sending is distinguished from receiving: the server's deadlines are sending deadlines, and the client's received
+age is judged against the trace.
+
+### Each consumer changes with the wire
+
+- **Receive path.** The client accepts every part of a tick and applies the per-slot watermark.
+- **Own state.** The own state and its acknowledgements ride the first part.
+- **Remotes.** Remotes keep a told actor until departure, replacement or expiry, not until a frame omits it.
+- **Placement judgement.** Each bystander's uncertainty is treated by its own age, and the judgement stays conservative while the told set is incomplete or overloaded.
+- **Test view.** It exposes the told set, together with the ages of its actors.
+- **Replica lights.**
+  - Light membership follows the told set, not the frame. Lights persist across parts and silent ticks.
+  - A light is withdrawn on departure, expiry or replacement.
+  - Slot assignment is bounded: when more lit actors are told than there are slots, the nearest to the eye hold them, and the rest take the slotless fallback, never a panic.
+  - Slot count is sized apart from `MAX_ACTORS`, within the ABI's 64-bit mask unless the ABI changes.
+  - Carried lights keep their put-away rule.
+
+Regression tests for every consumer, the lights' included, come before the sender changes:
+- separated parts;
+- a missing part;
+- silent ticks at the floor;
+- slot pressure;
+- a carried light put away and taken out across parts.
 
 ## What is missing, by criterion
 
@@ -74,22 +121,27 @@ Regression tests for every consumer come before the sender changes.
    - Lighting of crowded actors at night is measured, since night's tracer found the GPU, not the CPU, filling the frame (`tracer-night.md` beside shared-world).
 2. **Pathing.** All three layers of D-ZCXI4AUT53R6AEKI, with regions and portals and a route per body class, plus a ladder block, a climb ability and a climb mode, under the same rules for players.
 3. **Tiers and catch-up.**
-   - A reduced tier that moves mobs beyond the 16 m sim reach without loading chunks for them. Its candidate ground is the server's versioned column heights (D-DN5S2O3ILYK6OQWP), and every promotion lands on standable ground.
-   - Abstract regional hordes, with a catch-up policy that says what wins when immediate placement, invisibility, live capacity and distance conflict. At the 96 m interest edge the terrain is visible to 128 m, so out of view needs its own definition.
+   - A reduced tier that moves mobs beyond the 16 m sim reach without loading chunks for them.
+   - Abstract regional hordes, with a catch-up policy (PLAN.md, call 5): placement is legal only when standable and out of every player's observation, and the rest is a deferral with a widening displacement. At the 96 m interest edge the terrain is visible to 128 m, so observation needs its own definition.
    - Hordes saved with a count conserved across pending unfolds.
-4. **Priorities.** Covered above. Plus the verdict on prediction, which compares remote error by refresh class with today's easing: its 250 ms carry is shorter than a 0.5 s maximum age, so it must change in slice 1 anyway.
+   - **Where standability comes from.** The sim's blocks are authoritative only where they are held: within the 16 m reach of players (`server/src/residency.rs`). Beyond it, the server has the column tops: the seed's tops with the sky store's edits laid over them (`Residency::column_tops`, D-DN5S2O3ILYK6OQWP), versioned by `revision`. They exist today only for the columns held, so holding seed tops for the reduced tier's columns, which costs far less than chunks, is part of slice 5's design. Column tops say where a surface is, not whether a cave or an overhang beneath it is standable. So:
+     - A reduced-tier or newly unfolded actor beyond the reach stands on its column's top. That is provisional ground, never a collision.
+     - It becomes a full-tier actor only once its chunks are held. Its place is then checked against the held blocks.
+     - A provisional place that fails the check is moved to the nearest standable held cell out of observation, or it stays reduced and is counted.
+     - No actor ever steps against ground that is not held, which is today's rule.
+4. **Priorities.** Covered above. Plus the verdict on prediction, which compares remote error by refresh class with today's easing. Its 250 ms carry is shorter than the 0.5 s floor, so its behaviour at the refresh floor must be measured.
 
 ## Risks, and what is measured first
 
 | Risk | Why it bites | First measurement |
 |---|---|---|
-| Server tick per mob | Perception scans the capacity per mob and floods moved targets. Steps run per mob. `Verdicts` grows with capacity squared. The baseline is one hunter | **First:** the existing hunt, extended. After `stand8`, the desk spawns 32 and then 128 hunters within the 16 m reach, the players walk, and the mobs are despawned at the end. The run reports tick CPU p99 and p95, active hunters, stalled mobs and light recomputations (slice 1, step 1) |
-| Downlink at full view | Never measured at 128/48 m. The 151 kbit/s is at 40/24 m | Slice 1, step 1: the busiest client's steady figure at full view, then the horde's, added to `world.steady` |
-| Partial snapshots | Every frame consumer above assumes one datagram per tick | Regression tests per consumer, then module tests under scripted loss, before any measured run |
+| Server tick per mob | Perception scans the capacity per mob and floods moved targets. Steps run per mob. `Verdicts` grows with capacity squared. The baseline is one hunter | **First:** the existing hunt, extended, on today's sender (slice 1, step 1). Details in PLAN.md |
+| Downlink at full view | Never measured at 128/48 m. The 151 kbit/s is at 40/24 m | Slice 1, step 1: eight concurrent full-view clients, the busiest after settling. The horde's figures follow at the scale gate and go to `world.steady` |
+| Partial snapshots | Every frame consumer above, the replica's lights included, assumes one datagram per tick | Regression tests per consumer, then module tests under the scripted trace, before the post-wire measured runs |
 | Actors' GPU share and pump | The share is 4.571 ms at 300 of one kind, the target mix is unmeasured, and the pump spikes at 192 and 256 (B-Y2USTBOURUFGQ3NX) | Slice 2, step 1: the approved mix at 128 and 256, by day and at night with real carried lights, counts checked as drawn |
 | Reduced-tier ground | A mob moved on column heights may be promoted into an edit it never saw | A module test of promotion onto standable ground; promotions counted in the scenario |
 | Catch-up conflicts | Visible terrain beyond interest, a full live table, or edited ground can leave no legal place | Scenario tests of no ground, two players from opposite sides, and a full table |
-| Flow fields | Cost and memory grow with players and cells, rebuilt on edits | Slice 5 runs 256 pursuers of eight players with an edit burst |
+| Flow fields | Cost and memory grow with players and cells, rebuilt on edits | Slice 5 runs 256 pursuers of eight players with an edit burst on their routes, rebuilds counted |
 | Determinism | Staggering and folding must follow tick and id only | Same-build replay of the scenarios |
 | The deploy lock | Every claim needs the reference machine | One serial queue; each slice names its runs |
 
