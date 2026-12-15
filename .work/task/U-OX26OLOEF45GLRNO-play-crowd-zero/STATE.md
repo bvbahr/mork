@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-45X757YODQ7ARBVM
 owner:
   - BR
@@ -48,3 +48,5 @@ Review the branch, then merge.
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 world.actors set to 0, a test holding it, crowd comments corrected; check, analysis and test pass
+- 2026-12-15 phase execute → finalize
+- 2026-12-15 finalize: criteria verified (content 0, window-play/ui/smoke scenarios green, crowd docs say why); nothing to harvest; perf noted in the close
