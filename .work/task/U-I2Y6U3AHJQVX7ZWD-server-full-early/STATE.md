@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -60,9 +60,7 @@ Since D-YQ7DUUPOZY6J7B5R, a full server admits up to `capacity.joins_in_flight` 
 
 
 ## Next
-- The owner items above go on the owner's sheet as decided defaults. They do not block the work.
-- Execute: follow DESIGN.md's steps 1-5 in order, with the failing tests first (the scenario phases and the C-client assert, seen to fail on main).
-- Harvest at execute: a `perf:` line (bandwidth saved per stranger, the early check's O(players) atomic reads per join, no measured run needed), and the decision draft from DESIGN.md.
+- Close: harvested and verified; `close` follows this commit.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -87,9 +85,9 @@ On the tip, after the code:
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: bandwidth saved per stranger at a full server is the whole shared payload (the cache scenario: content sent stays 3 instead of 4) and its content-stage wait; the early check costs one uncontended mutex lock per seat per join (at most `MAX_PLAYERS`) and nothing in the sim; not done: the full character table and actor table still fetch before the decline (out of scope, noted in the decision); no gap left, no measured run owed
-- [ ] process: a test module was appended with a shell heredoc against the editing rule
-- [ ] decision: supersede D-YQ7DUUPOZY6J7B5R with "Connection places are the seats and the joins in flight; a full server declines a stranger at its hello" (text in DESIGN.md, written on main by the lead)
+- [x] perf: bandwidth saved per stranger at a full server is the whole shared payload (the cache scenario: content sent stays 3 instead of 4) and its content-stage wait; the early check costs one uncontended mutex lock per seat per join (at most `MAX_PLAYERS`) and nothing in the sim; not done: the full character table and actor table still fetch before the decline (out of scope, noted in the decision); no gap left, no measured run owed
+- [x] process: a test module was appended with a shell heredoc against the editing rule
+- [x] decision: supersede D-YQ7DUUPOZY6J7B5R with "Connection places are the seats and the joins in flight; a full server declines a stranger at its hello" (text in DESIGN.md, written on main by the lead) → D-QOXN5NQH26F6AGBU
 
 ## Log
 - 2026-12-15 initialized
@@ -97,3 +95,5 @@ On the tip, after the code:
 - 2026-12-15 design review 1 (revise lightly): each seat's holder now comes from the session's own attach and leave; the rejoin and digest reasoning corrected; Silent gets an explicit leave; owner defaults agreed; phase execute
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 executed: tests first and seen to fail, then the holder on each lane and the decline at the hello; check, analysis and the suite pass
+- 2026-12-15 phase execute → finalize: every criterion holds against the Evidence (CI 49646460239 on ad844406: linux, windows, windows-run green); D-QOXN5NQH26F6AGBU supersedes D-YQ7DUUPOZY6J7B5R; perf and process items go in the closing commit
+- 2026-12-15 phase execute → finalize
