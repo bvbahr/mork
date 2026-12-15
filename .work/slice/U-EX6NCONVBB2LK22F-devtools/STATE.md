@@ -53,7 +53,6 @@ Records it is held to (DESIGN.md weighs each):
 - Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work, tracer first.
 
 ## Next
-Criteria 4 (noclip) and 6 (the playtest flavour) are open and no task runs: tasks 2 (task/devtools-noclip) and 3 (task/devtools-playtest) of PLAN.md are next, each opened when it starts; task 4 (admins) waits for a server that needs it. The lead still owes the tracer note and direction review (B-JDMRHNF6XDQ5YYTL).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
