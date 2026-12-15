@@ -5,7 +5,7 @@
 - [x] Task 1, the tracer, merged: the server and core half (6d0b76bf), the client half (e3a5f371)
 - [x] Tracer and per-tool keys delivered on the demo server (d5d52d5a, project Log). README covers the controls.
 - [ ] The lead owes the tracer note and direction review (B-JDMRHNF6XDQ5YYTL).
-- [ ] The owner judges the panel, flight and revised keys in play.
+- [x] The owner judges the panel, flight and revised keys in play: good (sheet 2026-12-15-owner-gates); task/devtools-tracer and task/devtools-keys closed.
 - [ ] Tasks 2 and 3: noclip and the playtest flavour. Task 4 only when a server needs the admins grant.
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 

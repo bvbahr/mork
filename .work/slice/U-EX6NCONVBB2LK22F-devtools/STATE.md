@@ -53,9 +53,12 @@ Records it is held to (DESIGN.md weighs each):
 - Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work, tracer first.
 
 ## Next
+Criteria 4 (noclip) and 6 (the playtest flavour) are open and no task runs: tasks 2 (task/devtools-noclip) and 3 (task/devtools-playtest) of PLAN.md are next, each opened when it starts; task 4 (admins) waits for a server that needs it. The lead still owes the tracer note and direction review (B-JDMRHNF6XDQ5YYTL).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criteria 1, 3 and 5, and 2 for the base set: task/devtools-tracer (server and core 6d0b76bf, client e3a5f371, descend on C 6b84889d) and task/devtools-keys (dd177677, reserved keys 420ad4bd), both closed; their evidence is in their last STATE.md (`dig U-XW575WHSGD76YXHU`, `dig U-NXHPJVAQTWXE5BMW`). The owner judged the panel, the keyboard cursor, the return to mouse look, the flight speeds and the per-tool keys good in play (sheet 2026-12-15-owner-gates, devtools-tracer-feel and devtools-keys-feel = good).
+- Open: criterion 2's shots of a set that drops or reorders a tool, criterion 4 (task/devtools-noclip), criterion 6 (task/devtools-playtest).
 
 ## Harvest
 - [ ] decision: the devtools panel is a Luau screen on the existing UI path, with the mechanisms in the host (the owner, panel-home = luau-screen), against D-KLDRXVXUNT5YLWRL
@@ -76,3 +79,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-11 the owner answered drive-calls/2026-12-11-devtools, each the recommended option: panel-home luau-screen, playtest-flavour content-set, grant policy-everyone, debug-reach panel-only. The playtest set is authored in TypeScript once content moves off Jsonnet (the owner, 2026-12-11)
 - 2026-12-12 task/devtools-keys opened on the owner's ask: a key per tool, live only while the panel is open
 - 2026-12-15 devtools-keys (U-NXHPJVAQTWXE5BMW) closed: a key per tool while the panel is open, judged good by the owner (sheet 2026-12-15-owner-gates); D-VZPQDJVWHHPG62Y5, B-SSH5KSN6OQL55IUE
+- 2026-12-15 devtools-tracer (U-XW575WHSGD76YXHU) closed: the panel and flight end to end, judged good by the owner (sheet 2026-12-15-owner-gates); D-LXITY4FRZ3FZWPD2, D-TCYKJKATCXJSE3NR, D-O6BDOCIVQ4Z5N5CU, D-BO76MB5FWQ7BZIEV, L-ZOUWXX64CTXKEWKL and five backlog items; noclip and the playtest flavour next

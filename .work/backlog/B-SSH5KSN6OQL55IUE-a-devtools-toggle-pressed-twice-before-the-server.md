@@ -12,4 +12,4 @@ A flight toggle pressed twice before the server acknowledges the first mode chan
 - a client module test presses a tool twice within one round trip and sees the second ask undo the first
 
 ## Notes
-TODO
+- From task/devtools-keys (U-NXHPJVAQTWXE5BMW), its harvest.
