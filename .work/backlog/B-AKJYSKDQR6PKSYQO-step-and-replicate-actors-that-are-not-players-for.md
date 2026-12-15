@@ -1,5 +1,6 @@
 ---
 created: 2026-12-05
+priority: '3'
 ---
 
 # B-AKJYSKDQR6PKSYQO Scale non-player actor stepping and replication to the horde

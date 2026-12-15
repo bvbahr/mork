@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '3'
 ---
 
 # B-2A7BOWBMRMBGMAOP Set the per-player downlink and uplink budgets from a stated target connection, and hold them in a test

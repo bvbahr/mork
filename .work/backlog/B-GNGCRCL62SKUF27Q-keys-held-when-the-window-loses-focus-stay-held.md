@@ -1,5 +1,6 @@
 ---
 created: 2026-12-10
+priority: '1'
 ---
 
 # B-GNGCRCL62SKUF27Q Keys held when the window loses focus stay held

@@ -1,5 +1,6 @@
 ---
 created: 2026-12-07
+priority: '2'
 ---
 
 # B-RK5XBWD3FK5VBUOA Highlight the block the player aims at

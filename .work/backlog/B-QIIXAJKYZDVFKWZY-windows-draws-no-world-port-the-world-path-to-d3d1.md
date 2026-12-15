@@ -1,5 +1,6 @@
 ---
 created: 2026-12-12
+priority: '1'
 ---
 
 # B-QIIXAJKYZDVFKWZY Windows draws no world: run sokol's OpenGL backend on Windows (gl-first)
