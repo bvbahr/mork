@@ -13,4 +13,5 @@ Every native consumer works around these today:
 - body bounds and walk speed in the manifest;
 - opaque vertex alpha;
 - muzzle and grip sites on guns.
-They are raised in the skelly-assets repo, not fixed in mork. The conformance fixtures are B-XYSVP4URTRFDNMCE.
+They are raised in the skelly-assets repo, not fixed in mork. Asks to skelly itself, the reference engine, are B-VT5VQWEWPKRW2DZA.
+- Absorbed B-XYSVP4URTRFDNMCE, the conformance fixtures (owner's call, 2026-12-04): skelly-assets builds the composer's conformance fixtures and ships them in its release, verified by the pin's digest. skelly-assets is the owner's repo, so the owner makes that change; mork builds them with node from skelly's reference only until then, then drops its node build and fetches them with the pin.

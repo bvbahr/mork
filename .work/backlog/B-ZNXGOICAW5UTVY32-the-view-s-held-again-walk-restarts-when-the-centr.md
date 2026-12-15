@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-ZNXGOICAW5UTVY32 The view distance's held-again walk restarts when the centre moves, starving the outer chunks

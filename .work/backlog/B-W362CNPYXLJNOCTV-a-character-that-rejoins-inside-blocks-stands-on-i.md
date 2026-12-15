@@ -1,6 +1,7 @@
 ---
 created: 2026-12-15
 needs: owner
+priority: '1'
 ---
 
 # B-W362CNPYXLJNOCTV A character that rejoins inside blocks stands on its column instead of being held fast

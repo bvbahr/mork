@@ -9,3 +9,4 @@ On Iris Xe at 85ccf750cb the GPU reading alone broke the frame budget at 256 act
 
 ## Notes
 Repeat 256 with neighbouring rungs on Iris Xe, recording the fdinfo fields separately at client/src/platform.c#gpu_memory_bytes. Establish whether resident less purgeable better represents use before changing the KPI. B-FOYAMUIRWG6ZJ7LT is different: no reading on the reference machine.
+- Deferred outside horde (2026-12-15 backlog cull): an off-reference GPU memory anomaly on Iris Xe, not an established horde blocker (PILLARS judges on the reference machine); pick it up if it recurs on the reference machine or a player's.

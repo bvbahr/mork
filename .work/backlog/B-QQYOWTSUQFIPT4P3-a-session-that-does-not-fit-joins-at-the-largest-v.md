@@ -1,5 +1,6 @@
 ---
 created: 2026-12-08
+priority: '2'
 ---
 
 # B-QQYOWTSUQFIPT4P3 A session that does not fit joins at the largest view distance that fits

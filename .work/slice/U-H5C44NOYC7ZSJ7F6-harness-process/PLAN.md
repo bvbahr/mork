@@ -23,7 +23,8 @@ Stays shell (glue that runs things in a line, D-SW75FPCZYXXXX77O): scenarios.sh,
 deploy.sh, bundle.sh, unit-test.sh, ui-test.sh, budget.sh's step runner and fd 9 wrappers, env.sh's paths, its
 wine_runner and variant_runner (unit-test.sh and ui-test.sh run the windows variant through them), and
 display_needed (bundle-run.sh, scenarios.sh and trial.sh refuse through it before their first part, until step 3).
-bundle-run.sh stays until step 3 (B-4O4VMLQQ3L2N3C5S); each step here edits its case table so every run keeps its
+bundle-run.sh stays until step 3, which is not planned (B-4O4VMLQQ3L2N3C5S, dropped under the game-first
+direction); each step here edits its case table so every run keeps its
 name and its arguments. kill_tree stays with it. scenarios, scenario-world, world and the trials stay shell runs.
 
 ## Rules every step keeps
@@ -271,6 +272,16 @@ parallel, then S7, then S8, then S9.
   - Closes: B-4KMG5G4TFWBF2BCX, as every run that opens a window now does so through the table, which
     checks its drawn bit there, and a unit test ties scenarios and the trials to whether any of their parts draws.
   - Suite time: none directly (the suite runs none of them). Analysis drops further with env.sh's lines.
+  - Folded from the backlog (2026-12-15 cull; the items were dropped as S8 owns them):
+    - B-FAVMUAPB7MRZ6YTC: action.sh kept its own player list, seating wrapper, 4,500-tick lifetime and liveness
+      check; on the frames runner its players are seated as pitch's and walkers' are, held seats are checked after
+      shooting, and its shots still show both builders mid-strike (CI's Scenarios step).
+    - B-4KMG5G4TFWBF2BCX: a new drawing run left off `tools/harness/src/runs.rs`'s `drawn` flag escapes the renderer
+      gate silently; the unit test above is what holds it. Keep PILLARS.md Agreements current if it is a checkout
+      check.
+    - B-HYBVQ3IN6YLZISO6: pitch, walkers, action and first-person take the stamp and the renderer verdict
+      (`tools/harness/src/verdict.rs#run_verdict`) per Q6, so on a MORK_DISPLAY whose GL is a software renderer they
+      are refused as doll-grounded is; CI's MORK_SOFTWARE_RENDER=1 stays allowed.
 
 - [ ] **S9. The slice's measurements and close.**
   - No code.
@@ -299,13 +310,11 @@ content at d07ff4d7, plus the design's Step 2 list. Each step's own `rg` (Rules)
 | S6 | D-C7EIVDWGT2AQC2Z7 (superseded, per Q3), D-EO3FNQ5PABCIKKM3 (structural, amended per Q3), D-V5L3RY3OGNJDL3DT and D-NBONQOCRU2UWE2FN (budget.sh#budget_run_measures), D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK, B-4O4VMLQQ3L2N3C5S's note, PILLARS.md Agreements (bundle-run.sh's row), budget.sh's comments |
 | S7a | done at merge: L-FH5GKM55Y3M6E3HQ (glow.sh → frame_run.rs), D-V5L3RY3OGNJDL3DT (gate.rs), B-7DFWEFYU63FJGLLT and B-ZMJ5UBTQ43G7MLIE (the harness runs), content/sets headers naming the check scripts |
 | S7b | D-CBCY4M2MH23FPM7A (frame.sh, frame-players.sh), D-NBONQOCRU2UWE2FN (frame.sh, the frame half), L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW, L-PSOF5UMZYB7BAXGD (frames_seat), PILLARS.md Agreements (trials.json ↔ scenarios.sh; `capi/src/walk_report.rs` ↔ the harness frame gates), `capi/src/walk_report.rs#walk_report_text_satisfies_frames_walk_gates`, ci.yml's Scenarios step, trial/plan.rs's and trial/rung.rs's comments, scenarios.sh's and trial.sh's comments, content/sets headers naming the frame scripts, core/src/content/view.rs's and client.rs's comments, window_main.c's and window_close_main.c's comments |
-| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh), D-NBONQOCRU2UWE2FN (play.sh, and its Consequences sentence on the unstamped evidence runs, per Q6), D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, B-FAVMUAPB7MRZ6YTC (met), B-HYBVQ3IN6YLZISO6 (per Q6), B-4KMG5G4TFWBF2BCX (met), build.sh's comments, content/sets/first-person's header |
+| S8 | D-V5L3RY3OGNJDL3DT (env.sh#server_start, #window_fresh), D-NBONQOCRU2UWE2FN (play.sh, and its Consequences sentence on the unstamped evidence runs, per Q6), D-ZPKOLVF6FK4D3ZIK (play.sh), D-CASPI7AZT5UZOQAZ (walkers.sh), L-7JCOVNHRXLVOQIBP (play.sh), L-PSOF5UMZYB7BAXGD (server_start), L-HIBYQSNT77ESV437 (env half), L-5VA4VG3NYQBTN3RW, build.sh's comments, content/sets/first-person's header |
 | S9 | D-SW75FPCZYXXXX77O's Consequences: "until they land, the process layer, the scenarios and bundle-run stay shell" narrows to bundle-run, and the ceiling's home becomes the measuring host (Q5) |
 
 Backlog items whose text names a moved script, to be reworded by the lead in the merge that moves it (their work
-stands): B-Z66SR4LIKVJH2G75, B-M2226Y2YATSJREK5, B-RFY5V7LOMCFXGAT7, B-N76FUYA3BOUDAMV3, B-CIRWSNYZCCMJIJB7,
-B-BCBM5NPZW5TPH7GH, B-ZMJ5UBTQ43G7MLIE, B-TIMYKHMIKQH7BFTO, B-NDUF6IGMNBTIMFDF, B-6PXRH67DW35AI4PP,
-B-7DFWEFYU63FJGLLT, B-U6JXC36C2ZSQVE4V, B-DFD5E7ISSGPXTMQH, B-DA4DK4U6PXFMSSZW.
+stands): B-BCBM5NPZW5TPH7GH. The rest of this list was dropped from the backlog on 2026-12-15.
 
 Open units whose documents name a moved script, told by the lead when it moves: slice/test-shape (DESIGN.md),
 slice/avatar, slice/predict-build, slice/predict-walk, task/devtools-keys, task/devtools-tracer,

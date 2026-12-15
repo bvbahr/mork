@@ -1,5 +1,6 @@
 ---
 created: 2026-12-14
+priority: '2'
 ---
 
 # B-SAIZNT6Z4KEXJUW3 The aim's heard block and heard version follow one rule

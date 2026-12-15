@@ -23,4 +23,4 @@ The process's heap totals are one leaf crate, `mork-heap`, depending on nothing.
 One counting mechanism, not a second beside the tests'. Not in the core: the core's tests install test-support's allocator, so the dev-dependency cycle would link two copies of the core and two sets of totals. Behind a feature, because a server test binary links the client's library and installs test-support's allocator, and a process has one.
 
 ## Consequences
-Allocation by code owner (B-HFQL4VYHNZAJF3MU) builds on this mechanism. The suite's play run fails unless the shipped library counted an allocation, so a build without the feature is caught.
+Allocation by code owner would build on this mechanism (B-HFQL4VYHNZAJF3MU, not pursued). The suite's play run fails unless the shipped library counted an allocation, so a build without the feature is caught.
