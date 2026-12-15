@@ -555,7 +555,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 review 56 (a45f0812..91df1eee): 0 Must, 3 Should, 1 Nit; report review-overarching-2026-12-15.md; record fixes applied, findings 2–3 folded into B-VR2RH7FYQZKDBDNW, finding 4 to S7b's design; owner questions on the owner-gates sheet
 - 2026-12-15 drive: started U-ALCI4C4HAUBSCBFS zombie-mob-calls (zombie task 4); review 56 applied; owner gates on sheet 2026-12-15-owner-gates
 - 2026-12-15 drive: owner's playtest found the step ease snapping back a frame; started U-FFTD6EN67TEWHE7C step-ease-snap
-- 2026-12-15 drive: merged step-ease-snap (20283ba8), held on the owner's feel (sheet question step-ease-feel); zombie-mob-calls back with its coder for review 1's 2 Musts
+- 2026-12-15 drive: merged step-ease-snap (20283ba8), CI 49584932112; merge 1 of 3 since the review at 91df1eee; held on the owner's feel (sheet question step-ease-feel); zombie-mob-calls back with its coder for review 1's 2 Musts
 - 2026-12-15 drive: owner-gates sheet answered and applied: closed step-ease-snap, predict-walk, avatar, devtools-keys, devtools-tracer; demo servers restarted on e7bcce83; scenarios timer enabled (first run 2026-12-16 03:00); four backlog items noted
 - 2026-12-15 drive: started U-SVEQKD4CSPDNIAFD dead-link-place from B-QDQDREYDYFAKGPN6 (owner chose spare places)
-- 2026-12-15 drive: merged zombie-mob-calls (d09d5e41) and closed it (D-SMS3YQGY5HXLLELU, B-VLZ5LCHCK444K56M); zombie held on the owner's night hunt; dead-link-place coding
+- 2026-12-15 drive: merged zombie-mob-calls (d09d5e41), CI 49591721223; merge 2 of 3 since the review at 91df1eee; closed it (D-SMS3YQGY5HXLLELU, B-VLZ5LCHCK444K56M); zombie held on the owner's night hunt; dead-link-place coding
