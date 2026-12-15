@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-PCVPSGR2BQ3ZLP6E
 owner:
   - BR
@@ -51,9 +51,7 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Design review by the host's configured reviewer (role reviewer) of DESIGN.md and PLAN.md, its findings verified and folded in, then the execute gate.
+Task 1 (core slope module and block fields) opens as task/ramps-model under this slice when the owner says start: coded by the coder role in its own worktree, reviewed by the reviewer role.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -69,3 +67,5 @@ Design review by the host's configured reviewer (role reviewer) of DESIGN.md and
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 design review round 2 (astra, gpc21:/opt/coding/share/mork/agent-herder/mork.ramps-design-review.01M9XXS6R7EXQ49V7S9BVKC8KV.8.md): 5 blockers, 4 should-fix, 1 nit, all folded in (explicit modes never normalised, the mode storage contract, the combined read radius, standing at spawn, the encoding contract and chunk bounds, edits under actors, the activation gate, the coarse seam, the milestone's physics and budget criteria)
+- 2026-12-16 design verify round 3 (gpc21:/opt/coding/share/mork/agent-herder/mork.ramps-design-verify.01M9XYXWB71A3R0VXDJH0CQHRN.6.md): 8 of 10 resolved, 2 corrected (task 1 already breaks the structural and protocol digests; agreement rests on canonical geometry, not identical builds), ready for execute; point-height query with normal added at the owner's request, relayed by mork2ag2
+- 2026-12-16 phase initialize → execute
