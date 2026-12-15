@@ -24,7 +24,8 @@ static const char KEY_STEP[] = "key:";
 constexpr size_t KEY_STEP_BYTES = sizeof KEY_STEP - 1;
 /* Frames a step waits at most, after a last step that asked the client for nothing, for the screen
    to show what it did: such a step may change nothing on it, as a key that moves the keyboard to a
-   control. Dear ImGui takes a key a few frames after it is given (L-NAOHFXKG7EB6FDVD). */
+   control. Dear ImGui takes a key in its own frame; what comes later is the client's answer to it
+   (L-ZOUWXX64CTXKEWKL). */
 constexpr uint32_t KEY_SETTLE_FRAMES = 10;
 /* Frames a list is to have stood unchanged before a key's step is taken: a window that has just
    appeared fits itself to what it holds over its first frames. */
