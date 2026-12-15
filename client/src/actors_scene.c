@@ -7,7 +7,6 @@
 
 #include "gpu.h"
 #include "platform.h"
-#include "report.h"
 
 
 static bool core_failed(MorkResult result, const char *what)
@@ -56,12 +55,14 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
     }
     scene->lit_as = view;
     scene->check = check;
-    return crowd_alloc(&scene->crowd, count, kind);
+    scene->crowd_count = count;
+    scene->crowd_kind = kind;
+    return true;
 }
 
 void actors_scene_rekind(ActorsScene *scene, uint32_t kind)
 {
-    scene->crowd.kind = kind;
+    scene->crowd_kind = kind;
 }
 
 /* The renderer is made to the table's palette row, which only a session's view gives. */
@@ -71,10 +72,12 @@ static bool start(ActorsScene *scene, MorkPosition corner)
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
         || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as,
                                scene->check)
-        || !crowd_spawn(&scene->crowd, scene->core, corner)) {
+        || core_failed(mork_core_crowd_stand(scene->core, scene->crowd_count, scene->crowd_kind, &corner,
+                                             &scene->crowd_side),
+                       "the crowd")) {
         return false;
     }
-    printf("actors: %" PRIu32 " spawned over %.0f m\n", scene->crowd.count, (double)scene->crowd.side);
+    printf("actors: %" PRIu32 " spawned over %.0f m\n", scene->crowd_count, (double)scene->crowd_side);
     scene->started = true;
     return true;
 }
@@ -95,10 +98,7 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
     if (!scene->started && !start(scene, corner)) {
         return false;
     }
-    CpuScope script = cpu_scope_begin();
-    bool scripted = crowd_script(&scene->crowd, dt);
-    cpu_scope_end(scene->core, MorkTiming_ActorsScript, script);
-    if (!scripted || core_failed(mork_core_actors_pump(scene->core, dt, eye, first_person), "the actors' pump")) {
+    if (core_failed(mork_core_actors_pump(scene->core, dt, eye, first_person), "the actors' pump")) {
         return false;
     }
     scene->composed = !core_failed(mork_core_actors_view(scene->core, &scene->view), "the actors' view");
@@ -128,6 +128,5 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
 void actors_scene_release(ActorsScene *scene)
 {
     actors_render_shutdown(&scene->renderer);
-    crowd_free(&scene->crowd);
     memset(scene, 0, sizeof *scene);
 }

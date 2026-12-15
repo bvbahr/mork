@@ -326,7 +326,7 @@ static void draw_state(ScreenText *text, const MorkView *view)
                      view->world.chunks_wanted);
     screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
                      app.terrain.cull.drawn_count, view->workers.out_of_pages);
-    screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
+    screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd_count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
     const MorkPrediction *walk = &view->prediction;

@@ -2845,7 +2845,7 @@ mod frame_boundary {
 
 /// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
-/// actors in the crowd run's shares of standing, walking, attacking and flinching (client/src/crowd.c),
+/// actors in the crowd run's shares of standing, walking, attacking and flinching (capi/src/crowd.rs),
 /// simplified to a motion set once, headings unwrapped, no jitter, and flinchers never among the
 /// standers. Only `Table::pump` is timed; the client's actors-pump scope also holds `actors.light` and
 /// the remotes' advance, small beside it. Each pump is timed on the thread's CPU, as the client's

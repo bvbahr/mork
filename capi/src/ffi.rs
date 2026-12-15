@@ -42,9 +42,8 @@ use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicPtr};
 use std::time::Duration;
 
-use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
+use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::CacheNotes;
 use mork_core::folders;
@@ -959,117 +958,40 @@ pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, ou
     unsafe { with_actors(core, |actors| deliver(out, actors.mesh(kind))) }
 }
 
-/// Spawns an actor of `kind` at `at`, facing `heading` radians, its idle motion offset by `seed`,
-/// and stores its handle in `out`. Needs an open session with actors; `MorkResult_NoRoom` when its
-/// table is full.
+/// Stands the actors trial's crowd of `count` actors on a grid whose low corner is `corner`, in the
+/// session's table, all of the actor kind `kind` or of mixed kinds for `MORK_ACTOR_KIND_MIXED`, and
+/// stores the grid's side in metres in `side`. The core scripts the crowd itself in each
+/// `mork_core_actors_pump`, so that no client steers an actor: its walks, attacks, flinches and
+/// glances at the camera are the same for the same count and kind. Needs an open session with
+/// actors, else `MorkResult_BadState`, which it is also when the session's crowd already stands.
+/// `MorkResult_NoRoom` when the session's actors or its table's free slots are fewer than `count`,
+/// and `MorkResult_BadArgument` for a null `corner` or `side`, an unknown `kind`, or a corner that
+/// would place the grid off the world; a refused crowd leaves no actor behind.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `at` null or valid; `out` null or valid
-/// for a write.
-#[must_use = "an error means no actor was spawned"]
+/// `core` must be null or a handle from `mork_core_init`; `corner` null or valid; `side` null or
+/// valid for a write.
+#[must_use = "an error means no crowd was stood"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_spawn(
+pub unsafe extern "C" fn mork_core_crowd_stand(
     core: *mut MorkCore,
+    count: u32,
     kind: u32,
-    seed: u32,
-    at: *const MorkPosition,
-    heading: f32,
-    out: *mut MorkActorHandle,
+    corner: *const MorkPosition,
+    side: *mut f32,
 ) -> MorkResult {
-    if out.is_null() {
+    if side.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle and `at` null or valid, and `out` is valid for a write.
+    // SAFETY: the caller guarantees the handle and `corner` null or valid, and `side` is valid for a write.
     unsafe {
         with_actors(core, |actors| {
-            let Some(at) = at.as_ref() else {
+            let Some(corner) = corner.as_ref() else {
                 return MorkResult::BadArgument;
             };
-            deliver(out, actors.spawn(kind, seed, *at, heading))
+            deliver(side, actors.stand_crowd(count, kind, corner))
         })
     }
-}
-
-/// Removes the actor; `MorkResult_StaleHandle` when it is already gone.
-///
-/// # Safety
-/// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means no actor was removed"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_despawn(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
-    // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.despawn(actor)) }
-}
-
-/// Sets how the actor moves: `speed` metres a second along `heading` radians (about +y, from +z
-/// toward +x), holding its aggravated stance when `chasing` is 1 and not when it is 0; anything
-/// else, a negative or non-finite `speed`, or a non-finite `heading` is `MorkResult_BadArgument`.
-/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
-///
-/// # Safety
-/// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means the actor's movement is unchanged"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_set_motion(
-    core: *mut MorkCore,
-    actor: MorkActorHandle,
-    speed: f32,
-    heading: f32,
-    chasing: u8,
-) -> MorkResult {
-    let Some(chasing) = flag(chasing) else { return MorkResult::BadArgument };
-    let Some(motion) = Motion::walking(speed, heading, chasing) else { return MorkResult::BadArgument };
-    // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.set_motion(actor, motion)) }
-}
-
-/// Starts the actor's attack, landing its hit `windup_seconds` from now, or at the attack clip's
-/// hit time when that is sooner; `windup_seconds` is at most `MORK_MAX_WINDUP_SECONDS`.
-/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
-/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
-///
-/// # Safety
-/// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means no attack was started"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_start_attack(
-    core: *mut MorkCore,
-    actor: MorkActorHandle,
-    windup_seconds: f32,
-) -> MorkResult {
-    // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.start_attack(actor, windup_seconds)) }
-}
-
-/// Starts the actor's flinch.
-/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
-/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
-///
-/// # Safety
-/// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means no flinch was started"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_start_flinch(core: *mut MorkCore, actor: MorkActorHandle) -> MorkResult {
-    // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.start_flinch(actor)) }
-}
-
-/// Turns the actor's head toward `radians` from its heading, at its body's rate and within its
-/// body's limit.
-/// A doll ignores it: its action and its pitch come from the server's state, never from this call.
-/// The call is the crowd bench's, and leaves the public header once the server drives mobs (B-TMKXP2T44GQ4IJ27).
-///
-/// # Safety
-/// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means the head's target is unchanged"]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_set_head_yaw(
-    core: *mut MorkCore,
-    actor: MorkActorHandle,
-    radians: f32,
-) -> MorkResult {
-    // SAFETY: the caller guarantees the handle.
-    unsafe { with_actors(core, |actors| actors.set_head_yaw(actor, radians)) }
 }
 
 /// Advances every actor by `dt` seconds and composes the frame's view relative to `camera`.

@@ -4,21 +4,25 @@
 #include <stdint.h>
 
 #include "actors_render.h"
-#include "crowd.h"
 #include "launch.h"
 #include "mork_core.h"
 
 /* The actors the windowed client shows: once a session holds a table for the kinds the content block
-   holds (host_load_content), it spawns a crowd there, drives it, has the core compose it for the
-   camera's eye, and draws it. When the session ends the last frame composed stays drawn. */
+   holds (host_load_content), it has the core stand a crowd there, which the core scripts itself,
+   has the core compose it for the camera's eye, and draws it. When the session ends the last frame
+   composed stays drawn. */
 
 typedef struct ActorsScene {
     MorkCore *core;
     const MorkViewSettings *lit_as;
     LightCheckShading check;
-    /* Whether the crowd was spawned. */
+    /* Whether the crowd was stood. */
     bool started;
-    Crowd crowd;
+    /* The crowd's size, and the kind every actor is, or MORK_ACTOR_KIND_MIXED for a mix of the core's kinds. */
+    uint32_t crowd_count;
+    uint32_t crowd_kind;
+    /* The crowd grid's side in metres, once stood. */
+    float crowd_side;
     /* The actors the session's table holds at most: the crowd and the players, this one among them. */
     uint32_t capacity;
     ActorsRenderer renderer;
@@ -36,21 +40,21 @@ typedef struct ActorsScene {
    once the graphics context exists. */
 bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
 
-/* Makes room for a crowd of `count`, of `kind` (crowd.h), and `remotes` players the server
+/* Holds a crowd of `count`, of `kind` (MorkContent::actor_kind), and `remotes` players the server
    tells of, lit and fogged as `view` says, which must outlive the scene, and drawn as `check` says for
-   the light check. False, after saying why on stderr, when there is no memory for it. */
+   the light check. False, after saying why on stderr, when the actors overflow the session's count. */
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
                        const MorkViewSettings *view, LightCheckShading check);
 
-/* Has the crowd, not yet spawned, be of `kind` (crowd.h) from now on, as once the client holds a
-   server's content. */
+/* Has the crowd, not yet stood, be of `kind` from now on, as once the client holds a server's
+   content. */
 void actors_scene_rekind(ActorsScene *scene, uint32_t kind);
 
-/* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
-   them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
-   and composed as seen from `eye`, the player's own drawn as seen from its eyes when the camera is
-   in them, `first_person`, or whole when it is nullptr. False, after saying why on stderr, on any
-   error. */
+/* One frame's actors, before the frame's passes, while a session holds them: the first call stands
+   them with their grid's low corner at `corner`. Then the core scripts the crowd over `dt` seconds
+   and composes the actors as seen from `eye`, the player's own drawn as seen from its eyes when the
+   camera is in them, `first_person`, or whole when it is nullptr. False, after saying why on stderr,
+   on any error. */
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,
                          const MorkFirstPersonEye *first_person);
 
@@ -68,7 +72,7 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    scene has started. */
 void actors_scene_report(const ActorsScene *scene);
 
-/* After the core is shut down: the crowd goes back to the heap. */
+/* After the core is shut down: the renderer's resources go back. */
 void actors_scene_release(ActorsScene *scene);
 
 #endif

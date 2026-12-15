@@ -10,19 +10,18 @@
 
 use std::path::Path;
 
-use mork_core::actors::arena::Arena;
+use mork_core::actors::arena::{Arena, Full};
 #[cfg(any(test, feature = "test-inputs"))]
 use mork_core::actors::compose::ActorInput;
 use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
-use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::LoadError;
 use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::stamp::Stamp;
-use mork_core::actors::table::{
-    ActorError, FirstPerson, MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye, Table,
-};
+#[cfg(any(test, feature = "test-inputs"))]
+use mork_core::actors::table::MorkActorHandle;
+use mork_core::actors::table::{ActorError, FirstPerson, MorkActorMesh, MorkActorsView, MorkFirstPersonEye, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
@@ -39,6 +38,7 @@ use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
 use mork_core::world::worldgen::MorkWorldgen;
 
+use crate::crowd::{Crowd, CrowdError};
 use crate::remotes::{Easing, Remotes};
 use crate::settings::{MORK_BLOCK_KINDS, srgb};
 use crate::state::{MorkDecline, MorkResult};
@@ -46,8 +46,6 @@ use crate::state::{MorkDecline, MorkResult};
 /// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
 /// the header lists this crate's constants only.
 pub const MORK_FLOATS_PER_BONE: u32 = 12;
-/// The longest wind-up an attack may be given, in seconds.
-pub const MORK_MAX_WINDUP_SECONDS: f32 = 10.0;
 /// The most actor kinds content may name, which a renderer sizes its per-kind state by.
 pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 /// `MorkContent::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
@@ -55,8 +53,6 @@ pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
 const _: () = assert!(MORK_MAX_ACTOR_KINDS == mork_core::content::MORK_MAX_ACTOR_KINDS);
-#[allow(clippy::float_cmp)] // the same literal, restated
-const _: () = assert!(MORK_MAX_WINDUP_SECONDS == mork_core::actors::table::MORK_MAX_WINDUP_SECONDS);
 
 /// The content a client runs, as the content block holds it and C reads it
 /// (`mork_core_content`): what the shared content and the client's references in it become.
@@ -294,11 +290,13 @@ pub struct Actors {
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
     next_generation: u32,
+    /// Room for the client's own crowd, which the actors trial measures: scripted here, never by a client.
+    crowd: Option<Crowd<'static>>,
 }
 
 impl Actors {
     pub fn new(easing: Easing) -> Self {
-        Self { easing, content: None, table: None, remotes: None, next_generation: 0 }
+        Self { easing, content: None, table: None, remotes: None, next_generation: 0, crowd: None }
     }
 
     pub const fn easing(&self) -> Easing {
@@ -385,11 +383,23 @@ impl Actors {
             return Err(MorkResult::BadArgument);
         }
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
-        let table = Table::footprint(spec.actors, rigs).map_err(|_| MorkResult::BadArgument)?;
-        Ok((world, world + table))
+        let actors = Arena::measure(|arena| Self::lay(arena, spec.actors, rigs, 1).map(drop))
+            .map_err(|_| MorkResult::BadArgument)?;
+        Ok((world, world + actors))
     }
 
-    /// The bytes of a session block for `spec`: the world's, then the actors' table.
+    /// The table and the room for a crowd as large as it, in `arena`: the one arithmetic that measures the block
+    /// and fills it.
+    pub(crate) fn lay<'a>(
+        arena: &Arena<'a>,
+        capacity: u32,
+        rigs: &Rigs<'_>,
+        first_generation: u32,
+    ) -> Result<(Table<'a>, Crowd<'a>), Full> {
+        Ok((Table::new(arena, capacity, rigs, first_generation)?, Crowd::new(arena, capacity)?))
+    }
+
+    /// The bytes of a session block for `spec`: the world's, then the actors' table and the room for the crowd.
     pub fn session_footprint(
         &self,
         spec: &MorkSessionSpec,
@@ -433,25 +443,17 @@ impl Actors {
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
-        self.table = Some(
-            Table::new(&arena, spec.actors, rigs, self.next_generation)
-                .expect("the block was checked to fit the table"),
-        );
+        let (table, crowd) = Self::lay(&arena, spec.actors, rigs, self.next_generation)
+            .expect("the block was checked to fit the table and the crowd");
+        (self.table, self.crowd) = (Some(table), Some(crowd));
     }
 
     /// Drops the table: its block is about to be the client's again.
     pub fn end_session(&mut self) {
         self.remotes = None;
+        self.crowd = None;
         if let Some(table) = self.table.take() {
             self.next_generation = table.next_generation();
-        }
-    }
-
-    fn live(&mut self) -> Result<(&Rigs<'static>, &mut Table<'static>), MorkResult> {
-        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
-        match (rigs, &mut self.table) {
-            (Some(rigs), Some(table)) => Ok((rigs, table)),
-            _ => Err(MorkResult::BadState),
         }
     }
 
@@ -467,35 +469,33 @@ impl Actors {
         Ok(u32::try_from(rigs.kinds.len()).expect("the content bounds the kinds"))
     }
 
-    pub fn spawn(
-        &mut self,
-        kind: u32,
-        seed: u32,
-        at: MorkPosition,
-        heading: f32,
-    ) -> Result<MorkActorHandle, MorkResult> {
-        let (rigs, table) = self.live()?;
-        Ok(table.spawn(rigs, kind, seed, at, heading)?)
+    /// Stands the crowd of `count` on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds for
+    /// `MORK_ACTOR_KIND_MIXED`, and returns the grid's side in metres. One crowd a session, of at most as many actors
+    /// as the table holds.
+    pub fn stand_crowd(&mut self, count: u32, kind: u32, corner: &MorkPosition) -> Result<f32, MorkResult> {
+        let kind = (kind != MORK_ACTOR_KIND_MIXED).then_some(kind);
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        match (rigs, self.table.as_mut(), self.crowd.as_mut()) {
+            (Some(rigs), Some(table), Some(crowd)) => {
+                crowd.stand(table, rigs, count, kind, corner).map_err(|error| match error {
+                    CrowdError::Stood => MorkResult::BadState,
+                    CrowdError::Actor(error) => error.into(),
+                })
+            }
+            _ => Err(MorkResult::BadState),
+        }
     }
 
-    pub fn despawn(&mut self, handle: MorkActorHandle) -> MorkResult {
-        self.with_table(|table| table.despawn(handle))
-    }
-
-    pub fn set_motion(&mut self, handle: MorkActorHandle, motion: Motion) -> MorkResult {
-        self.with_table(|table| table.set_motion(handle, motion))
-    }
-
-    pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> MorkResult {
-        self.with_table(|table| table.start_attack(handle, windup_seconds))
-    }
-
-    pub fn start_flinch(&mut self, handle: MorkActorHandle) -> MorkResult {
-        self.with_table(|table| table.start_flinch(handle))
-    }
-
-    pub fn set_head_yaw(&mut self, handle: MorkActorHandle, radians: f32) -> MorkResult {
-        self.with_table(|table| table.set_head_yaw(handle, radians))
+    /// Scripts the crowd over the next `dt` seconds, if one stands; whether one did.
+    pub fn script_crowd(&mut self, dt: f32) -> Result<bool, MorkResult> {
+        let (Some(crowd), Some(table)) = (self.crowd.as_mut(), self.table.as_mut()) else {
+            return Ok(false);
+        };
+        if !crowd.is_stood() {
+            return Ok(false);
+        }
+        crowd.script(table, dt)?;
+        Ok(true)
     }
 
     /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given.
@@ -611,12 +611,5 @@ impl Actors {
     #[cfg(any(test, feature = "test-inputs"))]
     pub fn own(&self) -> Option<MorkActorHandle> {
         self.remotes.as_ref().and_then(Remotes::own)
-    }
-
-    fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {
-        match self.live() {
-            Ok((_, table)) => call(table).map_or_else(MorkResult::from, |()| MorkResult::Ok),
-            Err(error) => error,
-        }
     }
 }

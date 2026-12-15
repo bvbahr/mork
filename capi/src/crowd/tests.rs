@@ -1,0 +1,312 @@
+//! The crowd the core scripts: the same count and kind make the same crowd, its shares come out as drawn, its
+//! attacks and flinches fire on their phases, its heads face the camera, and it never touches an actor that is
+//! not its own.
+
+use std::f32::consts::FRAC_PI_2;
+
+use super::*;
+use crate::actors::Actors;
+use mork_core::actors::arena::OwnedBlock;
+use mork_core::actors::compose::{ActorInput, FigureInput};
+use mork_core::actors::manifest::Manifest;
+use mork_core::actors::rigs::Figure;
+use mork_core::actors::stamp::STAMP_FILE;
+use mork_core::content::SharedContent;
+
+const CORNER: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
+const FRAME: f32 = 1.0 / 60.0;
+
+/// A table of `capacity` over the base kinds with room for a crowd as large, and the number of the first of the
+/// kinds that is a mob.
+fn with_table(capacity: u32, first_generation: u32, run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Crowd<'_>, u32)) {
+    let content = mork_test_support::content::compiled("base");
+    let assets = mork_test_support::assets::unpacked(STAMP_FILE);
+    let shared = SharedContent::load(&content).expect("the base shared content loads");
+    let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, &shared).expect("kind files");
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("rig footprint"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files).expect("rigs");
+    let mob = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Mob { .. })).expect("a mob kind");
+    let footprint =
+        Arena::measure(|arena| Actors::lay(arena, capacity, &rigs, first_generation).map(drop)).expect("footprint");
+    let mut block = OwnedBlock::new(footprint);
+    let (mut table, mut crowd) = Actors::lay(&block.arena(), capacity, &rigs, first_generation).expect("table");
+    run(&rigs, &mut table, &mut crowd, u32::try_from(mob).expect("a kind number"));
+}
+
+fn mob_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> mork_core::actors::compose::MobInput {
+    let ActorInput { figure: FigureInput::Mob(mob), .. } = table.input_of(rigs, handle).expect("a live actor") else {
+        panic!("a mob kind's actor is a mob");
+    };
+    mob
+}
+
+fn drawn(count: u32, kind: Option<u32>) -> Vec<Member> {
+    let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
+    (0..count).map(|index| Member::drawn(index, columns, 3, kind)).collect()
+}
+
+fn share(members: &[Member], of: impl Fn(&Member) -> bool) -> f32 {
+    #[allow(clippy::cast_precision_loss)] // a few thousand
+    let share = members.iter().filter(|member| of(member)).count() as f32 / members.len() as f32;
+    share
+}
+
+#[test]
+fn the_same_count_and_kind_make_the_same_crowd() {
+    assert_eq!(drawn(200, None), drawn(200, None));
+    assert_ne!(drawn(200, None), drawn(226, None)[..200], "a grid of another side stands its actors elsewhere");
+    with_table(64, 1, |rigs, first, ours, mob| {
+        with_table(64, 77, |rigs_again, second, theirs, _| {
+            let our_side = ours.stand(first, rigs, 40, Some(mob), &CORNER).expect("room");
+            let their_side = theirs.stand(second, rigs_again, 40, Some(mob), &CORNER).expect("room");
+            assert_eq!(our_side, their_side);
+            for (ours, theirs) in ours.actors().iter().zip(theirs.actors()) {
+                assert_eq!(ours.member, theirs.member);
+                assert_eq!(first.position_of(ours.handle), second.position_of(theirs.handle));
+            }
+        });
+    });
+}
+
+/// The members of index 0, 1 and 127 of a mixed crowd of 128 over three kinds, as the actors trial's client drew
+/// them before the core ran its crowd: the draw of `crowd_spawn` in `client/src/crowd.c` at 9f014f6a, before that
+/// file was retired, compiled on its own and printed with nine digits, which an
+/// f32 reads back exactly. The bench's figures stay comparable with those taken then only while these hold.
+#[test]
+#[allow(clippy::excessive_precision)] // the digits are the C program's, which an f32 reads back exactly
+fn the_draw_is_the_one_the_client_made() {
+    let member = |index| Member::drawn(index, 12, 3, None);
+    assert_eq!(
+        member(0),
+        Member {
+            at: [1.233_381_75, 1.578_663_23],
+            kind: 2,
+            seed: 333_028_350,
+            heading: -1.033_351_42,
+            turn_rate: -0.700_841_129,
+            speed: 1.189_831_5,
+            attack_every: 0.0,
+            flinch_every: 0.0,
+            phase: 3.764_744_28,
+        }
+    );
+    assert_eq!(
+        member(1),
+        Member {
+            at: [3.777_718_31, 1.001_016_14],
+            kind: 2,
+            seed: 3_928_539_482,
+            heading: 2.446_881_53,
+            turn_rate: 0.0,
+            speed: 0.0,
+            attack_every: 0.0,
+            flinch_every: 0.0,
+            phase: 8.698_252_68,
+        }
+    );
+    assert_eq!(
+        member(127),
+        Member {
+            at: [19.326_833_7, 27.452_426_9],
+            kind: 1,
+            seed: 2_362_314_204,
+            heading: -1.249_306_08,
+            turn_rate: 0.912_538_946,
+            speed: 1.459_295_27,
+            attack_every: 2.602_724_31,
+            flinch_every: 0.0,
+            phase: 3.953_659_06,
+        }
+    );
+}
+
+#[test]
+fn a_crowd_of_one_kind_moves_as_the_mixed_one_of_its_count() {
+    let mixed = drawn(300, None);
+    let one = drawn(300, Some(2));
+    assert!(mixed.iter().any(|member| member.kind != 2));
+    assert!(one.iter().all(|member| member.kind == 2));
+    for (mixed, one) in mixed.iter().zip(&one) {
+        assert_eq!(Member { kind: 2, ..*mixed }, *one);
+    }
+}
+
+#[test]
+fn the_shares_come_out_as_drawn() {
+    let crowd = drawn(4096, None);
+    let near = |found: f32, wanted: f32| (found - wanted).abs() < 0.03;
+    assert!(near(share(&crowd, |member| member.speed == 0.0), STANDING_SHARE));
+    assert!(near(share(&crowd, |member| member.attack_every > 0.0), ATTACKER_SHARE));
+    assert!(near(share(&crowd, |member| member.flinch_every > 0.0), FLINCHER_SHARE));
+    for member in &crowd {
+        assert!((SPEED.0..=SPEED.1).contains(&member.speed) || member.speed == 0.0);
+        assert!(member.attack_every == 0.0 || (ATTACK_EVERY.0..=ATTACK_EVERY.1).contains(&member.attack_every));
+        assert!(member.flinch_every == 0.0 || (FLINCH_EVERY.0..=FLINCH_EVERY.1).contains(&member.flinch_every));
+        assert!((PHASE.0..=PHASE.1).contains(&member.phase));
+        assert_eq!(member.turn_rate == 0.0, member.speed == 0.0, "only a walker turns");
+    }
+}
+
+#[test]
+fn an_event_fires_once_as_time_passes_its_multiples() {
+    assert!(fires(2.0, 1.9, 2.1));
+    assert!(fires(2.0, 1.9, 2.0), "the end of the window is in it");
+    assert!(!fires(2.0, 2.0, 2.1), "and its start is not");
+    assert!(!fires(2.0, 2.1, 3.9));
+    assert!(!fires(0.0, 0.0, 100.0), "none that is never");
+    let fired = (0..600).filter(|step| fires(2.5, f64::from(*step) * 0.01, f64::from(*step + 1) * 0.01)).count();
+    assert_eq!(fired, 2, "in six seconds, at 2.5 and 5");
+}
+
+#[test]
+fn a_glance_turns_the_head_to_the_camera_from_the_body() {
+    let at = |offset: [f32; 3], yaw| glance(&MorkPlacement { offset, yaw });
+    assert!(at([0.0, 0.0, 5.0], PI).abs() < 1e-6, "an actor facing the camera looks straight on");
+    assert!((at([0.0, 0.0, 5.0], FRAC_PI_2) - FRAC_PI_2).abs() < 1e-6, "a body turned right looks back left");
+    assert!((at([0.0, 0.0, 5.0], -FRAC_PI_2) + FRAC_PI_2).abs() < 1e-6);
+    assert!((-PI..PI).contains(&at([0.0, 0.0, 5.0], 0.0)), "wrapped");
+}
+
+#[test]
+fn attacks_and_flinches_start_on_their_phases() {
+    with_table(32, 1, |rigs, table, crowd, mob| {
+        crowd.stand(table, rigs, 32, Some(mob), &CORNER).expect("room");
+        let attacker = crowd.actors().iter().find(|placed| placed.member.attack_every > 0.0).copied().expect("one");
+        let flincher = crowd.actors().iter().find(|placed| placed.member.flinch_every > 0.0).copied().expect("one");
+        let mut time = 0.0_f64;
+        let (mut attack_seen, mut flinch_seen) = (false, false);
+        for _ in 0..1200 {
+            let next = time + f64::from(FRAME);
+            let (starts_attack, starts_flinch) = (
+                fires(
+                    attacker.member.attack_every,
+                    time + f64::from(attacker.member.phase),
+                    next + f64::from(attacker.member.phase),
+                ),
+                fires(
+                    flincher.member.flinch_every,
+                    time + f64::from(flincher.member.phase),
+                    next + f64::from(flincher.member.phase),
+                ),
+            );
+            crowd.script(table, FRAME).expect("live actors");
+            time = next;
+            // An attack and a flinch run for seconds, so the first of each shows by the step that starts it.
+            if starts_attack && !attack_seen {
+                attack_seen = true;
+                let mob = mob_input(table, rigs, attacker.handle);
+                assert!((mob.attack_windup_seconds - f64::from(ATTACK_WINDUP)).abs() < 1e-6);
+            }
+            if starts_flinch && !flinch_seen {
+                flinch_seen = true;
+                assert_eq!(mob_input(table, rigs, flincher.handle).hit_flinch_time, Some(0.0));
+            }
+            if !attack_seen {
+                assert_eq!(mob_input(table, rigs, attacker.handle).attack_windup_seconds, 0.0, "none before its time");
+            }
+            if !flinch_seen {
+                assert_eq!(mob_input(table, rigs, flincher.handle).hit_flinch_time, None, "none before its time");
+            }
+        }
+        assert!(attack_seen && flinch_seen, "twenty seconds hold an attack and a flinch of each");
+    });
+}
+
+#[test]
+fn walkers_walk_their_circles_and_attackers_hold_the_aggravated_stance() {
+    with_table(32, 1, |rigs, table, crowd, mob| {
+        crowd.stand(table, rigs, 32, Some(mob), &CORNER).expect("room");
+        crowd.script(table, FRAME).expect("live actors");
+        for Placed { handle, member } in crowd.actors() {
+            let input = table.input_of(rigs, *handle).expect("a live actor");
+            assert!((input.common.speed - f64::from(member.speed)).abs() < 1e-6);
+            assert_eq!(mob_input(table, rigs, *handle).chasing, member.attack_every > 0.0);
+        }
+    });
+}
+
+#[test]
+fn every_head_turns_toward_the_camera_and_none_but_the_crowds() {
+    with_table(40, 1, |rigs, table, crowd, mob| {
+        let early = table.spawn(rigs, mob, 1, CORNER, 0.0).expect("room");
+        let side = crowd.stand(table, rigs, 32, Some(mob), &CORNER).expect("room");
+        let late = table.spawn(rigs, mob, 2, CORNER, 0.0).expect("room");
+        // The camera at the grid's middle, so that the heads have somewhere to look.
+        let middle = CORNER.moved([side / 2.0, 0.0, side / 2.0]).expect("in the world");
+        table.pump(rigs, FRAME, middle, None).expect("a pump");
+        // Where each of the crowd's heads is asked to turn, as the script reads the rows the pump placed.
+        let wanted: Vec<_> = table
+            .row_handles()
+            .iter()
+            .zip(table.placements())
+            .filter(|(handle, _)| crowd.is_ours(**handle))
+            .map(|(handle, placement)| (*handle, glance(placement)))
+            .collect();
+        crowd.script(table, FRAME).expect("live actors");
+        assert_eq!(wanted.len(), 32, "one for each of the crowd's own");
+        assert!(wanted.iter().all(|(handle, _)| ![early, late].contains(handle)));
+        table.pump(rigs, 10.0, middle, None).expect("a pump");
+        let mut turned = 0;
+        for (handle, wanted) in &wanted {
+            let head = mob_input(table, rigs, *handle).head_yaw;
+            assert!(
+                head == 0.0 || head.signum() == f64::from(*wanted).signum(),
+                "toward the camera, as far as it goes"
+            );
+            turned += usize::from(head != 0.0);
+        }
+        assert!(turned > 16, "most of the crowd turned its head: {turned}");
+        for stranger in [early, late] {
+            let mob = mob_input(table, rigs, stranger);
+            assert_eq!((mob.head_yaw, mob.attack_windup_seconds, mob.hit_flinch_time), (0.0, 0.0, None));
+            assert_eq!(table.input_of(rigs, stranger).expect("live").common.speed, 0.0, "it stands where it was put");
+            assert!(!crowd.is_ours(stranger));
+        }
+        let first = crowd.actors()[0].handle;
+        let ghost = MorkActorHandle { generation: first.generation + 1, ..first };
+        assert!(!crowd.is_ours(ghost), "a slot's next incarnation is not the crowd's");
+    });
+}
+
+#[test]
+fn a_table_with_no_room_for_the_crowd_is_left_as_it_was() {
+    with_table(8, 1, |rigs, table, crowd, mob| {
+        for count in [9, u32::MAX] {
+            assert_eq!(crowd.stand(table, rigs, count, Some(mob), &CORNER), Err(CrowdError::Actor(ActorError::Full)));
+        }
+        // A table with a server's actor in it holds fewer than the room does: the crowd that fits the room but not
+        // the table is left out of it as well.
+        table.spawn(rigs, mob, 0, CORNER, 0.0).expect("room");
+        assert_eq!(crowd.stand(table, rigs, 8, Some(mob), &CORNER), Err(CrowdError::Actor(ActorError::Full)));
+        assert!(!crowd.is_stood());
+        for _ in 0..7 {
+            table.spawn(rigs, mob, 0, CORNER, 0.0).expect("every other slot is free again");
+        }
+    });
+}
+
+#[test]
+fn an_unknown_kind_or_a_second_crowd_is_refused() {
+    with_table(8, 1, |rigs, table, crowd, mob| {
+        let unknown = u32::try_from(rigs.kinds.len()).expect("a count");
+        assert_eq!(
+            crowd.stand(table, rigs, 0, Some(unknown), &CORNER),
+            Err(CrowdError::Actor(ActorError::UnknownKind))
+        );
+        crowd.stand(table, rigs, 4, Some(mob), &CORNER).expect("room");
+        assert_eq!(crowd.stand(table, rigs, 4, Some(mob), &CORNER), Err(CrowdError::Stood));
+    });
+}
+
+#[test]
+fn standing_and_scripting_the_crowd_allocate_nothing() {
+    with_table(64, 1, |rigs, table, crowd, mob| {
+        let before = mork_test_support::thread_allocations();
+        crowd.stand(table, rigs, 64, Some(mob), &CORNER).expect("room");
+        for _ in 0..30 {
+            crowd.script(table, FRAME).expect("live actors");
+            table.pump(rigs, FRAME, CORNER, None).expect("a pump");
+        }
+        assert_eq!(mork_test_support::thread_allocations() - before, 0);
+    });
+}

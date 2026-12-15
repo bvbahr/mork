@@ -73,7 +73,8 @@ pub enum MorkTiming {
     /// The API thread's CPU on one actors' pump, which composes every actor's pose; the core
     /// measures it.
     ActorsPump = 8,
-    /// The main thread's CPU telling the actors what to do: the client's systems that drive them.
+    /// The main thread's CPU telling the actors what to do: the client's systems that drive the
+    /// player's own actor, and the core's scripted crowd (`Actors::script_crowd`) in each pump.
     ActorsScript = 9,
     /// The GPU's time on a frame's actors, from timer queries.
     GpuActors = 10,

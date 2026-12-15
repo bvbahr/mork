@@ -5,6 +5,7 @@
 
 pub mod actors;
 pub mod beams;
+mod crowd;
 mod ffi;
 pub mod lights;
 mod own;

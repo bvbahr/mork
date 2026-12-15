@@ -1271,14 +1271,28 @@ impl CoreApi {
         Ok(&mut self.actors)
     }
 
-    /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is
-    /// given, timed as the actors' pump on this
+    /// Scripts the crowd that stands, timed as the actors' script, then advances and composes the actors relative to
+    /// `camera`, the player's own seen from `eye` when one is given, timed as the actors' pump on this
     /// thread's CPU. A pump is timed when it is done, as the actors' view counts it
     /// (`MorkActorsView::pumps`), and left uncounted when the system will not tell the CPU
     /// (`thread_cpu::since`).
     pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> MorkResult {
         if self.runtime.is_none() {
             return MorkResult::BadState;
+        }
+        // What the pump refuses is refused before the crowd's clock moves.
+        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) || eye.is_some_and(|eye| !eye.is_valid()) {
+            return MorkResult::BadArgument;
+        }
+        let scripting = thread_cpu::used();
+        match self.actors.script_crowd(dt) {
+            Ok(true) => {
+                if let Some(took) = thread_cpu::since(scripting) {
+                    self.timings.record_clients(MorkTiming::ActorsScript, took);
+                }
+            }
+            Ok(false) => {}
+            Err(error) => return error,
         }
         let started = thread_cpu::used();
         let replica = self.replica.as_ref();

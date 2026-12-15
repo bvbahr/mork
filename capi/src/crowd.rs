@@ -1,0 +1,251 @@
+//! The crowd the actors trial measures, which the core scripts itself: humanoids on a jittered grid, some
+//! standing, some walking in circles, some attacking or flinching now and then, every head turned toward the
+//! camera. The numbers are the actor spike's, so its runs stay comparable, and the same count and kind always make
+//! the same crowd. No client steers an actor: the crowd is the client's own, stood once and scripted in each pump
+//! before the table advances (`Actors::pump`), and it is never one of the server's actors, whose rows `Remotes`
+//! keeps.
+
+use mork_core::actors::arena::{Arena, Full};
+use mork_core::actors::motion::Motion;
+use mork_core::actors::position::MorkPosition;
+use mork_core::actors::rigs::Rigs;
+use mork_core::actors::table::{ActorError, MorkActorHandle, MorkPlacement, Table};
+
+#[cfg(test)]
+mod tests;
+
+/// Metres between grid neighbours, before jitter.
+const SPACING: f32 = 2.6;
+/// Metres either way.
+const JITTER: f32 = 0.3;
+const STANDING_SHARE: f32 = 0.2;
+/// Metres a second.
+const SPEED: (f32, f32) = (0.2, 1.6);
+/// Metres: the radius of a walker's circle.
+const CIRCLE: (f32, f32) = (1.0, 2.2);
+const ATTACKER_SHARE: f32 = 0.25;
+/// Seconds between attacks.
+const ATTACK_EVERY: (f32, f32) = (2.2, 4.0);
+/// Seconds an attack winds up.
+const ATTACK_WINDUP: f32 = 0.4;
+const FLINCHER_SHARE: f32 = 0.2;
+/// Seconds between flinches.
+const FLINCH_EVERY: (f32, f32) = (2.5, 5.0);
+/// Seconds the events of one actor are offset by at most, so they do not all fire together.
+const PHASE: (f32, f32) = (0.0, 10.0);
+
+const PI: f32 = std::f32::consts::PI;
+
+/// A stable stream of uniform numbers in [0, 1), one per actor.
+fn uniform(state: &mut u32) -> f32 {
+    *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    let mut x = *state ^ (*state >> 16);
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    // 24 bits, exact in an f32.
+    #[allow(clippy::cast_precision_loss)]
+    let bits = (x >> 8) as f32;
+    bits / 16_777_216.0
+}
+
+fn between(state: &mut u32, (low, high): (f32, f32)) -> f32 {
+    low + (high - low) * uniform(state)
+}
+
+/// `radians` brought into [-pi, pi).
+fn wrap_angle(radians: f32) -> f32 {
+    radians - 2.0 * PI * ((radians + PI) / (2.0 * PI)).floor()
+}
+
+/// Whether an event `every` seconds apart falls in (from, to].
+fn fires(every: f32, from: f64, to: f64) -> bool {
+    every > 0.0 && (to / f64::from(every)).floor() > (from / f64::from(every)).floor()
+}
+
+/// What one actor of the crowd does, drawn once from its index.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Member {
+    /// Where it stands from the grid's low corner, in metres.
+    at: [f32; 2],
+    kind: u32,
+    seed: u32,
+    heading: f32,
+    /// Radians a second; 0 for one that does not turn.
+    turn_rate: f32,
+    /// Metres a second; 0 for one that stands.
+    speed: f32,
+    /// Seconds between attacks and between flinches; 0 for never.
+    attack_every: f32,
+    flinch_every: f32,
+    phase: f32,
+}
+
+impl Member {
+    /// The `index`th of a crowd of `columns` a row, of `kind`, or of one of `kinds` kinds when that is `None`. The
+    /// kind is drawn either way, so that a crowd of one kind moves as the mixed one of its count.
+    fn drawn(index: u32, columns: u32, kinds: u32, kind: Option<u32>) -> Self {
+        let mut state = 0x9e37_79b9_u32.wrapping_mul(index + 1);
+        // The truncation is the draw: a share of the kinds, rounded down.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let drawn = (uniform(&mut state) * kinds as f32) as u32;
+        let kind = kind.unwrap_or(drawn);
+        #[allow(clippy::cast_precision_loss)] // grid indices
+        let (column, row) = ((index % columns) as f32, (index / columns) as f32);
+        let x = (column + 0.5) * SPACING + between(&mut state, (-JITTER, JITTER));
+        let z = (row + 0.5) * SPACING + between(&mut state, (-JITTER, JITTER));
+        let heading = between(&mut state, (-PI, PI));
+        let phase = between(&mut state, PHASE);
+        let (mut speed, mut turn_rate) = (0.0, 0.0);
+        if uniform(&mut state) >= STANDING_SHARE {
+            speed = between(&mut state, SPEED);
+            let radius = between(&mut state, CIRCLE);
+            turn_rate = (if uniform(&mut state) < 0.5 { -1.0 } else { 1.0 }) * speed / radius;
+        }
+        let mut every = |share: f32, range: (f32, f32)| {
+            if uniform(&mut state) < share { between(&mut state, range) } else { 0.0 }
+        };
+        let attack_every = every(ATTACKER_SHARE, ATTACK_EVERY);
+        let flinch_every = every(FLINCHER_SHARE, FLINCH_EVERY);
+        Self { at: [x, z], kind, seed: state, heading, turn_rate, speed, attack_every, flinch_every, phase }
+    }
+}
+
+/// An actor of the crowd, in the table.
+#[derive(Clone, Copy, Debug, Default)]
+struct Placed {
+    handle: MorkActorHandle,
+    member: Member,
+}
+
+/// The crowd's room in the session block, and where its actors are once stood, and what they do. Its room is as
+/// large as the table, which bounds any crowd, and is laid with the table (`Actors::lay`), so that standing and
+/// scripting it allocate nothing (D-VJ4AJBXXRDPTBKNA).
+pub struct Crowd<'a> {
+    room: &'a mut [Placed],
+    /// How many of the room's actors stand: none until the crowd is stood, which it is once.
+    stood: Option<usize>,
+    time: f64,
+}
+
+impl<'a> Crowd<'a> {
+    /// Room in `arena` for a crowd as large as a table of `capacity` slots.
+    pub fn new(arena: &Arena<'a>, capacity: u32) -> Result<Self, Full> {
+        Ok(Self { room: arena.slice(capacity as usize, Placed::default())?, stood: None, time: 0.0 })
+    }
+
+    /// Stands `count` actors on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds when that is
+    /// `None`, and returns the grid's side in metres. A crowd already stood is a `BadState`. An unknown kind is an
+    /// `UnknownKind`, and more actors than the room or the table holds a `Full`, before any is spawned; a corner
+    /// that would place one off the world is a `BadArgument`, and leaves no actor of the crowd in the table.
+    pub fn stand(
+        &mut self,
+        table: &mut Table<'_>,
+        rigs: &Rigs<'_>,
+        count: u32,
+        kind: Option<u32>,
+        corner: &MorkPosition,
+    ) -> Result<f32, CrowdError> {
+        if self.stood.is_some() {
+            return Err(CrowdError::Stood);
+        }
+        let kinds = u32::try_from(rigs.kinds.len()).map_err(|_| ActorError::BadArgument)?;
+        if kind.is_some_and(|kind| kind >= kinds) {
+            return Err(ActorError::UnknownKind.into());
+        }
+        let wanted = usize::try_from(count).map_err(|_| ActorError::Full)?;
+        if wanted > self.room.len() {
+            return Err(ActorError::Full.into());
+        }
+        let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
+        #[allow(clippy::cast_precision_loss)] // a grid's side
+        let side = columns as f32 * SPACING;
+        for (done, (index, placed)) in (0..count).zip(&mut *self.room).enumerate() {
+            let member = Member::drawn(index, columns, kinds, kind);
+            let spawned = corner
+                .moved([member.at[0], 0.0, member.at[1]])
+                .ok_or(ActorError::BadArgument)
+                .and_then(|at| table.spawn(rigs, member.kind, member.seed, at, member.heading));
+            match spawned {
+                Ok(handle) => *placed = Placed { handle, member },
+                Err(error) => {
+                    // Nothing else spawns or despawns meanwhile, so the crowd's handles so far are live.
+                    for placed in &self.room[..done] {
+                        let _ = table.despawn(placed.handle);
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+        self.room[..wanted].sort_unstable_by_key(|placed| placed.handle.slot);
+        self.stood = Some(wanted);
+        Ok(side)
+    }
+
+    pub const fn is_stood(&self) -> bool {
+        self.stood.is_some()
+    }
+
+    /// The actors that stand.
+    fn actors(&self) -> &[Placed] {
+        &self.room[..self.stood.unwrap_or(0)]
+    }
+
+    /// Whether the actor is one of the crowd's: the table also holds the server's, who are not the crowd's to turn.
+    fn is_ours(&self, handle: MorkActorHandle) -> bool {
+        let actors = self.actors();
+        actors
+            .binary_search_by_key(&handle.slot, |placed| placed.handle.slot)
+            .is_ok_and(|at| actors[at].handle.generation == handle.generation)
+    }
+
+    /// Tells every actor what to do over the next `dt` seconds, from where the last pump placed them.
+    pub fn script(&mut self, table: &mut Table<'_>, dt: f32) -> Result<(), ActorError> {
+        let now = self.time;
+        let next = now + f64::from(dt);
+        self.time = next;
+        #[allow(clippy::cast_possible_truncation)] // the circles' angle is wrapped in f32
+        let turned = next as f32;
+        for Placed { handle, member } in self.actors() {
+            let heading = wrap_angle(member.heading + member.turn_rate * turned);
+            let motion =
+                Motion::walking(member.speed, heading, member.attack_every > 0.0).ok_or(ActorError::BadArgument)?;
+            table.set_motion(*handle, motion)?;
+            let (from, to) = (now + f64::from(member.phase), next + f64::from(member.phase));
+            if fires(member.attack_every, from, to) {
+                table.start_attack(*handle, ATTACK_WINDUP)?;
+            }
+            if fires(member.flinch_every, from, to) {
+                table.start_flinch(*handle)?;
+            }
+        }
+        // Heads toward the camera, which sits at the origin of the placements. The table clamps and rate-limits
+        // the turn as the body allows. Turning a head moves no row, so the rows are read as they are turned.
+        for row in 0..table.rows() {
+            let (handle, placement) = (table.row_handles()[row], table.placements()[row]);
+            if self.is_ours(handle) {
+                table.set_head_yaw(handle, glance(&placement))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why the crowd could not be stood.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrowdError {
+    /// The session's crowd stands already.
+    Stood,
+    Actor(ActorError),
+}
+
+impl From<ActorError> for CrowdError {
+    fn from(error: ActorError) -> Self {
+        Self::Actor(error)
+    }
+}
+
+/// How far from its heading an actor's head turns to face the camera.
+fn glance(placement: &MorkPlacement) -> f32 {
+    let bearing = (-placement.offset[0]).atan2(-placement.offset[2]);
+    wrap_angle(bearing - placement.yaw)
+}

@@ -27,17 +27,16 @@ use mork_capi::state::{
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
-    mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
-    mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_builds_report, mork_core_cache_folder,
-    mork_core_check_digest, mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content,
-    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_content_seed,
-    mork_core_decline_join, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
-    mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
-    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
-    mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view, mork_core_aim,
+    mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest, mork_core_check_light, mork_core_chunk,
+    mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
+    mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_decline_join,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
+    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
+    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -46,7 +45,7 @@ use mork_capi::{
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::{STAMP_FILE, Stamp};
-use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
+use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MAX_PREDICTED_BUILDS,
@@ -2782,13 +2781,12 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     server.join(core);
 
     let at = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 0.0, 4.0] };
-    let spawn = |kind: u32| {
-        let mut handle = MorkActorHandle::default();
-        // SAFETY: the handle is live; the pointers are references.
-        let result = unsafe { mork_core_actor_spawn(core, kind, 7, &raw const at, 0.0, &raw mut handle) };
-        (result, handle)
+    let stand = |count: u32, kind: u32, corner: *const MorkPosition, side: *mut f32| {
+        // SAFETY: the handle is live; the pointers are null or references.
+        unsafe { mork_core_crowd_stand(core, count, kind, corner, side) }
     };
-    assert_eq!(spawn(0).0, MorkResult::BadState, "no table before the session");
+    let mut side = 0.0_f32;
+    assert_eq!(stand(1, 0, &raw const at, &raw mut side), MorkResult::BadState, "no table before the session");
     let begin = |len: usize| {
         // SAFETY: the handle is live; the block is valid for its whole size; the pointers are references.
         unsafe { mork_core_session_begin(core, session.0.cast(), len, &raw const spec) }
@@ -2798,19 +2796,21 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::BadState, "a session is open on it");
 
-    let (result, first) = spawn(1);
-    assert_eq!(result, MorkResult::Ok);
-    assert_eq!(spawn(kinds).0, MorkResult::BadArgument, "an unknown kind");
-    assert_eq!(spawn(0).0, MorkResult::Ok);
-    assert_eq!(spawn(1).0, MorkResult::NoRoom);
+    assert_eq!(stand(1, kinds, &raw const at, &raw mut side), MorkResult::BadArgument, "an unknown kind");
+    assert_eq!(stand(0, kinds, &raw const at, &raw mut side), MorkResult::BadArgument, "an unknown kind of none");
+    assert_eq!(stand(u32::MAX, 0, &raw const at, &raw mut side), MorkResult::NoRoom, "more than any table holds");
+    assert_eq!(stand(1, 0, null(), &raw mut side), MorkResult::BadArgument, "no corner");
+    assert_eq!(stand(1, 0, &raw const at, null_mut()), MorkResult::BadArgument, "nowhere to say the side");
+    assert_eq!(stand(3, 1, &raw const at, &raw mut side), MorkResult::NoRoom, "the table holds two");
+    assert_eq!(
+        stand(2, MORK_ACTOR_KIND_MIXED, &raw const at, &raw mut side),
+        MorkResult::Ok,
+        "a refused crowd left none"
+    );
+    assert!(side > 0.0, "the grid has a side");
+    assert_eq!(stand(1, 0, &raw const at, &raw mut side), MorkResult::BadState, "one crowd a session");
     // SAFETY: the handle is live; the camera is a reference or null.
     unsafe {
-        assert_eq!(mork_core_actor_set_motion(core, first, 1.0, 0.5, 2), MorkResult::BadArgument, "chasing is 1 or 0");
-        assert_eq!(mork_core_actor_set_motion(core, first, 1.0, 0.5, 1), MorkResult::Ok);
-        assert_eq!(mork_core_actor_start_attack(core, first, 0.3), MorkResult::Ok);
-        assert_eq!(mork_core_actor_start_flinch(core, first), MorkResult::Ok);
-        assert_eq!(mork_core_actor_set_head_yaw(core, first, 0.4), MorkResult::Ok);
-        assert_eq!(mork_core_actor_set_head_yaw(core, first, f32::NAN), MorkResult::BadArgument);
         // With no player of its own told of, an eye draws every actor whole; an eye that is not finite is an error.
         let eye = MorkFirstPersonEye { position: at, yaw: 0.5, pitch: -0.3 };
         assert_eq!(mork_core_actors_pump(core, 0.0, &raw const at, &raw const eye), MorkResult::Ok);
@@ -2831,19 +2831,44 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     // SAFETY: written on Ok.
     let view = unsafe { view.assume_init() };
     assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 2));
-    let mut timed = MaybeUninit::<MorkSummary>::uninit();
-    // SAFETY: the handle is live and `timed` valid for a write.
-    let result = unsafe { mork_core_timing_summary(core, MorkTiming::ActorsPump as u32, timed.as_mut_ptr()) };
-    assert_eq!(result, MorkResult::Ok);
-    // SAFETY: written on Ok.
-    assert_eq!(unsafe { timed.assume_init() }.count, view.pumps, "the actors' pump done is the one timed");
+    assert_eq!(
+        timing_summary(core, MorkTiming::ActorsPump).count,
+        view.pumps,
+        "the actors' pump done is the one timed"
+    );
+    assert_eq!(
+        timing_summary(core, MorkTiming::ActorsScript).count,
+        view.pumps,
+        "the core scripts its crowd in each pump done, and the client's own systems record none here"
+    );
     // SAFETY: the view's arrays hold `rows` entries until the next actor call.
     let placement = unsafe { *view.placements };
-    assert!(placement.offset.iter().all(|metres| metres.abs() < 1.0), "placed at the camera: {placement:?}");
+    let on_the_grid = |metres: f32| (-1.0..=side + 1.0).contains(&metres);
+    assert!(
+        on_the_grid(placement.offset[0]) && on_the_grid(placement.offset[2]) && placement.offset[1].abs() < 1.0,
+        "stood on the grid from the camera: {placement:?}"
+    );
+    // The crowd walks by the core's script alone: no call here steers an actor, yet a row moves in half a second.
+    let placements_after = |dt: f32| {
+        // SAFETY: the handle is live; the camera is a reference; the view's arrays hold `rows` entries until the
+        // next actor call, and are copied out before it.
+        unsafe {
+            assert_eq!(mork_core_actors_pump(core, dt, &raw const at, null()), MorkResult::Ok);
+            let mut view = std::mem::MaybeUninit::<MorkActorsView>::uninit();
+            assert_eq!(mork_core_actors_view(core, view.as_mut_ptr()), MorkResult::Ok);
+            let view = view.assume_init();
+            std::slice::from_raw_parts(view.placements, view.rows as usize).to_vec()
+        }
+    };
+    let (before, later) = (placements_after(0.5), placements_after(0.5));
+    assert!(
+        before.iter().zip(&later).any(|(before, later)| {
+            before.offset.iter().zip(later.offset).any(|(before, later)| (later - before).abs() > 0.01)
+        }),
+        "a scripted crowd member walked between two pumps: {before:?} then {later:?}"
+    );
     // SAFETY: the handle is live; the camera is a reference.
     unsafe {
-        assert_eq!(mork_core_actor_despawn(core, first), MorkResult::Ok);
-        assert_eq!(mork_core_actor_despawn(core, first), MorkResult::StaleHandle);
         assert_eq!(mork_core_session_end(core), MorkResult::Ok);
         let after = mork_core_actors_pump(core, 0.0, &raw const at, null());
         assert_eq!(after, MorkResult::BadState, "the table went with the session");
