@@ -51,7 +51,6 @@ Out:
 
 
 ## Next
-Task 1 (core slope module and block fields) opens as task/ramps-model under this slice when the owner says start: coded by the coder role in its own worktree, reviewed by the reviewer role.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
