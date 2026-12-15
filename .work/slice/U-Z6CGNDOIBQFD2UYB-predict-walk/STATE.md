@@ -1,11 +1,10 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-13
-awaiting: owner
 success_criteria:
   - Own walking is predicted against real voxel collision and reconciled to the server's authority, with bounded input history, reset on join and on an authoritative relocation
   - The step gives the same result on every host the game targets (portable maths), proven by a cross-host or bit-exact test
@@ -39,7 +38,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Held for the owner's feel judgement in play (criterion 5), which only the owner can give: sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question predict-walk-feel. Tasks 1, 2 and 3 are merged (94509a84, d0e41cac, 869b72c0). The demo servers last ran at 83cdd521 and stopped; the sheet's demo-servers question asks where to restart them. On the impaired :7778 the owner's client also runs --latency-ms 50 --loss-permille 20, since the rare 0.236 m correction needs upstream loss. Then the slice's close.
+Close: every criterion holds (the feel by the owner's word, 2026-12-15) and the harvest is recorded.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -212,22 +211,23 @@ All runs taken on the reference machine from commit `198071b0c6766ff4757bbd80119
 - **Overarching review 46 (`STATE.md`):** Updated `## Next` (task 2 merged at `d0e41cac`; next is owner feel judgement on clean `:7777` and impaired `:7778` running `78aaf23b` on fresh worlds, then slice close) and reconciled `## Harvest` with everything tasks 1–3 froze and measured.
 - `mise run check` 28 s of 60 s; `mise run test` 111 s of 151 s (unmeasured host; 1107 Rust tests, 51 s / 249.6 test-seconds; 1576 C unit checks linux + asan); `dp check` ok (1 root, 1.6 s).
 - Since 1b9366fd (D-RQFWYSLSISYV7NTU) a base past the horizon is a replay of no steps and Why::Overtaken is gone; the fallback counts measured at 198071b0 counted overtaken pauses as fallbacks and are not comparable with later runs.
+- Criterion 5, the owner's feel in play (owner, 2026-12-15, sheet 2026-12-15-owner-gates, predict-walk-feel = change, comment: "overall good; but the stepping ease is not 100% good; but it's being worked on"): the walk is judged good overall; the one fault named is the step ease, which task/step-ease-snap (U-FFTD6EN67TEWHE7C) fixed at 20283ba8 and the owner judged smooth on the same sheet (step-ease-feel = smooth). The criterion holds.
 
 ## Harvest
-- [ ] decision: Why the core owns the stamp schedule and replay (`mork_core_walk`) and the C walk holds only what a skipped turn would have carried; and why the step lag follows the shown pose while the own light stays at the server's pose (owner's standing answer `own-light-lag`, accept-tracer; a predicted light is a separate question for the owner).
-- [ ] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold.
-- [ ] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery.
-- [ ] learning: A trig-free heading needs no table: reduce the integer yaw by quadrant and reflection into the first eighth, evaluate fixed-order Taylor in f64, round once; at 1e-14 truncation every one of the 65536 headings is correctly rounded to f32, so an oracle at 256 bits agrees bit for bit.
-- [ ] learning: A pilot that zeroed its facing on seating silently overwrote a restored character's yaw at its first step; any state a transition must keep belongs in the one restart that seats, places and faces, not in a reset that forgets everything.
-- [ ] learning: The wall check reads any `.age(` in test code as a wall statistic; a step counter's method is named for what it does (`go_quiet`).
-- [ ] learning: On a link whose round trip is under a tick the server's word arrives for the very tick last shown, so a prediction that treats a base at the horizon as overtaken never shows anything ahead; only a scenario that sends from a real replica over a real server saw it, the library's tests had every base behind its target.
-- [ ] learning: A readiness test that refuses a chunk with any whole-chunk job in flight also refuses one being replaced by itself; test what the job would change, not that a job exists. A wait added to a test to hide it hid this.
-- [ ] learning: A counter the replica counts down per call must be called once per item; a second, later call for one item silently uses up another's place when a pump ends mid-frame.
-- [ ] learning: A test helper that waits for "the next tick" on one datagram's counter hangs when a test loses that datagram; wait on the clock the code under test claims on, which every tick-bearing datagram moves.
-- [ ] learning: A constant offset between the server's words and a replay is one correction, not one for each word, because the replay goes on from the word it was told; a rate of corrections counts disagreements that grow, so a synthetic trace must say which kind it is.
-- [ ] perf: Frozen footprints and bounds verified in tasks 1–3: `Predictor` is 12856 bytes (ring of 512 inputs, counts of 296) and its worst replay is 512 steps (frozen by tests); wire snapshot stays at 1150 / 1150 bytes; `scenario-world` and `frame-walk` at `198071b0` hold `server.block` 44.3 MB, `viewer.session` 124.9 MB, client footprints 142.6 MB (`243.8 MiB` peak resident vs `2 GiB` limit) and `0 B` live growth.
-- [ ] perf: Reference-machine measurements at `198071b0` pass every standing budget across PLAN tasks 1–3: `scenario-world` server tick (`walk.tick.cpu.p99` 575 us, worst `desk` 5375 / 8000 us, 0 missed ticks / overruns), bandwidth (`walk.steady` 144 / 256 kbit/s, worst burst `viewer.walk.peak` 4984 / 8000 kbit/s), `pump.p99` (`527 / 3000 us`), `world.edit_drawn` (`3 / 4` frames) and `join` (`3.279 / 5.0 s`); `frame-walk` client frame (`frame.p99` 1311 / 8000 us, `pump` max 1052–1508 / 3000 us, `actors-script` max 40–44 / 3000 us, `gpu.p99` 7359–8063 / 14000 us, 210–202 comparable moving rebases — predating the 1-word `walk_report` boundary fix, which moves no gate); `predicted_walk::route` 100% moving coverage (`1014/1014`), `steps_high_water` 1 (clean) / 4 (`rtt-100`), p95 1–2 quanta (0.12–0.24 mm), zero fallbacks/stalls. Gap left: none for the budgets; the rare `0.236 m` correction tail under `rtt-100` when 2% upstream loss hits a key transition on QUIC's reliable input stream is open for the owner's feel judgement in play.
-- [ ] learning: `Event::Closed` clears `view->prediction` while keeping the last heard `view->player.tick`; any observer snapshotting prediction counts from `MorkView` must gate on an open world session and connected link (`view->state == MorkConnState_Connected && view->session == MorkSessionState_Open`), or trailing shutdown frames overwrite the counts with zeroes and underflow deltas.
+- [x] decision: Why the core owns the stamp schedule and replay (`mork_core_walk`) and the C walk holds only what a skipped turn would have carried; and why the step lag follows the shown pose while the own light stays at the server's pose (owner's standing answer `own-light-lag`, accept-tracer; a predicted light is a separate question for the owner). → D-HAFDQYA55JPRKLSW
+- [x] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold. → D-NTKW5HHXYHUXCDWG
+- [x] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery. → D-3DHMLFXBHQKGS7FD; both revisited and hold as written
+- [x] learning: A trig-free heading needs no table: reduce the integer yaw by quadrant and reflection into the first eighth, evaluate fixed-order Taylor in f64, round once; at 1e-14 truncation every one of the 65536 headings is correctly rounded to f32, so an oracle at 256 bits agrees bit for bit. → L-E5AAIB34ONQEFPQV
+- [x] learning: A pilot that zeroed its facing on seating silently overwrote a restored character's yaw at its first step; any state a transition must keep belongs in the one restart that seats, places and faces, not in a reset that forgets everything. → L-NMAYYVAGMGYGFSH4
+- [x] learning: The wall check reads any `.age(` in test code as a wall statistic; a step counter's method is named for what it does (`go_quiet`). → L-GGEXNBGUUIMCNMKW
+- [x] learning: On a link whose round trip is under a tick the server's word arrives for the very tick last shown, so a prediction that treats a base at the horizon as overtaken never shows anything ahead; only a scenario that sends from a real replica over a real server saw it, the library's tests had every base behind its target. → dropped: D-RQFWYSLSISYV7NTU closed this by rule (a base at or past the horizon is a replay of no steps) and records both instances of the bug
+- [x] learning: A readiness test that refuses a chunk with any whole-chunk job in flight also refuses one being replaced by itself; test what the job would change, not that a job exists. A wait added to a test to hide it hid this. → L-Z5GHWGA5LIR36TU4
+- [x] learning: A counter the replica counts down per call must be called once per item; a second, later call for one item silently uses up another's place when a pump ends mid-frame. → L-MOXX3WKDQMRA7EOS
+- [x] learning: A test helper that waits for "the next tick" on one datagram's counter hangs when a test loses that datagram; wait on the clock the code under test claims on, which every tick-bearing datagram moves. → L-7FEULKQ37BFU3TO2
+- [x] learning: A constant offset between the server's words and a replay is one correction, not one for each word, because the replay goes on from the word it was told; a rate of corrections counts disagreements that grow, so a synthetic trace must say which kind it is. → L-PLBKUUZVLSJPNFSL
+- [x] perf (→ the closing commit message and the milestone's criterion 3 line): Frozen footprints and bounds verified in tasks 1–3: `Predictor` is 12856 bytes (ring of 512 inputs, counts of 296) and its worst replay is 512 steps (frozen by tests); wire snapshot stays at 1150 / 1150 bytes; `scenario-world` and `frame-walk` at `198071b0` hold `server.block` 44.3 MB, `viewer.session` 124.9 MB, client footprints 142.6 MB (`243.8 MiB` peak resident vs `2 GiB` limit) and `0 B` live growth.
+- [x] perf (→ the closing commit message and the milestone's criterion 3 line): Reference-machine measurements at `198071b0` pass every standing budget across PLAN tasks 1–3: `scenario-world` server tick (`walk.tick.cpu.p99` 575 us, worst `desk` 5375 / 8000 us, 0 missed ticks / overruns), bandwidth (`walk.steady` 144 / 256 kbit/s, worst burst `viewer.walk.peak` 4984 / 8000 kbit/s), `pump.p99` (`527 / 3000 us`), `world.edit_drawn` (`3 / 4` frames) and `join` (`3.279 / 5.0 s`); `frame-walk` client frame (`frame.p99` 1311 / 8000 us, `pump` max 1052–1508 / 3000 us, `actors-script` max 40–44 / 3000 us, `gpu.p99` 7359–8063 / 14000 us, 210–202 comparable moving rebases — predating the 1-word `walk_report` boundary fix, which moves no gate); `predicted_walk::route` 100% moving coverage (`1014/1014`), `steps_high_water` 1 (clean) / 4 (`rtt-100`), p95 1–2 quanta (0.12–0.24 mm), zero fallbacks/stalls. Gap left: none for the budgets; the rare `0.236 m` correction tail under `rtt-100` when 2% upstream loss hits a key transition on QUIC's reliable input stream is open for the owner's feel judgement in play.
+- [x] learning (→ L-BVHIQASODQ7VX6PC): `Event::Closed` clears `view->prediction` while keeping the last heard `view->player.tick`; any observer snapshotting prediction counts from `MorkView` must gate on an open world session and connected link (`view->state == MorkConnState_Connected && view->session == MorkSessionState_Open`), or trailing shutdown frames overwrite the counts with zeroes and underflow deltas.
 
 ## Log
 - 2026-12-13 initialized
@@ -248,3 +248,5 @@ All runs taken on the reference machine from commit `198071b0c6766ff4757bbd80119
 - 2026-12-14 task 3 commit 2: fixed `walk_report` overwriting counts on session close (underflow on `frame-walk`), per-leg `clear_prediction_counts` and DESIGN metadata on `predicted_walk::route`, and numeric awk gate in `frame-players.sh`
 - 2026-12-14 task 3 measured on the reference machine at `198071b0` (`scenario-world`, `predicted_walk::route` ×2, `frame-walk` ×2; CI `49183044840` passed); logs on dert shelf `predict-walk/198071b0/`; feel criterion left open for the owner's play
 - 2026-12-14 merged `main` (`423d4824`) and applied task 3 review fixes (Should 1–2, Nit 1–3) and overarching review 46 `STATE.md` updates
+- 2026-12-15 owner (sheet 2026-12-15-owner-gates, predict-walk-feel): good overall but for the step ease, since fixed by step-ease-snap and judged smooth; criterion 5 holds
+- 2026-12-15 phase execute → finalize
