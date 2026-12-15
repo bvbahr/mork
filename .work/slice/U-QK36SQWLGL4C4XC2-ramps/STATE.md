@@ -6,11 +6,12 @@ owner:
   - mork1ag2
 created: 2026-12-15
 success_criteria:
-  - A slope forms only where both blocks ease, the ground accepts the raised block's slopes and the shorter run governs; a rise of two or more stays a wall, the residual step where a rise meets a drop is allowed, and boundaries are crack-free across chunk edges and corners
-  - 'The slope is one surface: drawn, walked, flown against, landed on, aimed at, broken, placed against and seen through the same heights, with the server and prediction (overlays, accepted and rejected edits) agreeing'
-  - Dug and placed ground stays square, and a player's tool sets a block's ramp mode (off, on, ramp length); that state persists, replicates, is hashed and survives a rejoin
-  - Which blocks ease, and how far, is typed, validated content; every natural block eases, and a new easing block needs no code
-  - The drawn cost is judged on scenarios with ramp-bearing content and the world-side cost on scenario-world, both on the reference machine
+  - A slope forms only where both blocks ease, the ground accepts the raised block's slopes and the shorter run governs; a rise of two or more stays a wall, the residual step where a rise meets a drop is allowed, fine boundaries are crack-free across chunk edges and corners, and the seam to a coarse stepped mesh shows no hole
+  - 'The slope is one surface: drawn, walked, flown against, landed on, stood on at spawn, aimed at, broken, placed against and seen through the same heights, with the server and prediction (overlays, accepted and rejected edits) agreeing'
+  - An edit that changes the surface under or into an actor is resolved by one stated rule for every actor it reaches
+  - Dug and placed ground stays square, and a player's tool sets a block's ramp mode (off, on with a length, default); explicit modes survive a retune, persist, replicate, are hashed and survive a rejoin
+  - Which blocks ease, and how far, is typed, validated content, gated until every consumer meets slopes; every natural block eases, and a new easing block needs no code
+  - The drawn cost on scenarios with ramp-bearing content and the world-side cost on scenario-world, both on the reference machine, are within the standing budgets or a budget the owner rules
 ---
 
 # slice/ramps
@@ -67,3 +68,4 @@ Design review by the host's configured reviewer (role reviewer) of DESIGN.md and
 
 ## Log
 - 2026-12-15 initialized
+- 2026-12-15 design review round 2 (astra, gpc21:/opt/coding/share/mork/agent-herder/mork.ramps-design-review.01M9XXS6R7EXQ49V7S9BVKC8KV.8.md): 5 blockers, 4 should-fix, 1 nit, all folded in (explicit modes never normalised, the mode storage contract, the combined read radius, standing at spawn, the encoding contract and chunk bounds, edits under actors, the activation gate, the coarse seam, the milestone's physics and budget criteria)

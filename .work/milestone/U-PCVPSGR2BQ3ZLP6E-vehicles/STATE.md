@@ -8,21 +8,21 @@ created: 2026-12-15
 success_criteria:
   - Natural ground eases its one-block rises into slopes that drawing, movement, rays and sight meet as one surface, and a player can set a block's ramp mode
   - A player drives a vehicle defined in content over eased terrain, simulated by the server and seen by every client
-  - Bodies rest and tumble on the terrain under rapier, simulated by the server
+  - Bodies rest and tumble on the terrain, simulated by the server, by a physics engine a decision chooses before the bodies slice
   - A player goes prone and lies along the ground beneath them
-  - Each of these is measured on the reference machine within its budget
+  - Each slice names the measured run that judges it, and its figures are within the standing budgets or budgets the owner rules before the slice closes
 ---
 
 # milestone/vehicles
 
 ## Purpose
-Vehicles, bodies and a prone player meet voxel terrain: they drive, rest and lie on it, which plain one-block steps stop (owner, 2026-12-15, ramps sheet).
+Vehicles, bodies and a prone player meet voxel terrain: they drive, rest and lie on it. Skelly's drive spike found that cars stop at a voxel step (its ADR 0013), which is why eased terrain comes first (owner, 2026-12-15, ramps sheet).
 
 ## Scope
 In:
 - eased terrain (slice/ramps), first, because every later slice stands on its surface
 - vehicles built from content, driven over that terrain
-- rapier bodies on the terrain
+- physics bodies on the terrain, by an engine a decision chooses first
 - the prone stance
 Out:
 - pathing for actors (milestone/horde)
