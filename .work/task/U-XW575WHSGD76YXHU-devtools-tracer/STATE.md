@@ -102,3 +102,4 @@ Awaiting the owner: judge the panel's position, words, keyboard cursor, return t
 - 2026-12-13 owner: flight descends on C, not Left Shift; Shift is for sprint (D-Q444HUINPIEZKE4O); branch task/descend-c
 - 2026-12-13 flight descend moved from Left Shift to C across held keys, windowed client, tests, README and unit docs; check and suite passed
 - 2026-12-13 flight descends on C merged at 6b84889d (CI 49128416419; merged check 36 s, suite 118 s)
+- 2026-12-15 owner's play verdict asked on sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question devtools-tracer-feel

@@ -39,9 +39,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Held for the owner's feel judgement in play (criterion 5), which only the owner can give. Tasks 1, 2 and 3 are merged (`94509a84`, `d0e41cac`, `869b72c0`). Next:
-- the owner's feel judgement on the clean `:7777` and impaired `:7778` demo servers, which run `78aaf23b` on fresh worlds (`impaired-play: second-server`, `rtt-100`: turns, release, jump, wall and ledge, including whether the rare `0.236 m` correction tail when 2% upstream loss coincides with a key transition is acceptable; no feel threshold is invented here);
-- the slice's close.
+Held for the owner's feel judgement in play (criterion 5), which only the owner can give: sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question predict-walk-feel. Tasks 1, 2 and 3 are merged (94509a84, d0e41cac, 869b72c0). The demo servers last ran at 83cdd521 and stopped; the sheet's demo-servers question asks where to restart them. On the impaired :7778 the owner's client also runs --latency-ms 50 --loss-permille 20, since the rare 0.236 m correction needs upstream loss. Then the slice's close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

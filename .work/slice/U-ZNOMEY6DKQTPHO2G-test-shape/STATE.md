@@ -73,7 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Awaiting the owner: enable mork-scenarios.timer on the build host (systemctl --user enable --now mork-scenarios.timer); the lead then records its first run and its comparison against the standing compatible anchor. Historical: `20261212T224335Z-scenarios` was pinned by the lead on 2026-12-12 after reviewing all 15 budgets in Evidence; `task/power-rule` must establish its performance-profile successor before performance-profile comparisons rely on it.
+Awaiting the owner: enable mork-scenarios.timer on the build host (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question scenarios-timer). The lead then records its first run against the performance anchor 20261214T205359Z-scenarios (pinned by task/power-rule), settles the remaining Harvest lines and closes the slice.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

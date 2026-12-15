@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -63,7 +62,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt and wander in play (criterion 3 only). Both demo servers (clean on `:7777` and impaired `rtt-100` on `:7778`) run main `78aaf23b` with content set `demo-zombie` on fresh worlds in new data folders (`wander` changed the content's structural identity; old saves are kept); build the client from `78aaf23b` (clients fetch content from the server). Task 3 (wander, chasing climb) is merged to main (`78aaf23b`) and its measured run held every budget (`20261214T001446Z`). Task 4 is next.
+Task 4 (retire the direct mob calls) runs as its own task without the owner. Task 5, criterion 3, waits on the owner's play verdict at night with and without a glowstick (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question zombie-hunt); the demo servers last ran at 83cdd521 and stopped, and the sheet's demo-servers question asks where to restart them. Re-hold the slice on the owner once task 4 is merged.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

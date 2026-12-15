@@ -76,3 +76,4 @@ Awaiting the owner: the revised keys' look and feel in play. The demo delivered 
 - 2026-12-12 verify5 Should fixes: leaving the world clears the press queue at observation; an Escape key repeat is taken without freeing the pointer (`mouse_key_down`); unit-test checks for both; the toggle-twice finding went to the Harvest as a backlog item
 - 2026-12-12 verify 6 (astra): both verify-5 fixes hold, no Must; merge
 - 2026-12-12 owner (2026-12-12, review-44 tool-key-overlap): amend — a tool key may share a walk or kit key; D-UHPSJ722ZYLIDYK3 amended on main
+- 2026-12-15 owner's play verdict asked on sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question devtools-keys-feel

@@ -194,7 +194,7 @@ parallel, then S7, then S8, then S9.
   - Suite time: none (measure-test's rows ask the harness's binary, 3 ms a call).
 
 - [ ] **S7. The frame runs on the harness.**
-  - S7a (task/harness-frame-checks, U-C7YDXUMXCB4BWPKD) is done: the stamped-run gate, the frames runner and the
+  - S7a (task/harness-frame-checks, U-C7YDXUMXCB4BWPKD) merged as `bddb7f11` (closed `65cc588d`): the stamped-run gate, the frames runner and the
     nineteen check and evidence runs (doll-grounded, glow, sky, darkened, coarse-look). S7b is the rest: frame,
     frame-unsynced, frame-players, crowd and dig, the measured runs.
   - Moves: frames.sh's frames_run and the seats' liveness, and every frames_run user: frame, frame-unsynced,

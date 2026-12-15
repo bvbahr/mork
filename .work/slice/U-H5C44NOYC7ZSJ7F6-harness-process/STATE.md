@@ -93,6 +93,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
   - `frames_judged` 214–220 and 256–259 (5 evidence and llvmpipe cases) → `frame_judge_leaves_evidence_unjudged_and_enforces_software_renderer_rules`;
   - `frames_judged` 230–253 (8 memory-at-exit and held-shot cases) → `frame_judge_enforces_memory_at_exit_and_held_shots`;
   - `paced` 275–280 (5 cases) → `unsynced_gates_allow_presenting_cost_and_catch_limiters_and_vsync`.
+- S7a (harness-frame-checks) merged bddb7f11, closed 65cc588d (CI 49378250809, branch CI 49374905565): the stamped-run gate, the frames runner and the nineteen check and evidence runs in tools/harness; merged-result suite 96 s of 151 (unmeasured), check 10 s, analysis 15 s; local software-rendered runs doll-grounded, sky-day, glow and coarse-look-48 passed, darkened-actors passed by failing; 1,258 Rust tests. Criterion 2's bundle half: on 2026-12-15 `mise run deploy U-H5C44NOYC7ZSJ7F6 doll-grounded` ran doll-grounded from a deployed bundle (main b69db61d) on the reference machine through `harness run`, exit 0, 66 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -124,5 +125,5 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S7 split at the measured runs (PLAN's provision): S7a moves the stamped-run gate, the frames runner and the check runs (doll-grounded, glow, sky, darkened, coarse-look) while task/frame-build-settled changes frame-players.sh; S7b follows it. Opus planning S7a.
 - 2026-12-14 S5's CI 49356689594 on c04d3d12 passed: check 20 s, analysis 17 s, suite 104 s
 - 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) started: spec by Opus, carbon reviewed twice (5 Must applied, then approve; its Should and nits applied by the lead)
-- 2026-12-14 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) merged as bddb7f11 (CI 49378250809) and closed: the stamped-run gate, the frames runner and the nineteen check runs live in tools/harness; S7b (the measured frame runs) is next
+- 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) merged as bddb7f11 (CI 49378250809) and closed: the stamped-run gate, the frames runner and the nineteen check runs live in tools/harness; S7b (the measured frame runs) is next
 - 2026-12-15 S7b started as task/harness-frame-measured (U-CDIP4EK4567NSLHD): design by an Opus planner first

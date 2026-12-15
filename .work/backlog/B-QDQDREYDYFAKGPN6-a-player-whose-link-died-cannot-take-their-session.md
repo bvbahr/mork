@@ -16,3 +16,4 @@ The owner has chosen between the two options, and the server and decisions follo
 ## Notes
 - Sheet: drive-calls/2026-12-14-rejoin-seat.ask.json on the shelf, question dead-link-place.
 - Found in task rejoin-seat (U-4CCJ5T4OA3TKCWB2), which fixed the orderly-end case.
+- Question moved to sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json (dead-link-place), with a reserve option and the 10 s lockout stated; sheet 2026-12-14-rejoin-seat closed.

@@ -89,3 +89,4 @@ Awaiting the owner: the feel, in play later (sheet avatar, feel = in-play-later)
 - 2026-12-09 owner (drive-calls/2026-12-09-doll-height): a doll 1.8 m tall reads right against the terrain
 - 2026-12-11 owner (sheet avatar, frames): accept-gaps; criterion 4 holds with its gaps stated
 - 2026-12-11 task/avatar-measure (U-PCDQYMJ3HGXCWKRQ, task 7) closed: the perf line in Evidence, its gaps filed as three perf backlog items and two learnings; held on the owner's feel, in play later
+- 2026-12-15 owner's play verdict asked on sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question avatar-feel
