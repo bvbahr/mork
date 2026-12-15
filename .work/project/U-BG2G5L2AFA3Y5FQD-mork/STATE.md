@@ -567,3 +567,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 drive: devtools-playtest squash-merged 12c924c7 (suite 89 s of 151); measure-test's load-dependent flake filed B-Y24TB653ZKTTFV66
 - 2026-12-15 drive: devtools-playtest closed (96ddc906); server-full-early opened from B-FAF4YASKH62RQNCG (owner: next)
 - 2026-12-15 drive: play-crowd-zero squash-merged b61bc940 (suite 95 s) and closed
+- 2026-12-15 drive: devtools-noclip merged 843cd0b7 and closed 72dfba26; server-full-early code review 1 merge (fixes in flight); S8 step 2 in review
