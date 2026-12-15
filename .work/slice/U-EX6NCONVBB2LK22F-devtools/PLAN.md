@@ -7,7 +7,9 @@
 - [ ] The lead owes the tracer note and direction review (B-JDMRHNF6XDQ5YYTL).
 - [x] The owner judges the panel, flight and revised keys in play: good (sheet 2026-12-15-owner-gates); task/devtools-tracer and task/devtools-keys closed.
 - [x] Task 3, the playtest flavour, merged (12c924c7); task/devtools-playtest closed.
-- [ ] Task 2: noclip. Task 4 only when a server needs the admins grant.
+- [x] Task 2, noclip, merged (843cd0b7); task/devtools-noclip closed. Task 4 only when a server needs the admins grant: not opened, its work is the slice's admins backlog item (Harvest).
+- [ ] Criterion 2's shots: the window UI scenario under a content set that drops or reorders a tool, beside the base set's.
+- [ ] Noclip on the demo server, and the owner judges it in play: its feel, speeds 20/12/60 and key N, and whether leaving it inside a wall should lift the player (the default stays in noclip until the box is clear; a lift is a backlog item).
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 
 ## Children

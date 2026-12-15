@@ -21,4 +21,4 @@ A character re-enters walking at every join; the mode is not part of what a char
 - Every join starts from one known mode, the one every kind has, so the welcome's admissions are the only word on what the player may switch to.
 
 ## Consequences
-A player who left flying (or in noclip, once it exists) comes back walking, and falls if they left in the air; noclip's own rule for leaving it inside blocks does not reach across a session.
+A player who left flying or in noclip comes back walking, and falls if they left in the air. Noclip's rule for leaving it inside blocks (D-U27KAWA2SGFCIHHV) does not reach across a session: the pilot's ask is reset with the placed state at the join, so a player who left in noclip inside blocks comes back walking held fast there, as one built over while away does; standing them on their column at the join is B-W362CNPYXLJNOCTV, the owner's call.

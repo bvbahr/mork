@@ -29,4 +29,5 @@ task/devtools-tracer added a movement mode to the actor's state, which every act
 
 ## Consequences
 - The flags byte is full: grounded, mode, incarnation (1 + 2 + 5).
+- Three modes take three of the four values (walk, fly and, since task/devtools-noclip, fly_through); one more fits.
 - B-DB445PHF25GQVI2G's wrapping incarnation wraps four times sooner.

@@ -23,3 +23,4 @@ A flier is never grounded: `grounded` is a walker's alone.
 
 ## Consequences
 - Landing is a mode change back to walking, not a flag; the step lag takes a flight and its landing's coast for no teleport.
+- A fly-through actor (`fly_through`, task/devtools-noclip) is a flier here too, never grounded, so nothing that reads the flag needs to know that mode.

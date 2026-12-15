@@ -13,3 +13,4 @@ A flight toggle pressed twice before the server acknowledges the first mode chan
 
 ## Notes
 - From task/devtools-keys (U-NXHPJVAQTWXE5BMW), its harvest.
+- From task/devtools-noclip (U-ORDM2HGJFZNFVCKL): the same fix lets N cancel a leave of noclip that waits for a clear box (D-U27KAWA2SGFCIHHV): the snapshot then still says fly_through, so every press asks to walk again.

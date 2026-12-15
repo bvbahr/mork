@@ -53,12 +53,18 @@ Records it is held to (DESIGN.md weighs each):
 - Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work, tracer first.
 
 ## Next
+No child is open; task 4 (admins) waits for a server that needs it. To finalize the slice:
+1. Criterion 2's shots: the window UI scenario under a content set that drops or reorders a tool, beside the base set's (a task, or the lead's own small change).
+2. Noclip on the demo server for the owner's play: its feel, speeds 20/12/60 and key N, and lift or stay when it is left inside a wall (default stay; a lift is a backlog item). Their word goes in Evidence; B-W362CNPYXLJNOCTV (a character that rejoins inside blocks) is the owner's call beside it.
+3. The tracer note and direction review the lead owes (B-JDMRHNF6XDQ5YYTL).
+4. Then verify the six criteria, harvest (the perf line with figures, the crowd run's margin among them), and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criteria 1, 3 and 5, and 2 for the base set: task/devtools-tracer (server and core 6d0b76bf, client e3a5f371, descend on C 6b84889d) and task/devtools-keys (dd177677, reserved keys 3dfe6abc), both closed; their evidence is in their last STATE.md (`dig U-XW575WHSGD76YXHU`, `dig U-NXHPJVAQTWXE5BMW`). The owner judged the panel, the keyboard cursor, the return to mouse look, the flight speeds and the per-tool keys good in play (sheet 2026-12-15-owner-gates, devtools-tracer-feel and devtools-keys-feel = good).
 - Criterion 6: task/devtools-playtest (U-XYCPBHP74G5BBS6C, merged 12c924c7), closed; its evidence is in its last STATE.md (`dig U-XYCPBHP74G5BBS6C`). The playtest set is the base with the panel off and the grant `nobody`; the server says `devtools grant <word>` among its start lines and the client `client: build <id>, devtools <on|off>`; window-ui's changed-key phase serves the playtest set and a client running the base content with its panel on is denied flight there; `mise run bundle --content playtest` ships it.
-- Open: criterion 2's shots of a set that drops or reorders a tool, criterion 4 (task/devtools-noclip).
+- Criterion 4, the scenario half: task/devtools-noclip (U-ORDM2HGJFZNFVCKL, merged 843cd0b7), closed; its evidence is in its last STATE.md (`dig U-ORDM2HGJFZNFVCKL`). The walk scenario's phase `fly_through_the_wall_and_leave_inside_it` passes a granted player through the way's wall, asks to walk inside it, holds it in `fly_through` until its box is clear, then walks it out onto the floor (82 ticks); the window UI scenario toggles Noclip with N and its shots list Flight and Noclip; the pin's `through` trajectory holds the step across hosts (D-U27KAWA2SGFCIHHV).
+- Open: criterion 2's shots of a set that drops or reorders a tool; criterion 4's owner half, noclip played on the demo server.
 
 ## Harvest
 - [ ] decision: the devtools panel is a Luau screen on the existing UI path, with the mechanisms in the host (the owner, panel-home = luau-screen), against D-KLDRXVXUNT5YLWRL
@@ -68,7 +74,7 @@ Records it is held to (DESIGN.md weighs each):
 - [ ] decision: tools are content entries naming engine mechanisms; the panel draws what content lists
 - [ ] backlog: grant the movement modes to a server's named admins by fingerprint, and to single-player's own player once survival-loop builds the child server
 - [ ] process: the pi check of the sheet's recommendations found six design claims the code contradicted (input follows a pressable button, Escape, the look, the intent's reach, the C-drawn HUD, the decode path); checking the design itself against the code before the sheet is drafted would catch them a step earlier
-- [ ] perf: the panel is a Luau screen drawn only while open; the step's mode branch and the input's one byte are its whole cost while closed; to be stated with figures at finalize
+- [ ] perf: the panel is a Luau screen drawn only while open; the step's mode branch and the input's one byte are its whole cost while closed; to be stated with figures at finalize. Noclip's share: the fly-through step tests no box; the replay checks the box's chunks are resident after every step; `highest_speed` doubles (10 to 20 m/s) for base players, widening the client's crowd margin for predicted builds, not yet read in a crowd run; the suite's counted measure was 116 s against main's 119 s
 
 ## Log
 - 2026-12-11 initialized, from the owner's proposal
@@ -81,3 +87,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-15 devtools-keys (U-NXHPJVAQTWXE5BMW) closed: a key per tool while the panel is open, judged good by the owner (sheet 2026-12-15-owner-gates); D-VZPQDJVWHHPG62Y5, B-SSH5KSN6OQL55IUE
 - 2026-12-15 devtools-tracer (U-XW575WHSGD76YXHU) closed: the panel and flight end to end, judged good by the owner (sheet 2026-12-15-owner-gates); D-LXITY4FRZ3FZWPD2, D-TCYKJKATCXJSE3NR, D-O6BDOCIVQ4Z5N5CU, D-BO76MB5FWQ7BZIEV, L-ZOUWXX64CTXKEWKL and five backlog items; noclip and the playtest flavour next
 - 2026-12-15 devtools-playtest (U-XYCPBHP74G5BBS6C) closed, merged 12c924c7: the playtest set, the start lines naming the grant and the client's build, `mise run bundle --content`; D-3FEZPBQONTSKVVGR, D-CW545YD5RRQXZVC7, L-5IBUCLRMEBEAQX35, D-SD7M4DRPYS7VCG7N's refs amended. The owner may still overturn F12's silence with the panel off
+- 2026-12-15 devtools-noclip (U-ORDM2HGJFZNFVCKL) closed, merged 843cd0b7: the `fly_through` mode, Noclip on N, a leave inside blocks waiting for a clear box; D-U27KAWA2SGFCIHHV, D-TCYKJKATCXJSE3NR amended, B-W362CNPYXLJNOCTV (needs owner), B-VKPMZH3YWCLRP3RH. No child open; the owner's play of noclip and criterion 2's shots remain
