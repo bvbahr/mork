@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -71,13 +71,16 @@ Fail-first runs (each test written, run on the unchanged code, then the code):
 - Squash-merged on main after code review 1 (merge, no Must; fixes in 71500411). Merged result: check and analysis pass; suite 89 s of 151 (third run: the first lost the playtest set to a concurrent stale content compile, the second hit measure-test's --harness-build case reading the loaded host's CPU, both outside this change). Branch CI 49635143592 green.
 
 ## Harvest
-- [ ] decision: a set per purpose, not two that say one thing: window-ui's denied phase serves the playtest set, and devtools-denied is removed
-- [ ] decision: a bundle's default content is a named set, base unless asked; its archive is named for a set other than base, and its provenance stays the build's (a run says its content in its own start lines)
-- [ ] learning: D-SD7M4DRPYS7VCG7N says both ends log the build id, while the client logged only the server's until this task; the lead checks the record's wording against the code
-- [ ] perf: no performance surface: one start line on each side and a bundle option; no frame, tick or wire cost
+- [x] decision: a set per purpose, not two that say one thing: window-ui's denied phase serves the playtest set, and devtools-denied is removed (D-3FEZPBQONTSKVVGR)
+- [x] decision: a bundle's default content is a named set, base unless asked; its archive is named for a set other than base, and its provenance stays the build's (a run says its content in its own start lines) (D-CW545YD5RRQXZVC7)
+- [x] learning: D-SD7M4DRPYS7VCG7N says both ends log the build id, while the client logged only the server's until this task; the lead checks the record's wording against the code (L-5IBUCLRMEBEAQX35; D-SD7M4DRPYS7VCG7N's refs name the one conversion, the C call and the client's line)
+- [x] perf: no performance surface: one start line on each side and a bundle option; no frame, tick or wire cost (closing commit)
 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 scope, criteria and design written
 - 2026-12-15 design review 1: code it, no Must; Shoulds 1-6 and the nits applied (the C API call spelled out, the formatter in visit_log.c, "changes only" asserted whole, a positive bundle case, README, the grants enumerated); F12 kept silent
 - 2026-12-15 phase initialize → execute
+- 2026-12-15 squash-merged on main as 12c924c7
+- 2026-12-15 phase execute → finalize
+- 2026-12-15 verified: all seven criteria hold against Evidence; F12's silence with the panel off stays the owner's to overturn (a reviewed default, not a criterion)
