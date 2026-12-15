@@ -1,11 +1,10 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-07
-awaiting: owner
 success_criteria:
   - The player kind is drawn as skelly-assets' player doll, with no stand-in model
   - Idle and walk use skelly's clips, and the slice closes on the interim jump and place motions (airborne holds the gait and blends to idle; dig and place use the jab), all chosen from the server's movement and builds; every client shows the same state for a player
@@ -41,7 +40,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
-Awaiting the owner: the feel, in play later (sheet avatar, feel = in-play-later). Every criterion holds; the slice finalizes once the owner has judged the feel in play.
+Close: every criterion holds, the feel judged good by the owner (2026-12-15), and the harvest is recorded.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,6 +60,7 @@ Awaiting the owner: the feel, in play later (sheet avatar, feel = in-play-later)
 - task/model-identity (U-WOQWDQ24LTHGXXVH, from B-4TXX7Z7E422W6WE4): a model resolves by its asset pack and id and a duplicate is refused (D-Z32GZN23UEAK2S5L); merged 456de6fb (resolved against content-fetch's LoadError), CI 48515770634.
 - task/first-person-calls (U-X2OJNCDQ2MVFOBQG): the owner's first-person calls: strike aim capped at 25 degrees in content, a mob's own body hidden from its eyes (D-PHVFWONGEEIDBXX5), a refused build's swing cut short; merged ecf4f170, closed d1018485.
 - Perf line (task/avatar-measure, U-PCDQYMJ3HGXCWKRQ; criterion 4, held with its gaps stated, owner on drive-calls/2026-12-11-avatar, frames = accept-gaps): eight animated players on the reference machine at e203c65394, three judged scenarios runs (20261211T095723Z, 100301Z and 100826Z), parts frame-players and frame-eyes, 2847–3111 frames each; within every frame, tick and memory budget of D-CBCY4M2MH23FPM7A, lowest to highest across both parts: GPU p99 7.2–8.6 ms of 14, actors' GPU 1.8–1.9 ms of 4 (the own striking arm included), main-thread frame p99 1.4–1.6 ms of 8, worst system 0.9–2.2 ms of 3, actors-pump p99 0.09–0.10 ms, server tick busy p99 0.78–0.88 ms of 8, resident 128–131 MiB of 2 GiB; GPU memory not known on radeonsi. No avatar breach: each run's one breach is the world scenario's viewer join (5.37–5.46 s of 5). The parts' own connect-to-playable, 18.8–22.4 s, is not judged: it is a 128 m load beside seven other joins, and the join budget is the world scenario's. Gaps: the p99s span each whole visit, mostly the join and load (about 1–2 s in the world once playable), as a measured window's warm-up starts over while builds keep the view not whole, so they bound the bulk of the frames, not the tail of eight players standing in view (B-DA4DK4U6PXFMSSZW, L-IB7KYENKBAM3YMSW); the client's frame interval p99 (13.3–14.1 ms) carries the seven seats' CPU on the same machine (B-N76FUYA3BOUDAMV3); a join with players in view is not measured (B-6PXRH67DW35AI4PP); the own body in the eyes' frames is the striking arm, not the feet.
+- Criterion 5, the feel in play: the owner judged it good (owner, 2026-12-15, sheet 2026-12-15-owner-gates, avatar-feel = good).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -90,3 +90,5 @@ Awaiting the owner: the feel, in play later (sheet avatar, feel = in-play-later)
 - 2026-12-11 owner (sheet avatar, frames): accept-gaps; criterion 4 holds with its gaps stated
 - 2026-12-11 task/avatar-measure (U-PCDQYMJ3HGXCWKRQ, task 7) closed: the perf line in Evidence, its gaps filed as three perf backlog items and two learnings; held on the owner's feel, in play later
 - 2026-12-15 owner's play verdict asked on sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question avatar-feel
+- 2026-12-15 owner (sheet 2026-12-15-owner-gates, avatar-feel): good; every criterion holds
+- 2026-12-15 phase execute → finalize
