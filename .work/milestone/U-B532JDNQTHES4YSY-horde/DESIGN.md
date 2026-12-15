@@ -60,33 +60,41 @@ further actors at the floor, so 256 fits whether concentrated or spread, without
 Correctness rests on expiry, not on delivery. The contract is derived from a stated loss trace, not from a
 hoped-for link.
 
-**The covered trace.** The scripted trace, which the impaired demo's link (50 ms and 2% loss each way) lies
-within:
+**The covered trace.** A deterministic, scripted trace. It tests the expiry guarantee separately from the
+stochastic impaired demo, which it does not bound: independent 2% loss can lose three in a row. The trace has:
 - up to L = 2 consecutive lost updates of any one actor;
 - any loss of departures, every repeat included;
 - delay up to 100 ms, with reordering across parts and ticks within it.
 
 L is content; 2 is the default.
 
-**Expiry, derived from the trace.** A client expires a told actor it has not heard of for
-E = (L + 1) × the maximum age + the delay bound. With the defaults that is 3 × 0.5 s + 0.1 s = 1.6 s.
-- Every told actor shares this one E: a full-rate actor may drop to the floor in any tick, and E is what bounds a ghost.
-- A departure that arrives removes the actor at once. One that is lost leaves a ghost for at most E after its last word.
-- Beyond the trace, an actor silent longer than E is expired anyway. On its next word it reappears, counted as a pop. With independent 2% loss, three losses in a row are about 8 in a million updates.
+**Expiry, in authoritative time.** The client's clock is the newest server tick it has heard, which the own
+actor's every-tick word advances. It expires a told actor once that clock passes the actor's last heard tick by
+E_t ticks. E_t is derived from the trace: (L + 1) × the maximum age + the delay bound. With the defaults that is
+3 × 15 + 3 = 48 ticks, or 1.6 s at 30 Hz.
+- E_t is inclusive. Arrivals are processed before expiry is judged, so a word that arrives at exactly E_t keeps its actor.
+- Every told actor shares this one E_t: a full-rate actor may drop to the floor in any tick, and E_t is what bounds a ghost.
+- A departure that arrives removes the actor at once. One that is lost leaves a ghost for at most E_t after its last heard word.
+- Beyond the trace, an actor silent longer than E_t is expired anyway. It reappears with its first word sent after the expiry horizon, counted as a pop.
 
-**Ordering, per slot by authoritative tick.** The client keeps a watermark per slot: the newest server tick it
-has heard for that slot, whether as an update or a departure. Rules:
-- A word for the slot at or below its watermark is dropped.
-- The watermark outlives removal by departure or expiry. It lives in a static array of the session block, sized by the announced actor capacity, and resets only with the session.
-- Incarnations are compared only for equality: same actor, or the slot was given to another. They wrap at five bits (`server/src/actors.rs#ActorTable::spawn`) and are never taken as newer or older.
-- A word with a different incarnation replaces the held actor, and its light, at once.
-- Ticks are the header's u64 and do not wrap.
+**Ordering and the expiry horizon.** The client keeps a watermark per slot, in server ticks:
+- **Updates.** A word for the slot at or below its watermark is dropped. An update or a departure raises the watermark to its tick.
+- **Expiry.** Expiry raises the watermark to the horizon: the last heard tick plus E_t. A word sent before the horizon but heard after the expiry is therefore dropped and cannot resurrect the actor. This holds for any delay, inside the trace or beyond it.
+- **Lifetime.** The watermark outlives removal. It lives in a static array of the session block, sized by the announced actor capacity, and resets only with the session.
+- **Ticks** are the header's u64 and do not wrap.
+
+**Identity: a reuse bound on the server.** Incarnations are five bits and wrap (`server/src/actors.rs#ActorTable::spawn`), and the record has no byte to widen them. So identity is protected by time, not by width:
+- A despawned slot is held back from reuse for more than E_t ticks. The table is sized with headroom for the slots held back, and the footprint is stated at freeze.
+- Any word of a new occupant is therefore sent more than E_t after the old occupant's last word. By the time it is processed, the client has heard the departure or expired the old actor and raised the watermark, so the new occupant is always taken as a new actor, however many replacements the client missed.
+- Incarnations are compared only for equality, as a second check, and never as newer or older. A word with a different incarnation replaces the held actor, and its light, at once.
 
 **Tests** (module, with scripted traces):
-- a delayed update arriving after its actor's expiry;
+- a previously unheard update sent before expiry and arriving after it, which is dropped;
 - one arriving after its departure;
 - the loss of every repeat of a departure;
-- 32 respawns of one slot, wrapping the incarnation;
+- 32 replacements in one slot that the client never sees (every word of the in-between occupants lost), after which the 32nd, carrying the first occupant's incarnation, is taken as a new actor;
+- the server holding a freed slot back for E_t;
+- a word arriving at exactly E_t;
 - reordering of parts within a tick and across ticks.
 
 Sending is distinguished from receiving: the server's deadlines are sending deadlines, and the client's received
@@ -124,10 +132,11 @@ Regression tests for every consumer, the lights' included, come before the sende
    - A reduced tier that moves mobs beyond the 16 m sim reach without loading chunks for them.
    - Abstract regional hordes, with a catch-up policy (PLAN.md, call 5): placement is legal only when standable and out of every player's observation, and the rest is a deferral with a widening displacement. At the 96 m interest edge the terrain is visible to 128 m, so observation needs its own definition.
    - Hordes saved with a count conserved across pending unfolds.
-   - **Where standability comes from.** The sim's blocks are authoritative only where they are held: within the 16 m reach of players (`server/src/residency.rs`). Beyond it, the server has the column tops: the seed's tops with the sky store's edits laid over them (`Residency::column_tops`, D-DN5S2O3ILYK6OQWP), versioned by `revision`. They exist today only for the columns held, so holding seed tops for the reduced tier's columns, which costs far less than chunks, is part of slice 5's design. Column tops say where a surface is, not whether a cave or an overhang beneath it is standable. So:
-     - A reduced-tier or newly unfolded actor beyond the reach stands on its column's top. That is provisional ground, never a collision.
-     - It becomes a full-tier actor only once its chunks are held. Its place is then checked against the held blocks.
-     - A provisional place that fails the check is moved to the nearest standable held cell out of observation, or it stays reduced and is counted.
+   - **Where standability comes from.** The sim's blocks are authoritative only where they are held: within the 16 m reach of players (`server/src/residency.rs`). Beyond it, the server has the column tops: the seed's tops with the sky store's edits laid over them (`Residency::column_tops`, D-DN5S2O3ILYK6OQWP), versioned by `revision`. They exist today only for the columns held, so holding seed tops for the reduced tier's columns, which costs far less than chunks, is part of slice 5's design. Column tops are the topmost *opaque* voxels (`core/src/world/sky.rs`), and opacity and solidity are separate block properties (`core/src/world/block.rs`). A top is therefore a candidate place and proves nothing: not support, and not the clearance a body needs (gorehorn is 1 m wide and 2.2 m tall). So placement is verified:
+     - **Candidates.** Column tops propose places for unfolding members and for reduced-tier motion.
+     - **Verification.** A member becomes a placed actor only after two checks against held blocks: solid support under its feet, and its whole body box free of solids, both by the movement code's collision rules. The candidate's chunks are held for the check through the residency's load slots, which are bounded per tick and deterministic in tick. A member waiting for them stays pending.
+     - **Failure.** A candidate that fails moves to the next candidate in order. With none left within the permitted displacement, the member stays pending.
+     - **Reduced tier.** A reduced-tier actor beyond the reach moves on candidates. Its promotion to the full tier passes the same verification, or it stays reduced and is counted. Slice 5's design decides whether clients see such an actor on an unverified candidate, or only once verified.
      - No actor ever steps against ground that is not held, which is today's rule.
 4. **Priorities.** Covered above. Plus the verdict on prediction, which compares remote error by refresh class with today's easing. Its 250 ms carry is shorter than the 0.5 s floor, so its behaviour at the refresh floor must be measured.
 

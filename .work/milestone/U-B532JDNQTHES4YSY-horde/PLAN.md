@@ -33,14 +33,23 @@ hunt and sight content in slice 1 (call 2).
 | D256 in view | 190 | 64 | 2 | framed in one client's view | slice 2 (bench), slice 8 (server-told) |
 | R128 replication | 120 | 0 | 8 | concentrated: all 120 mobs within 16 m of player A, the seven others within A's interest; spread: the 120 mobs even through A's interest | slice 1's gate |
 | R256 replication | 186 | 62 | 8 | as R128, with 248 mobs | slice 5 |
-| P256 pursuit | 192 | 64 | 8 | four sites at least 200 m apart (beyond each other's ±96 m interest), two players and 64 pursuers (48 + 16) at each site, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
-| L512 live | 380 | 124 | 8 | four sites as P256, each with 2 players and 126 mobs (95 + 31) spread through its interest, 128 in any interest | slice 5 |
+| P256 pursuit | 192 | 64 | 8 | four sites, two players and 64 pursuers (48 + 16) at each, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
+| L512 live | 380 | 124 | 8 | four sites, each with 2 players and 126 mobs (95 + 31), 128 in any interest | slice 5 |
 | A2048 abstract | 1,536 | 512 | none | 16 hordes of 128 (96 + 32), out of every interest, beside L512 | slice 6 |
 
-The slice 2 bench draws D128 and D256 through the crowd, whose content gains a count per kind for this. Its
-players' dolls are drawn as two crowd actors of the player's kind. By day and at night, a glowstick and a
-flashlight are carried in view (call 3). Replication workloads are judged by the busiest of eight concurrent
-full-view clients after settling.
+**Sites.** Interest is tested on each horizontal axis apart (`server/src/actors.rs#Interest`), so the sites are
+separated by axis:
+- The four sites' centres lie on a grid 200 m apart, so every pair differs by at least 200 m on at least one horizontal axis.
+- Each site keeps its players and mobs within ±50 m of its centre on each horizontal axis.
+- A player's ±96 m interest then reaches at most 146 m from its centre, short of the 150 m where another site's nearest actor can stand.
+
+**Dolls.** The bench's own actor is drawn as a doll too. So D128 and D256 on the bench are the crowd's mobs, one
+crowd doll of the player's kind and the bench's own doll, 128 and 256 drawn in all. Server-told, the two dolls are
+the two players.
+
+The slice 2 bench draws D128 and D256 through the crowd, whose content gains a count per kind for this. By day and
+at night, a glowstick and a flashlight are carried in view (call 3). Replication workloads are judged by the
+busiest of eight concurrent full-view clients after settling.
 
 ## 1. told: more than 31 server zombies followed by two players, seen early on the demo [4]
 
@@ -55,7 +64,14 @@ downlink. The first demo comes as soon as that works, and 128 is the slice's sca
   - the own actor and the K highest-priority others every tick;
   - every other told actor sent within 0.5 s;
   - overload handled by the approved policy, and counted.
-- **Expiry and ordering.** Under the scripted trace DESIGN.md defines, no ghost outlives E (1.6 s by default) after its last word, and no living actor within the trace is expired. Every case of DESIGN.md's expiry tests passes: a delayed word after expiry or after departure is dropped by the per-slot watermark, every repeat of a departure is lost, and 32 respawns wrap the incarnation.
+- **Expiry and ordering.** Under the scripted trace DESIGN.md defines, no ghost outlives E_t (48 ticks, 1.6 s, by default) after its last heard word, and no living actor within the trace is expired. Every case of DESIGN.md's expiry tests passes:
+  - a previously unheard update, sent before expiry and arriving after it, is dropped by the expiry horizon;
+  - a word arriving after its actor's departure is dropped;
+  - every repeat of a departure is lost;
+  - 32 replacements the client never saw are taken as a new actor;
+  - a freed slot is held back past E_t.
+
+  Beyond the trace, the only effect is a counted pop.
 - **Consumers.** Every consumer of the actors frame takes partial snapshots:
   - the client's receive path;
   - remotes;
@@ -88,10 +104,10 @@ Each step is one task with its tests, in order.
    - Amend D-CBCY4M2MH23FPM7A to 500 kbit/s at this step's start (B-2A7BOWBMRMBGMAOP). Record that the owner's edit-burst limit is applied by B-JSYFN2YQEJG2PN7A and B-JSKIPV35F4COEEVF, not here.
    - Run: `scenario-world`. This is the unchanged-sender baseline. The post-wire figures are step 6's.
 2. **Handle and kind.**
-   - The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn).
-   - Gorehorn gains the hunt and sight content of call 2.
+   - The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn). This runs on the defaults.
+   - Gorehorn gains the hunt and sight content of call 2, once call 2 is answered. The 48-zombie demo does not need it.
 3. **Consumers and wire, design first** (the wire's decision waits on call 4, whose answer sets expiry).
-   - Make a decision record for the wire: parts of a tick, the class guarantees, the loss trace with the expiry derived from it, departures, and per-slot ordering by tick.
+   - Make a decision record for the wire: parts of a tick, the class guarantees, the loss trace with E_t derived from it, departures, per-slot ordering with the expiry horizon, and the server's slot reuse bound.
    - Write regression tests for each consumer DESIGN.md lists, the replica's lights included.
    - While the server still sends one part, change:
      - the receive path;
@@ -100,8 +116,9 @@ Each step is one task with its tests, in order.
      - the replica's light membership and its bounded slot assignment, with slots sized apart from `MAX_ACTORS` (within the ABI's mask, or with the ABI changed).
 4. **Sender and remotes.**
    - A static per-seat priority table over `capacity.actors`, and the byte budget a tick from content.
+   - The actor table holds a freed slot back from reuse for more than E_t ticks, with its headroom stated in the footprint.
    - The client's remote table moves into the session block, sized from the actor capacity the announcement carries and indexed by id, with the per-slot watermarks beside it (B-YPZKNWQ6F4WOIWVI's remote half).
-   - Remotes keep a silent actor until the decision's E, then expire it, and snap a teleport (B-NOR756USZ5J22677).
+   - Remotes keep a silent actor until the decision's E_t in server ticks, then expire it and raise its watermark to the horizon, and snap a teleport (B-NOR756USZ5J22677).
 5. **Demo.** A 48-zombie horde set on the clean and impaired demo servers, for the owner's play. This comes before the scale gate.
 6. **Scale gate.** Run `scenario-world` with R128, concentrated and spread, and the frame scenario with D128 told by the server.
 
@@ -160,8 +177,8 @@ actors of the approved mix fit the 8 ms tick.
 Done when:
 - **Tick.** With L512, the measured world scenario holds tick CPU p99 at most 8 ms.
 - **Reduced tier.**
-  - A reduced-tier mob moves beyond the 16 m reach instead of freezing, on the column tops DESIGN.md describes.
-  - Every promotion to the full tier is checked against held blocks. A module test checks it, and the scenario counts promotions that were moved or held back.
+  - A reduced-tier mob moves beyond the 16 m reach instead of freezing, on column-top candidates.
+  - Every promotion to the full tier passes DESIGN.md's verification: support and body clearance against held blocks. A module test covers a top over a cave, a non-solid opaque top, and a gap too low for gorehorn. The scenario counts promotions that were moved or held back.
 - **Determinism.** Tiers and staggering follow tick, id and position only, and replay identically on the same build.
 - **Perception.** Perception is staggered or cached (B-YHZKS4NJBEIHOW4T).
 - **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
@@ -179,7 +196,10 @@ Done when:
 - **Policy.** The catch-up policy is the owner's (call 5). Its pieces are:
   - a reference position: where the horde's abstract motion puts it at the unfold tick;
   - an observation boundary;
-  - legality: standable (DESIGN.md's ground rule) and outside every player's observation, both always required;
+  - legality, always required:
+    - verified support and body clearance against held blocks (DESIGN.md's ground rule), with column tops as candidates only;
+    - outside every player's observation;
+    - a member whose candidate cannot yet be verified stays pending;
   - a deterministic admission order;
   - a displacement that widens after a set time;
   - indefinite deferral when no legal place or capacity exists, with pending members and their ages counted;
@@ -240,7 +260,7 @@ rigid bones, which that decision specifies.
 
    *Why:*
    - Zombies are deadvox's horde, and the doll is the costliest mesh, so a mix without it flatters the draw.
-   - Gorehorn is the pinned bestiary's other walker: a slower, larger body class, which also tests routes per body.
+   - Gorehorn is a slower, larger walker in the pinned bestiary: a second body class, which also tests routes per body.
    - Only hunters can be spawned by the desk today, so the second kind needs hunt and sight content.
 
    *Alternative:* a zombie-only horde, with the mix left to survival-loop's content. *Gates:* the same judged runs as call 1, and gorehorn's content in slice 1, step 2.
@@ -249,16 +269,19 @@ rigid bones, which that decision specifies.
    - The own actor, and the 16 highest-priority others, every tick.
    - Every other told actor at least every 0.5 s.
    - When that does not fit 500 kbit/s, the lowest-priority actors leave the told set, told as departures and counted, so no told actor ages past 0.5 s and the client can expire by it.
+   - Expiry follows from it: a client drops an actor unheard for E_t = (L + 1) × 15 + 3 ticks, which is 48 ticks (1.6 s) with L = 2 consecutive losses covered.
 
-   - Expiry follows from it: a client drops an actor unheard for E = (L + 1) × 0.5 s + 0.1 s, which is 1.6 s with L = 2 consecutive losses covered.
+   The expiry horizon and the slot reuse bound (DESIGN.md) are engineering requirements, not choices asked here.
 
-   *Alternative:* every told actor ages evenly past 0.5 s under overload. That changes the expiry contract too: E must then grow with the overload, or living actors are expired.
+   *Alternative:* every told actor ages evenly past 0.5 s under overload. That changes the expiry contract too: E_t must then grow with the overload, or living actors are expired.
 
    *Why:* a hard ceiling keeps expiry fixed and sound, and the farthest actors are the ones a player misses least. At about 400 actors at the floor, 256 fits either way.
 
    *Gates:* slice 1, step 3's wire decision.
 5. **Catch-up when its aims conflict.** *Default:*
-   - **Legality, always required.** A member is placed only on standable ground and outside every player's observation. Observation means inside a player's horizontal field of view with its margin, and in line of sight from the eye, so visible terrain beyond the interest edge does not forbid every place behind a ridge or a wall.
+   - **Legality, always required.**
+     - **Verified placement.** A member is placed only where solid support and room for its whole body have been checked against held blocks. Column tops only propose candidates, and a member whose candidate cannot yet be verified stays pending.
+     - **Unobserved.** A member is placed only outside every player's observation. Observation means inside a player's horizontal field of view with its margin, and in line of sight from the eye, so visible terrain beyond the interest edge does not forbid every place behind a ridge or a wall.
    - **Within legality:**
      - members are placed within 8 m of the reference position, in a deterministic order (by id);
      - after 10 s pending, the permitted displacement widens to 32 m, each such placement counted as an exception;
@@ -267,7 +290,9 @@ rigid bones, which that decision specifies.
 
    *Why:* a zombie appearing in sight, or inside a wall, breaks the game. A late or displaced one is only counted. Waiting forever is honest where the world gives no place.
 
-   *Alternative:* after a cap, place members in view at the observation edge.
+   *Alternatives:*
+   - after a cap, place members in view at the observation edge;
+   - permit provisional, unverified placement on column tops. This would need criterion 3 amended, since a top can sit over a cave or under a ledge too low for the body.
 
    *Gates:* slice 6's design.
 6. **Stairs.** *Default:* staircases of whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`). Stair blocks stay out (B-H2OKIPFGUELPROWL). *Why:* the owner noted stair blocks as future work, not to be built before the owner picks them up. *Gates:* nothing; slice 3 assumes it.
