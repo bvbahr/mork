@@ -1,0 +1,69 @@
+---
+phase: initialize
+parent: U-PCVPSGR2BQ3ZLP6E
+owner:
+  - BR
+  - mork1ag2
+created: 2026-12-15
+success_criteria:
+  - A slope forms only where both blocks ease, the ground accepts the raised block's slopes and the shorter run governs; a rise of two or more stays a wall, the residual step where a rise meets a drop is allowed, and boundaries are crack-free across chunk edges and corners
+  - 'The slope is one surface: drawn, walked, flown against, landed on, aimed at, broken, placed against and seen through the same heights, with the server and prediction (overlays, accepted and rejected edits) agreeing'
+  - Dug and placed ground stays square, and a player's tool sets a block's ramp mode (off, on, ramp length); that state persists, replicates, is hashed and survives a rejoin
+  - Which blocks ease, and how far, is typed, validated content; every natural block eases, and a new easing block needs no code
+  - The drawn cost is judged on scenarios with ramp-bearing content and the world-side cost on scenario-world, both on the reference machine
+---
+
+# slice/ramps
+
+## Purpose
+Ease each one-block rise of natural ground into a slope over the flat cells before it, as one surface every system meets, so vehicles, bodies and a prone player can later cross terrain that plain steps stop (skelly's ADR 0013, ported as reference, not source).
+
+## Scope
+In:
+- the slope model in the core, derived from blocks and per-voxel ramp modes
+- block content fields (ramp length, which slopes a block takes), with every natural block easing
+- per-voxel ramp modes: dig and place set off, and a player tool sets off, on or a ramp length; stored, versioned, hashed, replicated and predicted
+- drawing in the terrain's single paged draw; distant (coarse) meshes keep plain steps
+- movement for every actor and kind, prediction included; aim, break, place and gameplay sight
+- the measured runs, the demo, the client manual
+
+Out:
+- vehicles, rapier bodies and prone stance: sibling slices of milestone/vehicles, which consume this slice's surface
+- beam lighting: keeps its opaque-voxel walk (owner, 2026-12-15: revisited if it looks bad in play)
+- manufactured blocks, asphalt among them (eased by default when added), and stair blocks (B-H2OKIPFGUELPROWL)
+- pathing (milestone/horde)
+
+## Context & constraints
+- Owner's calls, 2026-12-15, on the ramps sheet (gpc21:/opt/coding/share/mork/ramps/ramps.ask.json, its answers beside it):
+  - setup: create the slice
+  - scope: a slice of a vehicles milestone, opened and started now
+  - player work: dug and placed cells stay square, and the marks never expire, amended so that a player tool toggles a block's ramp mode (on or off, and its ramp length)
+  - coarse: plain steps
+  - beams: the voxel walk stays, "if it looks real bad, we'll revise"
+  - materials: all natural blocks ease; manufactured blocks will be mostly square, road asphalt eased by default
+- Reference: skelly's ramps on origin/main (decision 0013-ramps-over-voxel-steps.md, packages/engine/src/core/ramp*.ts), cited as https://github.com/roobie/skelly, reference not source
+- D-4DJW22T654YXHX4K holds for hard edges: one voxel is stepped, two are a wall
+- D-ZS43UVPNS5JBWJAV: terrain stays one paged draw
+- D-PSG42SGCEEZ762OS: caches are pools sized from declared capacities
+- D-276Z5EFVMZJ73CIW: worldgen is bit-exact; the slope model is not worldgen but its corners are shared, so it uses fixed point
+- The plan's first draft had an astra review; its findings are folded into DESIGN.md and PLAN.md (gpc21:/opt/coding/share/mork/ramps/astra-review.md)
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Design review by the host's configured reviewer (role reviewer) of DESIGN.md and PLAN.md, its findings verified and folded in, then the execute gate.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-15 initialized
