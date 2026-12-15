@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - changing the fly mode's step or what reads an actor's grounded flag

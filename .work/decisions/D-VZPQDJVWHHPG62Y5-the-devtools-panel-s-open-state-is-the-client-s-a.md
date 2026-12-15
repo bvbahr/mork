@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - routing keys around the devtools panel or another screen that takes input

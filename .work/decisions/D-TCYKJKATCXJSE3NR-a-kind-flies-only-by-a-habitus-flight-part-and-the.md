@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - giving a kind a movement mode, or changing how the server admits one
