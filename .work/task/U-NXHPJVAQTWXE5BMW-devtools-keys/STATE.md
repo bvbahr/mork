@@ -1,6 +1,5 @@
 ---
-phase: execute
-awaiting: owner
+phase: finalize
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -36,7 +35,7 @@ Out:
 - AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`harness run window-ui`), add no new server.
 
 ## Next
-Awaiting the owner: the revised keys' look and feel in play. The demo delivered the keys at d5d52d5a (project Log); the shots are on the shelf in devtools-keys/. The reserved-key list is done (420ad4bd). When the owner has judged the feel, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
+Close: every criterion holds, the feel judged good by the owner (2026-12-15), and the harvest is recorded.
 
 ## Evidence
 - Content and load checks (criterion 1): `content/local/client.ts` binds flight to `"F"`; `core/src/content/client.rs` validates each tool's `key` (known key name, unique among tools, not `controls.devtools_key`/`debug_text_key`/`profile_key`, not Escape; walk and kit overlaps allowed), tested by `each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play` and `the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads`; `capi/src/settings.rs` exposes `key_name` and `key_code` on `MorkDevtool`.
@@ -48,6 +47,7 @@ Awaiting the owner: the revised keys' look and feel in play. The demo delivered 
 
 - Reserved-key list (D-UHPSJ722ZYLIDYK3, amended), at 420ad4bd: `core/src/content/client.rs#DevtoolsContent::validate` holds one `reserved` list (`controls.devtools_key`, `controls.debug_text_key`, `controls.profile_key`, Escape as the pointer's, and each earlier tool's key as it is accepted), each refusal naming its holder; walk and kit keys are not on it. Tested by `each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play` (a distinct message for Escape, F12, F3, F9 and a second tool on F; W, A, S, D, 1, 9, F, F1 accepted). `env -u MORK_OUT mise run check` passed (38 s of 60; a first run on the loaded host took 100 s). `mise run test` on the loaded build host (load 44) stopped at the Rust tests twice on `mork-server::allocation steady_ticks_allocate_nothing_on_the_sim_and_generation_threads` (a 60 s allocation-hunt wait, SIGABRT) and once also on `scenarios link::a_client_joins_hears_the_ticks_and_leaves_cleanly`; both passed on their own rerun (24 s); the change touches no server or client code, so the client's `unit-test`, `ui-test` and window phases did not run on this tip. Logs: `U-NXHPJVAQTWXE5BMW-test{,2}.log` in the build host's scratch.
 - Reserved-key list (420ad4bd, 285e81ac): astra review found the rule enforced exactly; counted suite on the measuring host at 5a90d159 passed, 141 s of 151; branch CI 48975320822 green on rerun (first attempt hit the lossy-link world flake, B-43HEZHLN7VXEVTIQ).
+- The revised keys' look and feel in play: the owner judged them good (owner, 2026-12-15, sheet 2026-12-15-owner-gates, devtools-keys-feel = good).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,10 +56,10 @@ Awaiting the owner: the revised keys' look and feel in play. The demo delivered 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: devtools tool keys are checked at load against `controls.debug_text_key` and `controls.profile_key` as well as `controls.devtools_key` and Escape, because `window_main.c#event` consumes F3 and F9 before `ui_window_event`, so a tool bound to either would silently be unreachable; play bindings (walk, kit) are allowed to overlap.
-- [ ] decision: a UI draw list built for another devtools panel state is inert until one built for the live state arrives
-- [ ] backlog: a flight toggle pressed twice before the server acknowledges the first mode change requests flight twice; serialize toggles against the outstanding transition (devtools-keys verify 5)
-- [ ] perf: no performance surface: tool key lookup scans at most `MORK_MAX_DEVTOOLS` (16) entries on key events while the panel is open, and `UiTool.key` is a 16-byte fixed field in the existing view model.
+- [x] decision: devtools tool keys are checked at load against `controls.debug_text_key` and `controls.profile_key` as well as `controls.devtools_key` and Escape, because `window_main.c#event` consumes F3 and F9 before `ui_window_event`, so a tool bound to either would silently be unreachable; play bindings (walk, kit) are allowed to overlap. → D-UHPSJ722ZYLIDYK3's Consequences (the reserved list, now with its reason)
+- [x] decision: a UI draw list built for another devtools panel state is inert until one built for the live state arrives → D-VZPQDJVWHHPG62Y5
+- [x] backlog: a flight toggle pressed twice before the server acknowledges the first mode change requests flight twice; serialize toggles against the outstanding transition (devtools-keys verify 5) → B-SSH5KSN6OQL55IUE
+- [x] perf (→ the closing commit message): no performance surface: tool key lookup scans at most `MORK_MAX_DEVTOOLS` (16) entries on key events while the panel is open, and `UiTool.key` is a 16-byte fixed field in the existing view model.
 
 ## Log
 - 2026-12-12 initialized
@@ -77,3 +77,5 @@ Awaiting the owner: the revised keys' look and feel in play. The demo delivered 
 - 2026-12-12 verify 6 (astra): both verify-5 fixes hold, no Must; merge
 - 2026-12-12 owner (2026-12-12, review-44 tool-key-overlap): amend — a tool key may share a walk or kit key; D-UHPSJ722ZYLIDYK3 amended on main
 - 2026-12-15 owner's play verdict asked on sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question devtools-keys-feel
+- 2026-12-15 owner (sheet 2026-12-15-owner-gates, devtools-keys-feel): good
+- 2026-12-15 phase execute → finalize
