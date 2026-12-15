@@ -43,7 +43,7 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - The build is small enough that a generator would add more moving parts than it removes, and the lean cycle (D-4DCUEZRCVRYPM5K4) depends on few of them.
 
 ## Consequences
-- The windows-gnullvm Rust target matches zig's runtime model and may shrink the wrapper (B-7A4RHVOHXHVEHJ5V).
+- The windows-gnullvm Rust target matches zig's runtime model and may shrink the wrapper (B-7A4RHVOHXHVEHJ5V, not pursued).
 - The wrapper strips flags by name, so it is brittle against rustc changes and response files; every Linux build and CI's Windows job link the real static library through it, so a rustc change that breaks it fails there.
 - The cargo profiles leave `panic` at unwind: the panic hook aborts before unwinding anyway, and `abort` made test builds compile every dependency twice.
 - Real Windows, not wine, is proven in CI's `windows-run` job (`.github/workflows/ci.yml`), which runs the cross-built Windows tests on a Windows runner.

@@ -25,4 +25,4 @@ Peer-shared content is parsed, validated and identified only through one load, `
 A rule or a feed that depends on remembering is skipped the first time someone forgets; a compiler error or a source test is not. One load for every reader means the server, the client and the build tools judge a folder by the same rules and identify the same bytes. One payload means a fetched entry is verified by exactly the path that loads it.
 
 ## Consequences
-A new shared file is a field of `SharedContent` or it does not compile; adding one moves both identities and the protocol digest once. A fetched entry is parsed three times (verification, footprint, load); task 5 measured the footprint's and the load's parses well under a millisecond each, so sharing one parse waits on a need (B-KYAXFY34D24I3S7G).
+A new shared file is a field of `SharedContent` or it does not compile; adding one moves both identities and the protocol digest once. A fetched entry is parsed three times (verification, footprint, load); task 5 measured the footprint's and the load's parses well under a millisecond each, so sharing one parse waits on a need (B-KYAXFY34D24I3S7G, not pursued).

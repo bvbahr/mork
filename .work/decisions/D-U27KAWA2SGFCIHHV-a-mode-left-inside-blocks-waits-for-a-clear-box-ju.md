@@ -28,5 +28,5 @@ task/devtools-noclip (U-ORDM2HGJFZNFVCKL) added `fly_through`, a mode that tests
 - The player walks out of the wall; nothing moves them.
 
 ## Consequences
-- The client's toggle reads the told mode, so a press of N during a waiting leave asks to walk again rather than cancelling it (B-SSH5KSN6OQL55IUE covers it).
+- The client's toggle reads the told mode, so a press of N during a waiting leave asks to walk again rather than cancelling it (B-SSH5KSN6OQL55IUE, not pursued).
 - The client mispredicts at the switch, as it does at every mode change, until it predicts mode changes from its own ask.

@@ -39,12 +39,13 @@ In:
   The three backlog items named here were folded into PLAN.md's S8 and dropped (2026-12-15 backlog cull).
 
 Out:
-- bundle-run.sh's process tree and kill_tree (step 3, B-4O4VMLQQ3L2N3C5S).
+- bundle-run.sh's process tree and kill_tree (step 3, not planned: B-4O4VMLQQ3L2N3C5S was dropped under the
+  game-first direction).
 - The runs that stay shell: scenarios, scenario-world, world and the trials.
 - The glue that stays shell: scenarios.sh, world.sh, trial.sh, test.sh's step list, deploy.sh, bundle.sh,
   unit-test.sh, ui-test.sh, budget.sh's step runner and fd 9 wrappers, env.sh's paths, wine_runner,
   variant_runner and display_needed.
-- The stamp as JSON (B-MJPCCDU43GLLUEGS).
+- The stamp as JSON (B-MJPCCDU43GLLUEGS, dropped under the game-first direction).
 - Changing what a scenario tests beyond B-MAD5VM4UTP2MHXDP's content move.
 - Running scenarios in parallel to cut suite time (a backlog candidate).
 - A harness on Windows.
