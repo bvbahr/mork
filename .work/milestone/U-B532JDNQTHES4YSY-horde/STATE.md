@@ -104,3 +104,4 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - 2026-12-15 plan review 4 (revise again; 1 Must, 1 Should) applied: the receiver retires an actor on an arrival past its expiry before comparing incarnations, departure repeats keep their own tick, and sites use a ±48 m envelope
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 slice/told (U-O6ZRFZEWIYDI3LLB) opened as the frontier, in execute; its steps 1 and 2a start on the defaults
+- 2026-12-15 slice/crowd-draw (U-OU57ZJ47QSKW2V25) opened in the depth slot, in execute; its step 1a starts on the defaults
