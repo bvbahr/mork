@@ -26,7 +26,7 @@ const VISIT_TICKS: u64 = 10;
 /// Scripted `--ui-clicks` for each joining scenario; shared between the client arguments and
 /// `Guards::derive` so a scenario's clicks and its attempt count cannot disagree.
 const DECLINED_CLICKS: &str = "trust,retry,quit";
-const TRUSTED_CLICKS: &str = "leave,retry,trust,key:devtools,key:F,key:F,key:devtools";
+const TRUSTED_CLICKS: &str = "leave,retry,trust,key:devtools,key:F,key:F,key:N,key:N,key:devtools";
 const CHANGED_CLICKS: &str = "quit";
 const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
 const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
@@ -267,7 +267,7 @@ impl Context<'_> {
     }
 
     /// The player trusts a new server; once in the world, that visit opens the devtools panel by
-    /// the keyboard alone, switches flight on and off, and closes it. Returns `(address,
+    /// the keyboard alone, switches flight and then noclip on and off, and closes it. Returns `(address,
     /// trusting_player)` for the changed-key phases.
     fn phase_trusted(&mut self) -> Result<(String, PathBuf), Exit> {
         let server = self.serve("trusted", 1, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
@@ -306,18 +306,25 @@ impl Context<'_> {
         }
         let modes: Vec<&str> = log
             .lines()
-            .filter(|line| line.starts_with("devtools: flight asks for mode") || line.starts_with("movement: mode"))
+            .filter(|line| {
+                (line.starts_with("devtools: ") && line.contains(" asks for mode"))
+                    || line.starts_with("movement: mode")
+            })
             .collect();
         let expected_modes = [
             "devtools: flight asks for mode fly",
             "movement: mode fly",
             "devtools: flight asks for mode walk",
             "movement: mode walk",
+            "devtools: noclip asks for mode fly_through",
+            "movement: mode fly_through",
+            "devtools: noclip asks for mode walk",
+            "movement: mode walk",
         ];
         if modes != expected_modes {
             return Err(fail(
                 format!(
-                    "flight's key on the open panel did not switch flight on and off, each granted: {}",
+                    "the tools' keys on the open panel did not switch flight and noclip on and off, each granted: {}",
                     modes.join(";")
                 ),
                 &log,
@@ -334,7 +341,7 @@ impl Context<'_> {
         for stage in ["trust", "untrusted"] {
             require_shot(&self.shots.join(format!("{stage}.png")), &format!("no shot of the {stage} screen"), &log)?;
         }
-        for shot in ["playing-5-F", "playing-6-F", "playing-7-devtools"] {
+        for shot in ["playing-5-F", "playing-6-F", "playing-7-N", "playing-8-N", "playing-9-devtools"] {
             require_shot(
                 &self.shots.join(format!("{shot}.png")),
                 &format!("no shot of the devtools panel at {shot}"),
@@ -344,7 +351,7 @@ impl Context<'_> {
         writeln!(self.out, "ok: window UI asked to trust, left, was asked again and trusted")?;
         writeln!(
             self.out,
-            "ok: window UI's devtools panel opened, switched flight on and off and closed, by the keyboard alone"
+            "ok: window UI's devtools panel opened, switched flight and noclip on and off and closed, by the keyboard alone"
         )?;
         Ok((address, trusting_player))
     }

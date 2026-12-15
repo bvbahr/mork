@@ -17,7 +17,9 @@ use std::time::Instant;
 
 use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
-use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, jump_clears_step, step, step_seconds};
+use mork_core::movement::{
+    ActorState, MorkModeAdmission, MoveInput, jump_clears_step, step, step_seconds, stepping_mode,
+};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal,
@@ -1047,7 +1049,7 @@ impl Sim {
         client.seat = Seat::Occupied;
         client.actor = Some(actor);
         client.character = Some(character);
-        client.pilot.seat(state.yaw, state.pitch);
+        client.pilot.seat(state.yaw, state.pitch, state.mode);
         shared.stats.seat_taken();
         gate.admit(seat, tick - 1, actor);
     }
@@ -1151,7 +1153,7 @@ impl Sim {
         let Some(actor) = client.actor.and_then(|id| self.actors.get_mut(id)) else {
             return Ok(());
         };
-        client.pilot.relocate(state.yaw, state.pitch)?;
+        client.pilot.relocate(state.yaw, state.pitch, state.mode)?;
         actor.state = state;
         Ok(())
     }
@@ -1189,14 +1191,14 @@ impl Sim {
             self.clients[seat].pilot.record_outcome(tick, outcome);
             matches!(outcome, BuildOutcome::Landed { .. }).then_some(build)
         });
-        let mode = match due.mode.map(|mode| (mode, admission(shared.options.content.devtools.grant, habitus, mode))) {
-            Some((mode, MorkModeAdmission::Admitted)) => mode,
-            Some((_, MorkModeAdmission::NotGranted | MorkModeAdmission::KindCannot)) => {
-                shared.stats.mode_denied();
-                state.mode
+        if let Some(mode) = due.mode {
+            match admission(shared.options.content.devtools.grant, habitus, mode) {
+                MorkModeAdmission::Admitted => self.clients[seat].pilot.ask(mode),
+                MorkModeAdmission::NotGranted | MorkModeAdmission::KindCannot => shared.stats.mode_denied(),
             }
-            None => state.mode,
-        };
+        }
+        let asked = self.clients[seat].pilot.asked();
+        let mode = stepping_mode(habitus, &state, asked, &self.residency);
         let stepped = step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;

@@ -559,6 +559,8 @@ pub const MORK_DEVTOOL_ID_BYTES: usize = 32;
 pub enum DevtoolMechanism {
     /// The `fly` movement mode.
     Fly,
+    /// The `fly_through` movement mode.
+    FlyThrough,
 }
 
 impl DevtoolMechanism {
@@ -566,6 +568,7 @@ impl DevtoolMechanism {
     pub fn mode(self) -> MorkMovementMode {
         match self {
             Self::Fly => MorkMovementMode::Fly,
+            Self::FlyThrough => MorkMovementMode::FlyThrough,
         }
     }
 }
@@ -989,8 +992,19 @@ mod tests {
             key: "F".into(),
             mechanism: DevtoolMechanism::Fly,
         };
+        let noclip = DevtoolContent {
+            id: "noclip".into(),
+            words: "mork.ui:noclip".into(),
+            key: "N".into(),
+            mechanism: DevtoolMechanism::FlyThrough,
+        };
         assert!(base.devtools.enabled, "on until BETA");
-        assert_eq!(base.devtools.tools, std::slice::from_ref(&flight), "the base's flight, in its words");
+        assert_eq!(base.devtools.tools, [flight.clone(), noclip], "the base's flight and noclip, in their words");
+        let through: DevtoolContent =
+            serde_json::from_str(r#"{"id": "pass", "words": "Pass", "key": "G", "mechanism": "fly_through"}"#)
+                .expect("the fly_through mechanism");
+        assert_eq!(through.mechanism.mode(), MorkMovementMode::FlyThrough);
+        assert_eq!(DevtoolMechanism::Fly.mode(), MorkMovementMode::Fly);
         let listed = |tools: Vec<DevtoolContent>| {
             ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
         };

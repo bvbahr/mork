@@ -301,6 +301,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     );
 
     fly_under_a_ceiling_and_land(&server, &mut client, &way);
+    fly_through_the_wall_and_leave_inside_it(&mut client, &way);
     lose_each_stream_of_the_tick(&mut client, &server, "whole link");
     walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, "whole link", true);
     end_world_returns_shown_pose_to_authority(&mut client);
@@ -378,6 +379,93 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
         (down[1] - ground[1]).abs() < 1e-3,
         "the player landed at {down:?}, off the floor it rose from at {ground:?}"
     );
+}
+
+/// The most ticks the noclip phase may take, from the ask to the player standing again.
+const NOCLIP_TICKS: u64 = 100;
+
+/// The base grants the devtools' noclip and the player's kind can pass through blocks: the player flies through the
+/// wall to its far side, comes back into it slowly, asks to walk while inside and is held in `fly_through`, still, as
+/// it asks nothing; then it moves out and is told walking only once its box is clear, and stands on the near floor.
+/// What passing through blocks does is the core's tests'; this holds the mode the server steps against the ask it
+/// keeps, over the wire.
+fn fly_through_the_wall_and_leave_inside_it(client: &mut ScriptedClient, way: &Way) {
+    // Part speed, so that the player stops within the run-out past the wall, and never the full input.
+    const THROUGH: MoveInput = MoveInput { forward: 40, ..STILL };
+    const SLOWLY_BACK: MoveInput = MoveInput { forward: -16, ..STILL };
+    const OUT: MoveInput = MoveInput { forward: -64, ..STILL };
+    const OUT_STRIDES: u64 = 15;
+    const STRIDE_TICKS: u64 = 3;
+    let radius = f64::from(support::player_habitus().radius);
+    let (front, back) = (way.front(), way.front() + voxel());
+    let run_out = f64::from(way.wall_z + 6) * voxel();
+    let overlaps_wall = |at: &MorkPosition| {
+        let z = metres(at)[2];
+        z + radius > front && z - radius < back
+    };
+
+    let begun = client.view().clock_tick;
+    let floor = client.player();
+    assert!(floor.grounded != 0 && !overlaps_wall(&floor.position), "the phase begins standing before the wall");
+    let floor_y = metres(&floor.position)[1];
+    assert_eq!(
+        client.choose_mode(MorkMovementMode::FlyThrough).mode,
+        MorkMovementMode::FlyThrough,
+        "the player passes through blocks once it asks to"
+    );
+
+    // Plays `input` a tick at a time until the pose shown is `done`, and none of them is past the run-out.
+    let fly_until = |client: &mut ScriptedClient, input: MoveInput, done: &dyn Fn(&MorkPosition) -> bool| {
+        for _ in 0..NOCLIP_TICKS {
+            let shown = play(client, input, 1).remove(0).player;
+            assert!(metres(&shown.position)[2] <= run_out, "the player was shown past the wall's run-out");
+            if done(&shown.position) {
+                return;
+            }
+        }
+        panic!("the player did not get where it was flying to");
+    };
+    fly_until(client, THROUGH, &|at| metres(at)[2] - radius > back + 0.05);
+    let far = play_and_settle(client, STILL, 4);
+    assert!(metres(&far.position)[2] - radius > back, "the player is not past the wall: {:?}", far.position);
+    assert_eq!(far.mode, MorkMovementMode::FlyThrough, "the player passes through with no mode asked for");
+
+    fly_until(client, SLOWLY_BACK, &|at| metres(at)[2] - radius < back - 0.05);
+    let inside = play_and_settle(client, STILL, 4);
+    assert!(overlaps_wall(&inside.position), "the player's box is not in the wall at {:?}", inside.position);
+
+    // Asking to walk in the wall changes nothing the server tells while the player asks to move nowhere.
+    let asked = client.choose_mode(MorkMovementMode::Walk);
+    assert_eq!(asked.mode, MorkMovementMode::FlyThrough, "walking inside blocks waits for a clear box");
+    let held = play_and_settle(client, STILL, 5);
+    assert_eq!(held.mode, MorkMovementMode::FlyThrough, "the player is told fly_through while its box is in blocks");
+    assert_eq!(metres(&held.position), metres(&inside.position), "the player moved with nothing asked of it");
+
+    // Out of the wall it walks, and not before its box is clear.
+    let mut walking = None;
+    for _ in 0..OUT_STRIDES {
+        let played = play(client, OUT, STRIDE_TICKS);
+        let told = settle(client, &played);
+        if overlaps_wall(&told.position) {
+            assert_eq!(told.mode, MorkMovementMode::FlyThrough, "the player walks with its box in the wall");
+        }
+        if told.mode == MorkMovementMode::Walk {
+            walking = Some(told);
+            break;
+        }
+    }
+    let walking = walking.expect("the player was told walking once out of the wall");
+    assert!(!overlaps_wall(&walking.position), "the player walks in the wall at {:?}", walking.position);
+    let stood = play_and_settle(client, STILL, 8);
+    assert_eq!(stood.mode, MorkMovementMode::Walk, "the player walks on once out");
+    assert!(stood.grounded != 0, "a walker falls to the ground");
+    let y = metres(&stood.position)[1];
+    assert!((y - floor_y).abs() < 1e-3, "the player stands at y {y}, off the near floor at {floor_y}");
+    assert!(metres(&stood.position)[2] + radius <= front + 1e-3, "the player stands on the near side of the wall");
+
+    let ticks = client.view().clock_tick - begun;
+    println!("noclip phase: {ticks} ticks");
+    assert!(ticks < NOCLIP_TICKS, "the phase took {ticks} ticks");
 }
 
 /// Ticks of each walk while a stream of the server's is lost: a second's worth or less at the scenarios' rate.

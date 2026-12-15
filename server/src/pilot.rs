@@ -97,6 +97,10 @@ pub(crate) struct Pilot {
     len: usize,
     /// What the player does while no input applies, and for how long.
     held: Held,
+    /// The movement mode the player last asked for and the server admitted: a wish, which the actor
+    /// may not yet be moving in (a mode left inside blocks waits for a clear box,
+    /// `movement::stepping_mode`), and so not something the snapshot tells.
+    asked: MorkMovementMode,
     /// Which placement of the player's actor inputs are made for.
     placement: u32,
     /// The highest sequence number seen, applied, waiting or refused.
@@ -153,6 +157,7 @@ impl Pilot {
             waiting: vec![Input::default(); room].into_boxed_slice(),
             len: 0,
             held: Held::facing(0, 0),
+            asked: MorkMovementMode::default(),
             placement: 0,
             newest_seq: 0,
             applied_seq: 0,
@@ -169,39 +174,52 @@ impl Pilot {
 
     /// Forgets the player, for the next one to sit here.
     pub(crate) fn reset(&mut self) {
-        self.restart(0, 0);
+        self.restart(0, 0, MorkMovementMode::default());
         self.placement = 0;
         self.newest_seq = 0;
         self.outcomes.clear();
     }
 
-    /// Seats a player whose actor enters the world facing as given, so that the first step before any
-    /// input keeps the facing a character was left with.
-    pub(crate) fn seat(&mut self, yaw: u16, pitch: i16) {
-        self.restart(yaw, pitch);
+    /// Seats a player whose actor enters the world facing as given and moving in `mode`, so that the
+    /// first step before any input keeps the facing a character was left with.
+    pub(crate) fn seat(&mut self, yaw: u16, pitch: i16, mode: MorkMovementMode) {
+        self.restart(yaw, pitch, mode);
     }
 
-    /// Moves the player's actor to a new placement, facing as given: the one transition that a
-    /// seating and every later placing or facing by the server go through. A number is never reused in
-    /// a session, so that at the last the pilot is left as it was and the caller ends the session.
+    /// Moves the player's actor to a new placement, facing as given and moving in `mode`: the one
+    /// transition that a seating and every later placing or facing by the server go through. A number is
+    /// never reused in a session, so that at the last the pilot is left as it was and the caller ends the
+    /// session.
     // The first producer is the server's own respawn or teleport; until it exists, only a test places a player.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn relocate(&mut self, yaw: u16, pitch: i16) -> Result<(), Exhausted> {
+    pub(crate) fn relocate(&mut self, yaw: u16, pitch: i16, mode: MorkMovementMode) -> Result<(), Exhausted> {
         self.placement = self.placement.checked_add(1).ok_or(Exhausted)?;
-        self.restart(yaw, pitch);
+        self.restart(yaw, pitch, mode);
         Ok(())
     }
 
-    /// Drops what waits, holds the keys neutral at the facing given and forgets what was told of inputs,
-    /// keeping the session's sequence high-water so that no input is taken twice and the seat's recent
-    /// build outcomes so builds judged before the relocation still reach the client.
-    fn restart(&mut self, yaw: u16, pitch: i16) {
+    /// Drops what waits, holds the keys neutral at the facing given, asks for the mode the actor was
+    /// placed in, so that no placement puts a player back in a mode it was taken out of, and forgets what
+    /// was told of inputs, keeping the session's sequence high-water so that no input is taken twice and
+    /// the seat's recent build outcomes so builds judged before the relocation still reach the client.
+    fn restart(&mut self, yaw: u16, pitch: i16, mode: MorkMovementMode) {
         self.len = 0;
         self.held = Held::facing(yaw, pitch);
+        self.asked = mode;
         self.applied_seq = 0;
         self.applied_tick = 0;
         self.refused_seq = 0;
         self.refusal_open = false;
+    }
+
+    /// Takes `mode`, which the server admitted, as the one the player asks to move in.
+    pub(crate) fn ask(&mut self, mode: MorkMovementMode) {
+        self.asked = mode;
+    }
+
+    /// The movement mode the player asks to move in.
+    pub(crate) fn asked(&self) -> MorkMovementMode {
+        self.asked
     }
 
     /// Records a build outcome made on `tick`, closing any open refusal span from receipt.
@@ -602,7 +620,7 @@ mod tests {
     #[test]
     fn a_player_seated_facing_a_way_keeps_it_through_the_steps_before_its_first_input() {
         let mut pilot = Pilot::new(8);
-        pilot.seat(40_000, -321);
+        pilot.seat(40_000, -321, MorkMovementMode::Walk);
         let facing = MoveInput { yaw: 40_000, pitch: -321, ..MoveInput::default() };
         for tick in 1..=2 * u64::from(LEAD) {
             assert_eq!(intent(&mut pilot, tick), facing, "tick {tick}, long past the intent going stale");
@@ -640,7 +658,7 @@ mod tests {
         pilot.receive(Input { build: Some(build(3)), ..forward(3, 13) }, 10, LEAD);
         intent(&mut pilot, 10);
         assert_eq!(pilot.acknowledgement().applied_seq, 1);
-        assert_eq!(pilot.relocate(777, -9), Ok(()));
+        assert_eq!(pilot.relocate(777, -9, MorkMovementMode::Walk), Ok(()));
         assert_eq!(pilot.placement(), 1);
         assert_eq!(pilot.acknowledgement(), Acknowledgement::default(), "nothing is told as applied or refused");
         assert_eq!(pilot.len, 0, "what waited is dropped, its build with it");
@@ -658,7 +676,7 @@ mod tests {
     fn an_input_in_flight_through_a_relocation_is_dropped_whole_and_the_sequence_goes_on() {
         let mut pilot = Pilot::new(8);
         assert_eq!(pilot.receive(forward(1, 10), 10, LEAD), Received::Waiting);
-        pilot.relocate(777, 0).expect("a placement left");
+        pilot.relocate(777, 0, MorkMovementMode::Walk).expect("a placement left");
         let old = Input { build: Some(build(2)), hand: Some(1), mode: Some(MorkMovementMode::Fly), ..forward(2, 10) };
         assert_eq!(pilot.receive(old, 10, LEAD), Received::Superseded, "made for the placement before");
         assert_eq!(pilot.receive(forward(2, 10), 10, LEAD), Received::Repeat, "its number was taken, as it was seen");
@@ -676,18 +694,35 @@ mod tests {
         let mut pilot = Pilot::new(8);
         pilot.placement = u32::MAX;
         pilot.receive(Input { placement: u32::MAX, ..forward(1, 10) }, 10, LEAD);
-        assert_eq!(pilot.relocate(9, 9), Err(Exhausted));
+        assert_eq!(pilot.relocate(9, 9, MorkMovementMode::Walk), Err(Exhausted));
         assert_eq!((pilot.placement(), pilot.len), (u32::MAX, 1), "its inputs and its number stand");
     }
 
     #[test]
     fn a_player_who_leaves_takes_its_placement_and_sequence_with_it() {
         let mut pilot = Pilot::new(8);
-        pilot.relocate(1, 1).expect("a placement left");
+        pilot.relocate(1, 1, MorkMovementMode::Walk).expect("a placement left");
         pilot.receive(Input { placement: 1, ..forward(5, 10) }, 10, LEAD);
         pilot.reset();
         assert_eq!(pilot.placement(), 0);
         assert_eq!(pilot.receive(forward(1, 10), 10, LEAD), Received::Waiting, "the next player counts from 1");
+    }
+
+    #[test]
+    fn a_restart_sets_the_ask_to_the_placed_mode() {
+        let (walk, fly_through) = (MorkMovementMode::Walk, MorkMovementMode::FlyThrough);
+        let mut pilot = Pilot::new(8);
+        assert_eq!(pilot.asked(), walk, "a player asks to walk until it asks otherwise");
+        pilot.ask(fly_through);
+        assert_eq!(pilot.asked(), fly_through);
+        pilot.relocate(1, 1, walk).expect("a placement left");
+        assert_eq!(pilot.asked(), walk, "a relocation never drops the player back into the mode it was taken out of");
+        pilot.relocate(1, 1, fly_through).expect("a placement left");
+        assert_eq!(pilot.asked(), fly_through, "and one into a mode asks for it");
+        pilot.seat(0, 0, MorkMovementMode::Fly);
+        assert_eq!(pilot.asked(), MorkMovementMode::Fly, "as does a seating");
+        pilot.reset();
+        assert_eq!(pilot.asked(), walk, "the next player to sit here asks to walk");
     }
 
     #[test]
@@ -786,7 +821,7 @@ mod tests {
         assert_eq!(pilot.receive(breaking(5, 20), 10, LEAD), Received::Refused);
 
         // Restart (via relocate) preserves the seat's outcome ring and closes the open refusal span.
-        pilot.relocate(123, -45).expect("a placement left");
+        pilot.relocate(123, -45, MorkMovementMode::Walk).expect("a placement left");
         assert_eq!(
             active(&mut pilot, 11),
             vec![outcome, BuildOutcome::Refused { first: 5, last: 5 }],

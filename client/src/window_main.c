@@ -958,6 +958,7 @@ static bool shown(void)
 static const char *const MODE_NAMES[MORK_MOVEMENT_MODES] = {
     [MorkMovementMode_Walk] = "walk",
     [MorkMovementMode_Fly] = "fly",
+    [MorkMovementMode_FlyThrough] = "fly_through",
 };
 
 /* Asks the server to move the player in the mode of the devtool at `tool` in content's list, or

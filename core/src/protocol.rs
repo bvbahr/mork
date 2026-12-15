@@ -1707,7 +1707,7 @@ mod tests {
                 input_lead_ticks: 15,
                 stale_after_ticks: MAX_STALE_AFTER_TICKS,
                 game_time_at_start_ms: u64::MAX,
-                admissions: [MorkModeAdmission::Admitted, MorkModeAdmission::KindCannot],
+                admissions: [MorkModeAdmission::Admitted, MorkModeAdmission::KindCannot, MorkModeAdmission::NotGranted],
             },
             Message::Input {
                 seq: u32::MAX,
@@ -1727,7 +1727,7 @@ mod tests {
                     block: MorkBlockId::MAX,
                     look: Look::new([i16::MIN, 0, i16::MAX]).expect("a look"),
                 }),
-                mode: Some(MorkMovementMode::Fly),
+                mode: Some(MorkMovementMode::FlyThrough),
             },
             Message::Input {
                 seq: 1,
@@ -2149,7 +2149,15 @@ mod tests {
             })
             .collect();
         let (named, past) = heard.split_at(1 + MOVEMENT_MODES);
-        assert_eq!(named, [Some(None), Some(Some(MorkMovementMode::Walk)), Some(Some(MorkMovementMode::Fly))]);
+        assert_eq!(
+            named,
+            [
+                Some(None),
+                Some(Some(MorkMovementMode::Walk)),
+                Some(Some(MorkMovementMode::Fly)),
+                Some(Some(MorkMovementMode::FlyThrough))
+            ]
+        );
         assert!(past.iter().all(Option::is_none), "every byte past the last mode is refused");
     }
 
@@ -2531,7 +2539,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 2_144_861_785_256_376_170, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 2_046_374_303_580_857_954, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

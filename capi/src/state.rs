@@ -186,7 +186,7 @@ pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
 pub const MORK_MAX_PITCH: i16 = 16384;
 /// How many movement modes there are, and so the entries of a table indexed by a mode's value.
-pub const MORK_MOVEMENT_MODES: usize = 2;
+pub const MORK_MOVEMENT_MODES: usize = 3;
 /// How many admissions of a mode there are, and so the entries of a table indexed by an admission's
 /// value: a reason the wire appends makes it grow.
 pub const MORK_MODE_ADMISSIONS: usize = 3;

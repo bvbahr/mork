@@ -60,6 +60,7 @@ export default keyed(ids.ui, {
   tool_label: '[{}] {}',
   devtools: 'Devtools',
   flight: 'Flight',
+  noclip: 'Noclip',
   not_granted: 'This server does not grant it to you.',
   kind_cannot: 'Your kind cannot move so.',
 });

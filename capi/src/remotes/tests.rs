@@ -451,25 +451,29 @@ fn rises_up_a_step_from_its_eyes<'a>(
     from_its_eyes(remotes, table, frame);
     let midway = remotes.own_step_lag();
     assert!(midway > 0.0, "midway up a second step");
-    // Farther across in a tick than the kind walks, and no farther than it flies: flying, and then coasting as it
-    // lands, neither is a teleport.
+    // Farther across in a tick than the kind walks, and no farther than it flies: flying, flying through
+    // blocks at its own, higher speed, and then coasting as it lands, none is a teleport.
     let habitus = *remotes.habitus.of(own.kind).expect("the own kind's habitus");
-    let flight = habitus.flight().expect("the test pack's player flies");
+    let flight = habitus.flight().expect("the base's player flies");
+    let through = habitus.fly_through().expect("the base's player flies through blocks");
+    assert!(through.speed > flight.speed, "a speed a teleport test that reads the flight alone would refuse");
     #[allow(clippy::cast_precision_loss)] // a tick rate
     let tick_seconds = 1.0 / TICK_HZ as f32;
-    let across = f32::midpoint(habitus.walk_speed, flight.speed) * tick_seconds;
-    for (tick, mode, what) in
-        [(11, MorkMovementMode::Fly, "a flight"), (12, MorkMovementMode::Walk, "a landing's coast")]
-    {
-        let z = 0.4 + across * f32::from(u8::try_from(tick - 10).expect("a few ticks"));
+    let mut z = 0.4;
+    for (tick, mode, speed, what) in [
+        (11, MorkMovementMode::Fly, f32::midpoint(habitus.walk_speed, flight.speed), "a flight"),
+        (12, MorkMovementMode::FlyThrough, through.speed, "a flight through blocks"),
+        (13, MorkMovementMode::Walk, f32::midpoint(habitus.walk_speed, flight.speed), "a landing's coast"),
+    ] {
+        z += speed * tick_seconds;
         walker.state = ActorState { grounded: false, mode, ..at([0.0, 2.0 * VOXEL_METRES, z]) };
         receive(remotes, rigs, table, &snapshot(tick, &[walker]));
         assert_eq!(remotes.own_step_lag(), midway, "{what} is no teleport");
     }
     for (tick, metres, grounded, what) in [
-        (13, [0.0, 3.0 * VOXEL_METRES, 20.0], true, "a teleport a step up"),
-        (14, [0.0, 5.0 * VOXEL_METRES, 20.2], true, "a rise past the step"),
-        (15, [0.0, 0.0, 20.2], false, "a fall"),
+        (14, [0.0, 3.0 * VOXEL_METRES, 20.0], true, "a teleport a step up"),
+        (15, [0.0, 5.0 * VOXEL_METRES, 20.2], true, "a rise past the step"),
+        (16, [0.0, 0.0, 20.2], false, "a fall"),
     ] {
         walker.state = ActorState { grounded, ..at(metres) };
         receive(remotes, rigs, table, &snapshot(tick, &[walker]));

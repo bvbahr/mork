@@ -24,12 +24,13 @@ void devtools_keys_checks(void)
 {
     const MorkDevtools devtools = {
         .enabled = 1,
-        .tool_count = 3,
+        .tool_count = 4,
         .tools = {
             { .id = "flight", .key_code = 'F', .mode = MorkMovementMode_Fly },
             /* Overlaps a walk key and a kit slot key: live only while the panel is open. */
             { .id = "walk_overlap", .key_code = 'W', .mode = MorkMovementMode_Fly },
             { .id = "kit_overlap", .key_code = '1', .mode = MorkMovementMode_Fly },
+            { .id = "noclip", .key_code = 'N', .mode = MorkMovementMode_FlyThrough },
         },
     };
 
@@ -208,4 +209,25 @@ void devtools_keys_checks(void)
     }
     check(taken_count == DEVTOOLS_KEYS_PENDING && in_order,
           "a full queue keeps the earlier presses in order and drops the newest: taken=%u", taken_count);
+
+    /* Each mode is admitted on its own: flight admitted does not admit passing through blocks. */
+    MorkModeAdmission apart[MORK_MOVEMENT_MODES] = {
+        [MorkMovementMode_Walk] = MorkModeAdmission_Admitted,
+        [MorkMovementMode_Fly] = MorkModeAdmission_Admitted,
+        [MorkMovementMode_FlyThrough] = MorkModeAdmission_NotGranted,
+    };
+    keys = (DevtoolsKeys){};
+    devtools_keys_observe(&keys, true, apart);
+    keys.open = true;
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'N', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_NONE,
+          "noclip not granted claims its key beside an admitted flight and asks for nothing: taken=%d intent=%d", taken,
+          (int)ask.intent);
+    apart[MorkMovementMode_FlyThrough] = MorkModeAdmission_Admitted;
+    devtools_keys_observe(&keys, true, apart);
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'N', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_TOOL && ask.tool == 3,
+          "noclip admitted raises its tool: taken=%d intent=%d tool=%u", taken, (int)ask.intent, (unsigned)ask.tool);
 }

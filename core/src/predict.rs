@@ -444,6 +444,25 @@ struct Horizon {
     state: ActorState,
 }
 
+/// Whether the client holds every chunk of the world that the box of an actor of `habitus` at `state` touches,
+/// a chunk outside the world counting as held, as the server's does.
+fn holds_box<T: Terrain>(habitus: &MorkHabitus, state: &ActorState, terrain: &T) -> bool {
+    let (radius, height) = (habitus.radius, habitus.height);
+    let (Some(low), Some(high)) =
+        (state.position.moved([-radius, 0.0, -radius]), state.position.moved([radius, height, radius]))
+    else {
+        return false;
+    };
+    (low.chunk[0]..=high.chunk[0]).all(|x| {
+        (low.chunk[1]..=high.chunk[1]).all(|y| {
+            (low.chunk[2]..=high.chunk[2]).all(|z| {
+                let chunk = ChunkPos::new(x, y, z);
+                !chunk.in_world() || matches!(terrain.chunk_held(chunk), ChunkHeld::Resident(_))
+            })
+        })
+    })
+}
+
 /// Accounts for a removed unresolved build entry (rollback or unjudged fallback).
 fn account_removed(counts: &mut MorkBuildCounts, entry: Entry) {
     if entry.judgement == Some(Judgement::Landed) {
@@ -989,7 +1008,9 @@ impl Predictor {
             terrain.clear_gap();
             let world = Overlaid { terrain, builds: &self.builds };
             cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, cursor.held.intent(), &world);
-            if terrain.gap() {
+            // A step that reads no voxel (flying through blocks) raises no gap, so what the box touches is
+            // held, whatever the mode, as the server waits for the chunks around the actor.
+            if terrain.gap() || !holds_box(rules.habitus, &cursor.state, terrain) {
                 return None;
             }
             cursor.tick = tick;
@@ -1107,6 +1128,7 @@ impl Predictor {
 mod tests {
     use super::*;
     use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+    use crate::movement::MorkMovementMode;
     use crate::world::block::AIR;
 
     const DT: f32 = 1.0 / 30.0;
@@ -1177,8 +1199,12 @@ mod tests {
             }
         }
 
-        fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {
-            ChunkHeld::Resident(0)
+        fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
+            if self.unready([0, 0, chunk.z << crate::world::coords::SHIFT]) {
+                ChunkHeld::Loading
+            } else {
+                ChunkHeld::Resident(0)
+            }
         }
 
         fn heard_version(&self, _chunk: ChunkPos) -> Option<u32> {
@@ -1839,6 +1865,40 @@ mod tests {
         let resumed = predicted(predictor.rebase(&base(S + 2, near_seam, 0), S + 17, &rules, &scene));
         assert!(resumed.position.chunk[2] >= 1, "crossed into the loaded neighbour chunk: {:?}", resumed.position);
         assert_eq!((predictor.counts().stalls, predictor.counts().fallbacks_exited), (2, 1));
+    }
+
+    #[test]
+    fn a_fly_through_replay_gives_up_where_the_client_holds_no_chunk() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        assert!(habitus.fly_through().is_some(), "the test pack's player flies through blocks");
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        // Chunk z = 1 starts at 8 m, and the client holds none of it: a fly-through step reads no voxel, so no
+        // gap tells.
+        scene.seam_z.set(Some(16));
+        let through = |z| ActorState {
+            position: MorkPosition { chunk: [0, 0, 0], offset: [2.0, 6.0, z] },
+            mode: MorkMovementMode::FlyThrough,
+            ..ActorState::default()
+        };
+
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        let before_seam = predicted(predictor.rebase(&base(S, through(7.0), 0), S + 1, &rules, &scene));
+        assert!(before_seam.position.offset[2] > 7.0, "short of the seam it predicts as it did");
+        assert_eq!(predictor.extend(S + 30, &rules, &scene), Some(Shown::Authority(Why::Missing)), "into the chunk");
+        assert_eq!(predictor.published, Some((through(7.0), true)), "the server's pose, as it was told");
+
+        // The box touches the chunk before the position is in it.
+        let mut at_the_edge = Predictor::new();
+        at_the_edge.record(sent(1, S + 1, MoveInput::default()));
+        let shown = at_the_edge.rebase(&base(S, through(7.8), 0), S + 1, &rules, &scene);
+        assert_eq!(shown, Shown::Authority(Why::Missing), "a box over the edge of a chunk it does not hold");
+        assert_eq!(at_the_edge.counts().stalls, 1);
+
+        // Held, the same replay predicts on.
+        scene.seam_z.set(None);
+        let onwards = predicted(predictor.rebase(&base(S, through(7.0), 0), S + 30, &rules, &scene));
+        assert!(onwards.position.chunk[2] >= 1, "crossed into the neighbour once the client holds it");
     }
 
     #[test]

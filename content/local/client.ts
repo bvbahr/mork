@@ -69,6 +69,7 @@ export default {
     enabled: true,
     tools: [
       { id: 'flight', words: `${ids.ui}:flight`, key: 'F', mechanism: 'fly' },
+      { id: 'noclip', words: `${ids.ui}:noclip`, key: 'N', mechanism: 'fly_through' },
     ],
   },
   // Room past the base content's block for a server's content with more and larger kinds.

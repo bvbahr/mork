@@ -29,6 +29,13 @@ const habitus = {
     climb_speed: number;
     acceleration: number;
   } | null,
+  // No faster than its flight: `highest_speed` sizes the contested-place margins of the tests that
+  // place a build beside another player, which a faster part would grow past the reach.
+  fly_through: { speed: 8.0, climb_speed: 4.0, acceleration: 20.0 } as {
+    speed: number;
+    climb_speed: number;
+    acceleration: number;
+  } | null,
 };
 
 export default {
@@ -66,8 +73,8 @@ export default {
   'actors.json': {
     kinds: keyed(ids.test, {
       // Numbered before the player's kind, so that nothing takes a player to be kind 0; small, slow
-      // and flightless, so that nothing takes every actor to have the player's habitus. Its flight is
-      // null rather than left out, as the habitus it extends has one.
+      // and flightless, so that nothing takes every actor to have the player's habitus. Its flight and
+      // its fly-through are null rather than left out, as the habitus it extends has them.
       crawler: {
         model: 'skelly.bestiary/bogling',
         habitus: {
@@ -79,6 +86,7 @@ export default {
           eye_height: 0.6,
           reach: 1.0,
           flight: null,
+          fly_through: null,
         },
       },
       hunter: {
@@ -88,6 +96,7 @@ export default {
           walk_speed: 2.0,
           reach: 1.5,
           flight: null,
+          fly_through: null,
         },
         sight: { range_m: 12.0, field_of_view_deg: 360.0 },
         hunt: { give_up_s: 2.0 },

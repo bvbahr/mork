@@ -62,6 +62,9 @@ export default {
         // Twice the walk across, a little slower up and down, and quick to stop, so a flier is placed
         // where it is wanted; feel is the owner's to judge in play.
         flight: { speed: 10.0, climb_speed: 6.0, acceleration: 30.0 },
+        // Twice the flight, since passing through blocks is for getting somewhere that flight must go
+        // around; feel is the owner's to judge in play.
+        fly_through: { speed: 20.0, climb_speed: 12.0, acceleration: 60.0 },
       },
     },
   },

@@ -61,10 +61,14 @@ pub struct MorkHabitus {
     /// kind it lets fly, and leaves out, or writes `null`, for one it does not, so that a kind flies
     /// only by content's saying so. Whether a player of the kind does is the server's grant.
     pub flight: MorkFlight,
+    /// How an actor of the kind flies through blocks, if it may (`MorkMovementMode::FlyThrough`),
+    /// under the same rule as `flight`: a part of its own, so that a kind that flies does not pass
+    /// through blocks unless content says so.
+    pub fly_through: MorkFlight,
 }
 
 /// A kind's flight, in metres and seconds: plain data, as the habitus crosses the C API, so a kind
-/// that may not fly has `able` 0 and every speed 0.
+/// that may not fly has `able` 0 and every speed 0. Flying through blocks has the same shape.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(from = "Option<FlightContent>")]
@@ -80,7 +84,7 @@ pub struct MorkFlight {
     pub acceleration: f32,
 }
 
-/// A habitus's `flight` part as content writes it.
+/// A habitus's `flight` or `fly_through` part as content writes it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct FlightContent {
@@ -104,17 +108,32 @@ impl MorkFlight {
     /// Fails with the reason when a value is outside what the code can run. Content makes only a
     /// flight with no speeds or an able one (`From<Option<FlightContent>>`), so the arms for speeds
     /// on a kind that may not fly and for an `able` past 1 guard only values built in Rust.
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, part: &str) -> Result<(), String> {
         match self.able {
             0 if *self == Self::default() => Ok(()),
-            0 => Err("flight of a kind that may not fly has speeds".to_owned()),
+            0 => Err(format!("{part} of a kind that may not use it has speeds")),
             1 => {
-                between("flight.speed", self.speed, LEAST_RATE, MAX_SPEED_METRES)?;
-                between("flight.climb_speed", self.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?;
-                between("flight.acceleration", self.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)
+                between(&format!("{part}.speed"), self.speed, LEAST_RATE, MAX_SPEED_METRES)?;
+                between(&format!("{part}.climb_speed"), self.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+                between(&format!("{part}.acceleration"), self.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)
             }
-            able => Err(format!("flight.able {able} is neither 0 nor 1")),
+            able => Err(format!("{part}.able {able} is neither 0 nor 1")),
         }
+    }
+
+    /// Feeds every value, each a tunable, into an identity; destructured without `..`, as
+    /// `MorkHabitus::feed_tunable` is.
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self { able, speed, climb_speed, acceleration } = self;
+        into.u32(u32::from(*able));
+        for value in [speed, climb_speed, acceleration] {
+            into.f32(*value);
+        }
+    }
+
+    /// The faster of the part's speeds across and up and down.
+    fn fastest(&self) -> f32 {
+        self.speed.max(self.climb_speed)
     }
 }
 
@@ -134,8 +153,7 @@ impl MorkHabitus {
     /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it, and
     /// gravity must change a jump's speed in a tick, or the jump never falls back.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
-        let flight = self.flight().map_or(0.0, |flight| flight.speed.max(flight.climb_speed));
-        let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed).max(flight);
+        let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed).max(self.fastest_flight());
         #[allow(clippy::cast_precision_loss)] // a rate of at most MAX_TICK_HZ
         let step = fastest / tick_hz as f32;
         let reach = step + self.radius.max(self.height) + self.step_height;
@@ -167,18 +185,30 @@ impl MorkHabitus {
         between("eye_height", self.eye_height, 0.0, self.height)?;
         between("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
         between("step_height", self.step_height, 0.0, self.height / 2.0)?;
-        self.flight.validate()
+        self.flight.validate("flight")?;
+        self.fly_through.validate("fly_through")
     }
 
     /// The fastest the kind moves in any of its movement modes, in metres a second: walking, or flying
-    /// across or up and down. A fall or a jump is the world's doing and no mode's, so it is not counted.
+    /// across or up and down, through blocks or not. A fall or a jump is the world's doing and no mode's,
+    /// so it is not counted.
     pub fn highest_speed(&self) -> f32 {
-        self.flight().map_or(self.walk_speed, |flight| self.walk_speed.max(flight.speed).max(flight.climb_speed))
+        self.walk_speed.max(self.fastest_flight())
+    }
+
+    /// The fastest the kind flies, through blocks or not; 0 for a kind that does neither.
+    fn fastest_flight(&self) -> f32 {
+        [self.flight(), self.fly_through()].into_iter().flatten().map(MorkFlight::fastest).fold(0.0, f32::max)
     }
 
     /// How the kind flies; `None` for a kind that may not.
     pub fn flight(&self) -> Option<&MorkFlight> {
         (self.flight.able != 0).then_some(&self.flight)
+    }
+
+    /// How the kind flies through blocks; `None` for a kind that may not.
+    pub fn fly_through(&self) -> Option<&MorkFlight> {
+        (self.fly_through.able != 0).then_some(&self.fly_through)
     }
 
     /// Feeds every value, each a tunable, into the identities of the actors content that holds the
@@ -197,9 +227,9 @@ impl MorkHabitus {
             height,
             eye_height,
             reach,
-            flight: MorkFlight { able, speed, climb_speed, acceleration },
+            flight,
+            fly_through,
         } = self;
-        into.u32(u32::from(*able));
         for value in [
             walk_speed,
             ground_acceleration,
@@ -212,12 +242,11 @@ impl MorkHabitus {
             height,
             eye_height,
             reach,
-            speed,
-            climb_speed,
-            acceleration,
         ] {
             into.f32(*value);
         }
+        flight.feed_tunable(into);
+        fly_through.feed_tunable(into);
     }
 }
 
@@ -232,6 +261,7 @@ mod tests {
             terminal_speed: 50.0,
             jump_speed: 8.0,
             flight: MorkFlight::default(),
+            fly_through: MorkFlight::default(),
             ..test_habitus()
         }
     }
@@ -249,5 +279,34 @@ mod tests {
         assert_eq!(climbing.highest_speed().to_bits(), 9.0_f32.to_bits(), "or its climb");
         let slow = MorkHabitus { flight: flier(2.0, 1.0), ..walker(4.0) };
         assert_eq!(slow.highest_speed().to_bits(), 4.0_f32.to_bits(), "or its walk, where that is faster");
+        let phasing = MorkHabitus { fly_through: flier(14.0, 3.0), ..across };
+        assert_eq!(phasing.highest_speed().to_bits(), 14.0_f32.to_bits(), "or its flight through blocks");
+        let climbing_through = MorkHabitus { fly_through: flier(2.0, 16.0), ..across };
+        assert_eq!(climbing_through.highest_speed().to_bits(), 16.0_f32.to_bits(), "across or up and down");
+        let only = MorkHabitus { fly_through: flier(9.0, 3.0), ..walker(4.0) };
+        assert_eq!(only.highest_speed().to_bits(), 9.0_f32.to_bits(), "of a kind that does not fly");
+    }
+
+    #[test]
+    fn a_fly_through_part_past_the_held_reach_is_refused() {
+        let through = |speed| MorkHabitus { fly_through: flier(speed, 3.0), ..walker(4.0) };
+        assert!(through(30.0).validate_against_tick(30).is_ok());
+        assert!(through(30.0).validate_against_tick(2).is_err(), "a tick of half a second carries it past the chunks");
+        let swift = through(MAX_SPEED_METRES);
+        assert!(swift.validate().is_ok());
+        assert!(swift.validate_against_tick(10).is_err_and(|why| why.contains("past the")), "and so does a fast part");
+        let climbing = MorkHabitus { fly_through: flier(3.0, MAX_SPEED_METRES), ..walker(4.0) };
+        assert!(climbing.validate_against_tick(10).is_err(), "across or up and down");
+    }
+
+    #[test]
+    fn a_fly_through_part_is_held_to_the_values_the_code_can_run_and_named_in_its_refusals() {
+        let through = |fly_through| MorkHabitus { fly_through, ..walker(4.0) };
+        assert!(through(MorkFlight::default()).validate().is_ok(), "a kind may not fly through blocks");
+        assert!(through(flier(8.0, 4.0)).validate().is_ok());
+        assert!(through(flier(0.0, 4.0)).validate().is_err_and(|why| why.starts_with("fly_through.speed")));
+        assert!(through(flier(8.0, 65.0)).validate().is_err_and(|why| why.starts_with("fly_through.climb_speed")));
+        assert!(through(MorkFlight { able: 0, ..flier(8.0, 4.0) }).validate().is_err(), "no speeds without the part");
+        assert!(through(MorkFlight { able: 2, ..flier(8.0, 4.0) }).validate().is_err(), "a flag is 0 or 1");
     }
 }

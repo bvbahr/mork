@@ -32,6 +32,20 @@ fn a_kind_flies_only_by_a_flight_part_its_habitus_states() {
     assert_eq!(silent.flight(), None, "a kind flies only by content's saying so");
 }
 
+#[test]
+fn a_kind_flies_through_blocks_only_by_a_fly_through_part_apart_from_its_flight() {
+    let part = serde_json::json!({"speed": 8.0, "climb_speed": 4.0, "acceleration": 20.0});
+    let mut flier = habitus(1.0);
+    flier["flight"] = part.clone();
+    let flier = serde_json::from_value::<MorkHabitus>(flier).expect("a flier");
+    assert_eq!((flier.flight().is_some(), flier.fly_through()), (true, None), "a bird that flies does not phase");
+    let mut phaser = habitus(1.0);
+    phaser["fly_through"] = part;
+    let phaser = serde_json::from_value::<MorkHabitus>(phaser).expect("a kind that flies through blocks");
+    assert_eq!(phaser.flight(), None, "a ghost that phases need not fly");
+    assert_eq!(phaser.fly_through().map(|part| (part.able, part.speed)), Some((1, 8.0)));
+}
+
 /// Actors whose player is `t:player`, of the kinds `(key, model)`, each walking as fast as its
 /// place in the list, plus one.
 fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {

@@ -491,6 +491,7 @@ mod tests {
             step_height: 0.6,
             reach: 1.5,
             flight: mork_core::content::MorkFlight::default(),
+            fly_through: mork_core::content::MorkFlight::default(),
         };
         let wander = WanderContent { pace_m_per_s: 0.9, pause_min_s: 0.2, pause_max_s: 0.3, radius_m: 6.0 };
         assert_eq!(wander.validate(), Ok(()));

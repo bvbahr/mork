@@ -111,8 +111,9 @@ impl Remote {
     /// follows: a step up it walked, on the ground at both ends, no higher than its step and no farther across than
     /// it moves, lags by the rise, for `step_seconds`; a move it could not have made, farther across or higher up
     /// from the ground at once, is a teleport, and ends the lag; any other, a walk, a jump, a flight or a fall,
-    /// leaves it as it is, so the view moves with the actor. How far it moves is its kind's fastest, its flight's
-    /// when it has one, whatever its mode: a flier that lands coasts at its flight's speed until the air slows it.
+    /// leaves it as it is, so the view moves with the actor. How far it moves is its kind's fastest (`highest_speed`),
+    /// whatever its mode: a flier that lands coasts at its flight's speed until the air slows it. The fastest counts
+    /// the climb speeds too, which only loosens the test: a teleport it lets through is eased, and none exists yet.
     fn hear_step(
         &mut self,
         habitus: &MorkHabitus,
@@ -122,8 +123,7 @@ impl Remote {
         step_seconds: f32,
     ) {
         let [x, rise, z] = from.position.to(&to.position);
-        let fastest = habitus.flight().map_or(habitus.walk_speed, |flight| flight.speed.max(habitus.walk_speed));
-        let moved = x.hypot(z) <= fastest * seconds + MOVE_ROUNDING_METRES;
+        let moved = x.hypot(z) <= habitus.highest_speed() * seconds + MOVE_ROUNDING_METRES;
         let grounded = from.grounded && to.grounded;
         if !moved || (grounded && rise > habitus.step_height) {
             self.step = StepLag::default();
