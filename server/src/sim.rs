@@ -15,6 +15,7 @@ use std::time::Duration;
 #[allow(clippy::disallowed_types, reason = "the pacing clock and its tests use monotonic deadlines")]
 use std::time::Instant;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
 use mork_core::movement::{
@@ -664,6 +665,9 @@ impl Sim {
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
         let chasing = mob.target.is_some();
+        if chasing {
+            shared.stats.mob_hunting();
+        }
         if chasing
             && intent.forward > 0
             && jump_clears_step(habitus, self.step_seconds, &state, intent, &self.residency)
@@ -731,6 +735,7 @@ impl Sim {
                 cached.available = available;
                 if available {
                     self.perception_lights = self.perception_lights.wrapping_add(1);
+                    shared.stats.target_lit(world_held);
                 }
             }
             if !cached.available {
@@ -786,12 +791,15 @@ impl Sim {
         heading_deg: f32,
     ) -> Result<SpawnedMob, SpawnMobError> {
         let mut tally = crate::SearchTally::default();
+        let mut position = MorkPosition::default();
         let handle = self.register_mob(shared, kind, |habitus, store| {
             let (state, work) = spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks);
             tally = work;
-            state.ok_or(SpawnMobError::NoPlace(work))
+            let state = state.ok_or(SpawnMobError::NoPlace(work))?;
+            position = state.position;
+            Ok(state)
         })?;
-        Ok(SpawnedMob { handle, tally })
+        Ok(SpawnedMob { handle, position, tally })
     }
 
     fn register_mob(
@@ -1451,6 +1459,7 @@ impl Sim {
                 metres(world.interest.horizontal_m),
                 metres(world.interest.vertical_m),
             );
+            let told = nearby.len();
             let acknowledged = client.pilot.acknowledgement();
             let header = ActorsHeader {
                 tick,
@@ -1461,6 +1470,7 @@ impl Sim {
                 held: client.pilot.held(shared.options.content.players.stale_after_ticks),
             };
             queued |= send(lane, shared, &Datagram::of_actors(&header, nearby));
+            shared.stats.actors_told(self.interest.in_interest(), told);
         }
         let per_tick = shared.options.content.world.digests_per_tick as usize;
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);
@@ -2892,9 +2902,11 @@ mod tests {
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         let initial_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        let before = arena.stats().mobs_hunting;
         for _ in 0..30 {
             arena.step_tick();
         }
+        assert_eq!(arena.stats().mobs_hunting - before, 30, "the mob holds its target on every tick");
         assert_eq!(arena.target_of(mob), Some(p0), "seen");
         let final_state = arena.sim.actors.get(mob).expect("mob").state;
         assert_eq!(final_state.position, initial_pos, "mob stops at reach and does not advance");
@@ -2929,13 +2941,22 @@ mod tests {
         let _m0 = arena.add_hunter(0.0, 0.0);
         let _m1 = arena.add_hunter(0.0, 1.0);
         let _m2 = arena.add_hunter(0.0, -1.0);
-        let before = arena.stats().hunt;
+        let before = arena.stats();
         for _ in 0..5 {
             arena.step_tick();
         }
-        let diff = arena.stats().hunt.since(before);
+        let after = arena.stats();
+        let diff = after.hunt.since(before.hunt);
         assert_eq!(diff.hunt_ticks, 5);
         assert_eq!(diff.perception_lights, 10, "2 players lit once per tick across 3 mobs");
+        assert_eq!(
+            (
+                after.world_light_floods - before.world_light_floods,
+                after.world_light_reuses - before.world_light_reuses
+            ),
+            (2, 8),
+            "each standing player's world is flooded once, and kept after"
+        );
     }
 
     /// A hunter's hold on a player who stands still, the player's body, and the light the hunter
@@ -3180,6 +3201,11 @@ mod tests {
             .spawn_mob(&shared, hunter, options.content.players.spawn_x + 4, options.content.players.spawn_z, 0.0)
             .expect("second mob fits");
         assert_eq!(sim.mobs.count(), 2);
+        assert_eq!(
+            Some(spawned.position),
+            sim.actors.get(spawned.handle).map(|actor| actor.state.position),
+            "the spawn says where the mob stands"
+        );
         assert_eq!(
             sim.spawn_mob(&shared, hunter, options.content.players.spawn_x + 8, options.content.players.spawn_z, 0.0),
             Err(SpawnMobError::NoRoom)

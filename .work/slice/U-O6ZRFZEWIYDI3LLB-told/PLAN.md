@@ -7,21 +7,14 @@ first, then phases of the shared world scenario; no step adds a server of its ow
 Every measured claim is a bare `mise run deploy U-O6ZRFZEWIYDI3LLB <run>` on the reference machine, and its
 figures go in Evidence.
 
-<<<<<<< HEAD
-**Start now:** steps 1a and 1b, on the owner's defaults. **Waits on the owner:** step 2b on call 2 (the
-workload, gorehorn's content), and step 3a on call 4 (refresh and overload, which sets K, the overload policy and
-E_t); every step after 3a builds on it. The sheet is `drive-calls/2026-12-15-horde-and-backlog.ask.json`; until it
-is answered the defaults stand.
-=======
 **Owner calls answered** (2026-12-15, `drive-calls/2026-12-15-horde-and-backlog.ask.json`): call 2 is zombie-only,
 and call 4 is the default (K 16, the lowest-priority actors leave the told set as counted departures, E_t 48 ticks).
 Nothing waits on the owner; every step after 3a builds on it.
->>>>>>> origin/records/apply-horde-backlog-answers
 
 ## Steps
 
 **1. Measure first, on today's sender.** The unchanged-sender baseline; the post-wire figures are step 6's.
-- [ ] 1a. **The hunt, extended.** The lead amends D-CBCY4M2MH23FPM7A to 500 kbit/s steady down on main as this
+- [x] 1a. **The hunt, extended.** The lead amends D-CBCY4M2MH23FPM7A to 500 kbit/s steady down on main as this
   step starts (B-2A7BOWBMRMBGMAOP; owner, 2026-12-13, link-1m), and notes there that the edit-burst limit stays with
   B-2A7BOWBMRMBGMAOP's burst criteria, not here. The scenario's `capacity.actors` rises to 136 (128 hunters and
   eight players). After `stand8`, the desk spawns 32 hunters within the 16 m reach of the crowd while the players
@@ -29,18 +22,13 @@ Nothing waits on the owner; every step after 3a builds on it.
   `world.mobs` out of the earlier phases and the control. The phase reports tick CPU p99 and p95, active hunters
   and stalled mobs, world-light floods apart from light computations that reused the cached world light, and actors
   in interest against actors told a tick.
-- [ ] 1b. **Eight full-view clients.** A phase of eight concurrent clients at the full 128/48 m view, standing,
+- [x] 1b. **Eight full-view clients.** A phase of eight concurrent clients at the full 128/48 m view, standing,
   reports the busiest connection's steady downlink after settling. The crowd's reduced-view figure stays as the
   control.
 - Evidence: one `scenario-world` run after 1a and 1b, its figures above in Evidence.
 
-<<<<<<< HEAD
-**2. Handle and kind.**
-- [x] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
-=======
 **2. Handle.**
-- [ ] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
->>>>>>> origin/records/apply-horde-backlog-answers
+- [x] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
   wander streams by a generational handle; the wire keeps the slot as its id. Evidence: module tests that a stale
   handle reaches no new occupant of its slot (desk, hunt target) and that wander streams differ across a slot's
   occupants past 32 spawns; zero allocation in steady ticks held. No measured run: the record and the sender are

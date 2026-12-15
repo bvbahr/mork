@@ -300,6 +300,8 @@ pub(crate) struct Interest {
     /// How far each of the first `len` is, squared; the client's own is least.
     rank: [f32; MAX_ACTORS],
     len: usize,
+    /// The actors within the interest at the last selection, those a datagram had no room for too.
+    within: usize,
 }
 
 const NOBODY: ActorWire = ActorWire {
@@ -321,7 +323,13 @@ const NOBODY: ActorWire = ActorWire {
 
 impl Interest {
     pub(crate) const fn new() -> Self {
-        Self { wire: [NOBODY; MAX_ACTORS], rank: [0.0; MAX_ACTORS], len: 0 }
+        Self { wire: [NOBODY; MAX_ACTORS], rank: [0.0; MAX_ACTORS], len: 0, within: 0 }
+    }
+
+    /// How many actors were within the interest at the last `select`, the client's own included:
+    /// the told ones and those a datagram had no room for.
+    pub(crate) const fn in_interest(&self) -> usize {
+        self.within
     }
 
     /// The actors `own` is told of at `tick`, with `horizontal_m` and `vertical_m` of interest each way.
@@ -333,7 +341,7 @@ impl Interest {
         horizontal_m: f32,
         vertical_m: f32,
     ) -> &[ActorWire] {
-        self.len = 0;
+        (self.len, self.within) = (0, 0);
         let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
         for (handle, actor) in table.iter() {
             let [dx, dy, dz] = centre.to(&actor.state.position);
@@ -341,6 +349,7 @@ impl Interest {
             if handle != own && !near {
                 continue;
             }
+            self.within += 1;
             let rank = if handle == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
             self.offer(rank, actor.wire(handle, tick));
         }
@@ -474,6 +483,22 @@ mod tests {
             farthest <= (MAX_ACTORS as f32 - 1.0) * 0.01 + 1e-4,
             "the nearest {MAX_ACTORS} are told, not {farthest}"
         );
+    }
+
+    #[test]
+    fn the_actors_within_the_interest_are_counted_whether_or_not_a_datagram_holds_them() {
+        let mut table = ActorTable::new(MAX_ACTORS + 10);
+        let own = table.spawn(walker(0.0)).expect("room");
+        let mut interest = Interest::new();
+        assert_eq!(interest.select(&table, own, 0, 5.0, 5.0).len(), 1);
+        assert_eq!(interest.in_interest(), 1, "its own actor alone");
+        for step in 1..=MAX_ACTORS + 9 {
+            table.spawn(walker(step as f32 * 0.01)).expect("room");
+        }
+        let told = interest.select(&table, own, 0, 100.0, 100.0).len();
+        assert_eq!((told, interest.in_interest()), (MAX_ACTORS, MAX_ACTORS + 10));
+        interest.select(&table, own, 0, 0.0, 5.0);
+        assert_eq!(interest.in_interest(), 1, "each selection counts afresh");
     }
 
     #[test]

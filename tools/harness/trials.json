@@ -35,7 +35,7 @@
       "each_phase": true
     },
     {
-      "kpi": "world.steady", "limit_kbit": 256, "ref": "D-CBCY4M2MH23FPM7A",
+      "kpi": "world.steady", "limit_kbit": 500, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": ["walk.steady", "stand.busiest", "roof.clean.steady", "roof.lossy.steady"]
     },
     {

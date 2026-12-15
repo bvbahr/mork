@@ -10,6 +10,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, Denied};
@@ -154,9 +155,20 @@ pub struct ServerStats {
     pub steps_stalled: u64,
     /// Ticks a mob stood still for want of the chunks around it, counted apart from players' stalls.
     pub mobs_stalled: u64,
+    /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
+    pub mobs_hunting: u64,
     /// Completed ticks with at least one mob in the table, and successful target light evaluations,
     /// read from one atomic word.
     pub hunt: HuntWord,
+    /// Target lights whose world light was flooded, and those that reused the world light a
+    /// target already had (`HuntWord::perception_lights` counts both).
+    pub world_light_floods: u64,
+    pub world_light_reuses: u64,
+    /// The actors within a client's interest, and those it was told of, added up over every Actors
+    /// datagram the sim made, which are `actors_datagrams`.
+    pub actors_in_interest: u64,
+    pub actors_told: u64,
+    pub actors_datagrams: u64,
     /// Perception light evaluations skipped because an in-world chunk or column top of the
     /// target's light box was not held by residency.
     pub perception_unavailable: u64,
@@ -213,6 +225,15 @@ impl ServerStats {
     }
 }
 
+/// What the Actors datagrams were made of, added up: how many, the actors within each client's
+/// interest, and those the datagrams hold.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    datagrams: u64,
+    in_interest: u64,
+    told: u64,
+}
+
 #[derive(Debug)]
 pub(crate) struct Counters {
     started: Instant,
@@ -236,7 +257,11 @@ pub(crate) struct Counters {
     inputs_late: AtomicU64,
     steps_stalled: AtomicU64,
     mobs_stalled: AtomicU64,
+    mobs_hunting: AtomicU64,
     hunt_word: AtomicU64,
+    world_light_floods: AtomicU64,
+    world_light_reuses: AtomicU64,
+    told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
     residency_settled: AtomicBool,
@@ -297,7 +322,11 @@ impl Default for Counters {
             inputs_late: AtomicU64::default(),
             steps_stalled: AtomicU64::default(),
             mobs_stalled: AtomicU64::default(),
+            mobs_hunting: AtomicU64::default(),
             hunt_word: AtomicU64::default(),
+            world_light_floods: AtomicU64::default(),
+            world_light_reuses: AtomicU64::default(),
+            told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
@@ -413,8 +442,28 @@ impl Counters {
         self.mobs_stalled.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn mob_hunting(&self) {
+        self.mobs_hunting.fetch_add(1, Relaxed);
+    }
+
     pub(crate) fn publish_hunt(&self, word: HuntWord) {
         self.hunt_word.store(word.pack(), Relaxed);
+    }
+
+    /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
+    pub(crate) fn target_lit(&self, reused: bool) {
+        let counter = if reused { &self.world_light_reuses } else { &self.world_light_floods };
+        counter.fetch_add(1, Relaxed);
+    }
+
+    /// Counts an Actors datagram made of `in_interest` actors, `told` of which it holds.
+    /// The three totals move together under one lock, which only the sim thread takes to write and
+    /// a snapshot takes to read, so that a snapshot never holds a datagram without its actors.
+    pub(crate) fn actors_told(&self, in_interest: usize, told: usize) {
+        let mut totals = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        totals.in_interest += in_interest as u64;
+        totals.told += told as u64;
+        totals.datagrams += 1;
     }
 
     pub(crate) fn perception_unavailable(&self) {
@@ -531,6 +580,7 @@ impl Counters {
     }
 
     pub(crate) fn snapshot(&self, link: MorkLinkStats, connections: Vec<Traffic>) -> ServerStats {
+        let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -552,7 +602,13 @@ impl Counters {
             inputs_late: self.inputs_late.load(Relaxed),
             steps_stalled: self.steps_stalled.load(Relaxed),
             mobs_stalled: self.mobs_stalled.load(Relaxed),
+            mobs_hunting: self.mobs_hunting.load(Relaxed),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
+            world_light_floods: self.world_light_floods.load(Relaxed),
+            world_light_reuses: self.world_light_reuses.load(Relaxed),
+            actors_in_interest: told.in_interest,
+            actors_told: told.told,
+            actors_datagrams: told.datagrams,
             perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
@@ -689,5 +745,40 @@ impl std::fmt::Display for ServerStats {
             self.link.datagrams_dropped,
             self.uptime.as_millis()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    use super::*;
+
+    #[test]
+    fn a_snapshot_of_the_actors_told_holds_every_datagram_with_its_actors() {
+        let counters = Arc::new(Counters::default());
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (counters, done) = (counters.clone(), done.clone());
+            std::thread::spawn(move || {
+                for _ in 0..200_000 {
+                    counters.actors_told(136, 31);
+                }
+                done.store(true, Relaxed);
+            })
+        };
+        while !done.load(Relaxed) {
+            let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());
+            assert_eq!(stats.actors_in_interest, 136 * stats.actors_datagrams, "interest keeps pace with datagrams");
+            assert_eq!(stats.actors_told, 31 * stats.actors_datagrams, "told keeps pace with datagrams");
+        }
+        writer.join().expect("writer ends");
+        let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());
+        assert_eq!(
+            (stats.actors_datagrams, stats.actors_in_interest, stats.actors_told),
+            (200_000, 27_200_000, 6_200_000)
+        );
     }
 }

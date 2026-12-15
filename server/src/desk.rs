@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::ColumnState;
@@ -14,10 +15,11 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{ActorHandle, SearchTally};
 
-/// The handle of a mob spawned through the desk, together with the search tally of standing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The handle of a mob spawned through the desk, where it stands, and the search tally of standing it.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpawnedMob {
     pub handle: ActorHandle,
+    pub position: MorkPosition,
     pub tally: SearchTally,
 }
 
@@ -89,7 +91,7 @@ impl Weights {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Reply {
     Ticks(Option<u64>),
     Edit(Result<Option<EditEvent>, EditError>),

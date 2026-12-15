@@ -21,8 +21,10 @@ use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
+use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stats::ServerStats;
+use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
 use super::{PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
@@ -57,6 +59,20 @@ const GATHER_RADIUS_M: f32 = 0.5;
 const HUNTER_OFFSET_Z_VOXELS: i32 = 8;
 /// Heading in degrees facing `-Z` (north), toward the crowd from `centre_z + HUNTER_OFFSET_Z_VOXELS`.
 const HUNTER_HEADING_DEG: f32 = 180.0;
+/// The nearest and the farthest a horde's hunters stand from the crowd, in metres: within the sim's
+/// 16 m reach, which holds the ground they stand on, with the paced crowd's few metres to spare.
+const HORDE_NEAR_M: f32 = 3.0;
+const HORDE_FAR_M: f32 = 11.0;
+/// How far above or below the crowd a hunter may stand, in metres: the sim's vertical reach. The
+/// ground about the crowd is steep, and a hunter that stands on a ledge or in a pit past a client's
+/// interest (48 m) is no part of the horde that client is told.
+const HORDE_VERTICAL_M: f32 = 16.0;
+/// The places a horde of `count` is picked from, a multiple of `count`, walked in strides of
+/// `HORDE_STRIDE` places so that the ones tried first are spread over the ground.
+const HORDE_PLACES_PER_HUNTER: usize = 4;
+const HORDE_STRIDE: usize = 7;
+/// The hunters the horde phases raise, in order: the hunt of thirty-two, then of a horde.
+pub const HORDES: [usize; 2] = [32, 128];
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -176,8 +192,15 @@ pub fn phase<T>(name: &str, run: impl FnOnce() -> T) -> T {
 
 /// A server for the world: its players spawn close together.
 pub fn start_world_server() -> Server {
+    start_world_server_for(0)
+}
+
+/// `start_world_server`, with room for `mobs` mobs beside the players when content has less.
+pub fn start_world_server_for(mobs: usize) -> Server {
     start_server_with(TICK_HZ, None, |mut content| {
         content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
+        let room = content.capacity.players + u32::try_from(mobs).expect("a few mobs");
+        content.capacity.actors = content.capacity.actors.max(room);
         content
     })
 }
@@ -452,14 +475,26 @@ fn bytes_sent(before: &ServerStats, after: &ServerStats) -> u64 {
 pub struct Crowd<'a> {
     server: &'a Server,
     connection_places: usize,
+    view: View,
     pub players: Vec<ScriptedClient>,
 }
 
 impl<'a> Crowd<'a> {
     pub fn start(server: &'a Server, players: usize) -> Self {
+        Self::start_at(server, players, crowd_view())
+    }
+
+    /// A crowd at the client's own view distance, as the viewer is: what the server sends the
+    /// players it is sized for, none of them at the crowd's reduced view.
+    pub fn start_full_view(server: &'a Server, players: usize) -> Self {
+        Self::start_at(server, players, super::client_view_distance())
+    }
+
+    fn start_at(server: &'a Server, players: usize, view: View) -> Self {
         Self {
             server,
             connection_places: server.free_connection_places(),
+            view,
             players: (0..players).map(|_| ScriptedClient::start(None)).collect(),
         }
     }
@@ -496,7 +531,7 @@ impl<'a> Crowd<'a> {
     }
 
     fn open_unreported(&mut self) -> Wall {
-        let (spec, start, view_distance) = crowd_view();
+        let (spec, start, view_distance) = self.view;
         for player in &mut self.players {
             player.begin_world(&spec);
         }
@@ -515,7 +550,7 @@ impl<'a> Crowd<'a> {
     pub fn join_last_among_the_others(&mut self) {
         self.remove_last_player();
         let mut joining = ScriptedClient::start(None);
-        let opened = self.join_among(&mut joining, crowd_view());
+        let opened = self.join_among(&mut joining, self.view);
         opened.join.wall().report("join_among.held");
         opened.meshing_tail.report("join_among.meshing_tail");
         self.players.push(joining);
@@ -567,6 +602,13 @@ impl<'a> Crowd<'a> {
         for (player, seq) in self.players.iter_mut().zip(seqs) {
             player.pump_until("the hand to be applied", |view| view.player.applied_seq >= seq);
         }
+    }
+
+    /// Waits for the server to hold the ground around every player, and for every player to hear
+    /// the server's last tick: a window opened now starts with the crowd settled.
+    pub fn settle(&mut self) {
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        pump_current(self.server, &mut self.players);
     }
 
     /// The players stand where they are for `ticks`, gathered in one another's view: what a player is
@@ -674,8 +716,7 @@ impl<'a> Crowd<'a> {
         if need_hands {
             self.empty_hands();
         }
-        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
-        pump_current(self.server, &mut self.players);
+        self.settle();
 
         let positions: Vec<_> = self.players.iter_mut().map(|p| p.player().position).collect();
         let [centre_x, _, centre_z] = self.midpoint().voxel();
@@ -739,18 +780,84 @@ impl<'a> Crowd<'a> {
         });
     }
 
+    /// Spawns `count` hunters through the desk around the crowd, the players pacing (`Pace`) all the
+    /// while: a horde for `hold_horde`, and `disperse_horde` to end it. The desk takes one spawn a
+    /// tick, so the hunters arrive over a few times `count` ticks, which no phase measures. A
+    /// hunter that stands more than `HORDE_VERTICAL_M` from the crowd's height is sent away again,
+    /// and the next place tried.
+    pub fn raise_horde(&mut self, count: usize) -> Horde {
+        self.settle();
+        let centre = self.midpoint();
+        let [centre_x, _, centre_z] = centre.voxel();
+        let kind = super::hunting_kind();
+        let places = count * HORDE_PLACES_PER_HUNTER;
+        let mut horde = Horde { hunters: Vec::with_capacity(count), pace: Pace::new(self.players.len()) };
+        for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
+            let ([dx, dz], heading) = horde_place(place, places);
+            let spawned = match self.server.spawn_mob(kind, centre_x + dx, centre_z + dz, heading) {
+                Ok(spawned) => spawned,
+                Err(SpawnMobError::NoPlace(_)) => continue,
+                Err(refused) => panic!("a hunter of {count} was refused: {refused:?}"),
+            };
+            horde.pace.frame(&mut self.players);
+            if centre.to(&spawned.position)[1].abs() > HORDE_VERTICAL_M {
+                self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
+                continue;
+            }
+            horde.hunters.push(spawned.handle);
+            if horde.hunters.len() == count {
+                return horde;
+            }
+        }
+        panic!("only {} of {count} hunters found ground within {HORDE_VERTICAL_M} m of the crowd", horde.hunters.len());
+    }
+
+    /// The players pace among the horde for `ticks`, and the figures of the hunt over them are
+    /// reported under `name`: the hunters holding a target and the mobs stalled, how many lights of
+    /// targets were flooded and how many reused the world light they had, and what a client's
+    /// actors datagram was made of, the actors within its interest and those it was told.
+    pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
+        let before = self.server.stats();
+        for_ticks(self.server, ticks, &mut self.players, |n, player| horde.pace.step(n, player));
+        let after = self.server.stats();
+        let counted = after.ticks - before.ticks;
+        let (hunting, stalled) = (after.mobs_hunting - before.mobs_hunting, after.mobs_stalled - before.mobs_stalled);
+        let datagrams = after.actors_datagrams - before.actors_datagrams;
+        let in_interest = after.actors_in_interest - before.actors_in_interest;
+        let told = after.actors_told - before.actors_told;
+        report(&format!("{name}.hunters.active"), format!("{:.1}", per(hunting, counted)), "hunters");
+        report(&format!("{name}.mobs.stalled"), stalled, "mob-ticks");
+        report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
+        report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
+        report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, datagrams)), "actors");
+        report(&format!("{name}.interest.told"), format!("{:.1}", per(told, datagrams)), "actors");
+        let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
+        checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
+        checks.check(name, datagrams > 0, || "no client was told of any actors".to_owned());
+        checks.check(name, in_interest >= datagrams * (hunters + players), || {
+            format!("{in_interest} actors within {datagrams} datagrams' interest, fewer than {hunters} hunters and {players} players each")
+        });
+    }
+
+    /// Despawns the horde's hunters through the desk, the players pacing till the last is gone.
+    pub fn disperse_horde(&mut self, mut horde: Horde) {
+        for hunter in horde.hunters.drain(..) {
+            self.server.despawn_mob(hunter).expect("hunter despawns");
+            horde.pace.frame(&mut self.players);
+        }
+    }
+
     /// The players, standing where they spawned (so before `gather`), each following the chunks around itself, break and
     /// place at the ground about them at every tick for `ticks`. Every build the server took is
     /// accounted for, applied or ignored, and a build is denied only as builds among others are.
     pub fn build(&mut self, ticks: u64, checks: &mut Checks) {
-        let (_, _, view_distance) = crowd_view();
+        let (_, _, view_distance) = self.view;
         for player in &mut self.players {
             let [x, y, z] = player.player().position.chunk;
             player.look_from(ChunkPos::new(x, y, z), view_distance);
         }
         all_drawn(&mut self.players, "the chunks around each player");
-        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
-        pump_current(self.server, &mut self.players);
+        self.settle();
 
         let placed = super::placed_block();
         let (before, took, mut sent) = (self.server.stats(), Stopwatch::start(), 0_u64);
@@ -855,6 +962,73 @@ impl<'a> Crowd<'a> {
         }
         self.wait_for_departures(0);
     }
+}
+
+/// The hunters of a horde phase, which the desk spawned (`Crowd::raise_horde`), and the pace the
+/// players keep among them.
+pub struct Horde {
+    hunters: Vec<ActorHandle>,
+    pace: Pace,
+}
+
+/// Ticks of a leg the players pace before they turn back.
+const PACE_LEG_TICKS: u64 = 30;
+/// A half turn of the yaw's `u16`.
+const HALF_TURN: u16 = 1 << 15;
+
+/// The players walking, each its own way round the compass for a leg and then back the way it came,
+/// jumping as `Crowd::walk` does: they keep moving, so that the light of a target that moved is
+/// flooded again every tick, and stay within a few metres of where they gathered, so that the
+/// ground under the hunters stays held (the walk's players would leave it behind).
+struct Pace {
+    /// The inputs each player has sent, which say how far along its leg it is.
+    sent: Vec<u64>,
+}
+
+impl Pace {
+    fn new(players: usize) -> Self {
+        Self { sent: vec![0; players] }
+    }
+
+    /// Player `n` offers its input for the next tick, unless it has done so.
+    fn step(&mut self, n: usize, player: &mut ScriptedClient) {
+        let way = u16::try_from(65536 / self.sent.len()).expect("a turn is shared among a few");
+        let outward = (self.sent[n] / PACE_LEG_TICKS).is_multiple_of(2);
+        let yaw = (way * u16::try_from(n).expect("a few players")).wrapping_add(if outward { 0 } else { HALF_TURN });
+        let input = MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false };
+        if player.walk_once_a_tick(input) {
+            self.sent[n] += 1;
+        }
+    }
+
+    /// Every player steps once.
+    fn frame(&mut self, players: &mut [ScriptedClient]) {
+        for (n, player) in players.iter_mut().enumerate() {
+            self.step(n, player);
+        }
+    }
+}
+
+/// Where hunter `n` of `count` stands, in voxels from the crowd's midpoint, and the heading that
+/// faces it there: on a spiral that spreads the hunters evenly over the ground from `HORDE_NEAR_M`
+/// to `HORDE_FAR_M`, all within the sim's reach and inside the hunters' sight (a 120° field of view
+/// ahead of them, which the heading turns toward the crowd).
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few hunters; metres to voxels
+fn horde_place(n: usize, count: usize) -> ([i32; 2], f32) {
+    /// The angle between one hunter and the next, which no number of them lines up.
+    const GOLDEN_ANGLE: f32 = 2.399_963_2;
+    let share = (n as f32 + 0.5) / count as f32;
+    let metres = HORDE_NEAR_M + (HORDE_FAR_M - HORDE_NEAR_M) * share.sqrt();
+    let turn = n as f32 * GOLDEN_ANGLE;
+    let (dx, dz) = (metres * turn.sin(), metres * turn.cos());
+    let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;
+    ([voxel(dx), voxel(dz)], (-dx).atan2(-dz).to_degrees().rem_euclid(360.0))
+}
+
+/// `total` of each of `over`, as a mean; none over a span of none.
+#[allow(clippy::cast_precision_loss)] // counts of a run
+fn per(total: u64, over: u64) -> f64 {
+    total as f64 / over.max(1) as f64
 }
 
 /// The viewer: one client at the client's own view distance.

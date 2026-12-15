@@ -1011,7 +1011,9 @@ fn viewer() {
 /// load, seven light players in this process and one full viewer, as the single-player server shares
 /// its machine with a client (D-B55FU43Y54ZJ5EEM); the per-client figures are the viewer's alone, as
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
-/// for. The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
+/// for. The shared world's last phases are the eight players' own: standing, the hunt of one
+/// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
+/// and standing again at the client's own view distance (`full8`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
 /// of the shared world is, followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
@@ -1037,7 +1039,9 @@ mod scenario {
             client_network: mork_capi::state::NET_THREADS,
         });
         report_block();
-        let server = world::start_world_server();
+        // Room for the largest horde beside the players, from the first phase on, so that no
+        // phase differs from the others in the table it runs in.
+        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"));
         let mut checks = Checks::default();
         let mut crowd = Crowd::start(&server, world::CROWD - 1);
         let mut viewer = Viewer::start();
@@ -1077,13 +1081,35 @@ mod scenario {
         hunters.empty_hands();
         let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8"));
         let hunted = measured(&server, "hunt", || hunters.hunt(world::MEASURED.hunt, &mut checks));
-        for (phase, ticks) in [("stand8", stood8), ("hunt", hunted)] {
-            checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
-                format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
-            });
+        let mut counted = vec![("stand8".to_owned(), stood8), ("hunt".to_owned(), hunted)];
+        // Each horde is spawned through the desk, held while the crowd paces among it, and
+        // despawned, so that no mob of the world's content is in an earlier phase or the control.
+        for count in world::HORDES {
+            let name = format!("hunt{count}");
+            let mut horde = hunters.raise_horde(count);
+            let held =
+                measured(&server, &name, || hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks));
+            hunters.disperse_horde(horde);
+            counted.push((name, held));
         }
         hunters.leave();
         drop(hunters);
+        // The crowd's reduced view stays the control, set up as it is: here all eight stand gathered,
+        // their hands empty, at the client's own view distance, and the busiest is read once their
+        // views are drawn and the server holds the ground.
+        let mut full = Crowd::start_full_view(&server, world::CROWD);
+        full.seat();
+        full.gather();
+        full.empty_hands();
+        let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8"));
+        counted.push(("full8".to_owned(), stood_full));
+        full.leave();
+        drop(full);
+        for (phase, ticks) in counted {
+            checks.check(&phase, ticks >= TICKS_FOR_A_P99, || {
+                format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
+            });
+        }
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
         cuts("run.checkpoint", &stats);
@@ -1494,6 +1520,10 @@ mod scenario {
         let (share, at) = if counted >= TICKS_FOR_A_P99 { (0.99, "p99") } else { (0.95, "p95") };
         let micros = |distribution: Distribution| distribution.percentile(share).as_micros();
         report(&format!("{name}.ticks"), counted, "ticks");
+        // A phase long enough for a p99 gives its p95 beside it: the figure of a shorter one.
+        if at == "p99" {
+            report(&format!("{name}.tick.cpu.p95"), cpu.percentile(0.95).as_micros(), "us");
+        }
         report(&format!("{name}.tick.cpu.{at}"), micros(cpu), "us");
         // wall: measure
         report(&format!("{name}.tick.wall.{at}"), micros(after.busy_wall.since(&before.busy_wall)), "us");

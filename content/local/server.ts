@@ -16,7 +16,7 @@ export default {
     receive_bytes: 65536,
     // A quarter second at the 8 Mbit/s chunk burst, rounded up.
     send_bytes: 262144,
-    // No client datagrams in play. Outbound, two seconds at 256 kbit/s steady.
+    // No client datagrams in play. Outbound, one second at 500 kbit/s steady.
     datagram_receive_bytes: 1024,
     datagram_send_bytes: 65536,
     // Regression threshold for the measured network-worker peak above an idle server, not a quota.
