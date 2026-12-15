@@ -1,7 +1,7 @@
 # Design
 
 ## Problem
-Milestone criterion 6 asks for the first enemy that plays by the server's rules: it sees a player only where that player is lit and in its sight, chases the player it sees, and loses one that goes dark. Today nothing but a seat steps (B-AKJYSKDQR6PKSYQO). The server has no light: no caller of `perceived`, no column tops, no carried lights. The client poses mobs only through the crowd bench's direct calls (B-TMKXP2T44GQ4IJ27). What this slice builds is the base the horde builds on later: the mob tables, the step order, perception and replication. It must not close off the horde's needs: many mobs, activity tiers, flow fields and per-entity wire state.
+Milestone criterion 6 asks for the first enemy that plays by the server's rules: it sees a player only where that player is lit and in its sight, chases the player it sees, and loses one that goes dark. Today nothing but a seat steps (B-AKJYSKDQR6PKSYQO). The server has no light: no caller of `perceived`, no column tops, no carried lights. The client poses mobs only through the crowd bench's direct calls (B-TMKXP2T44GQ4IJ27; retired in task 4, D-SMS3YQGY5HXLLELU). What this slice builds is the base the horde builds on later: the mob tables, the step order, perception and replication. It must not close off the horde's needs: many mobs, activity tiers, flow fields and per-entity wire state.
 
 ## Approach
 

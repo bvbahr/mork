@@ -57,7 +57,7 @@ Criteria 4 (noclip) and 6 (the playtest flavour) are open and no task runs: task
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Criteria 1, 3 and 5, and 2 for the base set: task/devtools-tracer (server and core 6d0b76bf, client e3a5f371, descend on C 6b84889d) and task/devtools-keys (dd177677, reserved keys 420ad4bd), both closed; their evidence is in their last STATE.md (`dig U-XW575WHSGD76YXHU`, `dig U-NXHPJVAQTWXE5BMW`). The owner judged the panel, the keyboard cursor, the return to mouse look, the flight speeds and the per-tool keys good in play (sheet 2026-12-15-owner-gates, devtools-tracer-feel and devtools-keys-feel = good).
+- Criteria 1, 3 and 5, and 2 for the base set: task/devtools-tracer (server and core 6d0b76bf, client e3a5f371, descend on C 6b84889d) and task/devtools-keys (dd177677, reserved keys 3dfe6abc), both closed; their evidence is in their last STATE.md (`dig U-XW575WHSGD76YXHU`, `dig U-NXHPJVAQTWXE5BMW`). The owner judged the panel, the keyboard cursor, the return to mouse look, the flight speeds and the per-tool keys good in play (sheet 2026-12-15-owner-gates, devtools-tracer-feel and devtools-keys-feel = good).
 - Open: criterion 2's shots of a set that drops or reorders a tool, criterion 4 (task/devtools-noclip), criterion 6 (task/devtools-playtest).
 
 ## Harvest

@@ -60,7 +60,7 @@ The base binds `controls.devtools_key` to F12; the other global bindings are che
 
 ## Risks & open questions
 - The tracer is wide: a node, an intent argument, keyboard navigation, content, the step, the wire and the sim. Its two halves (server and core; client and UI) are cut so they can be built and reviewed apart and meet in the tracer's last step (PLAN.md).
-- Keyboard navigation in Dear ImGui moves focus in a way the scripted UI shots must wait for; the clicks option presses keys (task/devtools-tracer), and when its key-timing learning is harvested it is written against L-NAOHFXKG7EB6FDVD's three-frame lag (L-VQUQGAEQS4P3WFES).
+- Keyboard navigation in Dear ImGui moves focus in a way the scripted UI shots must wait for; the clicks option presses keys (task/devtools-tracer), and its key-timing learning is harvested as L-ZOUWXX64CTXKEWKL (L-VQUQGAEQS4P3WFES).
 - Flying lets a player reach chunks faster than the server loads them; the step already waits while the chunks around the actor are not held, so the player hangs rather than falls through, which play will judge.
 - The input's wire layout and `ActorState` change, so the protocol digest changes (D-4Y4EBIKXBMFBDA77): every client and server rebuild together, which pre-alpha accepts.
 - Memory (D-PSG42SGCEEZ762OS): the view model holds a fixed tool array bounded by `MORK_MAX_DEVTOOLS`; content supplies the entries and their order; the array lives in the UI's block with the view model; the draw list's own bounds hold the panel's tree; nothing the panel does allocates after the block freezes.
