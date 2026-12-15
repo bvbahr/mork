@@ -569,3 +569,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 drive: play-crowd-zero squash-merged b61bc940 (suite 95 s) and closed
 - 2026-12-15 drive: devtools-noclip merged 843cd0b7 and closed 72dfba26; server-full-early code review 1 merge (fixes in flight); S8 step 2 in review
 - 2026-12-15 drive: S8 merged (a881676c); backlog culled 236→88; horde plan passed astra after five rounds and merged, horde to execute; night fixture demo-zombie-night on :7779; owner sheet horde-and-backlog out
+- 2026-12-15 drive: horde slices told (U-O6ZRFZEWIYDI3LLB) and crowd-draw (U-OU57ZJ47QSKW2V25) opened; told 1 baseline, told 2a handle and crowd-draw 1 coding
