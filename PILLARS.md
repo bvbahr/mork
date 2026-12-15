@@ -146,9 +146,10 @@ digest (`tools/assets`), so a hit needs no network and one release never overwri
 A number means something only beside the machine it ran on, so every performance budget of the
 game is judged on one machine, the reference machine, and a measurement taken anywhere else is a
 data point, not a judgement; the suite's time is the cycle's, judged on the measuring host
-(below). Records, docs and code call it by that term and never by its name, which only
-`AGENTS.md`'s Drive and the machine's decision give, so that moving it is an edit there and a new
-decision, not a sweep. A measurement runs there from a bundle built on the build host
+(below). A present claim in records, docs and code calls it by that term and never by its name,
+which only `AGENTS.md`'s Drive and the machine's decision give, so that moving it is an edit there
+and a new decision, not a sweep. A dated measurement may keep the name of the machine it ran on,
+since that is history a later move must not rewrite. A measurement runs there from a bundle built on the build host
 (`scripts/deploy.sh`), under the machine's measurement lock, and its stamp says what the machine
 was doing (`tools/harness/src/stamp.rs`).
 
