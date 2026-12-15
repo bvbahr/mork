@@ -557,3 +557,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 drive: owner's playtest found the step ease snapping back a frame; started U-FFTD6EN67TEWHE7C step-ease-snap
 - 2026-12-15 drive: merged step-ease-snap (20283ba8), held on the owner's feel (sheet question step-ease-feel); zombie-mob-calls back with its coder for review 1's 2 Musts
 - 2026-12-15 drive: owner-gates sheet answered and applied: closed step-ease-snap, predict-walk, avatar, devtools-keys, devtools-tracer; demo servers restarted on e7bcce83; scenarios timer enabled (first run 2026-12-16 03:00); four backlog items noted
+- 2026-12-15 drive: started U-SVEQKD4CSPDNIAFD dead-link-place from B-QDQDREYDYFAKGPN6 (owner chose spare places)
