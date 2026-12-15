@@ -187,20 +187,19 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
     - the night phases still pass.
   - **Measured run:** `scenario-world` as in task 1 (20261214T001446Z on the reference machine, STATE Evidence). `mork.test:hunter` omits `wander` (`content/packs/mork.test.ts`) so the night, allocation, and noon `hunt` phases stay isolated; the noon `hunt` phase chases eight lit players, covering `WanderState`'s footprint and chasing `jump_clears_step` while closing and leaving idle `WanderState::step_intent` unmeasured there.
 
-- [ ] **4. Retire the direct mob calls** (absorbs B-TMKXP2T44GQ4IJ27). The bench still steers actors directly. That contract belongs to the server now.
-  - `mork_core_actor_set_motion`, `_start_attack`, `_start_flinch` and `_set_head_yaw` leave the public header.
-  - The crowd bench (`client/src/crowd.c`) gets its mobs by the remote path, and `capi/tests/c_api.rs` follows.
-  - This is a C API contract change, so the lead decides whether it stays in this slice or becomes its own unit.
+- [x] **4. Retire the direct mob calls** (absorbs B-TMKXP2T44GQ4IJ27; task/zombie-mob-calls, U-ALCI4C4HAUBSCBFS, merged at d09d5e41). A client steers no table actor: that contract is the server's.
+  - The bench's crowd moved into the core (`capi/src/crowd.rs`, stood by `mork_core_crowd_stand`), since the remote path carries no head yaw, flinch or attack and at most 31 actors (D-SMS3YQGY5HXLLELU).
+  - The C API's actor calls (`mork_core_actor_spawn`, `_despawn`, `_set_motion`, `_start_attack`, `_start_flinch`, `_set_head_yaw`) are retired; `capi/tests/c_api.rs` follows.
   - **Done when:**
     - `client/approved-headers.txt` and the C tests pass without the calls;
     - the crowd bench still runs.
-  - **Measured run:** the crowd bench's frame time before and after, through the deploy on the reference machine; it must not regress.
+  - **Measured run:** crowd 128 and 256 through the deploy on the reference machine, before and after: no regression (the task's Evidence).
 
 - [ ] **5. The owner's verdict.** The owner plays the demo server at night with and without a glowstick.
   - **Done when:** the owner says it hunts (criterion 3). The feel values are retuned in content from their notes.
 
 ## Children
-Task 1's implementation, measurements and demo hand-off (step 8) are shipped and deployed, task 2 is merged on main (6b71c473), and task 3 is merged on main (78aaf23b) with both demo servers moved to it on fresh worlds. Task 4 is next; the owner's judgement is task 5, not a substitute for task 4.
+Task 1's implementation, measurements and demo hand-off (step 8) are shipped and deployed, task 2 is merged on main (6b71c473), task 3 is merged on main (78aaf23b) with both demo servers moved to it on fresh worlds, and task 4 is merged on main (d09d5e41). The owner's judgement, task 5, is what remains.
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
