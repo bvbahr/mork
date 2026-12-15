@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
-    MAX_THREADS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting,
-    held_key, key_code, reach_chunks, validate_entry_key, within,
+    MAX_THREADS, MORK_MAX_ACTOR_KINDS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between,
+    chunks_in_reach, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
@@ -127,6 +129,10 @@ pub struct ClientWorldContent {
     /// The kind every one of `actors` is, keyed as in `actors.json`; null mixes the kinds. A
     /// scenario that shows one kind names it.
     pub actor_kind: Option<String>,
+    /// How many of `actors` are of each kind, keyed as in `actors.json`, when the crowd's mix is stated by kind
+    /// rather than drawn: the counts then add up to `actors`, and no `actor_kind` is named. Empty for a crowd of one
+    /// kind or a uniform mix.
+    pub actor_counts: BTreeMap<String, u32>,
     /// How many players' actors, the client's own among them, the table has room for beyond `actors`.
     pub remote_actors: u32,
     /// How the players' actors follow the server, the client's own too unless it is seen from its eyes,
@@ -187,6 +193,24 @@ impl ClientWorldContent {
                 self.resident_chunks(),
                 self.columns(),
             ));
+        }
+        Ok(())
+    }
+
+    /// The counts by kind add up to the crowd, and name no kind beside them.
+    fn validate_actor_counts(&self) -> Result<(), String> {
+        if self.actor_counts.is_empty() {
+            return Ok(());
+        }
+        for key in self.actor_counts.keys() {
+            validate_entry_key("world.actor_counts", key)?;
+        }
+        if self.actor_kind.is_some() {
+            return Err("world.actor_counts and world.actor_kind both say what kind the crowd is".to_owned());
+        }
+        let total: u64 = self.actor_counts.values().map(|&count| u64::from(count)).sum();
+        if total != u64::from(self.actors) {
+            return Err(format!("world.actor_counts add up to {total}, not to world.actors {}", self.actors));
         }
         Ok(())
     }
@@ -734,6 +758,7 @@ impl Content for ClientContent {
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
+        self.world.validate_actor_counts()?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         at_least("visit.ticks", self.visit.ticks, 1)?;
@@ -756,6 +781,9 @@ pub struct ClientReferences {
     pub place_block: MorkBlockId,
     /// The kind the client's crowd is, `None` for a mix (`ClientContent::actor_kind`).
     pub actor_kind: Option<u8>,
+    /// How many of the client's crowd are of each kind, by kind number, when the crowd's mix is stated by kind
+    /// (`ClientContent::actor_counts`); all zero otherwise.
+    pub actor_counts: [u32; MORK_MAX_ACTOR_KINDS],
 }
 
 impl ClientContent {
@@ -765,6 +793,7 @@ impl ClientContent {
         Ok(ClientReferences {
             place_block: self.place_block(shared.blocks())?,
             actor_kind: self.actor_kind(shared.actors())?,
+            actor_counts: self.actor_counts(shared.actors())?,
         })
     }
 
@@ -789,6 +818,19 @@ impl ClientContent {
             })
             .transpose()
     }
+
+    /// How many of the client's crowd are of each kind of `actors`, by kind number; all zero when the mix is not
+    /// stated by kind.
+    pub fn actor_counts(&self, actors: &ActorsContent) -> Result<[u32; MORK_MAX_ACTOR_KINDS], String> {
+        let mut counts = [0; MORK_MAX_ACTOR_KINDS];
+        for (key, &count) in &self.world.actor_counts {
+            let kind = actors
+                .kind_number(key)
+                .ok_or_else(|| format!("world.actor_counts {key} is not one of the actor kinds"))?;
+            counts[usize::from(kind)] = count;
+        }
+        Ok(counts)
+    }
 }
 
 #[cfg(test)]
@@ -807,7 +849,8 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
-                           "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
+                           "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
+                           "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
@@ -1194,6 +1237,30 @@ mod tests {
         assert_eq!(of_kind(Some(&actors.player)), Ok(Some(actors.player_kind())));
         assert!(of_kind(Some("t:nobody")).is_err(), "no kind is keyed so");
         assert!(of_kind(Some("not a key")).is_err());
+    }
+
+    #[test]
+    fn the_counts_by_kind_add_up_to_the_crowd_and_are_of_kinds_that_exist() {
+        let base_client = ClientContent::load(&base()).expect("the base client content loads");
+        let actors = super::super::tests_support::base_shared().actors;
+        let player = actors.player.clone();
+        let counted = |actors_in_all: u32, kind: Option<&str>, counts: &[(&str, u32)]| {
+            let world = ClientWorldContent {
+                actors: actors_in_all,
+                actor_kind: kind.map(str::to_owned),
+                actor_counts: counts.iter().map(|&(key, count)| (key.to_owned(), count)).collect(),
+                ..base_client.world.clone()
+            };
+            let content = ClientContent { world, ..base_client.clone() };
+            content.validate().and_then(|()| content.actor_counts(&actors))
+        };
+        assert_eq!(counted(5, None, &[]), Ok([0; MORK_MAX_ACTOR_KINDS]), "no counts, none by kind");
+        let found = counted(5, None, &[(&player, 5)]).expect("a crowd of players");
+        assert_eq!(found[usize::from(actors.player_kind())], 5);
+        assert_eq!(found.iter().sum::<u32>(), 5);
+        assert!(counted(6, None, &[(&player, 5)]).is_err(), "they add up to the crowd");
+        assert!(counted(5, Some(&player), &[(&player, 5)]).is_err(), "and name no one kind beside them");
+        assert!(counted(5, None, &[("t:nobody", 5)]).is_err(), "no kind is keyed so");
     }
 
     #[test]

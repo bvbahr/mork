@@ -32,13 +32,13 @@ use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view, mork_core_aim,
     mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest, mork_core_check_light,
     mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_decline_join,
-    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
-    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
-    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
-    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts,
+    mork_core_decline_join, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
+    mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -2404,6 +2404,7 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
     assert_eq!(content.habitus, shared.actors().habitus_table());
     assert_eq!(content.place_block, references.place_block);
     assert_eq!(content.actor_kind, references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from));
+    assert_eq!(content.actor_counts, references.actor_counts);
     let colour = shared.blocks().in_id_order().next().expect("a block").1.colour;
     let [r, g, b] = colour.map(|channel| f32::from(channel) / 255.0);
     assert_eq!(content.block_colours[1], [r, g, b, 1.0], "block 1's colour, opaque");
@@ -2817,6 +2818,24 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(stand(1, 0, null(), &raw mut side), MorkResult::BadArgument, "no corner");
     assert_eq!(stand(1, 0, &raw const at, null_mut()), MorkResult::BadArgument, "nowhere to say the side");
     assert_eq!(stand(3, 1, &raw const at, &raw mut side), MorkResult::NoRoom, "the table holds two");
+    let stand_counts = |counts: *const u32, kinds: u32, corner: *const MorkPosition, side: *mut f32| {
+        // SAFETY: the handle is live; the counts are a slice or null, and the other pointers references or null.
+        unsafe { mork_core_crowd_stand_counts(core, counts, kinds, corner, side) }
+    };
+    let counted = |counts: &[u32], corner: *const MorkPosition, side: *mut f32| {
+        stand_counts(counts.as_ptr(), u32::try_from(counts.len()).expect("a few"), corner, side)
+    };
+    assert_eq!(counted(&[1, 1, 1], &raw const at, &raw mut side), MorkResult::NoRoom, "counted, the table holds two");
+    assert_eq!(counted(&[1, 1], null(), &raw mut side), MorkResult::BadArgument, "no corner");
+    assert_eq!(counted(&[1, 1], &raw const at, null_mut()), MorkResult::BadArgument, "nowhere to say the side");
+    assert_eq!(stand_counts(null(), 0, &raw const at, &raw mut side), MorkResult::BadArgument, "no counts");
+    let mut past_the_kinds = vec![0; kinds as usize + 1];
+    past_the_kinds[kinds as usize] = 1;
+    assert_eq!(
+        counted(&past_the_kinds, &raw const at, &raw mut side),
+        MorkResult::BadArgument,
+        "a count of an unknown kind"
+    );
     assert_eq!(
         stand(2, MORK_ACTOR_KIND_MIXED, &raw const at, &raw mut side),
         MorkResult::Ok,

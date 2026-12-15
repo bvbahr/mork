@@ -43,8 +43,18 @@ bool actors_scene_assets(const Options *options, bool wanted, bool world, const 
     return true;
 }
 
-bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
-                       const MorkViewSettings *view, LightCheckShading check)
+/* The crowd the counts by kind add up to; the content bounds it. */
+static uint32_t counts_total(const uint32_t counts[static MORK_MAX_ACTOR_KINDS])
+{
+    uint32_t total = 0;
+    for (size_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
+        total += counts[kind];
+    }
+    return total;
+}
+
+bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const MorkContent *content,
+                       uint32_t remotes, const MorkViewSettings *view, LightCheckShading check)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
@@ -56,13 +66,21 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
     scene->lit_as = view;
     scene->check = check;
     scene->crowd_count = count;
-    scene->crowd_kind = kind;
+    actors_scene_rekind(scene, content);
+    uint32_t counted = counts_total(scene->crowd_counts);
+    if (scene->crowd_counted && counted != count) {
+        fprintf(stderr, "actors: the crowd's counts by kind add up to %" PRIu32 ", not to the crowd of %" PRIu32 "\n",
+                counted, count);
+        return false;
+    }
     return true;
 }
 
-void actors_scene_rekind(ActorsScene *scene, uint32_t kind)
+void actors_scene_rekind(ActorsScene *scene, const MorkContent *content)
 {
-    scene->crowd_kind = kind;
+    scene->crowd_kind = content->actor_kind;
+    memcpy(scene->crowd_counts, content->actor_counts, sizeof scene->crowd_counts);
+    scene->crowd_counted = counts_total(content->actor_counts) != 0;
 }
 
 /* The renderer is made to the table's palette row, which only a session's view gives. */
@@ -72,8 +90,11 @@ static bool start(ActorsScene *scene, MorkPosition corner)
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
         || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as,
                                scene->check)
-        || core_failed(mork_core_crowd_stand(scene->core, scene->crowd_count, scene->crowd_kind, &corner,
-                                             &scene->crowd_side),
+        || core_failed(scene->crowd_counted
+                           ? mork_core_crowd_stand_counts(scene->core, scene->crowd_counts, MORK_MAX_ACTOR_KINDS, &corner,
+                                                          &scene->crowd_side)
+                           : mork_core_crowd_stand(scene->core, scene->crowd_count, scene->crowd_kind, &corner,
+                                                   &scene->crowd_side),
                        "the crowd")) {
         return false;
     }
@@ -90,6 +111,11 @@ void actors_scene_report(const ActorsScene *scene)
     ActorsLoad load = actors_render_load(&scene->renderer);
     printf("actors: %" PRIu64 " drawn, %" PRIu64 " triangles, %" PRIu64 " bones\n", load.actors, load.triangles,
            load.bones);
+    for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
+        if (load.by_kind[kind] != 0) {
+            printf("actors: kind %" PRIu32 " drawn %" PRIu64 "\n", kind, load.by_kind[kind]);
+        }
+    }
 }
 
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,

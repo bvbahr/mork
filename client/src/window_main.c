@@ -220,7 +220,7 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     if (app.world) {
         terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
     }
-    actors_scene_rekind(&app.actors, app.host.content->actor_kind);
+    actors_scene_rekind(&app.actors, app.host.content);
     return true;
 }
 
@@ -276,7 +276,7 @@ static void init(void)
         return;
     }
     if ((crowd != 0 || remotes != 0)
-        && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content->actor_kind, remotes,
+        && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content, remotes,
                               &app.settings.view, check_shading(CHECK_DARKEN_ACTORS))) {
         app.actors_failed = true;
         sapp_quit();

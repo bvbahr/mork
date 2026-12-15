@@ -21,6 +21,9 @@ typedef struct ActorsScene {
     /* The crowd's size, and the kind every actor is, or MORK_ACTOR_KIND_MIXED for a mix of the core's kinds. */
     uint32_t crowd_count;
     uint32_t crowd_kind;
+    /* How many of the crowd are of each kind when the content states the mix by kind, and then `crowd_counted`. */
+    uint32_t crowd_counts[MORK_MAX_ACTOR_KINDS];
+    bool crowd_counted;
     /* The crowd grid's side in metres, once stood. */
     float crowd_side;
     /* The actors the session's table holds at most: the crowd and the players, this one among them. */
@@ -40,15 +43,16 @@ typedef struct ActorsScene {
    once the graphics context exists. */
 bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
 
-/* Holds a crowd of `count`, of `kind` (MorkContent::actor_kind), and `remotes` players the server
-   tells of, lit and fogged as `view` says, which must outlive the scene, and drawn as `check` says for
-   the light check. False, after saying why on stderr, when the actors overflow the session's count. */
-bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
-                       const MorkViewSettings *view, LightCheckShading check);
+/* Holds a crowd of `count`, of the mix `content` states (MorkContent::actor_kind or ::actor_counts),
+   and `remotes` players the server tells of, lit and fogged as `view` says, which must outlive the
+   scene, and drawn as `check` says for the light check. False, after saying why on stderr, when the
+   actors overflow the session's count, or when the crowd's counts by kind do not add up to `count`. */
+bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const MorkContent *content,
+                       uint32_t remotes, const MorkViewSettings *view, LightCheckShading check);
 
-/* Has the crowd, not yet stood, be of `kind` from now on, as once the client holds a server's
-   content. */
-void actors_scene_rekind(ActorsScene *scene, uint32_t kind);
+/* Has the crowd, not yet stood, be of the mix `content` states from now on, as once the client holds a
+   server's content. */
+void actors_scene_rekind(ActorsScene *scene, const MorkContent *content);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call stands
    them with their grid's low corner at `corner`. Then the core scripts the crowd over `dt` seconds
@@ -68,8 +72,8 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                        const BeamUniforms *beamed);
 
-/* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, when the
-   scene has started. */
+/* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, then
+   `actors: kind <k> drawn <n>` for each kind with any drawn, when the scene has started. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

@@ -76,9 +76,11 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                         const BeamUniforms *beamed);
 
-/* The load last uploaded: the actors drawn, the triangles their meshes hold, and the bones posed. */
+/* The load last uploaded: the actors drawn, in all and of each kind, the triangles their meshes hold,
+   and the bones posed. */
 typedef struct ActorsLoad {
     uint64_t actors;
+    uint64_t by_kind[MORK_MAX_ACTOR_KINDS];
     uint64_t triangles;
     uint64_t bones;
 } ActorsLoad;

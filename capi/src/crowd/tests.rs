@@ -11,7 +11,7 @@ use mork_core::actors::compose::{ActorInput, FigureInput};
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::content::SharedContent;
+use mork_core::content::{ClientContent, Local, SharedContent};
 
 const CORNER: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
 const FRAME: f32 = 1.0 / 60.0;
@@ -309,4 +309,105 @@ fn standing_and_scripting_the_crowd_allocate_nothing() {
         }
         assert_eq!(mork_test_support::thread_allocations() - before, 0);
     });
+}
+
+/// Counts for the base kinds: a handful of each of the first and the last, and none between.
+fn counts_over(rigs: &Rigs<'_>, first: u32, last: u32) -> Vec<u32> {
+    let mut counts = vec![0; rigs.kinds.len()];
+    counts[0] = first;
+    *counts.last_mut().expect("kinds") = last;
+    counts
+}
+
+#[test]
+fn a_crowd_stated_by_kind_stands_each_kind_as_counted_and_the_same_every_time() {
+    with_table(64, 1, |rigs, first, ours, _| {
+        with_table(64, 77, |rigs_again, second, theirs, _| {
+            let counts = counts_over(rigs, 37, 11);
+            let our_side = ours.stand_counts(first, rigs, &counts, &CORNER).expect("room");
+            let their_side = theirs.stand_counts(second, rigs_again, &counts, &CORNER).expect("room");
+            assert_eq!(our_side, their_side);
+            let mut found = vec![0; counts.len()];
+            for placed in ours.actors() {
+                found[placed.member.kind as usize] += 1;
+            }
+            assert_eq!(found, counts, "each kind's count is as counted");
+            assert_eq!(ours.actors().len(), 48);
+            for (ours, theirs) in ours.actors().iter().zip(theirs.actors()) {
+                assert_eq!(ours.member, theirs.member);
+                assert_eq!(first.position_of(ours.handle), second.position_of(theirs.handle));
+            }
+        });
+    });
+}
+
+#[test]
+fn a_counted_crowd_moves_as_the_mixed_one_of_its_count_and_mixes_its_kinds_through_the_grid() {
+    let columns = 7;
+    let mut remaining = Remaining::new(&[30, 0, 19]);
+    let counted: Vec<_> = (0..49).map(|index| Member::counted(index, columns, &mut remaining)).collect();
+    for (index, member) in (0..).zip(&counted) {
+        assert_eq!(Member { kind: 0, ..*member }, Member { kind: 0, ..Member::drawn(index, columns, 3, None) });
+    }
+    let leading = counted[..24].iter().filter(|member| member.kind == 0).count();
+    assert!((10..=20).contains(&leading), "the first half holds about its share of the kind: {leading}");
+}
+
+#[test]
+fn counts_of_kinds_the_rigs_lack_or_a_second_crowd_are_refused_and_the_table_is_left_as_it_was() {
+    with_table(8, 1, |rigs, table, crowd, _| {
+        let mut unknown = counts_over(rigs, 1, 0);
+        unknown.push(1);
+        assert_eq!(crowd.stand_counts(table, rigs, &unknown, &CORNER), Err(CrowdError::Actor(ActorError::UnknownKind)));
+        let too_many = counts_over(rigs, 5, 4);
+        assert_eq!(crowd.stand_counts(table, rigs, &too_many, &CORNER), Err(CrowdError::Actor(ActorError::Full)));
+        assert_eq!(crowd.stand_counts(table, rigs, &[u32::MAX, 1], &CORNER), Err(CrowdError::Actor(ActorError::Full)));
+        assert!(crowd.is_empty());
+        crowd.stand_counts(table, rigs, &counts_over(rigs, 3, 3), &CORNER).expect("room");
+        assert_eq!(crowd.stand_counts(table, rigs, &[1], &CORNER), Err(CrowdError::Stood));
+    });
+}
+
+#[test]
+fn standing_and_scripting_a_counted_crowd_allocate_nothing() {
+    with_table(64, 1, |rigs, table, crowd, _| {
+        let counts = counts_over(rigs, 40, 24);
+        let before = mork_test_support::thread_allocations();
+        crowd.stand_counts(table, rigs, &counts, &CORNER).expect("room");
+        for _ in 0..30 {
+            crowd.script(table, FRAME).expect("live actors");
+            table.pump(rigs, FRAME, CORNER, None).expect("a pump");
+        }
+        assert_eq!(mork_test_support::thread_allocations() - before, 0);
+    });
+}
+
+/// The kinds of the crowd the workload sets (`content/sets/trial.ts`) state, drawn as they are counted: the
+/// milestone's mobs and the one crowd doll by day, and by night the mobs alone, the second player being the doll.
+#[test]
+fn the_workload_sets_stand_the_crowd_the_milestone_counts() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base shared content");
+    let kind_of = |key: &str| usize::from(shared.actors().kind_number(key).expect("a kind of the set"));
+    let (zombie, doll) = (kind_of("mork.bestiary:zombie_1"), kind_of(&shared.actors().player));
+    for (set, zombies, dolls) in [
+        ("trial-crowd-d128", 126, 1),
+        ("trial-crowd-d128-night", 126, 0),
+        ("trial-crowd-d256", 254, 1),
+        ("trial-crowd-d256-night", 254, 0),
+    ] {
+        let client = ClientContent::load(&mork_test_support::content::compiled(set)).expect(set);
+        let counts = client.actor_counts(shared.actors()).expect(set);
+        let mut wanted = [0; MORK_MAX_ACTOR_KINDS];
+        (wanted[zombie], wanted[doll]) = (zombies, dolls);
+        assert_eq!(counts, wanted, "{set}");
+        assert_eq!(client.world.actors, zombies + dolls, "{set}");
+        with_table(256, 1, |rigs, table, crowd, _| {
+            crowd.stand_counts(table, rigs, &counts[..rigs.kinds.len()], &CORNER).expect("room");
+            let mut found = [0; MORK_MAX_ACTOR_KINDS];
+            for placed in crowd.actors() {
+                found[placed.member.kind as usize] += 1;
+            }
+            assert_eq!(found, wanted, "{set}");
+        });
+    }
 }

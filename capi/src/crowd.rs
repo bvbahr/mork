@@ -10,6 +10,7 @@ use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkPlacement, Table};
+use mork_core::content::MORK_MAX_ACTOR_KINDS;
 
 #[cfg(test)]
 mod tests;
@@ -80,15 +81,61 @@ struct Member {
     phase: f32,
 }
 
+/// What is left to place of a crowd stated by kind: each kind's count not yet drawn.
+struct Remaining {
+    left: [u32; MORK_MAX_ACTOR_KINDS],
+    total: u32,
+}
+
+impl Remaining {
+    fn new(counts: &[u32]) -> Self {
+        let mut left = [0; MORK_MAX_ACTOR_KINDS];
+        for (left, count) in left.iter_mut().zip(counts) {
+            *left = *count;
+        }
+        Self { left, total: left.iter().sum() }
+    }
+
+    /// The kind of the next actor, drawn from `share` of [0, 1) among those left: every kind comes out as often as
+    /// it was counted, in an order the draws make.
+    fn draw(&mut self, share: f32) -> u32 {
+        // The truncation is the draw: a share of those left, rounded down.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let mut ticket = ((share * self.total as f32) as u32).min(self.total.saturating_sub(1));
+        for (kind, left) in (0..).zip(&mut self.left) {
+            if ticket < *left {
+                *left -= 1;
+                self.total -= 1;
+                return kind;
+            }
+            ticket -= *left;
+        }
+        unreachable!("a ticket below the actors left falls in one kind's count")
+    }
+}
+
 impl Member {
     /// The `index`th of a crowd of `columns` a row, of `kind`, or of one of `kinds` kinds when that is `None`. The
     /// kind is drawn either way, so that a crowd of one kind moves as the mixed one of its count.
     fn drawn(index: u32, columns: u32, kinds: u32, kind: Option<u32>) -> Self {
+        Self::of_kind(index, columns, |share| {
+            // The truncation is the draw: a share of the kinds, rounded down.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+            let drawn = (share * kinds as f32) as u32;
+            kind.unwrap_or(drawn)
+        })
+    }
+
+    /// The `index`th of a crowd of `columns` a row whose kinds are counted: it moves as the mixed crowd's of that
+    /// index, and takes its kind from what `remaining` has left.
+    fn counted(index: u32, columns: u32, remaining: &mut Remaining) -> Self {
+        Self::of_kind(index, columns, |share| remaining.draw(share))
+    }
+
+    /// The `index`th of a crowd of `columns` a row, whose kind `pick` makes of the first share its index draws.
+    fn of_kind(index: u32, columns: u32, pick: impl FnOnce(f32) -> u32) -> Self {
         let mut state = 0x9e37_79b9_u32.wrapping_mul(index + 1);
-        // The truncation is the draw: a share of the kinds, rounded down.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-        let drawn = (uniform(&mut state) * kinds as f32) as u32;
-        let kind = kind.unwrap_or(drawn);
+        let kind = pick(uniform(&mut state));
         #[allow(clippy::cast_precision_loss)] // grid indices
         let (column, row) = ((index % columns) as f32, (index / columns) as f32);
         let x = (column + 0.5) * SPACING + between(&mut state, (-JITTER, JITTER));
@@ -146,12 +193,43 @@ impl<'a> Crowd<'a> {
         kind: Option<u32>,
         corner: &MorkPosition,
     ) -> Result<f32, CrowdError> {
-        if self.stood.is_some() {
-            return Err(CrowdError::Stood);
-        }
         let kinds = u32::try_from(rigs.kinds.len()).map_err(|_| ActorError::BadArgument)?;
         if kind.is_some_and(|kind| kind >= kinds) {
             return Err(ActorError::UnknownKind.into());
+        }
+        self.stand_members(table, rigs, count, corner, |index, columns| Member::drawn(index, columns, kinds, kind))
+    }
+
+    /// Stands a crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, in a placement
+    /// that is the same for the same counts, and returns the grid's side in metres. A count for a kind the rigs do not
+    /// have is an `UnknownKind`; the rest is as `stand`.
+    pub fn stand_counts(
+        &mut self,
+        table: &mut Table<'_>,
+        rigs: &Rigs<'_>,
+        counts: &[u32],
+        corner: &MorkPosition,
+    ) -> Result<f32, CrowdError> {
+        if counts.iter().skip(rigs.kinds.len()).any(|&count| count > 0) {
+            return Err(ActorError::UnknownKind.into());
+        }
+        let count = counts.iter().try_fold(0_u32, |sum, &count| sum.checked_add(count)).ok_or(ActorError::Full)?;
+        let mut remaining = Remaining::new(counts);
+        self.stand_members(table, rigs, count, corner, |index, columns| Member::counted(index, columns, &mut remaining))
+    }
+
+    /// Stands `count` actors on a grid whose low corner is `corner`, each as `member_of` draws the one of its index
+    /// and the grid's width in actors, and returns the grid's side in metres.
+    fn stand_members(
+        &mut self,
+        table: &mut Table<'_>,
+        rigs: &Rigs<'_>,
+        count: u32,
+        corner: &MorkPosition,
+        mut member_of: impl FnMut(u32, u32) -> Member,
+    ) -> Result<f32, CrowdError> {
+        if self.stood.is_some() {
+            return Err(CrowdError::Stood);
         }
         let wanted = usize::try_from(count).map_err(|_| ActorError::Full)?;
         if wanted > self.room.len() {
@@ -161,7 +239,7 @@ impl<'a> Crowd<'a> {
         #[allow(clippy::cast_precision_loss)] // a grid's side
         let side = columns as f32 * SPACING;
         for (done, (index, placed)) in (0..count).zip(&mut *self.room).enumerate() {
-            let member = Member::drawn(index, columns, kinds, kind);
+            let member = member_of(index, columns);
             let spawned = corner
                 .moved([member.at[0], 0.0, member.at[1]])
                 .ok_or(ActorError::BadArgument)

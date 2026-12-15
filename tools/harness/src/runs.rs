@@ -72,7 +72,7 @@ impl Run {
 }
 
 /// Every named run, in the order `bundle-run.sh --list` prints them. The 22 frame check and
-/// evidence runs and 13 of the frame measurements (`How::Frames`) run directly through
+/// evidence runs and 19 of the frame measurements (`How::Frames`) run directly through
 /// `harness run <name>` (`run/frame_run.rs`), as do the visit runs (`How::Visits`,
 /// `run/visit_run.rs`); the rest are `How::Script`: glue over the parts that run, which
 /// `the_script_runs_are_a_closed_list_that_draws_exactly_when_a_part_draws` holds to a closed list.
@@ -107,6 +107,10 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("frame-beam-near", &frame_run::FRAME_BEAM_NEAR),
     Run::measured_frames("frame-beam-glow-near", &frame_run::FRAME_BEAM_GLOW_NEAR),
     Run::measured_frames("crowd", &frame_run::CROWD),
+    Run::measured_frames("crowd-d128", &frame_run::CROWD_D128),
+    Run::measured_frames("crowd-d128-night", &frame_run::CROWD_D128_NIGHT),
+    Run::measured_frames("crowd-d256", &frame_run::CROWD_D256),
+    Run::measured_frames("crowd-d256-night", &frame_run::CROWD_D256_NIGHT),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::frames("pitch", &frame_run::PITCH),

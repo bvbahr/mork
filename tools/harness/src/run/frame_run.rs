@@ -507,6 +507,19 @@ pub const CROWD: FrameRun = FrameRun {
     ..BASE
 };
 
+/// `CROWD` over the horde milestone's D128 and D256 workloads (`content/sets/trial.ts`'s `workload`): the crowd's
+/// mobs by kind, a crowd doll of the player's kind and the bench's own doll, 128 and 256 drawn in all, by day. A run a
+/// workload, not one run with an argument, as deploy keeps one log folder a unit and run.
+pub const CROWD_D128: FrameRun = FrameRun { set: "trial-crowd-d128", arguments: Arguments::None, ..CROWD };
+pub const CROWD_D256: FrameRun = FrameRun { set: "trial-crowd-d256", arguments: Arguments::None, ..CROWD };
+
+/// The workloads by night, carrying lights in view: a headless player joins first with the spawn kit's glowstick in
+/// hand and takes the crowd doll's place, and the bench's own player holds the flashlight.
+pub const CROWD_D128_NIGHT: FrameRun =
+    FrameRun { set: "trial-crowd-d128-night", seats: &[IDLE], client_args: HAND_1, ..CROWD_D128 };
+pub const CROWD_D256_NIGHT: FrameRun =
+    FrameRun { set: "trial-crowd-d256-night", seats: &[IDLE], client_args: HAND_1, ..CROWD_D256 };
+
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
@@ -1368,6 +1381,19 @@ mod tests {
         SHELL_SEATS.iter().enumerate().map(|(index, seat)| each(index, seat)).collect()
     }
 
+    /// A crowd workload's run: a window on `set` that does not wait for the refresh, a seat for each of `seats` (a
+    /// night's glowstick carrier, who takes no argument) and the flashlight in the bench's own hand when it has any.
+    fn workload(set: &'static str, seats: &[&str]) -> Spelled {
+        let night = !seats.is_empty();
+        Spelled {
+            length: Length::Window,
+            sync: Sync::Unsynced,
+            seats: seats.iter().map(|&seat| seat.to_owned()).collect(),
+            client_args: if night { "--hand 1".into() } else { String::new() },
+            ..Spelled::standing(set)
+        }
+    }
+
     #[test]
     fn all_measured_frame_run_definitions_match_their_specification() {
         let players = |set| Spelled {
@@ -1385,6 +1411,10 @@ mod tests {
         let beams = |set| Spelled { seats: shell_seats(|_, seat| format!("{seat} --hand 1")), ..beam(set, "1") };
         let expected = [
             ("frame", Spelled { arguments: Arguments::TicksSet, ..Spelled::standing("base") }),
+            ("crowd-d128", workload("trial-crowd-d128", &[])),
+            ("crowd-d256", workload("trial-crowd-d256", &[])),
+            ("crowd-d128-night", workload("trial-crowd-d128-night", &[""])),
+            ("crowd-d256-night", workload("trial-crowd-d256-night", &[""])),
             (
                 "dig",
                 Spelled {

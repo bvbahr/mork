@@ -417,6 +417,7 @@ ActorsLoad actors_render_load(const ActorsRenderer *renderer)
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         uint64_t rows = renderer->drawn[kind].rows;
         load.actors += rows;
+        load.by_kind[kind] = rows;
         /* Three indices a triangle. */
         load.triangles += rows * (renderer->index_counts[kind] / 3);
         load.bones += rows * renderer->bones[kind];

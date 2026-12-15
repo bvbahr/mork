@@ -50,7 +50,7 @@ Out:
   - the comparable bogling bench unchanged (D-SMS3YQGY5HXLLELU's comparability).
 - **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, answered 2026-12-15): calls 1 (256 in view) and 3 (a glowstick and a flashlight at night) are the defaults; call 2 is zombie-only, so D128 is 126 zombie_1 and D256 254, each with a crowd doll of the player's kind and the bench's own doll. How LOD meshes are derived is delegated; the owner judges their look in play.
 - **Budgets** (D-CBCY4M2MH23FPM7A, the reference machine, powersave): GPU p99 14 ms with actors 4 ms; main-thread p99 8 ms; no system over 3 ms in any frame.
-- **Runs, named up front** (one serial queue on the reference machine, shared with slice/told): `mise run deploy U-OU57ZJ47QSKW2V25 crowd` at D128 and D256, by day and at night, after each step; `trial-actors` for the comparable bogling bench; `world` for the isolated pump bench (`actors_pump::bench`) when the spikes are investigated.
+- **Runs, named up front** (one serial queue on the reference machine, shared with slice/told): `mise run deploy U-OU57ZJ47QSKW2V25 <run>` for `crowd-d128`, `crowd-d128-night`, `crowd-d256` and `crowd-d256-night` after each step (plain `crowd` is the bogling bench); `trial-actors` for the comparable bogling bench; `world` for the isolated pump bench (`actors_pump::bench`) when the spikes are investigated.
 - **Absorbed backlog:**
   - B-H4A3HQP4RZLBSDJG (Origin, below): its candidates, biggest first.
   - B-YQYKVBXID4UQALRM: cut the composer's cycles per actor; profile posing in `core/src/actors/` and palette assembly, measured against the `actors` trial and the spikes. Every cut raises the actors' limit in proportion: about 330 actors by p50 and 256 by worst frame at the floor clock.
@@ -70,12 +70,12 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 1a, a count per kind in the crowd's content, can start now; calls 1 to 3 are answered, so nothing waits on the owner.
+Step 2a, the LOD derivation in DESIGN.md. The baseline of step 1 is in Evidence: D256 is over the 4 ms actors share (4.71 and 4.72 ms with the upload), so mesh LOD is the way down.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 1a: the crowd's content states a count per kind (client.json world.actor_counts, adding up to world.actors); capi/src/crowd.rs stands it by exact selection sampling, in placement and draws the same for the same counts, allocating nothing. Crowd module tests: each kind's standing count matches its content, the four workload sets (126+1 and 254+1 zombie_1 and doll by day, the zombies alone by night) stand as the milestone counts, standing and scripting a counted crowd allocate nothing; the bogling bench's draw tests (the_draw_is_the_one_the_client_made and the single-kind and uniform-mix forms) pass unchanged. Per-kind drawn counts are reported by the client as 'actors: kind <k> drawn <n>'.
+- 1b: the zombie-only workloads (126 and 254 zombie_1 plus two dolls, drawn 128 and 256, per-kind drawn counts as the content states; by night the seat's glowstick and the client's flashlight in view, 'crowd' viewpoint shot kept), reference machine, build 9adb2f33ab, p99 ms: D128 day gpu 6.39 (actors 2.48, frame cpu 2.85, actors-pump 1.29, max 1.38); D128 night gpu 8.10 (actors 2.46, cpu 2.88, pump 1.38, max 1.61); D256 day gpu 8.96 (actors 4.53, cpu 4.22, pump 2.50, max 2.92); D256 night gpu 10.59 (actors 4.54, cpu 4.22, pump 2.53, max 2.55). The actors GPU share is gpu-actors plus gpu-upload p99 (tools/harness/src/trial/logs.rs): D128 day 2.606 and night 2.585 ms; D256 day 4.708 and night 4.722 ms. D128 holds every limit; D256 is about 0.72 ms over the 4 ms share by day and by night, its total gpu and main CPU within budget. trial-actors (bogling bench, unchanged) beside them: 64 and 128 held in their one run each, 256 in all three of its runs (3.9 ms of the share); 384 broke in all three of its runs and 512 in its one, on the share and system.max.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -89,3 +89,5 @@ Step 1a, a count per kind in the crowd's content, can start now; calls 1 to 3 ar
 - 2026-12-15 initialized
 - 2026-12-15 absorbed B-YQYKVBXID4UQALRM and B-Y2USTBOURUFGQ3NX whole; their code was checked to exist; scope, constraints and PLAN.md from the milestone's PLAN.md slice 2
 - 2026-12-15 phase initialize → execute
+- 2026-12-15 1a: a count per kind in the crowd's content
+- 2026-12-15 1b: night visit with carried lights; zombie-only workloads measured at D128 and D256, day and night (owner's call 2)

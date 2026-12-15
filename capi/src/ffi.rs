@@ -1016,6 +1016,38 @@ pub unsafe extern "C" fn mork_core_crowd_stand(
     }
 }
 
+/// Stands the client's own crowd as `mork_core_crowd_stand` does, of `counts[kind]` actors of each of the `kinds`
+/// kinds `counts` points to (`MorkContent::actor_counts`), in a placement that is the same for the same counts, so
+/// that each kind comes out as counted. `MorkResult_BadArgument` also for a null `counts` or a count for a kind the
+/// content does not have.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `counts` null or valid for reads of `kinds` numbers;
+/// `corner` null or valid; `side` null or valid for a write.
+#[must_use = "an error means no crowd was stood"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_crowd_stand_counts(
+    core: *mut MorkCore,
+    counts: *const u32,
+    kinds: u32,
+    corner: *const MorkPosition,
+    side: *mut f32,
+) -> MorkResult {
+    if side.is_null() || counts.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, `counts`, `corner` and `side`.
+    unsafe {
+        with_actors(core, |actors| {
+            let Some(corner) = corner.as_ref() else {
+                return MorkResult::BadArgument;
+            };
+            let counts = std::slice::from_raw_parts(counts, kinds as usize);
+            deliver(side, actors.stand_crowd_counts(counts, corner))
+        })
+    }
+}
+
 /// Advances every actor by `dt` seconds and composes the frame's view relative to `camera`.
 /// With `first_person`, the player's own actor is drawn as seen from that eye, which the camera looks
 /// out from: it faces the eye's yaw and looks along its pitch, its body stands below the eye, and what

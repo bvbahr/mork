@@ -80,10 +80,13 @@ pub struct MorkContent {
     pub kit_slots: u8,
     /// The number of the kind every one of the client's own actors is, or `MORK_ACTOR_KIND_MIXED`.
     pub actor_kind: u32,
+    /// How many of the client's own actors are of each kind, by kind number, when the content states the mix by kind;
+    /// all zero otherwise.
+    pub actor_counts: [u32; MORK_MAX_ACTOR_KINDS],
 }
 
 impl MorkContent {
-    fn of(shared: &SharedContent, references: ClientReferences) -> Self {
+    fn of(shared: &SharedContent, references: &ClientReferences) -> Self {
         let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
         // Air is id 0, so the blocks in id order fill from 1.
         for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(shared.blocks().in_id_order()) {
@@ -99,6 +102,7 @@ impl MorkContent {
             place_block: references.place_block,
             kit_slots: shared.items().kit_slots,
             actor_kind: references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
+            actor_counts: references.actor_counts,
         }
     }
 }
@@ -199,7 +203,7 @@ impl ContentFiles {
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds.
     fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
-        let content = arena.place(MorkContent::of(&self.shared, self.references))?;
+        let content = arena.place(MorkContent::of(&self.shared, &self.references))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
         let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
@@ -475,14 +479,26 @@ impl Actors {
     /// as the table holds.
     pub fn stand_crowd(&mut self, count: u32, kind: u32, corner: &MorkPosition) -> Result<f32, MorkResult> {
         let kind = (kind != MORK_ACTOR_KIND_MIXED).then_some(kind);
+        self.with_crowd(|crowd, table, rigs| crowd.stand(table, rigs, count, kind, corner))
+    }
+
+    /// Stands the crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, and returns the
+    /// grid's side in metres. One crowd a session, of at most as many actors as the table holds.
+    pub fn stand_crowd_counts(&mut self, counts: &[u32], corner: &MorkPosition) -> Result<f32, MorkResult> {
+        self.with_crowd(|crowd, table, rigs| crowd.stand_counts(table, rigs, counts, corner))
+    }
+
+    /// What `stand` makes of the crowd, the table and the kinds' rigs, once the session has them.
+    fn with_crowd(
+        &mut self,
+        stand: impl FnOnce(&mut Crowd<'static>, &mut Table<'static>, &Rigs<'static>) -> Result<f32, CrowdError>,
+    ) -> Result<f32, MorkResult> {
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         match (rigs, self.table.as_mut(), self.crowd.as_mut()) {
-            (Some(rigs), Some(table), Some(crowd)) => {
-                crowd.stand(table, rigs, count, kind, corner).map_err(|error| match error {
-                    CrowdError::Stood => MorkResult::BadState,
-                    CrowdError::Actor(error) => error.into(),
-                })
-            }
+            (Some(rigs), Some(table), Some(crowd)) => stand(crowd, table, rigs).map_err(|error| match error {
+                CrowdError::Stood => MorkResult::BadState,
+                CrowdError::Actor(error) => error.into(),
+            }),
             _ => Err(MorkResult::BadState),
         }
     }

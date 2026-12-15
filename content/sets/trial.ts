@@ -3,7 +3,8 @@
 // `measure`): it opens once the view distance is whole and meshed and the warm-up has passed, and closes after the
 // window and the least frames, whichever is later, or at the longest, short. The viewpoint's hold is within the
 // warm-up, so its shot is drawn before the window opens.
-import { change, type Changes } from '../lib/overlay.ts';
+import { added, change, type Changes } from '../lib/overlay.ts';
+import { ids } from '../packs.ts';
 import base from './base.content.ts';
 
 const measure = { warmup_ms: 3000, window_ms: 20000, least_frames: 1200, longest_ms: 60000 };
@@ -28,6 +29,43 @@ function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base>) {
 export const actors = trialSet({ name: 'crowd', eye_m: [-14, 40, -14], target_m: [21, 9, 21] }, {
   'client.json': { world: { actors: 256, actor_kind: 'mork.bestiary:bogling' } },
 });
+
+// The horde milestone's D128 and D256 workloads, drawn through the crowd (`harness run crowd-d128` and the like): the
+// crowd's zombies (the owner's call: zombie-only), one crowd doll of the player's kind, and the bench's own doll, 128
+// and 256 drawn in all. The crowd stands on its grid as the actors trial's does and is framed whole from above one
+// corner, the viewpoint following the grid's side, 2.6 m an actor (capi/src/crowd.rs).
+const zombieKind = `${ids.bestiary}:zombie_1`;
+const dollKind = `${ids.body}:player`;
+
+// The workload's viewpoint over a grid of `columns` actors a row.
+function framing(columns: number): Viewpoint {
+  const middle = (columns * 2.6) / 2;
+  return {
+    name: 'crowd',
+    eye_m: [middle - 35, 40, middle - 35],
+    target_m: [middle, 9, middle],
+  };
+}
+
+// By night the world starts at midnight and the crowd's doll is a second player instead, which joins the bench first
+// and carries the spawn kit's glowstick in view, beside the bench's own flashlight (the run's `--hand 1`): the two dolls
+// stand in the crowd's grid, 4 m apart, so the drawn counts are the day's.
+export function workload(zombies: number, columns: number, night: boolean) {
+  const counts = {
+    [zombieKind]: added(zombies),
+    ...(night ? {} : { [dollKind]: added(1) }),
+  };
+  const actors = zombies + (night ? 0 : 1);
+  return trialSet(framing(columns), {
+    'client.json': { world: { actors, actor_counts: counts } },
+    ...(night
+      ? {
+          'time.json': { day: { start_hour: 0 } },
+          'server.json': { players: { spawn_x: 24, spawn_z: 24, spawn_spacing_voxels: 8 } },
+        }
+      : { 'time.json': { day: { start_hour: 12 } } }),
+  });
+}
 
 // The view trial's rung of `metres` on the ground: the client sees that far and the server lets it, 48 m up and
 // down throughout (D-CBCY4M2MH23FPM7A's), the coarse rings and the fog scaled with it as the base set's are to

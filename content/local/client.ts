@@ -13,6 +13,8 @@ export default {
     actors: 0,
     // A crowd mixes every kind; a scenario of one kind names it here.
     actor_kind: null as string | null,
+    // Or a count a kind, which adds up to `actors`: a crowd of the mix a workload names.
+    actor_counts: {} as Record<string, number>,
     remote_actors: 16,
     remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
     mesh_pages_per_column: [72, 21, 13],
