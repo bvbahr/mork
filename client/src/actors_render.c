@@ -21,9 +21,10 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    light at its level in its colour, through the terrain's light curve, the picture taking the
    sources' brightest channel by channel as the terrain does (CARRIED_GLSL's `carried_tint`). So it
    is never below the sim at any voxel of its body: in a cave as dark as the cave, under the moon
-   moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
-   fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
-   farther than those eight is passed over unread. A beam lights the fragment's own point, walked to
+   moonlit, beside a glowstick lit by it. A carried light is the blend of the grid's lattice points
+   at the corners of the voxel the fragment is in, each at least as bright as that voxel, so the
+   fragment is never below it; a light whose lit voxels are all farther than those eight points is
+   passed over unread. A beam lights the fragment's own point, walked to
    through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off. The sun's and the sky's shares shade that light
    by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
    black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
@@ -38,19 +39,18 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "uniform vec4 curve;\n"                                                                                            \
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(                   \
         MORK_CHUNK_EDGE_VOXELS) ");\n"                                                                                 \
-    /* The level of light `i` at `p`, in voxels from its grid's lowest corner. */                                     \
+    /* The level of light `i` at `p`, in voxels from its grid's lowest corner: the blend of the lattice   \
+       points at the corners of the voxel it is in. */                                                                 \
     "float carried_at_point(int i, vec3 p) {\n"                                                                        \
-    "  vec3 q = p - 0.5;\n"                                                                                            \
-    "  ivec3 b = ivec3(floor(q));\n"                                                                                   \
-    "  vec3 f = q - vec3(b);\n"                                                                                        \
+    "  ivec3 b = ivec3(floor(p));\n"                                                                                   \
+    "  vec3 f = p - vec3(b);\n"                                                                                        \
     "  float c[8];\n"                                                                                                  \
     "  for (int k = 0; k < 8; k++) {\n"                                                                                \
     "    c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));\n"                                         \
     "  }\n"                                                                                                            \
     "  float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);\n"                                            \
     "  float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);\n"                                           \
-    "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                          \
-    "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                        \
+    "  return mix(low, high, f.y);\n"                                                                                  \
     "}\n"                                                                                                              \
     "vec3 lit(vec3 albedo, vec3 n, vec3 seen, float sky_light_level, float block_level) {\n"                           \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
@@ -66,8 +66,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"                                          \
     "      run = 0.0;\n"                                                                                                \
     "    }\n"                                                                                                          \
-    /* The eight voxels read lie within three of the one the point is in along the axes, and the     \
-       middle of that one within one and a half of the point. */                                     \
+    /* The eight lattice points read lie within three of the point along the axes together, and a      \
+       point is up to one and a half farther from the grid's centre than `carried_reach` counts it. */ \
     "    vec3 off = abs(p - carried_reach[i].xyz);\n"                                                                  \
     "    if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {\n"                                                    \
     "      continue;\n"                                                                                                \

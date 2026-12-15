@@ -22,7 +22,7 @@ use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
-    carried_corner, grid_index, perceived, perceived_with,
+    carried_corner, lattice_index, perceived, perceived_with,
 };
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -197,7 +197,7 @@ impl<'a> LightCheck<'a> {
             let [x, y, z] = [v.x - corner.x, v.y - corner.y, v.z - corner.z];
             if [x, y, z].iter().all(|&d| (0..side).contains(&d)) {
                 let grid = &self.grids[at * CARRIED_LIGHT_BYTES..];
-                most.max(grid[grid_index(x as usize, y as usize, z as usize)])
+                most.max(grid[lattice_index(x as usize, y as usize, z as usize)])
             } else {
                 most
             }
@@ -377,7 +377,9 @@ impl Replica {
                 check.actor_box.lay(n, |index| width.block(bytes, index), table);
             }
             let at = check.carriers * CARRIED_LIGHT_BYTES;
-            check.actor_box.carried(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
+            // The voxels' own levels, which the published lattice has folded into its points: what the
+            // picture is judged against is the sim's.
+            check.actor_box.carried_voxels(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
             check.corners[check.carriers] = carried_corner(job.eye);
             check.carriers += 1;
         }

@@ -119,12 +119,14 @@ static const char *const TERRAIN_VS =
    colours are given in linear terms, converted once (`light_of`); the target is sRGB.
 
    Each carried light whose grid meets the view is a source of its own, at its level and in its
-   colour (D-POPK6KKQKG2YHS3Z). A face of every voxel lights each corner of
-   its square from the brightest of the grid's four voxels in front around that corner, as the mesh
-   lights its corners, and blends the four corners across the square (task/night-tune DESIGN): every
-   corner holds the voxel in front, so the face is never below the sim there, and the light is
-   continuous from square to square, fading out across the voxel past the last one lit. That costs
-   nine reads of a light's grid. A coarse face takes the brighter of the cells pooled at its step
+   colour (D-POPK6KKQKG2YHS3Z). A light's grid is published as a lattice of its voxels' corners, each
+   point the brightest of the eight voxels around it (task/corner-grid). A face of every voxel blends
+   the four points at the corners of its square across it (task/night-tune DESIGN): every point holds
+   the voxel in front, so the face is never below the sim there, and the light is continuous from
+   square to square, fading out across the voxel past the last one lit. That costs four reads of a
+   light's grid. The points are the mesh's corners, but for the voxels behind the face, which a
+   carried grid lights only where open air lies past a slab's edge: there the light spills up to a
+   voxel past the edge, brighter only. A coarse face takes the brighter of the cells pooled at its step
    that it and the voxels in front of it lie in, which hold every voxel its mesh lit it from. A
    point on the edge between two squares of a face, as where a floor meets a wall, takes the voxels
    in front of both: on a face of every voxel through the corners the squares share, on a coarse one
@@ -179,16 +181,19 @@ static const char *const TERRAIN_FS =
     "  int coarse = int(v_block >> 16);\n"
     "  int edge = 1 << coarse;\n"
     /* The voxel in front of the face's square the point is in, and how far across the square it is:
-       a square of every voxel blends its four corners from the nine voxels in front around it. */
+       a square of every voxel blends the lattice points at its four corners. */
     "  vec3 r = p + out_of;\n"
     "  ivec3 square = ivec3(floor(r));\n"
     "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
     "  du[ua] = 1;\n"
     "  dv[va] = 1;\n"
-    /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
-       together, and the middle of that voxel within two voxels of the point. */
-    "  float margin = float(3 * edge) + 2.5;\n"
+    /* What a fine face reads lies within two voxels of the point along the axes together, a voxel on
+       each of the face's two, and a lattice point is up to one and a half voxels farther from the
+       middle of the grid's centre voxel than `carried_reach` counts it. A coarse face reads cells
+       within three cell edges of the voxel in front along the axes together, and the middle of that
+       voxel is within two voxels of the point. */
+    "  float margin = coarse == 0 ? 4.0 : float(3 * edge) + 2.5;\n"
     "  float brightest = 0.0, run = 0.0;\n"
     /* The light's index, the same in every fragment, so a light's uniforms are read once for many;
        a run's end is the light before it of another colour, gathered at nothing where nothing lit. */
@@ -204,13 +209,11 @@ static const char *const TERRAIN_FS =
     "    ivec3 corner = carried_at[i].xyz;\n"
     "    float level;\n"
     "    if (coarse == 0) {\n"
-    "      ivec3 b = square - corner - du - dv;\n"
-    "      float m[9];\n"
-    "      for (int k = 0; k < 9; k++) {\n"
-    "        m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);\n"
-    "      }\n"
-    "      float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));\n"
-    "      float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));\n"
+    /* The lattice points at the square's four corners, on the face's plane. */
+    "      ivec3 at = square - corner;\n"
+    "      at[axis] += (v_face & 1u) == 1u ? 0 : 1;\n"
+    "      float c00 = carried_cell(i, 0, at), c10 = carried_cell(i, 0, at + du);\n"
+    "      float c01 = carried_cell(i, 0, at + dv), c11 = carried_cell(i, 0, at + du + dv);\n"
     "      level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);\n"
     "    } else {\n"
     /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */

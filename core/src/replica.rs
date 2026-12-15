@@ -3552,15 +3552,16 @@ mod tests {
         replica.light_slots().map(|view| (view.id, view.incarnation, view.carried)).collect()
     }
 
-    /// The level a published carried light gives the voxel `at` of its grid.
+    /// The level a published carried light gives the lattice point at the lowest corner of voxel `at`:
+    /// the brightest of the eight voxels around the point.
     #[allow(unsafe_code)]
-    fn grid_at(view: &LightSlotView, at: VoxelPos) -> u8 {
-        use crate::world::light::{CARRIED_GRID_SIDE, grid_index};
+    fn lattice_at(view: &LightSlotView, at: VoxelPos) -> u8 {
+        use crate::world::light::{CARRIED_LATTICE_SIDE, lattice_index};
         let corner = view.carried.corner;
         let [x, y, z] = [at.x - corner.x, at.y - corner.y, at.z - corner.z]
-            .map(|c| usize::try_from(c).ok().filter(|&c| c < CARRIED_GRID_SIDE).expect("in the grid"));
+            .map(|c| usize::try_from(c).ok().filter(|&c| c < CARRIED_LATTICE_SIDE).expect("in the lattice"));
         // SAFETY: a published light's bytes are whole until the next pump.
-        unsafe { view.bytes.add(grid_index(x, y, z)).read() }
+        unsafe { view.bytes.add(lattice_index(x, y, z)).read() }
     }
 
     /// A voxel of the chunk at the origin with open air four voxels up from it, and beside it on +x
@@ -3586,8 +3587,10 @@ mod tests {
         advance_until(&mut replica, "the light published", |replica| !published(replica).is_empty());
         let view = replica.light_slots().next().expect("published");
         assert_eq!((view.id, view.carried.level, view.carried.corner), (3, 8, carried_corner(walker.eye)));
-        assert_eq!(grid_at(&view, walker.eye), 8, "full at the eye");
-        assert_eq!(grid_at(&view, VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z)), 7);
+        assert_eq!(lattice_at(&view, walker.eye), 8, "full at the eye");
+        // The point two voxels along touches the voxel past the eye's, which is lit by one less, and
+        // none brighter.
+        assert_eq!(lattice_at(&view, VoxelPos::new(walker.eye.x + 2, walker.eye.y, walker.eye.z)), 7);
         assert!(replica.actor_light(3, 1).is_some(), "the actor light found with it");
         assert_eq!(replica.light_changes(), (1, 1));
         assert!(!replica.light_slots_taken(2), "a change not yet made cannot be taken");
@@ -3604,7 +3607,7 @@ mod tests {
         });
         let view = replica.light_slots().next().expect("published");
         assert_ne!(view.carried.buffer, first.buffer, "written beside the one published");
-        assert_eq!(grid_at(&view, stepped.eye), 8);
+        assert_eq!(lattice_at(&view, stepped.eye), 8);
         assert_eq!(replica.light_changes(), (2, 1));
 
         // Put away: withdrawn at once, while the actor keeps its slot and the light it stands in.
@@ -3631,9 +3634,12 @@ mod tests {
         frame(&mut replica, &[walker]);
         advance_until(&mut replica, "the light published", |replica| !published(replica).is_empty());
         let wall = VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z);
-        let beyond = VoxelPos::new(wall.x + 1, wall.y, wall.z);
+        // The point on the wall's far side, touching the wall and the voxel beyond it, and then the
+        // one past that, touching two voxels beyond.
+        let behind = VoxelPos::new(wall.x + 1, wall.y, wall.z);
+        let past = VoxelPos::new(wall.x + 2, wall.y, wall.z);
         let view = replica.light_slots().next().expect("published");
-        assert_eq!((grid_at(&view, wall), grid_at(&view, beyond)), (7, 6));
+        assert_eq!((lattice_at(&view, behind), lattice_at(&view, past)), (7, 6));
 
         let mut blocks = generated_at_origin();
         let stone = crate::content::tests_support::test_block("stone");
@@ -3642,10 +3648,10 @@ mod tests {
         let index = u16::try_from(wall.index()).expect("a chunk's voxel");
         replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, block: stone, hash }));
         advance_until(&mut replica, "the shadow published", |replica| {
-            replica.light_slots().next().is_some_and(|view| grid_at(&view, wall) == 0)
+            replica.light_slots().next().is_some_and(|view| lattice_at(&view, behind) < 7)
         });
         let view = replica.light_slots().next().expect("published");
-        assert!(grid_at(&view, beyond) < 6, "lit around the wall, from farther");
+        assert!(lattice_at(&view, past) < 6, "lit around the wall, from farther");
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -4327,15 +4333,15 @@ mod tests {
 
     /// What the client draws of a crowd of one colour three voxels apart, as `crowd` spreads them, once
     /// all are published (D-DM4OXZNMGQ7R2LQA): each light is drawn once, alone or in
-    /// the one merged grid that holds it, and a merged grid is the brightest of its lights' grids voxel
-    /// by voxel and their pooled copies: at each voxel what the lights drawn apart give, though not
-    /// what a face interpolates between voxels, which B-63OB62Q6TRLYZ7JJ's test is to sample.
+    /// the one merged grid that holds it, and a merged grid is the brightest of its lights' lattices point
+    /// by point and of their pooled copies cell by cell: at each point what the lights drawn apart give,
+    /// though not what a face interpolates between points, which B-63OB62Q6TRLYZ7JJ's test is to sample.
     /// A grid holds at most five of the row's lights, whose lit voxels span 12 + 15 of its 29, and so
     /// `grids`, when said, is how many are drawn: the row in slot order is drawn as six of five and
     /// the last alone.
     #[allow(unsafe_code)]
     fn drawn_merged(replica: &Replica, grids: Option<usize>) {
-        use crate::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, grid_index, pool};
+        use crate::world::light::{CARRIED_LIGHT_BYTES, cube_index, sections};
         let apart: Vec<_> = replica.light_slots().collect();
         let drawn: Vec<_> = replica.drawn_lights().collect();
         assert!(drawn.len() < apart.len(), "lights drawn merged");
@@ -4352,25 +4358,31 @@ mod tests {
                 continue;
             }
             assert_eq!(view.carried.buffer, crate::session::MERGED_BUFFER);
-            let corner = view.carried.corner;
             let mut expected = vec![0u8; CARRIED_LIGHT_BYTES];
-            let side = i32::try_from(CARRIED_GRID_SIDE).expect("a few voxels");
-            for (y, z, x) in grid_voxels(side) {
-                let at = VoxelPos::new(corner.x + x, corner.y + y, corner.z + z);
-                let brightest = apart
-                    .iter()
-                    .filter(|own| members & 1 << own.slot != 0)
-                    .map(|own| {
-                        let c = own.carried.corner;
-                        let inside = [at.x - c.x, at.y - c.y, at.z - c.z].iter().all(|&o| (0..side).contains(&o));
-                        if inside { grid_at(own, at) } else { 0 }
-                    })
-                    .max()
-                    .expect("members");
-                let [x, y, z] = [x, y, z].map(|c| usize::try_from(c).expect("inside"));
-                expected[grid_index(x, y, z)] = brightest;
+            let lights: Vec<_> = apart.iter().filter(|own| members & 1 << own.slot != 0).collect();
+            for (at, merged) in sections(view.carried.corner).into_iter().enumerate() {
+                let side = i32::try_from(merged.side).expect("a few cells");
+                for (y, z, x) in cube_cells(side) {
+                    // The cell in the world's coordinates, and what each light holds there.
+                    let world: [i32; 3] = std::array::from_fn(|axis| [x, y, z][axis] + merged.first[axis]);
+                    let brightest = lights
+                        .iter()
+                        .map(|own| {
+                            let section = sections(own.carried.corner)[at];
+                            let local: [i32; 3] = std::array::from_fn(|axis| world[axis] - section.first[axis]);
+                            if local.iter().any(|c| !(0..side).contains(c)) {
+                                return 0;
+                            }
+                            let [lx, ly, lz] = local.map(|c| usize::try_from(c).expect("inside"));
+                            // SAFETY: a published light's bytes are whole until the next pump.
+                            unsafe { own.bytes.add(section.offset + cube_index(merged.side, lx, ly, lz)).read() }
+                        })
+                        .max()
+                        .expect("members");
+                    let [x, y, z] = [x, y, z].map(|c| usize::try_from(c).expect("inside"));
+                    expected[merged.offset + cube_index(merged.side, x, y, z)] = brightest;
+                }
             }
-            pool(corner, &mut expected);
             // SAFETY: a published light's bytes are whole until the next pump.
             let bytes = unsafe { std::slice::from_raw_parts(view.bytes, CARRIED_LIGHT_BYTES) };
             assert!(bytes == expected.as_slice(), "slot {}'s merged grid is the brightest of its lights'", view.slot);
@@ -4378,8 +4390,8 @@ mod tests {
         assert_eq!(held, apart.iter().fold(0, |mask, own| mask | 1 << own.slot), "every light drawn");
     }
 
-    /// Every voxel of a cube `side` across from its corner, as `(y, z, x)`.
-    fn grid_voxels(side: i32) -> impl Iterator<Item = (i32, i32, i32)> {
+    /// Every cell of a cube `side` across from its corner, as `(y, z, x)`.
+    fn cube_cells(side: i32) -> impl Iterator<Item = (i32, i32, i32)> {
         (0..side).flat_map(move |y| (0..side).flat_map(move |z| (0..side).map(move |x| (y, z, x))))
     }
 

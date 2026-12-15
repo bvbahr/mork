@@ -31,7 +31,7 @@ use crate::session::{LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotStat
 use crate::world::cone::Beam;
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, CARRIED_GRID_SIDE,
-    CARRIED_GRID_VOXELS, CARRIED_REACH, MAX_LIGHT, box_chunk_offset, carried_corner, grid_index, pool,
+    CARRIED_LIGHT_BYTES, CARRIED_REACH, MAX_LIGHT, box_chunk_offset, carried_corner, cube_index, sections,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -206,28 +206,30 @@ impl Lit {
     }
 }
 
-/// Into `merged`, a grid whose lowest corner is `corner`, the brightest of what it holds and
-/// `other`'s grid, whose lowest corner is `at`, voxel by voxel: `other`'s voxels outside the merged
-/// grid are skipped, which `Lit::with` says are dark. The pooled copies are left to be pooled again.
-pub(crate) fn merge_grid(merged: &mut [u8], corner: VoxelPos, other: &[u8], at: VoxelPos) {
-    let side = CARRIED_GRID_SIDE as i32;
-    // On each axis, the voxels of `other`'s grid inside the lead's, and how far along the lead's they are.
+/// Into `merged`, a cube `side` cells across whose first cell is at `first`, the brightest of what it
+/// holds and `other`, a cube of as many cells whose first is at `at`, cell by cell, in whatever
+/// coordinates both are laid in: `other`'s cells outside the merged cube are skipped, which
+/// `Lit::with` says are dark. A lattice's points and a pooled copy's cells merge alike, as the
+/// brightest of the lights' lattices is the lattice of the brightest of their voxels, and so is the
+/// pooled copy.
+pub(crate) fn merge_cells(merged: &mut [u8], first: [i32; 3], other: &[u8], at: [i32; 3], side: usize) {
+    let cells = i32::try_from(side).expect("a few cells");
+    // On each axis, the cells of `other`'s cube inside the merged one, and how far along it they are.
     let span = |offset: i32| {
-        let from = (-offset).clamp(0, side);
-        let to = (side - offset).clamp(0, side);
+        let from = (-offset).clamp(0, cells);
+        let to = (cells - offset).clamp(0, cells);
         (from.unsigned_abs() as usize, to.max(from).unsigned_abs() as usize, offset)
     };
-    let [(x0, x1, dx), (y0, y1, dy), (z0, z1, dz)] =
-        [span(at.x - corner.x), span(at.y - corner.y), span(at.z - corner.z)];
-    let shifted = |from: usize, by: i32| from.checked_add_signed(by as isize).expect("inside the lead's grid");
+    let [(x0, x1, dx), (y0, y1, dy), (z0, z1, dz)] = std::array::from_fn(|axis| span(at[axis] - first[axis]));
+    let shifted = |from: usize, by: i32| from.checked_add_signed(by as isize).expect("inside the merged cube");
     for y in y0..y1 {
         for z in z0..z1 {
             // A row along x at once, which the compiler makes wide.
-            let into = grid_index(shifted(x0, dx), shifted(y, dy), shifted(z, dz));
-            let from = grid_index(x0, y, z);
+            let into = cube_index(side, shifted(x0, dx), shifted(y, dy), shifted(z, dz));
+            let from = cube_index(side, x0, y, z);
             let row = &other[from..from + (x1 - x0)];
-            for (voxel, &level) in merged[into..into + (x1 - x0)].iter_mut().zip(row) {
-                *voxel = (*voxel).max(level);
+            for (cell, &level) in merged[into..into + (x1 - x0)].iter_mut().zip(row) {
+                *cell = (*cell).max(level);
             }
         }
     }
@@ -530,7 +532,7 @@ impl Replica {
     }
 
     /// Writes slot `lead`'s merged buffer, a grid whose lowest corner is `corner`: the brightest of
-    /// the published grids of the slots of `members`, and the pooled copies of that.
+    /// the published grids of the slots of `members`, section by section (`sections`).
     #[allow(unsafe_code)] // the published grids, read as the client reads them
     fn merge_into(&mut self, lead: usize, members: u64, corner: VoxelPos) {
         let sources: [Option<(Carried, *const u8)>; LIGHT_SLOTS as usize] = std::array::from_fn(|at| {
@@ -540,14 +542,22 @@ impl Replica {
             })
         });
         let into = self.api.merged_buffer(lead as u32);
-        into[..CARRIED_GRID_VOXELS].fill(0);
+        into.fill(0);
+        let merged = sections(corner);
         for (light, bytes) in sources.into_iter().flatten() {
             // SAFETY: a published light's bytes are a whole carried light's, untouched by any worker
             // while it is published, and none of them is the merged buffer.
-            let grid = unsafe { std::slice::from_raw_parts(bytes, CARRIED_GRID_VOXELS) };
-            merge_grid(into, corner, grid, light.corner);
+            let grid = unsafe { std::slice::from_raw_parts(bytes, CARRIED_LIGHT_BYTES) };
+            for (into_section, section) in merged.iter().zip(sections(light.corner)) {
+                merge_cells(
+                    &mut into[into_section.bytes()],
+                    into_section.first,
+                    &grid[section.bytes()],
+                    section.first,
+                    section.side,
+                );
+            }
         }
-        pool(corner, into);
     }
 
     /// The job that lights `actor`'s box as held, into the buffer not published; `None` while a

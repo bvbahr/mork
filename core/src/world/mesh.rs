@@ -469,9 +469,9 @@ mod tests {
     use crate::world::coords::{AREA, SHIFT, local_xyz};
     use crate::world::day::LEVEL_THOUSANDTHS;
     use crate::world::light::{
-        CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP,
-        POOLED_EDGES, POOLED_OFFSETS, SkyLevels, block, grid_index, neighbour, neighbour_offset, perceived, pool,
-        pooled_side, sky,
+        CARRIED_GRID_SIDE, CARRIED_LATTICE_SIDE, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP,
+        POOLED_EDGES, POOLED_OFFSETS, SkyLevels, block, lattice_index, neighbour, neighbour_offset, perceived, pool,
+        pooled_side, raise_to_lattice, sky,
     };
     use crate::world::worldgen::Generator;
 
@@ -938,9 +938,9 @@ mod tests {
         const SKY_H: &str = include_str!("../../../client/src/sky.h");
         const SKY_C: &str = include_str!("../../../client/src/sky.c");
 
-        /// The side of each copy of a light's bytes, the grid then the pooled ones, and where it starts.
+        /// The side of each copy of a light's bytes, the lattice then the pooled ones, and where it starts.
         const POOLED_SIDES: [usize; 3] =
-            [CARRIED_GRID_SIDE, pooled_side(POOLED_EDGES[0]), pooled_side(POOLED_EDGES[1])];
+            [CARRIED_LATTICE_SIDE, pooled_side(POOLED_EDGES[0]), pooled_side(POOLED_EDGES[1])];
         const POOLED_AT: [usize; 3] = [0, POOLED_OFFSETS[0], POOLED_OFFSETS[1]];
 
         /// A light's bytes as the shaders read them: words of four, the first byte lowest.
@@ -979,8 +979,8 @@ mod tests {
 
         const CARRIED_REACH_C: [&str; 6] = [
             "if (bytes[x + SIDE * (z + SIDE * y)] == 0) {",
-            "high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];",
-            "along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];",
+            "high[axis] = at[axis] > high[axis] ? at[axis] : high[axis];",
+            "along += at[axis] > CENTRE ? at[axis] - CENTRE - 1 : CENTRE - at[axis];",
             "if ((lights->live >> slot & 1) == 0 || reach[6] < 0) {",
             "seen.reach[count][axis] = (float)(at[axis] + MORK_CARRIED_GRID_SIDE / 2) + 0.5f;",
             "seen.reach[count][3] = (float)reach[6];",
@@ -988,7 +988,8 @@ mod tests {
 
         /// A grid's reach, from its corner: the box of its lit voxels, low then past high, and the most
         /// voxels a lit one is from the grid's centre along the axes, -1 when none is lit. `carried.c`'s
-        /// `carried_reach`, and the light left unlisted when it lights nothing.
+        /// `carried_reach`, which finds them from the lattice's lit points, and the light left unlisted
+        /// when it lights nothing.
         struct Reach {
             low: [i32; 3],
             high: [i32; 3],
@@ -998,7 +999,7 @@ mod tests {
         const CENTRE: i32 = CARRIED_GRID_SIDE as i32 / 2;
 
         fn reach_of(bytes: &[u8]) -> Reach {
-            let side = CARRIED_GRID_SIDE as i32;
+            let side = CARRIED_LATTICE_SIDE as i32;
             let mut reach = Reach { low: [side; 3], high: [0; 3], radius: -1 };
             for y in 0..side {
                 for z in 0..side {
@@ -1008,12 +1009,25 @@ mod tests {
                         }
                         let at = [x, y, z];
                         reach.low = std::array::from_fn(|k| reach.low[k].min(at[k]));
-                        reach.high = std::array::from_fn(|k| reach.high[k].max(at[k] + 1));
-                        reach.radius = reach.radius.max(at.iter().map(|c| (c - CENTRE).abs()).sum());
+                        reach.high = std::array::from_fn(|k| reach.high[k].max(at[k]));
+                        // A point is as far as the nearer voxel it touches along each axis.
+                        let along = |c: i32| if c > CENTRE { c - CENTRE - 1 } else { CENTRE - c };
+                        reach.radius = reach.radius.max(at.map(along).iter().sum());
                     }
                 }
             }
             reach
+        }
+
+        /// The voxel levels of a grid laid out as `carried_voxels` leaves them, at the voxel `v` from its
+        /// lowest corner, 0 past the grid.
+        fn voxel_level(voxels: &[u8], v: [i32; 3]) -> f32 {
+            let side = CARRIED_GRID_SIDE as i32;
+            if v.iter().any(|c| !(0..side).contains(c)) {
+                return 0.0;
+            }
+            let [x, y, z] = v.map(|c| c as usize);
+            f32::from(voxels[lattice_index(x, y, z)])
         }
 
         /// Whether a light of `reach` whose grid's lowest corner is `corner` is passed over at the point
@@ -1023,7 +1037,7 @@ mod tests {
             reach.radius < 0 || (0..3).map(|k| (p[k] - centre[k]).abs()).sum::<f32>() > reach.radius as f32 + margin
         }
 
-        const CARRIED_LIGHT_GLSL: [&str; 26] = [
+        const CARRIED_LIGHT_GLSL: [&str; 25] = [
             "out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;",
             "ivec3 normal = ivec3(sign(out_of));",
             "vec3 nudge = vec3(1.0 / 256.0);",
@@ -1034,14 +1048,13 @@ mod tests {
             "vec3 r = p + out_of;",
             "ivec3 square = ivec3(floor(r));",
             "float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);",
-            "float margin = float(3 * edge) + 2.5;",
+            "float margin = coarse == 0 ? 4.0 : float(3 * edge) + 2.5;",
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
-            "ivec3 b = square - corner - du - dv;",
-            "for (int k = 0; k < 9; k++) {",
-            "m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);",
-            "float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));",
-            "float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));",
+            "ivec3 at = square - corner;",
+            "at[axis] += (v_face & 1u) == 1u ? 0 : 1;",
+            "float c00 = carried_cell(i, 0, at), c10 = carried_cell(i, 0, at + du);",
+            "float c01 = carried_cell(i, 0, at + dv), c11 = carried_cell(i, 0, at + du + dv);",
             "level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);",
             "ivec3 cell = (front >> coarse) - first;",
             "ivec3 across = (beyond >> coarse) - first;",
@@ -1071,23 +1084,24 @@ mod tests {
             nudge[axis] = 0.0;
             let front: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] - nudge[k]).floor() as i32);
             let beyond: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] + nudge[k]).floor() as i32);
-            if passed_over(reach, corner, p, (3 << coarse) as f32 + 2.5) {
+            let margin = if coarse == 0 { 4.0 } else { (3 << coarse) as f32 + 2.5 };
+            if passed_over(reach, corner, p, margin) {
                 return 0.0;
             }
             if coarse == 0 {
                 let r: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k]);
                 let square = r.map(|c| c.floor() as i32);
                 let (gu, gv) = (r[ua] - square[ua] as f32, r[va] - square[va] as f32);
-                let m: [f32; 9] = std::array::from_fn(|k| {
-                    let mut c = square;
-                    c[ua] += k as i32 % 3 - 1;
-                    c[va] += k as i32 / 3 - 1;
-                    carried_cell(words, 0, less(c, corner))
-                });
-                let most = |a: usize, b: usize, c: usize, d: usize| m[a].max(m[b]).max(m[c].max(m[d]));
-                let (c00, c10) = (most(0, 1, 3, 4), most(1, 2, 4, 5));
-                let (c01, c11) = (most(3, 4, 6, 7), most(4, 5, 7, 8));
-                return mix_of(mix_of(c00, c10, gu), mix_of(c01, c11, gu), gv);
+                // The lattice points at the square's corners, on the face's plane.
+                let mut at = less(square, corner);
+                at[axis] += i32::from(face.is_multiple_of(2));
+                let point = |du: i32, dv: i32| {
+                    let mut c = at;
+                    c[ua] += du;
+                    c[va] += dv;
+                    carried_cell(words, 0, c)
+                };
+                return mix_of(mix_of(point(0, 0), point(1, 0), gu), mix_of(point(0, 1), point(1, 1), gu), gv);
             }
             let first = corner.map(|c| c >> coarse);
             let cell = less(front.map(|c| c >> coarse), first);
@@ -1110,22 +1124,29 @@ mod tests {
             level
         }
 
-        /// A carried light's bytes, pooled: its grid's levels any from 0 to `MAX_LIGHT` by `salt` within
-        /// `radius` voxels of its centre along the axes and, short of the whole grid, above a floor
-        /// below the centre, as a light by a wall lights; 0 elsewhere.
-        fn rough_grid(corner: VoxelPos, salt: u32, radius: i32) -> Vec<u8> {
+        /// A carried light's voxels, as `carried_voxels` leaves them, and its bytes as published, pooled
+        /// and as a lattice: the grid's levels any from 0 to `MAX_LIGHT` by `salt` within `radius` voxels
+        /// of its centre along the axes and, short of the whole grid, above a floor below the centre, as
+        /// a light by a wall lights; 0 elsewhere.
+        fn rough_grid(corner: VoxelPos, salt: u32, radius: i32) -> (Vec<u8>, Vec<u8>) {
             let side = CARRIED_GRID_SIDE as i32;
             let floor = if radius >= 3 * CENTRE { 0 } else { CENTRE - radius / 2 };
-            let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
-            for (i, level) in bytes[..CARRIED_GRID_VOXELS].iter_mut().enumerate() {
-                let at = [i as i32 % side, i as i32 / (side * side), i as i32 / side % side];
+            let mut voxels = vec![0; CARRIED_LIGHT_BYTES];
+            for at in (0..side).flat_map(|y| (0..side).flat_map(move |z| (0..side).map(move |x| [x, y, z]))) {
                 if at[1] < floor || at.iter().map(|c| (c - CENTRE).abs()).sum::<i32>() > radius {
                     continue;
                 }
+                let i = lattice_index(at[0] as usize, at[1] as usize, at[2] as usize);
                 let h = (i as u32 ^ salt).wrapping_mul(0x9e37_79b1);
-                *level = ((h ^ h >> 16) % (u32::from(MAX_LIGHT) + 1)) as u8;
+                voxels[i] = ((h ^ h >> 16) % (u32::from(MAX_LIGHT) + 1)) as u8;
             }
+            (voxels.clone(), published(corner, voxels))
+        }
+
+        /// The bytes a light job publishes of voxels laid out as `carried_voxels` leaves them.
+        fn published(corner: VoxelPos, mut bytes: Vec<u8>) -> Vec<u8> {
             pool(corner, &mut bytes);
+            raise_to_lattice(&mut bytes);
             bytes
         }
 
@@ -1155,10 +1176,10 @@ mod tests {
                 for (k, (offset, radius)) in GRIDS.into_iter().enumerate() {
                     let corner = VoxelPos::new(first[0] + offset[0], first[1] + offset[1], first[2] + offset[2]);
                     let at = [corner.x, corner.y, corner.z];
-                    let bytes = rough_grid(corner, k as u32, radius);
+                    let (voxels, bytes) = rough_grid(corner, k as u32, radius);
                     let reach = reach_of(&bytes);
                     let words = words(&bytes);
-                    let grid = |v: [i32; 3]| carried_cell(&words, 0, less(v, at));
+                    let grid = |v: [i32; 3]| voxel_level(&voxels, less(v, at));
                     let reached = &mut reached[k];
                     for level in 0..=COARSE_LEVELS {
                         let edge = 1 << level;
@@ -1223,7 +1244,7 @@ mod tests {
         /// only by blending, and fades to nothing across the voxel past the last one lit.
         #[test]
         fn a_face_of_every_voxel_is_lit_without_a_step_where_its_squares_meet() {
-            let rough = rough_grid(VoxelPos::new(0, 0, 0), 21, WHOLE);
+            let (_, rough) = rough_grid(VoxelPos::new(0, 0, 0), 21, WHOLE);
             let (reach, rough) = (reach_of(&rough), words(&rough));
             let side = CARRIED_GRID_SIDE as i32;
             // A floor (+y) and a wall (-x) through the grid, at each voxel's edge, approached from
@@ -1249,11 +1270,7 @@ mod tests {
                 }
             }
             // A light of one lit voxel fades to nothing across the voxels around it.
-            let mut one = vec![0; CARRIED_LIGHT_BYTES];
-            let lit = grid_index(CENTRE as usize, CENTRE as usize, CENTRE as usize);
-            one[lit] = 8;
-            pool(VoxelPos::new(0, 0, 0), &mut one);
-            let (reach, one) = (reach_of(&one), words(&one));
+            let (reach, one) = lit_voxel(CENTRE);
             let centre = CENTRE as f32;
             let at = |u: f32| pictured_carried(&one, &reach, [0; 3], 3, 0, [u, centre, centre + 0.5]);
             assert_eq!(at(centre + 0.5), 8.0, "the lit voxel's middle");
@@ -1261,15 +1278,41 @@ mod tests {
             assert_eq!(at(centre - 1.0), 0.0, "and nothing a voxel past it");
         }
 
-        const CARRIED_AT_POINT_GLSL: [&str; 8] = [
+        /// The reach and the words of a light of one voxel lit, at level 8, `y` up from its grid's
+        /// lowest corner and in the middle of the grid on the other axes.
+        fn lit_voxel(y: i32) -> (Reach, Vec<u32>) {
+            let mut voxels = vec![0; CARRIED_LIGHT_BYTES];
+            voxels[lattice_index(CENTRE as usize, y as usize, CENTRE as usize)] = 8;
+            let bytes = published(VoxelPos::new(0, 0, 0), voxels);
+            (reach_of(&bytes), words(&bytes))
+        }
+
+        /// A lattice point holds the brightest of the voxels around it, the mesh's corner, but for the
+        /// voxels behind a face: where open air past a slab's edge is lit, a face of the slab is lit by it
+        /// too, over the one square the voxel's corners reach and no farther.
+        #[test]
+        fn a_voxel_lit_behind_a_face_lights_it_across_one_square_and_no_farther() {
+            let (reach, behind) = lit_voxel(CENTRE);
+            let centre = CENTRE as f32;
+            // The +y face just above the lit voxel, whose front voxel is the unlit one over it.
+            let above = |u: f32| pictured_carried(&behind, &reach, [0; 3], 3, 0, [u, centre + 1.0, centre + 0.5]);
+            assert_eq!(above(centre + 0.5), 8.0, "over the lit voxel, from behind the face");
+            assert!(above(centre - 0.5) > 0.0, "fading across the square beside it");
+            assert_eq!(above(centre - 1.0), 0.0, "and nothing a voxel past that");
+            // The -y face just below it, the other way up.
+            let below = |u: f32| pictured_carried(&behind, &reach, [0; 3], 2, 0, [u, centre, centre + 0.5]);
+            assert_eq!(below(centre + 0.5), 8.0, "under the lit voxel, from behind the face");
+            assert_eq!(below(centre - 1.0), 0.0, "and nothing a voxel past it");
+        }
+
+        const CARRIED_AT_POINT_GLSL: [&str; 7] = [
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {",
-            "vec3 q = p - 0.5;",
-            "vec3 f = q - vec3(b);",
+            "vec3 f = p - vec3(b);",
             "c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));",
             "float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);",
             "float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);",
-            "return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));",
+            "return mix(low, high, f.y);",
         ];
 
         /// `actors_render.c`'s `carried_at_point` and the test it is asked after: a carried light's level
@@ -1278,22 +1321,20 @@ mod tests {
             if passed_over(reach, [0; 3], p, 4.5) {
                 return 0.0;
             }
-            let q = p.map(|c| c - 0.5);
-            let b = q.map(|c| c.floor() as i32);
-            let f: [f32; 3] = std::array::from_fn(|k| q[k] - b[k] as f32);
+            let b = p.map(|c| c.floor() as i32);
+            let f: [f32; 3] = std::array::from_fn(|k| p[k] - b[k] as f32);
             let c: [f32; 8] = std::array::from_fn(|k| {
                 carried_cell(words, 0, [b[0] + (k & 1) as i32, b[1] + (k >> 2) as i32, b[2] + ((k >> 1) & 1) as i32])
             });
             let low = mix_of(mix_of(c[0], c[1], f[0]), mix_of(c[2], c[3], f[0]), f[2]);
             let high = mix_of(mix_of(c[4], c[5], f[0]), mix_of(c[6], c[7], f[0]), f[2]);
-            let in_it: [i32; 3] = std::array::from_fn(|k| p[k].floor() as i32 - b[k]);
-            c[(in_it[0] + 4 * in_it[1] + 2 * in_it[2]) as usize].max(mix_of(low, high, f[1]))
+            mix_of(low, high, f[1])
         }
 
         #[test]
         fn an_actor_is_drawn_no_darker_than_a_carried_light_lights_the_voxel_it_shows() {
             for (salt, radius) in [(11, WHOLE), (12, 6)] {
-                let bytes = rough_grid(VoxelPos::new(-7, 3, -30), salt, radius);
+                let (voxels, bytes) = rough_grid(VoxelPos::new(-7, 3, -30), salt, radius);
                 let (reach, words) = (reach_of(&bytes), words(&bytes));
                 let span = (CARRIED_GRID_SIDE as u32 + 2) * 100;
                 for i in 0..20_000u32 {
@@ -1302,7 +1343,8 @@ mod tests {
                     // and centres among them.
                     let p = [h % 3109, (h >> 11) % 3109, (h >> 22) % 997].map(|c| (c % span) as f32 / 100.0 - 1.0);
                     let voxel = p.map(|c| c.floor() as i32);
-                    assert!(carried_at_point(&words, &reach, p) >= carried_cell(&words, 0, voxel), "at {p:?}");
+                    // Blending equal levels may round a hair below them.
+                    assert!(carried_at_point(&words, &reach, p) >= voxel_level(&voxels, voxel) - 1e-4, "at {p:?}");
                 }
             }
         }

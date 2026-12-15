@@ -17,11 +17,11 @@ success_criteria:
 Spike the corner grid of carried light: four reads a light, to win back terrain's margin with many carriers
 
 ## Scope
-In: TODO
-Out: TODO
+In: the light job publishes a 30^3 lattice of voxel corners a carried light (each point the brightest of the eight voxels around it) in place of the 29^3 voxels; the terrain fine branch blends four lattice points, the actor shader eight; the merge, the oracle and the tests follow.
+Out: any change to the pooled copies' reach, the coarse branch's blend, or the sim's light.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Carried light's exact voxel levels stay the sim's (`carried_voxels`); the published bytes are a view of them, so the check oracle and the tests judge against the voxels. A face is never darker than the voxel in front of it (a lattice point is at least that voxel).
 
 ### Origin
 Promoted from backlog: B-FTZBBZF4TODASCPB A corner grid of carried light, four reads a light, for when a judged scene has many carriers
@@ -39,9 +39,12 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Measure walkers against main on the reference machine, shoot the slab-edge spill for the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: lattice published, terrain reads four points, actor eight (still eight: an actor sits inside a voxel and blends its eight corners, so it is brighter only, not cheaper). `mise run check`, `analysis` and `test` (1338 passed) pass on the branch.
+- Bytes: a carried light 28,276 to 30,888 (padded to whole shader words; 27,000 + 3,375 + 512). Session block +244,032 B (31 slots x 3 buffers x +2,624 after 64-byte alignment); GPU +161,944 B (31 x 2 x +2,612).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

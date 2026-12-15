@@ -94,9 +94,12 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
     return true;
 }
 
+/* A lattice point is lit when a lit voxel touches it. The lit voxels span from the lowest lit point to
+   the highest, past the last voxel, and a point counts as far from the centre voxel as the nearer
+   voxel it touches along each axis, so the farthest lit voxel is as far as its farthest point. */
 void carried_reach(const uint8_t *bytes, int32_t reach[7])
 {
-    constexpr int32_t SIDE = MORK_CARRIED_GRID_SIDE;
+    constexpr int32_t SIDE = MORK_CARRIED_LATTICE_SIDE;
     constexpr int32_t CENTRE = MORK_CARRIED_GRID_SIDE / 2;
     int32_t low[3] = { SIDE, SIDE, SIDE }, high[3] = {}, radius = -1;
     for (int32_t y = 0; y < SIDE; y++) {
@@ -109,8 +112,8 @@ void carried_reach(const uint8_t *bytes, int32_t reach[7])
                 int32_t along = 0;
                 for (int axis = 0; axis < 3; axis++) {
                     low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
-                    high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];
-                    along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];
+                    high[axis] = at[axis] > high[axis] ? at[axis] : high[axis];
+                    along += at[axis] > CENTRE ? at[axis] - CENTRE - 1 : CENTRE - at[axis];
                 }
                 radius = along > radius ? along : radius;
             }

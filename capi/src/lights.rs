@@ -6,7 +6,9 @@
 
 use mork_core::replica::{ACTOR_SAMPLE, COARSE_SAMPLE, Replica};
 use mork_core::session::LIGHT_SLOTS;
-use mork_core::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, POOLED_EDGES, POOLED_OFFSETS, pooled_side};
+use mork_core::world::light::{
+    CARRIED_GRID_SIDE, CARRIED_LATTICE_SIDE, CARRIED_LIGHT_BYTES, POOLED_EDGES, POOLED_OFFSETS, pooled_side,
+};
 
 use crate::settings::srgb;
 
@@ -14,18 +16,21 @@ use crate::settings::srgb;
 pub const MORK_LIGHT_SLOTS: u32 = 31;
 /// The side of a carried light's grid in voxels, its source at the centre.
 pub const MORK_CARRIED_GRID_SIDE: u32 = 29;
-/// A carried light's bytes: its grid, a level a byte, x fastest, then z, then y, then each of its
-/// copies pooled for a coarse mesh step, laid out alike.
-pub const MORK_CARRIED_LIGHT_BYTES: u32 = 28276;
+/// The side of the lattice a grid is published as: one more point than voxels a side, each point
+/// the brightest of the eight voxels around it, the first at the grid's lowest corner.
+pub const MORK_CARRIED_LATTICE_SIDE: u32 = 30;
+/// A carried light's bytes: its lattice, a level a byte, x fastest, then z, then y, then each of its
+/// copies pooled for a coarse mesh step, laid out alike, padded to whole words.
+pub const MORK_CARRIED_LIGHT_BYTES: u32 = 30888;
 /// The edge in voxels of the cells of the copy pooled for the first and the second coarse step,
 /// how many cells a side it has, and where it starts in the light's bytes. Its first cell on each
 /// axis is the one the grid's lowest corner is in, cells starting where the world's voxels do.
 pub const MORK_POOLED_EDGE_1: u32 = 2;
 pub const MORK_POOLED_SIDE_1: u32 = 15;
-pub const MORK_POOLED_OFFSET_1: u32 = 24389;
+pub const MORK_POOLED_OFFSET_1: u32 = 27000;
 pub const MORK_POOLED_EDGE_2: u32 = 4;
 pub const MORK_POOLED_SIDE_2: u32 = 8;
-pub const MORK_POOLED_OFFSET_2: u32 = 27764;
+pub const MORK_POOLED_OFFSET_2: u32 = 30375;
 /// What an actor's fragment stage adds to the brightness it writes to the never-darker check's target,
 /// to mark a surface inside a voxel (`MorkLightSample`).
 pub const MORK_LIGHT_SAMPLE_ACTOR: u32 = 2;
@@ -39,6 +44,7 @@ const _: () = {
     assert!(MORK_LIGHT_SLOTS == LIGHT_SLOTS);
     assert!(MORK_LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot is a bit of the masks");
     assert!(MORK_CARRIED_GRID_SIDE as usize == CARRIED_GRID_SIDE);
+    assert!(MORK_CARRIED_LATTICE_SIDE as usize == CARRIED_LATTICE_SIDE);
     assert!(MORK_CARRIED_LIGHT_BYTES as usize == CARRIED_LIGHT_BYTES);
     assert!(MORK_POOLED_EDGE_1 as usize == POOLED_EDGES[0] && MORK_POOLED_EDGE_2 as usize == POOLED_EDGES[1]);
     assert!(MORK_POOLED_SIDE_1 as usize == pooled_side(POOLED_EDGES[0]));

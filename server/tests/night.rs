@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use mork_capi::lights::MORK_CARRIED_GRID_SIDE;
+use mork_capi::lights::{MORK_CARRIED_GRID_SIDE, MORK_CARRIED_LATTICE_SIDE};
 use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
@@ -444,8 +444,13 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
         assert_eq!(slot.merges, 0, "a seat's spacing apart, each light drawn alone");
         assert_eq!(slot.colour, light.colour.map(|channel| f32::from(channel) / 255.0));
         let bytes = support::carried_bytes(slot);
-        let at_source = reach + MORK_CARRIED_GRID_SIDE as usize * (reach + MORK_CARRIED_GRID_SIDE as usize * reach);
-        assert_eq!(u32::from(bytes[at_source]), slot.level, "full at its source, the grid's centre");
+        let side = MORK_CARRIED_LATTICE_SIDE as usize;
+        let at_source = reach + side * (reach + side * reach);
+        assert_eq!(
+            u32::from(bytes[at_source]),
+            slot.level,
+            "full at its source, the lattice point at its voxel's corner"
+        );
         assert!(bytes.iter().all(|&level| u32::from(level) <= slot.level), "no voxel brighter than the source");
     }
     assert!(slots.changed == slots.live && slots.sequence >= 2, "both published, none yet taken: {slots:?}");

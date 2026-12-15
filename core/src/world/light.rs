@@ -448,10 +448,14 @@ impl<S: Store> LightVolume<S> {
 /// How far a carried light of the brightest level reaches from its source on each axis: it falls
 /// one a voxel, and the last voxel it reaches gets 1.
 pub const CARRIED_REACH: usize = MAX_LIGHT as usize - 1;
-/// The side of a point light's grid, its source at the centre: every voxel a light of any level
-/// reaches. A bound of the mechanism.
+/// The side of a point light's grid in voxels, its source at the centre: every voxel a light of any
+/// level reaches. A bound of the mechanism.
 pub const CARRIED_GRID_SIDE: usize = 2 * CARRIED_REACH + 1;
-pub const CARRIED_GRID_VOXELS: usize = CARRIED_GRID_SIDE.pow(3);
+/// The side of the lattice a grid is published as: the corners of its voxels, one more a side. Each
+/// lattice point holds the brightest of the eight voxels around it, as the mesh lights its corners,
+/// so that a face reads four values a light, one for each corner of its square (task/corner-grid).
+pub const CARRIED_LATTICE_SIDE: usize = CARRIED_GRID_SIDE + 1;
+pub const CARRIED_LATTICE_POINTS: usize = CARRIED_LATTICE_SIDE.pow(3);
 
 /// The edge in voxels of the cells of each coarse step a chunk is meshed at (`mesh::COARSE_LEVELS`):
 /// a coarse face is lit from the brightest of a cell, so a grid keeps a copy pooled at each.
@@ -464,14 +468,49 @@ pub const fn pooled_side(edge: usize) -> usize {
     (CARRIED_GRID_SIDE + edge - 2) / edge + 1
 }
 
-/// Where each pooled copy starts in a carried light's bytes, after the grid.
-pub const POOLED_OFFSETS: [usize; 2] = [CARRIED_GRID_VOXELS, CARRIED_GRID_VOXELS + pooled_side(POOLED_EDGES[0]).pow(3)];
-/// A carried light's bytes: its grid, then each pooled copy, a level a byte, x fastest, then z, then y.
-pub const CARRIED_LIGHT_BYTES: usize = POOLED_OFFSETS[1] + pooled_side(POOLED_EDGES[1]).pow(3);
+/// Where each pooled copy starts in a carried light's bytes, after the lattice.
+pub const POOLED_OFFSETS: [usize; 2] =
+    [CARRIED_LATTICE_POINTS, CARRIED_LATTICE_POINTS + pooled_side(POOLED_EDGES[0]).pow(3)];
+/// A carried light's bytes: its lattice, then each pooled copy, a level a byte, x fastest, then z, then
+/// y, padded to the whole words the shaders read.
+pub const CARRIED_LIGHT_BYTES: usize = (POOLED_OFFSETS[1] + pooled_side(POOLED_EDGES[1]).pow(3)).next_multiple_of(4);
 
-/// The index in a grid of its voxel `x`, `y`, `z`.
-pub const fn grid_index(x: usize, y: usize, z: usize) -> usize {
-    x + CARRIED_GRID_SIDE * (z + CARRIED_GRID_SIDE * y)
+/// The index in a lattice, or in a grid as the job lays its voxels out (`ActorBox::carried_voxels`),
+/// of its point or voxel `x`, `y`, `z`.
+pub const fn lattice_index(x: usize, y: usize, z: usize) -> usize {
+    cube_index(CARRIED_LATTICE_SIDE, x, y, z)
+}
+
+/// The index in a cube `side` cells across, x fastest, then z, then y, of its cell `x`, `y`, `z`.
+pub const fn cube_index(side: usize, x: usize, y: usize, z: usize) -> usize {
+    x + side * (z + side * y)
+}
+
+/// One of the three cubes of levels in a carried light's bytes: where it starts, its side, and the
+/// world coordinates of its first cell on each axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub offset: usize,
+    pub side: usize,
+    pub first: [i32; 3],
+}
+
+impl Section {
+    /// The cube's range of a carried light's bytes.
+    pub fn bytes(&self) -> std::ops::Range<usize> {
+        self.offset..self.offset + self.side.pow(3)
+    }
+}
+
+/// The sections of the carried light whose grid's lowest corner is `corner`: the lattice, whose
+/// points lie at the voxels' corners, then each pooled copy.
+pub fn sections(corner: VoxelPos) -> [Section; 3] {
+    let pooled = |step: usize| Section {
+        offset: POOLED_OFFSETS[step],
+        side: pooled_side(POOLED_EDGES[step]),
+        first: pooled_corner(corner, POOLED_EDGES[step]),
+    };
+    [Section { offset: 0, side: CARRIED_LATTICE_SIDE, first: [corner.x, corner.y, corner.z] }, pooled(0), pooled(1)]
 }
 
 /// The lowest corner of the grid of a point light whose source is at `eye`.
@@ -785,11 +824,20 @@ impl<S: Store> ActorBox<S> {
     }
 
     /// Lights the box by a point light of `level` at `eye` alone, and writes its grid, centred on
-    /// `eye`, and the grid's pooled copies into `out`, `CARRIED_LIGHT_BYTES` long. An eye in an
-    /// opaque voxel lights nothing, as a lamp there would not.
+    /// `eye`, as a lattice, and the grid's pooled copies into `out`, `CARRIED_LIGHT_BYTES` long. An
+    /// eye in an opaque voxel lights nothing, as a lamp there would not.
     pub fn carried(&mut self, eye: VoxelPos, level: u8, out: &mut [u8]) {
+        self.carried_voxels(eye, level, out);
+        pool(carried_corner(eye), out);
+        raise_to_lattice(out);
+    }
+
+    /// Lights the box as `carried` does, and writes only the grid's voxels into `out`, voxel `x`, `y`,
+    /// `z` at `lattice_index`, the lattice's last plane on each axis 0.
+    pub fn carried_voxels(&mut self, eye: VoxelPos, level: u8, out: &mut [u8]) {
         assert_eq!(out.len(), CARRIED_LIGHT_BYTES, "a carried light's bytes");
         assert!((1..=MAX_LIGHT).contains(&level), "a carried light's level is a light level");
+        out[..CARRIED_LATTICE_POINTS].fill(0);
         self.flood.light.fill(0);
         let source = self.index_of(eye).expect("the eye is in its body's box");
         self.sources.clear();
@@ -803,16 +851,43 @@ impl<S: Store> ActorBox<S> {
             for z in 0..CARRIED_GRID_SIDE {
                 let row = first + Flood::<ACTOR_BOX_SIDE>::index(0, y, z);
                 for x in 0..CARRIED_GRID_SIDE {
-                    out[grid_index(x, y, z)] = block(self.flood.light(row + x));
+                    out[lattice_index(x, y, z)] = block(self.flood.light(row + x));
                 }
             }
         }
-        pool(corner, out);
     }
 }
 
-/// Fills a carried light's pooled copies from its grid, whose lowest corner is `corner`: each cell
-/// the brightest of the grid's voxels in it.
+/// Turns a grid's voxels, laid out as `carried_voxels` leaves them, into its lattice: each point the
+/// brightest of the eight voxels around it, the voxel at the point's own index and the seven before
+/// it, those past the grid's low edge 0. One pass along each axis, each from the end of its line, so
+/// that a point reads the voxels before it as they were laid.
+pub(crate) fn raise_to_lattice(bytes: &mut [u8]) {
+    let side = CARRIED_LATTICE_SIDE;
+    let lattice = &mut bytes[..CARRIED_LATTICE_POINTS];
+    for row in lattice.chunks_exact_mut(side) {
+        for x in (1..side).rev() {
+            row[x] = row[x].max(row[x - 1]);
+        }
+    }
+    for plane in lattice.chunks_exact_mut(side * side) {
+        for z in (1..side).rev() {
+            let (before, row) = plane.split_at_mut(z * side);
+            for (at, behind) in row[..side].iter_mut().zip(&before[(z - 1) * side..]) {
+                *at = (*at).max(*behind);
+            }
+        }
+    }
+    for y in (1..side).rev() {
+        let (before, plane) = lattice.split_at_mut(y * side * side);
+        for (at, behind) in plane[..side * side].iter_mut().zip(&before[(y - 1) * side * side..]) {
+            *at = (*at).max(*behind);
+        }
+    }
+}
+
+/// Fills a carried light's pooled copies from its grid's voxels, as `carried_voxels` leaves them,
+/// the grid's lowest corner `corner`: each cell the brightest of the grid's voxels in it.
 pub(crate) fn pool(corner: VoxelPos, bytes: &mut [u8]) {
     let corner_at = [corner.x, corner.y, corner.z];
     for (&edge, &offset) in POOLED_EDGES.iter().zip(&POOLED_OFFSETS) {
@@ -825,7 +900,7 @@ pub(crate) fn pool(corner: VoxelPos, bytes: &mut [u8]) {
             for z in 0..CARRIED_GRID_SIDE {
                 let row = offset + side * (cell(z, 2) + side * cell(y, 1));
                 for x in 0..CARRIED_GRID_SIDE {
-                    let (level, at) = (bytes[grid_index(x, y, z)], row + cell(x, 0));
+                    let (level, at) = (bytes[lattice_index(x, y, z)], row + cell(x, 0));
                     bytes[at] = bytes[at].max(level);
                 }
             }
@@ -1067,7 +1142,7 @@ mod tests {
         let mut grid = vec![0; CARRIED_LIGHT_BYTES];
         let lamp = table.emission(world.lamp);
         for level in [lamp, 8, 1] {
-            lit.carried(EYE, level, &mut grid);
+            lit.carried_voxels(EYE, level, &mut grid);
             let corner = carried_corner(EYE);
             let mut reached = 0;
             for y in 0..CARRIED_GRID_SIDE {
@@ -1076,12 +1151,12 @@ mod tests {
                         let at = VoxelPos::new(corner.x + x as i32, corner.y + y as i32, corner.z + z as i32);
                         let lamp_lit = block(volume.light(volume.index_of(at).expect("the grid is in the volume")));
                         let expected = lamp_lit.saturating_sub(lamp - level);
-                        assert_eq!(grid[grid_index(x, y, z)], expected, "level {level} at {at:?}");
+                        assert_eq!(grid[lattice_index(x, y, z)], expected, "level {level} at {at:?}");
                         reached += usize::from(expected > 0);
                     }
                 }
             }
-            assert_eq!(grid[grid_index(CARRIED_REACH, CARRIED_REACH, CARRIED_REACH)], level, "full at the eye");
+            assert_eq!(grid[lattice_index(CARRIED_REACH, CARRIED_REACH, CARRIED_REACH)], level, "full at the eye");
             assert!(level == 1 || reached > 7, "level {level} spreads past its eye: {reached}");
         }
     }
@@ -1101,18 +1176,18 @@ mod tests {
             lit.lay(n, |i| if (chunk_x << SHIFT) + local_xyz(i).0 as i32 == wall_x { stone } else { AIR }, &table);
         }
         let mut grid = vec![0; CARRIED_LIGHT_BYTES];
-        lit.carried(EYE, MAX_LIGHT, &mut grid);
+        lit.carried_voxels(EYE, MAX_LIGHT, &mut grid);
         let c = CARRIED_REACH;
-        assert_eq!(grid[grid_index(c + 1, c, c)], MAX_LIGHT - 1);
-        assert_eq!(grid[grid_index(c + 2, c, c)], 0, "the wall is dark");
+        assert_eq!(grid[lattice_index(c + 1, c, c)], MAX_LIGHT - 1);
+        assert_eq!(grid[lattice_index(c + 2, c, c)], 0, "the wall is dark");
         for x in c + 2..CARRIED_GRID_SIDE {
             for y in 0..CARRIED_GRID_SIDE {
                 for z in 0..CARRIED_GRID_SIDE {
-                    assert_eq!(grid[grid_index(x, y, z)], 0, "behind the wall at {x} {y} {z}");
+                    assert_eq!(grid[lattice_index(x, y, z)], 0, "behind the wall at {x} {y} {z}");
                 }
             }
         }
-        assert_eq!(grid[grid_index(c - 14, c, c)], 1, "the open side is lit to its reach");
+        assert_eq!(grid[lattice_index(c - 14, c, c)], 1, "the open side is lit to its reach");
         // The same air without the wall, but the eye in stone.
         lit.begin(BODY, [&[NO_TOP; AREA]; ACTOR_BOX_COLUMNS]);
         for n in 0..ACTOR_BOX_CHUNKS {
@@ -1132,12 +1207,49 @@ mod tests {
     }
 
     #[test]
+    fn a_carried_light_is_published_as_the_brightest_voxel_around_each_lattice_point() {
+        let table = table();
+        let world = World::new(|v| mix(v.x, v.y, v.z).is_multiple_of(53), BODY);
+        let mut lit = world.actor_box(&table, BODY);
+        let (mut voxels, mut published) = (vec![0; CARRIED_LIGHT_BYTES], vec![0; CARRIED_LIGHT_BYTES]);
+        lit.carried_voxels(EYE, 12, &mut voxels);
+        lit.carried(EYE, 12, &mut published);
+        // The voxel at `(x, y, z)`, 0 past the grid's edge.
+        let voxel = |x: usize, y: usize, z: usize| {
+            if x.max(y).max(z) < CARRIED_GRID_SIDE { voxels[lattice_index(x, y, z)] } else { 0 }
+        };
+        let mut lit_points = 0;
+        for y in 0..CARRIED_LATTICE_SIDE {
+            for z in 0..CARRIED_LATTICE_SIDE {
+                for x in 0..CARRIED_LATTICE_SIDE {
+                    let around = (0..8).filter_map(|k| {
+                        Some(voxel(x.checked_sub(k & 1)?, y.checked_sub(k >> 2)?, z.checked_sub(k >> 1 & 1)?))
+                    });
+                    let brightest = around.max().expect("a point touches a voxel");
+                    assert_eq!(published[lattice_index(x, y, z)], brightest, "point {x} {y} {z}");
+                    lit_points += usize::from(brightest > 0);
+                }
+            }
+        }
+        assert!(lit_points > CARRIED_GRID_SIDE.pow(2), "the light spreads: {lit_points}");
+        // The lattice is the light's, and the pooled copies are of the voxels it was made from.
+        let mut pooled = voxels.clone();
+        pool(carried_corner(EYE), &mut pooled);
+        assert_eq!(pooled[CARRIED_LATTICE_POINTS..], published[CARRIED_LATTICE_POINTS..]);
+    }
+
+    #[test]
     fn each_pooled_copy_holds_the_brightest_of_its_cells() {
         // Corners on both sides of zero, so that cells floor rather than truncate.
         for corner in [VoxelPos::new(-3, -17, 5), VoxelPos::new(1, 0, -2), VoxelPos::new(-14, 7, -1)] {
             let mut bytes = vec![0xee; CARRIED_LIGHT_BYTES];
-            for (i, level) in bytes[..CARRIED_GRID_VOXELS].iter_mut().enumerate() {
-                *level = (mix(i as i32, corner.x, corner.z) % 16) as u8;
+            for y in 0..CARRIED_GRID_SIDE {
+                for z in 0..CARRIED_GRID_SIDE {
+                    for x in 0..CARRIED_GRID_SIDE {
+                        let at = lattice_index(x, y, z);
+                        bytes[at] = (mix(at as i32, corner.x, corner.z) % 16) as u8;
+                    }
+                }
             }
             pool(corner, &mut bytes);
             for (&edge, &offset) in POOLED_EDGES.iter().zip(&POOLED_OFFSETS) {
@@ -1153,7 +1265,7 @@ mod tests {
                                     c as usize
                                 });
                             let cell = &mut expected[cx + side * (cz + side * cy)];
-                            *cell = (*cell).max(bytes[grid_index(x, y, z)]);
+                            *cell = (*cell).max(bytes[lattice_index(x, y, z)]);
                         }
                     }
                 }

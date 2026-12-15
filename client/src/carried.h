@@ -49,8 +49,10 @@ typedef struct CarriedUniforms {
 #define CARRIED_VALUE(x) CARRIED_TEXT(x)
 
 /* The grids' storage and the frame's lights, and how a fragment samples them; after SKY_GLSL, whose
-   `brightness` it uses. `carried_cell` is a light's level at a cell of its copy pooled `pooled`
-   steps coarser than every voxel (0 the grid itself), cells counted from the copy's first, and 0
+   `brightness` it uses. A light's grid is published as a lattice of its voxels' corners, a point
+   the brightest of the eight voxels around it (task/corner-grid). `carried_cell` is a light's level
+   at a cell of its copy pooled `pooled` steps coarser than every voxel (0 the lattice, whose cells
+   are its points), cells counted from the copy's first, and 0
    past the copy. `carried_tint` gathers a source of light at `level` in `colour` into the brightest
    colour drawn (`tint`) and the brightest light's encoded brightness (`most`): divided by `most`,
    `tint` is the hue each channel takes, the brightest source's channels, or another's where it is
@@ -59,9 +61,9 @@ typedef struct CarriedUniforms {
    by colour, so a shader gathers a run of one colour once, at the run's brightest level: brightness
    rises with the level, so that is what gathering each light gives. */
 #define CARRIED_GLSL                                                                                                   \
-    "const int CARRIED_SIDE = " CARRIED_VALUE(MORK_CARRIED_GRID_SIDE) ";\n"                                            \
+    "const int LATTICE_SIDE = " CARRIED_VALUE(MORK_CARRIED_LATTICE_SIDE) ";\n"                                         \
     "const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n"                                             \
-    "const int POOLED_SIDES[3] = int[3](CARRIED_SIDE, " CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(          \
+    "const int POOLED_SIDES[3] = int[3](LATTICE_SIDE, " CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(          \
         MORK_POOLED_SIDE_2) ");\n"                                                                                     \
     "const uint POOLED_AT[3] = uint[3](0u, " CARRIED_VALUE(MORK_POOLED_OFFSET_1) "u, " CARRIED_VALUE(                  \
         MORK_POOLED_OFFSET_2) "u);\n"                                                                                  \
