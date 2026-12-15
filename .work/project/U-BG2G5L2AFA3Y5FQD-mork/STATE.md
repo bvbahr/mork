@@ -553,3 +553,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-14 drive: U-Q4HJUFHVI5HIB7DK power-rule merged (3d35a783) and closed (91df1eee), pushed together, CI 49393473948 (branch CI 49390395736); reference machine at performance on AC, anchor 20261214T205359Z-scenarios pinned; merge 3 of 3 since the review at a45f0812
 - 2026-12-15 drive: started U-CDIP4EK4567NSLHD harness-frame-measured (S7b, design first) and overarching review 56 (a45f0812..91df1eee)
 - 2026-12-15 review 56 (a45f0812..91df1eee): 0 Must, 3 Should, 1 Nit; report review-overarching-2026-12-15.md; record fixes applied, findings 2–3 folded into B-VR2RH7FYQZKDBDNW, finding 4 to S7b's design; owner questions on the owner-gates sheet
+- 2026-12-15 drive: started U-ALCI4C4HAUBSCBFS zombie-mob-calls (zombie task 4); review 56 applied; owner gates on sheet 2026-12-15-owner-gates
