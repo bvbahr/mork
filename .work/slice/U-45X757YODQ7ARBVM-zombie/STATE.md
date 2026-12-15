@@ -59,10 +59,9 @@ Out:
   - `Beam::light_at` and its walk (beam closed with night, 82a90e40);
   - the shared world scenario, and the nightfall set's clock;
   - the reference machine for the measured run, through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`.
-- The design is in DESIGN.md and the ordered tasks in PLAN.md.
+- The design is in DESIGN.md and the ordered tasks in PLAN.md. Task 4 runs as task/zombie-mob-calls without the owner; task 5, criterion 3, is asked on sheet 2026-12-15-owner-gates (question zombie-hunt), and the slice is held on the owner again once task 4 is merged.
 
 ## Next
-Task 4 (retire the direct mob calls) runs as its own task without the owner. Task 5, criterion 3, waits on the owner's play verdict at night with and without a glowstick (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question zombie-hunt); the demo servers last ran at 83cdd521 and stopped, and the sheet's demo-servers question asks where to restart them. Re-hold the slice on the owner once task 4 is merged.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
