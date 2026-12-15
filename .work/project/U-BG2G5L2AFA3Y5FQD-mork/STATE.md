@@ -565,3 +565,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 drive: S7b harness-frame-measured merged (071ffa20; reference-machine sandwich: no regression) and closed (L-I7CJROQMSXPJHVVN); devtools tasks 2 noclip and 3 playtest designed and reviewed, playtest coding
 - 2026-12-15 drive: review-57 sheet applied: the walk correction accepted (B-2SFODPHMAM4DUM7V kept as a later improvement), play's crowd to zero (task play-crowd-zero opened), full-server-content pulled next (B-FAF4YASKH62RQNCG priority 1)
 - 2026-12-15 drive: devtools-playtest squash-merged 12c924c7 (suite 89 s of 151); measure-test's load-dependent flake filed B-Y24TB653ZKTTFV66
+- 2026-12-15 drive: devtools-playtest closed (96ddc906); server-full-early opened from B-FAF4YASKH62RQNCG (owner: next)
