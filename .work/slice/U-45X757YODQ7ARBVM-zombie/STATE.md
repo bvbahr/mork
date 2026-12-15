@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md. Task 4 ran as task/zombie-mob-calls without the owner and merged at d09d5e41: the bench's crowd moved into the core and the C API's actor calls were retired (D-SMS3YQGY5HXLLELU). Task 5, criterion 3, is asked on sheet 2026-12-15-owner-gates (question zombie-hunt).
 
 ## Next
-Held on the owner: task 5, criterion 3, the play verdict at night with and without a glowstick, on the demo servers (restarted on main 2026-12-15); the owner had not tried it yet (sheet 2026-12-15-owner-gates, zombie-hunt = not-tried).
+Held on the owner: task 5, criterion 3, the play verdict at night with and without a glowstick, on the demo servers (e7bcce83); the owner joined 2026-12-15 evening. Sheet: drive-calls/2026-12-15-night-play.ask.json.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
