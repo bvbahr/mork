@@ -41,3 +41,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-04 initialized
+- 2026-12-15 owner's horde answers hand this milestone bashing, zombies destroying blocks for reach on block damage (D-3SOHCVQ423MB7P2D), the mix of hunting kinds, and bodies as ground zombies climb (B-RMV4ODXLXYLFTNGH); death is settled (D-HQ4LCC5R2F3YULII, B-W4TQ5CVEYA62KRNH holds the work)

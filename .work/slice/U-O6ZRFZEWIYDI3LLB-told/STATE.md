@@ -25,7 +25,6 @@ In:
 - the unchanged-sender baseline: the shared world scenario's hunt extended to 32 and then 128 desk-spawned hunters, and eight concurrent full-view clients, before anything else changes;
 - D-CBCY4M2MH23FPM7A amended to 500 kbit/s steady down (owner, 2026-12-13, link-1m), at the first step's start;
 - the server's generational actor handle (desk, hunt targets, wander streams), the wire keeping the slot;
-- gorehorn's hunt and sight content, once call 2 is answered;
 - the wire's decision record, then the bounded per-client sender: parts of a tick under a byte budget from content, class guarantees, departures with their own tick, the expiry horizon and the server's slot reuse bound;
 - every consumer of the actors frame made safe for partial snapshots, with regression tests before the sender changes;
 - the client's remote table in the session block, expiry by E_t, and teleports snapped;
@@ -48,7 +47,7 @@ Out:
   - the actor record has no spare byte (L-LV4XWVD3MPHJB3NI, D-WVI7RZ4E2DOVIKAN);
   - an actor the client cannot light is told to the slots as unlit (D-SQ2DTK2XMIEMFHXM), and a carried light belongs to its actor even when it is not drawn (D-KVS3DS6QHWFJRKUP);
   - clients never predict other actors (D-ZCXI4AUT53R6AEKI).
-- **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, unanswered at opening): the slice runs on the defaults. Call 2 gates gorehorn's content (step 2b) and call 4 the wire's decision (step 3) and so K, the overload policy and E_t. Calls 1 to 3 gate the judged workloads, not the building.
+- **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, answered 2026-12-15): call 2 is zombie-only, so step 2b (gorehorn's content) is dropped and D128 is 126 zombie_1 and two players' dolls; call 4 is the default (K 16, the lowest-priority actors leave the told set as counted departures, E_t 48 ticks), so step 3's wire decision may proceed. Calls 1 and 3 are the defaults.
 - **Budgets** (D-CBCY4M2MH23FPM7A, the reference machine, powersave): tick CPU p99 8 ms; steady downlink 500 kbit/s per player after the amendment; the frame as the milestone states it.
 - **Runs, named up front** (one serial queue on the reference machine): `mise run deploy U-O6ZRFZEWIYDI3LLB scenario-world` at step 1 (baseline) and step 6 (R128); the frame scenario with D128 told by the server at step 6.
 - **Absorbed backlog:**
@@ -73,7 +72,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 1, the unchanged-sender baseline, and step 2a, the generational handle, can start now on the defaults. Step 2b (gorehorn) waits on call 2, and step 3's wire decision on call 4.
+Step 1, the unchanged-sender baseline, and step 2a, the generational handle, can start now. Step 2b is dropped (call 2 zombie-only), and step 3's wire decision no longer waits (call 4 answered).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

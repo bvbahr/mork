@@ -6,7 +6,7 @@ proves: 1 in view, 2 pathing, 3 tiers and catch-up, 4 priorities and the predict
 is a bare `mise run deploy <unit> <run>` on the reference machine, using the smallest run that answers it. The
 reference machine's lock is one serial queue: slices may be built side by side, but their runs there take turns.
 
-**Order.** The frontier runs one slice at a time: 1 told, 3 flow, 4 climb, 5 tiers, 6 hordes, 8 horde-night. The
+**Order.** The frontier runs one slice at a time: 1 told, 3 flow, 4 ladder, 5 tiers, 6 hordes, 8 horde-night. The
 depth slot runs 2 crowd-draw from the start, then 7 widen once slice 1 has merged. Depth work runs alongside the
 frontier; no two frontier slices run together.
 
@@ -14,28 +14,28 @@ frontier; no two frontier slices run together.
 |---|---|---|---|---|---|
 | 1 | told | frontier | shared-world's zombie | 4 at 128 | B-AKJYSKDQR6PKSYQO (replication), B-2A7BOWBMRMBGMAOP (steady budget), B-DB445PHF25GQVI2G, B-YPZKNWQ6F4WOIWVI (remote table half), B-NOR756USZ5J22677 |
 | 2 | crowd-draw | depth | none | 1 on the bench | B-H4A3HQP4RZLBSDJG, B-YQYKVBXID4UQALRM, B-Y2USTBOURUFGQ3NX |
-| 3 | flow | frontier | 1 | 2 (walls, stairs), small pack | none |
-| 4 | climb | frontier | 3 | 2 (ladders, climbing), small pack | none |
+| 3 | flow | frontier | 1 | 2 (walls, stairs), small pack | B-H2OKIPFGUELPROWL (stair blocks) |
+| 4 | ladder | frontier | 3 | 2 (no pursuer up a ladder) | none |
 | 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale | B-AKJYSKDQR6PKSYQO (stepping), B-YHZKS4NJBEIHOW4T |
 | 6 | hordes | frontier | 5 | 3 (abstract, catch-up) | none |
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
 
-**Workloads.** These are the proposed workloads of call 2, in integer counts. The second kind is gorehorn, given
-hunt and sight content in slice 1 (call 2).
+**Workloads.** The owner's call 2 made them zombie-only: every mob is zombie_1, and the players' dolls are counted
+in view.
 - Concentration and spread apply to the replication workloads only.
 - The tick workloads are distributed, so that no player's interest holds more than 256 actors.
 - "Interest" counts players too.
 
-| Workload | zombie_1 | gorehorn | Players (dolls) | Placement | Judged in |
-|---|---|---|---|---|---|
-| D128 in view | 94 | 32 | 2 | framed in one client's view | slice 2 (bench), slice 1's gate (server-told) |
-| D256 in view | 190 | 64 | 2 | framed in one client's view | slice 2 (bench), slice 8 (server-told) |
-| R128 replication | 120 | 0 | 8 | concentrated: all 120 mobs within 16 m of player A, the seven others within A's interest; spread: the 120 mobs even through A's interest | slice 1's gate |
-| R256 replication | 186 | 62 | 8 | as R128, with 248 mobs | slice 5 |
-| P256 pursuit | 192 | 64 | 8 | four sites, two players and 64 pursuers (48 + 16) at each, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
-| L512 live | 380 | 124 | 8 | four sites, each with 2 players and 126 mobs (95 + 31), 128 in any interest | slice 5 |
-| A2048 abstract | 1,536 | 512 | none | 16 hordes of 128 (96 + 32), out of every interest, beside L512 | slice 6 |
+| Workload | zombie_1 | Players (dolls) | Placement | Judged in |
+|---|---|---|---|---|
+| D128 in view | 126 | 2 | framed in one client's view | slice 2 (bench), slice 1's gate (server-told) |
+| D256 in view | 254 | 2 | framed in one client's view | slice 2 (bench), slice 8 (server-told) |
+| R128 replication | 120 | 8 | concentrated: all 120 mobs within 16 m of player A, the seven others within A's interest; spread: the 120 mobs even through A's interest | slice 1's gate |
+| R256 replication | 248 | 8 | as R128, with 248 mobs | slice 5 |
+| P256 pursuit | 256 | 8 | four sites, two players and 64 pursuers at each, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
+| L512 live | 504 | 8 | four sites, each with 2 players and 126 mobs, 128 in any interest | slice 5 |
+| A2048 abstract | 2,048 | none | 16 hordes of 128, out of every interest, beside L512 | slice 6 |
 
 **Sites.** Interest is tested on each horizontal axis apart (`server/src/actors.rs#Interest`), so the sites are
 separated by axis:
@@ -64,7 +64,7 @@ downlink. The first demo comes as soon as that works, and 128 is the slice's sca
 - **Wire.** Module and scenario tests show the bounded policy:
   - the own actor and the K highest-priority others every tick;
   - every other told actor sent within 0.5 s;
-  - overload handled by the approved policy, and counted.
+  - overload handled by the owner's policy (call 4: the lowest-priority actors leave the told set), and counted.
 - **Expiry and ordering.** Under the scripted trace DESIGN.md defines, no ghost outlives E_t (48 ticks, 1.6 s, by default) after its last heard word, and no living actor within the trace is expired. Every case of DESIGN.md's expiry tests passes:
   - a previously unheard update, sent before expiry and arriving after it, is dropped by the expiry horizon;
   - a word arriving after its actor's departure is dropped;
@@ -105,10 +105,8 @@ Each step is one task with its tests, in order.
    - Add a phase of eight concurrent full-view (128/48 m) clients standing, and record the busiest connection after settling. The crowd's reduced-view figure stays as the control.
    - Amend D-CBCY4M2MH23FPM7A to 500 kbit/s at this step's start (B-2A7BOWBMRMBGMAOP). Record that the owner's edit-burst limit is applied by B-2A7BOWBMRMBGMAOP's edit-burst criterion, not here.
    - Run: `scenario-world`. This is the unchanged-sender baseline. The post-wire figures are step 6's.
-2. **Handle and kind.**
-   - The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn). This runs on the defaults.
-   - Gorehorn gains the hunt and sight content of call 2, once call 2 is answered. The 48-zombie demo does not need it.
-3. **Consumers and wire, design first** (the wire's decision waits on call 4, whose answer sets expiry).
+2. **Handle.** The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn). The workloads are zombie-only (call 2), so no second kind gains hunt content.
+3. **Consumers and wire, design first** (call 4's answer, the lowest-priority actors leaving the told set, sets expiry).
    - Make a decision record for the wire: parts of a tick, the class guarantees, the loss trace with E_t derived from it, departures, per-slot ordering with the expiry horizon, and the server's slot reuse bound.
    - Write regression tests for each consumer DESIGN.md lists, the replica's lights included.
    - While the server still sends one part, change:
@@ -124,9 +122,9 @@ Each step is one task with its tests, in order.
 5. **Demo.** A 48-zombie horde set on the clean and impaired demo servers, for the owner's play. This comes before the scale gate.
 6. **Scale gate.** Run `scenario-world` with R128, concentrated and spread, and the frame scenario with D128 told by the server.
 
-## 2. crowd-draw: the approved mix drawn within the actors' share [1]
+## 2. crowd-draw: the zombie-only crowd drawn within the actors' share [1]
 
-Goal: 256 actors of the approved mix, drawn and posed on the reference machine within the 4 ms GPU share and the
+Goal: 256 actors of the zombie-only workload, drawn and posed on the reference machine within the 4 ms GPU share and the
 3 ms actors-pump, by day and at night.
 
 Done when:
@@ -149,38 +147,44 @@ off screen costing the share.
 Goal: a small pack of pursuers reaches a player where steering alone stalls. This is a playable tracer.
 
 Done when:
+- **Stair blocks** (call 6, B-H2OKIPFGUELPROWL folded in). Real stairs are specialised blocks, not a taller step (D-4DJW22T654YXHX4K):
+  - a stair block from content holds two quarter-metre steps in one 0.5 m block, its facing set when placed;
+  - its collision is two boxes in movement's solids, which today are whole voxels, and its mesh shows two steps;
+  - a player walks a staircase of them up and down, their own prediction holding.
 - **Control.** A steering-only pursuer fails each course: it stalls at the wall or gives up at the last seen position.
 - **Courses.** A pursuer that acquired a lit player in sight before the player went out of sight arrives within its reach of the player within a bounded time:
   - around a wall, across a chunk boundary;
-  - up a staircase of whole-block steps, and down one.
+  - up a staircase of whole-block steps, and down one;
+  - up a staircase of stair blocks, and down one.
 - **Replanning.** An edit that closes the route is replanned through the region graph's portals.
-- **Separation.** Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks.
-- **Data.** The walkability graph, its regions and portals, and the flow field per pursued player are derived and server-only, sized at freeze and allocation-free in steady ticks.
-- **Play.** The demo has a walled and stepped course for the owner's play.
+- **Separation.** Soft separation in steering, with no hard collision between actors (call 9). Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks.
+- **Data.** The walkability graph, its regions and portals, and the flow field per pursued player are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that dead bodies make (B-RMV4ODXLXYLFTNGH).
+- **Play.** The demo has a walled and stepped course, with stair blocks, for the owner's play.
 
 The scaling gate is slice 5's.
 
-## 4. climb: ladders and climbing [2]
+## 4. ladder: a ladder players climb and zombies cannot [2]
 
-Goal: actors climb ladders, and a kind that climbs scales walls, under the same rules for players and mobs.
+Goal: a player climbs a ladder, and zombie_1, which climbs neither ladders nor walls (call 7, D-5QXBUJ72AO4XZ4JQ),
+does not follow, under the same rules for players and mobs: climbing is a body ability in content.
 
 Done when:
-- A ladder block from content is climbable, and a player climbs it with their own prediction holding.
-- A pursuer paths up and down a ladder to a player.
-- A content kind with the climb ability paths up a wall.
-- With a climbing and a non-climbing kind pursuing at once, each takes a route its body can use.
-- The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder and climb edges per body class.
+- A ladder block from content is climbable by a body with the climbing ability, and a player climbs it with their own prediction holding.
+- zombie_1's body class has no ladder edge, so a pursuer whose player climbed a ladder never routes up it.
+- The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder edges per body class.
+
+Wall climbing and vaulting are not built here: some kinds vault later (B-5KNTTHYPVXJ4CNQU).
 
 ## 5. tiers: 512 live actors within the tick, and the scale gates [3; 2, 4 at scale]
 
-Goal: actors near a player step fully, and those beyond step reduced and staggered, so the proposed 512 live
-actors of the approved mix fit the 8 ms tick.
+Goal: actors near a player step fully, and those beyond step reduced and staggered, so 512 live actors of the
+zombie-only workload fit the 8 ms tick.
 
 Done when:
 - **Tick.** With L512, the measured world scenario holds tick CPU p99 at most 8 ms.
 - **Reduced tier.**
   - A reduced-tier mob moves beyond the 16 m reach instead of freezing, on column-top candidates.
-  - Every promotion to the full tier passes DESIGN.md's verification: support and body clearance against held blocks. A module test covers a top over a cave, a non-solid opaque top, and a gap too low for gorehorn. The scenario counts promotions that were moved or held back.
+  - Every promotion to the full tier passes DESIGN.md's verification: support and body clearance against held blocks. A module test covers a top over a cave, a non-solid opaque top, and a gap too low for zombie_1's body. The scenario counts promotions that were moved or held back.
 - **Determinism.** Tiers and staggering follow tick, id and position only, and replay identically on the same build.
 - **Perception.** Perception is staggered or cached (B-YHZKS4NJBEIHOW4T).
 - **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
@@ -191,8 +195,8 @@ Done when:
 
 ## 6. hordes: unwatched regions stay alive [3]
 
-Goal: actors outside every player's volume fold into abstract regional hordes that keep moving, and unfold under
-the approved catch-up policy when a player comes near.
+Goal: actors outside every player's volume fold into abstract regional hordes that keep moving while the server
+runs, with or without players (C2), and unfold under the owner's catch-up policy when a player comes near.
 
 Done when:
 - **Policy.** The catch-up policy is the owner's (call 5). Its pieces are:
@@ -211,7 +215,8 @@ Done when:
   - with two players approaching from opposite sides;
   - with the live table full.
 - **Save.** Abstract hordes and pending unfolds are in the save image and survive a restart (D-REPCQO4RHZF3I3F3's rule extended).
-- **Seeding.** Seeded hordes are placed from content at world creation.
+- **Seeding.** Seeded regional hordes are placed from content at world creation (call 11).
+- **Empty server.** Hordes keep moving while the server runs with no player on, and do not move while it is stopped (C2, D-ACRGUUGY43XFEXGW's clock).
 - **Tick.** The tick holds with A2048 beside L512.
 
 ## 7. widen: the prediction verdict [4]
@@ -239,35 +244,21 @@ blocker.
 
 ## Owner calls
 
-Each call has a recommended default first, and each says what waits on it. The criteria in STATE.md are
-provisional on these.
+The owner answered every call but C3 on 2026-12-15 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json).
+Each call below states its answer, then what it gates.
 
 **Settled, for the record.** Criterion 1's "instanced GPU skinning" was reworded to D-BRIC4XEFD4VCJ7SO's instanced
 rigid bones, which that decision specifies.
 
-**Confirmations,** which need only a yes:
-- **C2. Hordes move on an empty server.** *Default:* deadvox's abstract hordes move while a server runs, with or without players, and never while it is stopped. D-ACRGUUGY43XFEXGW settles the clock. D-JVZKFAZKHJMQBQBJ lets hordes move on an empty server but does not require it, so requiring it is the proposed deadvox behaviour. *Gates:* slice 6.
-- **C3. Horde records the prediction verdict only.** Building it is a later unit. The original milestone criterion asks only to decide from measurements whether prediction widens, and the owner's ruling of 2026-12-04 left only that to horde.
+**Confirmations:**
+- **C2. Hordes move on an empty server.** *Answered yes:* deadvox's abstract hordes move while a server runs, with or without players, and never while it is stopped. D-ACRGUUGY43XFEXGW settles the clock; D-JVZKFAZKHJMQBQBJ allowed it, and deadvox now requires it. *Gates:* slice 6.
+- **C3. Horde records the prediction verdict only.** *Open:* asked again. Building it is a later unit. The original milestone criterion asks only to decide from measurements whether prediction widens, and the owner's ruling of 2026-12-04 left only that to horde.
 
 **Calls.**
-1. **Scale targets.** *Default:* 256 in view, 512 live and 2,048 abstract, as proposed targets and not measured capacity. *Why:* 256 is the most the single-kind GPU share held, and is "hundreds". 512 leaves the tiers room beyond view, and abstract hordes are records. *Gates:* the judged runs of slices 2, 5 and 6, not their building.
-2. **The workload behind the counts.** *Default:* the workload table at the top of this plan.
-   - About three zombie_1 to every gorehorn, the players' dolls counted in view.
-   - Concentration and spread apply to replication only. Pursuit and live workloads are distributed over four sites, so no interest holds more than 256.
-   - Gorehorn becomes the second hunter, with this content:
-     - sight: 16 m, 90°;
-     - hunt: give up after 8 s;
-     - wander: 0.5 m/s, 3 to 6 s pauses, 8 m radius;
-     - its chase at its walk speed of 1.4 m/s.
-
-   *Why:*
-   - Zombies are deadvox's horde, and the doll is the costliest mesh, so a mix without it flatters the draw.
-   - Gorehorn is a slower, larger walker in the pinned bestiary: a second body class, which also tests routes per body.
-   - Only hunters can be spawned by the desk today, so the second kind needs hunt and sight content.
-
-   *Alternative:* a zombie-only horde, with the mix left to survival-loop's content. *Gates:* the same judged runs as call 1, and gorehorn's content in slice 1, step 2.
-3. **The night workload.** *Default:* judged by day and at night with a glowstick and a flashlight carried in view, not eight beams. *Why:* `frame-beams` already has its own exception round, and crowded light per fragment is the risk night's tracer named. *Gates:* slices 2 and 8's judged runs.
-4. **Refresh and overload.** *Default:*
+1. **Scale targets.** *Answered:* 256 in view, 512 live and 2,048 abstract, targets and not measured capacity. *Why:* 256 is the most the single-kind GPU share held, and is "hundreds". 512 leaves the tiers room beyond view, and abstract hordes are records. *Gates:* the judged runs of slices 2, 5 and 6, not their building.
+2. **The workload behind the counts.** *Answered: zombie-only.* Every mob is zombie_1, with the players' dolls counted in view; the mix of kinds is left to survival-loop's content. Concentration and spread apply to replication only. Pursuit and live workloads are distributed over four sites, so no interest holds more than 256. Gorehorn gains no hunt content in horde, and the workload table at the top of this plan is zombie-only. *Gates:* the same judged runs as call 1.
+3. **The night workload.** *Answered:* judged by day and at night with a glowstick and a flashlight carried in view, not eight beams. *Why:* `frame-beams` already has its own exception round, and crowded light per fragment is the risk night's tracer named. *Gates:* slices 2 and 8's judged runs.
+4. **Refresh and overload.** *Answered, the lowest-priority actors leave the told set:*
    - The own actor, and the 16 highest-priority others, every tick.
    - Every other told actor at least every 0.5 s.
    - When that does not fit 500 kbit/s, the lowest-priority actors leave the told set, told as departures and counted, so no told actor ages past 0.5 s and the client can expire by it.
@@ -275,12 +266,10 @@ rigid bones, which that decision specifies.
 
    The expiry horizon and the slot reuse bound (DESIGN.md) are engineering requirements, not choices asked here.
 
-   *Alternative:* every told actor ages evenly past 0.5 s under overload. That changes the expiry contract too: E_t must then grow with the overload, or living actors are expired.
-
    *Why:* a hard ceiling keeps expiry fixed and sound, and the farthest actors are the ones a player misses least. At about 400 actors at the floor, 256 fits either way.
 
    *Gates:* slice 1, step 3's wire decision.
-5. **Catch-up when its aims conflict.** *Default:*
+5. **Catch-up when its aims conflict.** *Answered, verified ground out of sight:*
    - **Legality, always required.**
      - **Verified placement.** A member is placed only where solid support and room for its whole body have been checked against held blocks. Column tops only propose candidates, and a member whose candidate cannot yet be verified stays pending.
      - **Unobserved.** A member is placed only outside every player's observation. Observation means inside a player's horizontal field of view with its margin, and in line of sight from the eye, so visible terrain beyond the interest edge does not forbid every place behind a ridge or a wall.
@@ -292,18 +281,14 @@ rigid bones, which that decision specifies.
 
    *Why:* a zombie appearing in sight, or inside a wall, breaks the game. A late or displaced one is only counted. Waiting forever is honest where the world gives no place.
 
-   *Alternatives:*
-   - after a cap, place members in view at the observation edge;
-   - permit provisional, unverified placement on column tops. This would need criterion 3 amended, since a top can sit over a cave or under a ledge too low for the body.
-
    *Gates:* slice 6's design.
-6. **Stairs.** *Default:* staircases of whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`). Stair blocks stay out (B-H2OKIPFGUELPROWL). *Why:* the owner noted stair blocks as future work, not to be built before the owner picks them up. *Gates:* nothing; slice 3 assumes it.
-7. **Who climbs.** *Default:* zombie_1 climbs ladders but not bare walls. A test kind proves wall climbing, and a wall-climbing deadvox kind is a later content call. *Why:* wall-climbing zombies change every base's safety, so it is a taste call made knowingly. *Gates:* slice 4's content only.
-8. **Bashing.** *Default:* out of horde, to survival-loop with block damage. This amends D-ZCXI4AUT53R6AEKI's "measured in horde", and the walkability graph keeps room for a costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design; the amendment is recorded at its start.
-9. **Actors against actors.** *Default:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
-10. **Owner play.** *Default:* the owner's play is slice 1's and slice 8's done-when, not a fifth criterion. *Why:* it keeps the milestone's four intents while still closing on play. *Gates:* nothing.
-11. **Where hordes come from.** *Default:* horde adds seeded regional hordes from content at world creation (density per region, from the secret seed). Night risers and per-player spawning stay in survival-loop. *Why:* abstract hordes need a source in a real world, and this is the smallest spawn rule that serves the criterion. *Gates:* slice 6.
-12. **A gate on predicting other actors.** *Default:* slice 7 may recommend predicting other actors, but adopting it reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling before any unit opens. *Why:* a settled call is the owner's to reopen. *Gates:* any unit after slice 7.
+6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note is slice 3's stair-block work. *Gates:* slice 3.
+7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Dead bodies have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; bodies come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. *Gates:* slice 4.
+8. **Bashing.** *Answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
+9. **Actors against actors.** *Answered:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
+10. **Owner play.** *Answered:* the owner's play is slice 1's and slice 8's done-when, not a fifth criterion. *Why:* it keeps the milestone's four intents while still closing on play.
+11. **Where hordes come from.** *Answered:* horde adds seeded regional hordes from content at world creation (density per region, from the secret seed). Night risers and per-player spawning stay in survival-loop. *Why:* abstract hordes need a source in a real world, and this is the smallest spawn rule that serves the criterion. *Gates:* slice 6.
+12. **A gate on predicting other actors.** *Answered:* slice 7 may recommend predicting other actors, but adopting it reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling before any unit opens. *Why:* a settled call is the owner's to reopen. *Gates:* any unit after slice 7.
 
 **Delegated, not asked:** how LOD meshes are derived. Deriving them deterministically from the pinned meshes is
 engineering within the asset contract. The owner judges the look in play, and is asked only before a request to

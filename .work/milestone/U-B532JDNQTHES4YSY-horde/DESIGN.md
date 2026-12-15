@@ -48,7 +48,7 @@ is therefore set by class:
 - **Own actor:** every tick.
 - **The K highest-priority others:** every tick. K is 16 by default, in content. Priority weighs nearness, being in front of the eye, and hunting this player.
 - **Every other told actor:** sent at least every 0.5 s, its maximum age.
-- **Overload**, when those deadlines do not fit the byte budget: the owner's call (PLAN.md). The default leaves the lowest-priority actors out of the told set, told as departures and counted, so no told actor ever ages past the maximum.
+- **Overload**, when those deadlines do not fit the byte budget: the owner's call (PLAN.md, call 4) leaves the lowest-priority actors out of the told set, told as departures and counted, so no told actor ever ages past the maximum.
 
 The arithmetic uses records of 36 B and 30 Hz. The own actor plus 16 others every tick is about 18.4 kB/s. Each
 other actor costs 72 B/s at the 0.5 s floor. The budget of 500 kbit/s is 62.5 kB/s. With about 100 kbit/s of
@@ -129,10 +129,10 @@ Regression tests for every consumer, the lights' included, come before the sende
 ## What is missing, by criterion
 
 1. **In view.**
-   - Mesh LOD and composer LOD on the target workload, which is a mix the owner approves, carrying real lights through the existing frame path.
+   - Mesh LOD and composer LOD on the target workload, the owner's zombie-only crowd with the players' dolls, carrying real lights through the existing frame path.
    - Per-actor culling does nothing for a crowd framed whole, so it is built only if play or the frame scenario shows actors off screen.
    - Lighting of crowded actors at night is measured, since night's tracer found the GPU, not the CPU, filling the frame (`tracer-night.md` beside shared-world).
-2. **Pathing.** All three layers of D-ZCXI4AUT53R6AEKI, with regions and portals and a route per body class, plus a ladder block, a climb ability and a climb mode, under the same rules for players.
+2. **Pathing.** All three layers of D-ZCXI4AUT53R6AEKI but bashing (survival-loop's, D-3SOHCVQ423MB7P2D), with regions and portals and a route per body class; stair blocks with their non-cube collision; a ladder block, a climb ability and a climb mode, under the same rules for players, with zombie_1 climbing nothing (D-5QXBUJ72AO4XZ4JQ).
 3. **Tiers and catch-up.**
    - A reduced tier that moves mobs beyond the 16 m sim reach without loading chunks for them.
    - Abstract regional hordes, with a catch-up policy (PLAN.md, call 5): placement is legal only when standable and out of every player's observation, and the rest is a deferral with a widening displacement. At the 96 m interest edge the terrain is visible to 128 m, so observation needs its own definition.
@@ -152,7 +152,7 @@ Regression tests for every consumer, the lights' included, come before the sende
 | Server tick per mob | Perception scans the capacity per mob and floods moved targets. Steps run per mob. `Verdicts` grows with capacity squared. The baseline is one hunter | **First:** the existing hunt, extended, on today's sender (slice 1, step 1). Details in PLAN.md |
 | Downlink at full view | Never measured at 128/48 m. The 151 kbit/s is at 40/24 m | Slice 1, step 1: eight concurrent full-view clients, the busiest after settling. The horde's figures follow at the scale gate and go to `world.steady` |
 | Partial snapshots | Every frame consumer above, the replica's lights included, assumes one datagram per tick | Regression tests per consumer, then module tests under the scripted trace, before the post-wire measured runs |
-| Actors' GPU share and pump | The share is 4.571 ms at 300 of one kind, the target mix is unmeasured, and the pump spikes at 192 and 256 (B-Y2USTBOURUFGQ3NX) | Slice 2, step 1: the approved mix at 128 and 256, by day and at night with real carried lights, counts checked as drawn |
+| Actors' GPU share and pump | The share is 4.571 ms at 300 of one kind, the target crowd is unmeasured, and the pump spikes at 192 and 256 (B-Y2USTBOURUFGQ3NX) | Slice 2, step 1: the zombie-only crowd at 128 and 256, by day and at night with real carried lights, counts checked as drawn |
 | Reduced-tier ground | A mob moved on column heights may be promoted into an edit it never saw | A module test of promotion onto standable ground; promotions counted in the scenario |
 | Catch-up conflicts | Visible terrain beyond interest, a full live table, or edited ground can leave no legal place | Scenario tests of no ground, two players from opposite sides, and a full table |
 | Flow fields | Cost and memory grow with players and cells, rebuilt on edits | Slice 5 runs 256 pursuers of eight players with an edit burst on their routes, rebuilds counted |
