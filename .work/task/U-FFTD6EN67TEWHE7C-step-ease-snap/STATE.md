@@ -1,7 +1,6 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
-awaiting: owner
 owner:
   - BR
   - claude
@@ -29,7 +28,7 @@ Out: the ease's curve and its time (D-BWD3ZZNLOFHRNKOO, content's `remote_easing
 
 
 ## Next
-Held on the owner: criterion 4, the step ease judged smooth in single-player (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question step-ease-feel). On a good answer: harvest and close.
+Close: every criterion holds and the harvest is recorded.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +42,7 @@ Held on the owner: criterion 4, the step ease judged smooth in single-player (sh
 - `mise run check` passes in 35 s wall (its own 16 s). `mise run analysis` passes in 10 s. `timeout 10m mise run test` passes in 181 s wall (suite 89 s, 1260 nextest tests; unmeasured, not a judged run).
 - `dev-proc check` exits 0; its one warning is the zombie slice's non-empty Next, outside this unit.
 - Merged on main as 20283ba8 (code identical to the tested tip: main differed only in .work); on main: check ok, analysis ok, the test passes; branch tip: check 35 s, analysis 10 s, suite 89 s of 151, 1260 tests.
+- Criterion 4: the owner judged the step ease smooth in single-player (owner, 2026-12-15, sheet 2026-12-15-owner-gates, step-ease-feel = smooth).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,11 +51,13 @@ Held on the owner: criterion 4, the step ease judged smooth in single-player (sh
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: the view is a snapshot the window reads after the walk. Whatever writes the own pose into it (`show`) writes everything the camera combines with that pose in the same place. Splitting the two across the pump and the walk is what made the eye jump a step.
-- [ ] process: the step ease's tests (remotes, state) checked the lag the actors hold, never the lag the camera reads. A test of a value the client combines should read the view as the window reads it, frame by frame.
+- [x] learning: the view is a snapshot the window reads after the walk. Whatever writes the own pose into it (`show`) writes everything the camera combines with that pose in the same place. Splitting the two across the pump and the walk is what made the eye jump a step. → L-GRIFJAOWNJNE4WLL
+- [x] process: the step ease's tests (remotes, state) checked the lag the actors hold, never the lag the camera reads. A test of a value the client combines should read the view as the window reads it, frame by frame. → kept as the cue of L-GRIFJAOWNJNE4WLL, where a test author finds it; no process change beyond it
 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 fixed: `show` writes the own step lag with the pose; the test passes; check, analysis, suite and dev-proc check pass
 - 2026-12-15 diagnosed: the view's step lag is copied before show writes the predicted pose; the failing test is committed, and the fix is specified in DESIGN.md
+- 2026-12-15 owner (sheet 2026-12-15-owner-gates, step-ease-feel): smooth; criterion 4 holds
+- 2026-12-15 phase execute → finalize
