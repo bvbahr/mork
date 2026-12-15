@@ -80,6 +80,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
+S8: the evidence runs (pitch, walkers, action, first-person), ui-screen and play move into the harness, and frames.sh and env.sh's process layer go (PLAN.md S8).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -94,6 +95,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
   - `frames_judged` 230–253 (8 memory-at-exit and held-shot cases) → `frame_judge_enforces_memory_at_exit_and_held_shots`;
   - `paced` 275–280 (5 cases) → `unsynced_gates_allow_presenting_cost_and_catch_limiters_and_vsync`.
 - S7a (harness-frame-checks) merged bddb7f11, closed 65cc588d (CI 49378250809, branch CI 49374905565): the stamped-run gate, the frames runner and the nineteen check and evidence runs in tools/harness; merged-result suite 96 s of 151 (unmeasured), check 10 s, analysis 15 s; local software-rendered runs doll-grounded, sky-day, glow and coarse-look-48 passed, darkened-actors passed by failing; 1,258 Rust tests. Criterion 2's bundle half: on 2026-12-15 `mise run deploy U-H5C44NOYC7ZSJ7F6 doll-grounded` ran doll-grounded from a deployed bundle (main b69db61d) on the reference machine through `harness run`, exit 0, 66 s.
+- S7b (harness-frame-measured, U-CDIP4EK4567NSLHD) merged 071ffa20 (branch CI 49601066993, main CI 49608790349): frame, frame-unsynced, frame-players' eleven runs, crowd and dig run in the harness, and the trial's harness rungs run `harness run`; merged-result suite 89 s of 151 (unmeasured). Criterion 15's judged deploy: whole `scenarios` on the reference machine through the bundle's release harness, tip and main sandwiched, every budget held and no regression; frame-build, crowd and dig passed, not void. CI's Scenarios step runs `harness run crowd 30`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -128,3 +130,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) merged as bddb7f11 (CI 49378250809) and closed: the stamped-run gate, the frames runner and the nineteen check runs live in tools/harness; S7b (the measured frame runs) is next
 - 2026-12-15 S7b started as task/harness-frame-measured (U-CDIP4EK4567NSLHD): design by an Opus planner first
 - 2026-12-15 S7b (U-CDIP4EK4567NSLHD) done in two steps on one merge: frame, frame-unsynced, frame-players, crowd and dig run in the harness; frames.sh keeps its pieces for pitch, walkers, action and ui-screen until S8
+- 2026-12-15 S7b merged as 071ffa20 (merge 1 since review 57) and closed; S7 done, S8 is next

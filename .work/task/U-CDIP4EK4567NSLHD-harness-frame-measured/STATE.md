@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -52,7 +52,7 @@ Out: pitch, walkers, action, ui-screen, play, first-person and the frames.sh pie
 - Records outside this unit's folder are repointed on the branch at the lead's request, before the merge; the Harvest lists them.
 
 ## Next
-Step 2 is coded: the lead takes the measured runs on the reference machine (`mise run deploy <unit> scenarios`, crowd and the view and actors trials) and repoints the records in Harvest.
+Closed: S8 of slice/harness-process is next.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -84,9 +84,19 @@ Step 2 (on main after zombie-mob-calls, d09d5e41; the rebase was clean):
 - The 124 message of a window run names `MAX_MEASURE_MS` and `visit.timeout_ms` as the shell's did, without the shell's number of seconds for the timeout: the guard's own is printed.
 - Review 2's Nit 5 went with `frames_run`'s deletion.
 - Reference machine, whole scenarios through deploy, all passed every budget: tip 15cf0f8c 20261215T172725Z and 20261215T174638Z; main 7f998c03 20261215T174009Z and 20261215T175310Z (bisect). The 29 figures flagged against anchor 20261214T205359Z all lie within main's two runs or its history (main itself flags 24): no regression. frame-eyes.edit-shown.p99 is the slowest of 6–30 edits a visit, measured by the same client code either way (main 0.27/4.02 s, tip 2.09/5.46 s, shell history 1.6–8.0 s). frame-build: 47 of 48 builds judged, 0 waits, worker p99 7.2 ms; crowd and dig ran clean. Branch CI 49601066993 success.
+- Merged on main as 071ffa20: check, analysis and test pass on the merged result, the suite 89 s of 151.
+
+Verified at finalize, criterion by criterion:
+1. Tests: each written-first test is listed above with how it failed; the rest are proven by mutation or named as passing on the code they were written against.
+2. `rg`: no live reference after either step; `builds_report_line_matches_frames_judge` is the one kept name, B-VR2RH7FYQZKDBDNW's.
+3. Local runs: all ten passed, crowd at 128 rather than 30 (the count the lead named); crowd 30 itself is evidenced by CI (criterion 4).
+4. CI: CI run 49596152985's Scenarios step ran `harness run crowd 30`, and branch CI 49601066993 succeeded.
+5. Reference machine: met as the lead judged it, by whole scenarios on the reference machine with no regression per the sandwich. The tip's figures flagged against anchor 20261214T205359Z-scenarios all lie within main's two runs or its history, so the anchor's spread is not what failed. frame-build, crowd and dig passed, not void.
+6. Measured integration tests: a held lock (`flock`), stand-in `xset`/`xrandr` and sys tree, no quiet wait; `tests/trial.rs` runs the players trial over the built harness.
+7. check and analysis within 60 s, the suite within 151 s before and after each step and on the merged result; the new integration tests start no Xvfb and wait on no sleep: their stand-in servers `exec sleep 60` only to stay alive until the run ends them, as S7a's do.
 
 ## Harvest
-- [ ] process: S7b's plan sized it as one coder run; it splits into two steps by run mode (DESIGN.md, Is the split sound?)
+- [x] process: S7b's plan sized it as one coder run; it splits into two steps by run mode (DESIGN.md, Is the split sound?). Dropped: the slice PLAN's S7 item already records it, and its size note already provided for a split.
 - [x] backlog: B-WWPEN2TIMYIBQJPF, window_smoke, window_play and window_ui count each visit's leave as `waits`, as the frame runs and client_test do
 - [x] process: D-CBCY4M2MH23FPM7A, D-NBONQOCRU2UWE2FN and D-SMS3YQGY5HXLLELU (its read_if too) repointed to the harness's runs; D-V5L3RY3OGNJDL3DT names no `frames_run`; the review-overarching notes under milestone/shared-world name the scripts as history and stay
 - [x] process: L-IB7KYENKBAM3YMSW, L-UAXDMTRPDSF3CJYD, L-CXZSX7O7KT4JLZLZ, L-QJRSJPSAI3AV32QW and L-WUH27DMKJD4YXURQ repointed
@@ -94,6 +104,10 @@ Step 2 (on main after zombie-mob-calls, d09d5e41; the rebase was clean):
 - [x] process: B-VR2RH7FYQZKDBDNW narrowed to what S7b leaves
 - [x] process: slice/harness-process STATE and PLAN amended: S7b done in two steps on one merge, frames.sh keeps its listed pieces for pitch, walkers, action and ui-screen until S8
 - [x] process: slice/test-shape DESIGN and review-design-1 repointed; PILLARS.md rows 82-84 checked and true (the kept test name `builds_report_line_matches_frames_judge` is B-VR2RH7FYQZKDBDNW's)
+- [x] learning: edit-shown p99 is the slowest of a visit's few edits, so one run cannot judge it → L-I7CJROQMSXPJHVVN
+- [x] decision: a void run tells nothing of its body's failure, a counted one tells it after the verdict → D-V5L3RY3OGNJDL3DT's Consequences amended (ref `run/frame_run.rs#Failure`)
+- [x] learning: the load share can pass 100 % in a whole-harness test → L-EDMZOHMXVC3V3ADM amended
+- [x] decision: measured runs are harness definitions through the stamped-run gate. Dropped as a duplicate: D-V5L3RY3OGNJDL3DT's Consequences and D-I3UKZSZE2QMU7C2C already say it; D-SMS3YQGY5HXLLELU's Consequence names `harness run crowd [actors]`
 
 ## Log
 - 2026-12-15 initialized
@@ -105,3 +119,6 @@ Step 2 (on main after zombie-mob-calls, d09d5e41; the rebase was clean):
 - 2026-12-15 review 2 of step 1 applied (the body's last two messages kept for the verdict; `Failure::tell` drains and tells when the stamp cannot be ended)
 - 2026-12-15 step 2 coded: window mode, frame-unsynced and crowd as measured runs, the trial's rungs on the harness, tests/trial.rs on the players trial, frame-unsynced.sh, crowd.sh, frames_run, frames_judge and `harness frames judge` deleted; check, analysis, test and the local runs pass
 - 2026-12-15 step 2 review applied (4 Should, 4 Nit); Harvest records repointed on the branch, B-WWPEN2TIMYIBQJPF filed; ready for the measured runs
+- 2026-12-15 merged on main as 071ffa20 (merge 1 since review 57 at 7f998c03); main CI 49608790349
+- 2026-12-15 phase execute → finalize: criteria verified, Harvest done
+- 2026-12-15 phase execute → finalize
