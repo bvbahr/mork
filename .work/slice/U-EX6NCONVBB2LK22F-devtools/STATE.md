@@ -75,3 +75,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the owner answered drive-calls/2026-12-11-devtools, each the recommended option: panel-home luau-screen, playtest-flavour content-set, grant policy-everyone, debug-reach panel-only. The playtest set is authored in TypeScript once content moves off Jsonnet (the owner, 2026-12-11)
 - 2026-12-12 task/devtools-keys opened on the owner's ask: a key per tool, live only while the panel is open
+- 2026-12-15 devtools-keys (U-NXHPJVAQTWXE5BMW) closed: a key per tool while the panel is open, judged good by the owner (sheet 2026-12-15-owner-gates); D-VZPQDJVWHHPG62Y5, B-SSH5KSN6OQL55IUE
