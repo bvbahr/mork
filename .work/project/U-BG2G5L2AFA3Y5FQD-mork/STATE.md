@@ -572,3 +572,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-15 drive: S8 merged (a881676c); backlog culled 236→88; horde plan passed astra after five rounds and merged, horde to execute; night fixture demo-zombie-night on :7779; owner sheet horde-and-backlog out
 - 2026-12-15 drive: horde slices told (U-O6ZRFZEWIYDI3LLB) and crowd-draw (U-OU57ZJ47QSKW2V25) opened; told 1 baseline, told 2a handle and crowd-draw 1 coding
 - 2026-12-15 milestone/vehicles (U-PCVPSGR2BQ3ZLP6E) opened and started, slice/ramps (U-QK36SQWLGL4C4XC2) created under it, on the owner's ramps sheet (gpc21:/opt/coding/share/mork/ramps/ramps.ask.json)
+- 2026-12-16 drive: told 2a (generational handle) and focus-release merged; owner's horde-and-backlog answers applied (4 decisions), follow-ups sheet raised; corner-grid and rejoin-stand started; told baseline and crowd-draw reworked after review
