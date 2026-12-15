@@ -980,9 +980,9 @@ pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, ou
     unsafe { with_actors(core, |actors| deliver(out, actors.mesh(kind))) }
 }
 
-/// Stands the client's own crowd, the actors trial's and ordinary play's, of `count` actors on a grid
-/// whose low corner is `corner`, in the session's table, all of the actor kind `kind` or of mixed kinds for `MORK_ACTOR_KIND_MIXED`, and
-/// stores the grid's side in metres in `side`. The core scripts the crowd itself in each
+/// Stands the client's own crowd, which a bench or trial sets and ordinary play does not, of `count` actors on a
+/// grid whose low corner is `corner`, in the session's table, all of the actor kind `kind` or of mixed kinds for
+/// `MORK_ACTOR_KIND_MIXED`, and stores the grid's side in metres in `side`. The core scripts the crowd itself in each
 /// `mork_core_actors_pump`, so that no client steers an actor: its walks, attacks, flinches and
 /// glances at the camera are the same for the same count and kind. Needs an open session with
 /// actors, else `MorkResult_BadState`, which it is also when the session's crowd already stands.

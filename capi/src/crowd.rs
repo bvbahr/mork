@@ -1,9 +1,9 @@
-//! The client's own crowd, the actors trial's and ordinary play's, which the core scripts itself: humanoids on a
-//! jittered grid, some standing, some walking in circles, some attacking or flinching now and then, every head turned
-//! toward the camera. The numbers are the actor spike's, so its runs stay comparable, and the same count and kind always make
-//! the same crowd. No client steers an actor: the crowd is the client's own, stood once and scripted in each pump
-//! before the table advances (`Actors::pump`), and it is never one of the server's actors, whose rows `Remotes`
-//! keeps.
+//! The client's own crowd, which a bench or trial sets and ordinary play does not, and which the core scripts itself:
+//! humanoids on a jittered grid, some standing, some walking in circles, some attacking or flinching now and then,
+//! every head turned toward the camera. The numbers are the actor spike's, so its runs stay comparable, and the same
+//! count and kind always make the same crowd. No client steers an actor: the crowd is the client's own, stood once
+//! and scripted in each pump before the table advances (`Actors::pump`), and it is never one of the server's actors,
+//! whose rows `Remotes` keeps.
 
 use mork_core::actors::arena::{Arena, Full};
 use mork_core::actors::motion::Motion;

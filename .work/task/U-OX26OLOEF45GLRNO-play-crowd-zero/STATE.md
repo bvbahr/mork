@@ -33,12 +33,18 @@ Ordinary play stands three client-only mobs around the player: the client conten
 - owner (review57 sheet, 2026-12-15): zero.
 
 ## Next
-Code it: set `world.actors` to 0, then find and fix what relied on the three mobs.
+Review the branch, then merge.
 
 ## Evidence
+- criterion 1: `content/local/client.ts` sets `world.actors: 0`. A test `ordinary_play_stands_no_client_only_crowd` was seen failing on the unchanged content (3 vs 0), then dropped, as it pinned a moddable content value in code (code is logic, content is moddable): the evidence of the change is the content diff and the green scenarios.
+- criterion 2: nothing needed its own count. Every set that draws a crowd-dependent figure already set it: the crowd bench (`trial-actors`, 256) and the sets that inherit `players.ts`, `doll-grounded`, `first-person`, `walkers`, `pitch` and `action` set `actors: 0`, and the glow runs' `actors` pixels are the doll's. The window-play, window-ui and window-smoke scenarios ran green on the sets that inherit the base crowd (window-smoke's "actors: left out" line still holds, as remotes are drawn). `mise run check` (19 s of 60 s), `mise run analysis` (9 s of 60 s) and `timeout 10m mise run test` (92 s of its 151 s budget, unmeasured on the build host) pass. `harness run frame` and `frame-unsynced` under software render pass their frame gates, which the base set's frame runs take through `REPORTED_TIMINGS` with `actors-script` reported and uncounted.
+- criterion 3: the comments that called the crowd ordinary play's (`capi/src/crowd.rs`, `capi/src/actors.rs`, `capi/src/ffi.rs`) now say a bench or trial sets it, and the client content says why play has none.
+- Squash-merged on main after the lead's review (fixes in 05dab9ca). Merged result: check and analysis pass, suite 95 s of 151. Branch CI 49640439077 green.
 
 ## Harvest
+- perf: none owed. Ordinary play's frame loses three scripted mobs, and the measured frame runs (`frame`, `frame-unsynced` on the base set) were not taken on the reference machine, so their baselines may move down; the daily scenarios run will show it.
 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
+- 2026-12-15 world.actors set to 0, a test holding it, crowd comments corrected; check, analysis and test pass

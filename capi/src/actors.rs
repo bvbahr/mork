@@ -290,7 +290,8 @@ pub struct Actors {
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
     next_generation: u32,
-    /// Room for the client's own crowd, the actors trial's and ordinary play's: scripted here, never by a client.
+    /// Room for the client's own crowd, which a bench or trial sets and ordinary play does not: scripted here,
+    /// never by a client.
     crowd: Option<Crowd<'static>>,
 }
 

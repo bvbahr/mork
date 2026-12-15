@@ -8,8 +8,10 @@ export default {
   world: {
     view_distance: { horizontal_m: 128, vertical_m: 48, coarse_beyond_m: [48, 96] },
     spare_slots: 64,
-    actors: 3,
-    // They mix every kind; a scenario of one kind names it here.
+    // Ordinary play stands no client-only crowd: a player meets only the server's mobs, which the server knows and
+    // which hunt. A bench or trial that wants a crowd sets its own count.
+    actors: 0,
+    // A crowd mixes every kind; a scenario of one kind names it here.
     actor_kind: null as string | null,
     remote_actors: 16,
     remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
