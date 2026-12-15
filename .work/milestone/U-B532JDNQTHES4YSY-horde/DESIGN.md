@@ -85,14 +85,19 @@ E_t ticks. E_t is derived from the trace: (L + 1) × the maximum age + the delay
 
 **Identity: a reuse bound on the server.** Incarnations are five bits and wrap (`server/src/actors.rs#ActorTable::spawn`), and the record has no byte to widen them. So identity is protected by time, not by width:
 - A despawned slot is held back from reuse for more than E_t ticks. The table is sized with headroom for the slots held back, and the footprint is stated at freeze.
-- Any word of a new occupant is therefore sent more than E_t after the old occupant's last word. By the time it is processed, the client has heard the departure or expired the old actor and raised the watermark, so the new occupant is always taken as a new actor, however many replacements the client missed.
+- Any word of a new occupant is therefore sent more than E_t after the old occupant's last word.
+- **The receiver retires on arrival.** The client may have heard nothing since the old occupant, so its clock has not advanced. Before it compares incarnations or refreshes any state, it checks the incoming word's tick against the held actor's last heard tick. If the word's tick exceeds that last tick plus E_t, the held actor and its light are retired first, and the watermark is raised to its horizon. The word is then applied as a new actor. The boundary stays inclusive: a word at exactly the last tick plus E_t refreshes the held actor. With the server's hold, the new occupant is always taken as a new actor, however many replacements the client missed and however long it heard nothing.
 - Incarnations are compared only for equality, as a second check, and never as newer or older. A word with a different incarnation replaces the held actor, and its light, at once.
+
+**Departures and their repeats.** A departure record carries its own departure tick, not the tick of the datagram that repeats it. The client applies it only if that tick is above the slot's watermark. A late repeat therefore cannot remove the same actor told again after re-entry, nor a new occupant. The server stops repeating a departure to a client as soon as that slot is told to it again, and every repeat ends within E_t, before the slot can be reused.
 
 **Tests** (module, with scripted traces):
 - a previously unheard update sent before expiry and arriving after it, which is dropped;
 - one arriving after its departure;
 - the loss of every repeat of a departure;
+- a late repeat of a departure that does arrive, after the same actor re-entered and after the slot was reused, which removes neither;
 - 32 replacements in one slot that the client never sees (every word of the in-between occupants lost), after which the 32nd, carrying the first occupant's incarnation, is taken as a new actor;
+- the same wrapped replacement arriving as the first packet after complete silence, with the client's clock not advanced, which retires the old actor and its light before the new one is applied;
 - the server holding a freed slot back for E_t;
 - a word arriving at exactly E_t;
 - reordering of parts within a tick and across ticks.

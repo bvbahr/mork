@@ -40,8 +40,9 @@ hunt and sight content in slice 1 (call 2).
 **Sites.** Interest is tested on each horizontal axis apart (`server/src/actors.rs#Interest`), so the sites are
 separated by axis:
 - The four sites' centres lie on a grid 200 m apart, so every pair differs by at least 200 m on at least one horizontal axis.
-- Each site keeps its players and mobs within ±50 m of its centre on each horizontal axis.
-- A player's ±96 m interest then reaches at most 146 m from its centre, short of the 150 m where another site's nearest actor can stand.
+- Each site keeps its players and mobs within ±48 m of its centre on each horizontal axis.
+- Two actors of one site are then at most 96 m apart on each axis, so every one of them is inside each of its site's players' interest.
+- A player's ±96 m interest reaches at most 144 m from its site's centre, short of the 152 m where another site's nearest actor can stand.
 
 **Dolls.** The bench's own actor is drawn as a doll too. So D128 and D256 on the bench are the crowd's mobs, one
 crowd doll of the player's kind and the bench's own doll, 128 and 256 drawn in all. Server-told, the two dolls are
@@ -68,7 +69,8 @@ downlink. The first demo comes as soon as that works, and 128 is the slice's sca
   - a previously unheard update, sent before expiry and arriving after it, is dropped by the expiry horizon;
   - a word arriving after its actor's departure is dropped;
   - every repeat of a departure is lost;
-  - 32 replacements the client never saw are taken as a new actor;
+  - a late repeat of a departure that does arrive carries its original tick, and removes neither a re-entered actor nor a new occupant;
+  - 32 replacements the client never saw are taken as a new actor, also when the wrapped replacement is the first packet after complete silence: the old actor and its light are retired before incarnations are compared;
   - a freed slot is held back past E_t.
 
   Beyond the trace, the only effect is a counted pop.
