@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -103,3 +103,4 @@ Plan revised after review 4. The owner's calls and confirmations come next (PLAN
 - 2026-12-15 plan review 2 (revise again; 5 Must, 5 Should, 2 Nit) applied: the replica's light lifecycle, an expiry and ordering contract from a defined loss trace, eight full-view clients, an integer workload table with a second hunting kind, an explicit catch-up exception
 - 2026-12-15 plan review 3 (revise again; 2 Must, 4 Should, 2 Nit) applied: an expiry horizon in server ticks and a slot reuse bound against identity aliasing, verified placement with column tops as candidates only
 - 2026-12-15 plan review 4 (revise again; 1 Must, 1 Should) applied: the receiver retires an actor on an arrival past its expiry before comparing incarnations, departure repeats keep their own tick, and sites use a ±48 m envelope
+- 2026-12-15 phase initialize → execute
