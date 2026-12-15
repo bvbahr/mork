@@ -6,12 +6,13 @@ priority: '3'
 # B-2A7BOWBMRMBGMAOP Set the per-player downlink and uplink budgets from a stated target connection, and hold them in a test
 
 ## Why
-D-CBCY4M2MH23FPM7A's 256 kbit/s down (64 up) in steady play was an estimate when the budgets were set (2026-12-04), never derived from a target connection. The world scenario checks the 256 placeholder at reduced view, leaving both the target connection and steady play at full view open. With the datagram ceiling from QUIC (1150 B), a full actors datagram at 30 Hz (`MAX_ACTORS` of `ACTOR_BYTES` records, core/src/protocol.rs) is about 276 kbit/s on its own, reachable once mobs come near players, and no test holds that load to a target.
+D-CBCY4M2MH23FPM7A's 256 kbit/s down (64 up) in steady play was an estimate when the budgets were set (2026-12-04), never derived from a target connection. The world scenario checks the 256 placeholder at reduced view, leaving steady play at full view unverified. With the datagram ceiling from QUIC (1150 B), a full actors datagram at 30 Hz (`MAX_ACTORS` of `ACTOR_BYTES` records, core/src/protocol.rs) is about 276 kbit/s on its own, reachable once mobs come near players, and no test holds that load to a target.
 
 ## Done-when
 - A test measures steady per-player downlink over settled world phases, join excluded, names the busiest player, and holds it to 500 kbit/s.
 - The same test measures steady per-player uplink (receive deltas per player) over the same phases, join excluded, names the busiest player, and holds it to 64 kbit/s.
 - Burst rates (edit bursts, joins) are reported separately from the steady figures.
+- Edit bursts are measured separately against 500 kbit/s with a build pattern denser than the harness dig's, and sky deltas are batched per column if a measured burst exceeds it.
 - D-CBCY4M2MH23FPM7A is amended with the target connection.
 
 ## Notes
