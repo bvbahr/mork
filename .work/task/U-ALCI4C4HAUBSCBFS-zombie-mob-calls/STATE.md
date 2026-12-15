@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-45X757YODQ7ARBVM
 owner:
   - BR
@@ -28,7 +28,7 @@ Out: the core's table methods (the remote path and the crowd use them); the 3-mo
 - crowd.sh's name, arguments and output lines are unchanged.
 
 ## Next
-Read the CI run of the pushed tip; the lead merges and repoints the records in Harvest.
+Finalize: harvest, then close.
 
 ## Evidence
 - Commits: 59f98eec (criteria and harvest), baf16481 (the port and the retirement), e4a0660f and 6a8fbc88 (comments, the before and after figures), 198437c5 (the crowd in the session block, after review).
@@ -63,6 +63,9 @@ Read the CI run of the pushed tip; the lead merges and repoints the records in H
 - Local `MORK_SOFTWARE_RENDER=1 scripts/crowd.sh 128` on the branch: exit 0, "actors: 128 spawned over 31 m", "actors: 129 drawn, 278594 triangles, 2354 bones", the same as main's run on the reference machine.
 - Times at the branch tip after review 1: `mise run check` 5.9 s (32 s cold before the first change); `mise run analysis` 12.3 s (9.7 s before); `timeout 10m mise run test` 2 min 24 s wall, passing (the suite 95 s of its 151 s budget, unmeasured on the build host); `dev-proc check` ok.
 - `rg` for the six names and `MORK_MAX_WINDUP_SECONDS` over the tree: only the core's table (its method names and `MORK_MAX_WINDUP_SECONDS`) and `.work` documents remain.
+- Review 1's two Musts fixed (198437c5); the re-review's verdict: merge. Branch CI run 49588083944 passed.
+- Merged on main as d09d5e41; on the merged result `mise run check`, `mise run analysis` and `timeout 10m mise run test` pass (the suite 94 s of its 151 s budget).
+- S3, the back-to-back crowd 256 runs above (main, tip, main again), judged the earlier drift the host's between runs, not the branch's.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -71,11 +74,11 @@ Read the CI run of the pushed tip; the lead merges and repoints the records in H
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the crowd bench is the core's scripted crowd; the C API steers no actor
-- [ ] process: lead rewords zombie PLAN task 4 to its intent
-- [ ] backlog: (owner, non-blocking) should ordinary play keep its 3 client-only crowd mobs?
-- [ ] process: lead to repoint B-H4A3HQP4RZLBSDJG (crowd.c → capi/src/crowd.rs)
-- [ ] process: lead to repoint the zombie PLAN's task 4 and the avatar slice's STATE and DESIGN, which name the four calls and client/src/crowd.c (→ mork_core_crowd_stand, capi/src/crowd.rs)
+- [x] decision: the crowd bench is the core's scripted crowd; the C API steers no actor → D-SMS3YQGY5HXLLELU (structural)
+- [x] process: lead rewords zombie PLAN task 4 to its intent → reworded and marked done with d09d5e41
+- [x] backlog: (owner, non-blocking) should ordinary play keep its 3 client-only crowd mobs? → B-VLZ5LCHCK444K56M (they come from content/local/client.ts's `world.actors: 3`)
+- [x] process: lead to repoint B-H4A3HQP4RZLBSDJG (crowd.c → capi/src/crowd.rs) → repointed
+- [x] process: lead to repoint the zombie PLAN's task 4 and the avatar slice's STATE and DESIGN, which name the four calls and client/src/crowd.c (→ mork_core_crowd_stand, capi/src/crowd.rs) → PLAN repointed; the avatar slice is closed, and the shared-world milestone's dated review files are snapshots of their day, left as they read
 
 ## Log
 - 2026-12-15 initialized
@@ -84,3 +87,5 @@ Read the CI run of the pushed tip; the lead merges and repoints the records in H
 - 2026-12-15 unblocked by the lead: the core runs the bench's crowd; criteria and harvest replaced
 - 2026-12-15 crowd ported into capi, six calls retired; before and after crowd 128 and 256 measured, no regression
 - 2026-12-15 code review 1 applied: the crowd in the session block, the draw pinned, the pump's script seen from C, crowd 256 run main, tip, main
+- 2026-12-15 phase execute → finalize
+- 2026-12-15 harvested: D-SMS3YQGY5HXLLELU, B-VLZ5LCHCK444K56M; B-H4A3HQP4RZLBSDJG and the zombie PLAN's task 4 repointed
