@@ -1,0 +1,92 @@
+---
+phase: execute
+parent: U-B532JDNQTHES4YSY
+owner:
+  - BR
+  - claude
+created: 2026-12-15
+success_criteria:
+  - 'Tracer: the clean and impaired demo servers run a horde set with at least 48 zombies within the sim''s 16 m reach of the spawn; two players following them see every one, and the owner has seen it in play'
+  - 'Wire: module and scenario tests show the own actor and the K highest-priority others (K from content, 16 by default) told every tick, every other told actor sent within 0.5 s, and overload handled by the owner-approved policy (call 4) and counted'
+  - 'Expiry and ordering: under the scripted loss trace of the milestone''s DESIGN.md, no ghost outlives E_t (48 ticks, 1.6 s, by default) after its last heard word and no living actor within the trace is expired; module tests pass for a previously unheard update arriving past the expiry horizon, a word after its actor''s departure, every departure repeat lost, a late departure repeat keeping its own tick and removing neither a re-entered actor nor a new occupant, 32 unseen replacements taken as a new actor (also as the first packet after complete silence, the old actor and its light retired before incarnations are compared), a word at exactly E_t, reordering within and across ticks, and a freed slot held back past E_t; beyond the trace the only effect is a counted pop'
+  - 'Consumers: the client''s receive path, remotes, placement judgement (conservative on incomplete or overloaded told sets), the test view and the replica''s actor lights each take partial snapshots, each held by a regression test written before the sender changed (separated parts, a missing part, silent ticks at the floor, light-slot pressure without a panic, a carried light put away and taken out across parts)'
+  - 'Identity: the server keys actors, hunt targets, desk handles and wander streams by a generational handle, and the wire keeps the slot as its id'
+  - 'Remotes: the client''s remote table lies in the session block, sized from the announced actor capacity, indexed by id with the per-slot watermarks beside it, held by the counting-allocator test; a remote is kept until departure, replacement or expiry, and a teleport snaps it'
+  - 'Scale gate: on the reference machine scenario-world runs R128 concentrated and spread with the busiest of eight concurrent full-view clients at most 500 kbit/s steady and tick CPU p99 at most 8 ms, and the frame scenario holds D128 told by the server by day; D-CBCY4M2MH23FPM7A says 500 kbit/s and world.steady holds the horde figure. A tick gate that fails before tiers moves by name to slice 5, and a frame gate that fails before crowd-draw moves to slice 2''s merged rerun (at the latest slice 8), each recorded in the milestone, so the slice closes on the rest'
+---
+
+# slice/told
+
+## Purpose
+Milestone horde's slice 1, the frontier's tracer for criterion 4: two players follow a horde of more than 31 server zombies and see every one of them, within the 500 kbit/s steady downlink. Today a client is told at most the nearest 31 actors a tick in one datagram that every consumer takes as the whole set, so the horde cannot be seen at all.
+
+## Scope
+In:
+- the unchanged-sender baseline: the shared world scenario's hunt extended to 32 and then 128 desk-spawned hunters, and eight concurrent full-view clients, before anything else changes;
+- D-CBCY4M2MH23FPM7A amended to 500 kbit/s steady down (owner, 2026-12-13, link-1m), at the first step's start;
+- the server's generational actor handle (desk, hunt targets, wander streams), the wire keeping the slot;
+- gorehorn's hunt and sight content, once call 2 is answered;
+- the wire's decision record, then the bounded per-client sender: parts of a tick under a byte budget from content, class guarantees, departures with their own tick, the expiry horizon and the server's slot reuse bound;
+- every consumer of the actors frame made safe for partial snapshots, with regression tests before the sender changes;
+- the client's remote table in the session block, expiry by E_t, and teleports snapped;
+- a 48-zombie demo set on the clean and impaired demo servers;
+- the scale gate at R128 and D128.
+
+Out:
+- stepping actors beyond the sim's 16 m reach, and activity tiers: slice 5 (tiers), which carries B-AKJYSKDQR6PKSYQO's stepping half;
+- the actors' draw cost: slice 2 (crowd-draw);
+- the steady uplink and the edit-burst criteria of B-2A7BOWBMRMBGMAOP, which stay in that item;
+- the meshing workers' scratch of B-YPZKNWQ6F4WOIWVI, which stays in that item;
+- a smaller actor record or a wider incarnation (identity is protected by time, not width);
+- predicting other actors (D-ZCXI4AUT53R6AEKI; slice 7 measures the verdict).
+
+## Context & constraints
+- **Design:** the milestone's DESIGN.md (Replication, Expiry and ordering, Each consumer changes with the wire) is this slice's design; the wire's own decision record (step 3) settles the format of parts, departures and priorities. PLAN.md here orders the work.
+- **Already true:** the milestone's DESIGN.md, What exists, lists the code each step changes: `Interest::select` keeps the nearest 31, `Sim::tell` sends one `Actors` datagram a tick, every consumer takes it as the whole set, the replica's `tell_light` panics past its slots, and the server keys actors by slot and a five-bit incarnation that the desk, hunt targets and wander streams act on.
+- **Must stay true:**
+  - the cornerstones: per-build determinism (D-276Z5EFVMZJ73CIW); static allocation sized from declared capacities, each enlarged table's footprint stated at freeze and held by zero-allocation tests (D-PSG42SGCEEZ762OS); the authoritative server, whose clients never write table actors (D-B55FU43Y54ZJ5EEM, D-SMS3YQGY5HXLLELU); mechanisms in the engine with counts, K, L and the byte budget in content (D-3POLEMZNRYHNLS6C);
+  - the actor record has no spare byte (L-LV4XWVD3MPHJB3NI, D-WVI7RZ4E2DOVIKAN);
+  - an actor the client cannot light is told to the slots as unlit (D-SQ2DTK2XMIEMFHXM), and a carried light belongs to its actor even when it is not drawn (D-KVS3DS6QHWFJRKUP);
+  - clients never predict other actors (D-ZCXI4AUT53R6AEKI).
+- **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, unanswered at opening): the slice runs on the defaults. Call 2 gates gorehorn's content (step 2b) and call 4 the wire's decision (step 3) and so K, the overload policy and E_t. Calls 1 to 3 gate the judged workloads, not the building.
+- **Budgets** (D-CBCY4M2MH23FPM7A, the reference machine, powersave): tick CPU p99 8 ms; steady downlink 500 kbit/s per player after the amendment; the frame as the milestone states it.
+- **Runs, named up front** (one serial queue on the reference machine): `mise run deploy U-O6ZRFZEWIYDI3LLB scenario-world` at step 1 (baseline) and step 6 (R128); the frame scenario with D128 told by the server at step 6.
+- **Absorbed backlog:**
+  - B-AKJYSKDQR6PKSYQO (Origin, below): its replication half; the stepping half is slice 5's.
+  - B-DB445PHF25GQVI2G: the server still keys actors, hunt targets (`server/src/sim.rs`, `server/src/mobs.rs`), desk handles (`server/src/desk.rs#ActorHandle`) and wander streams (`server/src/mobs.rs#WanderStream::for_mob`, seeded by the five-bit incarnation) by slot and a wrapping incarnation; owner, 2026-12-08: the server adopts the generational handle (as `core/src/actors/table.rs` has) before mobs churn, and the wire keeps the slot as its id. Overarching reviews 43 and 46 found it a defect on main.
+  - B-NOR756USZ5J22677: another actor's blend eases a teleport; only a gap past `MAX_MOVE_METRES` (now `core/src/actors/position.rs`) goes there at once (`capi/src/remotes.rs#Remotes::advance`), unlike the own actor's step lag, which a teleport ends.
+  - B-YPZKNWQ6F4WOIWVI, its remote half: `capi/src/remotes.rs#Remotes` keeps a `Vec<Remote>` found by linear search outside the session block.
+  - B-2A7BOWBMRMBGMAOP, its steady downlink half: the busiest of eight full-view players over settled phases, join excluded, held to 500 kbit/s in `world.steady`, and D-CBCY4M2MH23FPM7A amended.
+- **Edit bursts:** the owner's link-1m ruling also sets the edit-burst limit. The 2026-12-15 backlog cull moved B-JSYFN2YQEJG2PN7A's batching half into B-2A7BOWBMRMBGMAOP and dropped B-JSKIPV35F4COEEVF, so the burst criteria now live in B-2A7BOWBMRMBGMAOP, not in the two items the milestone's STATE and PLAN name.
+
+### Origin
+Promoted from backlog: B-AKJYSKDQR6PKSYQO Scale non-player actor stepping and replication to the horde
+
+### Why
+The zombie tracer steps and replicates mobs. The horde still needs activity tiers outside player-held ground and replication that fits the actor datagram.
+
+### Notes
+- Replication sends every actor's full state every tick, at most `protocol::MAX_ACTORS` a datagram, already at its assert's floor with no room for another actor byte (L-LV4XWVD3MPHJB3NI); that cannot carry a horde.
+- Prerequisites: B-DB445PHF25GQVI2G (wrapping wire identities for actors) and B-2A7BOWBMRMBGMAOP (per-player bandwidth budget held in a test) land first; both say before mobs scale.
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 1, the unchanged-sender baseline, and step 2a, the generational handle, can start now on the defaults. Step 2b (gorehorn) waits on call 2, and step 3's wire decision on call 4.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-15 initialized
+- 2026-12-15 absorbed B-DB445PHF25GQVI2G and B-NOR756USZ5J22677 whole, and the remote half of B-YPZKNWQ6F4WOIWVI and the steady downlink half of B-2A7BOWBMRMBGMAOP; their code was checked to exist; scope, constraints and PLAN.md from the milestone's PLAN.md slice 1
+- 2026-12-15 phase initialize → execute

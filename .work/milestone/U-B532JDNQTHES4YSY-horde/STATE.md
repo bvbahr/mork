@@ -82,7 +82,6 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Plan revised after review 4. The owner's calls and confirmations come next (PLAN.md, with each call's gate), then the gate to execute. Slice 1 (told) opens as the frontier and slice 2 (crowd-draw) in the depth slot, once shared-world's zombie verdict and server-full-early free the slots. Slice 1's step 1 and the generational handle of step 2 may proceed on the defaults. Gorehorn's content in step 2 waits on call 2, and the wire decision in step 3 waits on call 4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -104,3 +103,4 @@ Plan revised after review 4. The owner's calls and confirmations come next (PLAN
 - 2026-12-15 plan review 3 (revise again; 2 Must, 4 Should, 2 Nit) applied: an expiry horizon in server ticks and a slot reuse bound against identity aliasing, verified placement with column tops as candidates only
 - 2026-12-15 plan review 4 (revise again; 1 Must, 1 Should) applied: the receiver retires an actor on an arrival past its expiry before comparing incarnations, departure repeats keep their own tick, and sites use a ±48 m envelope
 - 2026-12-15 phase initialize → execute
+- 2026-12-15 slice/told (U-O6ZRFZEWIYDI3LLB) opened as the frontier, in execute; its steps 1 and 2a start on the defaults
