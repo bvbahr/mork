@@ -1058,6 +1058,11 @@ static void write_profile(MorkProfileCause cause)
 
 static void event(const sapp_event *event)
 {
+    if (event->type == SAPP_EVENTTYPE_UNFOCUSED) {
+        /* No key-up comes for a key held through the loss, whatever the screen up: the walk lets go
+           of the keyboard's keys, in every run, before the pointer's own part of it. */
+        walk_release_keys(&app.walk);
+    }
     /* The debug text's key and the profile key are theirs alone: neither the UI nor the walk sees
        them go down or up. A client whose core did not start has no frames to write. */
     bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -37,6 +37,9 @@ The window already hears the focus loss, where it frees the pointer (`SAPP_EVENT
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Fix: `event` (client/src/window_main.c) calls `walk_release_keys` (client/src/walk.h) on SAPP_EVENTTYPE_UNFOCUSED before the UI or the pointer sees it, so it holds in every windowed run and with a screen up.
+- Test: `a_focus_loss_lets_go_of_every_held_key` (client/src/walk_test.c) holds every WalkKey, lets go, and finds none held and a later repeat starting no walking. It lets go of the keyboard's keys only: `a_focus_loss_leaves_a_script_to_its_course` shows a waiting script stays gated and an active one walks on.
+- check 6 s, analysis 9 s, test 92 s of its 151 s (unmeasured, build host): all pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +52,4 @@ The window already hears the focus loss, where it frees the pointer (`SAPP_EVENT
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
+- 2026-12-16 phase execute → finalize

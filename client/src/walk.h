@@ -84,6 +84,17 @@ static inline void walk_key_event(Walk *walk, WalkKey key, bool down, bool repea
     }
 }
 
+/* Lets go of every key the keyboard holds, as a window that lost its focus must: no release of a key
+   held through the loss ever arrives, and the key would walk on. A scripted player's keys are not the
+   keyboard's: an active script keeps them held, and a script still waiting stays gated. */
+static inline void walk_release_keys(Walk *walk)
+{
+    for (size_t key = 0; key < WALK_KEYS; key++) {
+        bool scripted = !walk->script_waits && (walk->scripted_keys & (1u << key)) != 0;
+        walk->held[key] = scripted;
+    }
+}
+
 /* The key a name names, as a scripted player's keys are given: forward, back, left, right,
    turn-left, turn-right, pitch-up, pitch-down, jump, descend. False when it names none. */
 bool walk_key_named(const char *name, size_t length, WalkKey *key);

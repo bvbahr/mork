@@ -16,6 +16,7 @@ static struct {
     int calls;
     int offers;
     int8_t forward;
+    int8_t strafe;
     uint16_t yaw;
     int16_t pitch;
     bool hand;
@@ -30,11 +31,11 @@ MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, 
                           const uint32_t *mode, struct MorkWalked *out)
 {
     (void)core;
-    (void)strafe;
     (void)jump;
     (void)descend;
     sent.offers++;
     sent.forward = forward;
+    sent.strafe = strafe;
     sent.yaw = yaw;
     sent.pitch = pitch;
     sent.hand = hand != nullptr;
@@ -170,6 +171,45 @@ static void a_published_placement_starts_the_walk_over_once(void)
     check(near(walk.turns, 40000.0f / 65536.0f), "the facing is the server's still, restarted once");
 }
 
+static void a_focus_loss_lets_go_of_every_held_key(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.25f);
+    for (size_t key = 0; key < WALK_KEYS; key++) {
+        walk_key_event(&walk, (WalkKey)key, true, false);
+    }
+    walk_release_keys(&walk);
+    for (size_t key = 0; key < WALK_KEYS; key++) {
+        check(!walk.held[key], "key %zu is let go", key);
+    }
+    walk_key_event(&walk, WALK_FORWARD, true, true);
+    check(!walk.held[WALK_FORWARD], "a repeat of a key let go starts no walking");
+    walk_key_event(&walk, WALK_FORWARD, true, false);
+    check(walk.held[WALK_FORWARD], "a fresh press after the focus is back walks again");
+}
+
+static void a_focus_loss_leaves_a_script_to_its_course(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f);
+    walk_script(&walk, 1u << WALK_FORWARD);
+    MorkView view = connected(10, 16384);
+    memset(&sent, 0, sizeof sent);
+
+    step(&walk, &view, 1);
+    walk_release_keys(&walk);
+    check(walk.script_waits, "a script waiting stays gated");
+    view.player.applied_seq = 1;
+    step(&walk, &view, 2);
+    check(sent.forward == 127, "and walks once the server steps it: forward %d", sent.forward);
+
+    walk_key_event(&walk, WALK_LEFT, true, false);
+    walk_release_keys(&walk);
+    step(&walk, &view, 3);
+    check(sent.forward == 127 && sent.strafe == 0, "a script walking walks on, the keyboard's key let go: %d, %d",
+          sent.forward, sent.strafe);
+}
+
 static void a_join_after_a_session_begins_as_the_first_did(void)
 {
     Walk walk;
@@ -233,4 +273,6 @@ void walk_checks(void)
     a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgement_heard_while_barred();
     a_published_placement_starts_the_walk_over_once();
     a_join_after_a_session_begins_as_the_first_did();
+    a_focus_loss_lets_go_of_every_held_key();
+    a_focus_loss_leaves_a_script_to_its_course();
 }
