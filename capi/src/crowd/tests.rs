@@ -278,7 +278,7 @@ fn a_table_with_no_room_for_the_crowd_is_left_as_it_was() {
         // the table is left out of it as well.
         table.spawn(rigs, mob, 0, CORNER, 0.0).expect("room");
         assert_eq!(crowd.stand(table, rigs, 8, Some(mob), &CORNER), Err(CrowdError::Actor(ActorError::Full)));
-        assert!(!crowd.is_stood());
+        assert!(crowd.is_empty());
         for _ in 0..7 {
             table.spawn(rigs, mob, 0, CORNER, 0.0).expect("every other slot is free again");
         }

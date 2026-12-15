@@ -290,7 +290,7 @@ pub struct Actors {
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
     next_generation: u32,
-    /// Room for the client's own crowd, which the actors trial measures: scripted here, never by a client.
+    /// Room for the client's own crowd, the actors trial's and ordinary play's: scripted here, never by a client.
     crowd: Option<Crowd<'static>>,
 }
 
@@ -486,12 +486,12 @@ impl Actors {
         }
     }
 
-    /// Scripts the crowd over the next `dt` seconds, if one stands; whether one did.
+    /// Scripts the crowd over the next `dt` seconds, if one with an actor stands; whether one did.
     pub fn script_crowd(&mut self, dt: f32) -> Result<bool, MorkResult> {
         let (Some(crowd), Some(table)) = (self.crowd.as_mut(), self.table.as_mut()) else {
             return Ok(false);
         };
-        if !crowd.is_stood() {
+        if crowd.is_empty() {
             return Ok(false);
         }
         crowd.script(table, dt)?;

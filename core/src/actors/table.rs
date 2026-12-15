@@ -610,7 +610,7 @@ impl<'a> Table<'a> {
         camera: MorkPosition,
         first_person: Option<FirstPerson>,
     ) -> Result<(), ActorError> {
-        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) || first_person.is_some_and(|it| !it.eye.is_valid()) {
+        if !pump_arguments_valid(dt, camera, first_person.map(|it| it.eye)) {
             return Err(ActorError::BadArgument);
         }
         let dt = f64::from(dt);
@@ -722,6 +722,12 @@ impl<'a> Table<'a> {
     pub fn rows(&self) -> usize {
         self.rows
     }
+}
+
+/// Whether a pump's time, camera and eye are numbers it can take: what `Table::pump` refuses with a `BadArgument`,
+/// for a caller to refuse before it moves anything of its own.
+pub fn pump_arguments_valid(dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> bool {
+    dt.is_finite() && dt >= 0.0 && camera.is_valid() && eye.is_none_or(|eye| eye.is_valid())
 }
 
 impl Kind<'_> {

@@ -1,6 +1,6 @@
-//! The crowd the actors trial measures, which the core scripts itself: humanoids on a jittered grid, some
-//! standing, some walking in circles, some attacking or flinching now and then, every head turned toward the
-//! camera. The numbers are the actor spike's, so its runs stay comparable, and the same count and kind always make
+//! The client's own crowd, the actors trial's and ordinary play's, which the core scripts itself: humanoids on a
+//! jittered grid, some standing, some walking in circles, some attacking or flinching now and then, every head turned
+//! toward the camera. The numbers are the actor spike's, so its runs stay comparable, and the same count and kind always make
 //! the same crowd. No client steers an actor: the crowd is the client's own, stood once and scripted in each pump
 //! before the table advances (`Actors::pump`), and it is never one of the server's actors, whose rows `Remotes`
 //! keeps.
@@ -135,8 +135,9 @@ impl<'a> Crowd<'a> {
 
     /// Stands `count` actors on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds when that is
     /// `None`, and returns the grid's side in metres. A crowd already stood is a `BadState`. An unknown kind is an
-    /// `UnknownKind`, and more actors than the room or the table holds a `Full`, before any is spawned; a corner
-    /// that would place one off the world is a `BadArgument`, and leaves no actor of the crowd in the table.
+    /// `UnknownKind`, more actors than the room holds a `Full` before any is spawned, more than the table has free a
+    /// `Full` with every one spawned taken back; a corner that would place one off the world is a `BadArgument`, and
+    /// leaves no actor of the crowd in the table.
     pub fn stand(
         &mut self,
         table: &mut Table<'_>,
@@ -181,8 +182,9 @@ impl<'a> Crowd<'a> {
         Ok(side)
     }
 
-    pub const fn is_stood(&self) -> bool {
-        self.stood.is_some()
+    /// Whether no actor stands: before the crowd is stood, or when it was stood of none.
+    pub fn is_empty(&self) -> bool {
+        self.actors().is_empty()
     }
 
     /// The actors that stand.

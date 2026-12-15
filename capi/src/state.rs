@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mork_core::actors::arena::Arena;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::table::MorkFirstPersonEye;
+use mork_core::actors::table::{MorkFirstPersonEye, pump_arguments_valid};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
@@ -1281,7 +1281,7 @@ impl CoreApi {
             return MorkResult::BadState;
         }
         // What the pump refuses is refused before the crowd's clock moves.
-        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) || eye.is_some_and(|eye| !eye.is_valid()) {
+        if !pump_arguments_valid(dt, camera, eye) {
             return MorkResult::BadArgument;
         }
         let scripting = thread_cpu::used();
@@ -2972,6 +2972,25 @@ mod tests {
             assert!(heights[shown_at].abs() < 1e-5, "walked {walked}: the climb's frame sees from below: {heights:?}");
             assert!(heights.windows(2).all(|pair| pair[1] >= pair[0] - 1e-5), "walked {walked}: drops: {heights:?}");
             assert!((heights[heights.len() - 1] - RISE).abs() < 1e-5, "walked {walked}: risen: {heights:?}");
+        }
+    }
+
+    /// The actors' script is counted only where the crowd has an actor to script, so that an empty crowd, which the
+    /// windowed client stands whenever remotes are drawn, does not satisfy a gate on the script being charged.
+    #[test]
+    fn only_a_crowd_with_actors_is_timed_as_scripted() {
+        use crate::actors::MORK_ACTOR_KIND_MIXED;
+
+        for (count, scripted) in [(0, 0), (1, 3)] {
+            let mut fx = StateFixture::start(4);
+            let corner = fx.standing;
+            let api = fx.api();
+            api.actors.stand_crowd(count, MORK_ACTOR_KIND_MIXED, &corner).expect("room for the crowd");
+            for _ in 0..3 {
+                assert_eq!(api.pump_actors(1.0 / 60.0, corner, None), MorkResult::Ok);
+            }
+            let script = api.timing_summary(MorkTiming::ActorsScript as u32).expect("a timing the core knows");
+            assert_eq!(script.count, scripted, "a crowd of {count}");
         }
     }
 
