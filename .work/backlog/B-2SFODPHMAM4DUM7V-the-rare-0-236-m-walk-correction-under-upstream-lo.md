@@ -1,15 +1,14 @@
 ---
 created: 2026-12-15
-needs: owner
 ---
 
-# B-2SFODPHMAM4DUM7V The rare 0.236 m walk correction under upstream loss awaits the owner's call
+# B-2SFODPHMAM4DUM7V Make the rare 0.236 m walk correction under upstream loss go
 
 ## Why
-The rare 0.236 m correction when 2 % upstream loss meets a key change (rtt-100): the owner's call, good or good-but-tail, is open. predict-walk (U-Z6CGNDOIBQFD2UYB) closed with it left for the owner's feel judgement in play, and the owner-gates sheet's answer (predict-walk-feel = change) spoke only to the step ease. Found by overarching review 57, finding 1 (review-overarching-2026-12-15b.md).
+When 2 % upstream loss meets a key change (rtt-100), the predicted walk is corrected by about 0.236 m, rarely. The owner accepted it as is for now and may want it improved later, so it stays a candidate, never urgent. Found by overarching review 57, finding 1 (review-overarching-2026-12-15b.md); predict-walk (U-Z6CGNDOIBQFD2UYB) closed with it.
 
 ## Done-when
-- the owner has chosen, and a backlog item exists if the tail is to go
+- at rtt-100 with 2 % upstream loss, a key change brings no visible correction
 
 ## Notes
-For the next sheet: accept the correction as is, or have it go and judge it later at rtt-100 on the impaired demo server.
+owner (review57 sheet, 2026-12-15): accept; "we might look into improving it later".

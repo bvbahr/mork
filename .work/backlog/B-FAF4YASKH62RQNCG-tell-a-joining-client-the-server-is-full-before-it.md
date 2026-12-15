@@ -1,5 +1,6 @@
 ---
 created: 2026-12-15
+priority: '1'
 ---
 
 # B-FAF4YASKH62RQNCG Tell a joining client the server is full before its content stage
@@ -11,4 +12,4 @@ Since D-YQ7DUUPOZY6J7B5R a full server admits up to `capacity.joins_in_flight` c
 <!-- Optional. Write one observable outcome per line, starting each with "- ". -->
 
 ## Notes
-TODO
+- owner (review57 sheet, 2026-12-15): next.
