@@ -1,5 +1,6 @@
 ---
 created: 2026-12-14
+needs: owner
 ---
 
 # B-YINKYJDCGP5NEBNM Edits and shown meshes near the player wait behind streaming
@@ -16,3 +17,4 @@ Proposed by U-QHM4TBWF5HEOY3EL: an urgent band in the worker pool, an urgent mes
 - the `retry_entries` stack is LIFO, which inverts nearest-first;
 - a client-side alternative paces un-emitted distant wants near `answers_in_flight`;
 - D-AHGQ7ATNXARUGNTS's ring-safety argument rests on the FIFO order.
+- Owner, 2026-12-15, sheet 2026-12-15-owner-gates (join-build-feel = no): judge it at rtt-100 in play; pull only if play shows a problem. Left unpicked until the owner's play says so (needs: owner).

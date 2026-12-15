@@ -13,3 +13,4 @@ The performance anchor 20261214T205359Z-scenarios held every budget, but frame-u
 
 ## Notes
 - From task/power-rule (U-Q4HJUFHVI5HIB7DK), its performance run and astra's review.
+- Owner, 2026-12-15, sheet 2026-12-15-owner-gates (system-max-99 = watch): keep the budget; watch the next two scenarios runs.

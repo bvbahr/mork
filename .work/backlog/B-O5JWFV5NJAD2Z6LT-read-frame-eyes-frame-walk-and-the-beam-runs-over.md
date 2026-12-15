@@ -13,3 +13,4 @@ frame-eyes, frame-walk and the beam runs still read whole visits that include th
 
 ## Notes
 Moving them changes their baselines, so it is a step of its own, after harness-process S7b has moved frame-players into the harness. Linked to B-DA4DK4U6PXFMSSZW (a window that tolerates edits).
+- Owner, 2026-12-15, sheet 2026-12-15-owner-gates (settle-baselines = move-once): move them in one step, with a fresh anchor after.
