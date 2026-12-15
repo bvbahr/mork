@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -57,7 +57,7 @@ Owner items, none blocking; each default stands until the owner answers:
 4. Noclip's speeds 20/12/60 (flight's 10/6/30; about 3.3 m to stop) and its key N: judged in play, notably how precisely the player stops near walls.
 
 ## Next
-Design review 1 applied. The coder writes the tests first: the core's module tests and the `fly_through` branch with the pin's digest unchanged, then the pin's `through` trajectory, the pilot's ask, content and admission, the replay's chunk check, the scenario phase and the window UI shots.
+Close: merged 843cd0b7, criteria 1 to 8 verified, harvest done. The last criterion (the owner's play of noclip on the demo server) and owner items 1 and 4 pass to slice/devtools as reviewed defaults.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -83,15 +83,20 @@ Design review 1 applied. The coder writes the tests first: the core's module tes
   - the C API header is generated: nothing to merge by hand.
 - Rebased tip: `mise run check` 14 s of 60 s, `analysis` 10 s of 60 s, `mise run test` 100 s of 151 s (build host), window ui step passing.
 - Squash-merged on main after code review 1 (merge, no Must; nits and the rebase onto playtest in 342e3848). Merged result (with play-crowd-zero): check and analysis pass, suite 95 s of 151. Branch CI 49640907518 green; counted suite-measure 116 s vs main's 119 s.
+- Finalize verify, at main 843cd0b7: criteria 1 to 8 hold on the evidence above (every named test is in the merged code: movement.rs's four and the pin's digest 16_469_184_729_799_631_979, pilot.rs, habitus.rs, predict.rs, walk.rs's phase; README names Noclip). The last criterion is the owner's, after the merge, and stays open as a reviewed default (stay in noclip until the box is clear; speeds 20/12/60; key N), carried to slice/devtools; it does not hold the close.
 
 ## Harvest
-- [ ] decision: a mode left inside blocks waits for a clear box: the rule is the core's (`movement`), the ask the pilot's to hold and its restart's to reset, the snapshot tells the mode stepped in (DESIGN.md)
-- [ ] decision: flying through blocks is a habitus part of its own, not a property of flight, so a kind that flies does not pass through walls by default
-- [ ] backlog: a character that comes back inside blocks (left in noclip, or built over while away) re-enters walking held fast; recommended: stand it on its column at the join with `movement::stand`, whatever the grant (entering it in fly_through would break D-O6BDOCIVQ4Z5N5CU's one known mode at every join); the owner's call
-- [ ] perf: the fly-through step does no box test, cheaper than walking; the leaving test reads the box's voxels only while an ask waits; the replay's resident-chunk check after every step; `highest_speed` doubling for base players widens the client's crowd margin for predicted builds (read in the crowd run); the pin's trajectory, one scenario phase and the window UI's N press are the suite's growth, read in the linux job's test times and one counted suite-measure
+- [x] decision: a mode left inside blocks waits for a clear box: the rule is the core's (`movement`), the ask the pilot's to hold and its restart's to reset, the snapshot tells the mode stepped in (DESIGN.md) → D-U27KAWA2SGFCIHHV
+- [x] decision: flying through blocks is a habitus part of its own, not a property of flight, so a kind that flies does not pass through walls by default → amended D-TCYKJKATCXJSE3NR (structural)
+- [x] backlog: a character that comes back inside blocks (left in noclip, or built over while away) re-enters walking held fast; recommended: stand it on its column at the join with `movement::stand`, whatever the grant (entering it in fly_through would break D-O6BDOCIVQ4Z5N5CU's one known mode at every join); the owner's call → B-W362CNPYXLJNOCTV (needs: owner); D-O6BDOCIVQ4Z5N5CU's consequences repointed
+- [x] backlog: `MorkFlight::validate` takes the part's name, against D-P47MGYQK4IQPVQZO's `validate(&self)` → B-VKPMZH3YWCLRP3RH
+- [x] perf (→ the closing commit; the crowd margin also to the slice's perf item): the fly-through step does no box test, cheaper than walking; the leaving test reads the box's voxels only while an ask waits; the replay's resident-chunk check after every step; `highest_speed` doubling for base players widens the client's crowd margin for predicted builds (read in the crowd run); the pin's trajectory, one scenario phase and the window UI's N press are the suite's growth, read in the linux job's test times and one counted suite-measure
 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 purpose, scope, criteria and design written
 - 2026-12-15 design review 1 (revise, then code) applied: the test pack's slower part, the ask in the pilot reset by restart, the pin in two steps, a bounded scenario phase, a mode-independent replay check, suite-measure, and the owner items' defaults
 - 2026-12-15 phase initialize → execute
+- 2026-12-15 squash-merged on main, 843cd0b7
+- 2026-12-15 phase execute → finalize
+- 2026-12-15 harvest: D-U27KAWA2SGFCIHHV, D-TCYKJKATCXJSE3NR amended, B-W362CNPYXLJNOCTV, B-VKPMZH3YWCLRP3RH; D-O6BDOCIVQ4Z5N5CU, D-WVI7RZ4E2DOVIKAN, D-LXITY4FRZ3FZWPD2 and B-SSH5KSN6OQL55IUE repointed
