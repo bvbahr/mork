@@ -225,7 +225,7 @@ No test adds a server.
   - activity tiers and flow fields (horde);
   - a game spawn rule;
   - playable cone hunting (task/beam closed at 2ae57f3a, outside this slice's night phases);
-  - retiring the direct mob calls from the public header (task 4).
+  - retiring the direct mob calls from the public header (shipped in task 4: the bench's crowd moved into the core, D-SMS3YQGY5HXLLELU).
 - **What criterion 3 still needs:** the owner's verdict in play. The tracer makes it possible after task 1.
 
 ## Alternatives considered
