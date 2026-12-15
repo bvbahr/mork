@@ -158,7 +158,7 @@ Done when:
   - up a staircase of stair blocks, and down one.
 - **Replanning.** An edit that closes the route is replanned through the region graph's portals.
 - **Separation.** Soft separation in steering, with no hard collision between actors (call 9). Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks.
-- **Data.** The walkability graph, its regions and portals, and the flow field per pursued player are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that dead bodies make (B-RMV4ODXLXYLFTNGH).
+- **Data.** The walkability graph, its regions and portals, and the flow field per pursued player are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
 - **Play.** The demo has a walled and stepped course, with stair blocks, for the owner's play.
 
 The scaling gate is slice 5's.
@@ -173,7 +173,10 @@ Done when:
 - zombie_1's body class has no ladder edge, so a pursuer whose player climbed a ladder never routes up it.
 - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder edges per body class.
 
-Wall climbing and vaulting are not built here: some kinds vault later (B-5KNTTHYPVXJ4CNQU).
+Settled by the owner: zombie_1 climbs neither ladders nor walls, and players climb ladders (the original scope).
+Provisional, awaiting the owner (drive-calls/2026-12-16-followups): dropping the test kind the plan promised would
+prove wall climbing either way. Until the owner answers, this slice builds no wall climbing, and the test kind
+stays owed if the answer keeps it. Vaulting comes later (B-5KNTTHYPVXJ4CNQU).
 
 ## 5. tiers: 512 live actors within the tick, and the scale gates [3; 2, 4 at scale]
 
@@ -283,7 +286,7 @@ rigid bones, which that decision specifies.
 
    *Gates:* slice 6's design.
 6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note is slice 3's stair-block work. *Gates:* slice 3.
-7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Dead bodies have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; bodies come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. *Gates:* slice 4.
+7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Zombie corpses have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; corpses come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. Provisional, awaiting the owner (drive-calls/2026-12-16-followups): dropping the wall-climbing test kind, and whether player corpses are solid too. *Gates:* slice 4.
 8. **Bashing.** *Answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
 9. **Actors against actors.** *Answered:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
 10. **Owner play.** *Answered:* the owner's play is slice 1's and slice 8's done-when, not a fifth criterion. *Why:* it keeps the milestone's four intents while still closing on play.

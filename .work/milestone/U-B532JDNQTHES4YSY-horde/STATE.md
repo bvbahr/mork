@@ -36,10 +36,10 @@ In:
 - The measured decision on widening prediction (the owner's ruling of 2026-12-04 left only that to horde).
 
 Out:
-- Contact, attack, damage, death and bodies (survival-loop; D-HQ4LCC5R2F3YULII, B-W4TQ5CVEYA62KRNH), and bodies as ground that zombies climb (B-RMV4ODXLXYLFTNGH). The walkability graph leaves room for ground that bodies make.
+- Contact, attack, damage, death and bodies (survival-loop; D-HQ4LCC5R2F3YULII, B-W4TQ5CVEYA62KRNH), and zombie corpses as ground that zombies climb (B-RMV4ODXLXYLFTNGH). The walkability graph leaves room for ground that corpses make.
 - Bashing: zombies destroying blocks to gain reach, built on survival-loop's block damage (call 8, D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI). The walkability graph leaves room for its costed edge.
 - A second hunting kind and the mix of kinds: the workloads are zombie-only (call 2), and the mix is survival-loop's content.
-- Climbing walls and vaulting them: no zombie climbs (call 7), and some kinds vault later (B-5KNTTHYPVXJ4CNQU).
+- Climbing walls and vaulting them: no zombie climbs (call 7), and some kinds vault later (B-5KNTTHYPVXJ4CNQU). Dropping the wall-climbing test kind the plan promised is provisional, awaiting the owner (drive-calls/2026-12-16-followups).
 - Hard collision between actors: soft separation only, so actors may brush through each other until survival-loop's contact (call 9).
 - Smarter enemies (D-T5XZ24HUDQ6WR2KP), sound propagation over the region graph, night risers and spawn rules per player (survival-loop's dread).
 - Building widened prediction: horde records the verdict, and building it is a unit of its own after the owner rules (call C3, still open). Predicting other actors reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling (call 12).

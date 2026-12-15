@@ -27,4 +27,4 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 
 ## Consequences
 - Each body class adds one walkability graph per chunk, so classes are shared across kinds.
-- Breakable terrain makes paths run through solid volume. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in survival-loop, where bashing destroys blocks for reach (D-3SOHCVQ423MB7P2D).
+- Breakable terrain means a route can require destroying a blocking solid before traversal. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in survival-loop, where bashing destroys blocks for reach (D-3SOHCVQ423MB7P2D).
