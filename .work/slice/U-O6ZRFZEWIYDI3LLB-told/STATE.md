@@ -42,7 +42,7 @@ Out:
 
 ## Context & constraints
 - **Design:** the milestone's DESIGN.md (Replication, Expiry and ordering, Each consumer changes with the wire) is this slice's design; the wire's own decision record (step 3) settles the format of parts, departures and priorities. PLAN.md here orders the work.
-- **Already true:** the milestone's DESIGN.md, What exists, lists the code each step changes: `Interest::select` keeps the nearest 31, `Sim::tell` sends one `Actors` datagram a tick, every consumer takes it as the whole set, the replica's `tell_light` panics past its slots, and the server keys actors by slot and a five-bit incarnation that the desk, hunt targets and wander streams act on.
+- **Already true:** the milestone's DESIGN.md, What exists, lists the code each step changes: `Interest::select` keeps the nearest 31, `Sim::tell` sends one `Actors` datagram a tick, every consumer takes it as the whole set, and the replica's `tell_light` panics past its slots.
 - **Must stay true:**
   - the cornerstones: per-build determinism (D-276Z5EFVMZJ73CIW); static allocation sized from declared capacities, each enlarged table's footprint stated at freeze and held by zero-allocation tests (D-PSG42SGCEEZ762OS); the authoritative server, whose clients never write table actors (D-B55FU43Y54ZJ5EEM, D-SMS3YQGY5HXLLELU); mechanisms in the engine with counts, K, L and the byte budget in content (D-3POLEMZNRYHNLS6C);
   - the actor record has no spare byte (L-LV4XWVD3MPHJB3NI, D-WVI7RZ4E2DOVIKAN);
@@ -53,7 +53,7 @@ Out:
 - **Runs, named up front** (one serial queue on the reference machine): `mise run deploy U-O6ZRFZEWIYDI3LLB scenario-world` at step 1 (baseline) and step 6 (R128); the frame scenario with D128 told by the server at step 6.
 - **Absorbed backlog:**
   - B-AKJYSKDQR6PKSYQO (Origin, below): its replication half; the stepping half is slice 5's.
-  - B-DB445PHF25GQVI2G: the server still keys actors, hunt targets (`server/src/sim.rs`, `server/src/mobs.rs`), desk handles (`server/src/desk.rs#ActorHandle`) and wander streams (`server/src/mobs.rs#WanderStream::for_mob`, seeded by the five-bit incarnation) by slot and a wrapping incarnation; owner, 2026-12-08: the server adopts the generational handle (as `core/src/actors/table.rs` has) before mobs churn, and the wire keeps the slot as its id. Overarching reviews 43 and 46 found it a defect on main.
+  - B-DB445PHF25GQVI2G: the server adopts the generational handle (`server/src/actors.rs#ActorHandle`, as `core/src/actors/table.rs` has) for actors, hunt targets, desk calls and wander streams, and the wire keeps the slot as its id (owner, 2026-12-08; overarching reviews 43 and 46 found it a defect on main); done in step 2a.
   - B-NOR756USZ5J22677: another actor's blend eases a teleport; only a gap past `MAX_MOVE_METRES` (now `core/src/actors/position.rs`) goes there at once (`capi/src/remotes.rs#Remotes::advance`), unlike the own actor's step lag, which a teleport ends.
   - B-YPZKNWQ6F4WOIWVI, its remote half: `capi/src/remotes.rs#Remotes` keeps a `Vec<Remote>` found by linear search outside the session block.
   - B-2A7BOWBMRMBGMAOP, its steady downlink half: the busiest of eight full-view players over settled phases, join excluded, held to 500 kbit/s in `world.steady`, and D-CBCY4M2MH23FPM7A amended.
@@ -73,10 +73,11 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 1, the unchanged-sender baseline, and step 2a, the generational handle, can start now on the defaults. Step 2b (gorehorn) waits on call 2, and step 3's wire decision on call 4.
+Step 1, the unchanged-sender baseline, can start now on the defaults; step 2a, the generational handle, is done. Step 2b (gorehorn) waits on call 2, and step 3's wire decision on call 4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 2a, the generational handle (de21364e): module tests pass: server/src/sim.rs desk_despawn_by_a_stale_handle_removes_no_new_occupant_past_the_wire_s_incarnations and desk_despawn_refuses_player_free_slot_and_stale_handle (stale desk handle), a_stale_hunt_target_reaches_no_new_occupant_of_its_slot_past_the_wire_s_incarnations and hunt_drops_target_on_despawn_and_when_another_actor_takes_its_slot (stale hunt target); server/src/mobs.rs wander_streams_differ_across_a_slots_occupants_past_the_wire_s_incarnations (streams past 32 spawns); server/src/actors.rs a_handle_kept_past_its_actor_reaches_neither_the_slot_nor_the_actor_that_took_it, a_slot_given_to_another_actor_is_another_generation_and_the_wire_wraps_it_to_its_incarnation, the_generation_starts_over_past_the_last_and_never_names_no_actor. Zero-allocation steady ticks: server/tests/allocation.rs passes in the full suite. check, analysis, test and CI run 49660706669 pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

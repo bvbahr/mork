@@ -713,7 +713,7 @@ impl<'a> Crowd<'a> {
         let final_pos = self.players[0].told_actor(hunter.id).expect("hunter still in frame").1.state.position;
         let dist_after = nearest_dist(&final_pos);
 
-        self.server.despawn_mob(hunter.id, hunter.incarnation).expect("hunter despawns");
+        self.server.despawn_mob(hunter).expect("hunter despawns");
         let unavail_after = self.server.stats().perception_unavailable;
         if need_hands {
             self.restore_hands();

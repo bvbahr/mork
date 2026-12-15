@@ -28,8 +28,9 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{Instant, sleep_until};
 
+use crate::actors::ActorHandle;
 use crate::block::{Block, Shared};
-use crate::desk::{ActorHandle, DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
+use crate::desk::{DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
 use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::session::serve_session;
@@ -237,9 +238,15 @@ impl Server {
         self.shared.desk.spawn_mob(kind, x, z, heading_deg)
     }
 
-    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
-    pub fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
-        self.shared.desk.despawn_mob(id, incarnation)
+    /// Removes the mob `handle` names, at the sim's next tick.
+    pub fn despawn_mob(&self, handle: ActorHandle) -> Result<(), DespawnMobError> {
+        self.shared.desk.despawn_mob(handle)
+    }
+
+    /// The handle of the actor in slot `id` that clients are told as `incarnation`, if it is there
+    /// at the sim's next tick.
+    pub fn occupant(&self, id: u16, incarnation: u8) -> Option<ActorHandle> {
+        self.shared.desk.occupant(id, incarnation)
     }
 
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.

@@ -575,12 +575,11 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let [c0, c1] = clients else { panic!("expected two clients") };
     let p0_origin = c0.player().position;
     assert_eq!(p0_origin.voxel(), [px, floor_y, pz]);
-    let edit_barrier =
-        server.perception(ActorHandle { id: 0, incarnation: 0 }, ActorHandle { id: 0, incarnation: 0 }).tick;
+    let edit_barrier = server.perception(ActorHandle::NONE, ActorHandle::NONE).tick;
 
     let p0_id = u16::try_from(c0.view().player_actor).expect("player id");
     let p0_inc = wait_for("p0 in actors frame", || c0.told_actor(p0_id), Option::is_some).expect("p0").1.incarnation;
-    let p0_handle = ActorHandle { id: p0_id, incarnation: p0_inc };
+    let p0_handle = server.occupant(p0_id, p0_inc).expect("p0's actor is in the world");
 
     let actors = support::shared().actors();
     let hunter_kind = actors.kind_number("mork.test:hunter").expect("hunter kind");
@@ -631,7 +630,7 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     // 4. Prove movement after loss, arrival within LAST_SEEN_ARRIVAL_M before give-up, and standing.
     assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
 
-    server.despawn_mob(hunter.id, hunter.incarnation).expect("hunter despawns");
+    server.despawn_mob(hunter).expect("hunter despawns");
     assert_eq!(server.stats().mobs_stalled, stalled, "the hunter's pad stayed resident throughout");
 }
 
@@ -673,7 +672,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let spans: Vec<_> = (2..=i32::try_from(SPANS).expect("a few spans") + 1)
         .map(|x| play_span(&server, &mut clients, &mut steps, x))
         .collect();
-    server.despawn_mob(hunter.id, hunter.incarnation).expect("warm-up hunter despawns");
+    server.despawn_mob(hunter).expect("warm-up hunter despawns");
     // The capacity sum assumes the aim ring overlaps neither the walk nor spawn; only a disjoint ring proves it.
     let aim = hold_aim(&mut clients[0], [-4, 0, -6]);
     assert_eq!(aim.len(), 3);

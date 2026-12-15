@@ -38,11 +38,11 @@ use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::{Actor, ActorTable, Built, Interest, spawn_mob_state, spawn_state};
+use crate::actors::{Actor, ActorHandle, ActorTable, Built, Interest, spawn_mob_state, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{
-    ActorHandle, DespawnMobError, PerceptionReply, PerceptionState, Reply, Request, SpawnMobError, SpawnedMob, Weights,
+    DespawnMobError, PerceptionReply, PerceptionState, Reply, Request, SpawnMobError, SpawnedMob, Weights,
 };
 use crate::devtools::admission;
 use crate::gate::{Full, Gate};
@@ -183,7 +183,7 @@ struct Client {
     /// The lane's chunk buffers no answer has borrowed.
     free_chunk_buffers: Vec<u32>,
     /// The actor the client plays, while it has the seat and the actor is in the world.
-    actor: Option<u16>,
+    actor: Option<ActorHandle>,
     /// The character the actor is, held until the seat is free.
     character: Option<CharacterId>,
     pilot: Pilot,
@@ -518,8 +518,8 @@ impl Sim {
             self.actors.get(self.clients[seat].actor?).map(|actor| actor.state)
         });
         file.image.mobs.clear();
-        for (id, _, actor) in self.actors.iter() {
-            if self.mobs.is_mob(id) {
+        for (handle, actor) in self.actors.iter() {
+            if self.mobs.is_mob(handle.id) {
                 file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
             }
         }
@@ -606,18 +606,17 @@ impl Sim {
         }
         for actor_idx in 0..self.actors.capacity() {
             let id = u16::try_from(actor_idx).expect("actor id fits");
-            if self.mobs.get(id).is_some() {
-                self.step_mob(id, shared, tick);
+            if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
+                self.step_mob(mob, shared, tick);
             }
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
     }
 
-    fn step_mob(&mut self, id: u16, shared: &Shared, tick: u64) {
-        let Some(mob_copy) = self.mobs.get(id).copied() else { return };
-        let Some(mob_inc) = self.actors.incarnation(id) else { return };
-        let Some(&Actor { kind, state, .. }) = self.actors.get(id) else { return };
+    fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
+        let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
+        let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
         let [cx, cy, cz] = state.position.chunk;
         if !self.residency.holds_around(ChunkPos::new(cx, cy, cz)) {
             shared.stats.mob_stalled();
@@ -631,15 +630,14 @@ impl Sim {
             field_of_view_deg: mob_copy.sight.field_of_view_deg,
             ranges: mob_copy.sight.ranges,
         };
-        let best = self.perceive_targets(id, mob_inc, &state.position, &viewer, shared, tick);
+        let best = self.perceive_targets(handle, &state.position, &viewer, shared, tick);
         let tick_hz = shared.options.content.tick_hz;
-        let mob = self.mobs.get_mut(id).expect("mob exists");
-        let mut intent = if let Some((_, target_id, target_inc, target_pos)) = best {
-            mob.target =
-                Some(Target { id: target_id, incarnation: target_inc, last_seen: target_pos, ticks_unseen: 0 });
+        let mob = self.mobs.get_mut(handle).expect("mob exists");
+        let mut intent = if let Some((_, target, target_pos)) = best {
+            mob.target = Some(Target { handle: target, last_seen: target_pos, ticks_unseen: 0 });
             steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw)
         } else if let Some(ref mut target) = mob.target {
-            if self.actors.get_with_incarnation(target.id, target.incarnation).is_none() {
+            if self.actors.get(target.handle).is_none() {
                 mob.target = None;
                 if let Some(ref mut wander) = mob.wander {
                     wander.reset_at(state.position);
@@ -673,10 +671,10 @@ impl Sim {
             intent.jump = true;
         }
         let stepped = step(habitus, self.step_seconds, &state, intent, &self.residency);
-        if !chasing && let Some(ref mut wander) = self.mobs.get_mut(id).expect("mob exists").wander {
+        if !chasing && let Some(ref mut wander) = self.mobs.get_mut(handle).expect("mob exists").wander {
             wander.after_step(&stepped.position);
         }
-        if let Some(actor) = self.actors.get_mut(id) {
+        if let Some(actor) = self.actors.get_mut(handle) {
             actor.state = stepped;
             actor.chasing = chasing;
         }
@@ -684,41 +682,36 @@ impl Sim {
 
     fn perceive_targets(
         &mut self,
-        id: u16,
-        mob_inc: u8,
+        viewer_handle: ActorHandle,
         mob_pos: &mork_core::actors::position::MorkPosition,
         viewer: &Viewer,
         shared: &Shared,
         tick: u64,
-    ) -> Option<(f32, u16, u8, mork_core::actors::position::MorkPosition)> {
+    ) -> Option<(f32, ActorHandle, mork_core::actors::position::MorkPosition)> {
         let capacity = self.actors.capacity();
         let player_kind = shared.options.habitus_table.player_kind();
         let seen_from = shared.options.sight_table.seen_from_level();
-        let mut best: Option<(f32, u16, u8, mork_core::actors::position::MorkPosition)> = None;
+        let mut best: Option<(f32, ActorHandle, mork_core::actors::position::MorkPosition)> = None;
         for target_idx in 0..capacity {
             let target_id = u16::try_from(target_idx).expect("actor id fits");
-            if target_id == id {
+            let Some((target, target_actor)) = self.actors.occupant(target_id) else { continue };
+            if target == viewer_handle || target_actor.kind != player_kind {
                 continue;
             }
-            let Some(target_actor) = self.actors.get(target_id) else { continue };
-            if target_actor.kind != player_kind {
-                continue;
-            }
-            let target_inc = self.actors.incarnation(target_id).expect("live actor has incarnation");
             let target_pos = target_actor.state.position;
             let target_habitus = shared.options.habitus_table.of(target_actor.kind).expect("player kind has habitus");
             let Some(body) = Body::of_actor(target_habitus, &target_pos) else { continue };
             if !viewer.in_range_and_fov(body) {
-                self.verdicts.record(id, mob_inc, target_id, target_inc, tick, Verdict::OutOfSight, 0);
+                self.verdicts.record(viewer_handle, target, tick, Verdict::OutOfSight, 0);
                 continue;
             }
-            let cached = self.light_cache.slot(target_id);
-            if cached.tick != tick || cached.incarnation != target_inc {
+            let cached = self.light_cache.slot(target.id);
+            if cached.tick != tick || cached.generation != target.generation {
                 // A target that has not moved since the world last changed is lit from the world's
                 // light it was already, which the flood made: only the sky's level and the carried
                 // lights are new.
                 let revision = self.residency.revision();
-                let world_held = cached.incarnation == target_inc
+                let world_held = cached.generation == target.generation
                     && cached.world_revision == revision
                     && cached.light.holds_world_of(body);
                 let available = compute_body_light_into(
@@ -733,7 +726,7 @@ impl Sim {
                     &mut cached.light,
                 );
                 cached.tick = tick;
-                cached.incarnation = target_inc;
+                cached.generation = target.generation;
                 cached.world_revision = revision;
                 cached.available = available;
                 if available {
@@ -741,17 +734,17 @@ impl Sim {
                 }
             }
             if !cached.available {
-                self.verdicts.record(id, mob_inc, target_id, target_inc, tick, Verdict::Unavailable, 0);
+                self.verdicts.record(viewer_handle, target, tick, Verdict::Unavailable, 0);
                 continue;
             }
             let verdict = viewer.judge_lit(&cached.light, |v| self.residency.opaque(v));
             let lit_voxels = cached.light.lit_count(seen_from);
-            self.verdicts.record(id, mob_inc, target_id, target_inc, tick, verdict, lit_voxels);
+            self.verdicts.record(viewer_handle, target, tick, verdict, lit_voxels);
             if verdict == Verdict::Seen {
                 let d = mob_pos.to(&target_pos);
                 let dist_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if best.is_none_or(|(best_sq, _, _, _)| dist_sq < best_sq) {
-                    best = Some((dist_sq, target_id, target_inc, target_pos));
+                if best.is_none_or(|(best_sq, _, _)| dist_sq < best_sq) {
+                    best = Some((dist_sq, target, target_pos));
                 }
             }
         }
@@ -769,7 +762,8 @@ impl Sim {
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
-            Request::DespawnMob { id, incarnation } => Reply::DespawnMob(self.despawn_mob(id, incarnation)),
+            Request::DespawnMob { handle } => Reply::DespawnMob(self.despawn_mob(handle)),
+            Request::Occupant { id, incarnation } => Reply::Occupant(self.occupant(id, incarnation)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
         });
     }
@@ -814,48 +808,49 @@ impl Sim {
             return Err(SpawnMobError::NoRoom);
         }
         let state = place(habitus, &self.store)?;
-        let id = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
-        let incarnation = self.actors.incarnation(id).expect("spawned actor has incarnation");
+        let handle = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
         let wander = options.wander_table.of(kind).map(|wander| {
             let params = WanderParams::new(wander, habitus, options.content.tick_hz);
-            let stream =
-                WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, id, incarnation);
+            let stream = WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, handle);
             WanderState::new(params, state.position, stream)
         });
-        self.mobs.insert(id, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander));
-        Ok(ActorHandle { id, incarnation })
+        self.mobs.insert(handle, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander));
+        Ok(handle)
     }
 
-    /// Removes the mob at `(id, incarnation)`, refusing free slots, players and stale incarnations.
-    pub(crate) fn despawn_mob(&mut self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
-        if self.actors.get(id).is_none() {
-            return Err(DespawnMobError::NotFound);
-        }
-        if !self.mobs.is_mob(id) {
+    /// Removes the mob `handle` names, refusing free slots, players and slots another actor holds.
+    pub(crate) fn despawn_mob(&mut self, handle: ActorHandle) -> Result<(), DespawnMobError> {
+        let Some((held, _)) = self.actors.occupant(handle.id) else { return Err(DespawnMobError::NotFound) };
+        if !self.mobs.is_mob(handle.id) {
             return Err(DespawnMobError::NotAMob);
         }
-        if self.actors.incarnation(id) != Some(incarnation) {
-            return Err(DespawnMobError::StaleIncarnation);
+        if held != handle {
+            return Err(DespawnMobError::StaleHandle);
         }
-        self.mobs.remove(id);
-        self.actors.despawn(id);
+        self.mobs.remove(handle);
+        self.actors.despawn(handle);
         Ok(())
+    }
+
+    /// The handle of the actor in slot `id` that clients are told as `incarnation`.
+    pub(crate) fn occupant(&self, id: u16, incarnation: u8) -> Option<ActorHandle> {
+        self.actors.occupant(id).map(|(handle, _)| handle).filter(|handle| handle.incarnation() == incarnation)
     }
 
     /// Copies the last completed tick's perception verdict for `(mob, target)`.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
         let tick = self.completed.last();
-        if !self.mobs.is_mob(mob.id) || self.actors.get_with_incarnation(mob.id, mob.incarnation).is_none() {
+        if !self.mobs.is_mob(mob.id) || self.actors.get(mob).is_none() {
             return PerceptionReply { tick, state: PerceptionState::NoSuchMob };
         }
-        if self.actors.get_with_incarnation(target.id, target.incarnation).is_none() {
+        if self.actors.get(target).is_none() {
             return PerceptionReply { tick, state: PerceptionState::NoSuchTarget };
         }
         let entry = self.verdicts.get(mob.id, target.id);
         let state = if tick == 0
             || entry.tick != tick
-            || entry.viewer_incarnation != mob.incarnation
-            || entry.target_incarnation != target.incarnation
+            || entry.viewer_generation != mob.generation
+            || entry.target_generation != target.generation
         {
             PerceptionState::NotEvaluated
         } else {
@@ -1051,7 +1046,7 @@ impl Sim {
         client.character = Some(character);
         client.pilot.seat(state.yaw, state.pitch, state.mode);
         shared.stats.seat_taken();
-        gate.admit(seat, tick - 1, actor);
+        gate.admit(seat, tick - 1, actor.id);
     }
 
     /// Takes what every client asked, in the tick's `order`, sharing the answers the tick may
@@ -1223,7 +1218,7 @@ impl Sim {
         shared: &Shared,
     ) -> BuildOutcome {
         let options = &shared.options;
-        let standing = self.actors.iter().map(|(_, _, other)| {
+        let standing = self.actors.iter().map(|(_, other)| {
             let habitus =
                 options.habitus_table.of(other.kind).expect("an actor is only spawned of a kind the content has");
             (habitus, &other.state)
@@ -1555,7 +1550,7 @@ fn compute_body_light_parts(
 ) -> bool {
     let mut points = 0usize;
     let mut cones = 0usize;
-    for (_, _, actor) in actors.iter() {
+    for (_, actor) in actors.iter() {
         let Some(light) = shared.options.item_lights.of(actor.wielded) else { continue };
         let habitus =
             shared.options.habitus_table.of(actor.kind).expect("an actor is only spawned of a kind the content has");
@@ -1627,6 +1622,7 @@ mod tests {
     use mork_core::movement::{MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
+    use mork_core::protocol::INCARNATIONS;
     use mork_core::world::block::AIR;
     use mork_core::world::coords::MAX_Y;
     use mork_core::world::worldgen::plot_building;
@@ -1728,7 +1724,7 @@ mod tests {
     struct Builders {
         shared: Arc<Shared>,
         sim: Sim,
-        actors: Vec<u16>,
+        actors: Vec<ActorHandle>,
         seed: u64,
         tick: u64,
     }
@@ -2627,35 +2623,34 @@ mod tests {
             ActorState { position: pos, grounded: true, ..ActorState::default() }
         }
 
-        fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> u16 {
+        fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> ActorHandle {
             let kind = self.shared.options.habitus_table.player_kind();
-            let id = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
-            (self.sim.clients[seat].seat, self.sim.clients[seat].actor) = (Seat::Occupied, Some(id));
-            id
+            let handle = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
+            (self.sim.clients[seat].seat, self.sim.clients[seat].actor) = (Seat::Occupied, Some(handle));
+            handle
         }
 
-        fn add_hunter(&mut self, dx: f32, dz: f32) -> u16 {
+        fn add_hunter(&mut self, dx: f32, dz: f32) -> ActorHandle {
             let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
             let habitus = self.shared.options.habitus_table.of(kind).expect("hunter habitus");
             let sight = *self.shared.options.sight_table.spec(kind).expect("hunter sight");
             let hunt = self.shared.options.hunt_table.of(kind).expect("hunter hunt");
             let state = self.standing_at(dx, dz);
-            let id = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
-            let inc = self.sim.actors.incarnation(id).expect("incarnation");
+            let handle = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
             let wander = self.shared.options.wander_table.of(kind).map(|w| {
                 let params = WanderParams::new(w, habitus, self.shared.options.content.tick_hz);
                 let stream = WanderStream::for_mob(
                     self.shared.options.secret_seed,
                     self.shared.options.content.world.terrain_seed,
-                    id,
-                    inc,
+                    handle,
                 );
                 WanderState::new(params, state.position, stream)
             });
-            self.sim
-                .mobs
-                .insert(id, crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander));
-            id
+            self.sim.mobs.insert(
+                handle,
+                crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander),
+            );
+            handle
         }
 
         fn step_tick(&mut self) {
@@ -2690,6 +2685,11 @@ mod tests {
         fn stats(&self) -> ServerStats {
             self.shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
         }
+
+        /// Who `mob` holds as its hunt target.
+        fn target_of(&self, mob: ActorHandle) -> Option<ActorHandle> {
+            self.sim.mobs.get(mob).expect("mob").target.map(|target| target.handle)
+        }
     }
 
     #[test]
@@ -2697,16 +2697,16 @@ mod tests {
         let mut arena = Arena::open();
         let p0 = arena.add_player(0, -4.0, 0.0);
         let p1 = arena.add_player(1, 4.0, 0.0);
-        assert!(p0 < p1);
+        assert!(p0.id < p1.id);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_tick();
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p0, "tie broken by lowest id");
+        assert_eq!(arena.target_of(mob), Some(p0), "tie broken by lowest id");
 
         // Move p1 closer than p0; hunter switches to p1.
         arena.sim.actors.get_mut(p1).expect("p1").state = arena.standing_at(2.0, 0.0);
         arena.step_tick();
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p1, "nearer player takes over");
+        assert_eq!(arena.target_of(mob), Some(p1), "nearer player takes over");
     }
 
     #[test]
@@ -2719,7 +2719,7 @@ mod tests {
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_tick();
         let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
-        assert_eq!(target.id, p0);
+        assert_eq!(target.handle, p0);
         let last_seen = target.last_seen;
 
         // Move p0 15 m away (inside 16 m sim_reach so residency stays held, outside 12 m sight).
@@ -2780,32 +2780,53 @@ mod tests {
     }
 
     #[test]
-    fn hunt_drops_target_on_despawn_and_on_new_incarnation() {
+    fn hunt_drops_target_on_despawn_and_when_another_actor_takes_its_slot() {
         let mut arena = Arena::open();
         let _anchor = arena.add_player(0, 15.0, 0.0); // keeps residency held, out of 12 m sight
         let p1 = arena.add_player(1, 4.0, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_tick();
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p1);
+        assert_eq!(arena.target_of(mob), Some(p1));
 
         // Despawn p1: target is dropped on the next tick.
         arena.sim.actors.despawn(p1);
         arena.sim.clients[1].actor = None;
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "dropped on despawn");
+        assert_eq!(arena.target_of(mob), None, "dropped on despawn");
 
-        // Spawn a new player in the same slot, acquire it, then replace it with a new incarnation out of sight.
+        // Spawn a new player in the same slot, acquire it, then replace it out of sight.
         let p1_new = arena.add_player(1, 4.0, 0.0);
-        assert_eq!(p1_new, p1);
+        assert_eq!(p1_new.id, p1.id);
         arena.step_tick();
-        let inc1 = arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").incarnation;
+        assert_eq!(arena.target_of(mob), Some(p1_new));
         arena.sim.actors.despawn(p1_new);
         let p1_third = arena.add_player(1, 15.0, 0.0);
-        assert_eq!(p1_third, p1);
-        assert_ne!(arena.sim.actors.incarnation(p1_third), Some(inc1));
+        assert_eq!(p1_third.id, p1.id);
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "dropped when incarnation changed");
+        assert_eq!(arena.target_of(mob), None, "dropped when another actor took the slot");
+    }
+
+    /// The wire tells 32 incarnations apart; a slot's occupant 32 spawns on is the one the wire
+    /// cannot tell from the first, and a hunt target kept past its player still reaches nobody.
+    #[test]
+    fn a_stale_hunt_target_reaches_no_new_occupant_of_its_slot_past_the_wire_s_incarnations() {
+        let mut arena = Arena::open();
+        let _anchor = arena.add_player(0, 15.0, 0.0); // keeps residency held, out of 12 m sight
+        let seen = arena.add_player(1, 4.0, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.target_of(mob), Some(seen));
+
+        let mut stranger = seen;
+        for _ in 0..INCARNATIONS {
+            assert!(arena.sim.actors.despawn(stranger));
+            stranger = arena.add_player(1, 15.0, 0.0);
+        }
+        assert_eq!((stranger.id, stranger.incarnation()), (seen.id, seen.incarnation()), "told as the same actor");
+        arena.step_tick();
+        assert_eq!(arena.target_of(mob), None, "the hunter holds no stranger for the player it saw");
     }
 
     #[test]
@@ -2835,7 +2856,7 @@ mod tests {
         assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
         arena.step_tick();
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired after give_up").id, p0);
+        assert_eq!(arena.target_of(mob), Some(p0), "reacquired after give_up");
     }
 
     /// A mob is told chasing while it holds a target, seen or walked to where it was last seen, and not before it
@@ -2874,7 +2895,7 @@ mod tests {
         for _ in 0..30 {
             arena.step_tick();
         }
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("seen").id, p0);
+        assert_eq!(arena.target_of(mob), Some(p0), "seen");
         let final_state = arena.sim.actors.get(mob).expect("mob").state;
         assert_eq!(final_state.position, initial_pos, "mob stops at reach and does not advance");
         assert_eq!(final_state.velocity, [0.0; 3]);
@@ -2921,7 +2942,7 @@ mod tests {
     /// has kept of it over three ticks, which is the light a fresh flood gives.
     struct Stood {
         arena: Arena,
-        player: u16,
+        player: ActorHandle,
         body: Body,
     }
 
@@ -2953,7 +2974,7 @@ mod tests {
 
         /// The light the hunter holds of the target.
         fn kept(&mut self) -> BodyLight {
-            self.arena.sim.light_cache.slot(self.player).light
+            self.arena.sim.light_cache.slot(self.player.id).light
         }
 
         /// The light a flood of the world as it is now gives the body.
@@ -3163,7 +3184,7 @@ mod tests {
             sim.spawn_mob(&shared, hunter, options.content.players.spawn_x + 8, options.content.players.spawn_z, 0.0),
             Err(SpawnMobError::NoRoom)
         );
-        assert_eq!(sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation), Ok(()));
+        assert_eq!(sim.despawn_mob(spawned.handle), Ok(()));
         assert_eq!(sim.mobs.count(), 1);
     }
 
@@ -3192,16 +3213,15 @@ mod tests {
             (file, block)
         };
         let (mut file, Block { shared, mut sim, .. }) = open();
-        let actor = sim.actors.get_mut(0).expect("first");
+        let [first, second] = [0, 1].map(|id| sim.actors.occupant(id).expect("spawned from content").0);
+        let actor = sim.actors.get_mut(first).expect("first");
         actor.state.position = actor.state.position.moved([0.25, 1.0, -0.5]).expect("move");
         actor.state.velocity = [0.5, 1.25, -2.0];
         actor.state.grounded = false;
         actor.state.pitch = -123;
-        let incarnation = sim.actors.incarnation(1).expect("second");
-        sim.despawn_mob(1, incarnation).expect("remove");
+        sim.despawn_mob(second).expect("remove");
         sim.spawn_mob(&shared, kind, x + 8, z, 45.0).expect("desk addition");
-        let population =
-            |sim: &Sim| sim.actors.iter().map(|(_, _, actor)| (actor.kind, actor.state)).collect::<Vec<_>>();
+        let population = |sim: &Sim| sim.actors.iter().map(|(_, actor)| (actor.kind, actor.state)).collect::<Vec<_>>();
         for count in [2, 0] {
             let expected = population(&sim);
             let before = thread_allocations();
@@ -3215,31 +3235,48 @@ mod tests {
             assert_eq!(sim.mobs.count(), count);
             assert_eq!(population(&sim), expected);
             for id in 0..u16::try_from(count).expect("few") {
-                sim.despawn_mob(id, sim.actors.incarnation(id).expect("live")).expect("remove");
+                sim.despawn_mob(sim.actors.occupant(id).expect("live").0).expect("remove");
             }
         }
     }
 
     #[test]
-    fn desk_despawn_refuses_player_free_slot_and_stale_incarnation() {
+    fn desk_despawn_refuses_player_free_slot_and_stale_handle() {
         let mut arena = Arena::open();
         let p0 = arena.add_player(0, 0.0, 0.0);
-        let p0_inc = arena.sim.actors.incarnation(p0).expect("inc");
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let spawned = arena.sim.spawn_mob(&arena.shared, hunter, arena.centre.0, arena.centre.1, 0.0).expect("spawn");
+        let handle = spawned.handle;
 
-        assert_eq!(arena.sim.despawn_mob(999, 1), Err(DespawnMobError::NotFound));
-        assert_eq!(arena.sim.despawn_mob(10, 1), Err(DespawnMobError::NotFound));
-        assert_eq!(arena.sim.despawn_mob(p0, p0_inc), Err(DespawnMobError::NotAMob));
+        assert_eq!(arena.sim.despawn_mob(ActorHandle { id: 999, generation: 1 }), Err(DespawnMobError::NotFound));
+        assert_eq!(arena.sim.despawn_mob(ActorHandle { id: 10, generation: 1 }), Err(DespawnMobError::NotFound));
+        assert_eq!(arena.sim.despawn_mob(p0), Err(DespawnMobError::NotAMob));
         assert_eq!(
-            arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation.wrapping_add(1)),
-            Err(DespawnMobError::StaleIncarnation)
+            arena.sim.despawn_mob(ActorHandle { generation: handle.generation + 1, ..handle }),
+            Err(DespawnMobError::StaleHandle)
         );
-        assert_eq!(arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation), Ok(()));
-        assert_eq!(
-            arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation),
-            Err(DespawnMobError::NotFound)
-        );
+        assert_eq!(arena.sim.despawn_mob(handle), Ok(()));
+        assert_eq!(arena.sim.despawn_mob(handle), Err(DespawnMobError::NotFound));
+    }
+
+    /// A handle kept past its mob, when the slot has since held as many mobs as the wire tells
+    /// apart, still reaches no mob: the new one in the slot is another's, though clients are told
+    /// it as the same.
+    #[test]
+    fn desk_despawn_by_a_stale_handle_removes_no_new_occupant_past_the_wire_s_incarnations() {
+        let mut arena = Arena::open();
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let (x, z) = arena.centre;
+        let stale = arena.sim.spawn_mob(&arena.shared, hunter, x, z, 0.0).expect("spawn").handle;
+        let mut current = stale;
+        for _ in 0..INCARNATIONS {
+            assert_eq!(arena.sim.despawn_mob(current), Ok(()));
+            current = arena.sim.spawn_mob(&arena.shared, hunter, x, z, 0.0).expect("spawn").handle;
+        }
+        assert_eq!((current.id, current.incarnation()), (stale.id, stale.incarnation()), "told as the same mob");
+        assert_eq!(arena.sim.despawn_mob(stale), Err(DespawnMobError::StaleHandle));
+        assert!(arena.sim.mobs.get(current).is_some(), "the slot's mob stays");
+        assert_eq!(arena.sim.despawn_mob(current), Ok(()));
     }
 
     #[test]
@@ -3285,29 +3322,23 @@ mod tests {
                 .expect("in world");
             ActorState { position: pos, grounded: true, ..ActorState::default() }
         };
-        let p_id = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("room");
-        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(p_id));
-        let p_handle = ActorHandle { id: p_id, incarnation: sim.actors.incarnation(p_id).expect("inc") };
+        let p_handle =
+            sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(p_handle));
 
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
-        let m_id = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
+        let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let sight = *options.sight_table.spec(hunter).expect("sight");
         let hunt = options.hunt_table.of(hunter).expect("hunt");
-        sim.mobs.insert(m_id, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None));
-        let m_handle = ActorHandle { id: m_id, incarnation: sim.actors.incarnation(m_id).expect("inc") };
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None));
+        let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
-        assert_eq!(sim.perception(ActorHandle { id: 999, incarnation: 1 }, p_handle).state, PerceptionState::NoSuchMob);
-        assert_eq!(sim.perception(ActorHandle { id: 10, incarnation: 1 }, p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(sim.perception(nobody(999), p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(sim.perception(nobody(10), p_handle).state, PerceptionState::NoSuchMob);
         assert_eq!(sim.perception(p_handle, p_handle).state, PerceptionState::NoSuchMob);
-        assert_eq!(
-            sim.perception(m_handle, ActorHandle { id: 999, incarnation: 1 }).state,
-            PerceptionState::NoSuchTarget
-        );
-        assert_eq!(
-            sim.perception(m_handle, ActorHandle { id: 10, incarnation: 1 }).state,
-            PerceptionState::NoSuchTarget
-        );
+        assert_eq!(sim.perception(m_handle, nobody(999)).state, PerceptionState::NoSuchTarget);
+        assert_eq!(sim.perception(m_handle, nobody(10)).state, PerceptionState::NoSuchTarget);
         assert_eq!(sim.perception(m_handle, p_handle).state, PerceptionState::NotEvaluated);
 
         let mut tick = 0u64;
@@ -3336,9 +3367,9 @@ mod tests {
         assert!(saw_unavailable, "observed Unavailable verdict before columns settled");
 
         // 1. Dark with 0 lit voxels (empty hand, dark sky).
-        sim.actors.get_mut(p_id).expect("p").wielded = 0;
-        sim.actors.get_mut(p_id).expect("p").state = standing(4.0, 0.0);
-        sim.actors.get_mut(m_id).expect("m").state = standing(0.0, 0.0);
+        sim.actors.get_mut(p_handle).expect("p").wielded = 0;
+        sim.actors.get_mut(p_handle).expect("p").state = standing(4.0, 0.0);
+        sim.actors.get_mut(m_handle).expect("m").state = standing(0.0, 0.0);
         step_tick(&mut sim, &mut tick);
         assert_eq!(
             sim.perception(m_handle, p_handle),
@@ -3347,8 +3378,8 @@ mod tests {
 
         // 2. Dark with lit_voxels > 0: candle carrier beyond candle's range (~5.5 m) but within 12 m.
         let candle = test_shared().items().item_number("mork.test:candle").expect("candle");
-        sim.actors.get_mut(p_id).expect("p").wielded = candle;
-        sim.actors.get_mut(p_id).expect("p").state = standing(8.0, 0.0);
+        sim.actors.get_mut(p_handle).expect("p").wielded = candle;
+        sim.actors.get_mut(p_handle).expect("p").state = standing(8.0, 0.0);
         step_tick(&mut sim, &mut tick);
         let settle_start = tick;
         while !sim.residency.is_settled() {
@@ -3368,8 +3399,8 @@ mod tests {
 
         // 3. Seen with glowstick within glowstick's range.
         let glowstick = test_shared().items().item_number("mork.test:glowstick").expect("glowstick");
-        sim.actors.get_mut(p_id).expect("p").wielded = glowstick;
-        sim.actors.get_mut(p_id).expect("p").state = standing(5.0, 0.0);
+        sim.actors.get_mut(p_handle).expect("p").wielded = glowstick;
+        sim.actors.get_mut(p_handle).expect("p").state = standing(5.0, 0.0);
         step_tick(&mut sim, &mut tick);
         let settle_start = tick;
         while !sim.residency.is_settled() {
@@ -3388,8 +3419,8 @@ mod tests {
         }
 
         // 4. Hidden behind an opaque wall between mob and player.
-        sim.actors.get_mut(m_id).expect("m").state = standing(0.0, 0.0);
-        sim.actors.get_mut(p_id).expect("p").state = standing(5.0, 0.0);
+        sim.actors.get_mut(m_handle).expect("m").state = standing(0.0, 0.0);
+        sim.actors.get_mut(p_handle).expect("p").state = standing(5.0, 0.0);
         for dy in 1..=6 {
             for dz in -4..=4 {
                 let _ = sim.edit(VoxelPos::new(cx + 5, floor_y + dy, cz + dz), block("stone"), &shared);
@@ -3405,25 +3436,25 @@ mod tests {
         }
 
         // 5. OutOfSight beyond 12 m.
-        sim.actors.get_mut(p_id).expect("p").state = standing(15.0, 0.0);
+        sim.actors.get_mut(p_handle).expect("p").state = standing(15.0, 0.0);
         step_tick(&mut sim, &mut tick);
         assert_eq!(
             sim.perception(m_handle, p_handle),
             PerceptionReply { tick, state: PerceptionState::Evaluated { verdict: Verdict::OutOfSight, lit_voxels: 0 } }
         );
 
-        // 6. Stale incarnations after slot reuse report NoSuchMob / NoSuchTarget.
-        sim.despawn_mob(m_handle.id, m_handle.incarnation).expect("despawn");
+        // 6. Stale handles after slot reuse report NoSuchMob / NoSuchTarget.
+        sim.despawn_mob(m_handle).expect("despawn");
         let m_reused = sim.spawn_mob(&shared, hunter, cx, cz, 0.0).expect("respawn");
         assert_eq!(m_reused.handle.id, m_handle.id);
-        assert_ne!(m_reused.handle.incarnation, m_handle.incarnation);
+        assert_ne!(m_reused.handle, m_handle);
         assert_eq!(sim.perception(m_handle, p_handle).state, PerceptionState::NoSuchMob);
         assert_eq!(sim.perception(m_reused.handle, p_handle).state, PerceptionState::NotEvaluated);
 
-        sim.actors.despawn(p_id);
+        sim.actors.despawn(p_handle);
         let p_reused =
             sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("re");
-        assert_eq!(p_reused, p_id);
+        assert_eq!(p_reused.id, p_handle.id);
         assert_eq!(sim.perception(m_reused.handle, p_handle).state, PerceptionState::NoSuchTarget);
     }
 
@@ -3441,14 +3472,14 @@ mod tests {
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
 
-        // Prearranged batch of 24 requests: 8 spawns (slots 0..8, inc 1), then 8 (despawn, spawn)
-        // pairs whose handles follow from first-free-slot and incarnation rules (inc 2).
+        // Prearranged batch of 24 requests: 8 spawns (slots 0..8, generation 1), then 8 (despawn,
+        // spawn) pairs whose handles follow from first-free-slot and generation rules (generation 2).
         let mut batch = Vec::with_capacity(24);
         for _ in 0..8 {
             batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 0.0 });
         }
         for slot in 0u16..8 {
-            batch.push(Request::DespawnMob { id: slot, incarnation: 1 });
+            batch.push(Request::DespawnMob { handle: ActorHandle { id: slot, generation: 1 } });
             batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 90.0 });
         }
         assert_eq!(batch.len(), 24);
@@ -3456,21 +3487,21 @@ mod tests {
         sim.run_tick(&shared, 1);
         let replies = shared.desk.take_replies_for_test(&ids);
 
-        // First 8 spawns take slots 0..8 at incarnation 1.
+        // First 8 spawns take slots 0..8 at generation 1.
         for (slot, reply) in replies[..8].iter().enumerate() {
             match reply {
                 Reply::SpawnMob(Ok(spawned)) => {
-                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), incarnation: 1 });
+                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), generation: 1 });
                 }
                 other => panic!("expected SpawnMob Ok at {slot}, got {other:?}"),
             }
         }
-        // Next 8 pairs despawn incarnation 1 and respawn into the same slot at incarnation 2.
+        // Next 8 pairs despawn generation 1 and respawn into the same slot at generation 2.
         for slot in 0..8 {
             assert_eq!(replies[8 + 2 * slot], Reply::DespawnMob(Ok(())));
             match replies[8 + 2 * slot + 1] {
                 Reply::SpawnMob(Ok(spawned)) => {
-                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), incarnation: 2 });
+                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), generation: 2 });
                 }
                 other => panic!("expected respawn Ok at {slot}, got {other:?}"),
             }
@@ -3478,7 +3509,7 @@ mod tests {
         assert_eq!(sim.mobs.count(), 8);
         for slot in 0u16..8 {
             assert!(sim.mobs.is_mob(slot));
-            assert_eq!(sim.actors.incarnation(slot), Some(2));
+            assert_eq!(sim.actors.occupant(slot).map(|(handle, _)| handle.generation), Some(2));
         }
     }
 
@@ -3787,7 +3818,7 @@ mod tests {
         assert_eq!(end.position.voxel()[1], surface_y + 1, "landed on top of the two-voxel ledge");
     }
 
-    fn assert_chases_to_ledge_without_jumping(arena: &mut Arena, mob: u16, label: &str) {
+    fn assert_chases_to_ledge_without_jumping(arena: &mut Arena, mob: ActorHandle, label: &str) {
         let start = arena.sim.actors.get(mob).expect("mob").state.position;
         let mut saw_chasing = false;
         for _ in 0..60 {

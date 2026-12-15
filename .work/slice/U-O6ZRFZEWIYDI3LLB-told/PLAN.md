@@ -7,7 +7,7 @@ first, then phases of the shared world scenario; no step adds a server of its ow
 Every measured claim is a bare `mise run deploy U-O6ZRFZEWIYDI3LLB <run>` on the reference machine, and its
 figures go in Evidence.
 
-**Start now:** steps 1a, 1b and 2a, on the owner's defaults. **Waits on the owner:** step 2b on call 2 (the
+**Start now:** steps 1a and 1b, on the owner's defaults. **Waits on the owner:** step 2b on call 2 (the
 workload, gorehorn's content), and step 3a on call 4 (refresh and overload, which sets K, the overload policy and
 E_t); every step after 3a builds on it. The sheet is `drive-calls/2026-12-15-horde-and-backlog.ask.json`; until it
 is answered the defaults stand.
@@ -29,7 +29,7 @@ is answered the defaults stand.
 - Evidence: one `scenario-world` run after 1a and 1b, its figures above in Evidence.
 
 **2. Handle and kind.**
-- [ ] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
+- [x] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
   wander streams by a generational handle; the wire keeps the slot as its id. Evidence: module tests that a stale
   handle reaches no new occupant of its slot (desk, hunt target) and that wander streams differ across a slot's
   occupants past 32 spawns; zero allocation in steady ticks held. No measured run: the record and the sender are

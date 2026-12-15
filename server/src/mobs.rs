@@ -1,4 +1,4 @@
-//! The server's mobs: plain data in fixed tables keyed by actor slot, sized from `capacity.actors`
+//! The server's mobs: plain data in fixed tables keyed by actor handle, sized from `capacity.actors`
 //! (D-JVZKFAZKHJMQBQBJ, D-PSG42SGCEEZ762OS). Mobs share `ActorTable` and `movement::step` with
 //! players; this module holds their kind parameters, brain state, per-tick light cache, verdict
 //! table and perception scratch.
@@ -10,6 +10,8 @@ use mork_core::world::cone::Beam;
 use mork_core::world::light::ActorBox;
 use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
+
+use crate::actors::ActorHandle;
 
 /// Arrival tolerance in metres when walking to a lost target's last seen position.
 pub const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
@@ -47,9 +49,9 @@ pub(crate) struct WanderStream {
 impl WanderStream {
     const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
 
-    pub(crate) fn for_mob(secret_seed: u64, terrain_seed: u64, id: u16, incarnation: u8) -> Self {
+    pub(crate) fn for_mob(secret_seed: u64, terrain_seed: u64, mob: ActorHandle) -> Self {
         let base = secret_seed ^ terrain_seed.rotate_left(17);
-        let tag = (u64::from(incarnation) << 16) | u64::from(id);
+        let tag = (u64::from(mob.generation) << 16) | u64::from(mob.id);
         let mut mix = Self { state: base ^ tag.wrapping_mul(Self::GAMMA) };
         let seeded = mix.next_u64();
         Self { state: seeded }
@@ -212,8 +214,7 @@ impl WanderState {
 /// A mob's currently tracked target and when it was last seen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Target {
-    pub(crate) id: u16,
-    pub(crate) incarnation: u8,
+    pub(crate) handle: ActorHandle,
     pub(crate) last_seen: MorkPosition,
     pub(crate) ticks_unseen: u64,
 }
@@ -277,7 +278,9 @@ pub(crate) fn steer_towards_at_pace(
 
 /// Fixed table of mobs keyed by actor slot, bounded to `capacity.actors - capacity.players`.
 pub(crate) struct Mobs {
-    slots: Box<[Option<Mob>]>,
+    /// Each slot's mob with the generation of the actor it is the brain of, so that a handle kept
+    /// past its mob reaches the slot's next one no more than the actor table lets it.
+    slots: Box<[Option<(u32, Mob)>]>,
     count: usize,
     room: usize,
 }
@@ -288,7 +291,7 @@ impl Mobs {
     }
 
     pub(crate) const fn bytes(actors: usize) -> usize {
-        actors * size_of::<Option<Mob>>()
+        actors * size_of::<Option<(u32, Mob)>>()
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -299,19 +302,21 @@ impl Mobs {
         self.count
     }
 
-    pub(crate) fn insert(&mut self, actor: u16, mob: Mob) {
-        let slot = &mut self.slots[usize::from(actor)];
+    pub(crate) fn insert(&mut self, actor: ActorHandle, mob: Mob) {
+        let slot = &mut self.slots[usize::from(actor.id)];
         assert!(self.count < self.room, "mob room exceeded");
-        assert!(slot.is_none(), "actor slot {actor} already holds a mob");
-        *slot = Some(mob);
+        assert!(slot.is_none(), "actor slot {} already holds a mob", actor.id);
+        *slot = Some((actor.generation, mob));
         self.count += 1;
     }
 
-    pub(crate) fn remove(&mut self, actor: u16) -> bool {
-        let Some(slot) = self.slots.get_mut(usize::from(actor)) else {
+    /// Takes away the mob `actor` is the brain of; whether it was there.
+    pub(crate) fn remove(&mut self, actor: ActorHandle) -> bool {
+        let Some(slot) = self.slots.get_mut(usize::from(actor.id)) else {
             return false;
         };
-        if slot.take().is_some() {
+        if slot.as_ref().is_some_and(|(generation, _)| *generation == actor.generation) {
+            *slot = None;
             self.count -= 1;
             true
         } else {
@@ -319,16 +324,19 @@ impl Mobs {
         }
     }
 
-    pub(crate) fn is_mob(&self, actor: u16) -> bool {
-        self.slots.get(usize::from(actor)).is_some_and(Option::is_some)
+    /// Whether the slot `id` holds a mob, whichever actor it is the brain of.
+    pub(crate) fn is_mob(&self, id: u16) -> bool {
+        self.slots.get(usize::from(id)).is_some_and(Option::is_some)
     }
 
-    pub(crate) fn get(&self, actor: u16) -> Option<&Mob> {
-        self.slots.get(usize::from(actor))?.as_ref()
+    pub(crate) fn get(&self, actor: ActorHandle) -> Option<&Mob> {
+        let (generation, mob) = self.slots.get(usize::from(actor.id))?.as_ref()?;
+        (*generation == actor.generation).then_some(mob)
     }
 
-    pub(crate) fn get_mut(&mut self, actor: u16) -> Option<&mut Mob> {
-        self.slots.get_mut(usize::from(actor))?.as_mut()
+    pub(crate) fn get_mut(&mut self, actor: ActorHandle) -> Option<&mut Mob> {
+        let (generation, mob) = self.slots.get_mut(usize::from(actor.id))?.as_mut()?;
+        (*generation == actor.generation).then_some(mob)
     }
 }
 
@@ -337,7 +345,8 @@ impl Mobs {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CachedLight {
     pub(crate) tick: u64,
-    pub(crate) incarnation: u8,
+    /// The generation of the target the light is of.
+    pub(crate) generation: u32,
     pub(crate) world_revision: u64,
     pub(crate) available: bool,
     pub(crate) light: BodyLight,
@@ -367,15 +376,15 @@ impl LightCache {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VerdictEntry {
     pub(crate) tick: u64,
-    pub(crate) viewer_incarnation: u8,
-    pub(crate) target_incarnation: u8,
+    pub(crate) viewer_generation: u32,
+    pub(crate) target_generation: u32,
     pub(crate) verdict: Verdict,
     pub(crate) lit_voxels: u16,
 }
 
 impl Default for VerdictEntry {
     fn default() -> Self {
-        Self { tick: 0, viewer_incarnation: 0, target_incarnation: 0, verdict: Verdict::Unavailable, lit_voxels: 0 }
+        Self { tick: 0, viewer_generation: 0, target_generation: 0, verdict: Verdict::Unavailable, lit_voxels: 0 }
     }
 }
 
@@ -394,22 +403,22 @@ impl Verdicts {
         actors * actors * size_of::<VerdictEntry>()
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "records one flat verdict table entry without an intermediate wrapper struct"
-    )]
     pub(crate) fn record(
         &mut self,
-        viewer: u16,
-        viewer_incarnation: u8,
-        target: u16,
-        target_incarnation: u8,
+        viewer: ActorHandle,
+        target: ActorHandle,
         tick: u64,
         verdict: Verdict,
         lit_voxels: u16,
     ) {
-        let index = usize::from(viewer) * self.stride + usize::from(target);
-        self.entries[index] = VerdictEntry { tick, viewer_incarnation, target_incarnation, verdict, lit_voxels };
+        let index = usize::from(viewer.id) * self.stride + usize::from(target.id);
+        self.entries[index] = VerdictEntry {
+            tick,
+            viewer_generation: viewer.generation,
+            target_generation: target.generation,
+            verdict,
+            lit_voxels,
+        };
     }
 
     pub(crate) fn get(&self, viewer: u16, target: u16) -> VerdictEntry {
@@ -452,11 +461,31 @@ impl PerceptionScratch {
 mod tests {
     use mork_core::content::MAX_TICK_HZ;
     use mork_core::movement::{ActorState, Solids, step};
+    use mork_core::protocol::INCARNATIONS;
 
     use super::*;
 
     struct FlatFloor {
         pen_box: Option<(i32, i32)>,
+    }
+
+    /// The slot's first mobs are told apart by the wire's incarnation, and its occupants past the
+    /// 32 the wire tells apart still walk their own paths.
+    #[test]
+    fn wander_streams_differ_across_a_slots_occupants_past_the_wire_s_incarnations() {
+        let draws = |generation| {
+            let mut stream = WanderStream::for_mob(42, 7, ActorHandle { id: 3, generation });
+            [stream.next_u64(), stream.next_u64()]
+        };
+        let occupants: Vec<_> =
+            (1..=3 * u32::from(INCARNATIONS)).map(|generation| (generation, draws(generation))).collect();
+        for (at, (generation, first)) in occupants.iter().enumerate() {
+            assert_eq!(draws(*generation), *first, "a stream is the same for the same occupant");
+            assert!(
+                occupants[at + 1..].iter().all(|(_, other)| other != first),
+                "generation {generation} shares its stream with a later occupant"
+            );
+        }
     }
 
     impl Solids for FlatFloor {
@@ -505,7 +534,8 @@ mod tests {
         // Open ground: mob walks a full leg past stall_ticks and arrives at its goal with zero stalls.
         let floor = FlatFloor { pen_box: None };
         let mut state = ActorState { position: start_pos, grounded: true, ..ActorState::default() };
-        let mut ws = WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, 1, 1));
+        let mut ws =
+            WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, ActorHandle { id: 1, generation: 1 }));
         let mut active_goal = None;
         let mut walk_ticks = 0u64;
         let mut arrived = false;
@@ -543,7 +573,8 @@ mod tests {
         // Tight 2x2-voxel pen at 1000 Hz: blocked leg still stalls and abandons well before timeout.
         let pen = FlatFloor { pen_box: Some((0, 1)) };
         let mut state = ActorState { position: start_pos, grounded: true, ..ActorState::default() };
-        let mut ws = WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, 1, 1));
+        let mut ws =
+            WanderState::new(params, start_pos, WanderStream::for_mob(42, 7, ActorHandle { id: 1, generation: 1 }));
         let mut entered = false;
         let mut last_ticks_left = 0u64;
         let mut last_stalled_ticks = 0u64;

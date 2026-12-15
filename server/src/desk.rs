@@ -12,14 +12,7 @@ use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::SearchTally;
-
-/// An actor's slot id and incarnation, identifying one occupant of the slot across reuse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActorHandle {
-    pub id: u16,
-    pub incarnation: u8,
-}
+use crate::actors::{ActorHandle, SearchTally};
 
 /// The handle of a mob spawned through the desk, together with the search tally of standing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +41,8 @@ pub enum DespawnMobError {
     NotFound,
     /// The slot holds a player's actor rather than a mob.
     NotAMob,
-    /// The slot holds a mob of a different incarnation.
-    StaleIncarnation,
+    /// The slot holds another actor than the handle names.
+    StaleHandle,
 }
 
 /// What the server's perception table holds for `(mob, target)` as of the last completed tick.
@@ -75,7 +68,8 @@ pub(crate) enum Request {
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
     SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
-    DespawnMob { id: u16, incarnation: u8 },
+    DespawnMob { handle: ActorHandle },
+    Occupant { id: u16, incarnation: u8 },
     Perception { mob: ActorHandle, target: ActorHandle },
 }
 
@@ -103,6 +97,7 @@ pub(crate) enum Reply {
     ColumnState(ColumnState),
     SpawnMob(Result<SpawnedMob, SpawnMobError>),
     DespawnMob(Result<(), DespawnMobError>),
+    Occupant(Option<ActorHandle>),
     Perception(PerceptionReply),
 }
 
@@ -203,11 +198,20 @@ impl Desk {
         }
     }
 
-    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
-    pub(crate) fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
-        match self.call(Request::DespawnMob { id, incarnation }) {
+    /// Removes the mob `handle` names, at the sim's next tick.
+    pub(crate) fn despawn_mob(&self, handle: ActorHandle) -> Result<(), DespawnMobError> {
+        match self.call(Request::DespawnMob { handle }) {
             Reply::DespawnMob(result) => result,
             _ => unreachable!("the sim answers a despawn with a despawn's reply"),
+        }
+    }
+
+    /// The handle of the actor in slot `id` that clients are told as `incarnation`, as of the sim's
+    /// next tick: what a peer that knows only the wire's identity needs to name an actor here.
+    pub(crate) fn occupant(&self, id: u16, incarnation: u8) -> Option<ActorHandle> {
+        match self.call(Request::Occupant { id, incarnation }) {
+            Reply::Occupant(handle) => handle,
+            _ => unreachable!("the sim answers an occupant read with an occupant's reply"),
         }
     }
 
@@ -318,6 +322,7 @@ mod tests {
                     Request::ColumnState { .. } => Reply::ColumnState(mork_core::world::sky::UNTOUCHED),
                     Request::SpawnMob { .. } => Reply::SpawnMob(Err(SpawnMobError::NoRoom)),
                     Request::DespawnMob { .. } => Reply::DespawnMob(Err(DespawnMobError::NotFound)),
+                    Request::Occupant { .. } => Reply::Occupant(None),
                     Request::Perception { .. } => {
                         Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
                     }
@@ -466,7 +471,7 @@ mod tests {
     #[test]
     fn perception_read_takes_a_desk_place_and_counts_against_the_cap() {
         let desk = Desk::new(8);
-        let handle = ActorHandle { id: 0, incarnation: 1 };
+        let handle = ActorHandle { id: 0, generation: 1 };
         let answer_perception = |tick_num: u64| {
             move |_: Request| {
                 Reply::Perception(PerceptionReply { tick: tick_num, state: PerceptionState::NotEvaluated })

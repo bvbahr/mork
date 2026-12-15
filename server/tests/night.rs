@@ -502,9 +502,9 @@ fn dark_window() -> (u64, u64) {
     (first, last)
 }
 
-fn actor_handle(client: &mut ScriptedClient, id: u16) -> ActorHandle {
+fn actor_handle(server: &Server, client: &mut ScriptedClient, id: u16) -> ActorHandle {
     let (_, wire) = wait_for("actor in frame", || client.told_actor(id), Option::is_some).expect("found");
-    ActorHandle { id: wire.id, incarnation: wire.incarnation }
+    server.occupant(wire.id, wire.incarnation).expect("the actor the frame tells is in the world")
 }
 
 fn wait_perception(
@@ -727,14 +727,13 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
             check_sky(b.view());
         },
     );
-    let lamp_barrier =
-        server.perception(ActorHandle { id: 0, incarnation: 0 }, ActorHandle { id: 0, incarnation: 0 }).tick;
+    let lamp_barrier = server.perception(ActorHandle::NONE, ActorHandle::NONE).tick;
 
     let (first_dark, last_dark) = dark_window();
     let b_id = u16::try_from(b.view().player_actor).expect("id");
     let a_id = u16::try_from(a.view().player_actor).expect("id");
-    let b_handle = actor_handle(b, b_id);
-    let a_handle = actor_handle(a, a_id);
+    let b_handle = actor_handle(server, b, b_id);
+    let a_handle = actor_handle(server, a, a_id);
     assert!(b.view().clock_tick >= first_dark, "nightfall lies inside the dark window");
     let unavail_before = server.stats().perception_unavailable;
 
@@ -924,7 +923,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     );
     assert_phase_window(server, last_dark, unavail_before, "phase 5 (lost before contact)");
 
-    server.despawn_mob(hunter.id, hunter.incarnation).expect("despawn hunter");
+    server.despawn_mob(hunter).expect("despawn hunter");
     b.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |b| b.told_actor(hunter.id).is_none());
 }
 

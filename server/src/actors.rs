@@ -44,12 +44,12 @@ impl Actor {
         Self { kind, state, last_build: None, chasing: false, wielded: 0 }
     }
 
-    /// What clients are told of it at `tick`, as `id` in its `incarnation`.
-    fn wire(&self, id: u16, incarnation: u8, tick: u64) -> ActorWire {
+    /// What clients are told of it at `tick`, as the id and incarnation of `handle`.
+    fn wire(&self, handle: ActorHandle, tick: u64) -> ActorWire {
         let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
         ActorWire {
-            id,
-            incarnation,
+            id: handle.id,
+            incarnation: handle.incarnation(),
             kind: self.kind,
             state: self.state,
             last_build,
@@ -59,63 +59,94 @@ impl Actor {
     }
 }
 
+/// One occupant of an actor slot, told apart from every other the slot holds over time: the
+/// server keys actors, hunt targets, desk calls and wander streams by it, so that a handle kept
+/// past its actor reaches nobody, until the slot's generation counter wraps past `u32::MAX` back
+/// to 1 and an old handle could name a new occupant. The wire keeps only the slot as the actor's id, and the low bits
+/// of the generation as its incarnation (`ActorHandle::incarnation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActorHandle {
+    /// The slot, which is the id clients are told.
+    pub id: u16,
+    /// How many actors the slot has held, this one included; 0 is no actor's.
+    pub generation: u32,
+}
+
+impl ActorHandle {
+    /// A handle that names no actor, as no actor's generation is 0.
+    pub const NONE: Self = Self { id: 0, generation: 0 };
+
+    /// What clients are told of the generation: its count wrapped to the wire's width.
+    pub(crate) fn incarnation(self) -> u8 {
+        u8::try_from(self.generation % u32::from(INCARNATIONS)).expect("a remainder of the wire's width fits")
+    }
+}
+
+/// The generation of the actor a slot takes after `generation`; past the last it starts over at 1.
+fn next_generation(generation: u32) -> u32 {
+    generation.checked_add(1).unwrap_or(1)
+}
+
 pub(crate) struct ActorTable {
     slots: Box<[Option<Actor>]>,
-    /// How many actors each slot has held, wrapping as the wire does, so that clients tell the
-    /// actor of a slot from the one that held it before.
-    incarnations: Box<[u8]>,
+    /// The generation of each slot's latest actor, kept after it leaves so that its handle stays stale.
+    generations: Box<[u32]>,
 }
 
 impl ActorTable {
     pub(crate) fn new(capacity: usize) -> Self {
-        Self { slots: vec![None; capacity].into_boxed_slice(), incarnations: vec![0; capacity].into_boxed_slice() }
+        Self { slots: vec![None; capacity].into_boxed_slice(), generations: vec![0; capacity].into_boxed_slice() }
     }
 
     pub(crate) const fn bytes(capacity: usize) -> usize {
-        capacity * (size_of::<Option<Actor>>() + size_of::<u8>())
+        capacity * (size_of::<Option<Actor>>() + size_of::<u32>())
     }
 
-    /// Puts `actor` in the first free slot and returns its id; `None` when the table is full.
-    pub(crate) fn spawn(&mut self, actor: Actor) -> Option<u16> {
-        let (id, slot) = self.slots.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
+    /// Puts `actor` in the first free slot and returns its handle; `None` when the table is full.
+    pub(crate) fn spawn(&mut self, actor: Actor) -> Option<ActorHandle> {
+        let (index, slot) = self.slots.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
         *slot = Some(actor);
-        self.incarnations[id] = (self.incarnations[id] + 1) % INCARNATIONS;
-        Some(u16::try_from(id).expect("content bounds the actors to what an id holds"))
+        let generation = next_generation(self.generations[index]);
+        self.generations[index] = generation;
+        let id = u16::try_from(index).expect("content bounds the actors to what an id holds");
+        Some(ActorHandle { id, generation })
     }
 
-    pub(crate) fn despawn(&mut self, id: u16) {
-        self.slots[usize::from(id)] = None;
+    /// Removes the actor `handle` names; whether it was there.
+    pub(crate) fn despawn(&mut self, handle: ActorHandle) -> bool {
+        let Some(slot) = self.slots.get_mut(usize::from(handle.id)) else { return false };
+        let held = self.generations[usize::from(handle.id)] == handle.generation && slot.is_some();
+        if held {
+            *slot = None;
+        }
+        held
     }
 
-    pub(crate) fn get(&self, id: u16) -> Option<&Actor> {
-        self.slots.get(usize::from(id))?.as_ref()
+    /// The actor `handle` names, if it still holds its slot.
+    pub(crate) fn get(&self, handle: ActorHandle) -> Option<&Actor> {
+        let actor = self.slots.get(usize::from(handle.id))?.as_ref()?;
+        (self.generations[usize::from(handle.id)] == handle.generation).then_some(actor)
     }
 
-    pub(crate) fn get_mut(&mut self, id: u16) -> Option<&mut Actor> {
-        self.slots.get_mut(usize::from(id))?.as_mut()
+    pub(crate) fn get_mut(&mut self, handle: ActorHandle) -> Option<&mut Actor> {
+        let actor = self.slots.get_mut(usize::from(handle.id))?.as_mut()?;
+        (self.generations[usize::from(handle.id)] == handle.generation).then_some(actor)
     }
 
-    pub(crate) fn incarnation(&self, id: u16) -> Option<u8> {
-        let index = usize::from(id);
-        self.slots.get(index)?.as_ref()?;
-        Some(self.incarnations[index])
-    }
-
-    pub(crate) fn get_with_incarnation(&self, id: u16, incarnation: u8) -> Option<&Actor> {
+    /// Whoever holds the slot `id`, with its handle.
+    pub(crate) fn occupant(&self, id: u16) -> Option<(ActorHandle, &Actor)> {
         let index = usize::from(id);
         let actor = self.slots.get(index)?.as_ref()?;
-        (self.incarnations[index] == incarnation).then_some(actor)
+        Some((ActorHandle { id, generation: self.generations[index] }, actor))
     }
 
     pub(crate) fn capacity(&self) -> usize {
         self.slots.len()
     }
 
-    /// Every actor with its id and incarnation, in id order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, u8, &Actor)> {
-        self.slots.iter().zip(&self.incarnations).enumerate().filter_map(|(id, (slot, incarnation))| {
-            Some((u16::try_from(id).expect("an id fits"), *incarnation, slot.as_ref()?))
-        })
+    /// Every actor with its handle, in id order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ActorHandle, &Actor)> {
+        (0..self.slots.len()).filter_map(|index| self.occupant(u16::try_from(index).expect("an id fits")))
     }
 }
 
@@ -297,21 +328,21 @@ impl Interest {
     pub(crate) fn select(
         &mut self,
         table: &ActorTable,
-        own: u16,
+        own: ActorHandle,
         tick: u64,
         horizontal_m: f32,
         vertical_m: f32,
     ) -> &[ActorWire] {
         self.len = 0;
         let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
-        for (id, incarnation, actor) in table.iter() {
+        for (handle, actor) in table.iter() {
             let [dx, dy, dz] = centre.to(&actor.state.position);
             let near = dx.abs() <= horizontal_m && dz.abs() <= horizontal_m && dy.abs() <= vertical_m;
-            if id != own && !near {
+            if handle != own && !near {
                 continue;
             }
-            let rank = if id == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
-            self.offer(rank, actor.wire(id, incarnation, tick));
+            let rank = if handle == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
+            self.offer(rank, actor.wire(handle, tick));
         }
         &self.wire[..self.len]
     }
@@ -358,30 +389,48 @@ mod tests {
     #[test]
     fn a_table_fills_refuses_and_reuses_what_was_let_go() {
         let mut table = ActorTable::new(2);
-        assert_eq!(
-            (table.spawn(walker(0.0)), table.spawn(walker(0.0)), table.spawn(walker(0.0))),
-            (Some(0), Some(1), None)
-        );
-        table.despawn(0);
-        assert!(table.get(0).is_none());
-        assert_eq!(table.spawn(walker(0.0)), Some(0));
-        assert_eq!(table.iter().map(|(id, _, _)| id).collect::<Vec<_>>(), [0, 1]);
+        let (first, second) = (table.spawn(walker(0.0)).expect("room"), table.spawn(walker(0.0)).expect("room"));
+        assert_eq!((first.id, second.id, table.spawn(walker(0.0))), (0, 1, None));
+        assert!(table.despawn(first));
+        assert!(table.get(first).is_none());
+        let reused = table.spawn(walker(0.0)).expect("room");
+        assert_eq!(reused.id, 0);
+        assert_eq!(table.iter().map(|(handle, _)| handle).collect::<Vec<_>>(), [reused, second]);
     }
 
     #[test]
-    fn a_slot_given_to_another_actor_is_another_incarnation() {
+    fn a_handle_kept_past_its_actor_reaches_neither_the_slot_nor_the_actor_that_took_it() {
         let mut table = ActorTable::new(1);
-        let id = table.spawn(walker(0.0)).expect("room");
-        let first = table.iter().next().expect("one").1;
-        table.despawn(id);
-        table.spawn(walker(0.0)).expect("room");
-        let second = table.iter().next().expect("one").1;
+        let first = table.spawn(walker(0.0)).expect("room");
+        assert!(table.despawn(first));
+        assert!(!table.despawn(first), "a slot let go of holds no actor to remove");
+        let second = table.spawn(walker(5.0)).expect("room");
+        assert_eq!(first.id, second.id);
         assert_ne!(first, second);
-        for _ in 0..INCARNATIONS {
-            table.despawn(id);
-            table.spawn(walker(0.0)).expect("room");
+        assert!(table.get(first).is_none() && table.get_mut(first).is_none());
+        assert!(!table.despawn(first), "a stale handle removes nobody");
+        assert_eq!(table.get(second).map(|actor| actor.state.position.offset[0]), Some(5.0), "the new actor stays");
+    }
+
+    #[test]
+    fn a_slot_given_to_another_actor_is_another_generation_and_the_wire_wraps_it_to_its_incarnation() {
+        let mut table = ActorTable::new(1);
+        let first = table.spawn(walker(0.0)).expect("room");
+        let mut last = first;
+        for _ in 0..u32::from(INCARNATIONS) {
+            assert!(table.despawn(last));
+            last = table.spawn(walker(0.0)).expect("room");
+            assert_ne!(last, first);
         }
-        assert_eq!(table.iter().next().expect("one").1, second, "the count wraps as the wire's does");
+        assert_eq!(last.incarnation(), first.incarnation(), "the wire's count wraps");
+        assert_ne!(last.generation, first.generation, "the server's does not");
+        assert!(table.get(first).is_none(), "an incarnation the wire cannot tell apart is still another actor here");
+    }
+
+    #[test]
+    fn the_generation_starts_over_past_the_last_and_never_names_no_actor() {
+        assert_eq!(next_generation(u32::MAX), 1);
+        assert_eq!(next_generation(0), 1);
     }
 
     fn ids(told: &[ActorWire]) -> Vec<u16> {
@@ -397,11 +446,12 @@ mod tests {
         let near = table.spawn(walker(3.0)).expect("room");
         let far = table.spawn(walker(7.9)).expect("room");
         let mut interest = Interest::new();
-        assert_eq!(ids(interest.select(&table, own, 0, 5.0, 5.0)), [own, near]);
-        assert_eq!(ids(interest.select(&table, own, 0, 0.0, 5.0)), [own], "interest of nothing is still itself");
-        assert_eq!(ids(interest.select(&table, far, 0, 2.0, 5.0)), [far]);
+        assert_eq!(ids(interest.select(&table, own, 0, 5.0, 5.0)), [own.id, near.id]);
+        assert_eq!(ids(interest.select(&table, own, 0, 0.0, 5.0)), [own.id], "interest of nothing is still itself");
+        assert_eq!(ids(interest.select(&table, far, 0, 2.0, 5.0)), [far.id]);
+        let nobody = ActorHandle { id: 3, generation: 1 };
         assert_eq!(
-            ids(interest.select(&table, 3, 0, 5.0, 5.0)),
+            ids(interest.select(&table, nobody, 0, 5.0, 5.0)),
             [] as [u16; 0],
             "a client with no actor hears of none"
         );
@@ -418,7 +468,7 @@ mod tests {
         let mut interest = Interest::new();
         let told = interest.select(&table, own, 0, 100.0, 100.0);
         assert_eq!(told.len(), MAX_ACTORS);
-        assert!(told.iter().any(|actor| actor.id == own));
+        assert!(told.iter().any(|actor| actor.id == own.id));
         let farthest = told.iter().map(|actor| actor.state.position.offset[0]).fold(0.0, f32::max);
         assert!(
             farthest <= (MAX_ACTORS as f32 - 1.0) * 0.01 + 1e-4,
