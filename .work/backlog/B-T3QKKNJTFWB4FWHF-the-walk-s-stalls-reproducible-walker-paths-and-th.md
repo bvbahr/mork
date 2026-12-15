@@ -9,4 +9,4 @@ created: 2026-12-11
 
 ## Notes
 - D-4CXQJOFPTWSCCYRH:24 says eight diverging walkers on the reference machine "were stalled on none of 2400 walking ticks", a past measurement these stalls stand beside; whoever fixes the cause corrects or confirms that sentence. Overarching review 36, finding 8.
-- Overlaps with B-RYL5F5QJP5ZZPOPD (`world::crowd` 2 m walker stall under load): investigate both together when fixing walker reproducibility in `server/tests/support/world.rs`.
+- Absorbed B-RYL5F5QJP5ZZPOPD, the crowd's walk floor on a loaded CI runner: main's CI run 49019799994 (Linux, 26fcf44e) had the walkers average 11.9 m against the 12.0 m floor (server/tests/support/world.rs#LEAST_MEAN_WALKED_M), two of them near 2 m where 23.3 m is usual; the only change since the last green main added lint attributes and the rerun passed. Find what stops a walker at 2 m under load (a late join, a wall reached sooner from a different start, ticks the walker missed, or the falling-walker stall above), then judge the walk on what the sim guarantees, not on the host's timing.

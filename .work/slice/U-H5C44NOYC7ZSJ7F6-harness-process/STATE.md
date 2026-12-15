@@ -36,6 +36,7 @@ In:
   mise-tasks/harness), measure-test.sh's cases, and code and content comments.
 - B-MAD5VM4UTP2MHXDP's rest (test content, guards), B-FAVMUAPB7MRZ6YTC and B-T3TEPUFKCBJGZE7B (met by
   construction), and per the owner's calls bundle-run.sh's lists (B-4KMG5G4TFWBF2BCX) and B-HYBVQ3IN6YLZISO6.
+  The three backlog items named here were folded into PLAN.md's S8 and dropped (2026-12-15 backlog cull).
 
 Out:
 - bundle-run.sh's process tree and kill_tree (step 3, B-4O4VMLQQ3L2N3C5S).

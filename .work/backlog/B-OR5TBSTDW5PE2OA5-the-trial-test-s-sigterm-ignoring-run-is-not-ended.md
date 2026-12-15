@@ -9,4 +9,5 @@ created: 2026-12-11
 
 ## Notes
 - D-XZPKTZAKR3B25SHE's rule holds for this deadline, which is none of its named margins: "One that flakes moves to a measured figure; it gains no slack". Fix it by a wait ordered by events (the run's end as the harness sees it), not by a longer deadline or a rerun. Overarching review 36, finding 4.
-- Overlaps with B-NR6TG2GNWA4IRIYX (same `sleep 4243` test under concurrent host load): address both when touching `tools/harness/tests/trial.rs`.
+- Absorbed B-NR6TG2GNWA4IRIYX: the same test proves its run left nothing behind by looking for a `sleep 4243` anywhere in /proc, so another checkout running the suite at the same moment fails it without any fault in the trial (the task/poll-subtree merge, U-3WTB5CTBAC2SBPKF, 2026-12-11, three worktrees; then passed alone and 10 of 10 under `--stress-count`). Make the leftover process the test's own: a marker unique to the run (its folder or pid in the argument), or a look only under the run's subtree.
+- 2026-12-15 backlog cull: if the trial test leaves the suite, drop this item with it.

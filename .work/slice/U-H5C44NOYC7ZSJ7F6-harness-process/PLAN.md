@@ -271,6 +271,16 @@ parallel, then S7, then S8, then S9.
   - Closes: B-4KMG5G4TFWBF2BCX, as every run that opens a window now does so through the table, which
     checks its drawn bit there, and a unit test ties scenarios and the trials to whether any of their parts draws.
   - Suite time: none directly (the suite runs none of them). Analysis drops further with env.sh's lines.
+  - Folded from the backlog (2026-12-15 cull; the items were dropped as S8 owns them):
+    - B-FAVMUAPB7MRZ6YTC: action.sh kept its own player list, seating wrapper, 4,500-tick lifetime and liveness
+      check; on the frames runner its players are seated as pitch's and walkers' are, held seats are checked after
+      shooting, and its shots still show both builders mid-strike (CI's Scenarios step).
+    - B-4KMG5G4TFWBF2BCX: a new drawing run left off `tools/harness/src/runs.rs`'s `drawn` flag escapes the renderer
+      gate silently; the unit test above is what holds it. Keep PILLARS.md Agreements current if it is a checkout
+      check.
+    - B-HYBVQ3IN6YLZISO6: pitch, walkers, action and first-person take the stamp and the renderer verdict
+      (`tools/harness/src/verdict.rs#run_verdict`) per Q6, so on a MORK_DISPLAY whose GL is a software renderer they
+      are refused as doll-grounded is; CI's MORK_SOFTWARE_RENDER=1 stays allowed.
 
 - [ ] **S9. The slice's measurements and close.**
   - No code.
