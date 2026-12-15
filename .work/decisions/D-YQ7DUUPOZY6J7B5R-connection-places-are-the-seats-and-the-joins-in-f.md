@@ -13,7 +13,7 @@ refs:
   - core/src/content/server.rs#ServerCapacityContent
   - server/src/session.rs#serve_session
   - core/src/net/tls.rs#server_config
-  - server/tests/scenarios/handshake.rs#a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_seat_and_gives_a_freed_seat_again
+  - server/tests/scenarios/handshake.rs#a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_its_hello_and_gives_a_freed_seat_again
   - server/tests/allocation.rs#a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_the_next
   - test-support/src/lib.rs#group_peak_bytes
 supersedes:

@@ -8,13 +8,14 @@
 //!   above everything a client holds still changes. An `Unwant` or an
 //!   `UnwantColumn` ends what a want began and has no answer: the stream is ordered, so a want
 //!   that follows it begins anew. A join runs
-//!   `Hello`, `Announce` (or `Declined`), the content stage, `Join` (or the client's own
+//!   `Hello`, `Announce` (or `Declined`: for another protocol, or by a server whose every seat
+//!   another player holds), the content stage, `Join` (or the client's own
 //!   `Declined`), `Welcome`: the client judges the server's protocol and worldgen, then holds the
 //!   server's shared content, from its cache or asked for once with `ContentWant` and answered with
 //!   one `SharedContent`, before it asks for a place, so a server allocates nothing for a client
 //!   that will not stay and can count why each one left; a server with no place left answers the
-//!   `Join` with `Declined` where it would have sent `Welcome`. A second `ContentWant` on one
-//!   connection breaks the protocol;
+//!   `Hello`, or the `Join`, with `Declined` where it would have sent `Announce` or `Welcome`. A
+//!   second `ContentWant` on one connection breaks the protocol;
 //! - the input stream (reliable, ordered), client to server, which the client opens once it is
 //!   welcomed: its `Input`s, nothing else. A server holds the control stream back while a client
 //!   asks for chunks faster than it answers, and a step must not wait behind those asks. An input

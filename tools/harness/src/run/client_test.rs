@@ -390,7 +390,7 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
 
     // 7. Full server: stays running across scenarios 8-10 while its lost seat times out, so its
     // guard sums the spans it covers in order plus its idle timeout and one GUARD_MARGIN. It serves
-    // two sessions: the seated one, counted lost, and the unseated one, declined at the seat check.
+    // two sessions: the seated one, counted lost, and the unseated one, declined at its hello.
     let full_set = ctx.content("test-one-seat")?;
     let full_client_set = ctx.content("test-short-view-distance")?;
     let seated_join_guard = client_guard(1, full_client_set.client.visit_timeout, Duration::ZERO);
@@ -439,6 +439,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     }
     if !full_client_text.contains("decline detail: every seat is taken: capacity.players is 1") {
         return Err(Exit::fail(format!("FAIL: the client did not log the decline:\n{full_client_text}")));
+    }
+    if full_client_text.lines().any(|line| line.starts_with("server: build ")) {
+        return Err(Exit::fail(format!(
+            "FAIL: the full server announced itself to the client, not declining at the hello:\n{full_client_text}"
+        )));
     }
 
     // 8. Changed server key on the trusted address is refused with both keys shown.

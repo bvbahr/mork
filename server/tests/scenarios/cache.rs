@@ -400,7 +400,7 @@ fn a_payload_past_the_bound_is_refused_and_ends_the_connection() {
 }
 
 #[test]
-fn a_fetching_client_holds_a_connection_but_no_seat() {
+fn a_fetching_client_holds_a_connection_but_no_seat_and_a_stranger_at_a_full_server_fetches_nothing() {
     let server = start_server_of(OTHER, |mut content| {
         content.capacity.players = 2;
         content
@@ -418,6 +418,15 @@ fn a_fetching_client_holds_a_connection_but_no_seat() {
     assert_eq!(fetching.view().decline, MorkDecline::ServerFull);
     assert_eq!(fetching.view().decline_detail.text(), "every seat is taken: capacity.players is 2");
     assert_eq!(sent(&server.server), 3, "the extra client fetched too");
+
+    // Both seats are held now, so a stranger is told so in answer to its hello and fetches nothing.
+    let mut late = ScriptedClient::start(None);
+    late.join(server.local_addr());
+    assert_eq!(late.view().state, MorkConnState::Declined);
+    assert_eq!(late.view().decline, MorkDecline::ServerFull);
+    assert_eq!(late.view().decline_detail.text(), "every seat is taken: capacity.players is 2");
+    assert_eq!(sent(&server.server), 3, "a stranger at a full server fetches nothing");
+    assert_eq!(late.view().announcement, MorkAnnouncement::default(), "it was never announced to");
 }
 
 #[test]

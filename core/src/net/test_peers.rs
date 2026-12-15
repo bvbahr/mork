@@ -151,13 +151,20 @@ impl AtContentStage {
 /// only the server's own patience can end it. Open until it is dropped or the server closes it.
 pub struct Silent {
     connection: Connection,
-    _endpoint: Endpoint,
+    endpoint: Endpoint,
 }
 
 impl Silent {
     /// Waits for the server to close the connection.
     pub async fn closed(&self) {
         self.connection.closed().await;
+    }
+
+    /// Leaves as a client does that gives the join up, closing the connection at once rather than
+    /// relying on the endpoint's drop to close it.
+    pub async fn leave(self) {
+        super::close(&self.connection, CloseCode::Done);
+        self.endpoint.wait_idle().await;
     }
 }
 
@@ -171,7 +178,7 @@ pub async fn connect_silently(address: SocketAddr, player: &Credential) -> Resul
     config.transport_config(Arc::new(transport));
     let connection =
         endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
-    Ok(Silent { connection, _endpoint: endpoint })
+    Ok(Silent { connection, endpoint })
 }
 
 /// Says hello to the server at `address` as `player`, reads its announcement, asks for its

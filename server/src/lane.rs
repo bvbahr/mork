@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DATAGRAM_BYTES, Message, Refusal,
     encode_actors, encode_builds, encode_column_digests, encode_digests,
@@ -266,6 +267,9 @@ pub(crate) struct Lane {
     superseding: Notify,
     /// The seat's client's connection while it has the seat, for the stats to read what it has carried.
     ticker: Mutex<Option<Ticker>>,
+    /// The player whose session has the seat, for as long as its task holds the lane: a client
+    /// whose link died is still the holder until the sim supersedes its session.
+    holder: Mutex<Option<Fingerprint>>,
 }
 
 impl Lane {
@@ -283,6 +287,7 @@ impl Lane {
             superseded: AtomicBool::new(false),
             superseding: Notify::new(),
             ticker: Mutex::new(None),
+            holder: Mutex::new(None),
         }
     }
 
@@ -305,16 +310,30 @@ impl Lane {
         self.ticker.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
-    /// Network side: makes the connection of the seat's client known to the stats.
-    pub(crate) fn attach(&self, ticker: Ticker) {
+    fn holder(&self) -> MutexGuard<'_, Option<Fingerprint>> {
+        self.holder.lock().expect("a panic aborts the process, so no lock is ever poisoned")
+    }
+
+    /// Network side: makes the connection of the seat's client known to the stats, and the client
+    /// the seat's holder.
+    pub(crate) fn attach(&self, ticker: Ticker, player: Fingerprint) {
         *self.ticker() = Some(ticker);
+        *self.holder() = Some(player);
     }
 
     /// Network side: the client is gone and its connection let go of, the last thing its task
     /// does with the lane. Dropping the connection's handle stays on the network runtime.
     pub(crate) fn leave(&self) {
         *self.ticker() = None;
+        *self.holder() = None;
         self.left.store(true, Release);
+    }
+
+    /// Network side: whether a session that has not left holds the seat for a player other than
+    /// `player`. A seat that is vacant, left, or not yet attached is not held, and neither is one
+    /// held by `player`: its session is the one a join of `player` takes over.
+    pub(crate) fn held_by_another(&self, player: Fingerprint) -> bool {
+        self.holder().is_some_and(|holder| holder != player)
     }
 
     /// Sim side: whether the client's task has let go of the lane.
@@ -368,5 +387,58 @@ impl Lane {
     pub(crate) fn next_deliverable(&self) -> Option<usize> {
         let deliverable = self.answers.iter().enumerate().filter(|(_, slot)| slot.phase() == Phase::Deliver);
         deliverable.min_by_key(|(_, slot)| slot.order()).map(|(at, _)| at)
+    }
+}
+
+/// Whether every seat is held by a session of a player other than `player`: the server is full
+/// for `player`, and none of those sessions is `player`'s, which a join of `player` would take
+/// over. The seat check stays
+/// the authority, so a seat that is not held, or only about to be, never counts: the answer errs
+/// toward letting a join go on.
+pub(crate) fn every_seat_held_by_another(lanes: &[Lane], player: Fingerprint) -> bool {
+    lanes.iter().all(|lane| lane.held_by_another(player))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::test_options;
+
+    /// A session's `attach` makes its player the holder, which takes a connection the tests have
+    /// none of, so the holder is set as `attach` does; the handshake scenario's stranger, declined
+    /// at its hello, proves `attach` itself.
+    #[test]
+    fn a_seat_is_held_by_another_player_only_from_attach_until_leave() {
+        let lane = Lane::new(&test_options(|_| {}).content.capacity);
+        let (holder, other) = (Fingerprint([1; 32]), Fingerprint([2; 32]));
+        assert!(!lane.held_by_another(other), "a vacant seat is held by no one");
+
+        *lane.holder() = Some(holder);
+        assert!(lane.held_by_another(other));
+        assert!(!lane.held_by_another(holder), "the holder's own join takes the seat over");
+
+        lane.leave();
+        assert!(!lane.held_by_another(other), "a seat whose session has left is not held");
+        assert!(!lane.held_by_another(holder));
+    }
+
+    #[test]
+    fn every_seat_held_by_another_is_full_and_one_held_by_the_joiner_or_left_or_vacant_is_not() {
+        let capacity = test_options(|content| content.capacity.players = 3).content.capacity;
+        let lanes: Vec<Lane> = (0..3).map(|_| Lane::new(&capacity)).collect();
+        let [one, two, joiner] = [1, 2, 3].map(|byte| Fingerprint([byte; 32]));
+        let hold = |at: usize, player: Fingerprint| *lanes[at].holder() = Some(player);
+
+        assert!(!every_seat_held_by_another(&lanes, joiner), "every seat vacant");
+        hold(0, one);
+        hold(1, two);
+        assert!(!every_seat_held_by_another(&lanes, joiner), "a seat still vacant");
+        hold(2, one);
+        assert!(every_seat_held_by_another(&lanes, joiner), "every seat held by another");
+        hold(2, joiner);
+        assert!(!every_seat_held_by_another(&lanes, joiner), "one seat is the joiner's, to take over");
+        hold(2, one);
+        lanes[2].leave();
+        assert!(!every_seat_held_by_another(&lanes, joiner), "one seat has left, though not yet vacant");
     }
 }

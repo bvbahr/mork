@@ -88,8 +88,9 @@ const DECLINE_PATIENCE: Duration = Duration::from_secs(2);
 pub enum SessionEnd {
     /// The client said goodbye.
     Clean,
-    /// The join was declined, by the server at the hello or at the join when it has no seat, or by
-    /// the client on the announcement; no place in the world was taken.
+    /// The join was declined, by the server at the hello, for another protocol or a full server's
+    /// seats, or at the join when it has no seat, or by the client on the announcement; no place
+    /// in the world was taken.
     Declined(Decline),
     /// The connection broke or the client broke the protocol.
     Lost,

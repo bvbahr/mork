@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd, Welcome};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
@@ -18,7 +19,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use crate::block::Shared;
 use crate::devtools::admissions;
 use crate::gate::{Full, Outcome};
-use crate::lane::{AnswerKind, Lane, Phase, Want};
+use crate::lane::{AnswerKind, Lane, Phase, Want, every_seat_held_by_another};
 use crate::pacer::Pacer;
 use crate::server::{Active, InFlight};
 
@@ -58,7 +59,7 @@ pub(crate) async fn serve_session(pending: Pending, active: Active, in_flight: I
     let end = match joined {
         Ok(Joined::Admitted { seat, tick, actor }) => {
             let lane = &shared.lanes[seat];
-            lane.attach(session.ticker());
+            lane.attach(session.ticker(), session.player());
             let closer = session.closer();
             let end = until_superseded(play(&mut session, &shared, lane, tick, actor), lane, &closer).await;
             // The seat is the sim's to free: it is told the client is gone, out of the ring, which
@@ -78,10 +79,12 @@ pub(crate) async fn serve_session(pending: Pending, active: Active, in_flight: I
     }
 }
 
-/// Takes the client's hello and tells it what this server is. The client then judges that, takes
-/// the server's content if it lacks it (the content stage), and asks to join or declines; only a
-/// join asks the sim for a seat: a client that will not stay, or is still fetching, costs the
-/// server no seat, and a full server would still say why the client cannot play.
+/// Takes the client's hello and tells it what this server is, unless it declines the hello: for
+/// another protocol, or as full when every seat is held by another player's session, which costs
+/// the stranger no content. The client then judges what it is told, takes the server's content if
+/// it lacks it (the content stage), and asks to join or declines; only a join asks the sim for a
+/// seat: a client that will not stay, or is still fetching, costs the server no seat, and a full
+/// server would still say why the client cannot play.
 async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Result<Joined, Failure> {
     let announcement = &shared.options.announcement;
     let Ok(hello) = timeout_at(hello_by, session.receive_hello()).await else {
@@ -97,6 +100,11 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
     if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, server_digest) {
         return Ok(decline(session, shared, reason, detail, Some(hello_by)).await);
     }
+    let capacity = &shared.options.content.capacity;
+    if every_seat_held_by_another(&shared.lanes, session.player()) {
+        let detail = full_detail(Full::Seats, capacity);
+        return Ok(decline(session, shared, Decline::ServerFull, detail, Some(hello_by)).await);
+    }
     let Ok(announced) = timeout_at(hello_by, session.announce(announcement)).await else {
         (shared.options.log)(format_args!(
             "join of {} given up: the announcement not taken within content_patience_ms, {} ms",
@@ -109,23 +117,9 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
     if let Some(answered) = content_stage(session, shared).await? {
         return Ok(answered);
     }
-    let capacity = &shared.options.content.capacity;
     let full = match seat_asked(session.player(), shared).await {
         Some(Outcome::Admitted { seat, tick, actor }) => return Ok(Joined::Admitted { seat, tick, actor }),
-        Some(Outcome::Full(Full::Seats)) => {
-            MorkDeclineDetail::of(format_args!("every seat is taken: capacity.players is {}", capacity.players))
-        }
-        Some(Outcome::Full(Full::Actors)) => MorkDeclineDetail::of(format_args!(
-            "no place is left for the player's actor: capacity.actors is {}",
-            capacity.actors
-        )),
-        Some(Outcome::Full(Full::Characters)) => MorkDeclineDetail::of(format_args!(
-            "every character is kept or played now: capacity.characters is {}",
-            capacity.characters
-        )),
-        Some(Outcome::Full(Full::Walled)) => MorkDeclineDetail::of(format_args!(
-            "no vacant seat's spawn has a column with room for the player: built over to the world's top"
-        )),
+        Some(Outcome::Full(full)) => full_detail(full, capacity),
         // A join the sim did not take in time is told what a full server says: there is no place
         // for the player now, and there may be later.
         None => MorkDeclineDetail::of(format_args!(
@@ -134,6 +128,26 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
         )),
     };
     Ok(decline(session, shared, Decline::ServerFull, full, None).await)
+}
+
+/// What a decline for a full server says, by what was full.
+fn full_detail(full: Full, capacity: &ServerCapacityContent) -> MorkDeclineDetail {
+    match full {
+        Full::Seats => {
+            MorkDeclineDetail::of(format_args!("every seat is taken: capacity.players is {}", capacity.players))
+        }
+        Full::Actors => MorkDeclineDetail::of(format_args!(
+            "no place is left for the player's actor: capacity.actors is {}",
+            capacity.actors
+        )),
+        Full::Characters => MorkDeclineDetail::of(format_args!(
+            "every character is kept or played now: capacity.characters is {}",
+            capacity.characters
+        )),
+        Full::Walled => MorkDeclineDetail::of(format_args!(
+            "no vacant seat's spawn has a column with room for the player: built over to the world's top"
+        )),
+    }
 }
 
 /// The join's content stage on the server's side: answers one `ContentWant` with the shared

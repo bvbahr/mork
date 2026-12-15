@@ -460,6 +460,7 @@ async fn handshake_and_fetch(
             }
             announcement.content
         }
+        // The server's decline of the hello: another protocol, or every seat taken.
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
             await_server_close(connection).await;
@@ -601,7 +602,8 @@ async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::S
             game_time_at_start_ms,
             admissions,
         },
-        // A server with no place left says so where it would have welcomed.
+        // A server with no place left says so where it would have welcomed, or, with every seat
+        // held by other players, at the hello.
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
             await_server_close(connection).await;

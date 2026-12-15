@@ -20,7 +20,6 @@ night::a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_an
 night::every_client_sees_the_glowstick_wielded_and_night_hunt
 scenarios::cache::a_client_fetches_a_server_s_content_once_and_a_client_of_the_same_cache_fetches_nothing
 scenarios::cache::a_connection_that_stalls_its_join_anywhere_is_let_go_after_a_patience_and_its_place_freed
-scenarios::cache::a_fetching_client_holds_a_connection_but_no_seat
 scenarios::cache::a_payload_past_the_bound_is_refused_and_ends_the_connection
 scenarios::cache::a_payload_that_does_not_load_here_is_declined_as_unusable_naming_the_file_and_the_value
 scenarios::cache::a_server_sends_only_its_shared_files_never_its_local_ones_or_its_ui
@@ -52,7 +51,8 @@ world::roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_re
 world::roof::the_roof_is_known_on_a_lossy_link_by_its_digests
 
 ## since 2026-12-10, each with its reason
-scenarios::handshake::a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_seat_and_gives_a_freed_seat_again a full server of two seats and one join in flight, which no shared world is, where the refusal past the connection places, a stranger's decline at the seat and a dead link's takeover each need every place taken
+scenarios::cache::a_fetching_client_holds_a_connection_but_no_seat_and_a_stranger_at_a_full_server_fetches_nothing a server of other content than the install's, so that a client fetches, at two seats, where a fetch that outlived the last seat and a stranger who fetches nothing each need every seat taken
+scenarios::handshake::a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_its_hello_and_gives_a_freed_seat_again a full server of two seats and one join in flight, which no shared world is, where the refusal past the connection places, a stranger's decline at its hello and a dead link's takeover each need every place taken
 mork_server::sim::restart::periodic_publication_and_blocked_exit the parent must survive killing its server at writer barriers; only the library test build can hold publication and expire the supervisor without shipping fault controls
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
 world::crowd the shared world itself (support/world.rs), its crowd

@@ -12,7 +12,7 @@ use mork_capi::state::{MorkConnState, MorkDecline};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
-use mork_core::net::test_peers::{decline_announced, join_and_vanish};
+use mork_core::net::test_peers::{connect_silently, decline_announced, join_and_vanish};
 use mork_core::net::trust::Credential;
 use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use mork_core::session::MorkSessionSpec;
@@ -64,7 +64,7 @@ fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
 }
 
 #[test]
-fn a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_seat_and_gives_a_freed_seat_again() {
+fn a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_its_hello_and_gives_a_freed_seat_again() {
     // The server's idle timeout outlasts the client's hang guard, so that only a takeover can free the dead link's place.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.players = 2;
@@ -90,31 +90,30 @@ fn a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_
     let stats = wait_for("the dead session to be replaced", || server.stats(), |stats| stats.sessions_replaced == 1);
     assert_eq!((stats.seats_taken, stats.sessions_ended_lost), (2, 0), "taken over, not waited out");
 
-    // A stranger holds the last place and the join in flight, and is declined at the seat check, not before.
+    // A stranger is declined in answer to its hello, never announced to, so it has no content stage.
     wait_for("the dead session's place to be free", || server.free_connection_places(), |&places| places == 1);
-    stranger.reach_content_stage(address);
-    assert_eq!(stranger.view().state, MorkConnState::AwaitingContent);
+    assert_eq!(join(&mut stranger, &server), MorkConnState::Declined);
+    assert_eq!(stranger.view().decline, MorkDecline::ServerFull);
+    let detail = "every seat is taken: capacity.players is 2";
+    assert_eq!(stranger.view().decline_detail.text(), detail);
+    assert_eq!(stranger.view().announcement, MorkAnnouncement::default(), "declined before it was announced to");
+    server_log_line(&[&key_of(&stranger), "declined by the server for server_full", detail]);
+
+    // Past the places the transport refuses, with its own detail: a silent peer holds the last one.
+    let silent = runtime.block_on(connect_silently(address, &Credential::generate())).expect("connected");
     assert_eq!(join(&mut refused, &server), MorkConnState::Declined);
     assert_eq!(refused.view().decline, MorkDecline::ServerFull);
     assert_eq!(refused.view().decline_detail.text(), "the server refused a new connection");
     server_log_line(&["connection refused", "capacity.players is 2", "capacity.joins_in_flight is 1"]);
-    stranger.finish_join();
-    assert_eq!(stranger.view().state, MorkConnState::Declined);
-    assert_eq!(stranger.view().decline, MorkDecline::ServerFull);
-    let detail = "every seat is taken: capacity.players is 2";
-    assert_eq!(stranger.view().decline_detail.text(), detail);
-    server_log_line(&[&key_of(&stranger), "declined by the server for server_full", detail]);
+    runtime.block_on(silent.leave());
+    wait_for("the silent peer's place to be free", || server.free_connection_places(), |&places| places == 1);
     let stats = server.stats();
     assert_eq!(stats.declined(), 1);
     assert_eq!(stats.connections.len(), 2, "the declined client took no seat");
 
+    // A join straight after an orderly leave is admitted, whether the seat is still leaving or already vacant.
     first.disconnect();
     first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for(
-        "both the seat and the connection place to be free",
-        || (server.stats().seats_taken, server.free_connection_places()),
-        |&counts| counts == (1, 2),
-    );
     assert_eq!(join(&mut refused, &server), MorkConnState::Connected);
     assert_eq!(refused.view().decline, MorkDecline::None);
     assert_eq!(refused.view().decline_detail, MorkDeclineDetail::NONE, "a join starts afresh");
