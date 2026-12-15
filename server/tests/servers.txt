@@ -27,7 +27,6 @@ scenarios::cache::a_server_sends_only_its_shared_files_never_its_local_ones_or_i
 scenarios::cache::a_server_whose_content_is_not_what_it_announced_is_declined_and_nothing_is_kept
 scenarios::cache::two_clients_placing_one_entry_at_once_both_reach_the_join_and_the_cache_holds_one_whole_entry
 scenarios::handshake::a_client_that_declines_a_server_may_join_another_and_the_declined_server_counts_the_reason
-scenarios::handshake::a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
 scenarios::handshake::a_server_of_another_build_is_joined_all_the_same
 scenarios::handshake::a_server_of_another_protocol_declines_a_client_that_speaks_ours
 scenarios::inputs::inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_on
@@ -53,6 +52,7 @@ world::roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_re
 world::roof::the_roof_is_known_on_a_lossy_link_by_its_digests
 
 ## since 2026-12-10, each with its reason
+scenarios::handshake::a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_seat_and_gives_a_freed_seat_again a full server of two seats and one join in flight, which no shared world is, where the refusal past the connection places, a stranger's decline at the seat and a dead link's takeover each need every place taken
 mork_server::sim::restart::periodic_publication_and_blocked_exit the parent must survive killing its server at writer barriers; only the library test build can hold publication and expire the supervisor without shipping fault controls
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
 world::crowd the shared world itself (support/world.rs), its crowd

@@ -174,9 +174,9 @@ pub fn server_config(server: &Credential, content: &crate::content::ServerConfig
     let quic = QuicServerConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
     let cap = content.capacity;
-    config.max_incoming(cap.players as usize);
+    config.max_incoming(cap.connections() as usize);
     config.incoming_buffer_size(cap.receive_bytes.into());
-    config.incoming_buffer_size_total(u64::from(cap.players) * u64::from(cap.receive_bytes));
+    config.incoming_buffer_size_total(u64::from(cap.connections()) * u64::from(cap.receive_bytes));
     let idle_timeout = Duration::from_millis(content.idle_timeout_ms.into());
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(quinn::IdleTimeout::try_from(idle_timeout).expect("a bounded timeout fits")));

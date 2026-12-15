@@ -5,17 +5,18 @@
 //! (D-WKXBE4UQWRSC7MZS).
 
 use crate::support::{
-    ScriptedClient, content_announcement, server_log_line, start_server, start_server_announcing, start_server_with,
-    wait_for,
+    Player, ScriptedClient, content_announcement, server_log_line, start_server, start_server_announcing,
+    start_server_with, wait_for,
 };
 use mork_capi::state::{MorkConnState, MorkDecline};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
-use mork_core::net::test_peers::decline_announced;
+use mork_core::net::test_peers::{decline_announced, join_and_vanish};
 use mork_core::net::trust::Credential;
 use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use mork_core::session::MorkSessionSpec;
+use mork_test_support::wall::HANG_GUARD;
 
 const TICK_HZ: u32 = 50;
 
@@ -63,47 +64,48 @@ fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
 }
 
 #[test]
-fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again() {
+fn a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_the_seat_and_gives_a_freed_seat_again() {
+    // The server's idle timeout outlasts the client's hang guard, so that only a takeover can free the dead link's place.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.players = 2;
         content.capacity.joins_in_flight = 1;
+        content.idle_timeout_ms = 2 * u32::try_from(HANG_GUARD.as_millis()).expect("a guard fits");
         content
     });
+    let address = server.local_addr();
     let mut first = ScriptedClient::start(None);
-    let mut waiting = ScriptedClient::start(None);
+    let mut stranger = ScriptedClient::start(None);
     let mut refused = ScriptedClient::start(None);
 
-    first.reach_content_stage(server.local_addr());
-    assert_eq!(first.view().state, MorkConnState::AwaitingContent);
-    assert_eq!(server.stats().seats_taken, 0, "the first connection is still joining");
-    // Either attempt can arrive first. One waits for the join gate, but the other must
-    // hear the refusal before we release it.
-    waiting.connect(server.local_addr());
-    refused.connect(server.local_addr());
-    let (left, _) = wait_for(
-        "one refusal while the join gate is held",
-        || (waiting.view().state, refused.view().state),
-        |&(a, b)| a == MorkConnState::Declined || b == MorkConnState::Declined,
-    );
-    if left == MorkConnState::Declined {
-        std::mem::swap(&mut waiting, &mut refused);
-    }
-    assert_eq!(refused.view().decline, MorkDecline::ServerFull);
-    assert_eq!(server.stats().sessions_started, 1);
-    server_log_line(&["connection refused", "capacity.players is 2"]);
+    // Two seats taken, one by a player whose link then dies.
+    first.enter(address);
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the dark peer");
+    let player = Player::new();
+    let _dark = runtime.block_on(join_and_vanish(address, &player.key())).expect("joined");
+    wait_for("both seats", || server.stats().seats_taken, |&seats| seats == 2);
 
-    first.finish_join();
-    assert_eq!(first.view().state, MorkConnState::Connected);
-    waiting.pump_to(MorkConnState::Trusting);
-    waiting.trust(true);
-    waiting.finish_join();
-    assert_eq!(waiting.view().state, MorkConnState::Connected);
+    // The server is full of seats, yet the player takes theirs over: the dead session is superseded, not timed out.
+    let mut returning = ScriptedClient::start_as(&player, None);
+    returning.enter(address);
+    let stats = wait_for("the dead session to be replaced", || server.stats(), |stats| stats.sessions_replaced == 1);
+    assert_eq!((stats.seats_taken, stats.sessions_ended_lost), (2, 0), "taken over, not waited out");
+
+    // A stranger holds the last place and the join in flight, and is declined at the seat check, not before.
+    wait_for("the dead session's place to be free", || server.free_connection_places(), |&places| places == 1);
+    stranger.reach_content_stage(address);
+    assert_eq!(stranger.view().state, MorkConnState::AwaitingContent);
     assert_eq!(join(&mut refused, &server), MorkConnState::Declined);
     assert_eq!(refused.view().decline, MorkDecline::ServerFull);
     assert_eq!(refused.view().decline_detail.text(), "the server refused a new connection");
+    server_log_line(&["connection refused", "capacity.players is 2", "capacity.joins_in_flight is 1"]);
+    stranger.finish_join();
+    assert_eq!(stranger.view().state, MorkConnState::Declined);
+    assert_eq!(stranger.view().decline, MorkDecline::ServerFull);
+    let detail = "every seat is taken: capacity.players is 2";
+    assert_eq!(stranger.view().decline_detail.text(), detail);
+    server_log_line(&[&key_of(&stranger), "declined by the server for server_full", detail]);
     let stats = server.stats();
-    assert_eq!(stats.sessions_started, 2, "refused before the third session");
-    assert_eq!(stats.declined(), 0, "no join reached the sim");
+    assert_eq!(stats.declined(), 1);
     assert_eq!(stats.connections.len(), 2, "the declined client took no seat");
 
     first.disconnect();
@@ -111,7 +113,7 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
     wait_for(
         "both the seat and the connection place to be free",
         || (server.stats().seats_taken, server.free_connection_places()),
-        |&counts| counts == (1, 1),
+        |&counts| counts == (1, 2),
     );
     assert_eq!(join(&mut refused, &server), MorkConnState::Connected);
     assert_eq!(refused.view().decline, MorkDecline::None);

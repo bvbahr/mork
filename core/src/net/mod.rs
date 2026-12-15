@@ -4,6 +4,8 @@
 pub mod client;
 pub mod conditioner;
 pub mod counters;
+#[cfg(feature = "test-hooks")]
+mod cut;
 pub mod server;
 mod socket;
 #[cfg(feature = "test-hooks")]

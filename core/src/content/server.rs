@@ -314,14 +314,15 @@ pub(crate) fn min_datagram_send_bytes() -> u32 {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCapacityContent {
-    /// Simultaneous connections, including handshakes and joins. Also sizes the player seats.
+    /// The player seats. The connections a server admits are these and the joins in flight
+    /// (`connections`).
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
     /// Connections that may be joining at once, each holding its place from its arrival until it
     /// is admitted, declined or given up, and each of which may ask for the content; the server
-    /// starts no further handshake until a place is free. Below the player cap a connect can wait
-    /// and time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
+    /// starts no further handshake until a place is free. Below the connection places a connect can
+    /// wait and time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
     /// the announcement, then to its join or decline), `join_patience_ms` for its seat, and a
     /// decline's send (D-KYR4DJWGXA6T6D4N).
     pub joins_in_flight: u32,
@@ -365,6 +366,14 @@ pub struct ServerCapacityContent {
 }
 
 impl ServerCapacityContent {
+    /// The connections a server admits at once, handshaking, joining or playing: a place for each
+    /// seat and one for each join in flight. Seated sessions are at most `players`, so with no
+    /// join in flight a returning player finds a place and reaches the seat check, where their old
+    /// session is taken over.
+    pub fn connections(&self) -> u32 {
+        self.players + self.joins_in_flight
+    }
+
     /// How many actor slots are left for mobs once every player has a seat
     /// (`actors - players`).
     pub fn mob_room(&self) -> usize {

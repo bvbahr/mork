@@ -412,12 +412,12 @@ fn a_fetching_client_holds_a_connection_but_no_seat() {
     assert_eq!(server.server.stats().seats_taken, 1, "the client at its content stage holds no seat");
 
     let mut extra = ScriptedClient::start(None);
-    extra.join(server.local_addr());
-    assert_eq!(extra.view().state, MorkConnState::Declined);
-    assert_eq!(extra.view().decline, MorkDecline::ServerFull);
+    extra.enter(server.local_addr());
     fetching.finish_join();
-    assert_eq!(fetching.view().state, MorkConnState::Connected);
-    assert_eq!(sent(&server.server), 2, "the refused connection fetched nothing");
+    assert_eq!(fetching.view().state, MorkConnState::Declined);
+    assert_eq!(fetching.view().decline, MorkDecline::ServerFull);
+    assert_eq!(fetching.view().decline_detail.text(), "every seat is taken: capacity.players is 2");
+    assert_eq!(sent(&server.server), 3, "the extra client fetched too");
 }
 
 #[test]

@@ -17,6 +17,8 @@ use quinn::{AsyncUdpSocket, Endpoint, EndpointConfig, Runtime, ServerConfig, Tok
 
 use super::conditioner::{ConditionedSocket, LinkConditions};
 use super::counters::{CountingSocket, LinkCounters};
+#[cfg(feature = "test-hooks")]
+use super::cut::{Cut, CuttableSocket};
 
 const PLAIN_UDP_VAR: &str = "MORK_PLAIN_UDP";
 
@@ -80,15 +82,33 @@ pub fn open(
     conditions: Option<LinkConditions>,
     counters: Arc<LinkCounters>,
 ) -> io::Result<Endpoint> {
+    let mut socket = os_socket(address, counters.clone())?;
+    if let Some(conditions) = conditions.filter(|conditions| !conditions.is_clean()) {
+        socket = Arc::new(ConditionedSocket::new(socket, counters, conditions));
+    }
+    endpoint_on(socket, server_config)
+}
+
+/// Opens a client endpoint on `address` whose link the returned `Cut` can cut. Must be called
+/// inside the runtime.
+#[cfg(feature = "test-hooks")]
+pub(super) fn open_cuttable(address: SocketAddr) -> io::Result<(Endpoint, Cut)> {
+    let cut = Cut::default();
+    let socket = Arc::new(CuttableSocket::new(os_socket(address, Arc::default())?, cut.clone()));
+    Ok((endpoint_on(socket, None)?, cut))
+}
+
+/// The OS socket on `address`, its traffic counted by `counters`.
+fn os_socket(address: SocketAddr, counters: Arc<LinkCounters>) -> io::Result<Arc<dyn AsyncUdpSocket>> {
     let socket = UdpSocket::bind(address)?;
     let socket = if std::env::var_os(PLAIN_UDP_VAR).is_some() {
         plain_socket(socket)?
     } else {
         TokioRuntime.wrap_udp_socket(socket)?
     };
-    let mut socket: Arc<dyn AsyncUdpSocket> = Arc::new(CountingSocket::new(socket, counters.clone()));
-    if let Some(conditions) = conditions.filter(|conditions| !conditions.is_clean()) {
-        socket = Arc::new(ConditionedSocket::new(socket, counters, conditions));
-    }
+    Ok(Arc::new(CountingSocket::new(socket, counters)))
+}
+
+fn endpoint_on(socket: Arc<dyn AsyncUdpSocket>, server_config: Option<ServerConfig>) -> io::Result<Endpoint> {
     Endpoint::new_with_abstract_socket(EndpointConfig::default(), server_config, socket, Arc::new(TokioRuntime))
 }

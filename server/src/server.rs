@@ -336,8 +336,8 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<JoinHan
     thread::Builder::new().name(name.to_owned()).spawn(body)
 }
 
-/// Refuse at the player cap before starting a handshake. Below it a join can still wait for
-/// the narrower join gate. Quinn drains closed connections separately from these serving tasks.
+/// Refuse once every connection place is taken, before starting a handshake. Below that a join can
+/// still wait for the narrower join gate. Quinn drains closed connections separately from these serving tasks.
 async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
     let mut reported_full = false;
     loop {
@@ -352,9 +352,10 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
             pending.refuse();
             // No authenticated key yet. Log the cause once per full spell, not per attempt.
             if !reported_full {
+                let capacity = &shared.options.content.capacity;
                 (shared.options.log)(format_args!(
-                    "connection refused: capacity.players is {}, including connections still joining",
-                    shared.options.content.capacity.players
+                    "connection refused: every connection place is taken: capacity.players is {}, capacity.joins_in_flight is {}",
+                    capacity.players, capacity.joins_in_flight
                 ));
                 reported_full = true;
             }
@@ -422,6 +423,21 @@ mod tests {
     use super::*;
     use crate::block::test_options;
 
+    #[test]
+    fn connection_places_are_the_seats_and_the_joins_in_flight() {
+        let options = test_options(|content| {
+            content.capacity.players = 3;
+            content.capacity.joins_in_flight = 2;
+        });
+        let shared = Block::allocate(&options, &[], &[]).shared;
+        let mut taken: Vec<Active> = (0..5).map(|_| Active::take(&shared).expect("a place")).collect();
+        assert!(Active::take(&shared).is_none());
+        taken.pop();
+        let again = Active::take(&shared);
+        assert!(again.is_some());
+        assert!(Active::take(&shared).is_none());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn queued_connections_give_back_their_places_on_their_arrival_deadline() {
         let options = test_options(|content| {
@@ -432,18 +448,22 @@ mod tests {
         let first = Active::take(&shared).expect("first connection");
         let _joining = first.begin_join().await.expect("holds the only join place");
         let patience = Duration::from_millis(options.content.content_patience_ms.into());
-        let queued = [(); 2].map(|()| Active::take(&shared).expect("queued connection"));
+        let queued_places = options.content.capacity.connections() as usize - 1;
+        let queued: Vec<Active> =
+            (0..queued_places).map(|_| Active::take(&shared).expect("queued connection")).collect();
         assert_eq!(shared.connections.available_permits(), 0);
         // Delay the tasks' first poll. Starting a fresh patience there would miss the deadline.
         tokio::time::advance(patience / 2).await;
-        let [left, right] = queued.map(|active| async move { active.begin_join().await });
-        let (left, right) =
-            // wall: guard
-            tokio::time::timeout(patience, async { tokio::join!(left, right) }).await.expect("the gate need not open");
-        assert!(left.is_none() && right.is_none());
+        let mut waiting = tokio::task::JoinSet::new();
+        for active in queued {
+            waiting.spawn(async move { active.begin_join().await.is_none() });
+        }
+        // wall: guard
+        let gave_up = tokio::time::timeout(patience, waiting.join_all()).await.expect("the gate need not open");
+        assert!(gave_up.into_iter().all(|gave_up| gave_up));
         let released = Instant::now(); // wall: synthetic
         assert!((first.hello_by..first.hello_by + patience / 2).contains(&released));
-        assert_eq!(shared.connections.available_permits(), 2);
+        assert_eq!(shared.connections.available_permits(), queued_places);
     }
 
     /// Why `options` do not start a server, which they must not.

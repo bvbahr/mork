@@ -236,6 +236,32 @@ pub async fn decline_announced(
     Ok(())
 }
 
+/// A session whose link has died: its peer vanished without a word, and what the server sends it
+/// goes nowhere. Open until it is dropped, which sends no close either.
+pub struct Vanished {
+    _connection: Connection,
+    _streams: (SendStream, RecvStream),
+    _endpoint: Endpoint,
+}
+
+/// Joins the server at `address` as `player`, then goes dark: from then on the peer sends nothing
+/// and reads nothing, and it never says goodbye. Only the server's own idle timeout, or a takeover,
+/// ends the session. It offers no idle timeout of its own: QUIC applies the lower of the two sides',
+/// which would otherwise end the server's session at quinn's default 30 s.
+pub async fn join_and_vanish(address: SocketAddr, player: &Credential) -> Result<Vanished, Failure> {
+    let (endpoint, link) =
+        socket::open_cuttable((Ipv4Addr::LOCALHOST, 0).into()).map_err(|_| Failure(MorkFailure::Connect))?;
+    let mut transport = TransportConfig::default();
+    transport.max_idle_timeout(None);
+    let welcomed = welcome_on(endpoint, address, player, transport).await?;
+    link.cut();
+    Ok(Vanished {
+        _connection: welcomed.connection,
+        _streams: (welcomed.send, welcomed.recv),
+        _endpoint: welcomed.endpoint,
+    })
+}
+
 /// A session past its welcome, its control stream not read again.
 struct Welcomed {
     connection: Connection,
@@ -257,15 +283,29 @@ async fn hello(
     hello_speaking(address, player, transport, PROTOCOL_DIGEST).await
 }
 
+/// An endpoint on a free local port, over a plain socket.
+fn open_endpoint() -> Result<Endpoint, Failure> {
+    socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(|_| Failure(MorkFailure::Connect))
+}
+
 /// `hello`, saying it speaks the protocol of `protocol_digest`.
 async fn hello_speaking(
+    address: SocketAddr,
+    player: &Credential,
+    transport: TransportConfig,
+    protocol_digest: u64,
+) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
+    hello_on(open_endpoint()?, address, player, transport, protocol_digest).await
+}
+
+/// `hello_speaking`, on `endpoint`.
+async fn hello_on(
+    endpoint: Endpoint,
     address: SocketAddr,
     player: &Credential,
     mut transport: TransportConfig,
     protocol_digest: u64,
 ) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
-    let failed = |_| Failure(MorkFailure::Connect);
-    let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
     // The server's idle timeout must not be what ends a misbehaving session.
     transport.keep_alive_interval(Some(Duration::from_millis(500)));
     let mut config = client_config(player);
@@ -293,7 +333,18 @@ pub async fn hello_taking_nothing(
 
 /// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
 async fn welcome(address: SocketAddr, player: &Credential, transport: TransportConfig) -> Result<Welcomed, Failure> {
-    let (connection, mut send, mut recv, endpoint) = hello(address, player, transport).await?;
+    welcome_on(open_endpoint()?, address, player, transport).await
+}
+
+/// `welcome`, on `endpoint`.
+async fn welcome_on(
+    endpoint: Endpoint,
+    address: SocketAddr,
+    player: &Credential,
+    transport: TransportConfig,
+) -> Result<Welcomed, Failure> {
+    let (connection, mut send, mut recv, endpoint) =
+        hello_on(endpoint, address, player, transport, PROTOCOL_DIGEST).await?;
     let mut bytes = Vec::new();
     let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
         return Err(Failure(MorkFailure::Protocol));

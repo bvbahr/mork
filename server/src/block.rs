@@ -56,7 +56,8 @@ pub(crate) struct Shared {
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
     /// A place from before the handshake until just before the session closes its connection,
-    /// including stalled joins (no `.await` runs between releasing it and task exit).
+    /// including stalled joins (no `.await` runs between releasing it and task exit): one for each
+    /// seat and each join in flight (`capacity.connections()`), so that a returning player finds one.
     pub(crate) connections: Semaphore,
     /// A place from establishment through the join's answer. Waiting for one counts against
     /// the same patience as establishment and the hello.
@@ -88,7 +89,7 @@ impl Shared {
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
-            connections: Semaphore::new(capacity.players as usize),
+            connections: Semaphore::new(capacity.connections() as usize),
             in_flight: Semaphore::new(capacity.joins_in_flight as usize),
             payload,
             mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),

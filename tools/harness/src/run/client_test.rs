@@ -378,7 +378,8 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     writeln!(ctx.out, "ok: a server of other content, fetched once")?;
 
     // 7. Full server: stays running across scenarios 8-10 while its lost seat times out, so its
-    // guard sums the spans it covers in order plus its idle timeout and one GUARD_MARGIN.
+    // guard sums the spans it covers in order plus its idle timeout and one GUARD_MARGIN. It serves
+    // two sessions: the seated one, counted lost, and the unseated one, declined at the seat check.
     let full_set = ctx.content("test-one-seat")?;
     let full_client_set = ctx.content("test-short-view-distance")?;
     let seated_join_guard = client_guard(1, full_client_set.client.visit_timeout, Duration::ZERO);
@@ -392,7 +393,7 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         VISIT_TICKS,
     );
 
-    let full_server = ctx.start_server("full", 1, &full_set.path, "127.0.0.1:0", full_guard)?;
+    let full_server = ctx.start_server("full", 2, &full_set.path, "127.0.0.1:0", full_guard)?;
     let full_addr = full_server.address().to_owned();
     let full_log_path = full_server.log().to_owned();
     let seated = Player::join(
@@ -422,8 +423,8 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
             "FAIL: a join to a full server ended with status {unseated_status}, not 1:\n{full_client_text}"
         )));
     }
-    if !full_client_text.contains("decline detail: the server refused a new connection") {
-        return Err(Exit::fail(format!("FAIL: the client did not log the refusal:\n{full_client_text}")));
+    if !full_client_text.contains("decline detail: every seat is taken: capacity.players is 1") {
+        return Err(Exit::fail(format!("FAIL: the client did not log the decline:\n{full_client_text}")));
     }
 
     // 8. Changed server key on the trusted address is refused with both keys shown.
@@ -552,10 +553,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     abrupt_server.end(Some(Sessions { started: 3, clean: 1, declined: 0, lost: 2 }))?;
     writeln!(ctx.out, "ok: abrupt ends")?;
 
-    // 11. Full server finishes after counting its seated player lost.
-    full_server.end(Some(Sessions { started: 1, clean: 0, declined: 0, lost: 1 }))?;
+    // 11. Full server finishes after counting its seated player lost, and the stranger declined.
+    full_server.end(Some(Sessions { started: 2, clean: 0, declined: 1, lost: 1 }))?;
     let full_server_text = read_log(&full_log_path);
-    if !full_server_text.contains("connection refused: capacity.players is 1") {
+    if !full_server_text.contains("declined by the server for server_full: every seat is taken: capacity.players is 1")
+    {
         return Err(Exit::fail(format!("FAIL: the server did not log which capacity was full:\n{full_server_text}")));
     }
     writeln!(ctx.out, "ok: full server")?;
