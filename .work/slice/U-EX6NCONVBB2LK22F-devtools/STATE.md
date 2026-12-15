@@ -57,7 +57,8 @@ Records it is held to (DESIGN.md weighs each):
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criteria 1, 3 and 5, and 2 for the base set: task/devtools-tracer (server and core 6d0b76bf, client e3a5f371, descend on C 6b84889d) and task/devtools-keys (dd177677, reserved keys 3dfe6abc), both closed; their evidence is in their last STATE.md (`dig U-XW575WHSGD76YXHU`, `dig U-NXHPJVAQTWXE5BMW`). The owner judged the panel, the keyboard cursor, the return to mouse look, the flight speeds and the per-tool keys good in play (sheet 2026-12-15-owner-gates, devtools-tracer-feel and devtools-keys-feel = good).
-- Open: criterion 2's shots of a set that drops or reorders a tool, criterion 4 (task/devtools-noclip), criterion 6 (task/devtools-playtest).
+- Criterion 6: task/devtools-playtest (U-XYCPBHP74G5BBS6C, merged 12c924c7), closed; its evidence is in its last STATE.md (`dig U-XYCPBHP74G5BBS6C`). The playtest set is the base with the panel off and the grant `nobody`; the server says `devtools grant <word>` among its start lines and the client `client: build <id>, devtools <on|off>`; window-ui's changed-key phase serves the playtest set and a client running the base content with its panel on is denied flight there; `mise run bundle --content playtest` ships it.
+- Open: criterion 2's shots of a set that drops or reorders a tool, criterion 4 (task/devtools-noclip).
 
 ## Harvest
 - [ ] decision: the devtools panel is a Luau screen on the existing UI path, with the mechanisms in the host (the owner, panel-home = luau-screen), against D-KLDRXVXUNT5YLWRL
@@ -79,3 +80,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-12 task/devtools-keys opened on the owner's ask: a key per tool, live only while the panel is open
 - 2026-12-15 devtools-keys (U-NXHPJVAQTWXE5BMW) closed: a key per tool while the panel is open, judged good by the owner (sheet 2026-12-15-owner-gates); D-VZPQDJVWHHPG62Y5, B-SSH5KSN6OQL55IUE
 - 2026-12-15 devtools-tracer (U-XW575WHSGD76YXHU) closed: the panel and flight end to end, judged good by the owner (sheet 2026-12-15-owner-gates); D-LXITY4FRZ3FZWPD2, D-TCYKJKATCXJSE3NR, D-O6BDOCIVQ4Z5N5CU, D-BO76MB5FWQ7BZIEV, L-ZOUWXX64CTXKEWKL and five backlog items; noclip and the playtest flavour next
+- 2026-12-15 devtools-playtest (U-XYCPBHP74G5BBS6C) closed, merged 12c924c7: the playtest set, the start lines naming the grant and the client's build, `mise run bundle --content`; D-3FEZPBQONTSKVVGR, D-CW545YD5RRQXZVC7, L-5IBUCLRMEBEAQX35, D-SD7M4DRPYS7VCG7N's refs amended. The owner may still overturn F12's silence with the panel off

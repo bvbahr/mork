@@ -5,11 +5,15 @@ date: 2026-12-04
 read_if:
   - you announce, log or compare a build
   - you change how a build is named or stamped
+  - you need the build id as text, in the core or on the C side
 refs:
   - core/build.rs
   - tools/harness/src/identity.rs
   - scripts/build.sh
   - core/src/identity/build_id.rs#BUILD_ID
+  - core/src/identity/build_id.rs#build_id_text
+  - capi/src/ffi.rs#mork_core_build_id
+  - client/src/visit_log.c#visit_log_client
 ---
 
 # D-SD7M4DRPYS7VCG7N A build id is told, never judged: the stamp name, set by the build scripts
