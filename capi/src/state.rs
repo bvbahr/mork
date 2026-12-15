@@ -1936,6 +1936,8 @@ impl CoreApi {
         }
         self.finish_session();
         // The lag the actors' next pump draws the own body by, so the eye placed before it is lowered alike.
+        // `show` writes the lag of a pose it shows; this copy carries what no `show` makes: the decay the
+        // actors' pump applied, a reset on a teleport or a facing, and a `tell` before the pose is shown.
         self.view.player.step_lag = self.actors.own_step_lag();
         if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
             self.walking.leave(|chunk| replica.chunk_held(chunk));
@@ -2216,6 +2218,7 @@ impl CoreApi {
     fn show(&mut self, showing: &Showing) {
         self.view.player.position = showing.pose.position;
         self.actors.show_own(&showing.pose, showing.seconds);
+        self.view.player.step_lag = self.actors.own_step_lag();
     }
 }
 
@@ -2905,6 +2908,56 @@ mod tests {
                 "StepLag must not double on T0 -> T1 echo: {}",
                 fx.api().actors.own_step_lag()
             );
+        }
+    }
+
+    /// Frames as the window takes them (`window_main.c`): the core's pump, the walk, the eye placed from the view
+    /// (`camera_on_player`), then the actors' pump seen from it. Up a step, whether a word of the server shows the
+    /// climb in the pump or the walk's prediction shows it after, the eye never drops back toward the lower step: it
+    /// stays on the lower in the frame the climb is shown, then rises to the higher.
+    #[test]
+    fn the_eye_rises_up_a_step_without_dropping_back() {
+        use mork_core::actors::table::MorkFirstPersonEye;
+        use mork_core::movement::ActorState;
+
+        use crate::walking::Showing;
+
+        const FRAME: f32 = 1.0 / 60.0;
+        const RISE: f32 = 0.25;
+        const CLIMB_FRAME: usize = 2;
+        for walked in [false, true] {
+            let mut fx = StateFixture::start(4);
+            let player_kind = fx.shared.actors().player_kind();
+            let below = fx.standing;
+            let mut above = below;
+            above.offset[1] += RISE;
+
+            fx.feed_actors(100, 0, 0);
+            let mut heights = Vec::new();
+            for frame in 0..24_usize {
+                // The server's words at its 30 Hz, every other frame of 60: from the climb's frame on they say the
+                // higher step, the climb itself when it is heard, the echo of the climb shown when it is walked.
+                if frame % 2 == 0 {
+                    let at = if frame < CLIMB_FRAME { below } else { above };
+                    fx.queue_actors_at(101 + frame as u64 / 2, 0, 0, at, player_kind);
+                }
+                fx.api().pump_untimed();
+                if walked && frame == CLIMB_FRAME - 1 {
+                    // The walk shows the climb it predicts (`walk`), a frame before the server's word on it.
+                    let pose = ActorState { position: above, grounded: true, ..ActorState::default() };
+                    fx.api().show(&Showing { pose, seconds: FRAME });
+                }
+                let player = fx.api().view().player;
+                let eye = player.position.moved([0.0, -player.step_lag, 0.0]).expect("in world");
+                heights.push(below.to(&eye)[1]);
+                let first_person = MorkFirstPersonEye { position: eye, yaw: 0.0, pitch: 0.0 };
+                assert_eq!(fx.api().pump_actors(FRAME, eye, Some(first_person)), MorkResult::Ok);
+            }
+            let shown_at = if walked { CLIMB_FRAME - 1 } else { CLIMB_FRAME };
+            println!("walked {walked}: the eye above the lower step, frame by frame: {heights:?}");
+            assert!(heights[shown_at].abs() < 1e-5, "walked {walked}: the climb's frame sees from below: {heights:?}");
+            assert!(heights.windows(2).all(|pair| pair[1] >= pair[0] - 1e-5), "walked {walked}: drops: {heights:?}");
+            assert!((heights[heights.len() - 1] - RISE).abs() < 1e-5, "walked {walked}: risen: {heights:?}");
         }
     }
 
