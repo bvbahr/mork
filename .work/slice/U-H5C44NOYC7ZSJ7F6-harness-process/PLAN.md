@@ -229,7 +229,13 @@ parallel, then S7, then S8, then S9.
       frame-players and frame-eyes are moved runs, so the bundle's release harness is proved end to end.
   - Deletes: frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, dig.sh, doll-grounded.sh, glow.sh, sky.sh,
     darkened.sh, coarse-look.sh, frames.sh's frames_run and frames_judge, and S5's `frames judge` subcommand.
-    frames.sh keeps only frames_shoot and frames_seat for pitch, walkers and action until S8 (Q8).
+    frames.sh keeps `frames_shoot`, `frames_seat` and `frames_seats_held` (with `frames_seats_playing`,
+    `frames_seats_left_why`, `frames_fail` and `frames_named`), `frames_standing_ticks` and
+    `frames_guard_base_seconds` for pitch, walkers, action and ui-screen until S8 (Q8).
+  - Done in two steps on one merge (task/harness-frame-measured, U-CDIP4EK4567NSLHD): step 1 the counted-tick
+    frame runs (frame, frame-players, dig) with every runner input, step 2 the window mode, frame-unsynced,
+    crowd and the trial's rung table. Its capi test is `walk_report_text_satisfies_the_walk_gate`;
+    `builds_report_line_matches_frames_judge` keeps its name for B-VR2RH7FYQZKDBDNW.
   - Suite time: low. The suite runs none of these; measure-test loses its frames cases. Analysis time drops as
     shellcheck stops following frames.sh into env.sh for ten scripts (check-speed measured about 17.6 CPU-s of
     such re-analysis).

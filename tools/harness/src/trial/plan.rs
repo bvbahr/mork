@@ -19,9 +19,9 @@ pub fn file(root: &Path) -> PathBuf {
 /// A trial, by the dimension it steps: what each rung runs and how its figures are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Skinned actors drawn: the crowd run (crowd.sh) at the rung's count.
+    /// Skinned actors drawn: the crowd run (`harness run crowd`) at the rung's count.
     Actors,
-    /// The view distance held, meshed and drawn: the unsynced frame run (frame-unsynced.sh) on the
+    /// The view distance held, meshed and drawn: the unsynced frame run (`harness run frame-unsynced`) on the
     /// rung's content set, `trial-view-<m>`.
     View,
     /// Players seated and replicated: the world scenario `players_limit` (world.sh) with the rung's
@@ -62,12 +62,12 @@ impl Kind {
 pub enum Part {
     /// The world scenario, `scenario::world` (world.sh), which prints its figures as `figure` lines.
     World,
-    /// The standing frame scenario without the wait on the refresh (frame-unsynced.sh).
+    /// The standing frame scenario without the wait on the refresh (`harness run frame-unsynced`).
     FrameUnsynced,
-    /// The eight players a server is sized for, all in view (frame-players.sh players).
+    /// The eight players a server is sized for, all in view (`frame-players` in `run/frame_run.rs`).
     FramePlayers,
     /// The eight players' world seen from the eyes of one looking down, only its own body in view
-    /// (frame-players.sh eyes).
+    /// (`frame-eyes` in `run/frame_run.rs`).
     FrameEyes,
     /// The UI held on a screen (ui-screen.sh).
     UiScreen,

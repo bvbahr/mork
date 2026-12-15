@@ -283,11 +283,12 @@ fn a_failed_server_start_says_why_with_its_log() {
     assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
 }
 
-/// Builds a stand-in checkout/bundle layout for `harness run doll-grounded` with a compiled
-/// `doll-grounded` set, unpacked assets marker, matching identity files, a synthetic `MORK_STAMP_SYS`,
-/// and caller-provided stand-in server and headless client scripts. Does not create `run_dir`.
+/// Builds a stand-in checkout/bundle layout for a frame run on `set` with a compiled content set,
+/// unpacked assets marker, matching identity files, a synthetic `MORK_STAMP_SYS`, and
+/// caller-provided stand-in server and headless client scripts. Does not create `run_dir`.
 fn standin_frame_run_layout(
     work: &Work,
+    set: &str,
     server_script: &str,
     seat_script: &str,
 ) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
@@ -296,8 +297,8 @@ fn standin_frame_run_layout(
     let run_dir = work.file("run");
     let stamp_sys = work.file("sys");
 
-    let content = out.join("content/doll-grounded");
-    fs::create_dir_all(&content).expect("doll-grounded content dir");
+    let content = out.join("content").join(set);
+    fs::create_dir_all(&content).expect("content dir");
     fs::write(content.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).expect("client.json");
     fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
     fs::write(
@@ -324,9 +325,9 @@ fn standin_frame_run_layout(
     (out, cargo, run_dir, stamp_sys)
 }
 
-fn frame_run_command(work: &Work, out: &Path, cargo: &Path, run_dir: &Path, stamp_sys: &Path) -> Command {
+fn frame_run_command(run: &str, work: &Work, out: &Path, cargo: &Path, run_dir: &Path, stamp_sys: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mork-harness"));
-    cmd.args(["run", "doll-grounded"])
+    cmd.args(["run", run])
         .env_remove("MORK_DISPLAY")
         .env_remove("MORK_SOFTWARE_RENDER")
         .env_remove("MORK_MEASURE_LOCK")
@@ -344,8 +345,9 @@ fn frame_run_command(work: &Work, out: &Path, cargo: &Path, run_dir: &Path, stam
 fn frame_run_without_display_or_software_render_is_refused_without_run_dir() {
     let work = Work::new("frame-refused");
     let (out, cargo, run_dir, stamp_sys) =
-        standin_frame_run_layout(&work, "#!/bin/sh\nexit 0\n", "#!/bin/sh\nexit 0\n");
-    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys).output().expect("harness runs");
+        standin_frame_run_layout(&work, "doll-grounded", "#!/bin/sh\nexit 0\n", "#!/bin/sh\nexit 0\n");
+    let output =
+        frame_run_command("doll-grounded", &work, &out, &cargo, &run_dir, &stamp_sys).output().expect("harness runs");
     assert_eq!(output.status.code(), Some(2), "expected exit 2, got {:?}", output.status);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -362,6 +364,7 @@ fn frame_run_failed_server_start_ends_stamp_headless_despite_stale_client_log() 
     let work = Work::new("frame-server-fail");
     let (out, cargo, run_dir, stamp_sys) = standin_frame_run_layout(
         &work,
+        "doll-grounded",
         "#!/bin/sh\nprintf 'cannot bind 127.0.0.1:0: address in use\\r\\n' >&2\nexit 1\n",
         "#!/bin/sh\nexit 0\n",
     );
@@ -369,7 +372,7 @@ fn frame_run_failed_server_start_ends_stamp_headless_despite_stale_client_log() 
     fs::write(run_dir.join("doll-grounded-client.log"), "gpu vendor AMD | renderer VERDE | version 4.5 Mesa\n")
         .expect("stale client log");
 
-    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys)
+    let output = frame_run_command("doll-grounded", &work, &out, &cargo, &run_dir, &stamp_sys)
         .env("MORK_SOFTWARE_RENDER", "1")
         .output()
         .expect("harness runs");
@@ -391,10 +394,11 @@ fn frame_run_failed_seat_join_reports_exit_before_joining_and_ends_stamp() {
     let work = Work::new("frame-seat-fail");
     let (out, cargo, run_dir, stamp_sys) = standin_frame_run_layout(
         &work,
+        "doll-grounded",
         "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n",
         "#!/bin/sh\necho 'connection refused' >&2\nexit 1\n",
     );
-    let output = frame_run_command(&work, &out, &cargo, &run_dir, &stamp_sys)
+    let output = frame_run_command("doll-grounded", &work, &out, &cargo, &run_dir, &stamp_sys)
         .env("MORK_SOFTWARE_RENDER", "1")
         .output()
         .expect("harness runs");
@@ -405,4 +409,148 @@ fn frame_run_failed_seat_join_reports_exit_before_joining_and_ends_stamp() {
     let stamp_text = fs::read_to_string(run_dir.join("doll-grounded.stamp")).expect("stamp written");
     assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
     assert!(stamp_text.contains("gpu none:"), "stamp must record headless gpu:\n{stamp_text}");
+}
+
+/// Makes `stamp_sys` the sysfs of a laptop on mains at the firmware power profile `profile`.
+fn standin_power(stamp_sys: &Path, profile: &str) {
+    let firmware = stamp_sys.join("firmware/acpi");
+    fs::create_dir_all(&firmware).expect("firmware dir");
+    fs::write(firmware.join("platform_profile"), format!("{profile}\n")).expect("platform_profile");
+    let mains = stamp_sys.join("class/power_supply/AC");
+    fs::create_dir_all(&mains).expect("power_supply dir");
+    fs::write(mains.join("type"), "Mains\n").expect("supply type");
+    fs::write(mains.join("online"), "1\n").expect("supply online");
+}
+
+/// The run `run` as the reference machine measures it: on display `:0`, whose `xset` is the one given,
+/// under the measurement lock held exclusively by the `flock` the harness runs under, as budget.sh
+/// holds it.
+fn measured_frame_command(
+    run: &str,
+    work: &Work,
+    (out, cargo, run_dir, stamp_sys): &(PathBuf, PathBuf, PathBuf, PathBuf),
+    xset: &str,
+) -> Command {
+    let bin = work.file("bin");
+    write_script(&bin.join("xset"), xset);
+    write_script(&bin.join("xrandr"), "#!/bin/sh\nexit 0\n");
+    let lock = work.file("measure.lock");
+    fs::write(&lock, "").expect("lock file");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+
+    let inner = frame_run_command(run, work, out, cargo, run_dir, stamp_sys);
+    let mut cmd = Command::new("flock");
+    cmd.arg("-x").arg(&lock).arg(inner.get_program()).args(inner.get_args());
+    for (name, value) in inner.get_envs() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
+    cmd.env("PATH", path)
+        .env("MORK_DISPLAY", ":0")
+        .env("MORK_MEASURE_LOCK", &lock)
+        // These runs last milliseconds: the machine's busy ticks, counted in whole ticks and read apart
+        // from the wall clock, can put a loaded host's share past 100, so no share spoils them; load is
+        // not what they test.
+        .env("TEST_OTHERS_PERCENT", "1000000");
+    cmd
+}
+
+/// A measured run whose server does not start is void, on the machine's firmware power profile, and
+/// says so before its own failure: a run the machine spoiled is not one the code failed.
+#[test]
+fn a_measured_frame_run_whose_server_does_not_start_is_void_before_its_failure() {
+    let work = Work::new("measured-server-fail");
+    let layout = standin_frame_run_layout(
+        &work,
+        "base",
+        "#!/bin/sh\nprintf 'cannot bind 127.0.0.1:0: address in use\\r\\n' >&2\nexit 1\n",
+        "#!/bin/sh\nexit 0\n",
+    );
+    standin_power(&layout.3, "balanced");
+    let output = measured_frame_command("frame", &work, &layout, "#!/bin/sh\necho 'Monitor is On'\n")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(3), "expected exit 3 (void), got {:?}", output.status);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("the run held "), "the run was measured: {stdout}");
+    assert!(
+        stdout.contains("frame is void, neither pass nor fail") && stdout.contains("firmware power profile"),
+        "stdout missing the void verdict naming the firmware profile: {stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("cannot bind 127.0.0.1:0"), "the server's failure is not the run's: {stderr}");
+    let stamp_text = fs::read_to_string(layout.2.join("frame.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+}
+
+/// A measured run whose one seated player leaves as soon as it has joined, on the firmware power
+/// profile `profile`: what it said, and how it ended.
+fn measured_run_whose_seat_left(name: &str, profile: &str) -> std::process::Output {
+    let work = Work::new(name);
+    let layout = standin_frame_run_layout(
+        &work,
+        "glow",
+        "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n",
+        "#!/bin/sh\necho 'joined as 1'\nexit 0\n",
+    );
+    write_script(&layout.0.join("linux/client-window"), "#!/bin/sh\nexit 0\n");
+    standin_power(&layout.3, profile);
+    measured_frame_command("frame-beam-night", &work, &layout, "#!/bin/sh\necho 'Monitor is On'\n")
+        .output()
+        .expect("harness runs")
+}
+
+/// A measured run that is void says nothing of the seat that left or the client that ran over before
+/// its verdict: a seat that left the run is one the machine's load may have cost it.
+#[test]
+fn a_void_measured_frame_run_does_not_tell_of_a_seat_that_left_before_its_verdict() {
+    let output = measured_run_whose_seat_left("measured-seat-left-void", "balanced");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "expected exit 3 (void), got {:?}: {stdout}", output.status);
+    assert!(stdout.contains("is void, neither pass nor fail"), "stdout missing the void verdict: {stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("seated player left"), "the seat's leaving is not the run's failure: {stderr}");
+}
+
+/// A measured run that counts tells the seat that left, after its verdict, and fails.
+#[test]
+fn a_counted_measured_frame_run_tells_of_a_seat_that_left_after_its_verdict() {
+    let output = measured_run_whose_seat_left("measured-seat-left-counted", "performance");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}: {stdout}", output.status);
+    assert!(stdout.contains("the run held "), "the run was measured: {stdout}");
+    assert!(!stdout.contains("is void"), "the run counts: {stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("seated player left"), "the kept reason is told: {stderr}");
+}
+
+/// A measured run whose display does not wake fails with the wake's reason, after the verdict that
+/// the run counts has been said, and with its stamp ended.
+#[test]
+fn a_measured_frame_run_whose_display_does_not_wake_fails_after_its_verdict() {
+    let work = Work::new("measured-wake-fail");
+    let layout = standin_frame_run_layout(
+        &work,
+        "base",
+        "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n",
+        "#!/bin/sh\nexit 0\n",
+    );
+    standin_power(&layout.3, "performance");
+    let output =
+        measured_frame_command("frame", &work, &layout, "#!/bin/sh\necho 'unable to open display' >&2\nexit 1\n")
+            .output()
+            .expect("harness runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}: {stdout}", output.status);
+    assert!(stdout.contains("the run held "), "the run was measured: {stdout}");
+    assert!(!stdout.contains("is void"), "the run counts: {stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not wake X display :0") && stderr.contains("unable to open display"),
+        "stderr missing the wake reason: {stderr}"
+    );
+    let stamp_text = fs::read_to_string(layout.2.join("frame.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
 }

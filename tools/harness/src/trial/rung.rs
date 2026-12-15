@@ -1,5 +1,5 @@
-//! Running one rung: the run that exists today for the trial's load (`Script`), in a folder of its own
-//! (`MORK_RUN_DIR`, env.sh) under a supervisor of its own (`supervise`), its output kept beside its
+//! Running one rung: its run (`Rung`, a run of this harness or the players' script), in a folder of
+//! its own (`MORK_RUN_DIR`, env.sh) under a supervisor of its own (`supervise`), its output kept beside its
 //! logs, its processes' resident memory polled against the trial's cap, whatever of it is left ended
 //! when it exits or passes the cap, and its outcome read from its exit and its logs. The void verdict is the
 //! rung run's own (the limits slice's DESIGN.md, Shape); the driver reads it from the exit code.
@@ -20,9 +20,34 @@ use crate::trial::plan::{Kind, Plan, Trial};
 use crate::trial::walk::{Outcome, Rungs};
 use crate::{Exit, sys, verdict};
 
+/// What a rung's run is: a run of this harness, or the script of the one run that is not yet one.
+#[derive(Debug, PartialEq, Eq)]
+enum Program {
+    Harness,
+    /// A file of the checkout's `scripts` folder.
+    Script(&'static str),
+}
+
+impl Program {
+    /// The file that starts it, from the checkout `root`.
+    fn path(&self, root: &Path) -> Result<PathBuf, Exit> {
+        match self {
+            Self::Harness => Ok(std::env::current_exe()?),
+            Self::Script(file) => Ok(root.join("scripts").join(file)),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Harness => "the harness",
+            Self::Script(file) => file,
+        }
+    }
+}
+
 /// What a rung of the trial runs, and the names its run gives its logs.
-struct Script {
-    file: &'static str,
+struct Rung {
+    program: Program,
     arguments: Vec<String>,
     environment: Vec<(&'static str, String)>,
     /// The run's name, which its stamp and logs are named after.
@@ -32,27 +57,28 @@ struct Script {
     server_log: Option<&'static str>,
 }
 
-fn script(kind: Kind, value: u32) -> Script {
+fn rung(kind: Kind, value: u32) -> Rung {
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
     match kind {
-        Kind::Actors => Script {
-            file: "crowd.sh",
-            arguments: vec![value.to_string()],
+        Kind::Actors => Rung {
+            program: Program::Harness,
+            arguments: words(&["run", "crowd", &value.to_string()]),
             environment: Vec::new(),
             name: "crowd",
             log: "crowd-client.log",
             server_log: Some("crowd-server.log"),
         },
-        Kind::View => Script {
-            file: "frame-unsynced.sh",
-            arguments: vec![format!("trial-view-{value}")],
+        Kind::View => Rung {
+            program: Program::Harness,
+            arguments: words(&["run", "frame-unsynced", &format!("trial-view-{value}")]),
             environment: Vec::new(),
             name: "frame-unsynced",
             log: "frame-unsynced-client.log",
             server_log: Some("frame-unsynced-server.log"),
         },
-        Kind::Players => Script {
-            file: "world.sh",
-            arguments: vec!["--ignored".into(), "players_limit".into()],
+        Kind::Players => Rung {
+            program: Program::Script("world.sh"),
+            arguments: words(&["--ignored", "players_limit"]),
             environment: vec![("MORK_TRIAL_PLAYERS", value.to_string())],
             name: "world",
             log: "world.log",
@@ -141,20 +167,20 @@ fn memory_available() -> Result<u64, Exit> {
 /// <number>`.
 const ENDED: &str = "run.ended";
 
-/// `harness trial supervise <ended-file> <script> <argument>...`: a rung run's supervisor, the driver's
-/// child, which starts the script as its own and adopts every process below it whose parent ends
+/// `harness trial supervise <ended-file> <program> <argument>...`: a rung run's supervisor, the driver's
+/// child, which starts the program as its own and adopts every process below it whose parent ends
 /// (`sys::adopt_orphans`). So every process the run starts stays below the supervisor until it is
 /// reaped, whatever session, group or environment it takes, by construction (`Processes`). It reaps
-/// each as it ends, zombies included, says how the script ended in the file as it does, and ends
+/// each as it ends, zombies included, says how the program ended in the file as it does, and ends
 /// itself once none is left: its end is what says the run is over (`Processes::end`). A failure to
-/// say how the script ended does not end it before that; it fails with it once none is left.
-pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done {
+/// say how the program ended does not end it before that; it fails with it once none is left.
+pub fn supervise(ended: &Path, program: &str, arguments: &[&str]) -> crate::Done {
     sys::adopt_orphans()?;
-    let run = Command::new(script)
+    let run = Command::new(program)
         .args(arguments)
         .stdin(Stdio::null())
         .spawn()
-        .map_err(|error| Exit::fail(format!("trial: {script} does not start: {error}")))?
+        .map_err(|error| Exit::fail(format!("trial: {program} does not start: {error}")))?
         .id();
     let mut said = Ok(());
     while let Some((pid, how)) = sys::wait_any() {
@@ -172,11 +198,11 @@ pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done 
     said
 }
 
-/// The command that starts a rung run's supervisor over the script, its arguments to follow: this
+/// The command that starts a rung run's supervisor over the program, its arguments to follow: this
 /// harness, in a process group of its own.
-fn supervisor(ended: &Path, script: &Path) -> Result<Command, Exit> {
+fn supervisor(ended: &Path, program: &Path) -> Result<Command, Exit> {
     let mut command = Command::new(std::env::current_exe()?);
-    command.process_group(0).args(["trial", "supervise"]).arg(ended).arg(script).stdin(Stdio::null());
+    command.process_group(0).args(["trial", "supervise"]).arg(ended).arg(program).stdin(Stdio::null());
     Ok(command)
 }
 
@@ -297,29 +323,29 @@ fn void_outcome(
 }
 
 impl Runner<'_> {
-    /// The rung run's process: the trial's script in the rung's folder, its output to its console.
-    /// The rung run's supervisor (`supervise`), this harness again, which starts the trial's script.
-    fn spawn(&self, script: &Script, folder: &Path) -> Result<Child, Exit> {
+    /// The rung run's process: the rung's program in the rung's folder, its output to its console.
+    /// The rung run's supervisor (`supervise`), this harness again, which starts the rung's program.
+    fn spawn(&self, rung: &Rung, folder: &Path) -> Result<Child, Exit> {
         fs::create_dir_all(folder)?;
         let console = File::create(folder.join(CONSOLE))?;
-        // The run inherits the measurement lock's descriptor, as every script under the one that took
-        // it does (lock.rs), so it finds itself measured and does not wait again.
-        let mut supervisor = supervisor(&folder.join(ENDED), &self.root.join("scripts").join(script.file))?;
+        // The run inherits the measurement lock's descriptor, as every run under the one that took it
+        // does (lock.rs), so it finds itself measured and does not wait again.
+        let mut supervisor = supervisor(&folder.join(ENDED), &rung.program.path(self.root)?)?;
         supervisor
-            .args(&script.arguments)
-            .envs(script.environment.iter().map(|(name, value)| (name, value)))
+            .args(&rung.arguments)
+            .envs(rung.environment.iter().map(|(name, value)| (name, value)))
             .env("MORK_RUN_DIR", folder)
             .stdout(console.try_clone()?)
             .stderr(console)
             .spawn()
-            .map_err(|error| Exit::fail(format!("trial: {} does not start: {error}", script.file)))
+            .map_err(|error| Exit::fail(format!("trial: {} does not start: {error}", rung.program.name())))
     }
 
     /// The outcome of a run that exited: ran, judged; void, or capped by the view (`void_outcome`); or
     /// failed, and why when its logs say.
     fn outcome(
         &mut self,
-        script: &Script,
+        rung: &Rung,
         exit: Option<i32>,
         logs: Result<&Logs, &String>,
         stamp: Option<&Path>,
@@ -339,7 +365,7 @@ impl Runner<'_> {
             }
             (Some(status), logs) if i32::from(verdict::VOID) == status => {
                 let mut gate = || match stamp {
-                    Some(stamp) => verdict::view_capped(script.name, stamp, self.out),
+                    Some(stamp) => verdict::view_capped(rung.name, stamp, self.out),
                     None => Ok(false),
                 };
                 (void_outcome(self.trial.kind, logs.ok(), &mut gate)?, Vec::new(), None)
@@ -376,16 +402,16 @@ impl Rungs for Runner<'_> {
         Ok(())
     }
 
-    fn run(&mut self, rung: usize) -> Result<Outcome, Exit> {
-        let value = self.trial.rungs[rung];
+    fn run(&mut self, index: usize) -> Result<Outcome, Exit> {
+        let value = self.trial.rungs[index];
         let run = u32::try_from(self.made.iter().filter(|made| made.value == value).count() + 1).unwrap_or(u32::MAX);
         let folder = PathBuf::from("rungs").join(format!("{value}-{run}"));
-        let script = script(self.trial.kind, value);
+        let rung = rung(self.trial.kind, value);
         let memory_cap = memory_available()? / 100 * self.plan.memory_cap_percent;
         let page = sys::page_size()?;
         writeln!(self.out, "trial {}: rung {value} {}, run {run}", self.trial.kind.name(), self.trial.kind.unit())?;
         let ended = self.folder.join(&folder).join(ENDED);
-        let mut supervisor = self.spawn(&script, &self.folder.join(&folder))?;
+        let mut supervisor = self.spawn(&rung, &self.folder.join(&folder))?;
         let processes = Processes::new(supervisor.id());
         let mut resident_peak = 0;
         let mut polls = Polls::default();
@@ -414,14 +440,14 @@ impl Rungs for Runner<'_> {
         let capped = exit.is_none();
         let exit = exit.flatten();
         let read = |name: &str| fs::read_to_string(self.folder.join(&folder).join(name)).unwrap_or_default();
-        let logs = Logs::read(&format!("{}\n{}", read(script.log), script.server_log.map(read).unwrap_or_default()));
-        let stamp = folder.join(format!("{}.stamp", script.name));
+        let logs = Logs::read(&format!("{}\n{}", read(rung.log), rung.server_log.map(read).unwrap_or_default()));
+        let stamp = folder.join(format!("{}.stamp", rung.name));
         let stamp = self.folder.join(&stamp).is_file().then_some(stamp);
         let (outcome, grounds, failure) = if capped {
             (Outcome::CappedMemory, Vec::new(), None)
         } else {
             let stamp = stamp.as_ref().map(|stamp| self.folder.join(stamp));
-            self.outcome(&script, exit, logs.as_ref(), stamp.as_deref())?
+            self.outcome(&rung, exit, logs.as_ref(), stamp.as_deref())?
         };
         let why = failure.as_ref().map(|why| format!(" ({why})")).unwrap_or_default();
         writeln!(self.out, "trial {}: rung {value}, run {run}: {}{why}", self.trial.kind.name(), Self::said(&outcome))?;
@@ -448,6 +474,41 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::io::{BufRead, BufReader};
+
+    /// The crowd and the view rungs are runs of this harness, `crowd <n>` and `frame-unsynced
+    /// trial-view-<m>`, each reading the logs its run names; only the players' rung is a script.
+    #[test]
+    fn the_rung_table_runs_the_harness_for_crowd_and_frame_unsynced_and_world_sh_for_players() {
+        fn words(rung: &Rung) -> Vec<&str> {
+            rung.arguments.iter().map(String::as_str).collect()
+        }
+        let root = Path::new("/the/checkout");
+
+        let actors = rung(Kind::Actors, 30);
+        assert_eq!(actors.program, Program::Harness);
+        assert_eq!(words(&actors), ["run", "crowd", "30"]);
+        assert_eq!(
+            (actors.name, actors.log, actors.server_log),
+            ("crowd", "crowd-client.log", Some("crowd-server.log"))
+        );
+
+        let view = rung(Kind::View, 64);
+        assert_eq!(view.program, Program::Harness);
+        assert_eq!(words(&view), ["run", "frame-unsynced", "trial-view-64"]);
+        assert_eq!(
+            (view.name, view.log, view.server_log),
+            ("frame-unsynced", "frame-unsynced-client.log", Some("frame-unsynced-server.log"))
+        );
+
+        let players = rung(Kind::Players, 8);
+        assert_eq!(players.program, Program::Script("world.sh"));
+        assert_eq!(words(&players), ["--ignored", "players_limit"]);
+        assert_eq!(players.environment, [("MORK_TRIAL_PLAYERS", "8".to_owned())]);
+        assert_eq!((players.name, players.log, players.server_log), ("world", "world.log", None));
+
+        assert_eq!(Program::Script("world.sh").path(root).unwrap(), root.join("scripts/world.sh"));
+        assert_eq!(Program::Harness.path(root).unwrap(), std::env::current_exe().unwrap());
+    }
 
     /// A void view rung run whose window never opened is the join's cap, and one whose window closed
     /// not whole is `VoidUnwhole`, each only where its gate finds nothing else. Another trial's run, a

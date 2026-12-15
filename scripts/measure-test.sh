@@ -148,14 +148,11 @@ cmp -s "$work/world.log" "$work/world-wanted.log" \
     || { echo "measure-test: libtest_lines did not end libtest's announcements:" >&2; diff "$work/world-wanted.log" "$work/world.log" >&2 || true; failed=1; }
 
 # Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs
-# (via `harness frames judge`), ui-screen and the shot.
+# (in the harness, which judges them with the render path its client reported), ui-screen and the shot.
 for script in ui-screen.sh play.sh; do
     grep -Eq '^ *budget_run_verdict .* "\$\{?render_path' "$here/scripts/$script" \
         || { echo "measure-test: $script does not hand budget_run_verdict its render path" >&2; failed=1; }
 done
-# shellcheck disable=SC2016 # literal variable names in frames.sh
-grep -Eq '"\$mode" "\$frames_sync" "\$render_path"' "$here/scripts/frames.sh" \
-    || { echo "measure-test: frames.sh does not hand harness frames judge its render path" >&2; failed=1; }
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked
@@ -461,15 +458,16 @@ done
 
 # A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
 # ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
-# one it is void. Each of the three callers, a frame run (frames_run), ui-screen and the shot, runs
-# whole in a build folder of stand-ins: a server that fails or listens and never ends, a headless client
-# that does not join, and an xset that cannot wake the display. A stand-in harness begins each stamp as
-# a judged stamp, quiet or loaded, waits for nothing and records how the run ended its stamp, as the
-# harness's own tests prove the end; it judges by the harness of this checkout.
+# one it is void. Each of the two callers, ui-screen and the shot, runs whole in a build folder of
+# stand-ins: a server that fails or listens and never ends, a headless client that does not join, and an
+# xset that cannot wake the display; the harness's frame runs have their own in tests/supervise.rs. A
+# stand-in harness begins each stamp as a judged stamp, quiet or loaded, waits for nothing and records
+# how the run ended its stamp, as the harness's own tests prove the end; it judges by the harness of
+# this checkout.
 startup=$work/startup
 startup_out=$startup/out
 mkdir -p "$startup/bin" "$startup/cargo/release" "$startup_out/linux" "$startup_out/assets" "$startup_out/run" \
-    "$startup_out/content/base" "$startup_out/content/skewed" "$startup_out/content/frame-players"
+    "$startup_out/content/base" "$startup_out/content/skewed"
 : > "$startup_out/assets/.unpacked"
 # shellcheck disable=SC2016 # the stand-ins expand their own arguments
 {
@@ -501,7 +499,7 @@ started() {
     esac
     started_what=$2 started_said=$3 started_server=$4 started_script=$5
     shift 5
-    for started_log in play ui-screen frame frame-players; do
+    for started_log in play ui-screen; do
         echo "$radeon" > "$startup_out/run/$started_log-client.log"
     done
     : > "$startup/ended"
@@ -528,9 +526,6 @@ started quiet "a shot whose display does not wake" "$unwoken" listen play.sh "$s
 started loaded "a shot whose server does not start" "$unstarted" fail play.sh "$startup_out/shot.png"
 started quiet "ui-screen whose server does not start" "$unstarted" fail ui-screen.sh 10
 started loaded "ui-screen whose display does not wake" "$unwoken" listen ui-screen.sh 10
-started quiet "a frame run whose seat does not join" "the player logging to .* did not join" listen frame-players.sh players
-started loaded "a frame run whose server does not start" "$unstarted" fail frame.sh 10
-started quiet "a frame run whose display does not wake" "$unwoken" listen frame.sh 10
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;

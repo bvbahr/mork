@@ -23,7 +23,7 @@ type JudgeStep<'a> = Box<dyn FnOnce(&Shot, &mut dyn Write) -> Done + 'a>;
 /// failure and signal path without spawning processes or mutating environment variables.
 struct Steps<'a, T> {
     run_dir: &'a Path,
-    settle: Box<dyn FnOnce() -> Result<T, Exit> + 'a>,
+    preflight: Box<dyn FnOnce() -> Result<T, Exit> + 'a>,
     wait: WaitStep<'a>,
     truncate: Box<dyn FnOnce() -> Done + 'a>,
     begin: Box<dyn FnOnce() -> Done + 'a>,
@@ -37,7 +37,7 @@ struct Steps<'a, T> {
 /// so a truncate error leaves no begun stamp and a failed start sees no stale `gpu` line;
 /// descendants are reaped before `stamp_end` so orphan CPU is charged to the stamp.
 fn run_steps<T>(mut steps: Steps<'_, T>, body: impl FnOnce(T) -> Shot, out: &mut dyn Write) -> Done {
-    let settled = (steps.settle)()?;
+    let ready = (steps.preflight)()?;
     fs::create_dir_all(steps.run_dir)?;
     (steps.wait)(out)?;
     if let Some(sig) = (steps.caught)() {
@@ -45,7 +45,7 @@ fn run_steps<T>(mut steps: Steps<'_, T>, body: impl FnOnce(T) -> Shot, out: &mut
     }
     (steps.truncate)()?;
     (steps.begin)()?;
-    let shot = body(settled);
+    let shot = body(ready);
     (steps.reap)();
     if let Some(sig) = (steps.caught)() {
         return Err(sys::signal_exit(sig));
@@ -73,7 +73,7 @@ fn truncate_log(path: &Path) -> Done {
 /// Runs a live stamped run on this machine through the gate.
 pub fn run_stamped<T>(
     run: &StampedRun<'_>,
-    settle: impl FnOnce() -> Result<T, Exit>,
+    preflight: impl FnOnce() -> Result<T, Exit>,
     body: impl FnOnce(T) -> Shot,
     judge: impl FnOnce(&Shot, &mut dyn Write) -> Done,
     out: &mut dyn Write,
@@ -88,7 +88,7 @@ pub fn run_stamped<T>(
     run_steps(
         Steps {
             run_dir: run.run_dir,
-            settle: Box::new(settle),
+            preflight: Box::new(preflight),
             wait: Box::new(move |out| wait::run_wait(name, None, out)),
             truncate: Box::new(move || truncate_log(client_log)),
             begin: Box::new(move || stamp::begin(root, stamp_path, profile, pid, identity_files)),
@@ -116,7 +116,7 @@ mod tests {
     fn recording_steps<'a>(
         run_dir: &'a Path,
         log: &Rc<RefCell<Vec<String>>>,
-        settle_res: Result<(), Exit>,
+        preflight_res: Result<(), Exit>,
         wait_res: Done,
         truncate_res: Done,
         caught_seq: Vec<Option<i32>>,
@@ -132,9 +132,9 @@ mod tests {
         let run_dir_check = run_dir.to_path_buf();
         Steps {
             run_dir,
-            settle: Box::new(move || {
-                l1.borrow_mut().push("settle".into());
-                settle_res
+            preflight: Box::new(move || {
+                l1.borrow_mut().push("preflight".into());
+                preflight_res
             }),
             wait: Box::new(move |_| {
                 if run_dir_check.is_dir() {
@@ -185,22 +185,22 @@ mod tests {
         .unwrap();
         assert_eq!(
             *log.borrow(),
-            vec!["settle", "run_dir", "wait", "truncate", "begin", "body", "reap", "end:0", "judge:0"]
+            vec!["preflight", "run_dir", "wait", "truncate", "begin", "body", "reap", "end:0", "judge:0"]
         );
     }
 
     #[test]
-    fn gate_settle_refusal_creates_no_run_dir_and_skips_wait_and_begin() {
+    fn gate_preflight_refusal_creates_no_run_dir_and_skips_wait_and_begin() {
         for status in [1u8, 2] {
-            let folder = work(&format!("gate-settle-{status}"));
+            let folder = work(&format!("gate-preflight-{status}"));
             let run_dir = folder.join("run");
             let log = Rc::new(RefCell::new(Vec::new()));
             let steps = recording_steps(&run_dir, &log, Err(Exit::status(status)), Ok(()), Ok(()), vec![]);
             let mut out = Vec::new();
             let err = run_steps(steps, |()| panic!("body must not run"), &mut out).unwrap_err();
             assert_eq!(err.status, status);
-            assert!(!run_dir.exists(), "settle failure {status} must not create run_dir");
-            assert_eq!(*log.borrow(), vec!["settle"]);
+            assert!(!run_dir.exists(), "preflight failure {status} must not create run_dir");
+            assert_eq!(*log.borrow(), vec!["preflight"]);
         }
     }
 
@@ -213,7 +213,7 @@ mod tests {
         let mut out = Vec::new();
         let err = run_steps(steps, |()| panic!("body must not run"), &mut out).unwrap_err();
         assert_eq!(err.status, verdict::VOID);
-        assert_eq!(*log.borrow(), vec!["settle", "run_dir", "wait"]);
+        assert_eq!(*log.borrow(), vec!["preflight", "run_dir", "wait"]);
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
         let err = run_steps(steps, |()| panic!("body must not run"), &mut out).unwrap_err();
         assert_eq!(err.status, 143);
         assert!(err.said.is_none());
-        assert_eq!(*log.borrow(), vec!["settle", "run_dir", "wait"]);
+        assert_eq!(*log.borrow(), vec!["preflight", "run_dir", "wait"]);
     }
 
     #[test]
@@ -238,7 +238,7 @@ mod tests {
         let mut out = Vec::new();
         let err = run_steps(steps, |()| panic!("body must not run"), &mut out).unwrap_err();
         assert_eq!(err.status, 1);
-        assert_eq!(*log.borrow(), vec!["settle", "run_dir", "wait", "truncate"]);
+        assert_eq!(*log.borrow(), vec!["preflight", "run_dir", "wait", "truncate"]);
     }
 
     #[test]
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(err.status, 1);
         assert_eq!(
             *log.borrow(),
-            vec!["settle", "run_dir", "wait", "truncate", "begin", "body", "reap", "end:1", "judge:1"]
+            vec!["preflight", "run_dir", "wait", "truncate", "begin", "body", "reap", "end:1", "judge:1"]
         );
     }
 
@@ -284,7 +284,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.status, 143);
         assert!(err.said.is_none());
-        assert_eq!(*log.borrow(), vec!["settle", "run_dir", "wait", "truncate", "begin", "body", "reap"]);
+        assert_eq!(*log.borrow(), vec!["preflight", "run_dir", "wait", "truncate", "begin", "body", "reap"]);
     }
 
     #[test]
@@ -303,7 +303,7 @@ mod tests {
         run_steps(
             Steps {
                 run_dir: &run_dir,
-                settle: Box::new(|| Ok(())),
+                preflight: Box::new(|| Ok(())),
                 wait: Box::new(|_| Ok(())),
                 truncate: Box::new(move || truncate_log(&log_for_trunc)),
                 begin: Box::new(|| Ok(())),
@@ -344,7 +344,7 @@ mod tests {
         let err = run_steps(
             Steps {
                 run_dir: &run_dir,
-                settle: Box::new(|| Ok(())),
+                preflight: Box::new(|| Ok(())),
                 wait: Box::new(|_| Ok(())),
                 truncate: Box::new(|| truncate_log(&client_log)),
                 begin: Box::new(|| Ok(())),
@@ -366,6 +366,7 @@ mod tests {
                         check: false,
                         check_needs: &[],
                         on_work_timings: frames::REPORTED_ON_WORK_TIMINGS,
+                        beam_exposure: false,
                     };
                     // Negative others limit makes any CPU share by other processes void the run
                     // without touching process environment variables.

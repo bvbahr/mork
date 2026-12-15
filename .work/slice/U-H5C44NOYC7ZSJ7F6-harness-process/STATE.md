@@ -75,7 +75,7 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The scenarios are harness subcommands, not nextest tests.
 - Owner (check-speed design sheet, 2026-12-14): run next once check-speed stage 1 merges.
 - From check-speed (U-ZKIHKPRSIUMY22VY): splitting env.sh so frames.sh no longer pulls the whole library would also cut about 17.6 CPU-s of shell-library re-analysis in lint-shell.sh's analysis mode.
-- Since the design (read at 3298c05b): bench.sh and doll-close.sh are gone. frame-players.sh, walkers.sh, action.sh, first-person.sh, glow.sh, sky.sh, darkened.sh and coarse-look.sh have joined the frames family. The trial driver (trial/rung.rs) runs crowd.sh and frame-unsynced.sh as rung runs. sys.rs already holds signals, a subreaper and reaping for the trial's supervisor.
+- Since the design (read at 3298c05b): bench.sh and doll-close.sh are gone. frame-players.sh, walkers.sh, action.sh, first-person.sh, glow.sh, sky.sh, darkened.sh and coarse-look.sh have joined the frames family. The trial driver (trial/rung.rs) ran crowd.sh and frame-unsynced.sh as rung runs; S7b makes them the harness's own `run crowd` and `run frame-unsynced`. sys.rs already holds signals, a subreaper and reaping for the trial's supervisor.
 - D-I3UKZSZE2QMU7C2C (superseding D-C7EIVDWGT2AQC2Z7, with structural D-EO3FNQ5PABCIKKM3 amended) puts the single run table in `tools/harness/src/runs.rs#TABLE`; both the harness's gate in-process and the remaining shell wrappers ask `Run::measures_in` whether a run measures.
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
@@ -127,3 +127,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) started: spec by Opus, carbon reviewed twice (5 Must applied, then approve; its Should and nits applied by the lead)
 - 2026-12-14 S7a harness-frame-checks (U-C7YDXUMXCB4BWPKD) merged as bddb7f11 (CI 49378250809) and closed: the stamped-run gate, the frames runner and the nineteen check runs live in tools/harness; S7b (the measured frame runs) is next
 - 2026-12-15 S7b started as task/harness-frame-measured (U-CDIP4EK4567NSLHD): design by an Opus planner first
+- 2026-12-15 S7b (U-CDIP4EK4567NSLHD) done in two steps on one merge: frame, frame-unsynced, frame-players, crowd and dig run in the harness; frames.sh keeps its pieces for pitch, walkers, action and ui-screen until S8

@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{Supervisor, WaitOutcome, read_log};
 use crate::run::guards::{
@@ -191,6 +192,7 @@ impl Context<'_> {
                 listen,
                 data: DataDir::Temporary,
                 guard,
+                extra_args: &[],
             },
         )
     }
@@ -212,6 +214,7 @@ impl Context<'_> {
                 assets: Assets::Default,
                 display: DisplayTarget::Xvfb,
                 args: &args,
+                sync: Sync::Synced,
             },
         )?;
         let (outcome, _) = client.finish(spec.guard)?;

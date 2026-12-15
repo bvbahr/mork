@@ -1,4 +1,5 @@
-// What the eight players' frame sets share (frame-players, frame-eyes; scripts/frame-players.sh): the base set, its
+// What the eight players' frame sets share (frame-players, frame-eyes; `harness run frame-players`,
+// whose definitions are in tools/harness/src/run/frame_run.rs): the base set, its
 // view distance and its view, with the server's eight seats on walkers.content.ts's stage, the flat roof of a building
 // of the base set's terrain seed, whose top face is at -6.0 m. The players spawn standing on the roof at voxel
 // z -190 and x 36 to 64, 4 voxels apart, in the order they join, the windowed client's own player last, in the

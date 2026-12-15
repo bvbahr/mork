@@ -22,8 +22,9 @@ function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base>) {
 }
 
 // The actors trial: the crowd stands on its grid from the visit's centre chunk's corner, all of one kind, the
-// horde's mob, framed from above one corner. The count is the rung's, given to crowd.sh; the set's is the one a
-// run without a count draws, whose grid of 2.6 m (capi/src/crowd.rs) the viewpoint frames whole.
+// horde's mob, framed from above one corner. The count is the rung's, given to `harness run crowd`;
+// the set's is the one a run without a count draws, whose grid of 2.6 m (capi/src/crowd.rs) the
+// viewpoint frames whole.
 export const actors = trialSet({ name: 'crowd', eye_m: [-14, 40, -14], target_m: [21, 9, 21] }, {
   'client.json': { world: { actors: 256, actor_kind: 'mork.bestiary:bogling' } },
 });

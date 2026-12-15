@@ -3,7 +3,7 @@
 //!
 //! A line of a kind this reader knows that does not read as that kind is a broken instrument and
 //! fails `ClientReport::read` with `timing::broken`. Lines of other kinds (free-form client output
-//! or server lines) are ignored here.
+//! or server lines, the server's `builds: applied …` among them) are ignored here.
 
 use std::collections::BTreeMap;
 
@@ -161,6 +161,61 @@ pub struct BuildsReport {
     pub wait_max_us: u64,
 }
 
+/// What a player's replays came to, as `walk moving:` and `walk stationary:` each give it
+/// (`capi/src/walk_report.rs#write_counts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WalkCounts {
+    pub eligible: u64,
+    pub comparable: u64,
+    pub corrected: u64,
+    pub corrected_on_wire: u64,
+    pub corrected_state_only: u64,
+    pub unmatched_unshown: u64,
+    pub unmatched_overtaken: u64,
+    pub stalls: u64,
+    pub fallbacks_entered: u64,
+    pub fallbacks_left: u64,
+    pub fallback_jumps: u64,
+    pub ring_overflows: u64,
+    pub holes: u64,
+    pub fenced: u64,
+    pub too_far: u64,
+    pub refusals: u64,
+    pub seeds: u64,
+    pub resets: u64,
+    pub steps: u64,
+}
+
+/// The `walk moving:` line: the part of the visit in which the player moved
+/// (`capi/src/walk_report.rs#write_walk`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WalkMoving {
+    pub path_m: f64,
+    pub ticks: u64,
+    pub words: u64,
+    pub counts: WalkCounts,
+    pub steps_at_most: u64,
+    pub largest_correction_m: f64,
+    pub rtt_ms: u64,
+    pub lead_ticks: u64,
+    pub clipped: u64,
+}
+
+/// A `refetches:` line, or the `settling refetches:` one: what the view fetched again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refetches {
+    pub chunks: u64,
+    pub columns: u64,
+    pub digests_differing: u64,
+}
+
+/// The visit log's `settled: at server tick <n>, <m> ticks heard` (`client/src/visit.c`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settled {
+    pub server_tick: u64,
+    pub heard: u64,
+}
+
 /// All client report lines parsed from a client log.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClientReport {
@@ -177,9 +232,148 @@ pub struct ClientReport {
     pub beam_exposure: Vec<String>,
     pub queue: Option<Queue>,
     pub actors: Vec<String>,
-    pub walk_moving: Option<String>,
-    pub walk_stationary: Option<String>,
+    pub walk_moving: Option<WalkMoving>,
+    pub walk_stationary: Option<WalkCounts>,
+    /// The same two lines as the client printed them when its view settled (`--settle`).
+    pub settling_walk_moving: Option<WalkMoving>,
+    pub settling_walk_stationary: Option<WalkCounts>,
+    /// Missing whenever the measured window closed, which is no contradiction.
+    pub refetches: Option<Refetches>,
+    pub settling_refetches: Option<Refetches>,
+    pub settled: Option<Settled>,
     pub builds_predicted: Option<BuildsReport>,
+    /// The `builds: <n> asked of the server` line (`client/src/window_main.c`).
+    pub builds_asked: Option<u64>,
+}
+
+/// A line read piece by piece: literal words and the whole numbers between them.
+struct Cursor<'a>(&'a str);
+
+impl Cursor<'_> {
+    fn literal(&mut self, text: &str) -> Option<()> {
+        self.0 = self.0.strip_prefix(text)?;
+        Some(())
+    }
+
+    /// The whole number the line goes on with, then the literal `then` after it.
+    fn count(&mut self, then: &str) -> Option<u64> {
+        let number = self.number()?;
+        self.literal(then)?;
+        Some(number)
+    }
+
+    fn number<T: std::str::FromStr>(&mut self) -> Option<T> {
+        let end = self.0.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(self.0.len());
+        let (number, rest) = self.0.split_at(end);
+        self.0 = rest;
+        number.parse().ok()
+    }
+
+    fn finished(&self) -> Option<()> {
+        self.0.is_empty().then_some(())
+    }
+}
+
+/// Reads the counts both walk lines carry, up to and including the number of their `steps`.
+fn read_counts(cursor: &mut Cursor<'_>) -> Option<WalkCounts> {
+    cursor.literal("eligible ")?;
+    let eligible = cursor.count(", comparable ")?;
+    let comparable = cursor.count(", corrected ")?;
+    let corrected = cursor.count(" (")?;
+    let corrected_on_wire = cursor.count(" on the wire, ")?;
+    let corrected_state_only = cursor.count(" state only), unmatched ")?;
+    let unmatched_unshown = cursor.count(" unshown and ")?;
+    let unmatched_overtaken = cursor.count(" overtaken, stalls ")?;
+    let stalls = cursor.count(", fallbacks ")?;
+    let fallbacks_entered = cursor.count(" entered and ")?;
+    let fallbacks_left = cursor.count(" left (")?;
+    let fallback_jumps = cursor.count(" jumps), ring overflows ")?;
+    let ring_overflows = cursor.count(", holes ")?;
+    let holes = cursor.count(", fenced ")?;
+    let fenced = cursor.count(", too far ")?;
+    let too_far = cursor.count(", refusals ")?;
+    let refusals = cursor.count(", seeds ")?;
+    let seeds = cursor.count(", resets ")?;
+    let resets = cursor.count(", steps ")?;
+    let steps = cursor.number()?;
+    Some(WalkCounts {
+        eligible,
+        comparable,
+        corrected,
+        corrected_on_wire,
+        corrected_state_only,
+        unmatched_unshown,
+        unmatched_overtaken,
+        stalls,
+        fallbacks_entered,
+        fallbacks_left,
+        fallback_jumps,
+        ring_overflows,
+        holes,
+        fenced,
+        too_far,
+        refusals,
+        seeds,
+        resets,
+        steps,
+    })
+}
+
+/// Parses the rest of a `walk moving: ` line after its prefix.
+pub fn parse_walk_moving(rest: &str) -> Option<WalkMoving> {
+    let mut cursor = Cursor(rest);
+    cursor.literal("path ")?;
+    let path_m = cursor.number()?;
+    cursor.literal(" m over ")?;
+    let ticks = cursor.count(" ticks (")?;
+    let words = cursor.count(" words), ")?;
+    let counts = read_counts(&mut cursor)?;
+    cursor.literal(", steps at most ")?;
+    let steps_at_most = cursor.count(" for one base, the visit's largest correction ")?;
+    let largest_correction_m = cursor.number()?;
+    cursor.literal(" m, round trip ")?;
+    let rtt_ms = cursor.count(" ms, inputs ")?;
+    let lead_ticks = cursor.count(" ticks ahead (")?;
+    let clipped = cursor.count(" clipped)")?;
+    cursor.finished()?;
+    Some(WalkMoving { path_m, ticks, words, counts, steps_at_most, largest_correction_m, rtt_ms, lead_ticks, clipped })
+}
+
+/// Parses the rest of a `walk stationary: ` line after its prefix.
+pub fn parse_walk_stationary(rest: &str) -> Option<WalkCounts> {
+    let mut cursor = Cursor(rest);
+    let counts = read_counts(&mut cursor)?;
+    cursor.finished()?;
+    Some(counts)
+}
+
+/// Parses the rest of a `refetches: ` or `settling refetches: ` line after its prefix.
+pub fn parse_refetches(rest: &str) -> Option<Refetches> {
+    let mut cursor = Cursor(rest);
+    cursor.literal("chunks ")?;
+    let chunks = cursor.count(", columns ")?;
+    let columns = cursor.count(", digests differing ")?;
+    let digests_differing = cursor.number()?;
+    cursor.finished()?;
+    Some(Refetches { chunks, columns, digests_differing })
+}
+
+/// Parses the rest of a `settled: ` line after its prefix.
+pub fn parse_settled(rest: &str) -> Option<Settled> {
+    let mut cursor = Cursor(rest);
+    cursor.literal("at server tick ")?;
+    let server_tick = cursor.count(", ")?;
+    let heard = cursor.count(" ticks heard")?;
+    cursor.finished()?;
+    Some(Settled { server_tick, heard })
+}
+
+/// Parses the rest of a `builds: ` line after its prefix.
+pub fn parse_builds_asked(rest: &str) -> Option<u64> {
+    let mut cursor = Cursor(rest);
+    let asked = cursor.count(" asked of the server")?;
+    cursor.finished()?;
+    Some(asked)
 }
 
 /// Parses a `window:` line (`window: none, <why>` or `window: <frames> frames over <ms> ms, <fps> fps; ...`).
@@ -474,18 +668,36 @@ impl ClientReport {
                 report.queue = Some(parse_queue(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("actors: ") {
                 report.actors.push(line.to_owned());
-            } else if line.starts_with("walk moving: ") {
-                if !line.starts_with("walk moving: path ") {
-                    return Err(broken(line));
-                }
-                report.walk_moving = Some(line.to_owned());
-            } else if line.starts_with("walk stationary: ") {
-                if !line.starts_with("walk stationary: eligible ") {
-                    return Err(broken(line));
-                }
-                report.walk_stationary = Some(line.to_owned());
+            } else if let Some(rest) = line.strip_prefix("walk moving: ") {
+                let parsed = parse_walk_moving(rest).ok_or_else(|| broken(line))?;
+                report.walk_moving.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("walk stationary: ") {
+                let parsed = parse_walk_stationary(rest).ok_or_else(|| broken(line))?;
+                report.walk_stationary.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("settling walk moving: ") {
+                let parsed = parse_walk_moving(rest).ok_or_else(|| broken(line))?;
+                report.settling_walk_moving.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("settling walk stationary: ") {
+                let parsed = parse_walk_stationary(rest).ok_or_else(|| broken(line))?;
+                report.settling_walk_stationary.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("refetches: ") {
+                let parsed = parse_refetches(rest).ok_or_else(|| broken(line))?;
+                report.refetches.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("settling refetches: ") {
+                let parsed = parse_refetches(rest).ok_or_else(|| broken(line))?;
+                report.settling_refetches.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("settled: ") {
+                let parsed = parse_settled(rest).ok_or_else(|| broken(line))?;
+                report.settled.get_or_insert(parsed);
             } else if line.starts_with("builds predicted: ") {
                 report.builds_predicted = Some(parse_builds_predicted(line).ok_or_else(|| broken(line))?);
+            } else if let Some(rest) =
+                // The server's own `builds: applied …` line shares the prefix and reaches this reader
+                // through the trial's joined logs; it is not the client's line.
+                line.strip_prefix("builds: ").filter(|rest| !rest.starts_with("applied "))
+            {
+                let parsed = parse_builds_asked(rest).ok_or_else(|| broken(line))?;
+                report.builds_asked.get_or_insert(parsed);
             }
         }
         Ok(report)
@@ -562,6 +774,129 @@ memory at exit: resident 123 bytes; gpu memory unknown
             builds.unjudged_causes,
             UnjudgedCauses { fallback: 0, unready: 0, crowded: 1, full_frame: 0, no_slot: 0, table_full: 0 }
         );
+    }
+
+    const COUNTS_TEXT: &str = "eligible 1, comparable 2, corrected 3 (4 on the wire, 5 state only), \
+         unmatched 6 unshown and 7 overtaken, stalls 8, fallbacks 9 entered and 10 left (11 jumps), \
+         ring overflows 12, holes 13, fenced 14, too far 15, refusals 16, seeds 17, resets 18, steps 19";
+
+    const COUNTS: WalkCounts = WalkCounts {
+        eligible: 1,
+        comparable: 2,
+        corrected: 3,
+        corrected_on_wire: 4,
+        corrected_state_only: 5,
+        unmatched_unshown: 6,
+        unmatched_overtaken: 7,
+        stalls: 8,
+        fallbacks_entered: 9,
+        fallbacks_left: 10,
+        fallback_jumps: 11,
+        ring_overflows: 12,
+        holes: 13,
+        fenced: 14,
+        too_far: 15,
+        refusals: 16,
+        seeds: 17,
+        resets: 18,
+        steps: 19,
+    };
+
+    fn walk_moving_text() -> String {
+        format!(
+            "walk moving: path 3.500 m over 41 ticks (42 words), {COUNTS_TEXT}, steps at most 20 for one base, \
+             the visit's largest correction 0.250000 m, round trip 40 ms, inputs 3 ticks ahead (2 clipped)"
+        )
+    }
+
+    fn walk_moving() -> WalkMoving {
+        WalkMoving {
+            path_m: 3.5,
+            ticks: 41,
+            words: 42,
+            counts: COUNTS,
+            steps_at_most: 20,
+            largest_correction_m: 0.25,
+            rtt_ms: 40,
+            lead_ticks: 3,
+            clipped: 2,
+        }
+    }
+
+    #[test]
+    fn reads_walk_settling_refetches_settled_and_builds_asked_strictly() {
+        let moving = walk_moving_text();
+        let log = format!(
+            "settling {moving}\n\
+             settling walk stationary: {COUNTS_TEXT}\n\
+             settling refetches: chunks 1, columns 2, digests differing 3\n\
+             settled: at server tick 90, 61 ticks heard\n\
+             {moving}\n\
+             walk stationary: {COUNTS_TEXT}\n\
+             refetches: chunks 4, columns 5, digests differing 6\n\
+             builds: 23 asked of the server\n"
+        );
+        let report = ClientReport::read(&log).unwrap();
+        assert_eq!(report.walk_moving, Some(walk_moving()));
+        assert_eq!(report.settling_walk_moving, Some(walk_moving()));
+        assert_eq!(report.walk_stationary, Some(COUNTS));
+        assert_eq!(report.settling_walk_stationary, Some(COUNTS));
+        assert_eq!(report.settling_refetches, Some(Refetches { chunks: 1, columns: 2, digests_differing: 3 }));
+        assert_eq!(report.refetches, Some(Refetches { chunks: 4, columns: 5, digests_differing: 6 }));
+        assert_eq!(report.settled, Some(Settled { server_tick: 90, heard: 61 }));
+        assert_eq!(report.builds_asked, Some(23));
+
+        // A measured window that closed leaves no `refetches:` line, which is no contradiction.
+        let closed = ClientReport::read(&format!("{moving}\nbuilds: 0 asked of the server\n")).unwrap();
+        assert_eq!(closed.refetches, None);
+        assert_eq!(closed.builds_asked, Some(0));
+
+        // Each kind keeps its first line.
+        let twice = ClientReport::read(&format!(
+            "{moving}\n{}\nbuilds: 1 asked of the server\nbuilds: 2 asked of the server\n",
+            moving.replace("path 3.500", "path 9.000")
+        ))
+        .unwrap();
+        assert_eq!(twice.walk_moving, Some(walk_moving()));
+        assert_eq!(twice.builds_asked, Some(1));
+    }
+
+    #[test]
+    fn a_malformed_walk_settling_refetches_settled_or_builds_asked_line_is_broken() {
+        let moving = walk_moving_text();
+        for bad in [
+            moving.replace(", round trip 40 ms", ""),
+            moving.replace("path 3.500", "path far"),
+            moving.replace("stalls 8", "stalls eight"),
+            format!("{moving} and more"),
+            format!("settling {}", moving.replace("(2 clipped)", "(2 clipped")),
+            format!("walk stationary: {}", COUNTS_TEXT.replace(", steps 19", "")),
+            format!("walk stationary: {COUNTS_TEXT}, steps at most 3"),
+            format!("settling walk stationary: {}", COUNTS_TEXT.replace("holes 13", "holes")),
+            "refetches: chunks 4, columns 5".to_owned(),
+            "settling refetches: chunks a, columns 2, digests differing 3".to_owned(),
+            "settled: at server tick 90".to_owned(),
+            "settled: at server tick 90, many ticks heard".to_owned(),
+            "builds: many asked of the server".to_owned(),
+            "builds: 4".to_owned(),
+        ] {
+            let said = ClientReport::read(&bad).unwrap_err();
+            assert_eq!(said, broken(&bad), "{bad}");
+        }
+    }
+
+    /// The server's own `builds: applied …` line shares the client's prefix and reaches this reader
+    /// through the trial's joined logs (`trial/rung.rs`): it is no `builds:` line of the client's.
+    #[test]
+    fn the_servers_builds_line_is_no_clients_builds_asked_line() {
+        let server = "builds: applied 75 breaks 96 placings; ignored 0 while stalled, 0 with the store full, \
+                      denied Unplaceable 0 OutOfReach 0 NotHeld 0 Empty 0 Taken 0 Occupied 0 Floating 0 Unseen 3; \
+                      outcomes 680 datagrams 7624 bytes\n";
+        assert_eq!(ClientReport::read(server).unwrap().builds_asked, None);
+        let joined = format!("builds: 5 asked of the server\n{server}");
+        assert_eq!(ClientReport::read(&joined).unwrap().builds_asked, Some(5));
+        let said = ClientReport::read("builds: 4x asked of the server").unwrap_err();
+        assert_eq!(said, broken("builds: 4x asked of the server"));
     }
 
     #[test]

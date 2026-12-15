@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{LineWait, Supervisor, WaitOutcome, read_log};
 use crate::report::{self, ClientReport, SessionState, Shot};
@@ -44,7 +45,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let svd_view = ViewTiming::read(&short_view_distance).map_err(Exit::fail)?;
 
     let given_guard = no_join_client_guard();
-    let visit_stay = svd_view.viewpoint_span(SMOKE_TICKS, base_server.tick_hz);
+    let visit_stay = svd_view.visit_stay(SMOKE_TICKS, base_server.tick_hz);
     let smoke_span = visit_span(1, svd_client.visit_timeout, visit_stay);
     let visit_guard = client_guard(1, svd_client.visit_timeout, visit_stay);
     // `check_missing_assets` exits before any join attempt and adds no content span.
@@ -61,6 +62,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
             listen: "127.0.0.1:0",
             data: DataDir::Temporary,
             guard: server_guard,
+            extra_args: &[],
         },
     )?;
     let address = server.address().to_owned();
@@ -85,6 +87,7 @@ fn check_missing_assets(layout: &Layout, base: &Path, address: &str, guard: Dura
             assets: Assets::Provided(missing_assets),
             display: DisplayTarget::Xvfb,
             args: &["--ticks", "10", address],
+            sync: Sync::Synced,
         },
     )?;
     let (given_outcome, _) = given.finish(guard)?;
@@ -131,6 +134,7 @@ fn run_without_assets(layout: &Layout, short_view_distance: &Path, address: &str
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
             args: &["--ui-clicks", "trust", "--ticks", "10", "--viewpoint-shots", &viewpoints_arg, address],
+            sync: Sync::Synced,
         },
     )?;
     let waited = client.wait_for_log(guard, |text| {

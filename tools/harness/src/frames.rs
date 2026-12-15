@@ -2,9 +2,9 @@
 //! limits, synced and unsynced frame-interval gates (`D-5Z5Q2DZOX7OJWKY5`), session-held shot
 //! checks, and light-check coverage (`D-XDQ52J3CWCCNGQVL`).
 //!
-//! Called in-process by `run/frame_run.rs` for the frame check and evidence runs, and by
-//! `scripts/frames.sh` via `harness frames judge` (and `pitch.sh`, `walkers.sh`, `action.sh` via
-//! `harness frames held`) until S7b/S8 move the remaining scripts into the harness.
+//! Called in-process by `run/frame_run.rs` for the frame check and measured runs, and by
+//! `pitch.sh`, `walkers.sh` and `action.sh` via `harness frames held` until S8 moves the remaining
+//! scripts into the harness.
 
 use std::fs;
 use std::io::Write;
@@ -77,7 +77,7 @@ pub const REPORTED_TIMINGS: &[&str] = &[
 /// worker jobs and UI script loading), while a measured window held on a still view may not.
 pub const REPORTED_ON_WORK_TIMINGS: &[&str] = &["mesh-job", "worker-job", "ui-script"];
 
-/// Beam exposure lines required on `frame-beam*` runs.
+/// Beam exposure lines required of a run whose definition asks for them (`beam_exposure`).
 pub const REPORTED_EXPOSURE: &[&str] = &["beam-exposure all", "beam-exposure gpu-terrain", "beam-exposure gpu p99"];
 
 /// Whether a frame run measured a `window` or a whole visit of `ticks`.
@@ -87,31 +87,11 @@ pub enum Mode {
     Ticks,
 }
 
-impl Mode {
-    fn parse(word: &str) -> Result<Self, Exit> {
-        match word {
-            "window" => Ok(Self::Window),
-            "ticks" => Ok(Self::Ticks),
-            _ => Err(Exit::usage()),
-        }
-    }
-}
-
 /// Whether the run waited on the display refresh (`synced`) or turned it off (`unsynced`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sync {
     Synced,
     Unsynced,
-}
-
-impl Sync {
-    fn parse(word: &str) -> Result<Self, Exit> {
-        match word {
-            "synced" => Ok(Self::Synced),
-            "unsynced" => Ok(Self::Unsynced),
-            _ => Err(Exit::usage()),
-        }
-    }
 }
 
 /// Options for judging a finished frame run.
@@ -128,61 +108,13 @@ pub struct JudgeOptions<'a> {
     pub check: bool,
     pub check_needs: &'a [&'a str],
     pub on_work_timings: &'a [&'a str],
+    /// Whether the run's flashlights are judged by what they cost: it reports `REPORTED_EXPOSURE`.
+    pub beam_exposure: bool,
 }
 
 /// CLI dispatch for `harness frames ...`.
-pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
+pub fn dispatch(words: &[&str]) -> Done {
     match words {
-        ["judge", name, stamp, status, client_log, server_log, mode, sync, render_path, rest @ ..] => {
-            let status: u8 = status.parse().map_err(|_| Exit::usage())?;
-            let mode = Mode::parse(mode)?;
-            let sync = Sync::parse(sync)?;
-            let mut eyes = false;
-            let mut check = false;
-            let mut check_needs = Vec::new();
-            let mut on_work_arg = Vec::new();
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i] {
-                    "--eyes" => {
-                        eyes = true;
-                        i += 1;
-                    }
-                    "--check" => {
-                        check = true;
-                        i += 1;
-                    }
-                    "--need" => {
-                        let need = *rest.get(i + 1).ok_or_else(Exit::usage)?;
-                        check_needs.push(need);
-                        i += 2;
-                    }
-                    "--on-work" => {
-                        let timing = *rest.get(i + 1).ok_or_else(Exit::usage)?;
-                        on_work_arg.push(timing);
-                        i += 2;
-                    }
-                    _ => return Err(Exit::usage()),
-                }
-            }
-            let default_on_work = if mode == Mode::Ticks { REPORTED_ON_WORK_TIMINGS } else { &[] };
-            let on_work_timings = if on_work_arg.is_empty() { default_on_work } else { &on_work_arg };
-            let options = JudgeOptions {
-                name,
-                stamp: Path::new(stamp),
-                client_status: status,
-                client_log: Path::new(client_log),
-                server_log: Path::new(server_log),
-                mode,
-                sync,
-                render_path,
-                eyes,
-                check,
-                check_needs: &check_needs,
-                on_work_timings,
-            };
-            judge(&options, out)
-        }
         ["held", client_log, rest @ ..] => {
             let eyes = match rest {
                 [] => false,
@@ -267,13 +199,13 @@ pub(crate) fn judge_with(
     gates(options, &client_text, display, refresh_hz, out).map_err(|why| frames_fail(&why, &client_text))
 }
 
-fn frames_fail(why: &str, client_text: &str) -> Exit {
+pub(crate) fn frames_fail(why: &str, client_text: &str) -> Exit {
     let trimmed = client_text.trim_end_matches('\n');
     let said = if trimmed.is_empty() { why.to_owned() } else { format!("{why}\n{trimmed}") };
     Exit::fail(said)
 }
 
-/// Prints the summary lines from the client log in the same order `frames.sh#frames_judge` printed
+/// Prints the summary lines from the client log in the order the shell's judge once printed
 /// them: headline lines first, then reported marks, memory, timings, untimed frames and exposure.
 fn write_summary_lines(client_text: &str, on_work_timings: &[&str], out: &mut dyn Write) -> io::Result<()> {
     for line in client_text.lines() {
@@ -356,7 +288,7 @@ pub fn gates(
             return Err(format!("the client did not report 'timing {timing_name} ['"));
         }
     }
-    if options.name.starts_with("frame-beam") {
+    if options.beam_exposure {
         for &exposure in REPORTED_EXPOSURE {
             if !report.beam_exposure.iter().any(|line| line.starts_with(exposure)) {
                 return Err(format!("the client did not report '{exposure}'"));
@@ -572,6 +504,7 @@ mod tests {
             check: false,
             check_needs: &[],
             on_work_timings: &[],
+            beam_exposure: false,
         };
         let entry = *runs::find(case.run).unwrap();
         let mut out = Vec::new();
@@ -822,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn ticks_mode_requires_work_timings_including_worker_job_and_beam_exposure() {
+    fn ticks_mode_requires_work_timings_including_worker_job() {
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
         let work_timings = "\
 timing mesh-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
@@ -843,6 +776,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             check: false,
             check_needs: &[],
             on_work_timings: REPORTED_ON_WORK_TIMINGS,
+            beam_exposure: false,
         };
         let full = frames_log(None, 2, mem, work_timings);
         gates(&options, &full, "", &|_| None, &mut Vec::new()).unwrap();
@@ -853,16 +787,44 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
         );
         let err = gates(&options, &without_worker_job, "", &|_| None, &mut Vec::new()).unwrap_err();
         assert_eq!(err, "the client did not report 'timing worker-job ['");
+    }
 
-        let beam_options = JudgeOptions { name: "frame-beam", ..options };
-        let err = gates(&beam_options, &full, "", &|_| None, &mut Vec::new()).unwrap_err();
-        assert_eq!(err, "the client did not report 'beam-exposure all'");
-        let with_exposure = format!(
-            "{full}beam-exposure all (published/listed:frames): 0/0:100\n\
+    #[test]
+    fn beam_exposure_is_asked_by_the_definition_not_the_name() {
+        let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
+        let work_timings = "\
+timing mesh-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
+timing worker-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
+timing ui-script [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
+shot: viewpoint near, 10 runs of 64 quads drawn, session held
+";
+        let without = frames_log(None, 2, mem, work_timings);
+        let with = format!(
+            "{without}beam-exposure all (published/listed:frames): 0/0:100\n\
              beam-exposure gpu-terrain p99 tail of 100 timed (published/listed:ns): 0/0:10\n\
              beam-exposure gpu p99 tail of 100 timed (published/listed:ns): 0/0:10\n"
         );
-        gates(&beam_options, &with_exposure, "", &|_| None, &mut Vec::new()).unwrap();
+        let options = JudgeOptions {
+            name: "frame-beams",
+            stamp: Path::new("unused"),
+            client_status: 0,
+            client_log: Path::new("unused"),
+            server_log: Path::new("unused"),
+            mode: Mode::Ticks,
+            sync: Sync::Unsynced,
+            render_path: "",
+            eyes: false,
+            check: false,
+            check_needs: &[],
+            on_work_timings: REPORTED_ON_WORK_TIMINGS,
+            beam_exposure: false,
+        };
+        gates(&options, &without, "", &|_| None, &mut Vec::new()).unwrap();
+
+        let plain = JudgeOptions { name: "frame-players", beam_exposure: true, ..options };
+        let err = gates(&plain, &without, "", &|_| None, &mut Vec::new()).unwrap_err();
+        assert_eq!(err, "the client did not report 'beam-exposure all'");
+        gates(&plain, &with, "", &|_| None, &mut Vec::new()).unwrap();
     }
 
     #[test]
@@ -887,6 +849,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             check: false,
             check_needs: &[],
             on_work_timings: REPORTED_ON_WORK_TIMINGS,
+            beam_exposure: false,
         };
         let err = gates(&default_options, &log, "", &|_| None, &mut Vec::new()).unwrap_err();
         assert_eq!(err, "the client did not report 'timing ui-script ['");
@@ -942,6 +905,7 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
             check: false,
             check_needs: &[],
             on_work_timings: &[],
+            beam_exposure: false,
         };
         gates(&options, &log, ":0", &|_| Some("60.00".into()), &mut Vec::new()).unwrap();
 

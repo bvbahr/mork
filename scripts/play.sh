@@ -40,8 +40,9 @@ if [ -n "$shot" ]; then
 
     # The shot is reported under the stamp that names the GPU that drew it, which is ended for the
     # verdict whatever the machine did meanwhile, and the shot is judged void before anything fails
-    # it, as a frame run is (frames_judge): a governor or power line that changed, or a loaded host,
-    # voids a shot that measures whatever its client did, and fails nothing of one that does not.
+    # it, as a frame run is (tools/harness/src/run/gate.rs): a governor or power line that changed, or a
+    # loaded host, voids a shot that measures whatever its client did, and fails nothing of one that
+    # does not.
     run_status=$status
     [ "$server_status" -eq 0 ] || run_status=$server_status
     harness stamp-end "$stamp" $$ "$run_status" "$client_log" "$render_path" || exit $?

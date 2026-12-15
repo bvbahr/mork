@@ -551,6 +551,18 @@ pub mod tests {
         assert_eq!(Kpi::GpuMemory.figure(&silent).0, Figure::Missing);
     }
 
+    /// A rung reads the client's log and the server's joined (`trial/rung.rs`), and the server ends
+    /// its log with a `builds: applied …` line of its own.
+    #[test]
+    fn a_servers_builds_line_joined_to_a_clients_log_does_not_break_it() {
+        let client = client_log(12_500, 1, "unknown");
+        let server = "builds: applied 0 breaks 0 placings; ignored 0 while stalled, 0 with the store full, \
+                      denied Unplaceable 0 OutOfReach 0 NotHeld 0 Empty 0 Taken 0 Occupied 0 Floating 0 Unseen 0; \
+                      outcomes 0 datagrams 0 bytes";
+        let logs = Logs::read(&format!("{client}\n{server}\n")).expect("the joined logs read");
+        assert_eq!(logs.window, Logs::read(&client).unwrap().window);
+    }
+
     #[test]
     fn a_line_of_a_known_kind_that_does_not_read_breaks_the_instrument() {
         for broken in [

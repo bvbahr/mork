@@ -5,7 +5,7 @@ read_if:
   - you shoot the own body from the eyes while it builds
 refs:
   - client/src/dig.c#SCRIPTED_PITCH_TURNS
-  - scripts/frame-players.sh
+  - tools/harness/src/run/frame_run.rs#FRAME_BUILD
 ---
 
 # L-UAXDMTRPDSF3CJYD A scripted builder looking down steeper than the scripted pitch may stop building once it has dug through

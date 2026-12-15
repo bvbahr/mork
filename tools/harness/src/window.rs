@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::frames::Sync;
 use crate::layout::Layout;
 use crate::process::{LineWait, Process, WaitOutcome, read_log};
 use crate::run::guards::{ClientTiming, ServerTiming, read_json, ticks_span};
@@ -59,10 +60,15 @@ impl ViewTiming {
         Ok(Self { camera_path, measure_span, viewpoints: viewpoint_count, check_settle_frames })
     }
 
-    /// Span of a viewpoint-flying windowed visit before adding `GUARD_MARGIN`: the longest of its
-    /// ticks over tick rate and `view.json`'s camera-path / measured-window spans.
-    pub fn viewpoint_span(&self, ticks: u64, tick_hz: u32) -> Duration {
-        ticks_span(ticks, tick_hz).max(self.camera_path).max(self.measure_span.unwrap_or(Duration::ZERO))
+    /// How long a viewpoint-flying windowed visit stays, before its waits on the server and
+    /// `GUARD_MARGIN`: its ticks, then the camera path, then the measured window, which do not
+    /// overlap. The visit is playable no later than its ticks' deadline, the camera starts flying
+    /// once it is playable, and the measured window opens once the camera holds the last viewpoint
+    /// (`client/src/window_main.c`, `client/src/measure.h`).
+    pub fn visit_stay(&self, ticks: u64, tick_hz: u32) -> Duration {
+        ticks_span(ticks, tick_hz)
+            .saturating_add(self.camera_path)
+            .saturating_add(self.measure_span.unwrap_or_default())
     }
 
     /// Additional span for a light-check run: each viewpoint may wait up to
@@ -377,6 +383,9 @@ pub struct WindowOptions<'a> {
     pub assets: Assets,
     pub display: DisplayTarget,
     pub args: &'a [&'a str],
+    /// Whether the client waits on the display's refresh: `Unsynced` turns that wait off through
+    /// Mesa's `vblank_mode`, set on the client's command alone.
+    pub sync: Sync,
 }
 
 /// A running windowed client owned by the supervisor (along with its `Xvfb`, if any).
@@ -390,6 +399,35 @@ pub struct WindowClient {
 }
 
 impl WindowClient {
+    /// The client's command: its program, arguments and environment, but not `DISPLAY`, which
+    /// `start` sets once it has woken a real display or started an `Xvfb`. `Assets::None` makes
+    /// its working folder here.
+    fn command(layout: &Layout, options: &WindowOptions<'_>) -> Result<Command, Exit> {
+        let player_dir = Layout::player_folder(options.log);
+        let mut command = Command::new(layout.window_client_binary());
+        match options.sync {
+            Sync::Synced => command.env_remove("vblank_mode"),
+            Sync::Unsynced => command.env("vblank_mode", "0"),
+        };
+        command.arg("--content").arg(options.content).arg("--player").arg(&player_dir);
+        match &options.assets {
+            Assets::Default => {
+                command.arg("--assets").arg(layout.assets_dir());
+            }
+            Assets::None => {
+                let cwd = no_assets_dir(options.log);
+                let _ = fs::remove_dir_all(&cwd);
+                fs::create_dir_all(&cwd)?;
+                command.current_dir(&cwd);
+            }
+            Assets::Provided(path) => {
+                command.arg("--assets").arg(path);
+            }
+        }
+        command.args(options.args);
+        Ok(command)
+    }
+
     /// Empties `options.log` and its player directory, prepares the display (waking `MORK_DISPLAY`
     /// or launching `Xvfb` on `-displayfd`), and spawns `client-window`.
     pub fn start(layout: &Layout, options: &WindowOptions<'_>) -> Result<Self, Exit> {
@@ -400,28 +438,9 @@ impl WindowClient {
         // window_fresh's rule: truncate the log before anything that might fail.
         File::create(log)?;
 
-        let player_dir = Layout::player_folder(log);
-        let _ = fs::remove_dir_all(&player_dir);
+        let _ = fs::remove_dir_all(Layout::player_folder(log));
 
-        let mut command = Command::new(layout.window_client_binary());
-        command.env_remove("vblank_mode");
-        command.arg("--content").arg(options.content).arg("--player").arg(&player_dir);
-        match &options.assets {
-            Assets::Default => {
-                command.arg("--assets").arg(layout.assets_dir());
-            }
-            Assets::None => {
-                let cwd = no_assets_dir(log);
-                let _ = fs::remove_dir_all(&cwd);
-                fs::create_dir_all(&cwd)?;
-                command.current_dir(&cwd);
-            }
-            Assets::Provided(path) => {
-                command.arg("--assets").arg(path);
-            }
-        }
-        command.args(options.args);
-
+        let mut command = Self::command(layout, options)?;
         let (xvfb, display, base_render_path, header) = match &options.display {
             DisplayTarget::Real(real_display) => {
                 wake_display(real_display)?;
@@ -598,6 +617,44 @@ DP-1 connected 2560x1440+1920+0
     }
 
     #[test]
+    fn unsynced_client_command_sets_vblank_mode_zero() {
+        use std::ffi::OsStr;
+
+        let work = Work::new("command");
+        let layout =
+            Layout { out: work.path().join("out"), cargo: work.path().join("cargo"), run_dir: work.path().join("run") };
+        let log = work.path().join("client.log");
+        let vblank_mode = |sync| {
+            let command = WindowClient::command(
+                &layout,
+                &WindowOptions {
+                    log: &log,
+                    content: Path::new("content"),
+                    assets: Assets::Default,
+                    display: DisplayTarget::Xvfb,
+                    args: &["--ticks", "5"],
+                    sync,
+                },
+            )
+            .unwrap();
+            let args: Vec<_> = command.get_args().collect();
+            assert!(args.ends_with(&[OsStr::new("--ticks"), OsStr::new("5")]), "{args:?}");
+            command.get_envs().find(|(key, _)| *key == "vblank_mode").map(|(_, value)| value.map(OsStr::to_owned))
+        };
+        assert_eq!(vblank_mode(Sync::Unsynced), Some(Some("0".into())));
+        assert_eq!(vblank_mode(Sync::Synced), Some(None), "synced removes it from the inherited environment");
+    }
+
+    #[test]
+    fn a_visit_stay_adds_ticks_path_and_measured_window() {
+        let path = Duration::from_millis(13_500);
+        let view = ViewTiming { camera_path: path, measure_span: None, viewpoints: 4, check_settle_frames: 120 };
+        assert_eq!(view.visit_stay(300, 30), Duration::from_secs(10) + path);
+        let measured = ViewTiming { measure_span: Some(Duration::from_secs(123)), ..view };
+        assert_eq!(measured.visit_stay(300, 30), Duration::from_secs(10) + path + Duration::from_secs(123));
+    }
+
+    #[test]
     fn gpu_power_reads_sorted_render_nodes_and_handles_missing_files() {
         let work = Work::new("drm");
         let dir = work.path();
@@ -651,12 +708,12 @@ DP-1 connected 2560x1440+1920+0
 
         let hold = play_hold(client, server);
         assert_eq!(hold, Duration::from_secs(2));
-        let vp_stay = view.viewpoint_span(10, server.tick_hz);
-        assert_eq!(vp_stay, Duration::from_millis(13_500));
+        let vp_stay = view.visit_stay(10, server.tick_hz);
+        assert_eq!(vp_stay, Duration::from_millis(13_500 + 334));
 
         let vp_span = visit_span(1, client.visit_timeout, vp_stay);
         let vp_guard = client_guard(1, client.visit_timeout, vp_stay);
-        assert_eq!(vp_guard, Duration::from_millis(30_000 + 13_500) + GUARD_MARGIN);
+        assert_eq!(vp_guard, Duration::from_millis(30_000 + 13_834) + GUARD_MARGIN);
 
         let play_span = visit_span(1, client.visit_timeout, hold);
         let play_guard = client_guard(1, client.visit_timeout, hold);
@@ -665,7 +722,7 @@ DP-1 connected 2560x1440+1920+0
         // One margin on the server guard across both visits instead of stacking per visit.
         assert_eq!(
             server_guard(&[vp_span, play_span], server.idle_timeout),
-            Duration::from_millis(43_500 + 32_000 + 10_000) + GUARD_MARGIN,
+            Duration::from_millis(43_834 + 32_000 + 10_000) + GUARD_MARGIN,
         );
 
         // Measured last viewpoint (`camera.viewpoints[last].measure`).
@@ -676,7 +733,7 @@ DP-1 connected 2560x1440+1920+0
         .unwrap();
         let measured = ViewTiming::read(dir).unwrap();
         assert_eq!(measured.measure_span, Some(Duration::from_secs(123)));
-        assert_eq!(measured.viewpoint_span(10, server.tick_hz), Duration::from_secs(123));
+        assert_eq!(measured.visit_stay(10, server.tick_hz), Duration::from_millis(5_500 + 123_000 + 334));
 
         // Null `measure` is treated as unmeasured.
         fs::write(

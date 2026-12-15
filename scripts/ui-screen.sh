@@ -53,7 +53,8 @@ timing ui [
 timing ui-script ['
 
 # The numbers are reported under the stamp, and the run is judged void before anything fails it, as
-# a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
+# a frame run is (tools/harness/src/run/gate.rs): a measurement that did not hold is void whatever the
+# run did.
 run_status=$status
 [ "$server_status" -eq 0 ] || run_status=$server_status
 harness stamp-end "$stamp" $$ "$run_status" "$log" "$render_path" || exit $?

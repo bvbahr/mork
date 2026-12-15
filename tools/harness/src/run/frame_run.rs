@@ -1,9 +1,9 @@
-//! Frame check and evidence runs (`doll-grounded`, `glow*`, `sky-*`, `darkened-*`,
-//! `coarse-look-*`): definitions in the harness's run table (`runs.rs`) and their supervised
-//! runner over `run::gate`, `server::{Server, Player}`, `window::WindowClient` and
-//! `frames::judge`.
+//! Frame runs: the check and evidence runs (`doll-grounded`, `glow*`, `sky-*`, `darkened-*`,
+//! `coarse-look-*`) and the measured ones (`frame`, `dig`, `frame-players` and the rest of that
+//! family): definitions in the harness's run table (`runs.rs`) and their supervised runner over
+//! `run::gate`, `server::{Server, Player}`, `window::WindowClient` and `frames::judge`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
@@ -11,12 +11,15 @@ use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
 
+use crate::frame_gates;
 use crate::frames::{self, JudgeOptions, Mode, Sync};
 use crate::layout::{Layout, Variant};
 use crate::process::{self, Supervisor, WaitOutcome};
 use crate::report::{CheckViewpoint, ClientReport};
 use crate::run::gate::{self, Shot, StampedRun};
-use crate::run::guards::{ClientTiming, SLOWEST_DRAWN_FRAME, ServerTiming, client_guard, server_guard, visit_span};
+use crate::run::guards::{
+    ClientTiming, SLOWEST_DRAWN_FRAME, ServerTiming, client_guard, server_guard, visit_span, visit_waits,
+};
 use crate::server::{DataDir, Player, SEATED_TICKS, Server, ServerOptions};
 use crate::window::{self, Assets, DisplayTarget, ViewTiming, WindowClient, WindowOptions};
 use crate::{Done, Exit, runs, sys, verdict};
@@ -28,21 +31,175 @@ pub struct Check {
     pub darken: Option<&'static str>,
 }
 
-/// Static definition of a frame check or evidence run in `runs::TABLE`.
+/// How long a run's visit listens to the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Length {
+    /// Server ticks the client asks for with `--ticks`.
+    Ticks(u64),
+    /// The visit of its content: the client asks for no ticks and quits once its camera has reached
+    /// the last viewpoint, its measured window has closed and it has left.
+    Window,
+}
+
+impl Length {
+    /// The judge's mode for a visit of this length.
+    const fn mode(self) -> Mode {
+        match self {
+            Self::Ticks(_) => Mode::Ticks,
+            Self::Window => Mode::Window,
+        }
+    }
+
+    /// Ticks the client is asked for, none of a window visit.
+    const fn ticks(self) -> Option<u64> {
+        match self {
+            Self::Ticks(ticks) => Some(ticks),
+            Self::Window => None,
+        }
+    }
+}
+
+/// What the windowed client shoots: every viewpoint of its content, or the world from its player's
+/// eyes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shots {
+    Viewpoints,
+    Eyes,
+}
+
+/// The timings the judge wants only of a visit with work for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnWork {
+    /// `frames::REPORTED_ON_WORK_TIMINGS` for a visit of ticks, none for a measured window.
+    ByMode,
+    Only(&'static [&'static str]),
+}
+
+/// What a run must show on top of the judge's gates, read from its client's log once the judge
+/// passed (`frame_gates`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunGates {
+    None,
+    /// The windowed player walked, and its replays were compared while it did.
+    Walk,
+    /// The windowed player predicted a build, had an outcome land and ran an overlay job.
+    Build,
+    /// The client reported the builds it asked of the server, which the run prints.
+    BuildsAsked,
+}
+
+/// The words a run takes after its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arguments {
+    None,
+    /// `[ticks [content set]]`.
+    TicksSet,
+    /// `[ticks]`.
+    Ticks,
+    /// `[ticks | content set]`: a count is a visit of that many ticks on the run's set, a name the
+    /// window visit of that set.
+    TicksOrSet,
+    /// `[actors]`: the crowd's size, passed to the client as `--actors`.
+    Actors,
+}
+
+impl Arguments {
+    const fn usage(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::TicksSet => " [ticks [content set]]",
+            Self::Ticks => " [ticks]",
+            Self::TicksOrSet => " [ticks | content set]",
+            Self::Actors => " [actors]",
+        }
+    }
+}
+
+/// Whether a word is a whole number, as a count is written.
+fn is_count(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Static definition of a frame run in `runs::TABLE`: the check and evidence runs, and the
+/// measured ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameRun {
+    /// The content set the server and the client run on, unless the run's words name another.
     pub set: &'static str,
-    pub ticks: u64,
+    /// How long the visit lasts, unless the run's words say another.
+    pub length: Length,
+    /// Whether the client waits on the display's refresh.
+    pub sync: Sync,
+    pub shots: Shots,
+    /// Each headless player that joins before the windowed client, as its client arguments.
     pub seats: &'static [&'static [&'static str]],
+    /// Arguments of the server beyond those the harness builds.
+    pub server_args: &'static [&'static str],
     pub client_args: &'static [&'static str],
+    /// Whether the windowed client runs `--settle`, which adds waits to its visit.
+    pub settle: bool,
+    pub on_work: OnWork,
+    /// Whether the judge wants the flashlights' beam exposure lines.
+    pub beam_exposure: bool,
+    pub gates: RunGates,
+    pub arguments: Arguments,
     pub check: Option<Check>,
+}
+
+/// What a run does once its words are read: the set, the length and the arguments the definition's
+/// defaults give way to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub set: String,
+    pub length: Length,
+    pub extra_client_args: Vec<String>,
+}
+
+/// The run's visit from the words after its name, refused with exit 2 and the run's usage when
+/// they do not read as its `Arguments`.
+pub fn visit(name: &str, def: &FrameRun, words: &[&str]) -> Result<Visit, Exit> {
+    let usage = || Exit { status: 2, said: Some(format!("usage: harness run {name}{}", def.arguments.usage())) };
+    let ticks_of = |word: &str| match word.parse::<u64>() {
+        Ok(ticks) if is_count(word) && ticks > 0 => Ok(Length::Ticks(ticks)),
+        _ => Err(usage()),
+    };
+    let own = Visit { set: def.set.to_owned(), length: def.length, extra_client_args: Vec::new() };
+    match (def.arguments, words) {
+        (_, []) => Ok(own),
+        (Arguments::TicksSet | Arguments::Ticks, [ticks]) => Ok(Visit { length: ticks_of(ticks)?, ..own }),
+        (Arguments::TicksSet, [ticks, set]) if !set.is_empty() => {
+            Ok(Visit { set: (*set).to_owned(), length: ticks_of(ticks)?, ..own })
+        }
+        (Arguments::TicksOrSet, [word]) if is_count(word) => Ok(Visit { length: ticks_of(word)?, ..own }),
+        (Arguments::TicksOrSet, [set]) if !set.is_empty() => {
+            Ok(Visit { set: (*set).to_owned(), length: Length::Window, ..own })
+        }
+        (Arguments::Actors, [actors]) if is_count(actors) && actors.parse::<u32>().is_ok() => {
+            Ok(Visit { extra_client_args: vec!["--actors".to_owned(), (*actors).to_owned()], ..own })
+        }
+        _ => Err(usage()),
+    }
 }
 
 const IDLE: &[&str] = &[];
 const CAVE_WALK: &[&str] = &["--hold", "forward", "--pace", "0.3"];
 const HAND_1: &[&str] = &["--hand", "1"];
 
-const BASE: FrameRun = FrameRun { set: "", ticks: 300, seats: &[], client_args: &[], check: None };
+const BASE: FrameRun = FrameRun {
+    set: "",
+    length: Length::Ticks(300),
+    sync: Sync::Synced,
+    shots: Shots::Viewpoints,
+    seats: &[],
+    server_args: &[],
+    client_args: &[],
+    settle: false,
+    on_work: OnWork::ByMode,
+    beam_exposure: false,
+    gates: RunGates::None,
+    arguments: Arguments::None,
+    check: None,
+};
 
 pub const DOLL_GROUNDED: FrameRun = FrameRun { set: "doll-grounded", seats: &[IDLE], ..BASE };
 
@@ -68,7 +225,7 @@ pub const GLOW_CAVE_UNLIT: FrameRun = FrameRun {
 };
 pub const GLOW_CAVE_DAY: FrameRun = FrameRun {
     set: "glow-cave-day",
-    ticks: 600,
+    length: Length::Ticks(600),
     seats: &[CAVE_WALK],
     check: Some(Check { needs: &["carried", "actors"], darken: None }),
     ..BASE
@@ -118,8 +275,279 @@ pub const DARKENED_ACTORS: FrameRun =
     FrameRun { set: "glow", seats: &[IDLE], check: Some(Check { needs: &[], darken: Some("actors") }), ..BASE };
 
 // Seats an idle player so the unchecked visit holds its session across the flight, and runs 1200 ticks to cover five holds plus travels.
-pub const COARSE_LOOK_48: FrameRun = FrameRun { set: "coarse-look-48", ticks: 1200, seats: &[IDLE], ..BASE };
-pub const COARSE_LOOK_32: FrameRun = FrameRun { set: "coarse-look-32", ticks: 1200, seats: &[IDLE], ..BASE };
+pub const COARSE_LOOK_48: FrameRun =
+    FrameRun { set: "coarse-look-48", length: Length::Ticks(1200), seats: &[IDLE], ..BASE };
+pub const COARSE_LOOK_32: FrameRun =
+    FrameRun { set: "coarse-look-32", length: Length::Ticks(1200), seats: &[IDLE], ..BASE };
+
+/// The visit of the standing frame: enough frames at any refresh rate for the 99th percentile to
+/// rest on more than a handful.
+const STANDING: Length = Length::Ticks(600);
+
+// The seven headless players of the eight-player frame, taking the seats of content/sets/players.ts's
+// roof, each moving its own way. A walk is 0.3 of the way, the doll's walk gait's pace; one that goes
+// somewhere turns as it goes, so that it goes round within 1.4 m of its seat, short of the next one 2 m
+// off. The builders build at the roof ahead of them at differing beats, placing more often than they
+// break, so that what they stack stays within their reach: at 30 ticks a second the quickest builds
+// about 2.4 times a second and the slowest about 1.9. Quicker beats can keep the near view from being
+// meshed whole, so that the client's connect-to-near-meshed mark, which the judge wants, may never come;
+// at these beats it usually does, not always: of the eight flashlights' runs (`beams`) two of four never
+// marked it, and the gate fails such a run.
+const PLAYERS_SEATS: &[&[&str]] = &[
+    &["--hold", "forward,turn-left", "--pace", "0.3"],
+    &["--hold", "right,turn-left", "--pace", "0.3"],
+    &["--hold", "back,turn-right", "--pace", "0.3"],
+    &["--hold", "jump"],
+    &["--place-every", "21", "--break-every", "30"],
+    &["--place-every", "24", "--break-every", "33"],
+    &["--place-every", "27", "--break-every", "39"],
+];
+
+/// `PLAYERS_SEATS`, each wielding the flashlight too, the most beams a set carries.
+const BEAMS_SEATS: &[&[&str]] = &[
+    &["--hold", "forward,turn-left", "--pace", "0.3", "--hand", "1"],
+    &["--hold", "right,turn-left", "--pace", "0.3", "--hand", "1"],
+    &["--hold", "back,turn-right", "--pace", "0.3", "--hand", "1"],
+    &["--hold", "jump", "--hand", "1"],
+    &["--place-every", "21", "--break-every", "30", "--hand", "1"],
+    &["--place-every", "24", "--break-every", "33", "--hand", "1"],
+    &["--place-every", "27", "--break-every", "39", "--hand", "1"],
+];
+
+/// `PLAYERS_SEATS` under the owner's `rtt-100` impairment, 50 ms and 2% loss each way, symmetric with
+/// the server's and the windowed client's, each of its own seed (3 to 9), settling before it builds.
+const BUILD_SEATS: &[&[&str]] = &[
+    &[
+        "--hold",
+        "forward,turn-left",
+        "--pace",
+        "0.3",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "3",
+        "--settle",
+    ],
+    &[
+        "--hold",
+        "right,turn-left",
+        "--pace",
+        "0.3",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "4",
+        "--settle",
+    ],
+    &[
+        "--hold",
+        "back,turn-right",
+        "--pace",
+        "0.3",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "5",
+        "--settle",
+    ],
+    &["--hold", "jump", "--latency-ms", "50", "--loss-permille", "20", "--seed", "6", "--settle"],
+    &[
+        "--place-every",
+        "21",
+        "--break-every",
+        "30",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "7",
+        "--settle",
+    ],
+    &[
+        "--place-every",
+        "24",
+        "--break-every",
+        "33",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "8",
+        "--settle",
+    ],
+    &[
+        "--place-every",
+        "27",
+        "--break-every",
+        "39",
+        "--latency-ms",
+        "50",
+        "--loss-permille",
+        "20",
+        "--seed",
+        "9",
+        "--settle",
+    ],
+];
+
+// The windowed player builds at the roof ahead of it at a builder's own pitch (-0.1 turns), its
+// striking arm in view. A steeper look would show the feet too, but once a break has dug through the
+// roof the aim goes down the hole past the player's reach and finds nothing more to build at: at -0.2
+// it built once in every visit, at -0.18 in one visit of three, at -0.1 all visit in every run.
+const BUILDER: &[&str] = &["--place-every", "21", "--break-every", "30"];
+// The windowed player walks the circle the first seat walks instead of building: it keeps the roof
+// under it and its eyes where the builder's look down at.
+const WALKER: &[&str] = &["--hold", "forward,turn-left", "--pace", "0.3"];
+// The walk gate wants the walk sent a word a tick, so that a visit has the replays it is judged by: at
+// least a tenth of them compared over the walk, a tenth being what a join's first second and the
+// circle's turns leave of a whole visit's ticks with room, and a path of at least a metre.
+const WALK_LEAST_SHARE: u64 = 10;
+const WALK_LEAST_PATH_M: f64 = 1.0;
+const DIGGER: &[&str] = &["--break-every", "6", "--place-every", "10"];
+const BUILDER_IMPAIRED: &[&str] = &[
+    "--latency-ms",
+    "50",
+    "--loss-permille",
+    "20",
+    "--seed",
+    "2",
+    "--settle",
+    "--place-every",
+    "21",
+    "--break-every",
+    "30",
+];
+const BUILDER_WIELDING_FLASHLIGHT: &[&str] = &["--hand", "1", "--place-every", "21", "--break-every", "30"];
+const BUILDER_WIELDING_GLOWSTICK: &[&str] = &["--hand", "0", "--place-every", "21", "--break-every", "30"];
+const LINK_IMPAIRED: &[&str] = &["--link-latency-ms", "50", "--link-loss-permille", "20", "--link-seed", "1"];
+
+/// The standing frame, `frame [ticks [content set]]`: one long visit in the windowed client, drawing
+/// what the client draws today, on the display's refresh. Another set, such as figures-shown and
+/// figures-off, is the same run on other content.
+pub const FRAME: FrameRun = FrameRun { set: "base", length: STANDING, arguments: Arguments::TicksSet, ..BASE };
+
+/// The standing frame while the player builds, `dig [ticks]`: its client plays its player's part and
+/// breaks and places blocks as fast as a player clicks (some eight builds a second), so that the
+/// frame budgets show whether they hold while the world is edited. It fails without the client's
+/// `builds:` line.
+pub const DIG: FrameRun = FrameRun {
+    set: "base",
+    length: STANDING,
+    client_args: DIGGER,
+    gates: RunGates::BuildsAsked,
+    arguments: Arguments::Ticks,
+    ..BASE
+};
+
+/// The standing frame without the wait on the screen's refresh, `frame-unsynced [ticks | content
+/// set]`: a frame that waits shows only whether its work fits a refresh, and this one shows by how
+/// much it does or does not, which is what a change to the view's cost is judged by. Given a count,
+/// or nothing, it runs the base set for that many ticks; given a content set, a measured one such as
+/// a view trial's rung (`content/sets/trial-view-<m>.content.ts`), it reads that set's measured
+/// window.
+pub const FRAME_UNSYNCED: FrameRun =
+    FrameRun { set: "base", length: STANDING, sync: Sync::Unsynced, arguments: Arguments::TicksOrSet, ..BASE };
+
+/// The actors trial's rung run, `crowd [actors]`: the crowd of the trial-actors set
+/// (`content/sets/trial.ts`), one kind, framed by its measured viewpoint, read over its window; given
+/// a count, a crowd of that many, else the set's. It finds where the composer and the actors' draws
+/// stop fitting their shares (D-CBCY4M2MH23FPM7A); a small count draws it for a shot. A crowd that
+/// outgrows the refresh would be held to it, which would hide how far past it the crowd is, so the
+/// run does not wait for the refresh.
+pub const CROWD: FrameRun = FrameRun {
+    set: "trial-actors",
+    length: Length::Window,
+    sync: Sync::Unsynced,
+    arguments: Arguments::Actors,
+    ..BASE
+};
+
+/// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
+/// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
+/// world on the same machine, so its join measures their load as much as its own.
+pub const FRAME_PLAYERS: FrameRun =
+    FrameRun { set: "frame-players", length: STANDING, sync: Sync::Unsynced, seats: PLAYERS_SEATS, ..BASE };
+
+/// The eight players' world seen from the eyes of the one looking down at the roof it builds at, its
+/// own striking arm in view, so that the frame holds the own body's fill.
+pub const FRAME_EYES: FrameRun = FrameRun {
+    set: "frame-eyes",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    seats: PLAYERS_SEATS,
+    client_args: BUILDER,
+    ..BASE
+};
+
+/// `FRAME_EYES` with the windowed player walking where the seats do instead of building, so that what
+/// the frame is made of is the walk predicted: its stamp and replay in `actors-script` and the rebase
+/// in `pump`. It is a measurement of the prediction's cost with no budget of its own, which no
+/// scenario holds: the walk gate rejects a run whose player did not walk.
+pub const FRAME_WALK: FrameRun = FrameRun {
+    set: "frame-eyes",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    seats: PLAYERS_SEATS,
+    client_args: WALKER,
+    gates: RunGates::Walk,
+    ..BASE
+};
+
+/// `FRAME_EYES` under the owner's `rtt-100` impairment (50 ms and 2% loss each way, the server's
+/// seed 1, the windowed builder's 2, the seats' 3 to 9), with `--settle` on the windowed client and
+/// every seat so that builders build only once their view has settled and the visit's ticks, timings
+/// and `builds predicted:` counts cover the settled window alone. `ui-script` runs at load before the
+/// settle, so the judge does not want it; the mesh and worker jobs still have work in the window.
+pub const FRAME_BUILD: FrameRun = FrameRun {
+    set: "frame-eyes",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    seats: BUILD_SEATS,
+    server_args: LINK_IMPAIRED,
+    client_args: BUILDER_IMPAIRED,
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::Build,
+    ..BASE
+};
+
+/// Glow's midnight viewpoints watch one player with the spawn kit's glowstick, while the windowed
+/// client takes the flashlight but waits on the refresh as play does.
+pub const FRAME_BEAM_NIGHT: FrameRun =
+    FrameRun { set: "glow", length: STANDING, seats: &[IDLE], client_args: HAND_1, beam_exposure: true, ..BASE };
+
+// The beam runs are `FRAME_EYES` on the frame-eyes set, in which the windowed client wields the kit's
+// flashlight, its beam over the roof it builds at beside the seven's glowsticks, or the glowstick as
+// they do, which rounds interleave to judge what a beam costs the terrain. The `-near` ones have
+// coarse terrain from 32 m out, the base set's from 48 m; the `beams` have the seven wield their
+// flashlights too, the most beams a set carries, and `beams-coarse` that over terrain coarse from 8 m
+// out, so that the seven's beams, watched, reach coarse faces.
+pub const FRAME_BEAM: FrameRun = FrameRun {
+    set: "frame-eyes",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    seats: PLAYERS_SEATS,
+    client_args: BUILDER_WIELDING_FLASHLIGHT,
+    beam_exposure: true,
+    ..BASE
+};
+pub const FRAME_BEAM_GLOW: FrameRun = FrameRun { client_args: BUILDER_WIELDING_GLOWSTICK, ..FRAME_BEAM };
+pub const FRAME_BEAM_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM };
+pub const FRAME_BEAM_GLOW_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM_GLOW };
+pub const FRAME_BEAMS: FrameRun = FrameRun { seats: BEAMS_SEATS, ..FRAME_BEAM };
+pub const FRAME_BEAMS_COARSE: FrameRun = FrameRun { set: "frame-eyes-coarse", ..FRAME_BEAMS };
 
 /// Content-derived hang guards for a frame run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,15 +566,58 @@ enum Cause {
     Other,
 }
 
-fn compute_guards(def: &FrameRun, client: ClientTiming, server: ServerTiming, view: ViewTiming) -> FrameGuards {
-    let mut stay = view.viewpoint_span(def.ticks, server.tick_hz);
+/// How a run's body failed: its cause, and what it said of it. The reasons are kept for the judge to
+/// tell once the verdict has said whether the run counts: a run the machine spoiled is void, and what
+/// failed in it is not what it is told for (D-V5L3RY3OGNJDL3DT).
+struct Failure {
+    cause: Cell<Cause>,
+    said: RefCell<Vec<String>>,
+}
+
+impl Failure {
+    fn new() -> Self {
+        Self { cause: Cell::new(Cause::None), said: RefCell::new(Vec::new()) }
+    }
+
+    fn set(&self, cause: Cause) {
+        self.cause.set(cause);
+    }
+
+    fn get(&self) -> Cause {
+        self.cause.get()
+    }
+
+    fn say(&self, said: String) {
+        self.said.borrow_mut().push(said);
+    }
+
+    /// Says what was kept, once: a second call finds nothing left.
+    fn tell(&self) {
+        for said in self.said.take() {
+            eprintln!("{said}");
+        }
+    }
+}
+
+/// The guards of a visit of `length`: the client's covers the waits of its visit (`visit_waits`) on
+/// top of its stay, and the server's covers every seat's join, then that visit, then the seats' grace.
+fn compute_guards(
+    def: &FrameRun,
+    length: Length,
+    client: ClientTiming,
+    server: ServerTiming,
+    view: ViewTiming,
+) -> FrameGuards {
+    // A window visit asks for no ticks, so it listens for its content's own.
+    let mut stay = view.visit_stay(length.ticks().unwrap_or(client.visit_ticks), server.tick_hz);
     if def.check.is_some() {
         stay = stay.saturating_add(view.check_settle_span(SLOWEST_DRAWN_FRAME));
     }
-    let client_g = client_guard(1, client.visit_timeout, stay);
+    let waits = visit_waits(def.settle);
+    let client_g = client_guard(waits, client.visit_timeout, stay);
     let seat_join = client_guard(1, client.visit_timeout, Duration::ZERO);
     let mut spanned = vec![visit_span(1, client.visit_timeout, Duration::ZERO); def.seats.len()];
-    spanned.push(visit_span(1, client.visit_timeout, stay));
+    spanned.push(visit_span(waits, client.visit_timeout, stay));
     if !def.seats.is_empty() {
         spanned.push(process::DEFAULT_GRACE);
     }
@@ -154,15 +625,13 @@ fn compute_guards(def: &FrameRun, client: ClientTiming, server: ServerTiming, vi
     FrameGuards { client: client_g, seat_join, server: server_g }
 }
 
-fn client_args(def: &FrameRun, shot_png: &Path, viewpoints_dir: &Path, address: &str) -> Vec<String> {
-    let mut args = vec![
-        "--ui-clicks".to_owned(),
-        "trust".to_owned(),
-        "--shot".to_owned(),
-        shot_png.to_string_lossy().into_owned(),
-        "--viewpoint-shots".to_owned(),
-        viewpoints_dir.to_string_lossy().into_owned(),
-    ];
+fn client_args(def: &FrameRun, visit: &Visit, paths: &RunPaths<'_>, address: &str) -> Vec<String> {
+    let path = |path: &Path| path.to_string_lossy().into_owned();
+    let mut args = vec!["--ui-clicks".to_owned(), "trust".to_owned(), "--shot".to_owned(), path(paths.shot_png)];
+    match def.shots {
+        Shots::Viewpoints => args.extend(["--viewpoint-shots".to_owned(), path(paths.viewpoints_dir)]),
+        Shots::Eyes => args.extend(["--eyes".to_owned(), path(paths.eyes_png)]),
+    }
     if let Some(check) = def.check {
         args.push("--check-light".to_owned());
         if let Some(darken) = check.darken {
@@ -170,11 +639,11 @@ fn client_args(def: &FrameRun, shot_png: &Path, viewpoints_dir: &Path, address: 
             args.push(darken.to_owned());
         }
     }
-    for &arg in def.client_args {
-        args.push(arg.to_owned());
+    args.extend(def.client_args.iter().map(|&arg| arg.to_owned()));
+    args.extend(visit.extra_client_args.iter().cloned());
+    if let Some(ticks) = visit.length.ticks() {
+        args.extend(["--ticks".to_owned(), ticks.to_string()]);
     }
-    args.push("--ticks".to_owned());
-    args.push(def.ticks.to_string());
     args.push(address.to_owned());
     args
 }
@@ -250,26 +719,38 @@ fn exit_status_code(status: ExitStatus) -> u8 {
     }
 }
 
-fn report_err(err: Exit, status: &mut u8, cause: &Cell<Cause>) {
+fn report_err(err: Exit, status: &mut u8, failure: &Failure) {
     if sys::caught_signal().is_none() {
         if let Some(said) = err.said {
-            eprintln!("{said}");
+            failure.say(said);
         }
         *status = err.status;
-        cause.set(Cause::Other);
+        failure.set(Cause::Other);
     }
 }
 
-pub fn run(entry: runs::Run, def: &FrameRun, out: &mut dyn Write) -> Done {
-    Supervisor::run(|| run_supervised(entry, def, out))
+/// Runs `entry` on the visit its `words` ask for, refusing words its definition does not take before
+/// anything is made.
+pub fn run(entry: runs::Run, def: &FrameRun, words: &[&str], out: &mut dyn Write) -> Done {
+    let visit = visit(entry.name, def, words)?;
+    Supervisor::run(|| run_supervised(entry, def, &visit, out))
 }
 
-struct Settled {
+/// A window visit ends when its measured window closes, which a set whose last viewpoint does not
+/// measure never opens.
+fn require_measured_viewpoint(set: &str, length: Length, view: &ViewTiming) -> Result<(), Exit> {
+    if length == Length::Window && view.measure_span.is_none() {
+        return Err(Exit::fail(format!("{set} has no measured viewpoint, so a window run of it never ends")));
+    }
+    Ok(())
+}
+
+struct Preflight {
     content: std::path::PathBuf,
     guards: FrameGuards,
 }
 
-fn settle_frame_run(entry: runs::Run, def: &FrameRun, layout: &Layout) -> Result<Settled, Exit> {
+fn preflight(entry: runs::Run, def: &FrameRun, visit: &Visit, layout: &Layout) -> Result<Preflight, Exit> {
     let name = entry.name;
     let (display, software) = runs::env_display();
     if entry.drawn && display.is_empty() && !software {
@@ -280,11 +761,12 @@ fn settle_frame_run(entry: runs::Run, def: &FrameRun, layout: &Layout) -> Result
             )),
         });
     }
-    let content = layout.content_dir(def.set).map_err(Exit::fail)?;
+    let content = layout.content_dir(&visit.set).map_err(Exit::fail)?;
     let client_timing = ClientTiming::read(&content).map_err(Exit::fail)?;
     let server_timing = ServerTiming::read(&content).map_err(Exit::fail)?;
     let view_timing = ViewTiming::read(&content).map_err(Exit::fail)?;
-    let guards = compute_guards(def, client_timing, server_timing, view_timing);
+    require_measured_viewpoint(&visit.set, visit.length, &view_timing)?;
+    let guards = compute_guards(def, visit.length, client_timing, server_timing, view_timing);
     let assets_dir = layout.assets_dir();
     if !assets_dir.join(".unpacked").is_file() {
         return Err(Exit::fail(format!(
@@ -292,7 +774,7 @@ fn settle_frame_run(entry: runs::Run, def: &FrameRun, layout: &Layout) -> Result
             assets_dir.display()
         )));
     }
-    Ok(Settled { content, guards })
+    Ok(Preflight { content, guards })
 }
 
 struct RunPaths<'a> {
@@ -301,59 +783,82 @@ struct RunPaths<'a> {
     client_log: &'a Path,
     shot_png: &'a Path,
     viewpoints_dir: &'a Path,
+    eyes_png: &'a Path,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_window_client(
     layout: &Layout,
     def: &FrameRun,
+    visit: &Visit,
     paths: &RunPaths<'_>,
-    settled: &Settled,
+    ready: &Preflight,
     address: &str,
     shot: &mut Shot,
-    cause: &Cell<Cause>,
+    failure: &Failure,
 ) {
+    // The viewpoints are emptied first. A run from its player's eyes leaves the folder gone, for the
+    // judge to find no viewpoint there.
     let _ = fs::remove_dir_all(paths.viewpoints_dir);
-    if let Err(err) = fs::create_dir_all(paths.viewpoints_dir) {
-        report_err(err.into(), &mut shot.status, cause);
+    if def.shots == Shots::Viewpoints
+        && let Err(err) = fs::create_dir_all(paths.viewpoints_dir)
+    {
+        report_err(err.into(), &mut shot.status, failure);
         return;
     }
-    let cargs = client_args(def, paths.shot_png, paths.viewpoints_dir, address);
+    let cargs = client_args(def, visit, paths, address);
     let carg_refs: Vec<&str> = cargs.iter().map(String::as_str).collect();
     match WindowClient::start(
         layout,
         &WindowOptions {
             log: paths.client_log,
-            content: &settled.content,
+            content: &ready.content,
             assets: Assets::Default,
             display: DisplayTarget::from_env(),
             args: &carg_refs,
+            sync: def.sync,
         },
     ) {
-        Ok(client) => match client.finish(settled.guards.client) {
+        Ok(client) => match client.finish(ready.guards.client) {
             Ok((WaitOutcome::Exited(st), rp)) => {
                 shot.render_path = rp;
                 shot.status = exit_status_code(st);
                 if shot.status == 1 {
-                    cause.set(Cause::Client);
+                    failure.set(Cause::Client);
                 } else if shot.status != 0 {
-                    cause.set(Cause::Other);
+                    failure.set(Cause::Other);
                 }
             }
             Ok((WaitOutcome::TimedOut, rp)) => {
                 shot.render_path = rp;
                 shot.status = 124;
-                cause.set(Cause::Other);
+                failure.set(Cause::Other);
                 if sys::caught_signal().is_none() {
-                    eprintln!("the client outlived its guard of {} s", settled.guards.client.as_secs());
+                    let guard = ready.guards.client.as_secs();
+                    failure.say(if visit.length == Length::Window {
+                        format!(
+                            "the client outlived its guard of {guard} s; does content's measure outlast \
+                             MAX_MEASURE_MS, or its visit.timeout_ms?"
+                        )
+                    } else {
+                        format!("the client outlived its guard of {guard} s")
+                    });
                 }
             }
-            Err(err) => report_err(err, &mut shot.status, cause),
+            Err(err) => report_err(err, &mut shot.status, failure),
         },
-        Err(err) => report_err(err, &mut shot.status, cause),
+        Err(err) => report_err(err, &mut shot.status, failure),
     }
 }
 
-fn run_body(layout: &Layout, def: &FrameRun, paths: &RunPaths<'_>, settled: &Settled, cause: &Cell<Cause>) -> Shot {
+fn run_body(
+    layout: &Layout,
+    def: &FrameRun,
+    visit: &Visit,
+    paths: &RunPaths<'_>,
+    ready: &Preflight,
+    failure: &Failure,
+) -> Shot {
     let mut shot = Shot { status: 0, render_path: String::new() };
     if sys::caught_signal().is_some() {
         return shot;
@@ -365,16 +870,17 @@ fn run_body(layout: &Layout, def: &FrameRun, paths: &RunPaths<'_>, settled: &Set
         &ServerOptions {
             variant: Variant::Linux,
             log: paths.server_log,
-            content: &settled.content,
+            content: &ready.content,
             sessions,
             listen: "127.0.0.1:0",
             data: DataDir::Temporary,
-            guard: settled.guards.server,
+            guard: ready.guards.server,
+            extra_args: def.server_args,
         },
     ) {
         Ok(server) => server,
         Err(err) => {
-            report_err(err, &mut shot.status, cause);
+            report_err(err, &mut shot.status, failure);
             return shot;
         }
     };
@@ -393,35 +899,35 @@ fn run_body(layout: &Layout, def: &FrameRun, paths: &RunPaths<'_>, settled: &Set
             Variant::Linux,
             &seat_log,
             &player_dir,
-            &settled.content,
+            &ready.content,
             server.address(),
             &args,
-            settled.guards.seat_join,
+            ready.guards.seat_join,
         ) {
             Ok(player) => seats.push(player),
             Err(err) => {
-                report_err(err, &mut shot.status, cause);
+                report_err(err, &mut shot.status, failure);
                 break;
             }
         }
     }
 
     if shot.status == 0 && sys::caught_signal().is_none() {
-        run_window_client(layout, def, paths, settled, server.address(), &mut shot, cause);
+        run_window_client(layout, def, visit, paths, ready, server.address(), &mut shot, failure);
     }
 
     if sys::caught_signal().is_none() && seats.iter_mut().any(|seat| !seat.playing()) {
-        eprintln!("a seated player left before the shots were taken, so the frames after it left lack it");
+        failure.say("a seated player left before the shots were taken, so the frames after it left lack it".into());
         if shot.status == 0 {
             shot.status = 1;
         }
-        cause.set(Cause::Other);
+        failure.set(Cause::Other);
     }
 
     drop(seats);
     if shot.status == 0 && sys::caught_signal().is_none() {
         if let Err(err) = server.end(None) {
-            report_err(err, &mut shot.status, cause);
+            report_err(err, &mut shot.status, failure);
         }
     } else {
         server.stop();
@@ -430,7 +936,31 @@ fn run_body(layout: &Layout, def: &FrameRun, paths: &RunPaths<'_>, settled: &Set
     shot
 }
 
-fn run_supervised(entry: runs::Run, def: &FrameRun, out: &mut dyn Write) -> Done {
+/// The timings the judge wants of a visit of `mode` only when it had work for them.
+fn on_work_timings(def: &FrameRun, mode: Mode) -> &'static [&'static str] {
+    match (def.on_work, mode) {
+        (OnWork::Only(timings), _) => timings,
+        (OnWork::ByMode, Mode::Ticks) => frames::REPORTED_ON_WORK_TIMINGS,
+        (OnWork::ByMode, Mode::Window) => &[],
+    }
+}
+
+/// The run's own gates, on its client's log once the judge passed it.
+fn run_gates(def: &FrameRun, length: Length, client_log: &Path, out: &mut dyn Write) -> Done {
+    let text = fs::read_to_string(client_log)?;
+    let gated = ClientReport::read(&text).and_then(|report| match def.gates {
+        RunGates::None => Ok(()),
+        RunGates::Walk => {
+            let ticks = length.ticks().ok_or("the walk gate judges a visit of ticks, and this one is a window")?;
+            frame_gates::walk(&report, ticks / WALK_LEAST_SHARE, WALK_LEAST_PATH_M)
+        }
+        RunGates::Build => frame_gates::build(&report),
+        RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
+    });
+    gated.map_err(|why| frames::frames_fail(&why, &text))
+}
+
+fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn Write) -> Done {
     let root = crate::root()?;
     let layout = Layout::from_env().map_err(Exit::fail)?;
     let name = entry.name;
@@ -439,6 +969,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, out: &mut dyn Write) -> Done
     let server_log = layout.run_dir.join(format!("{name}-server.log"));
     let shot_png = layout.run_dir.join(format!("{name}.png"));
     let viewpoints_dir = layout.run_dir.join(format!("{name}-viewpoints"));
+    let eyes_png = layout.run_dir.join(format!("{name}-eyes.png"));
     let client_id = layout.client_identity(Variant::Linux);
     let server_id = layout.server_identity(Variant::Linux);
     let identity_files = [client_id.as_path(), server_id.as_path()];
@@ -458,32 +989,39 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, out: &mut dyn Write) -> Done
         client_log: &client_log,
         shot_png: &shot_png,
         viewpoints_dir: &viewpoints_dir,
+        eyes_png: &eyes_png,
     };
-    let cause = Cell::new(Cause::None);
+    let failure = Failure::new();
 
     let judge = |shot: &Shot, out: &mut dyn Write| -> Done {
+        let mode = visit.length.mode();
         let options = JudgeOptions {
             name,
             stamp: &stamp,
             client_status: shot.status,
             client_log: &client_log,
             server_log: &server_log,
-            mode: Mode::Ticks,
-            sync: Sync::Synced,
+            mode,
+            sync: def.sync,
             render_path: &shot.render_path,
-            eyes: false,
+            eyes: def.shots == Shots::Eyes,
             check: def.check.is_some(),
             check_needs: def.check.map_or(&[], |c| c.needs),
-            on_work_timings: frames::REPORTED_ON_WORK_TIMINGS,
+            on_work_timings: on_work_timings(def, mode),
+            beam_exposure: def.beam_exposure,
         };
         let judged = frames::judge(&options, out);
+        if judged.as_ref().is_err_and(|exit| exit.status == verdict::VOID) {
+            return judged;
+        }
+        failure.tell();
         if let Some(darken) = def.check.and_then(|c| c.darken) {
             let client_text = fs::read_to_string(&client_log).unwrap_or_default();
             let (display, _) = runs::env_display();
             map_darkened(
                 darken,
                 judged,
-                cause.get(),
+                failure.get(),
                 &options,
                 &client_text,
                 &display,
@@ -491,26 +1029,34 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, out: &mut dyn Write) -> Done
                 out,
             )
         } else {
-            judged
+            judged.and_then(|()| run_gates(def, visit.length, &client_log, out))
         }
     };
 
     gate::run_stamped(
         &stamped,
-        || settle_frame_run(entry, def, &layout),
-        |settled| run_body(&layout, def, &paths, &settled, &cause),
+        || preflight(entry, def, visit, &layout),
+        |ready| run_body(&layout, def, visit, &paths, &ready, &failure),
         judge,
         out,
     )
+    // A stamp that cannot be ended returns before the judge: what the body kept is still told, unless
+    // the run is void.
+    .inspect_err(|exit| {
+        if exit.status != verdict::VOID {
+            failure.tell();
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::run;
-    use crate::run::guards::GUARD_MARGIN;
+    use crate::run::guards::{GUARD_MARGIN, ticks_span};
     use crate::runs::How;
     use std::fmt::Write as _;
+    use std::path::PathBuf;
 
     struct ExpectedRun {
         name: &'static str,
@@ -518,11 +1064,27 @@ mod tests {
     }
 
     #[test]
-    fn all_nineteen_frame_run_definitions_match_their_specification() {
+    fn all_nineteen_check_run_definitions_match_their_specification() {
         let chk = |needs: &'static [&'static str], darken: Option<&'static str>| Some(Check { needs, darken });
+        // A check run is synced, shoots viewpoints, passes the server nothing, does not settle, takes
+        // the judge's on-work timings of its mode, wants no beam exposure and no gates, and no words.
         let row = |name, set, ticks, seats, client_args, check| ExpectedRun {
             name,
-            def: FrameRun { set, ticks, seats, client_args, check },
+            def: FrameRun {
+                set,
+                length: Length::Ticks(ticks),
+                sync: Sync::Synced,
+                shots: Shots::Viewpoints,
+                seats,
+                server_args: &[],
+                client_args,
+                settle: false,
+                on_work: OnWork::ByMode,
+                beam_exposure: false,
+                gates: RunGates::None,
+                arguments: Arguments::None,
+                check,
+            },
         };
         let expected = [
             row("doll-grounded", "doll-grounded", 300, &[&[]], &[], None),
@@ -560,7 +1122,8 @@ mod tests {
             row("coarse-look-32", "coarse-look-32", 1200, &[&[]], &[], None),
         ];
 
-        let frames_in_table: Vec<_> = runs::TABLE.iter().filter(|r| matches!(r.how, How::Frames(_))).collect();
+        let frames_in_table: Vec<_> =
+            runs::TABLE.iter().filter(|r| matches!(r.how, How::Frames(_)) && !r.measures).collect();
         assert_eq!(frames_in_table.len(), expected.len());
 
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("repo root");
@@ -577,15 +1140,29 @@ mod tests {
         }
     }
 
+    /// The arguments of the windowed client of run `name` on its definition's own visit, with the
+    /// files it writes under `/run`.
+    fn client_args_of(name: &str, def: &FrameRun) -> Vec<String> {
+        let (shot_png, viewpoints_dir, eyes_png) = (
+            PathBuf::from(format!("/run/{name}.png")),
+            PathBuf::from(format!("/run/{name}-viewpoints")),
+            PathBuf::from(format!("/run/{name}-eyes.png")),
+        );
+        let paths = RunPaths {
+            name,
+            server_log: Path::new("/run/server.log"),
+            client_log: Path::new("/run/client.log"),
+            shot_png: &shot_png,
+            viewpoints_dir: &viewpoints_dir,
+            eyes_png: &eyes_png,
+        };
+        client_args(def, &visit(name, def, &[]).unwrap(), &paths, "127.0.0.1:7777")
+    }
+
     #[test]
     fn client_args_match_expected_flags() {
         assert_eq!(
-            client_args(
-                &GLOW_BEAM_OWN_COARSE,
-                Path::new("/run/glow-beam-own-coarse.png"),
-                Path::new("/run/glow-beam-own-coarse-viewpoints"),
-                "127.0.0.1:7777",
-            ),
+            client_args_of("glow-beam-own-coarse", &GLOW_BEAM_OWN_COARSE),
             vec![
                 "--ui-clicks",
                 "trust",
@@ -602,12 +1179,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            client_args(
-                &DARKENED_ACTORS,
-                Path::new("/run/darkened-actors.png"),
-                Path::new("/run/darkened-actors-viewpoints"),
-                "127.0.0.1:7777",
-            ),
+            client_args_of("darkened-actors", &DARKENED_ACTORS),
             vec![
                 "--ui-clicks",
                 "trust",
@@ -628,7 +1200,7 @@ mod tests {
     #[test]
     fn dispatch_refuses_script_runs_and_extra_arguments() {
         let mut out = Vec::new();
-        assert_eq!(run::dispatch(&["frame"], &mut out).unwrap_err().status, 2);
+        assert_eq!(run::dispatch(&["world"], &mut out).unwrap_err().status, 2);
         assert_eq!(run::dispatch(&["doll-grounded", "extra"], &mut out).unwrap_err().status, 2);
     }
 
@@ -643,25 +1215,325 @@ mod tests {
             check_settle_frames: 120,
         };
 
-        let unchecked = compute_guards(&DOLL_GROUNDED, client, server, view);
-        let checked = compute_guards(&GLOW, client, server, view);
+        let guards = |def: &FrameRun| compute_guards(def, def.length, client, server, view);
+        let unchecked = guards(&DOLL_GROUNDED);
+        let checked = guards(&GLOW);
         assert_eq!(checked.client.checked_sub(unchecked.client), Some(SLOWEST_DRAWN_FRAME * 480));
 
         // 0, 1 and 2 seats: server guard is always at least client guard even when idle_timeout < visit_timeout.
         for def in [&SKY_DAY, &GLOW, &GLOW_BEAM] {
-            let g = compute_guards(def, client, server, view);
+            let g = guards(def);
             assert!(g.server >= g.client, "server guard {:?} < client guard {:?} for {}", g.server, g.client, def.set);
         }
 
-        // Exact formula for 2 seats (glow-beam).
-        let stay = view.viewpoint_span(GLOW_BEAM.ticks, server.tick_hz) + SLOWEST_DRAWN_FRAME * 480;
-        let g2 = compute_guards(&GLOW_BEAM, client, server, view);
+        // Exact formula for 2 seats (glow-beam): each seat's join, then the whole visit, which waits
+        // twice, on top of its stay of ticks, camera path and light check.
+        let stay = view.visit_stay(GLOW_BEAM.length.ticks().unwrap(), server.tick_hz) + SLOWEST_DRAWN_FRAME * 480;
+        let g2 = guards(&GLOW_BEAM);
+        assert_eq!(g2.client, client.visit_timeout * 2 + stay + GUARD_MARGIN);
         let expected_server = client.visit_timeout * 2
-            + (client.visit_timeout + stay)
+            + (client.visit_timeout * 2 + stay)
             + process::DEFAULT_GRACE
             + server.idle_timeout
             + GUARD_MARGIN;
         assert_eq!(g2.server, expected_server);
+    }
+
+    #[test]
+    fn a_visit_guard_counts_its_waits_and_a_settled_one_two_more() {
+        let t = Duration::from_secs(30);
+        let client = ClientTiming { visit_ticks: 20, visit_timeout: t };
+        let server = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) };
+        let view = ViewTiming {
+            camera_path: Duration::from_millis(13_500),
+            measure_span: None,
+            viewpoints: 4,
+            check_settle_frames: 120,
+        };
+        let guards = |def: &FrameRun| compute_guards(def, def.length, client, server, view);
+
+        let eyes = guards(&FRAME_EYES);
+        let stay = ticks_span(600, server.tick_hz) + view.camera_path;
+        assert_eq!(eyes.client, t * 2 + stay + GUARD_MARGIN);
+
+        let build = guards(&FRAME_BUILD);
+        assert_eq!(build.client.checked_sub(eyes.client), Some(t * 2), "a settled visit waits twice more");
+        assert_eq!(build.seat_join, eyes.seat_join, "a seat's settle happens while the run holds it");
+
+        // A longer visit asked for moves the guard by the ticks it adds.
+        let longer = compute_guards(&FRAME_EYES, Length::Ticks(900), client, server, view);
+        assert_eq!(longer.client.checked_sub(eyes.client), Some(ticks_span(300, server.tick_hz)));
+
+        for def in [&FRAME, &DIG, &FRAME_PLAYERS, &FRAME_EYES, &FRAME_BUILD, &FRAME_BEAM_NIGHT] {
+            let g = guards(def);
+            assert!(g.server >= g.client, "server guard {:?} < client guard {:?} for {}", g.server, g.client, def.set);
+        }
+    }
+
+    #[test]
+    fn window_mode_guard_and_refusal() {
+        let t = Duration::from_secs(30);
+        let client = ClientTiming { visit_ticks: 20, visit_timeout: t };
+        let server = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) };
+        let measured = ViewTiming {
+            camera_path: Duration::from_millis(13_500),
+            measure_span: Some(Duration::from_secs(25)),
+            viewpoints: 4,
+            check_settle_frames: 0,
+        };
+        let guards = compute_guards(&CROWD, Length::Window, client, server, measured);
+        let stay = ticks_span(client.visit_ticks, server.tick_hz) + measured.camera_path + Duration::from_secs(25);
+        assert_eq!(guards.client, t * 2 + stay + GUARD_MARGIN, "no constant of a window's own");
+        assert!(guards.server >= guards.client);
+
+        assert!(require_measured_viewpoint("trial-actors", Length::Window, &measured).is_ok());
+        let unmeasured = ViewTiming { measure_span: None, ..measured };
+        let refused = require_measured_viewpoint("base", Length::Window, &unmeasured).unwrap_err();
+        assert_eq!(refused.status, 1);
+        assert_eq!(refused.said.as_deref(), Some("base has no measured viewpoint, so a window run of it never ends"));
+        assert!(
+            require_measured_viewpoint("base", Length::Ticks(600), &unmeasured).is_ok(),
+            "a ticks run ends on its ticks"
+        );
+    }
+
+    /// The measured definitions, as the shell's words for them.
+    #[derive(Debug, PartialEq)]
+    struct Spelled {
+        set: &'static str,
+        length: Length,
+        sync: Sync,
+        shots: Shots,
+        seats: Vec<String>,
+        server_args: String,
+        client_args: String,
+        settle: bool,
+        on_work: OnWork,
+        beam_exposure: bool,
+        gates: RunGates,
+        arguments: Arguments,
+        check: Option<Check>,
+    }
+
+    impl Spelled {
+        fn of(def: &FrameRun) -> Self {
+            Self {
+                set: def.set,
+                length: def.length,
+                sync: def.sync,
+                shots: def.shots,
+                seats: def.seats.iter().map(|seat| seat.join(" ")).collect(),
+                server_args: def.server_args.join(" "),
+                client_args: def.client_args.join(" "),
+                settle: def.settle,
+                on_work: def.on_work,
+                beam_exposure: def.beam_exposure,
+                gates: def.gates,
+                arguments: def.arguments,
+                check: def.check,
+            }
+        }
+
+        /// A standing visit on `set` with the defaults, which the rows below depart from.
+        fn standing(set: &'static str) -> Self {
+            Self {
+                set,
+                length: Length::Ticks(600),
+                sync: Sync::Synced,
+                shots: Shots::Viewpoints,
+                seats: Vec::new(),
+                server_args: String::new(),
+                client_args: String::new(),
+                settle: false,
+                on_work: OnWork::ByMode,
+                beam_exposure: false,
+                gates: RunGates::None,
+                arguments: Arguments::None,
+                check: None,
+            }
+        }
+    }
+
+    /// The seven seats' words, as the shell once spelled them.
+    const SHELL_SEATS: [&str; 7] = [
+        "--hold forward,turn-left --pace 0.3",
+        "--hold right,turn-left --pace 0.3",
+        "--hold back,turn-right --pace 0.3",
+        "--hold jump",
+        "--place-every 21 --break-every 30",
+        "--place-every 24 --break-every 33",
+        "--place-every 27 --break-every 39",
+    ];
+
+    fn shell_seats(each: impl Fn(usize, &str) -> String) -> Vec<String> {
+        SHELL_SEATS.iter().enumerate().map(|(index, seat)| each(index, seat)).collect()
+    }
+
+    #[test]
+    fn all_measured_frame_run_definitions_match_their_specification() {
+        let players = |set| Spelled {
+            sync: Sync::Unsynced,
+            seats: shell_seats(|_, seat| seat.to_owned()),
+            ..Spelled::standing(set)
+        };
+        let eyes = |set| Spelled { shots: Shots::Eyes, ..players(set) };
+        let builder = "--place-every 21 --break-every 30";
+        let beam = |set, hand: &str| Spelled {
+            client_args: format!("--hand {hand} {builder}"),
+            beam_exposure: true,
+            ..eyes(set)
+        };
+        let beams = |set| Spelled { seats: shell_seats(|_, seat| format!("{seat} --hand 1")), ..beam(set, "1") };
+        let expected = [
+            ("frame", Spelled { arguments: Arguments::TicksSet, ..Spelled::standing("base") }),
+            (
+                "dig",
+                Spelled {
+                    client_args: "--break-every 6 --place-every 10".into(),
+                    gates: RunGates::BuildsAsked,
+                    arguments: Arguments::Ticks,
+                    ..Spelled::standing("base")
+                },
+            ),
+            (
+                "frame-unsynced",
+                Spelled { sync: Sync::Unsynced, arguments: Arguments::TicksOrSet, ..Spelled::standing("base") },
+            ),
+            (
+                "crowd",
+                Spelled {
+                    length: Length::Window,
+                    sync: Sync::Unsynced,
+                    arguments: Arguments::Actors,
+                    ..Spelled::standing("trial-actors")
+                },
+            ),
+            ("frame-players", players("frame-players")),
+            ("frame-eyes", Spelled { client_args: builder.into(), ..eyes("frame-eyes") }),
+            (
+                "frame-walk",
+                Spelled {
+                    client_args: "--hold forward,turn-left --pace 0.3".into(),
+                    gates: RunGates::Walk,
+                    ..eyes("frame-eyes")
+                },
+            ),
+            (
+                "frame-build",
+                Spelled {
+                    seats: shell_seats(|index, seat| {
+                        format!("{seat} --latency-ms 50 --loss-permille 20 --seed {} --settle", index + 3)
+                    }),
+                    server_args: "--link-latency-ms 50 --link-loss-permille 20 --link-seed 1".into(),
+                    client_args:
+                        "--latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Build,
+                    ..eyes("frame-eyes")
+                },
+            ),
+            (
+                "frame-beam-night",
+                Spelled {
+                    seats: vec![String::new()],
+                    client_args: "--hand 1".into(),
+                    beam_exposure: true,
+                    ..Spelled::standing("glow")
+                },
+            ),
+            ("frame-beam", beam("frame-eyes", "1")),
+            ("frame-beam-glow", beam("frame-eyes", "0")),
+            ("frame-beam-near", beam("frame-eyes-near", "1")),
+            ("frame-beam-glow-near", beam("frame-eyes-near", "0")),
+            ("frame-beams", beams("frame-eyes")),
+            ("frame-beams-coarse", beams("frame-eyes-coarse")),
+        ];
+
+        let measured_frames: Vec<_> =
+            runs::TABLE.iter().filter(|run| matches!(run.how, How::Frames(_)) && run.measures).collect();
+        assert_eq!(measured_frames.len(), expected.len());
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("repo root");
+        for (name, spelled) in expected {
+            let entry = runs::find(name).unwrap_or_else(|| panic!("missing table entry {name}"));
+            assert!(entry.measures && entry.drawn && !entry.recorded, "{name} is a drawn, unrecorded measurement");
+            let How::Frames(def) = entry.how else { panic!("{name} must be How::Frames") };
+            assert_eq!(Spelled::of(def), spelled, "definition mismatch for {name}");
+            let content_file = repo_root.join("content/sets").join(format!("{}.content.ts", def.set));
+            assert!(content_file.is_file(), "missing content set file {}", content_file.display());
+        }
+    }
+
+    #[test]
+    fn measured_client_arguments_follow_the_shells_words_in_the_harness_order() {
+        assert_eq!(
+            client_args_of("frame-build", &FRAME_BUILD).join(" "),
+            "--ui-clicks trust --shot /run/frame-build.png --eyes /run/frame-build-eyes.png \
+             --latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30 \
+             --ticks 600 127.0.0.1:7777"
+        );
+        assert_eq!(
+            client_args_of("dig", &DIG).join(" "),
+            "--ui-clicks trust --shot /run/dig.png --viewpoint-shots /run/dig-viewpoints \
+             --break-every 6 --place-every 10 --ticks 600 127.0.0.1:7777"
+        );
+    }
+
+    #[test]
+    fn run_arguments_resolve_or_refuse() {
+        let resolved = |name: &str, words: &[&str]| {
+            let entry = runs::find(name).unwrap();
+            let How::Frames(def) = entry.how else { panic!("{name} must be How::Frames") };
+            visit(name, def, words)
+        };
+        let visit_of = |set: &str, ticks: u64| Visit {
+            set: set.to_owned(),
+            length: Length::Ticks(ticks),
+            extra_client_args: vec![],
+        };
+        let window_of = |set: &str, extra: &[&str]| Visit {
+            set: set.to_owned(),
+            length: Length::Window,
+            extra_client_args: extra.iter().map(|&arg| arg.to_owned()).collect(),
+        };
+        assert_eq!(resolved("frame-unsynced", &[]).unwrap(), visit_of("base", 600));
+        assert_eq!(resolved("frame-unsynced", &["300"]).unwrap(), visit_of("base", 300));
+        assert_eq!(resolved("frame-unsynced", &["trial-view-64"]).unwrap(), window_of("trial-view-64", &[]));
+        assert_eq!(resolved("crowd", &[]).unwrap(), window_of("trial-actors", &[]));
+        assert_eq!(resolved("crowd", &["30"]).unwrap(), window_of("trial-actors", &["--actors", "30"]));
+        assert_eq!(resolved("crowd", &["0"]).unwrap(), window_of("trial-actors", &["--actors", "0"]));
+        assert_eq!(resolved("frame", &[]).unwrap(), visit_of("base", 600));
+        assert_eq!(resolved("frame", &["300"]).unwrap(), visit_of("base", 300));
+        assert_eq!(resolved("frame", &["300", "glow"]).unwrap(), visit_of("glow", 300));
+        assert_eq!(resolved("dig", &["900"]).unwrap(), visit_of("base", 900));
+        assert_eq!(resolved("frame-players", &[]).unwrap(), visit_of("frame-players", 600));
+        assert_eq!(resolved("frame-beams", &[]).unwrap(), visit_of("frame-eyes", 600));
+
+        for (name, words) in [
+            ("frame", &["x"][..]),
+            ("frame", &[""]),
+            ("frame", &["0"]),
+            ("frame", &["-1"]),
+            ("frame", &["+5"]),
+            ("frame", &["300", ""]),
+            ("frame", &["1", "a", "b"]),
+            ("dig", &["900", "x"]),
+            ("dig", &[""]),
+            ("frame-players", &["extra"]),
+            ("frame-build", &["300"]),
+            ("frame-unsynced", &[""]),
+            ("frame-unsynced", &["0"]),
+            ("frame-unsynced", &["300", "base"]),
+            ("crowd", &["x"]),
+            ("crowd", &[""]),
+            ("crowd", &["+5"]),
+            ("crowd", &["4294967296"]),
+            ("crowd", &["1", "2"]),
+        ] {
+            let said = resolved(name, words).unwrap_err();
+            assert_eq!(said.status, 2, "{name} {words:?} must be refused with usage");
+            assert!(said.said.unwrap().starts_with(&format!("usage: harness run {name}")), "{name} {words:?}");
+        }
     }
 
     fn valid_darkened_log(extra: &str) -> String {
@@ -709,6 +1581,7 @@ mod tests {
             check: true,
             check_needs: &[],
             on_work_timings: frames::REPORTED_ON_WORK_TIMINGS,
+            beam_exposure: false,
         }
     }
 

@@ -1,8 +1,9 @@
 //! What a scripted player's walk and predicted builds came to over a visit, for the runs that judge
-//! the cost of walking and building predicted (`scripts/frame-players.sh` `walk` and `eyes`, and
-//! `tools/harness/src/{report,frames}.rs`). Observed inside `CoreApi` from the server's own words on the player and
-//! formatted behind the C API (`mork_core_walk_report`, `mork_core_builds_report`) so that moving-phase
-//! deltas come directly from `MorkPredictionCounts::since`, distance and moving speed from
+//! the cost of walking and building predicted (`frame-walk`, `frame-eyes` and `frame-build` in
+//! `tools/harness/src/run/frame_run.rs`, which `tools/harness/src/{report,frame_gates,frames}.rs` read).
+//! Observed inside `CoreApi` from the server's own words on the player and formatted behind the C
+//! API (`mork_core_walk_report`, `mork_core_builds_report`) so that moving-phase deltas come
+//! directly from `MorkPredictionCounts::since`, distance and moving speed from
 //! `predict::evidence`, and build rollups from `MorkBuildCounts::rollup` (`D-EXHBTKQYWWCHTYMC`,
 //! `D-GFA2WEPZTFD5MWA7`).
 
@@ -292,10 +293,9 @@ fn write_counts(out: &mut impl fmt::Write, part: &MorkPredictionCounts) -> fmt::
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-    use std::process::Command;
-
     use mork_core::predict::{DENIED_REASONS, MorkBuildCounts};
+    use mork_harness::frame_gates;
+    use mork_harness::report::{ClientReport, WalkCounts, WalkMoving};
 
     use super::*;
 
@@ -477,54 +477,20 @@ mod tests {
         assert!(builds.len() < MORK_BUILDS_REPORT_BYTES, "builds len {}", builds.len());
     }
 
-    fn workspace_root() -> &'static Path {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("capi sits under the workspace root")
+    /// The walk gate's verdict on a visit whose client printed `walk`, then `timings`: a walk of a
+    /// visit of 600 ticks, whose replays must be at least a tenth of them.
+    fn walk_gate(walk: &str, timings: &str) -> Result<(), String> {
+        let report = ClientReport::read(&format!("{walk}{timings}")).expect("the harness reads the walk report");
+        frame_gates::walk(&report, 60, 1.0)
     }
 
-    /// Runs `frames_walk_gates` from `scripts/frame-players.sh` on `log_body` and returns `(ok, output)`.
-    fn run_frames_walk_gates(log_body: &str, least_metres: u32, least_counts: u32) -> (bool, String) {
-        let root = workspace_root();
-        let script = root.join("scripts/frame-players.sh");
-        let output = Command::new("bash")
-            .arg("-euc")
-            .arg(
-                r#"
-                log=$(mktemp)
-                trap 'rm -f "$log"' EXIT
-                cat > "$log"
-                . "$1"
-                frames_client_log=$log
-                frames_walk_path_least_metres=$2
-                frames_walk_least=$3
-                frames_walk_gates
-                "#,
-            )
-            .arg(root.join("scripts/walk-report-agreement"))
-            .arg(&script)
-            .arg(least_metres.to_string())
-            .arg(least_counts.to_string())
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                use std::io::Write as _;
-                child.stdin.take().expect("piped stdin").write_all(log_body.as_bytes())?;
-                child.wait_with_output()
-            })
-            .expect("bash runs frames_walk_gates");
-        let combined =
-            format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        (output.status.success(), combined)
-    }
-
-    /// Agreement: `capi/src/walk_report.rs` ↔ `scripts/frame-players.sh#frames_walk_gates`.
+    /// Agreement: `capi/src/walk_report.rs` ↔ `tools/harness/src/frame_gates.rs#walk`.
     #[test]
-    fn walk_report_text_satisfies_frames_walk_gates() {
+    fn walk_report_text_satisfies_the_walk_gate() {
         let timings = "\
-timing pump [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
-timing actors-script [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
-timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
+timing pump [wall]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 80 counted
+timing actors-script [wall]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 80 counted
+timing frame [wall]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 80 counted
 ";
         let mut report = WalkReport::new();
         let mut pred = MorkPrediction {
@@ -535,15 +501,13 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
         pred.counts = MorkPredictionCounts { eligible: 80, comparable: 75, steps: 95, ..Default::default() };
         report.observe(MorkConnState::Connected, MorkSessionState::Open, &word(2, 3.5, 4.0), &pred);
 
-        let passing_log = format!("{}{}", walk_string(&report), timings);
-        let (ok, out) = run_frames_walk_gates(&passing_log, 1, 60);
-        assert!(ok, "frames_walk_gates rejected valid walk report:\n{out}");
+        assert_eq!(walk_gate(&walk_string(&report), timings), Ok(()), "the gate rejected a valid walk report");
 
         // An idle report must fail on path distance.
         let mut idle = WalkReport::new();
         idle.observe(MorkConnState::Connected, MorkSessionState::Open, &word(1, 0.0, 0.0), &pred);
-        let (ok, out) = run_frames_walk_gates(&format!("{}{}", walk_string(&idle), timings), 1, 60);
-        assert!(!ok && out.contains("stood still"), "idle walk must fail path gate:\n{out}");
+        let said = walk_gate(&walk_string(&idle), timings).unwrap_err();
+        assert!(said.contains("stood still"), "idle walk must fail path gate: {said}");
 
         // A walk with too few comparable replays must fail on comparable.
         let mut sparse = WalkReport::new();
@@ -554,8 +518,8 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
         sparse.observe(MorkConnState::Connected, MorkSessionState::Open, &word(1, 0.0, 0.0), &low);
         low.counts = MorkPredictionCounts { eligible: 10, comparable: 10, steps: 100, ..Default::default() };
         sparse.observe(MorkConnState::Connected, MorkSessionState::Open, &word(2, 3.5, 4.0), &low);
-        let (ok, out) = run_frames_walk_gates(&format!("{}{}", walk_string(&sparse), timings), 1, 60);
-        assert!(!ok && out.contains("comparable"), "sparse walk must fail comparable gate:\n{out}");
+        let said = walk_gate(&walk_string(&sparse), timings).unwrap_err();
+        assert!(said.contains("comparable"), "sparse walk must fail comparable gate: {said}");
 
         // A walk with too few steps must fail on steps.
         let mut few_steps = WalkReport::new();
@@ -566,8 +530,61 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
         few_steps.observe(MorkConnState::Connected, MorkSessionState::Open, &word(1, 0.0, 0.0), &low_steps);
         low_steps.counts = MorkPredictionCounts { eligible: 100, comparable: 100, steps: 20, ..Default::default() };
         few_steps.observe(MorkConnState::Connected, MorkSessionState::Open, &word(2, 3.5, 4.0), &low_steps);
-        let (ok, out) = run_frames_walk_gates(&format!("{}{}", walk_string(&few_steps), timings), 1, 60);
-        assert!(!ok && out.contains("steps"), "few-steps walk must fail steps gate:\n{out}");
+        let said = walk_gate(&walk_string(&few_steps), timings).unwrap_err();
+        assert!(said.contains("steps"), "few-steps walk must fail steps gate: {said}");
+    }
+
+    /// The prediction counts of a moving word, each a different one, so a swapped field shows.
+    fn walked_prediction_counts() -> MorkPredictionCounts {
+        MorkPredictionCounts {
+            eligible: 1,
+            comparable: 2,
+            corrections: 3,
+            corrections_on_wire: 4,
+            state_corrections: 5,
+            unmatched_unshown: 6,
+            unmatched_overtaken: 7,
+            stalls: 8,
+            fallbacks_entered: 9,
+            fallbacks_exited: 10,
+            fallback_jumps: 11,
+            ring_overflows: 12,
+            holes: 13,
+            fenced: 14,
+            too_far: 15,
+            refusals: 16,
+            seeds: 17,
+            resets: 18,
+            steps: 19,
+            steps_high_water: 20,
+            distance_max: 0.25,
+            ..Default::default()
+        }
+    }
+
+    /// The counts the harness reads of `walked_prediction_counts`.
+    fn walked_counts() -> WalkCounts {
+        WalkCounts {
+            eligible: 1,
+            comparable: 2,
+            corrected: 3,
+            corrected_on_wire: 4,
+            corrected_state_only: 5,
+            unmatched_unshown: 6,
+            unmatched_overtaken: 7,
+            stalls: 8,
+            fallbacks_entered: 9,
+            fallbacks_left: 10,
+            fallback_jumps: 11,
+            ring_overflows: 12,
+            holes: 13,
+            fenced: 14,
+            too_far: 15,
+            refusals: 16,
+            seeds: 17,
+            resets: 18,
+            steps: 19,
+        }
     }
 
     /// Agreement: `core/src/predict/builds.rs#BuildReportLine` (and `capi/src/walk_report.rs`) ↔
@@ -599,6 +616,15 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
             ..Default::default()
         };
         report.observe(MorkConnState::Connected, MorkSessionState::Open, &word(1, 0.0, 0.0), &pred);
+        // A second word, moving, in which every count the walk reports is a different one.
+        let walked = MorkPrediction {
+            counts: walked_prediction_counts(),
+            rtt_ns: 40 * NANOS_PER_MILLI,
+            lead_ticks: 3,
+            clipped: 2,
+            ..pred
+        };
+        report.observe(MorkConnState::Connected, MorkSessionState::Open, &word(2, 3.5, 4.0), &walked);
 
         let walk_text = walk_string(&report);
         let builds_text = builds_string(&report);
@@ -606,8 +632,21 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
 
         let parsed = mork_harness::report::ClientReport::read(&log_body)
             .expect("harness report reader must parse walk and builds report lines");
-        assert_eq!(parsed.walk_moving.as_deref(), walk_text.lines().next());
-        assert_eq!(parsed.walk_stationary.as_deref(), walk_text.lines().nth(1));
+        assert_eq!(
+            parsed.walk_moving,
+            Some(WalkMoving {
+                path_m: 3.5,
+                ticks: 1,
+                words: 1,
+                counts: walked_counts(),
+                steps_at_most: 20,
+                largest_correction_m: 0.25,
+                rtt_ms: 40,
+                lead_ticks: 3,
+                clipped: 2,
+            })
+        );
+        assert_eq!(parsed.walk_stationary, Some(WalkCounts::default()));
         let builds = parsed.builds_predicted.as_ref().expect("builds predicted line parsed");
         assert_eq!(
             builds,
@@ -636,42 +675,16 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
         );
     }
 
-    fn run_frames_build_gates(log: &str) -> (bool, String) {
-        let root = workspace_root();
-        let output = Command::new("bash")
-            .arg("-euc")
-            .arg(
-                r#"
-                tmp=$(mktemp)
-                trap 'rm -f "$tmp"' EXIT
-                cat > "$tmp"
-                . "$1/scripts/env.sh"
-                . "$1/scripts/frame-players.sh"
-                frames_client_log=$tmp
-                frames_build_gates
-                "#,
-            )
-            .arg(root.join("scripts/frames-build-gates-agreement"))
-            .arg(root)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                use std::io::Write as _;
-                child.stdin.take().expect("piped stdin").write_all(log.as_bytes())?;
-                child.wait_with_output()
-            })
-            .expect("bash runs frames_build_gates");
-        let combined =
-            format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        (output.status.success(), combined)
+    /// The build gate's verdict on a visit whose client printed `builds`.
+    fn build_gate(builds: &str) -> Result<(), String> {
+        let report = ClientReport::read(builds).expect("the harness reads the builds report");
+        frame_gates::build(&report)
     }
 
     /// Agreement: `core/src/predict/builds.rs#BuildReportLine` (and `capi/src/walk_report.rs`) ↔
-    /// `scripts/frame-players.sh#frames_build_gates`.
+    /// `tools/harness/src/frame_gates.rs#build`.
     #[test]
-    fn builds_report_line_satisfies_frames_build_gates() {
+    fn builds_report_line_satisfies_the_build_gate() {
         let format_counts = |builds: MorkBuildCounts| {
             let mut report = WalkReport::new();
             let pred = MorkPrediction { builds, ..Default::default() };
@@ -698,19 +711,18 @@ timing frame [wall]: p50 10..20 us, p99 30..40 us, max 50 us, 80 counted
                 .contains("7 unjudged (1 fallback / 2 unready / 1 crowded / 1 full-frame / 1 no-slot / 1 table-full)"),
             "builds report line missing unjudged causes: {active_line}"
         );
-        let (ok, out) = run_frames_build_gates(&active_line);
-        assert!(ok, "active predicted builds should pass frames_build_gates:\n{out}");
+        assert_eq!(build_gate(&active_line), Ok(()), "active predicted builds should pass the build gate");
 
         let no_predicted = MorkBuildCounts { judged_landed: 0, ..active };
-        let (ok, out) = run_frames_build_gates(&format_counts(no_predicted));
-        assert!(!ok && out.contains("predicted 0 builds"), "zero predicted builds must fail:\n{out}");
+        let said = build_gate(&format_counts(no_predicted)).unwrap_err();
+        assert!(said.contains("predicted 0 builds"), "zero predicted builds must fail: {said}");
 
         let no_outcomes = MorkBuildCounts { outcomes_landed: 0, ..active };
-        let (ok, out) = run_frames_build_gates(&format_counts(no_outcomes));
-        assert!(!ok && out.contains("0 build outcomes land"), "zero landed outcomes must fail:\n{out}");
+        let said = build_gate(&format_counts(no_outcomes)).unwrap_err();
+        assert!(said.contains("0 build outcomes land"), "zero landed outcomes must fail: {said}");
 
         let no_overlays = MorkBuildCounts { overlay_jobs: 0, ..active };
-        let (ok, out) = run_frames_build_gates(&format_counts(no_overlays));
-        assert!(!ok && out.contains("0 overlay jobs"), "zero overlay jobs must fail:\n{out}");
+        let said = build_gate(&format_counts(no_overlays)).unwrap_err();
+        assert!(said.contains("0 overlay jobs"), "zero overlay jobs must fail: {said}");
     }
 }

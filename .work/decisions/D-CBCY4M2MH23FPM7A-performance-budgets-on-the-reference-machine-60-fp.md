@@ -8,7 +8,7 @@ read_if:
 refs:
   - capi/src/state.rs#pump
   - capi/src/timings.rs
-  - scripts/frame.sh
+  - tools/harness/src/run/frame_run.rs
   - core/src/thread_cpu.rs#used
   - server/src/stats.rs#ServerStats
   - server/tests/support/mod.rs#assert_tick_budget
@@ -16,7 +16,7 @@ refs:
   - tools/harness/trials.json
   - tools/harness/src/trial/plan.rs#parse_round
   - tools/harness/src/trial/plan.rs#budget_for
-  - scripts/frame-players.sh
+  - tools/harness/src/run/frame_run.rs#FRAME_PLAYERS
   - tools/harness/src/trial/logs.rs#own_first_frame
 ---
 

@@ -4,7 +4,7 @@ read_if:
   - you measure startup or a first frame on rob1
   - a run on rob1 is seconds slower than expected at its start
 refs:
-  - scripts/frame.sh
+  - tools/harness/src/run/frame_run.rs#FRAME
 ---
 
 # L-QJRSJPSAI3AV32QW rob1's Radeon suspends after 5 s idle and a cold GL context then takes about 4.2 s

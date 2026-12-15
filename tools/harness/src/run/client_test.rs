@@ -13,10 +13,14 @@ use crate::layout::{DATA_SUFFIX, Layout, PLAYER_SUFFIX, Variant, wine_command, w
 use crate::process::{DEFAULT_GRACE, Process, Supervisor, WaitOutcome, read_log};
 use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, server_span,
-    ticks_span, visit_span,
+    ticks_span, visit_span, visit_waits,
 };
 use crate::server::{DataDir, Player, SEATED_TICKS, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions};
 use crate::{Done, Exit};
+
+/// The waits of a headless client's whole visit: it joins, listens for its ticks, then leaves. A
+/// client that only joins (crashed, killed or held seated) waits once.
+const VISIT_WAITS: u32 = visit_waits(false);
 
 /// Short visit length passed via `--ticks` for the session lifecycle checks.
 const VISIT_TICKS: u64 = 10;
@@ -39,19 +43,19 @@ struct ContentSet {
 }
 
 fn single_visit_server_guard(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
-    let span = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    let span = visit_span(VISIT_WAITS, client.visit_timeout, ticks_span(ticks, server.tick_hz));
     server_guard(&[span], server.idle_timeout)
 }
 
 fn fetched_server_guard(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
-    let span = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    let span = visit_span(VISIT_WAITS, client.visit_timeout, ticks_span(ticks, server.tick_hz));
     server_guard(&[span, span], server.idle_timeout)
 }
 
 fn abrupt_server_span(server: ServerTiming, client: ClientTiming, ticks: u64) -> Duration {
     let crash = visit_span(1, client.visit_timeout, Duration::ZERO);
     let killed = visit_span(1, client.visit_timeout, Duration::ZERO);
-    let survivor = visit_span(1, client.visit_timeout, ticks_span(ticks, server.tick_hz));
+    let survivor = visit_span(VISIT_WAITS, client.visit_timeout, ticks_span(ticks, server.tick_hz));
     server_span(&[crash, killed, survivor], server.idle_timeout)
 }
 
@@ -67,8 +71,8 @@ fn full_server_guard(
     ticks: u64,
 ) -> Duration {
     let seated = visit_span(1, client.visit_timeout, Duration::ZERO);
-    let unseated = visit_span(1, client.visit_timeout, ticks_span(ticks, full.tick_hz));
-    let changed_client = visit_span(1, client.visit_timeout, ticks_span(ticks, changed.tick_hz));
+    let unseated = visit_span(VISIT_WAITS, client.visit_timeout, ticks_span(ticks, full.tick_hz));
+    let changed_client = visit_span(VISIT_WAITS, client.visit_timeout, ticks_span(ticks, changed.tick_hz));
     let abrupt_span = abrupt_server_span(abrupt, client, ticks);
     // Full stays up across scenarios 8-10, so its span covers the two inner server starts and
     // changed_server's stop grace in addition to the spanned visits; scenario 9 makes no join
@@ -119,6 +123,7 @@ impl Context<'_> {
                 listen,
                 data: DataDir::Provided(data),
                 guard,
+                extra_args: &[],
             },
         )
     }
@@ -184,8 +189,11 @@ impl Context<'_> {
     ) -> Result<(String, Option<String>, PathBuf), Exit> {
         let server_content = self.content(server_set)?;
         let client_content = self.content(client_set)?;
-        let c_guard =
-            client_guard(1, client_content.client.visit_timeout, ticks_span(ticks, server_content.server.tick_hz));
+        let c_guard = client_guard(
+            VISIT_WAITS,
+            client_content.client.visit_timeout,
+            ticks_span(ticks, server_content.server.tick_hz),
+        );
         let s_guard = single_visit_server_guard(server_content.server, client_content.client, ticks);
         let server = self.start_server(name, 1, &server_content.path, "127.0.0.1:0", s_guard)?;
         let addr = server.address().to_owned();
@@ -283,8 +291,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     if variant == Variant::Windows {
         let server_set = ctx.content("test")?;
         let client_set = ctx.content("test-short-view-distance")?;
-        let c_guard =
-            client_guard(1, client_set.client.visit_timeout, ticks_span(VISIT_TICKS, server_set.server.tick_hz));
+        let c_guard = client_guard(
+            VISIT_WAITS,
+            client_set.client.visit_timeout,
+            ticks_span(VISIT_TICKS, server_set.server.tick_hz),
+        );
         let s_guard = single_visit_server_guard(server_set.server, client_set.client, VISIT_TICKS);
         let appdata = ctx.run_dir.join("benutzer-äö-日本");
         fs::create_dir_all(&appdata)?;
@@ -328,7 +339,7 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     let fetched_server_set = ctx.content("test-skewed")?;
     let fetched_client_set = ctx.content("test-short-view-distance")?;
     let fetched_visit_guard = client_guard(
-        1,
+        VISIT_WAITS,
         fetched_client_set.client.visit_timeout,
         ticks_span(VISIT_TICKS, fetched_server_set.server.tick_hz),
     );
@@ -383,8 +394,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     let full_set = ctx.content("test-one-seat")?;
     let full_client_set = ctx.content("test-short-view-distance")?;
     let seated_join_guard = client_guard(1, full_client_set.client.visit_timeout, Duration::ZERO);
-    let unseated_guard =
-        client_guard(1, full_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, full_set.server.tick_hz));
+    let unseated_guard = client_guard(
+        VISIT_WAITS,
+        full_client_set.client.visit_timeout,
+        ticks_span(VISIT_TICKS, full_set.server.tick_hz),
+    );
     let full_guard = full_server_guard(
         full_set.server,
         ctx.content("test")?.server,
@@ -430,8 +444,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     // 8. Changed server key on the trusted address is refused with both keys shown.
     let changed_set = ctx.content("test")?;
     let changed_client_set = ctx.content("test-short-view-distance")?;
-    let changed_client_guard =
-        client_guard(1, changed_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, changed_set.server.tick_hz));
+    let changed_client_guard = client_guard(
+        VISIT_WAITS,
+        changed_client_set.client.visit_timeout,
+        ticks_span(VISIT_TICKS, changed_set.server.tick_hz),
+    );
     // Stopped explicitly after the refused join; never waited on in Server::end.
     let changed_server = ctx.start_server("changed", 1, &changed_set.path, &trusted_addr, Duration::ZERO)?;
     let changed_addr = changed_server.address().to_owned();
@@ -505,8 +522,11 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     let abrupt_client_set = ctx.content("test-short-view-distance")?;
     let crash_guard = client_guard(1, abrupt_client_set.client.visit_timeout, Duration::ZERO);
     let killed_join_guard = client_guard(1, abrupt_client_set.client.visit_timeout, Duration::ZERO);
-    let survivor_guard =
-        client_guard(1, abrupt_client_set.client.visit_timeout, ticks_span(VISIT_TICKS, abrupt_set.server.tick_hz));
+    let survivor_guard = client_guard(
+        VISIT_WAITS,
+        abrupt_client_set.client.visit_timeout,
+        ticks_span(VISIT_TICKS, abrupt_set.server.tick_hz),
+    );
     let abrupt_guard = abrupt_server_guard(abrupt_set.server, abrupt_client_set.client, VISIT_TICKS);
 
     let crash_log = ctx.run_dir.join("crash.log");
@@ -575,12 +595,13 @@ mod tests {
         let standard = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(10) };
         let short_idle = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) };
 
-        assert_eq!(single_visit_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(70_334));
-        assert_eq!(fetched_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(100_668));
-        assert_eq!(abrupt_server_guard(short_idle, client, VISIT_TICKS), Duration::from_millis(122_334));
+        // A whole visit waits twice (join and leave) on top of its ticks, a join-only span once.
+        assert_eq!(single_visit_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(100_334));
+        assert_eq!(fetched_server_guard(standard, client, VISIT_TICKS), Duration::from_millis(160_668));
+        assert_eq!(abrupt_server_guard(short_idle, client, VISIT_TICKS), Duration::from_millis(152_334));
         assert_eq!(
             full_server_guard(short_idle, standard, short_idle, client, VISIT_TICKS),
-            Duration::from_millis(237_002),
+            Duration::from_millis(327_002),
         );
     }
 }

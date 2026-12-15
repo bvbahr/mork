@@ -129,9 +129,8 @@ jobs:
       # started at midnight, and an unlit tunnel deep in fog then, a player standing at night with a
       # glowstick and without, each of those judged by the never-darker check, and that check
       # failing the terrain and the actors darkened on purpose (`harness run darkened-*`), the actors
-      # trial's crowd at 30
-      # actors, enough for a shot (its rungs run on the reference machine; under the software
-      # renderer its measured window may close short, which a software run reports and does not
+      # trial's crowd at 30 actors, enough for a shot (its rungs run on the reference machine; under
+      # the software renderer its measured window may close short, which a software run reports and does not
       # judge), three players' dolls looking up, level and down, scripted walkers standing,
       # strafing, walking, backing, jumping and running as a second client sees them, and two
       # players' dolls striking as they break and place beside one standing by, and a player's own
@@ -152,7 +151,7 @@ jobs:
           mise run harness -- run glow-unlit
           mise run harness -- run darkened-terrain
           mise run harness -- run darkened-actors
-          mise exec -- scripts/crowd.sh 30
+          mise run harness -- run crowd 30
           mise exec -- scripts/pitch.sh
           mise exec -- scripts/walkers.sh
           mise exec -- scripts/action.sh

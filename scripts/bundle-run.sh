@@ -59,10 +59,10 @@ no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" 
 case "$run" in
     scenarios) no_arguments "$@"; script=scenarios.sh; set -- all ;;
     scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
-    frame) script=frame.sh ;;
-    frame-unsynced) script=frame-unsynced.sh ;;
-    frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=frame-players.sh; set -- "${run#frame-}" ;;
-    crowd) script=crowd.sh ;;
+    frame) script=""; set -- run "$run" "$@" ;;
+    frame-unsynced) script=""; set -- run "$run" "$@" ;;
+    frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=""; set -- run "$run" ;;
+    crowd) script=""; set -- run "$run" "$@" ;;
     doll-grounded) no_arguments "$@"; script=""; set -- run "$run" ;;
     pitch) no_arguments "$@"; script=pitch.sh ;;
     walkers) no_arguments "$@"; script=walkers.sh ;;
@@ -72,7 +72,7 @@ case "$run" in
     glow | glow-unlit | glow-cave | glow-cave-unlit | glow-cave-day | glow-hand | glow-beam | glow-beam-own | glow-beam-coarse | glow-beam-own-coarse) no_arguments "$@"; script=""; set -- run "$run" ;;
     coarse-look-48 | coarse-look-32) no_arguments "$@"; script=""; set -- run "$run" ;;
     darkened-terrain | darkened-actors) no_arguments "$@"; script=""; set -- run "$run" ;;
-    dig) script=dig.sh ;;
+    dig) script=""; set -- run "$run" "$@" ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
     client-test) no_arguments "$@"; script=""; set -- run client-test linux ;;

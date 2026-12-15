@@ -16,7 +16,7 @@ refs:
   - core/src/thread_cpu.rs#since
   - capi/src/state.rs#pump
   - core/src/workers.rs#work
-  - scripts/frame.sh
+  - tools/harness/src/run/frame_run.rs#FRAME
   - tools/harness/src/stamp.rs
   - client/src/gpu.c#gpu_report
   - capi/src/timings.rs#MorkTiming::clock

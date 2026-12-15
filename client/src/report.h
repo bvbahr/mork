@@ -11,6 +11,16 @@
      memory at exit: resident <bytes> bytes|unknown; gpu memory <bytes> bytes|unknown
      timing <name> [<clock>]: p50 <low>..<high> p99 <low>..<high> max <us> mean <us> us, <n> counted
      queue: <n> refused, at most <n> out of <capacity>
+   and the lines of a visit that walks, builds or settles, which the harness's frame gates
+   (tools/harness/src/frame_gates.rs) read, each as the first of its kind (the walk's, the player's
+   own, from capi/src/walk_report.rs):
+     [settling ]walk moving: path <m> m over <n> ticks (<n> words), <counts>, steps at most <n> for
+       one base, the visit's largest correction <m> m, round trip <n> ms, inputs <n> ticks ahead
+       (<n> clipped)
+     [settling ]walk stationary: <counts>
+     [settling ]refetches: chunks <n>, columns <n>, digests differing <n>
+     settled: at server tick <n>, <n> ticks heard
+     builds: <n> asked of the server
    A percentile is the bounds of the histogram bucket it fell in, so its precision is stated
    rather than implied, and each timing names the clock it was read on: the wall, a thread's CPU
    or the GPU's, which are not the same measure. */

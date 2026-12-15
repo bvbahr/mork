@@ -35,7 +35,7 @@ mod verdict;
 mod wait;
 mod window;
 
-use mork_harness::{report, timing};
+use mork_harness::{frame_gates, report, timing};
 
 use std::fs;
 use std::io::{self, Write};
@@ -100,16 +100,17 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   budget <what> <seconds spent> <limit in seconds>
                                says what a run took of its budget, and fails when it took more
   trial run <actors|view|players> <folder>
-                               walks the trial's rungs (tools/harness/trials.json), each a run of the
-                               script that runs its load, under <folder>/rungs/<value>-<run>/, judges each
+                               walks the trial's rungs (tools/harness/trials.json), each a run of its
+                               load (`run crowd`, `run frame-unsynced`, or world.sh), under
+                               <folder>/rungs/<value>-<run>/, judges each
                                ran rung by the budgets there and writes <folder>/report.json and report.md;
                                exits 3 when a rung was void three times in a row, 1 when one failed
   trial hold <folder>          fails unless each counted rung run's stamp is there and verifies, and every
                                other stamp under the folder but those of rung runs a trial's report says
                                were void or capped by memory, and one is left
-  trial supervise <ended file> <script> <argument>...
-                               a rung run's supervisor, which trial run starts: runs the script, adopts
-                               and reaps all it leaves, and says how the script ended in the file
+  trial supervise <ended file> <program> <argument>...
+                               a rung run's supervisor, which trial run starts: runs the program, adopts
+                               and reaps all it leaves, and says how the program ended in the file
   trial compare <report.json>...
                                the reports of one trial from several machines, side by side
   scenarios judge <folder> <scenarios|scenario-world>
@@ -155,9 +156,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                post-session viewpoint culling and parsing its report lines
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile
-  run <frame check run>        runs a frame check or evidence run from the run table through the stamped-run gate
-  frames judge <name> <stamp> <status> <client-log> <server-log> <window|ticks> <synced|unsynced> <render-path> [--eyes] [--check [--need <kind>]...] [--on-work <timing>]...
-                               judges a finished frame run's stamp, window, timings, shots and light check
+  run <frame run> [arguments]  runs a frame check, evidence or measured run from the run table through the
+                               stamped-run gate; frame [ticks [set]], dig [ticks], frame-unsynced
+                               [ticks | set], crowd [actors]
   frames held <client-log> [--eyes]
                                fails unless the client shot its viewpoints (or eyes) while its session held";
 
@@ -281,7 +282,9 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["budget", what, spent, limit] => verdict::budget(what, parse(spent)?, parse(limit)?, out),
         ["trial", "run", kind, folder] => trial::run(&root()?, trial::Kind::parse(kind)?, Path::new(folder), out),
         ["trial", "hold", folder] => trial::hold(Path::new(folder)),
-        ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
+        ["trial", "supervise", ended, program, arguments @ ..] => {
+            trial::supervise(Path::new(ended), program, arguments)
+        }
         ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
         ["scenarios", "judge", folder, run] => scenarios::judge(&root()?, Path::new(folder), run, out),
         ["scenarios", "record", logs, store, kind, confirms @ ..] if confirms.len() <= 1 => scenarios::record(
@@ -313,7 +316,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
             suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
         ["run", rest @ ..] => run::dispatch(rest, out),
-        ["frames", rest @ ..] => frames::dispatch(rest, out),
+        ["frames", rest @ ..] => frames::dispatch(rest),
         _ => Err(Exit::usage()),
     }
 }
@@ -440,13 +443,11 @@ mod tests {
         assert_eq!(status, 2, "run client-test with unknown variant");
         assert!(said.contains("unknown variant 'bogus'"), "expected variant error on stderr, got {said:?}");
 
-        check_frames_dispatch(&work, stamp);
+        check_frames_dispatch(&work);
     }
 
-    fn check_frames_dispatch(work: &Path, stamp: &str) {
-        use std::fmt::Write as _;
-
-        // frames held <client-log> [--eyes] and frames judge ... [--eyes] [--check [--need <kind>]...] [--on-work <timing>]...
+    fn check_frames_dispatch(work: &Path) {
+        // frames held <client-log> [--eyes]
         let held_log = work.join("frames-held.log");
         fs::write(&held_log, "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n").unwrap();
         let held_log = held_log.to_str().unwrap();
@@ -454,60 +455,7 @@ mod tests {
         let (status, _, said) = called(&["frames", "held", held_log, "--eyes"]);
         assert_eq!(status, 1, "frames held --eyes without eyes shot");
         assert!(said.contains("did not shoot from its eyes"), "{said}");
-
-        let judge_log = work.join("frames-judge.log");
-        let mut body = String::new();
-        for mark in frames::REPORTED_MARKS {
-            let _ = writeln!(body, "mark {mark}: 1.000 ms");
-        }
-        for block in frames::REPORTED_FROZEN_MEMORY {
-            let _ =
-                writeln!(body, "memory {block} frozen: block 1024 bytes, footprints 4096 bytes, resident 8192 bytes");
-        }
-        for name in frames::REPORTED_TIMINGS {
-            let _ = writeln!(
-                body,
-                "timing {name} [wall]: p50 100..200 p95 200..300 p99 300..400 max 500 mean 150 us, 10 counted"
-            );
-        }
-        fs::write(&judge_log, body).unwrap();
-        let server_log = work.join("frames-server.log");
-        fs::write(&server_log, "").unwrap();
-        let (judge_log, server_log) = (judge_log.to_str().unwrap(), server_log.to_str().unwrap());
-
-        let (status, _, said) = called(&[
-            "frames",
-            "judge",
-            "doll-grounded",
-            stamp,
-            "0",
-            judge_log,
-            server_log,
-            "ticks",
-            "unsynced",
-            "",
-            "--check",
-            "--need",
-            "carried",
-            "--on-work",
-            "custom-job",
-        ]);
-        assert_eq!(status, 1, "frames judge missing custom --on-work timing: {said}");
-        assert!(said.contains("the client did not report 'timing custom-job ['"), "{said}");
-        let bad = called(&[
-            "frames",
-            "judge",
-            "doll-grounded",
-            stamp,
-            "0",
-            judge_log,
-            server_log,
-            "window",
-            "unsynced",
-            "",
-            "--bogus",
-        ]);
-        assert_eq!(bad.0, 2, "frames judge with unknown flag");
+        assert_eq!(called(&["frames", "judge"]).0, 2, "frames judge is the harness's own, not a command");
         assert_eq!(called(&["frames"]).0, 2, "frames with no subcommand");
     }
 

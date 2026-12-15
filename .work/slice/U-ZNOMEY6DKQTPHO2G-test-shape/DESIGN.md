@@ -312,7 +312,7 @@ Rules for the code:
 
 | | |
 |---|---|
-| World | The standing frame scenario as it is (scripts/frame.sh, frames.sh): one long visit in the windowed client. "Each slice that draws something adds it here at the count play has." |
+| World | The standing frame scenario as it is (`harness run frame`, tools/harness/src/run/frame_run.rs): one long visit in the windowed client. "Each slice that draws something adds it here at the count play has." |
 | Check mode | Separate code today, said plainly (R1-18): the suite's drawn steps (`window without assets`, `window ui`, `window play`) and CI's Scenarios step check that the client draws and ends clean. None asserts a time. |
 | Measure mode | `frame-unsynced`, then `ui-screen`, on the reference machine's display and GPU (D-NBONQOCRU2UWE2FN) |
 | Measures | GPU p99, main-thread CPU p99, the most any system takes, resident and GPU memory, first frame, connect to playable, the UI's cost with a screen up |
@@ -327,7 +327,7 @@ The trials (actors, view, players) stay slice/limits' own and unchanged (R1-15, 
 - **Unit behaviour.** A module's behaviour gets unit tests in the module, with no server.
 - **A phase.** Behaviour that needs a server and players becomes a phase or a step in `support::world`: a function on its shared state (the server, the players, the counters before and after) that returns its checks and figures. It runs in `world::crowd` or `world::viewer` and in `scenario::world`, so the check and the measurement are the same lines. That is less code than a new test: no setup, no waits, no ledger entry. Its seconds show by name at every merge, and when its test is at its time target it goes into a sibling `world::*` test instead (the split rule above), which is a ledger line.
 - **A figure** is `report("phase.kpi", value, unit)`. A budget for it is one entry in trials.json's `budgets` with the deciding record as its `ref`, agreed with slice/limits while that slice is open. A figure with no budget is recorded and compared, not judged.
-- **Drawing** goes into `frame`'s visit, as frame.sh says.
+- **Drawing** goes into `frame`'s visit, as the `frame` run's definition says.
 
 ### The ledger of server tests (R1-13, R2-3)
 
@@ -345,7 +345,7 @@ Adding an entry is a line in the merge diff that the reviewer sees, and removing
 
 - **Command.** `mise run deploy <unit> scenarios`.
   - deploy builds the bundle on the build host (`build.sh linux --bundle`, which builds the release world-test, D-OYBWMZNHOF2TQXQH) and ships it. It builds nothing on the reference machine (D-RU5OXNOXJ2EKDEIZ).
-  - The bundle run `scenarios` (scripts/scenarios.sh) runs five parts in order, each under its own stamp: `world` (`world.sh --ignored --exact scenario::world`), `frame-unsynced` (`frame-unsynced.sh`), `frame-players` (`frame-players.sh players`), `frame-eyes` (`frame-players.sh eyes`) and `ui-screen` (`ui-screen.sh`).
+  - The bundle run `scenarios` (scripts/scenarios.sh) runs five parts in order, each under its own stamp: `world` (`world.sh --ignored --exact scenario::world`), `frame-unsynced` (`harness run frame-unsynced`), `frame-players` (`harness run frame-players`), `frame-eyes` (`harness run frame-eyes`) and `ui-screen` (`ui-screen.sh`).
 - **Drawn** (R2-17). With `frame-unsynced` and `ui-screen` in it, `scenarios` is a drawn run, so it is listed as drawn and measured in `tools/harness/src/runs.rs#TABLE`, and a software-render environment voids all of it. A second run, `scenario-world`, runs only `world` and is undrawn, for a target or a moment without a display.
 - **The lock.** `scenarios` is a measurement (`budget_run_measures`).
   - It waits for a quiet machine without the lock, then takes `MORK_DEPLOY_LOCK` exclusively for the whole run.

@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::Exit;
@@ -39,6 +40,8 @@ pub struct ServerOptions<'a> {
     pub listen: &'a str,
     pub data: DataDir,
     pub guard: Duration,
+    /// Further arguments, appended after those the server is always given (link impairment, say).
+    pub extra_args: &'a [&'a str],
 }
 
 /// A temporary directory removed on drop (placed after `Process` on `Server` so the server is
@@ -64,6 +67,23 @@ pub struct Server {
 }
 
 impl Server {
+    /// The server's command: its program, then `options`' arguments in the order the server is
+    /// always given them, then `options.extra_args`.
+    fn command(layout: &Layout, options: &ServerOptions<'_>, data_dir: &Path) -> Command {
+        let mut command = Layout::command(options.variant, &layout.server_binary(options.variant));
+        command
+            .arg("--listen")
+            .arg(options.listen)
+            .arg("--sessions")
+            .arg(options.sessions.to_string())
+            .arg("--content")
+            .arg(options.content)
+            .arg("--data")
+            .arg(data_dir)
+            .args(options.extra_args);
+        command
+    }
+
     /// Starts the server, empties its log first, and waits up to `SERVER_START_TIMEOUT` for its
     /// `listening <addr>` line. On failure, stops the process and returns the log in the error.
     pub fn start(layout: &Layout, options: &ServerOptions<'_>) -> Result<Self, Exit> {
@@ -74,16 +94,7 @@ impl Server {
             }
             DataDir::Provided(dir) => (dir.clone(), None),
         };
-        let mut command = Layout::command(options.variant, &layout.server_binary(options.variant));
-        command
-            .arg("--listen")
-            .arg(options.listen)
-            .arg("--sessions")
-            .arg(options.sessions.to_string())
-            .arg("--content")
-            .arg(options.content)
-            .arg("--data")
-            .arg(&data_dir);
+        let mut command = Self::command(layout, options, &data_dir);
         let started = Instant::now();
         let mut process = Process::spawn_logged(&mut command, options.log)?;
         let waited = process.wait_for_line(options.log, SERVER_START_TIMEOUT, |line| {
@@ -247,6 +258,7 @@ mod tests {
                 listen: "127.0.0.1:0",
                 data: DataDir::Temporary,
                 guard: Duration::from_secs(5),
+                extra_args: &[],
             },
         )
         .unwrap();
@@ -260,9 +272,43 @@ mod tests {
     }
 
     #[test]
+    fn extra_args_follow_the_built_arguments() {
+        let layout = Layout { out: PathBuf::from("out"), cargo: PathBuf::from("cargo"), run_dir: PathBuf::from("run") };
+        let command = Server::command(
+            &layout,
+            &ServerOptions {
+                variant: Variant::Linux,
+                log: Path::new("run/server.log"),
+                content: Path::new("content/base"),
+                sessions: 3,
+                listen: "127.0.0.1:0",
+                data: DataDir::Provided(PathBuf::from("data")),
+                guard: Duration::from_secs(5),
+                extra_args: &["--link-latency-ms", "50"],
+            },
+            Path::new("data"),
+        );
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "--listen",
+                "127.0.0.1:0",
+                "--sessions",
+                "3",
+                "--content",
+                "content/base",
+                "--data",
+                "data",
+                "--link-latency-ms",
+                "50"
+            ]
+        );
+    }
+
+    #[test]
     fn player_playing_tracks_whether_a_joined_seat_is_still_running() {
         use std::io::Write;
-        use std::process::Command;
 
         let work = std::env::temp_dir().join(format!("mork-harness-{}-player-playing", std::process::id()));
         let _ = fs::remove_dir_all(&work);

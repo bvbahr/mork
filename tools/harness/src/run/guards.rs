@@ -62,15 +62,22 @@ pub const fn ticks_span(ticks: u64, tick_hz: u32) -> Duration {
     Duration::from_millis(ticks.saturating_mul(1000).div_ceil(tick_hz as u64))
 }
 
-/// Content-derived span of a client visit before adding `GUARD_MARGIN`: `attempts` join/forget
-/// timeouts plus its stay `span`.
-pub fn visit_span(attempts: u32, visit_timeout: Duration, span: Duration) -> Duration {
-    visit_timeout.saturating_mul(attempts).saturating_add(span)
+/// The waits of a whole visit (`client/src/visit.c`): the join, then the leave; with `--settle` the
+/// wait to settle and the reset after it come between.
+pub const fn visit_waits(settles: bool) -> u32 {
+    if settles { 4 } else { 2 }
+}
+
+/// Content-derived span of a client visit before adding `GUARD_MARGIN`: `waits` timeouts of the
+/// visit on the server plus its stay `span`. A whole visit waits twice (join and leave) and two
+/// more under `--settle` (the settle and its reset); a seat that only joins waits once.
+pub fn visit_span(waits: u32, visit_timeout: Duration, span: Duration) -> Duration {
+    visit_timeout.saturating_mul(waits).saturating_add(span)
 }
 
 /// Guard for a client process: its `visit_span` plus `GUARD_MARGIN`.
-pub fn client_guard(attempts: u32, visit_timeout: Duration, span: Duration) -> Duration {
-    visit_span(attempts, visit_timeout, span).saturating_add(GUARD_MARGIN)
+pub fn client_guard(waits: u32, visit_timeout: Duration, span: Duration) -> Duration {
+    visit_span(waits, visit_timeout, span).saturating_add(GUARD_MARGIN)
 }
 
 /// Guard for a client that exits before making any network or join attempt.

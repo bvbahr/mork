@@ -1,5 +1,5 @@
 // The base set with the debug text's state lines alone in a scripted run, the figures off, whatever
-// the base set's level: the other side of figures-shown's rounds (`frame.sh`).
+// the base set's level: the other side of figures-shown's rounds (`harness run frame 600 figures-off`).
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';
 

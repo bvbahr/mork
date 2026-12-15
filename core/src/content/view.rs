@@ -31,11 +31,11 @@ const MAX_NEAR_METRES: f32 = 0.125;
 /// plane reaches past it, at a corner of the picture, would cut the body open, so content may not ask for one.
 pub const FIRST_PERSON_CLEARANCE_METRES: f32 = 0.1;
 /// The longest a measured viewpoint may hold the camera, in milliseconds: `longest_ms` for the view
-/// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit
-/// end it past this (scripts/frames.sh, `frames_window_guard_seconds`).
+/// to be whole, the warm-up, and `longest_ms` for the window. The harness ends a measured visit past
+/// the measure its content declares (`compute_guards`, `tools/harness/src/run/frame_run.rs`).
 pub const MAX_MEASURE_MS: u32 = 240_000;
 /// The most frames a check run's shot may wait for a settled view: a minute at 60 frames a second, far
-/// past what a standing viewpoint takes, and short of the scripts' guard on a visit.
+/// past what a standing viewpoint takes, and short of the harness's guard on a visit.
 const MAX_CHECK_SETTLE_FRAMES: u32 = 3600;
 /// The fewest frames a measured window may count: below a hundred, a p99 is the window's slowest frame.
 const LEAST_MEASURED_FRAMES: u32 = 100;
@@ -382,7 +382,7 @@ mod tests {
     }
 
     /// Only the last viewpoint, which the camera stays on, is measured, over a window long enough for
-    /// a p99 and short enough for the scripts' guard.
+    /// a p99 and short enough for the harness's guard.
     #[test]
     fn a_measured_window_is_the_last_viewpoints_and_bounded() {
         let base = std::fs::read_to_string(base().join(ViewContent::FILE)).expect("the base view");
@@ -401,7 +401,7 @@ mod tests {
         assert!(measured(measure(3000, 20_000, 1200, 60_000)).is_ok());
         assert!(measured(measure(3000, 20_000, 99, 60_000)).is_err(), "too few frames for a p99");
         assert!(measured(measure(3000, 70_000, 1200, 60_000)).is_err(), "a window longer than its longest");
-        assert!(measured(measure(3000, 20_000, 1200, MAX_MEASURE_MS)).is_err(), "past the scripts' guard");
+        assert!(measured(measure(3000, 20_000, 1200, MAX_MEASURE_MS)).is_err(), "past the harness's guard");
         assert!(measured(measure(0, 20_000, 1200, 118_500)).is_err(), "a hold past the warm-up");
         assert!(measured(measure(3000, 20_000, 1200, 118_500)).is_ok(), "the wait, warm-up and window at the guard");
         assert!(

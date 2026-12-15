@@ -420,7 +420,7 @@ phase at N, agreed with slice/limits.
 
 **Problem.**
 - **Separate code.** Check mode is the suite's window steps and CI's Scenarios step. Those are separate scripts from
-  frame.sh's visit: doll-grounded, sky × 4, crowd, pitch, walkers, action and first-person (ci.yml:108-121).
+  the `frame` run's visit: doll-grounded, sky × 4, crowd, pitch, walkers, action and first-person (ci.yml:108-121).
 - **The same accretion.** That is ten visits, one per feature, the pattern the owner worries about. bundle-run.sh now
   names 21 runs.
 

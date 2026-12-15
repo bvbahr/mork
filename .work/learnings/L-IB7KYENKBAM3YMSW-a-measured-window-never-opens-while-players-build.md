@@ -6,8 +6,7 @@ read_if:
 refs:
   - client/src/measure.c#view_whole
   - client/src/settle.c#settle_view_settled
-  - scripts/frame-players.sh
-  - scripts/frames.sh#frames_run
+  - tools/harness/src/run/frame_run.rs#FRAME_PLAYERS
 ---
 
 # L-IB7KYENKBAM3YMSW A measured window is kept from opening while players build, and a whole visit read instead weighs the load over the world

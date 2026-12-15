@@ -3,4 +3,5 @@
 #MISE depends=["build"]
 set -euo pipefail
 shopt -s inherit_errexit
-exec scripts/frame.sh "$@"
+. "$(dirname "$0")/../scripts/env.sh"
+harness run frame "$@"

@@ -42,6 +42,11 @@ impl Run {
         Self { name, measures: false, drawn: true, recorded: false, how: How::Frames(def) }
     }
 
+    /// A frame measurement the harness runs itself: drawn, and not kept in the results store.
+    const fn measured_frames(name: &'static str, def: &'static FrameRun) -> Self {
+        Self { name, measures: true, drawn: true, recorded: false, how: How::Frames(def) }
+    }
+
     /// Whether this run measures in the environment given (`MORK_DISPLAY`, and whether
     /// `MORK_SOFTWARE_RENDER=1`): a measurement measures unless it draws and is drawn in software,
     /// which measures nothing of the GPU; evidence and checks measure nothing.
@@ -55,8 +60,9 @@ impl Run {
 }
 
 /// Every named run, in the order `bundle-run.sh --list` prints them. The 19 frame check and
-/// evidence runs (`How::Frames`) run directly through `harness run <name>` (`run/frame_run.rs`);
-/// the rest remain `How::Script` until S7b/S8.
+/// evidence runs and 13 of the frame measurements (`How::Frames`) run directly through
+/// `harness run <name>` (`run/frame_run.rs`); the rest remain `How::Script` until S7b's second
+/// step and S8.
 ///
 /// `doll-grounded`, `pitch`, `walkers`, `action` and `first-person` are evidence of the doll (its
 /// size against the world, its pitch, its gait as others see it, its strike, itself seen from its
@@ -74,20 +80,20 @@ pub const TABLE: &[Run] = &[
     Run::entry("scenarios", true, true, true),
     Run::entry("scenario-world", true, false, true),
     // Frame measurements.
-    Run::entry("frame", true, true, false),
-    Run::entry("frame-unsynced", true, true, false),
-    Run::entry("frame-players", true, true, false),
-    Run::entry("frame-eyes", true, true, false),
-    Run::entry("frame-walk", true, true, false),
-    Run::entry("frame-build", true, true, false),
-    Run::entry("frame-beam", true, true, false),
-    Run::entry("frame-beam-night", true, true, false),
-    Run::entry("frame-beam-glow", true, true, false),
-    Run::entry("frame-beams", true, true, false),
-    Run::entry("frame-beams-coarse", true, true, false),
-    Run::entry("frame-beam-near", true, true, false),
-    Run::entry("frame-beam-glow-near", true, true, false),
-    Run::entry("crowd", true, true, false),
+    Run::measured_frames("frame", &frame_run::FRAME),
+    Run::measured_frames("frame-unsynced", &frame_run::FRAME_UNSYNCED),
+    Run::measured_frames("frame-players", &frame_run::FRAME_PLAYERS),
+    Run::measured_frames("frame-eyes", &frame_run::FRAME_EYES),
+    Run::measured_frames("frame-walk", &frame_run::FRAME_WALK),
+    Run::measured_frames("frame-build", &frame_run::FRAME_BUILD),
+    Run::measured_frames("frame-beam", &frame_run::FRAME_BEAM),
+    Run::measured_frames("frame-beam-night", &frame_run::FRAME_BEAM_NIGHT),
+    Run::measured_frames("frame-beam-glow", &frame_run::FRAME_BEAM_GLOW),
+    Run::measured_frames("frame-beams", &frame_run::FRAME_BEAMS),
+    Run::measured_frames("frame-beams-coarse", &frame_run::FRAME_BEAMS_COARSE),
+    Run::measured_frames("frame-beam-near", &frame_run::FRAME_BEAM_NEAR),
+    Run::measured_frames("frame-beam-glow-near", &frame_run::FRAME_BEAM_GLOW_NEAR),
+    Run::measured_frames("crowd", &frame_run::CROWD),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::entry("pitch", false, true, false),
@@ -113,7 +119,7 @@ pub const TABLE: &[Run] = &[
     Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),
     Run::frames("darkened-actors", &frame_run::DARKENED_ACTORS),
     // Other drawn measurements.
-    Run::entry("dig", true, true, false),
+    Run::measured_frames("dig", &frame_run::DIG),
     Run::entry("ui-screen", true, true, false),
     Run::entry("shot", true, true, false),
     // Headless check and world measurement.

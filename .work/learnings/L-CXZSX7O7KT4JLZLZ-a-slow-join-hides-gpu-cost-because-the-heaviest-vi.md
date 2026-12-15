@@ -4,7 +4,7 @@ read_if:
   - you measure the GPU's cost of a viewpoint on the reference machine
   - a frame run's GPU time drops after a change that slows joining
 refs:
-  - scripts/frame.sh
+  - tools/harness/src/run/frame_run.rs#FRAME
 ---
 
 # L-CXZSX7O7KT4JLZLZ A slow join hides GPU cost, because the heaviest viewpoint never finishes loading inside the run

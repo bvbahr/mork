@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{LineWait, Process, Supervisor, WaitOutcome, read_log};
 use crate::profile;
@@ -59,7 +60,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let hold_seconds = hold.as_secs();
 
     let refused_guard = no_join_client_guard();
-    let ticks0_stay = svd_view.viewpoint_span(ticks, base_server.tick_hz);
+    let ticks0_stay = svd_view.visit_stay(ticks, base_server.tick_hz);
     let ticks0_span = visit_span(1, svd_client.visit_timeout, ticks0_stay);
     let ticks0_guard = client_guard(1, svd_client.visit_timeout, ticks0_stay);
     let played_span = visit_span(1, svd_client.visit_timeout, hold);
@@ -80,6 +81,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
             listen: "127.0.0.1:0",
             data: DataDir::Temporary,
             guard: server_guard,
+            extra_args: &[],
         },
     )?;
     let address = server.address().to_owned();
@@ -136,6 +138,7 @@ fn run_ticks_zero(layout: &Layout, content: &Path, address: &str, ticks: u64, gu
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
             args: &["--ui-clicks", "trust", "--ticks", "0", "--viewpoint-shots", &viewpoints_arg, address],
+            sync: Sync::Synced,
         },
     )?;
     let waited = ticks0.wait_for_line(guard, |line| {
@@ -183,6 +186,7 @@ fn run_played_visit(
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
             args: &["--ui-clicks", "trust", address],
+            sync: Sync::Synced,
         },
     )?;
     let playable = match played.wait_for_line(guard, |line| {
