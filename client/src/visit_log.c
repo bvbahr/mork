@@ -48,6 +48,11 @@ void visit_log_declined(VisitLog *log, const char *told, const MorkDeclineDetail
     visit_log_keep(log, "decline detail: %s", (const char *)detail->text);
 }
 
+void visit_log_client(VisitLog *log, const char *build_id, bool devtools_on)
+{
+    visit_log_keep(log, "client: build %s, devtools %s", build_id, devtools_on ? "on" : "off");
+}
+
 const char *visit_log_shown(const VisitLog *log, int i)
 {
     if (i < 0 || i >= log->shown_count) {

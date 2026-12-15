@@ -11,7 +11,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mork_core::identity::{BUILD_ID, MorkContentIdentity};
+use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::machine;
 use mork_core::workers::Pool;
 
@@ -77,7 +77,7 @@ pub fn text(maker: &Maker, timings: &Timings, pool: &Pool) -> String {
 fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) -> fmt::Result {
     let unknown = || "unknown".to_owned();
     writeln!(text, "profile play, no measurement")?;
-    writeln!(text, "build {}", build_id())?;
+    writeln!(text, "build {}", build_id_text())?;
     match maker.content {
         Some(content) => writeln!(text, "content {:016x} {:016x}", content.structural, content.full)?,
         None => writeln!(text, "content none")?,
@@ -93,12 +93,6 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
     writeln!(text, "cause {}", maker.cause.name())?;
     timings.write_summaries(pool, text)?;
     timings.write_rows(text)
-}
-
-/// The build's stamp name, its padding left off.
-fn build_id() -> &'static str {
-    let end = BUILD_ID.iter().position(|byte| *byte == 0).unwrap_or(BUILD_ID.len());
-    std::str::from_utf8(&BUILD_ID[..end]).unwrap_or("unknown")
 }
 
 /// Where the player's profiles go, and how many of them are kept there. The default is nowhere, which

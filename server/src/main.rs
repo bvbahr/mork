@@ -14,7 +14,7 @@
 //! The data folder holds the saved world and the server's key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
-//! Prints what it is (its key, build, content and block) as it starts, `listening ADDR` once it
+//! Prints what it is (its key, build, content, devtools grant and block) as it starts, `listening ADDR` once it
 //! accepts, its log as it runs (`ServerOptions::log`), and its counters when it stops: on Ctrl-C,
 //! or after `--sessions` sessions have ended.
 
@@ -227,6 +227,7 @@ fn main() -> ExitCode {
         announcement.content.full,
         shared.payload().len()
     );
+    println!("devtools grant {}", options.content.devtools.grant.word());
     println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
     let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
         Ok(server) => server,

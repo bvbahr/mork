@@ -17,7 +17,9 @@ use std::time::Duration;
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
-use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
+use mork_capi::settings::{
+    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
+};
 #[cfg(feature = "test-inputs")]
 use mork_capi::state::CoreApi;
 use mork_capi::state::{
@@ -28,8 +30,8 @@ use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view, mork_core_aim,
-    mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest, mork_core_check_light, mork_core_chunk,
-    mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
+    mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest, mork_core_check_light,
+    mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
     mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_decline_join,
     mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
     mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
@@ -52,7 +54,7 @@ use mork_core::content::{
     MorkProfiling, MorkPumpLimits, SharedContent,
 };
 use mork_core::folders;
-use mork_core::identity::MorkContentIdentity;
+use mork_core::identity::{self, MorkContentIdentity};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 use mork_core::net::MorkFailure;
@@ -1740,6 +1742,19 @@ fn the_player_folder_crosses_whole_or_not_at_all() {
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole) }, MorkResult::Ok);
     assert_eq!(text_of(&named), folder);
+}
+
+#[test]
+fn the_build_id_crosses_whole_or_not_at_all() {
+    let mut named = [1 as c_char; MORK_BUILD_ID_BYTES];
+    // SAFETY: a null `out` is refused before anything is written.
+    assert_eq!(unsafe { mork_core_build_id(null_mut(), MORK_BUILD_ID_BYTES) }, MorkResult::BadArgument);
+    // SAFETY: `named` holds at least the capacity it is given.
+    assert_eq!(unsafe { mork_core_build_id(named.as_mut_ptr(), MORK_BUILD_ID_BYTES - 1) }, MorkResult::BadArgument);
+    assert_eq!(named, [1 as c_char; MORK_BUILD_ID_BYTES], "an error writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_build_id(named.as_mut_ptr(), MORK_BUILD_ID_BYTES) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), identity::build_id_text());
 }
 
 #[test]

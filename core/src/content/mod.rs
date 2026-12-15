@@ -355,6 +355,7 @@ pub(crate) mod tests_support {
 mod tests {
     use super::tests_support::test_habitus;
     use super::*;
+    use crate::identity::MorkContentIdentity;
 
     #[test]
     fn a_habitus_is_held_to_the_chunks_around_it_and_to_one_that_can_move() {
@@ -385,6 +386,22 @@ mod tests {
         let swift = flying(MorkFlight { speed: 60.0, ..flight });
         assert!(swift.validate_against_tick(30).is_ok());
         assert!(swift.validate_against_tick(10).is_err(), "a flight's tick is held to the chunks around it too");
+    }
+
+    #[test]
+    fn the_playtest_set_is_the_base_with_its_devtools_off() {
+        let base = tests_support::base();
+        let playtest = mork_test_support::content::compiled("playtest");
+        let identity = |folder: &Path| MorkContentIdentity::of(&SharedContent::load(folder).expect("shared content"));
+        assert_eq!(identity(&playtest), identity(&base), "a base client joins a playtest server");
+
+        let mut client = ClientContent::load(&base).expect("the base client content loads");
+        client.devtools.enabled = false;
+        assert_eq!(ClientContent::load(&playtest).expect("the playtest client content loads"), client);
+
+        let mut server = ServerContent::load(&base).expect("the base server content loads").config();
+        server.devtools.grant = DevtoolsGrant::Nobody;
+        assert_eq!(ServerContent::load(&playtest).expect("the playtest server content loads").config(), server);
     }
 
     #[test]

@@ -88,8 +88,22 @@ static void check_ring(void)
     check(visit_log_shown(&log, VISIT_LOG_LINES) == nullptr, "the visit log holds only its last lines");
 }
 
+/* The line a client prints of itself says its build and whether its devtools are on, and is kept, not
+   shown: it is for whoever reads the log. */
+static void check_client_line(void)
+{
+    output[0] = '\0';
+    VisitLog log = {.output = keep_output};
+    visit_log_client(&log, "0123456789-abcdef01", true);
+    visit_log_client(&log, "dev", false);
+    check(strcmp(output, "client: build 0123456789-abcdef01, devtools on\nclient: build dev, devtools off\n") == 0,
+          "the client's line: %s", output);
+    check(visit_log_shown(&log, 0) == nullptr, "the client's line is not shown to the player");
+}
+
 void visit_log_checks(void)
 {
+    check_client_line();
     check_declines();
     check_ring();
 }

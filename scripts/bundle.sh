@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh <identity>`,
-# printing its folder. <identity> is the one the caller's build handed it (build.sh's identity file):
+# Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh <identity> [<set>]`,
+# printing its folder. <set> is the content the bundle's binaries read when they are given none, base
+# unless named. <identity> is the one the caller's build handed it (build.sh's identity file):
 # a bundle is of the build its caller made, and a build of other code that ran since is refused
 # (build_lock, env.sh).
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
@@ -14,8 +15,9 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
-[ $# -eq 1 ] || { echo "usage: bundle.sh <identity>" >&2; exit 2; }
+[ $# -eq 1 ] || [ $# -eq 2 ] || { echo "usage: bundle.sh <identity> [<set>]" >&2; exit 2; }
 expected=$1
+content_set=${2:-base}
 
 # No build of the checkout changes what is read here while it is read (build_lock, env.sh).
 build_lock_take bundle
@@ -48,11 +50,11 @@ mkdir -p "$bundle/scripts" "$bundle/tools/harness" "$bundle/out/linux" "$bundle/
 find "$(variant_dir linux)" -maxdepth 1 -type f -exec cp -t "$bundle/out/linux/" {} +
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 # Compiled here, as the target has no toolchain to compile them with: every set where content_dir
-# looks, and the base set where the binaries look by default. Its report goes to stderr, since
+# looks, and the chosen set where the binaries look by default. Its report goes to stderr, since
 # this script's output is the bundle's folder.
 "$here/scripts/content.sh" >&2
 cp -R "$content_root" "$bundle/out/content"
-cp -R "$(content_dir base)" "$bundle/content"
+cp -R "$(content_dir "$content_set")" "$bundle/content"
 # Unpacked here, as the target has no toolchain to unpack them with; its report goes to stderr too.
 assets_unpack >&2
 cp -R "$assets_dir" "$bundle/out/assets"

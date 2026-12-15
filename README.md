@@ -61,7 +61,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   while the panel is open, and arrows, Tab, Space and Enter navigate it too. Flight lifts you off gravity: Space rises,
   C sinks, the walking keys move you across, and blocks still stop you. A server may grant a tool to nobody
   (`devtools.grant` in `content/local/server.ts`), and the panel then says so. The key and the tools are content,
-  `controls.devtools_key` and `devtools` (`content/local/client.ts`).
+  `controls.devtools_key` and `devtools` (`content/local/client.ts`). The playtest set has the panel off and grants
+  nobody: a server says `devtools grant <word>` among its start lines, a client `client: build <id>, devtools <on|off>`,
+  and `mise run bundle --content playtest` ships it.
 - **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
   takes a file and a note from the browser. Without `--player` the folder is a hidden one, so paste its path into the
   page's file dialog: `$XDG_DATA_HOME/mork/profiles` on Linux, `~/.local/share/mork/profiles` when that is unset,

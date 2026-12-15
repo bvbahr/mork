@@ -14,7 +14,8 @@
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
 # takes it without the wait (budget_lock_exclusive); that deploy and bundle-archive bundle the build
 # they made, by the identity it handed
-# them; and that deploy holds a run's logs to its stamp by the answer the run wrote into them
+# them, and that bundle-archive names the set it was asked for or refuses it before building; and that
+# deploy holds a run's logs to its stamp by the answer the run wrote into them
 # (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they do not come
 # back whole, keeping what arrived (deploy.sh, run against a stand-in target), that the suite's run
 # on the measuring host passes its status back, waits for another's and starts in no checkout with
@@ -726,9 +727,10 @@ echo "name deploy-test" > "$template/provenance"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/env.sh"' \
         'for made in "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"; do' \
         '    mkdir -p "$(dirname "$made")" && echo "name later" > "$made"' 'done' 'echo "name deploy-test" > "$3"' \
-        > "$checkout/scripts/build.sh"
+        'echo build >> "$out/build-calls"' > "$checkout/scripts/build.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
         '[ "$1" = "name deploy-test" ] || { echo "bundle: given <$1>, not the identity the build handed over" >&2; exit 1; }' \
+        'echo "${2:-}" >> "$MORK_OUT/bundle-sets"' \
         'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' \
         > "$checkout/scripts/bundle.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'stdin=keep' \
@@ -790,9 +792,36 @@ fi
 # bundle-archive.sh, from the same stand-in checkout, archives the bundle of the build it made, which the
 # stand-in bundle takes only by the identity the build handed over.
 archive=$deploying/out/mork-bundle-deploy-test.tar.gz
-if ! env -u CARGO_TARGET_DIR MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
-    "$checkout/scripts/bundle-archive.sh" > "$work/out" 2>&1 || [ ! -f "$archive" ]; then
-    echo "measure-test: bundle-archive.sh did not archive the bundle of its own build:" >&2
+# archive_run [<bundle-archive.sh's arguments>]: its output in $work/out and its exit in status.
+archive_run() {
+    status=0
+    env -u CARGO_TARGET_DIR MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+        "$checkout/scripts/bundle-archive.sh" "$@" > "$work/out" 2>&1 || status=$?
+}
+mkdir -p "$checkout/content/sets"
+: > "$checkout/content/sets/base.content.ts"
+archive_run
+if [ "$status" -ne 0 ] || [ ! -f "$archive" ] || [ -n "$(tail -n 1 "$deploying/out/bundle-sets")" ]; then
+    echo "measure-test: bundle-archive.sh did not archive the bundle of its own build, as the base set's:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+# A named set, which the checkout holds, is the bundle's default content: its archive is named for it, so
+# that it never replaces the base archive of the same build, and bundle.sh is handed the set.
+: > "$checkout/content/sets/playtest.content.ts"
+archive_run --content playtest
+if [ "$status" -ne 0 ] || [ ! -f "$deploying/out/mork-bundle-deploy-test-playtest.tar.gz" ] || [ ! -f "$archive" ] \
+    || [ "$(tail -n 1 "$deploying/out/bundle-sets")" != playtest ]; then
+    echo "measure-test: bundle-archive.sh --content playtest did not archive the bundle with the set:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+# A set the checkout does not hold is refused, naming it, before anything is built.
+builds=$(wc -l < "$deploying/out/build-calls")
+archive_run --content no-such-set
+if [ "$status" -eq 0 ] || ! grep -q "no-such-set" "$work/out" \
+    || [ "$(wc -l < "$deploying/out/build-calls")" != "$builds" ]; then
+    echo "measure-test: bundle-archive.sh --content no-such-set exited $status, or built, or did not name the set:" >&2
     cat "$work/out" >&2
     failed=1
 fi

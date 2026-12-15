@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the release bundle and archive it for a machine deploy does not reach: mise run bundle"
+#MISE description="Build the release bundle and archive it for a machine deploy does not reach: mise run bundle [--content <set>], the set the bundle's binaries read by default, base unless named"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/bundle-archive.sh "$@"

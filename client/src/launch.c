@@ -8,6 +8,7 @@
 
 #include "platform.h"
 #include "report.h"
+#include "visit_log.h"
 #include "walk.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
@@ -364,6 +365,13 @@ bool settings_load(const Options *options, MorkSettings *settings)
     if (options->actors_given) {
         settings->session.actors = options->actors;
     }
+    char build_id[MORK_BUILD_ID_BYTES];
+    if (mork_core_build_id(build_id, sizeof build_id) != MorkResult_Ok) {
+        fprintf(stderr, "the core did not name its build\n");
+        return false;
+    }
+    VisitLog log = visit_log_to_stdout();
+    visit_log_client(&log, build_id, settings->devtools.enabled != 0);
     return true;
 }
 

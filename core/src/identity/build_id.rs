@@ -9,6 +9,13 @@ pub const MORK_BUILD_ID_BYTES: usize = 20;
 /// declining on the commit would turn away every client after each unrelated change.
 pub const BUILD_ID: [u8; MORK_BUILD_ID_BYTES] = padded(env!("MORK_BUILD_ID").as_bytes());
 
+/// The build's stamp name as text, its padding left off: the one place the id leaves its field, for
+/// whatever logs or writes it.
+pub fn build_id_text() -> &'static str {
+    let end = BUILD_ID.iter().position(|byte| *byte == 0).unwrap_or(BUILD_ID.len());
+    std::str::from_utf8(&BUILD_ID[..end]).unwrap_or("unknown")
+}
+
 const fn padded(text: &[u8]) -> [u8; MORK_BUILD_ID_BYTES] {
     assert!(text.len() < MORK_BUILD_ID_BYTES, "the build id outgrew its field");
     let mut id = [0; MORK_BUILD_ID_BYTES];

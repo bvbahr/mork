@@ -35,6 +35,10 @@ VisitLog visit_log_to_stdout(void);
 /* Logs a declined join: shows `told`, the plain words the player is told, and keeps `detail`, what
    differed. */
 void visit_log_declined(VisitLog *log, const char *told, const MorkDeclineDetail *detail);
+/* Keeps the line a client prints of itself once it has read its own content: its build, which the core
+   names (mork_core_build_id), and whether its devtools panel is on. It is for whoever reads the log,
+   as the server's line of its own build is. */
+void visit_log_client(VisitLog *log, const char *build_id, bool devtools_on);
 /* The text of shown line `i` counted from the oldest held line, or nullptr past the end. */
 const char *visit_log_shown(const VisitLog *log, int i);
 

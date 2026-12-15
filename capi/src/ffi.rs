@@ -47,7 +47,7 @@ use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::CacheNotes;
 use mork_core::folders;
-use mork_core::identity::MorkContentIdentity;
+use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
@@ -59,7 +59,9 @@ use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::profile::MorkProfileCause;
-use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
+use crate::settings::{
+    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
+};
 use crate::state::{
     self, Controls, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint,
     MorkResult, MorkTerrain, MorkView, MorkWalked,
@@ -149,7 +151,8 @@ unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResu
 /// lays out is sound only when the two digests agree, so a client asks this before any other: until
 /// it has agreed once in the process, every call that does so and takes no handle is
 /// `MorkResult_DigestMismatch` too. It takes a number, which crosses the same whatever either
-/// header says, and so do the folder calls, which take only bytes and need no agreement.
+/// header says, and so do the folder calls and the build id call, which take only bytes and need no
+/// agreement.
 #[must_use = "an error means the client and the core may lay out what crosses the API differently"]
 #[unsafe(no_mangle)]
 pub extern "C" fn mork_core_check_digest(api_digest: u32) -> MorkResult {
@@ -501,19 +504,19 @@ pub unsafe extern "C" fn mork_core_forget_server(core: *mut MorkCore, address: *
     unsafe { enter(core, |api| api.forget_server(address)) }
 }
 
-/// Writes `path` to `out` as a NUL-terminated string; `MorkResult_BadArgument`, with nothing
-/// written, when `out` is null or `capacity` leaves no room for it.
+/// Writes `text` (a path, a build id) to `out` as a NUL-terminated string; `MorkResult_BadArgument`,
+/// with nothing written, when `out` is null or `capacity` leaves no room for it.
 ///
 /// # Safety
 /// `out` must be null or valid for writes of `capacity` bytes.
-unsafe fn write_path(path: &str, out: *mut c_char, capacity: usize) -> MorkResult {
-    if out.is_null() || path.len() >= capacity {
+unsafe fn write_text(text: &str, out: *mut c_char, capacity: usize) -> MorkResult {
+    if out.is_null() || text.len() >= capacity {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller promises `capacity` writable bytes, and `path.len() + 1 <= capacity`.
+    // SAFETY: the caller promises `capacity` writable bytes, and `text.len() + 1 <= capacity`.
     unsafe {
-        out.cast::<u8>().copy_from_nonoverlapping(path.as_ptr(), path.len());
-        out.add(path.len()).write(0);
+        out.cast::<u8>().copy_from_nonoverlapping(text.as_ptr(), text.len());
+        out.add(text.len()).write(0);
     }
     MorkResult::Ok
 }
@@ -540,7 +543,7 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
                 return MorkResult::BadArgument;
             };
             // SAFETY: from the caller.
-            write_path(path, out, capacity)
+            write_text(path, out, capacity)
         })
     }
 }
@@ -564,7 +567,26 @@ pub unsafe extern "C" fn mork_core_player_folder(out: *mut c_char, capacity: usi
         return MorkResult::NoPlayerFolder;
     };
     // SAFETY: from the caller.
-    unsafe { write_path(&folder, out, capacity) }
+    unsafe { write_text(&folder, out, capacity) }
+}
+
+/// Writes the core's build id to `out`, NUL-terminated: the stamp name of the build this core is,
+/// which a client logs among its start lines, so that it never works the id out itself
+/// (D-SD7M4DRPYS7VCG7N). It needs no core and, as it crosses only bytes, no agreed digest.
+/// `MorkResult_BadArgument`, with nothing written, when `out` is null or `capacity` is below
+/// `MORK_BUILD_ID_BYTES`, which a buffer of that many bytes always holds the id in.
+///
+/// # Safety
+/// `out` must be null or valid for writes of `capacity` bytes.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_build_id(out: *mut c_char, capacity: usize) -> MorkResult {
+    panic_hook::install();
+    if capacity < MORK_BUILD_ID_BYTES {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: from the caller.
+    unsafe { write_text(build_id_text(), out, capacity) }
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A
@@ -698,7 +720,7 @@ pub unsafe extern "C" fn mork_core_cache_folder(out: *mut c_char, capacity: usiz
         return MorkResult::NoCacheFolder;
     };
     // SAFETY: from the caller.
-    unsafe { write_path(&folder, out, capacity) }
+    unsafe { write_text(&folder, out, capacity) }
 }
 
 /// Writes to `why` (when not null) what a content call that read or wrote the cache says: `reason`, cut
@@ -1689,7 +1711,7 @@ pub unsafe extern "C" fn mork_core_write_profile(
             match api.write_profile(&file, &text) {
                 Ok(untidy) => {
                     explain(why, why_len, &untidy);
-                    write_path(file_text, path, capacity)
+                    write_text(file_text, path, capacity)
                 }
                 Err(error) => {
                     explain(why, why_len, &error.why);
@@ -1720,7 +1742,7 @@ pub unsafe extern "C" fn mork_core_walk_report(core: *mut MorkCore, out: *mut c_
                 return MorkResult::BadArgument;
             };
             let text = std::str::from_utf8(&buf[..len]).expect("walk report is ASCII");
-            write_path(text, out, capacity)
+            write_text(text, out, capacity)
         })
     }
 }
@@ -1744,7 +1766,7 @@ pub unsafe extern "C" fn mork_core_builds_report(core: *mut MorkCore, out: *mut 
                 return MorkResult::BadArgument;
             };
             let text = std::str::from_utf8(&buf[..len]).expect("builds report is ASCII");
-            write_path(text, out, capacity)
+            write_text(text, out, capacity)
         })
     }
 }

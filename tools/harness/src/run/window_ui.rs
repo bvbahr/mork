@@ -64,7 +64,7 @@ impl Guards {
         base_server: ServerTiming,
         skewed_server: ServerTiming,
         svd_client: ClientTiming,
-        denied_server: ServerTiming,
+        playtest_server: ServerTiming,
     ) -> Self {
         let declined_attempts = visit_attempts(DECLINED_CLICKS);
         let declined_span = visit_span(declined_attempts, base_client.visit_timeout, Duration::ZERO);
@@ -84,12 +84,12 @@ impl Guards {
         let unforgotten_span = visit_span(unforgotten_attempts, base_client.visit_timeout, Duration::ZERO);
         let unforgotten_client = client_guard(unforgotten_attempts, base_client.visit_timeout, Duration::ZERO);
         let forget_attempts = visit_attempts(FORGET_CLICKS);
-        let forget_stay = ticks_span(VISIT_TICKS, denied_server.tick_hz);
+        let forget_stay = ticks_span(VISIT_TICKS, playtest_server.tick_hz);
         let forget_span = visit_span(forget_attempts, svd_client.visit_timeout, forget_stay);
         let forget_client = client_guard(forget_attempts, svd_client.visit_timeout, forget_stay);
         // `changed` serves three windowed clients in turn on one session, so its guard covers all
         // three spans in order plus one margin.
-        let changed_server = server_guard(&[changed_span, unforgotten_span, forget_span], denied_server.idle_timeout);
+        let changed_server = server_guard(&[changed_span, unforgotten_span, forget_span], playtest_server.idle_timeout);
 
         let unusable_attempts = visit_attempts(UNUSABLE_CLICKS);
         let unusable_span = visit_span(unusable_attempts, base_client.visit_timeout, Duration::ZERO);
@@ -173,7 +173,7 @@ struct Context<'a> {
     base: PathBuf,
     skewed: PathBuf,
     short_view_distance: PathBuf,
-    devtools_denied: PathBuf,
+    playtest: PathBuf,
     visit_ticks_arg: String,
     guards: Guards,
     out: &'a mut dyn Write,
@@ -326,6 +326,9 @@ impl Context<'_> {
         if !log.lines().any(|line| line.starts_with("ui: devtools panel closed")) {
             return Err(fail("the devtools key did not close the panel", &log));
         }
+        if !read_log(server.log()).lines().any(|line| line == "devtools grant everyone") {
+            return Err(fail("the base server did not say it grants its devtools to everyone", &log));
+        }
         // The refusal costs the server nothing: the connection closes before a session would start.
         server.end(Some(Sessions { started: 1, clean: 1, declined: 0, lost: 0 }))?;
         for stage in ["trust", "untrusted"] {
@@ -346,11 +349,11 @@ impl Context<'_> {
         Ok((address, trusting_player))
     }
 
-    /// A new server on the same address with a key of its own, granting devtools to nobody: the
-    /// earlier clients are refused before reaching its content, and the third forgets the old key,
-    /// trusts afresh, and checks the denied devtools panel.
+    /// A new server on the same address with a key of its own, serving the playtest set, which grants
+    /// devtools to nobody: the earlier clients are refused before reaching its content, and the third
+    /// forgets the old key, trusts afresh, and checks the denied devtools panel.
     fn phase_changed_and_forget(&mut self, address: &str, trusting_player: &Path) -> Done {
-        let server = self.serve("changed", 1, address, &self.devtools_denied, self.guards.changed_server)?;
+        let server = self.serve("changed", 1, address, &self.playtest, self.guards.changed_server)?;
         let player_arg = trusting_player.to_string_lossy().into_owned();
         let known_servers = trusting_player.join("known_servers").to_string_lossy().into_owned();
 
@@ -478,6 +481,12 @@ impl Context<'_> {
         }
         if !log.lines().any(|line| line.starts_with("joined")) {
             return Err(fail("the client did not join once it trusted the server's new key", &log));
+        }
+        if !log.lines().any(|line| line.starts_with("client: build ") && line.ends_with(", devtools on")) {
+            return Err(fail("the client did not say its build and that its devtools are on", &log));
+        }
+        if !read_log(server.log()).lines().any(|line| line == "devtools grant nobody") {
+            return Err(fail("the playtest server did not say it grants its devtools to nobody", &log));
         }
         if !log.lines().any(|line| line.starts_with("ui: devtools panel opened")) {
             return Err(fail("the devtools key did not open the panel", &log));
@@ -624,15 +633,15 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let base = layout.content_dir("base").map_err(Exit::fail)?;
     let skewed = layout.content_dir("skewed").map_err(Exit::fail)?;
     let short_view_distance = layout.content_dir("short-view-distance").map_err(Exit::fail)?;
-    let devtools_denied = layout.content_dir("devtools-denied").map_err(Exit::fail)?;
+    let playtest = layout.content_dir("playtest").map_err(Exit::fail)?;
 
     let base_client = ClientTiming::read(&base).map_err(Exit::fail)?;
     let base_server = ServerTiming::read(&base).map_err(Exit::fail)?;
     let skewed_server = ServerTiming::read(&skewed).map_err(Exit::fail)?;
     let svd_client = ClientTiming::read(&short_view_distance).map_err(Exit::fail)?;
-    let denied_server = ServerTiming::read(&devtools_denied).map_err(Exit::fail)?;
+    let playtest_server = ServerTiming::read(&playtest).map_err(Exit::fail)?;
 
-    let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, denied_server);
+    let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, playtest_server);
 
     let mut ctx = Context {
         layout,
@@ -640,7 +649,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
         base,
         skewed,
         short_view_distance,
-        devtools_denied,
+        playtest,
         visit_ticks_arg: VISIT_TICKS.to_string(),
         guards,
         out,
@@ -666,9 +675,9 @@ mod tests {
         let base_server = ServerTiming { tick_hz: 20, idle_timeout: Duration::from_secs(10) };
         let skewed_server = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(12) };
         let svd_client = ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(25) };
-        let denied_server = ServerTiming { tick_hz: 50, idle_timeout: Duration::from_secs(8) };
+        let playtest_server = ServerTiming { tick_hz: 50, idle_timeout: Duration::from_secs(8) };
 
-        let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, denied_server);
+        let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, playtest_server);
 
         // declined: 2 attempts (join + retry), no stay.
         assert_eq!(guards.declined_client, Duration::from_secs(60) + GUARD_MARGIN);
@@ -679,7 +688,7 @@ mod tests {
         assert_eq!(guards.trusted_server, Duration::from_millis(50_000 + 500 + 10_000) + GUARD_MARGIN);
 
         // changed server covers changed (1 attempt) + unforgotten (2 attempts: join + forget) +
-        // forget (3 attempts: join + forget + retry, plus 10 ticks at denied_server's 50 Hz = 200 ms)
+        // forget (3 attempts: join + forget + retry, plus 10 ticks at playtest_server's 50 Hz = 200 ms)
         // + idle timeout + one GUARD_MARGIN.
         assert_eq!(guards.changed_client, Duration::from_secs(30) + GUARD_MARGIN);
         assert_eq!(guards.unforgotten_client, Duration::from_secs(60) + GUARD_MARGIN);

@@ -453,6 +453,22 @@ pub enum DevtoolsGrant {
     Nobody,
 }
 
+impl DevtoolsGrant {
+    /// Every grant, so that none can be added without its word.
+    pub const fn all() -> [Self; 2] {
+        [Self::Everyone, Self::Nobody]
+    }
+
+    /// The grant in a log line: the word `server.json` names it by, which an operator already
+    /// knows it by (a test holds the two together).
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Everyone => "everyone",
+            Self::Nobody => "nobody",
+        }
+    }
+}
+
 /// The runtime server settings, plain `Copy` data without the content's raw `world.mobs` map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -658,6 +674,15 @@ mod tests {
         assert!(granting(r#""devtools": {}"#).is_err());
         let base = ServerContent::load(&base()).expect("the base server content loads");
         assert_eq!(base.devtools.grant, DevtoolsGrant::Everyone);
+    }
+
+    #[test]
+    fn each_grant_is_named_by_the_word_content_says_it_by() {
+        for grant in DevtoolsGrant::all() {
+            let named: ServerDevtoolsContent =
+                serde_json::from_str(&format!(r#"{{"grant": "{}"}}"#, grant.word())).expect("the word is a grant");
+            assert_eq!(named.grant, grant);
+        }
     }
 
     fn server(tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {

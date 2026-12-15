@@ -362,6 +362,15 @@ content_dir() {
     echo "$content_root/$1"
 }
 
+# content_source <set>: prints the source of the set, content/sets/<set>.content.ts, and refuses a set the
+# checkout does not hold: a run that names a set asks it before a build whose compile would fail minutes later.
+# A set name is a file name, never a path, so what is not one is refused whole.
+content_source() {
+    [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] && [ -f "$here/content/sets/$1.content.ts" ] \
+        || { echo "no content set $1 in $here/content/sets" >&2; return 1; }
+    echo "$here/content/sets/$1.content.ts"
+}
+
 # assets_unpack: the one way the pinned asset packs reach assets_dir. `mork-assets unpack` fetches what
 # the pin names into the shared cache, keeps a folder already unpacked from this pin and unpacks any
 # other, so a build or deploy step that needs them calls this and makes its own input. It downloads only
