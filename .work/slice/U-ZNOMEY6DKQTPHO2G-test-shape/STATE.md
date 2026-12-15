@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -73,7 +72,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Awaiting the owner: enable mork-scenarios.timer on the build host (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question scenarios-timer). The lead then records its first run against the performance anchor 20261214T205359Z-scenarios (pinned by task/power-rule), settles the remaining Harvest lines and closes the slice.
+Record the daily timer's first measured scenarios run (mork-scenarios.timer, first run 2026-12-16 03:00 CET) against the performance anchor 20261214T205359Z-scenarios in Evidence, then settle the remaining Harvest lines and close the slice.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -291,3 +290,4 @@ All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B
 - 2026-12-13 uv listed in the doctor's prerequisites, which the harness holds equal to mise.toml's tools
 - 2026-12-13 CI: records-only pushes start no run and each main commit keeps its own run, so a log commit no longer cancels a merge's verdict (the owner asked for it mechanical; carbon-reviewed)
 - 2026-12-14 check-speed (U-ZKIHKPRSIUMY22VY) delivered: CI check 20 s of 60 (was 61-62 s on the slowest runner), whole-tree analyzers in a budgeted CI Analysis step (19 s of 60); stage 3 and the budget tightening are backlog (B-R3INUPDN6LIEH65R, B-FVTK6MTMEVIS4AXG).
+- 2026-12-15 owner (sheet 2026-12-15-owner-gates, scenarios-timer): lead-enables; the lead enabled mork-scenarios.timer the same day, first run 2026-12-16 03:00 CET; hold released
