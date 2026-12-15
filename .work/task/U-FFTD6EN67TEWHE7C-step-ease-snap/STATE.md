@@ -1,6 +1,7 @@
 ---
 phase: execute
 parent: U-BGHIMD6A7ESFRYR4
+awaiting: owner
 owner:
   - BR
   - claude
@@ -28,9 +29,7 @@ Out: the ease's curve and its time (D-BWD3ZZNLOFHRNKOO, content's `remote_easing
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Merge; then the owner judges the ease in single-player.
+Held on the owner: criterion 4, the step ease judged smooth in single-player (sheet /opt/coding/share/mork/drive-calls/2026-12-15-owner-gates.ask.json, question step-ease-feel). On a good answer: harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +42,7 @@ Merge; then the owner judges the ease in single-player.
   - walked: `[0, 0, 0.0399, 0.0764, 0.1094, 0.1389, 0.1649, 0.1875, 0.2066, 0.2222, 0.2344, 0.2431, 0.2483, 0.25, …, 0.25]`
 - `mise run check` passes in 35 s wall (its own 16 s). `mise run analysis` passes in 10 s. `timeout 10m mise run test` passes in 181 s wall (suite 89 s, 1260 nextest tests; unmeasured, not a judged run).
 - `dev-proc check` exits 0; its one warning is the zombie slice's non-empty Next, outside this unit.
+- Merged on main as 20283ba8 (code identical to the tested tip: main differed only in .work); on main: check ok, analysis ok, the test passes; branch tip: check 35 s, analysis 10 s, suite 89 s of 151, 1260 tests.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -555,3 +555,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-15 review 56 (a45f0812..91df1eee): 0 Must, 3 Should, 1 Nit; report review-overarching-2026-12-15.md; record fixes applied, findings 2–3 folded into B-VR2RH7FYQZKDBDNW, finding 4 to S7b's design; owner questions on the owner-gates sheet
 - 2026-12-15 drive: started U-ALCI4C4HAUBSCBFS zombie-mob-calls (zombie task 4); review 56 applied; owner gates on sheet 2026-12-15-owner-gates
 - 2026-12-15 drive: owner's playtest found the step ease snapping back a frame; started U-FFTD6EN67TEWHE7C step-ease-snap
+- 2026-12-15 drive: merged step-ease-snap (20283ba8), held on the owner's feel (sheet question step-ease-feel); zombie-mob-calls back with its coder for review 1's 2 Musts
