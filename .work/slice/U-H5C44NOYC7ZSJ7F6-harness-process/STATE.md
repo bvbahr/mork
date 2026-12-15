@@ -80,7 +80,6 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - The windows variant of unit-test.sh and ui-test.sh runs through env.sh's wine_runner, so it stays, held to the harness's copy by a checkout test; CI runs no wine client-test, so the steps that touch it prove MORK_WINE=1 locally.
 
 ## Next
-S8: the evidence runs (pitch, walkers, action, first-person), ui-screen and play move into the harness, and frames.sh and env.sh's process layer go (PLAN.md S8).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
