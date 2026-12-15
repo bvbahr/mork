@@ -132,3 +132,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-15 S7b started as task/harness-frame-measured (U-CDIP4EK4567NSLHD): design by an Opus planner first
 - 2026-12-15 S7b (U-CDIP4EK4567NSLHD) done in two steps on one merge: frame, frame-unsynced, frame-players, crowd and dig run in the harness; frames.sh keeps its pieces for pitch, walkers, action and ui-screen until S8
 - 2026-12-15 S7b merged as 071ffa20 (merge 1 since review 57) and closed; S7 done, S8 is next
+- 2026-12-15 owner ruled finish-s9 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): S9 runs after S8, its checks of suite and build times against the agreed limits and of the records, and then the slice closes; it is not suspended with verification outstanding
