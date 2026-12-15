@@ -72,10 +72,7 @@ Owner items, non-blocking: decided defaults the design review agreed with, which
 test.sh; ui-screen's slowest refresh 30 Hz; one merge for both steps with step 1 mergeable alone.
 
 ## Next
-Both steps are coded on the branch. Left to the lead: the review of step 2, the merge once CI is green, the
-records PLAN.md's S8 row lists repointed on main (DESIGN.md, Records to repoint), and the reference machine's
-deploys (a judged `scenarios`, a `shot`, and the four evidence runs on its display). `mise run run` is the
-owner's to look at on a desktop.
+Held on the owner: `mise run run` by eye on a desktop, and a look at action's builders in quarter.png (the left one's arm is lowered or half raised). Then close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
