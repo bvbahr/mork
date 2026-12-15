@@ -39,11 +39,19 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Measure walkers against main on the reference machine, shoot the slab-edge spill for the owner.
+The owner judges the spill shots; then merge the branch (the grid pays) or drop it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: lattice published, terrain reads four points, actor eight (still eight: an actor sits inside a voxel and blends its eight corners, so it is brighter only, not cheaper). `mise run check`, `analysis` and `test` (1338 passed) pass on the branch.
+- Criterion 2, reference machine, interleaved main (f16b54f7, the code of main), grid, main, grid; p99 in ms, GPU timer:
+  - walkers terrain: main 6.78-6.85 and 6.21-6.27, grid 4.93-4.99 and 4.80-4.86
+  - walkers GPU: main 12.42-12.54 and 12.16-12.23, grid 10.50-10.62 and 10.62-10.75 (budget 14)
+  - walkers actors: main 4.67-4.74 and 3.78-3.81, grid 3.52-3.55 twice
+  - frame (one carrier) terrain 4.10-4.16 on both, GPU 6.40-6.46 on both
+  - The grid is faster than main on seven carriers, not merely back to it; the cause is not isolated.
+- CI (ci.yml on task/corner-grid, run 49668991868): success, 14 min.
+- Criterion 3: the same night views on main and the grid (glow side and corner, glow-cave above and behind, frame-beam-night side and corner), 12 images, <main|grid> pairs, at http://10.11.1.21:8765/_/s/jt7s6bupvd (kept in the scratch folder U-5YQGOHTYV46Z36BK). To the lead's eye the pairs are near identical; the grid's glow is a little smoother. No spill past a slab edge was found, but none of these views frames a lit slab edge with open air behind it, so the owner is to judge whether a dedicated view is wanted. Not merged.
 - Bytes: a carried light 28,276 to 30,888 (padded to whole shader words; 27,000 + 3,375 + 512). Session block +244,032 B (31 slots x 3 buffers x +2,624 after 64-byte alignment); GPU +161,944 B (31 x 2 x +2,612).
 
 ## Harvest
@@ -53,7 +61,10 @@ Measure walkers against main on the reference machine, shoot the slab-edge spill
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: corner grid, walkers p99 terrain main 6.2-6.9 ms to 4.8-5.0 ms, GPU 12.2-12.5 to 10.5-10.8 ms, frame unchanged; +244 KB session block, +162 KB GPU
+- [ ] backlog: a night view framing a lit slab edge over open air, to judge the one-voxel spill on both branches
 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
+- 2026-12-16 lattice built; check, analysis, test and CI green; walkers measured against main; spill shots handed to the owner
