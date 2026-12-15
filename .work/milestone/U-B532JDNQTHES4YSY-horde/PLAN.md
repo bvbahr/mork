@@ -103,7 +103,7 @@ Each step is one task with its tests, in order.
      - world-light floods, counted apart from light computations that reused the cached world light;
      - actors in interest against actors told a tick.
    - Add a phase of eight concurrent full-view (128/48 m) clients standing, and record the busiest connection after settling. The crowd's reduced-view figure stays as the control.
-   - Amend D-CBCY4M2MH23FPM7A to 500 kbit/s at this step's start (B-2A7BOWBMRMBGMAOP). Record that the owner's edit-burst limit is applied by B-JSYFN2YQEJG2PN7A and B-JSKIPV35F4COEEVF, not here.
+   - Amend D-CBCY4M2MH23FPM7A to 500 kbit/s at this step's start (B-2A7BOWBMRMBGMAOP). Record that the owner's edit-burst limit is applied by B-2A7BOWBMRMBGMAOP's edit-burst criterion, not here.
    - Run: `scenario-world`. This is the unchanged-sender baseline. The post-wire figures are step 6's.
 2. **Handle and kind.**
    - The server keys actors, hunt targets, desk handles and wander streams by a generational handle (B-DB445PHF25GQVI2G; owner, 2026-12-08: before mobs churn). This runs on the defaults.

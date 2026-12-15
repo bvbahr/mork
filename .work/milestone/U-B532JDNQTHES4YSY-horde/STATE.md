@@ -41,7 +41,7 @@ Out:
 - Stair blocks of two quarter-metre steps (B-H2OKIPFGUELPROWL, the owner's future note): staircases here are whole-block steps.
 - Smarter enemies (D-T5XZ24HUDQ6WR2KP), sound propagation over the region graph, night risers and spawn rules per player (survival-loop's dread).
 - Building widened prediction: horde records the verdict, and building it is a unit of its own after the owner rules.
-- The edit-burst limit the owner's link-1m ruling also sets: it is applied apart from horde, by B-JSYFN2YQEJG2PN7A and B-JSKIPV35F4COEEVF. The 8 Mbit/s streaming allowance is not an edit budget.
+- The edit-burst limit the owner's link-1m ruling also sets: it is applied apart from horde, by B-2A7BOWBMRMBGMAOP's edit-burst criterion (its steady half is in slice told). The 8 Mbit/s streaming allowance is not an edit budget.
 - Harness, CI and devtools work beyond what a horde slice's own measurement needs (owner, 2026-12-15: game-facing work first; AGENTS.md's pull rule). No measurement programme runs beyond each slice's named runs.
 
 The slices, their order and the owner's calls are in PLAN.md; the shape of the work is in DESIGN.md.
