@@ -4,12 +4,12 @@
 # lossy link (world.sh's `scenario::world`), then, for all, the drawn parts, a whole visit's frames
 # without the wait on the refresh (`harness run frame-unsynced`), the frames of the eight players the server is
 # sized for, all eight in view, then from the eyes of one of them with only its own body in view
-# (`harness run frame-players` and `frame-eyes`), and the UI's screen (ui-screen.sh). The unsynced
+# (`harness run frame-players` and `frame-eyes`), and the UI's screen (`harness run ui-screen`). The unsynced
 # frame part, which judges the first frame on the client's own span, the GPU's wake left out
 # (D-CBCY4M2MH23FPM7A). It follows the world, which draws nothing, so its client meets the GPU cold,
 # as a player does, and the whole span from launch and sokol's span, which it reports beside the
 # budget, compare run to run, where a part that follows a drawn one may meet it awake; each client's
-# log says how it met it (env.sh's gpu_power). Each part runs under a stamp of its own and goes
+# log says how it met it (window.rs's gpu_power_line). Each part runs under a stamp of its own and goes
 # through the gate as its script does; a part that does not pass ends the run with its status, so a
 # void part voids the run (exit 3) and is run again. A run that measures, as budget.sh's budget_run_measures says by its name, is then judged
 # by the budgets trials.json names for each part (`harness scenarios judge`), which writes report.json
@@ -34,8 +34,7 @@ for part in $parts; do
     status=0
     case $part in
         world) "$here/scripts/world.sh" --ignored --exact scenario::world || status=$? ;;
-        frame-unsynced | frame-players | frame-eyes) harness run "$part" || status=$? ;;
-        *) "$here/scripts/$part.sh" || status=$? ;;
+        frame-unsynced | frame-players | frame-eyes | ui-screen) harness run "$part" || status=$? ;;
     esac
     echo "scenarios: $part took $(($(date +%s) - began)) s, exit $status"
     [ "$status" -eq 0 ] || exit "$status"

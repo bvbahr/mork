@@ -65,7 +65,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
 | `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
 | `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
-| Asset packs and stamp ↔ `scripts/env.sh` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
+| Asset packs and stamp ↔ `tools/harness/src/layout.rs` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
 | `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
 | `content/ui/base.luau` and `content/local/{declines,start_failures,client}.ts` ↔ `content/local/en.ts` | `core/src/content/player_text.rs` (`every_player_text_in_base_is_an_id_in_the_base_language`, `the_shipped_script_keeps_the_display_type_boundary`); `core/src/content/player_text/script.rs`; `client/tests/ui-rejects/*.luau` via `scripts/ui-analyze.sh` |
 | `core/src/content/keys.rs` ↔ `client/src/window_main.c` ↔ sokol | `every_key_the_client_holds_is_listed_once` and `static_assert` |

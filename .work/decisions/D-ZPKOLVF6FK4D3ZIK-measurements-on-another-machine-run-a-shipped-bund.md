@@ -12,7 +12,7 @@ refs:
   - scripts/deploy.sh
   - scripts/bundle.sh
   - scripts/bundle-run.sh
-  - scripts/play.sh
+  - tools/harness/src/run/visit_run.rs#SHOT
   - client/src/gpu.c#gpu_report
 ---
 

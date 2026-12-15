@@ -64,17 +64,14 @@ case "$run" in
     frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=""; set -- run "$run" ;;
     crowd) script=""; set -- run "$run" "$@" ;;
     doll-grounded) no_arguments "$@"; script=""; set -- run "$run" ;;
-    pitch) no_arguments "$@"; script=pitch.sh ;;
-    walkers) no_arguments "$@"; script=walkers.sh ;;
-    action) no_arguments "$@"; script=action.sh ;;
-    first-person) no_arguments "$@"; script=first-person.sh ;;
+    pitch | walkers | action | first-person) no_arguments "$@"; script=""; set -- run "$run" ;;
     sky-day | sky-night | sky-day-enclosed | sky-night-enclosed) no_arguments "$@"; script=""; set -- run "$run" ;;
     glow | glow-unlit | glow-cave | glow-cave-unlit | glow-cave-day | glow-hand | glow-beam | glow-beam-own | glow-beam-coarse | glow-beam-own-coarse) no_arguments "$@"; script=""; set -- run "$run" ;;
     coarse-look-48 | coarse-look-32) no_arguments "$@"; script=""; set -- run "$run" ;;
     darkened-terrain | darkened-actors) no_arguments "$@"; script=""; set -- run "$run" ;;
     dig) script=""; set -- run "$run" "$@" ;;
-    ui-screen) script=ui-screen.sh ;;
-    shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;
+    ui-screen) script=""; set -- run "$run" "$@" ;;
+    shot) no_arguments "$@"; script=""; set -- run "$run" ;;
     client-test) no_arguments "$@"; script=""; set -- run client-test linux ;;
     world) script=world.sh ;;
     # A trial a run, not one run with an argument, as deploy keeps one log folder a unit and run.

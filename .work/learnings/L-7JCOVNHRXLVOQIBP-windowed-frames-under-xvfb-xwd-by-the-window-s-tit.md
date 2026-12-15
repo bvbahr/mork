@@ -3,7 +3,7 @@ date: 2026-12-11
 read_if:
   - capturing frames of a windowed client run
 refs:
-  - scripts/play.sh
+  - tools/harness/src/window.rs#WindowClient::start
 ---
 
 # L-7JCOVNHRXLVOQIBP Windowed frames under Xvfb: xwd by the window's title, never kept raw

@@ -7,7 +7,7 @@
 pub mod logs;
 pub mod plan;
 mod report;
-mod rung;
+pub mod rung;
 mod walk;
 
 use std::fs;

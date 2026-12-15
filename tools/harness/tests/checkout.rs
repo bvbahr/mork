@@ -214,7 +214,6 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
         printf 'assets %s\n' "$assets_dir"
         printf 'window %s\n' "$(variant_dir linux)/client-window"
         printf 'wine %s\n' "$wine_runner"
-        printf 'player %s\n' "$(player_folder foo.log)"
     "#;
     let output = Command::new("bash")
         .current_dir(root())
@@ -254,7 +253,6 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
     assert_eq!(seen["assets"], layout.assets_dir().to_str().unwrap());
     assert_eq!(seen["window"], layout.window_client_binary().to_str().unwrap());
     assert_eq!(seen["wine"], layout::wine_runner_line());
-    assert_eq!(seen["player"], layout::Layout::player_folder(Path::new("foo.log")).to_str().unwrap());
 
     let data_exclude = format!("--exclude='*{}'", layout::DATA_SUFFIX);
     let player_exclude = format!("--exclude='*{}'", layout::PLAYER_SUFFIX);

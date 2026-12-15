@@ -1,4 +1,4 @@
-// First-person evidence (scripts/first-person.sh): one scripted player stands in the first seat of the pitch set
+// First-person evidence (`harness run first-person`): one scripted player stands in the first seat of the pitch set
 // (content/sets/pitch.content.ts), at x -15.25 m, z -23.25 m, facing +z on level ground, and the windowed client sees
 // from its eyes as play does: looking ahead, down at its legs, down as steeply as play allows, jumping, walking,
 // running, breaking and placing. The view is the base set's, as a player sees it; the client draws no crowd, so the

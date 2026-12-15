@@ -1,8 +1,8 @@
-// Action evidence (scripts/action.sh): three scripted players stand side by side in the seats of the pitch set
-// (content/sets/pitch.content.ts), two of them breaking and placing at the ground ahead of them, the third standing by,
-// and a fourth client shoots their dolls striking. The seats are 2 m apart along x, at x -15.25, -13.25 and -11.25 m,
+// Action evidence (`harness run action`, whose seats are in tools/harness/src/run/frame_run.rs): three scripted
+// players stand side by side in the seats of the pitch set (content/sets/pitch.content.ts), two of them
+// breaking and placing at the ground ahead of them, the third standing by, and a fourth client shoots their dolls striking. The seats are 2 m apart along x, at x -15.25, -13.25 and -11.25 m,
 // all at z -23.25 m, facing +z, on level ground. The builders build every few ticks at differing beats
-// (scripts/action.sh), and the viewpoints hold for differing spans, so the shots catch strikes at several phases. The
+// (`ACTION`'s seats), and the viewpoints hold for differing spans, so the shots catch strikes at several phases. The
 // client draws no crowd, so the dolls are the players'.
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';
@@ -15,7 +15,12 @@ const hold = (name: string, eye: number[], ms: number) => ({
 });
 
 export default change(base, {
-  'server.json': { players: { spawn_x: -31, spawn_z: -47, spawn_spacing_voxels: 4 } },
+  'server.json': {
+    // The seated players' headless clients have no orderly stop, so they are stopped once the view is shot:
+    // their sessions are counted lost sooner, so the run does not wait the shipped while for them.
+    idle_timeout_ms: 2000,
+    players: { spawn_x: -31, spawn_z: -47, spawn_spacing_voxels: 4 },
+  },
   'client.json': {
     window: { width: 1920, height: 1080 },
     visit: { centre: [-2, -5, -3] },

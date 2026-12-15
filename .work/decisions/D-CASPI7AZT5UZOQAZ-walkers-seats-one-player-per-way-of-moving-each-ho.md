@@ -2,9 +2,9 @@
 status: accepted
 date: 2026-12-10
 read_if:
-  - you change scripts/walkers.sh or add second-client shot evidence
+  - you change the walkers run's seats or add second-client shot evidence
 refs:
-  - scripts/walkers.sh
+  - tools/harness/src/run/frame_run.rs#WALKERS
 ---
 
 # D-CASPI7AZT5UZOQAZ walkers seats one player per way of moving, each holding its keys

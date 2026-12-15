@@ -69,7 +69,7 @@ pub enum Part {
     /// The eight players' world seen from the eyes of one looking down, only its own body in view
     /// (`frame-eyes` in `run/frame_run.rs`).
     FrameEyes,
-    /// The UI held on a screen (ui-screen.sh).
+    /// The UI held on a screen (`ui-screen` in `run/visit_run.rs`).
     UiScreen,
 }
 

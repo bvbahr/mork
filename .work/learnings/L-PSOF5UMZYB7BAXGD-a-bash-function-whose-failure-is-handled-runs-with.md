@@ -4,8 +4,7 @@ read_if:
   - writing a shell helper meant to return its failure
   - calling a script helper as f || status=$?
 refs:
-  - scripts/env.sh#server_start
-  - scripts/frames.sh#frames_seat
+  - scripts/env.sh#dep_identity
 ---
 
 # L-PSOF5UMZYB7BAXGD A bash function whose failure is handled runs with errexit off throughout

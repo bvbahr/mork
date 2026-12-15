@@ -200,8 +200,7 @@ libtest_lines() { sed -u 's/^\(test [^ ]* \.\.\.\) \(.\)/\1\n\2/'; }
 # stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so;
 # remove_on_exit <path>: the folder or file is removed then, after the processes are stopped, by the shell
 # that named it, not by a subshell that inherits the list. The two are the one owner of the script's
-# EXIT trap among the helpers here, so a script that uses either, or a helper that does (server_start,
-# player_join), sets no EXIT trap of its own.
+# EXIT trap among the helpers here, so a script that uses either sets no EXIT trap of its own.
 stopped_on_exit=""
 removed_on_exit=()
 removing_shell=""
@@ -220,139 +219,14 @@ remove_on_exit() {
     trap on_exit EXIT
 }
 
-# process_stop <pid>: stops a process the script started and waits for it, whether or not it still
-# runs, so that it has ended before whatever follows: a run's stamp counts its CPU time only then.
-process_stop() {
-    kill "$1" 2> /dev/null || true
-    wait "$1" 2> /dev/null || true
-}
-
 # kill_tree <pid>: the process and everything below it, children first. A script that starts its
-# work in the background (bundle-run.sh's run) ends it so on an interrupt; the run scripts start
-# their servers under timeout, which moves them to a process group of their own that a hangup
-# misses.
+# work in the background (bundle-run.sh's run) ends it so on an interrupt, the harness's runs and
+# the servers and clients they start included: the harness starts each in a process group of its own,
+# which a signal to the run's group misses.
 kill_tree() {
     local child
     for child in $(pgrep -P "$1"); do kill_tree "$child"; done
     kill "$1" 2> /dev/null || true
-}
-
-# server_start <log> [seconds [set [sessions [persistent data]]]]: starts the Linux server on a free local port, logging
-# to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
-# has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
-# and stops once <sessions> sessions have ended, one unless named. When set, the `server_extra_args` array
-# appends extra arguments to the server command line. It is stopped when the script exits.
-# A server that does not start is stopped, server_pid left empty, and server_start fails, saying why:
-# unguarded, the script ends; a stamped run carries the failure to its verdict (budget.sh's gate), so
-# its stamp still ends. Its caller may handle the failure, which turns errexit off in here, so the
-# steps whose failure must stop the start are guarded.
-server_start() {
-    server_pid=""
-    log_fresh "$1"
-    if [ -n "${5:-}" ]; then
-        server_start_data=$5
-    else
-        server_start_data=$(server_data "$1") || return 1
-        remove_on_exit "$server_start_data"
-    fi
-    server_start_content=$(content_dir "${3:-base}") || return 1
-    server_start_sessions=${4:-1}
-    server_start_extra=()
-    [ -z "${server_extra_args+set}" ] || server_start_extra=("${server_extra_args[@]}")
-    if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
-            --content "$server_start_content" --data "$server_start_data" "${server_start_extra[@]}" > "$1" 2>&1 &
-    else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
-            --content "$server_start_content" --data "$server_start_data" "${server_start_extra[@]}" > "$1" 2>&1 &
-    fi
-    server_pid=$!
-    stop_on_exit "$server_pid"
-    address=$(server_log_address "$1" "$server_pid") && return 0
-    echo "the server did not start" >&2
-    cat "$1" >&2
-    process_stop "$server_pid"
-    server_pid=""
-    return 1
-}
-
-# server_end <run status>: ends the server server_start started (server_pid) before the run's stamp
-# ends, as its CPU time counts in the run's own only once it has ended, and sets server_status. After
-# a run that passed, it waits for the server, and server_status is the server's; a run that failed
-# leaves it waiting on its session, so it is stopped, and server_status is 0, as the run has failed
-# already. A server that did not start has nothing to end.
-server_end() {
-    server_status=0
-    [ -n "$server_pid" ] || return 0
-    if [ "$1" -eq 0 ]; then
-        wait "$server_pid" || server_status=$?
-    else
-        process_stop "$server_pid"
-    fi
-}
-
-# A trial must not inherit saved play when a log name is reused. The caller removes the temporary
-# folder on exit; the suffix also excludes it from deploy.sh's returned bundle.
-server_data() { mktemp -d "${1%.log}-XXXXXX-data"; }
-player_folder() { echo "${1%.log}-player"; }
-
-# How long a headless player has to join, in seconds.
-player_join_seconds=30
-
-# player_join <log> <guard seconds> <content> [client arguments...]: starts a headless player on content folder
-# <content> against the server at $address, logging to <log>, its folder emptied first, ended within
-# <guard seconds>; returns once it has joined, so that it takes the next seat, and sets player_pid. It is stopped
-# when the script exits. A player that does not join within player_join_seconds is stopped, and player_join fails,
-# saying why, as server_start does.
-player_join() {
-    player_join_log=$1
-    player_join_folder=$(player_folder "$1")
-    player_join_guard=$2
-    player_join_content=$3
-    shift 3
-    rm -rf -- "$player_join_folder"
-    log_fresh "$player_join_log"
-    timeout "$player_join_guard" "$(client_binary linux)" --content "$player_join_content" \
-        --player "$player_join_folder" "$@" "$address" > "$player_join_log" 2>&1 &
-    player_pid=$!
-    stop_on_exit "$player_pid"
-    for _ in $(seq "$((player_join_seconds * 10))"); do
-        ! grep -q '^joined: ' "$player_join_log" || return 0
-        kill -0 "$player_pid" 2> /dev/null || break
-        sleep 0.1
-    done
-    echo "the player logging to $player_join_log did not join within $player_join_seconds s:" >&2
-    cat "$player_join_log" >&2
-    process_stop "$player_pid"
-    return 1
-}
-
-# log_fresh <log>: empties the log a server or a client is about to be started on, before it starts.
-# The background process truncates it only once it runs, so until then a log left by an earlier run
-# would name that run's address or say that run's player joined, and a log removed instead would not
-# be there to read.
-log_fresh() {
-    : > "$1"
-}
-
-# server_log_address <log> [<pid>]: prints the address the server logging to <log> listens on, once
-# it says so, within ten seconds; fails if it does not, and at once once the server's process <pid>,
-# when given, has ended without saying so.
-server_log_address() {
-    for _ in $(seq 100); do
-        # Asked before the log is read, so that a server that said so as it ended is not missed.
-        server_log_ended=no
-        [ -z "${2:-}" ] || kill -0 "$2" 2> /dev/null || server_log_ended=yes
-        # A server under wine ends its lines with carriage returns.
-        server_log_listening=$(tr -d '\r' < "$1" | awk '/^listening /{print $2}')
-        if [ -n "$server_log_listening" ]; then
-            echo "$server_log_listening"
-            return 0
-        fi
-        [ "$server_log_ended" = no ] || return 1
-        sleep 0.1
-    done
-    return 1
 }
 
 # content_dir <set>: prints the compiled folder of content/sets/<set>.content.ts, and refuses a set that
@@ -382,152 +256,16 @@ assets_unpack() {
     (cd "$here" && cargo run --quiet -p mork-assets -- unpack "$assets_content" "$assets_dir")
 }
 
-# assets_needed <who>: refuses a run that must not unpack, as a bundle's run, which has no toolchain,
-# or a measured one, which builds nothing, when assets_dir holds no unpacked packs, naming the one
-# command that unpacks them.
-assets_needed() {
-    [ -f "$assets_dir/.unpacked" ] || { echo "$1: no unpacked assets in $assets_dir; mise run assets unpacks them" >&2; exit 1; }
-}
-
-# How the frames of a window under a virtual X server reach a screen, as a stamp names it.
-xvfb_render_path="window under Xvfb"
-
 # display_needed <who>: refuses a run that draws, measurement or evidence, (exit 2) that has no real
 # display to draw on, MORK_DISPLAY, unless MORK_SOFTWARE_RENDER=1 asks for a software run by name
-# (D-NBONQOCRU2UWE2FN): without one, window_client draws under a virtual X server, whose software
+# (D-NBONQOCRU2UWE2FN): without one, the harness would draw under a virtual X server, whose software
 # renderer measures nothing of the GPU. Such a run measures nothing (budget.sh's budget_run_measures)
-# and a stamped one's stamp names the render path. The one check every run that draws makes before it
-# stamps or starts anything, and bundle-run.sh before the run waits (budget.sh's budget_run_display).
+# and a stamped one's stamp names the render path. The check bundle-run.sh, scenarios.sh and trial.sh
+# make before their run waits (budget.sh's budget_run_display) or their first part starts.
 display_needed() {
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ] || return 0
     echo "$1 draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
     exit 2
-}
-
-# gpu_power: the line saying whether each GPU slept as a client launched, by its render node, its
-# vendor and its runtime power state, as the kernel gives them: a first frame's whole span from launch
-# holds the GPU's wake, which the part's order alone does not prove it met (scenarios.sh).
-gpu_power() {
-    gpu_power_nodes=""
-    for gpu_power_node in /sys/class/drm/renderD*; do
-        [ -r "$gpu_power_node/device/power/runtime_status" ] || continue
-        gpu_power_vendor=unknown
-        [ -r "$gpu_power_node/device/vendor" ] && gpu_power_vendor=$(cat "$gpu_power_node/device/vendor")
-        gpu_power_nodes+="${gpu_power_nodes:+, }${gpu_power_node##*/} $gpu_power_vendor"
-        gpu_power_nodes+=" $(cat "$gpu_power_node/device/power/runtime_status")"
-    done
-    # Not `gpu ...`, the start of the client's own line that the stamp names the GPU by.
-    echo "gpus at launch: ${gpu_power_nodes:-unknown}"
-}
-
-# window_fresh <log>: a windowed client about to run logging to <log> has drawn nothing yet: its log is
-# emptied and render_path names no render path. A stamped run whose client never ran, or failed before
-# it named its GPU, then ends its stamp as one that drew nothing (`harness stamp-end`), not with the
-# GPU an earlier run's log named. window_client starts so, and a stamped run that starts a server or
-# players first calls it as its stamp begins.
-window_fresh() {
-    render_path=""
-    log_fresh "$1"
-}
-
-# window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
-# to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
-# software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
-# two apart: the display, its mode as xrandr gives it, and what the client found of it, its
-# `display:` line (client/src/display.c): whether a compositor runs, the window manager and the
-# window's size. Returns the client's status. The virtual X server is started, stopped and waited
-# for here, not by xvfb-run, which leaves it to die after its own exit: unwaited, its CPU time would
-# count as another process's in the stamp of the run that drew. Its own names start window_, as the scripts that
-# source this file have theirs. It plays a player new to every server, who is asked whether to trust
-# its key: the arguments answer with --ui-clicks. One that fails before its client runs, its content
-# missing or its display asleep, says why and fails with render_path empty and its log empty
-# (window_fresh). Its caller handles its failure, which turns errexit off in here, so the steps whose
-# failure must stop the start are guarded.
-window_client() {
-    window_log=$1 window_seconds=$2
-    shift 2
-    window_fresh "$window_log"
-    window_binary=$(variant_dir linux)/client-window
-    # The player is made afresh, as one who trusted a server an earlier run left on the same port
-    # would not be asked.
-    window_player=$(player_folder "$window_log")
-    rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked asset packs. With window_no_assets=yes it is
-    # given no --assets and runs in a working directory of its own, empty, so that it finds no
-    # default folder there either and plays without actors. A later --content or --assets in the
-    # arguments is the one the client takes.
-    window_content=$(content_dir base) || return 1
-    window_cwd=$PWD
-    if [ "${window_no_assets:-no}" = yes ]; then
-        window_cwd=${window_log%.log}-no-assets
-        rm -rf -- "$window_cwd"
-        mkdir -p "$window_cwd"
-        set -- --content "$window_content" --player "$window_player" "$@"
-    else
-        set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
-    fi
-    if [ -n "${MORK_DISPLAY:-}" ]; then
-        # A screen that has gone to sleep holds presentation to about once a second, so its frames
-        # would measure the sleep: it is woken, and a run on one that stays asleep fails.
-        DISPLAY=$MORK_DISPLAY xset dpms force on || { echo "could not wake X display $MORK_DISPLAY" >&2; return 1; }
-        DISPLAY=$MORK_DISPLAY xset s reset
-        if grep -Eq 'Monitor is (Off|Standby|Suspend)' <<< "$(DISPLAY=$MORK_DISPLAY xset q)"; then
-            echo "X display $MORK_DISPLAY stays asleep" >&2
-            return 1
-        fi
-        render_path="window on X display $MORK_DISPLAY, mode $(display_mode)"
-        window_status=0
-        gpu_power > "$window_log"
-        (cd "$window_cwd" && DISPLAY=$MORK_DISPLAY exec timeout "$window_seconds" "$window_binary" "$@") >> "$window_log" 2>&1 \
-            || window_status=$?
-    else
-        # It writes the number of the display it took once it accepts connections.
-        window_display_file=${window_log%.log}-xvfb-display
-        : > "$window_display_file"
-        Xvfb -displayfd 3 -screen 0 3840x2160x24 -nolisten tcp 3> "$window_display_file" > "${window_log%.log}-xvfb.log" 2>&1 &
-        window_xvfb_pid=$!
-        window_display=""
-        for _ in $(seq 100); do
-            window_display=$(cat "$window_display_file")
-            [ -z "$window_display" ] || break
-            kill -0 "$window_xvfb_pid" 2> /dev/null || break
-            sleep 0.1
-        done
-        if [ -z "$window_display" ]; then
-            process_stop "$window_xvfb_pid"
-            echo "the virtual X server did not start:" >&2
-            cat "${window_log%.log}-xvfb.log" >&2
-            return 1
-        fi
-        render_path=$xvfb_render_path
-        window_status=0
-        (cd "$window_cwd" && DISPLAY=:$window_display exec timeout "$window_seconds" "$window_binary" "$@") > "$window_log" 2>&1 \
-            || window_status=$?
-        process_stop "$window_xvfb_pid"
-    fi
-    window_found=$(sed -n '/^display: /{s///p;q}' "$window_log")
-    render_path="$render_path; ${window_found:-the client said nothing of the display}"
-    return "$window_status"
-}
-
-# display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
-# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read, xrandr's
-# failure among them.
-display_in_use() {
-    display_xrandr=$(DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null) || display_xrandr=""
-    awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }' <<< "$display_xrandr"
-}
-
-# display_mode: that mode and its refresh as `<width>x<height> at <hz> Hz`; `unknown` when xrandr
-# does not say.
-display_mode() {
-    window_mode=$(display_in_use | awk '{ print $1 " at " $2 " Hz" }')
-    echo "${window_mode:-unknown}"
-}
-
-# display_refresh_hz: that mode's refresh rate; nothing when there is none to read.
-display_refresh_hz() {
-    display_in_use | awk '{ print $2 }'
 }
 
 # quote <word>...: the words as one shell-safe string, for a command line another host's shell reads

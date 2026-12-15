@@ -1,5 +1,6 @@
-// Pitch evidence (scripts/pitch.sh): three scripted players stand side by side, pitched up, level and down, and a
-// fourth client shoots their dolls. The seats are 2 m apart along x, at x -15.25, -13.25 and -11.25 m, all at
+// Pitch evidence (`harness run pitch`, whose seats are in tools/harness/src/run/frame_run.rs): three scripted
+// players stand side by side, pitched up, level and down, and a fourth client shoots their dolls. The seats
+// are 2 m apart along x, at x -15.25, -13.25 and -11.25 m, all at
 // z -23.25 m, on ground that worldgen makes level at voxel y -70 (feet at -34.5 m) under every seat and
 // a voxel around it: a player stands on the highest column its collider overlaps, which is wider than a voxel. The
 // viewpoints look at them from in front and to their left (+x), a little above; the ground straight in front
@@ -8,7 +9,12 @@ import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';
 
 export default change(base, {
-  'server.json': { players: { spawn_x: -31, spawn_z: -47, spawn_spacing_voxels: 4 } },
+  'server.json': {
+    // The seated players' headless clients have no orderly stop, so they are stopped once the view is shot:
+    // their sessions are counted lost sooner, so the run does not wait the shipped while for them.
+    idle_timeout_ms: 2000,
+    players: { spawn_x: -31, spawn_z: -47, spawn_spacing_voxels: 4 },
+  },
   'client.json': {
     window: { width: 1920, height: 1080 },
     visit: { centre: [-2, -5, -3] },

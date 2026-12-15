@@ -16,7 +16,7 @@ use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions};
-use crate::window::{Assets, DisplayTarget, ViewTiming, WindowClient, WindowOptions};
+use crate::window::{Assets, DisplayTarget, PlayerFolder, ViewTiming, WindowClient, WindowOptions};
 use crate::{Done, Exit};
 
 /// Shots after the session that each show another viewpoint: one may be of where the camera stood
@@ -86,6 +86,7 @@ fn check_missing_assets(layout: &Layout, base: &Path, address: &str, guard: Dura
             content: base,
             assets: Assets::Provided(missing_assets),
             display: DisplayTarget::Xvfb,
+            player: PlayerFolder::Fresh,
             args: &["--ticks", "10", address],
             sync: Sync::Synced,
         },
@@ -133,6 +134,7 @@ fn run_without_assets(layout: &Layout, short_view_distance: &Path, address: &str
             content: short_view_distance,
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
+            player: PlayerFolder::Fresh,
             args: &["--ui-clicks", "trust", "--ticks", "10", "--viewpoint-shots", &viewpoints_arg, address],
             sync: Sync::Synced,
         },

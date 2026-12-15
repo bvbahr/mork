@@ -107,14 +107,14 @@ mod tests {
         AssetsContent { release: "v1".to_owned(), manifest, asset_packs }
     }
 
-    /// The scripts cannot name `STAMP_FILE`, so their one spelling of it, `assets_needed`'s test for unpacked assets
-    /// (`scripts/env.sh`), is held to it here, and moves with it.
+    /// The harness may not depend on this crate, so its one spelling of `STAMP_FILE`, the name its runs look for
+    /// unpacked assets by (`tools/harness/src/layout.rs`), is held to it here, and moves with it.
     #[test]
-    fn the_scripts_look_for_the_stamp_by_its_name() {
-        let env = include_str!("../../../scripts/env.sh");
-        let looked_for = format!(r#"[ -f "$assets_dir/{STAMP_FILE}" ]"#);
-        assert!(env.contains(&looked_for), "scripts/env.sh looks for unpacked assets otherwise than {looked_for}");
-        assert_eq!(env.matches(STAMP_FILE).count(), 1, "scripts/env.sh spells the stamp's name once");
+    fn the_harness_looks_for_the_stamp_by_its_name() {
+        let layout = include_str!("../../../tools/harness/src/layout.rs");
+        let spelled = format!(r#"pub const UNPACKED_STAMP: &str = "{STAMP_FILE}";"#);
+        assert!(layout.contains(&spelled), "the harness's layout.rs names the stamp otherwise than {spelled}");
+        assert_eq!(layout.matches(STAMP_FILE).count(), 1, "the harness's layout.rs spells the stamp's name once");
     }
 
     /// The text the asset tool wrote before the format moved into the core, so a folder unpacked then is kept.

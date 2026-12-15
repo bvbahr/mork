@@ -97,6 +97,40 @@ pub fn server_guard(spanned: &[Duration], idle_timeout: Duration) -> Duration {
     server_span(spanned, idle_timeout).saturating_add(GUARD_MARGIN)
 }
 
+/// Counts the join/forget timeout attempts a `--ui-clicks` script makes: the initial join plus
+/// each `retry` (another join) and `forget` (`client/src/visit.c#visit_forget` arms a fresh
+/// `visit_timeout_ms` deadline).
+pub fn visit_attempts(ui_clicks: &str) -> u32 {
+    ui_clicks
+        .split(',')
+        .filter(|&click| matches!(click, "retry" | "forget"))
+        .fold(1u32, |attempts, _| attempts.saturating_add(1))
+}
+
+/// The slowest refresh a display the screens are held on is expected to have, in frames a second.
+/// `SLOWEST_DRAWN_FRAME`, a software-drawn check frame's cost, would hold the default run's guard for
+/// minutes.
+pub const SLOWEST_UI_REFRESH_HZ: u32 = 30;
+
+/// The guards of a run's client and of the server it joins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessGuards {
+    pub client: Duration,
+    pub server: Duration,
+}
+
+/// The guards of a client that joins as its `ui_clicks` script says and holds each of the screens its
+/// clicks press on for `frames` frames, at the slowest refresh the run expects.
+pub fn held_screen_guards(ui_clicks: &str, frames: u64, client: ClientTiming, server: ServerTiming) -> ProcessGuards {
+    let attempts = visit_attempts(ui_clicks);
+    let screens = u64::try_from(ui_clicks.split(',').count()).unwrap_or(u64::MAX);
+    let held = ticks_span(frames.saturating_mul(screens), SLOWEST_UI_REFRESH_HZ);
+    ProcessGuards {
+        client: client_guard(attempts, client.visit_timeout, held),
+        server: server_guard(&[visit_span(attempts, client.visit_timeout, held)], server.idle_timeout),
+    }
+}
+
 pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     serde_json::from_str(&text).map_err(|error| format!("cannot parse {}: {error}", path.display()))
@@ -161,6 +195,31 @@ mod tests {
         let idle = Duration::from_secs(2);
         assert_eq!(server_span(&[span, span], idle), span + span + idle);
         assert_eq!(server_guard(&[span, span], idle), span + span + idle + GUARD_MARGIN);
+    }
+
+    #[test]
+    fn a_ui_screen_guard_grows_with_its_held_frames_at_the_slowest_refresh() {
+        let client = ClientTiming { visit_ticks: 20, visit_timeout: Duration::from_secs(30) };
+        let server = ServerTiming { tick_hz: 30, idle_timeout: Duration::from_secs(2) };
+
+        // One join attempt, then each of the two screens its clicks hold on is held for the frames
+        // asked, drawn at the slowest refresh the run expects.
+        let held = held_screen_guards("trust,quit", 600, client, server);
+        let span = Duration::from_secs(2 * 600 / u64::from(SLOWEST_UI_REFRESH_HZ));
+        assert_eq!(held.client, Duration::from_secs(30) + span + GUARD_MARGIN);
+        assert_eq!(held.server, Duration::from_secs(30) + span + Duration::from_secs(2) + GUARD_MARGIN);
+
+        let longer = held_screen_guards("trust,quit", 1200, client, server);
+        assert_eq!(longer.client.checked_sub(held.client), Some(span), "twice the frames hold twice as long");
+        assert!(held_screen_guards("trust,quit", 10, client, server).client < held.client);
+
+        // A retry is another join, and each click holds its screen.
+        let retried = held_screen_guards("trust,retry,trust,quit", 600, client, server);
+        assert_eq!(retried.client, Duration::from_secs(60) + span * 2 + GUARD_MARGIN);
+
+        // Not at the slowest frame a check run allows (a second): 1200 of those would hold the default
+        // run's guard for twenty minutes.
+        assert!(held.client < SLOWEST_DRAWN_FRAME * 1200);
     }
 
     #[test]

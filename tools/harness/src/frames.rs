@@ -2,9 +2,7 @@
 //! limits, synced and unsynced frame-interval gates (`D-5Z5Q2DZOX7OJWKY5`), session-held shot
 //! checks, and light-check coverage (`D-XDQ52J3CWCCNGQVL`).
 //!
-//! Called in-process by `run/frame_run.rs` for the frame check and measured runs, and by
-//! `pitch.sh`, `walkers.sh` and `action.sh` via `harness frames held` until S8 moves the remaining
-//! scripts into the harness.
+//! Called in-process by `run/frame_run.rs` for the frame check, evidence and measured runs.
 
 use std::fs;
 use std::io::Write;
@@ -110,23 +108,6 @@ pub struct JudgeOptions<'a> {
     pub on_work_timings: &'a [&'a str],
     /// Whether the run's flashlights are judged by what they cost: it reports `REPORTED_EXPOSURE`.
     pub beam_exposure: bool,
-}
-
-/// CLI dispatch for `harness frames ...`.
-pub fn dispatch(words: &[&str]) -> Done {
-    match words {
-        ["held", client_log, rest @ ..] => {
-            let eyes = match rest {
-                [] => false,
-                ["--eyes"] => true,
-                _ => return Err(Exit::usage()),
-            };
-            let client_text = fs::read_to_string(client_log)?;
-            let report = ClientReport::read(&client_text).map_err(|why| frames_fail(&why, &client_text))?;
-            check_held(&report, eyes).map_err(|why| frames_fail(&why, &client_text))
-        }
-        _ => Err(Exit::usage()),
-    }
 }
 
 /// Judges a frame run in the live environment (`MORK_DISPLAY`, `MORK_SOFTWARE_RENDER`,

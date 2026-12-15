@@ -87,6 +87,12 @@ fn rung(kind: Kind, value: u32) -> Rung {
     }
 }
 
+/// The table's name of the run a trial's rung is: what the trial draws exactly when that run does.
+#[cfg(test)]
+pub fn run_name(kind: Kind) -> &'static str {
+    rung(kind, 0).name
+}
+
 /// The file a rung run's output goes to, beside the logs its run writes.
 pub const CONSOLE: &str = "console.log";
 

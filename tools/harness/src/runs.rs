@@ -10,6 +10,7 @@
 use std::io::Write;
 
 use crate::run::frame_run::{self, FrameRun};
+use crate::run::visit_run::{self, VisitRun};
 use crate::{Done, Exit, verdict};
 
 /// How a run in `TABLE` executes: through a shell script (until moved) or directly in the harness
@@ -18,6 +19,7 @@ use crate::{Done, Exit, verdict};
 pub enum How {
     Script,
     Frames(&'static FrameRun),
+    Visits(&'static VisitRun),
 }
 
 /// One named run in the table: its name, whether it is a measurement, whether it opens a window to
@@ -42,6 +44,16 @@ impl Run {
         Self { name, measures: false, drawn: true, recorded: false, how: How::Frames(def) }
     }
 
+    /// A drawn evidence run of visits the harness runs itself.
+    const fn visits(name: &'static str, def: &'static VisitRun) -> Self {
+        Self { name, measures: false, drawn: true, recorded: false, how: How::Visits(def) }
+    }
+
+    /// A drawn measurement of visits the harness runs itself, not kept in the results store.
+    const fn measured_visits(name: &'static str, def: &'static VisitRun) -> Self {
+        Self { name, measures: true, drawn: true, recorded: false, how: How::Visits(def) }
+    }
+
     /// A frame measurement the harness runs itself: drawn, and not kept in the results store.
     const fn measured_frames(name: &'static str, def: &'static FrameRun) -> Self {
         Self { name, measures: true, drawn: true, recorded: false, how: How::Frames(def) }
@@ -59,10 +71,11 @@ impl Run {
     }
 }
 
-/// Every named run, in the order `bundle-run.sh --list` prints them. The 19 frame check and
+/// Every named run, in the order `bundle-run.sh --list` prints them. The 22 frame check and
 /// evidence runs and 13 of the frame measurements (`How::Frames`) run directly through
-/// `harness run <name>` (`run/frame_run.rs`); the rest remain `How::Script` until S7b's second
-/// step and S8.
+/// `harness run <name>` (`run/frame_run.rs`), as do the visit runs (`How::Visits`,
+/// `run/visit_run.rs`); the rest are `How::Script`: glue over the parts that run, which
+/// `the_script_runs_are_a_closed_list_that_draws_exactly_when_a_part_draws` holds to a closed list.
 ///
 /// `doll-grounded`, `pitch`, `walkers`, `action` and `first-person` are evidence of the doll (its
 /// size against the world, its pitch, its gait as others see it, its strike, itself seen from its
@@ -96,10 +109,10 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("crowd", &frame_run::CROWD),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
-    Run::entry("pitch", false, true, false),
-    Run::entry("walkers", false, true, false),
-    Run::entry("action", false, true, false),
-    Run::entry("first-person", false, true, false),
+    Run::frames("pitch", &frame_run::PITCH),
+    Run::frames("walkers", &frame_run::WALKERS),
+    Run::frames("action", &frame_run::ACTION),
+    Run::visits("first-person", &visit_run::FIRST_PERSON),
     Run::frames("sky-day", &frame_run::SKY_DAY),
     Run::frames("sky-night", &frame_run::SKY_NIGHT),
     Run::frames("sky-day-enclosed", &frame_run::SKY_DAY_ENCLOSED),
@@ -120,8 +133,8 @@ pub const TABLE: &[Run] = &[
     Run::frames("darkened-actors", &frame_run::DARKENED_ACTORS),
     // Other drawn measurements.
     Run::measured_frames("dig", &frame_run::DIG),
-    Run::entry("ui-screen", true, true, false),
-    Run::entry("shot", true, true, false),
+    Run::measured_visits("ui-screen", &visit_run::UI_SCREEN),
+    Run::measured_visits("shot", &visit_run::SHOT),
     // Headless check and world measurement.
     Run::entry("client-test", false, false, false),
     Run::entry("world", true, false, false),
@@ -257,6 +270,49 @@ mod tests {
         assert!(!drawn.contains(&"world".to_owned()));
         assert!(!drawn.contains(&"client-test".to_owned()));
         assert!(!drawn.contains(&"trial-players".to_owned()));
+    }
+
+    /// Every window opens through a table entry: a frames or visits entry draws by construction, and the
+    /// script entries left are glue over parts that are held to the parts' own answer, so a part that
+    /// starts drawing cannot leave its parent off the drawn list, nor a new drawing script into the table
+    /// unclassified.
+    #[test]
+    fn the_script_runs_are_a_closed_list_that_draws_exactly_when_a_part_draws() {
+        use crate::scenarios;
+        use crate::trial::plan::Kind;
+        use crate::trial::rung;
+
+        let scripts: BTreeSet<&str> = TABLE.iter().filter(|run| run.how == How::Script).map(|run| run.name).collect();
+        let classified = BTreeSet::from([
+            "scenarios",
+            "scenario-world",
+            "world",
+            "client-test",
+            "trial-actors",
+            "trial-view",
+            "trial-players",
+        ]);
+        assert_eq!(scripts, classified, "a script run is classified here before it is added to the table");
+
+        let drawn = |name: &str| find(name).unwrap().drawn;
+        for scenario in ["scenarios", "scenario-world"] {
+            let any_part = scenarios::parts(scenario).unwrap().iter().any(|part| part.drawn());
+            assert_eq!(drawn(scenario), any_part, "{scenario} draws exactly when a part of it does");
+        }
+        for kind in Kind::ALL {
+            let rung_run = rung::run_name(kind);
+            assert_eq!(
+                drawn(&format!("trial-{}", kind.name())),
+                find(rung_run).unwrap().drawn,
+                "a {} trial draws exactly when its rung's run, {rung_run}, does",
+                kind.name()
+            );
+        }
+        assert!(!drawn("world") && !drawn("client-test"), "the world and the headless client draw nothing");
+
+        for run in TABLE.iter().filter(|run| run.how != How::Script) {
+            assert!(run.drawn, "{} is a frames or visits run, which draws", run.name);
+        }
     }
 
     #[test]

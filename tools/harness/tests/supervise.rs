@@ -283,6 +283,19 @@ fn a_failed_server_start_says_why_with_its_log() {
     assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
 }
 
+/// Compiles a stand-in content set `set` under `out`: the timings a run's guards are made from.
+fn standin_content(out: &Path, set: &str) {
+    let content = out.join("content").join(set);
+    fs::create_dir_all(&content).expect("content dir");
+    fs::write(content.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).expect("client.json");
+    fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
+    fs::write(
+        content.join("view.json"),
+        r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500}]}}"#,
+    )
+    .expect("view.json");
+}
+
 /// Builds a stand-in checkout/bundle layout for a frame run on `set` with a compiled content set,
 /// unpacked assets marker, matching identity files, a synthetic `MORK_STAMP_SYS`, and
 /// caller-provided stand-in server and headless client scripts. Does not create `run_dir`.
@@ -297,15 +310,7 @@ fn standin_frame_run_layout(
     let run_dir = work.file("run");
     let stamp_sys = work.file("sys");
 
-    let content = out.join("content").join(set);
-    fs::create_dir_all(&content).expect("content dir");
-    fs::write(content.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).expect("client.json");
-    fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
-    fs::write(
-        content.join("view.json"),
-        r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500}]}}"#,
-    )
-    .expect("view.json");
+    standin_content(&out, set);
 
     fs::create_dir_all(out.join("assets")).expect("assets dir");
     fs::write(out.join("assets/.unpacked"), "").expect("assets/.unpacked");
@@ -553,4 +558,199 @@ fn a_measured_frame_run_whose_display_does_not_wake_fails_after_its_verdict() {
     );
     let stamp_text = fs::read_to_string(layout.2.join("frame.stamp")).expect("stamp written");
     assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+}
+
+/// The stand-in layout of the visit runs: every set they run on, a server that fails to start with
+/// `server_script`, and a windowed client that does nothing.
+fn standin_visit_layout(work: &Work, server_script: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let layout = standin_frame_run_layout(work, "base", server_script, "#!/bin/sh\nexit 0\n");
+    for set in ["skewed", "first-person"] {
+        standin_content(&layout.0, set);
+    }
+    write_script(&layout.0.join("linux/client-window"), "#!/bin/sh\nexit 0\n");
+    layout
+}
+
+const SERVER_CANNOT_BIND: &str = "#!/bin/sh\nprintf 'cannot bind 127.0.0.1:0: address in use\\r\\n' >&2\nexit 1\n";
+const SERVER_LISTENS: &str = "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n";
+
+/// A drawn visit run with neither `MORK_DISPLAY` nor `MORK_SOFTWARE_RENDER=1` is refused (exit 2)
+/// before its run folder, or the folder of its shot, is made.
+#[test]
+fn a_drawn_run_without_a_display_is_refused_before_its_run_dir() {
+    for run in ["shot", "ui-screen", "first-person", "pitch", "walkers", "action"] {
+        let work = Work::new(&format!("visit-refused-{run}"));
+        let (out, cargo, run_dir, stamp_sys) = standin_visit_layout(&work, SERVER_LISTENS);
+        let output = frame_run_command(run, &work, &out, &cargo, &run_dir, &stamp_sys).output().expect("harness runs");
+        assert_eq!(output.status.code(), Some(2), "{run}: expected exit 2, got {:?}", output.status);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("{run} draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1")),
+            "{run}: stderr missing display refusal: {stderr}"
+        );
+        assert!(!run_dir.exists(), "{run}: a refused run must not create run_dir");
+        assert!(!out.join("shots").exists(), "{run}: a refused run must not create its shot's folder");
+    }
+}
+
+/// A shot whose display does not wake fails with the wake's reason, after the verdict that the shot
+/// counts has been said, with its stamp ended and no GPU named: the client never drew.
+#[test]
+fn a_shot_whose_display_does_not_wake_fails_after_its_verdict() {
+    let work = Work::new("shot-wake-fail");
+    let layout = standin_visit_layout(&work, SERVER_LISTENS);
+    standin_power(&layout.3, "performance");
+    let output =
+        measured_frame_command("shot", &work, &layout, "#!/bin/sh\necho 'unable to open display' >&2\nexit 1\n")
+            .output()
+            .expect("harness runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}: {stdout}", output.status);
+    assert!(stdout.contains("the run held "), "the shot was measured: {stdout}");
+    assert!(!stdout.contains("is void"), "the shot counts: {stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not wake X display :0") && stderr.contains("unable to open display"),
+        "stderr missing the wake reason: {stderr}"
+    );
+    let stamp_text = fs::read_to_string(layout.2.join("shot.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+    assert!(stamp_text.contains("gpu none:"), "no GPU is named of a client that never drew:\n{stamp_text}");
+}
+
+/// A shot the machine spoiled is void, and says nothing of its server that did not start: that failure
+/// is not one the code made.
+#[test]
+fn a_void_shot_whose_server_does_not_start_tells_nothing_of_it() {
+    let work = Work::new("shot-void-server-fail");
+    let layout = standin_visit_layout(&work, SERVER_CANNOT_BIND);
+    standin_power(&layout.3, "balanced");
+    let output = measured_frame_command("shot", &work, &layout, "#!/bin/sh\necho 'Monitor is On'\n")
+        .output()
+        .expect("harness runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "expected exit 3 (void), got {:?}: {stdout}", output.status);
+    assert!(
+        stdout.contains("shot is void, neither pass nor fail") && stdout.contains("firmware power profile"),
+        "stdout missing the void verdict naming the firmware profile: {stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("cannot bind 127.0.0.1:0"), "the server's failure is not the run's: {stderr}");
+    let stamp_text = fs::read_to_string(layout.2.join("shot.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+}
+
+/// A ui-screen whose server does not start fails with its server's log, its stamp ended as one that
+/// drew nothing though an earlier run's client log names a GPU, and no check of that log.
+#[test]
+fn a_ui_screen_whose_server_does_not_start_fails_with_its_stamp_ended_headless() {
+    let work = Work::new("ui-screen-server-fail");
+    let (out, cargo, run_dir, stamp_sys) = standin_visit_layout(&work, SERVER_CANNOT_BIND);
+    fs::create_dir_all(&run_dir).expect("run dir");
+    fs::write(
+        run_dir.join("ui-screen-client.log"),
+        "gpu vendor AMD | renderer VERDE | version 4.5 Mesa\ndeclined: art your game lacks\nui: the player quit\n",
+    )
+    .expect("stale client log");
+    let output = frame_run_command("ui-screen", &work, &out, &cargo, &run_dir, &stamp_sys)
+        .env("MORK_SOFTWARE_RENDER", "1")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server did not start (exited early)"), "stderr missing server failure: {stderr}");
+    assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for said in [&stdout, &stderr] {
+        assert!(
+            !said.contains("was not declined") && !said.contains("did not quit") && !said.contains("did not report"),
+            "no check of a log the run did not write: {said}"
+        );
+    }
+    let stamp_text = fs::read_to_string(run_dir.join("ui-screen.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+    assert!(stamp_text.contains("gpu none:"), "stamp must record headless gpu:\n{stamp_text}");
+    assert!(stamp_text.contains("render-path none: headless"), "stamp must record headless render-path:\n{stamp_text}");
+}
+
+/// A ui-screen the machine spoiled is void, and says nothing of the display that would not wake.
+#[test]
+fn a_void_ui_screen_whose_display_does_not_wake_tells_nothing_of_it() {
+    let work = Work::new("ui-screen-void-wake-fail");
+    let layout = standin_visit_layout(&work, SERVER_LISTENS);
+    standin_power(&layout.3, "balanced");
+    let output =
+        measured_frame_command("ui-screen", &work, &layout, "#!/bin/sh\necho 'unable to open display' >&2\nexit 1\n")
+            .output()
+            .expect("harness runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "expected exit 3 (void), got {:?}: {stdout}", output.status);
+    assert!(
+        stdout.contains("ui-screen is void, neither pass nor fail") && stdout.contains("firmware power profile"),
+        "stdout missing the void verdict naming the firmware profile: {stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("could not wake X display"), "the display's failure is not the run's: {stderr}");
+    let stamp_text = fs::read_to_string(layout.2.join("ui-screen.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+}
+
+/// A first-person visit whose server does not start fails the run with its stamp ended; no later visit
+/// starts and no check is made of the visits that did not run.
+#[test]
+fn a_first_person_visit_whose_server_does_not_start_fails_with_its_stamp_ended() {
+    let work = Work::new("first-person-server-fail");
+    let (out, cargo, run_dir, stamp_sys) = standin_visit_layout(&work, SERVER_CANNOT_BIND);
+    let output = frame_run_command("first-person", &work, &out, &cargo, &run_dir, &stamp_sys)
+        .env("MORK_SOFTWARE_RENDER", "1")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server did not start (exited early)"), "stderr missing server failure: {stderr}");
+    assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
+    assert!(run_dir.join("first-person-ahead-server.log").is_file(), "the first visit's server was started");
+    assert!(!run_dir.join("first-person-down-server.log").exists(), "no later visit starts");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for said in [&stdout, &stderr] {
+        assert!(
+            !said.contains("shot: eyes") && !said.contains("not from its eyes") && !said.contains("shots in"),
+            "no check of visits that did not run: {said}"
+        );
+    }
+    let stamp_text = fs::read_to_string(run_dir.join("first-person.stamp")).expect("stamp written");
+    assert!(stamp_text.contains("ticks-after "), "stamp must be ended:\n{stamp_text}");
+    assert!(stamp_text.contains("gpu none:"), "stamp must record headless gpu:\n{stamp_text}");
+}
+
+/// `harness run play` is a person's session on the display of their shell: with none it is refused
+/// (exit 2) before anything is made.
+#[test]
+fn play_without_a_display_is_refused_before_anything_starts() {
+    let work = Work::new("play-refused");
+    let (out, cargo, run_dir, stamp_sys) = standin_visit_layout(&work, SERVER_LISTENS);
+    let output = frame_run_command("play", &work, &out, &cargo, &run_dir, &stamp_sys)
+        .env_remove("DISPLAY")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(2), "expected exit 2, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("DISPLAY is not set"), "stderr missing the display refusal: {stderr}");
+    assert!(!run_dir.exists(), "a refused play must not create run_dir");
+}
+
+/// A play whose server does not start says why with the server's log, and opens no window.
+#[test]
+fn play_with_a_server_that_does_not_start_says_why_with_its_log() {
+    let work = Work::new("play-server-fail");
+    let (out, cargo, run_dir, stamp_sys) = standin_visit_layout(&work, SERVER_CANNOT_BIND);
+    let output = frame_run_command("play", &work, &out, &cargo, &run_dir, &stamp_sys)
+        .env("DISPLAY", ":99")
+        .output()
+        .expect("harness runs");
+    assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("server did not start (exited early)"), "stderr missing server failure: {stderr}");
+    assert!(stderr.contains("cannot bind 127.0.0.1:0: address in use"), "stderr missing server log: {stderr}");
+    assert!(!run_dir.join("play-client.log").exists(), "no window was opened");
 }

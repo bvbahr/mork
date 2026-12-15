@@ -11,7 +11,7 @@ use crate::Exit;
 use crate::layout::{DATA_SUFFIX, Layout, Variant};
 use crate::process::{LineWait, Process, WaitOutcome, read_log};
 
-/// How long a server has to print its `listening <addr>` line (`env.sh`'s `server_log_address`).
+/// How long a server has to print its `listening <addr>` line.
 pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Expected session counts on a server's `sessions:` summary line.
@@ -128,8 +128,24 @@ impl Server {
 
     /// Waits for the server to exit cleanly within the remainder of its spawn-to-exit guard and
     /// checks its `sessions:` line when `expected` is given.
-    pub fn end(mut self, expected: Option<Sessions>) -> Result<(), Exit> {
-        let remaining = self.guard.saturating_sub(self.started.elapsed());
+    pub fn end(self, expected: Option<Sessions>) -> Result<(), Exit> {
+        let (guard, remaining) = (self.guard, self.guard.saturating_sub(self.started.elapsed()));
+        self.end_within_remaining(guard, remaining, expected)
+    }
+
+    /// Waits for the server to exit cleanly within `guard` counted from this ask, for a server whose
+    /// end is not known when it is started (a person's session), and checks its `sessions:` line when
+    /// `expected` is given.
+    pub fn end_within(self, guard: Duration, expected: Option<Sessions>) -> Result<(), Exit> {
+        self.end_within_remaining(guard, guard, expected)
+    }
+
+    fn end_within_remaining(
+        mut self,
+        guard: Duration,
+        remaining: Duration,
+        expected: Option<Sessions>,
+    ) -> Result<(), Exit> {
         match self.process.wait_within(remaining)? {
             WaitOutcome::Exited(status) if status.success() => {}
             WaitOutcome::Exited(status) => {
@@ -138,7 +154,7 @@ impl Server {
             }
             WaitOutcome::TimedOut => {
                 let log = read_log(&self.log);
-                return Err(Exit::fail(format!("the server did not end within {:?}:\n{log}", self.guard)));
+                return Err(Exit::fail(format!("the server did not end within {guard:?}:\n{log}")));
             }
         }
         if let Some(s) = expected {
@@ -268,6 +284,66 @@ mod tests {
         assert!(temp_dir.is_dir());
         drop(server);
         assert!(!temp_dir.exists(), "temporary data dir removed on drop");
+        let _ = fs::remove_dir_all(&work);
+    }
+
+    /// A server that says it listens and then waits on `gate` before it exits, with a spawn-to-exit
+    /// guard of none: past it the moment it is started.
+    fn gated_server(work: &Path, gate: &Path) -> (Layout, PathBuf) {
+        let out = work.join("out");
+        let cargo = work.join("cargo");
+        let run_dir = work.join("run");
+        fs::create_dir_all(cargo.join("release")).unwrap();
+        fs::create_dir_all(out.join("content/base")).unwrap();
+        fs::create_dir_all(&run_dir).unwrap();
+        let server_bin = cargo.join("release/mork-server");
+        fs::write(
+            &server_bin,
+            format!("#!/bin/sh\necho 'listening 127.0.0.1:4444'\nread x < '{}'\nexit 0\n", gate.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&server_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        (Layout { out, cargo, run_dir: run_dir.clone() }, run_dir.join("gated.log"))
+    }
+
+    fn start_gated(layout: &Layout, log: &Path) -> Server {
+        Server::start(
+            layout,
+            &ServerOptions {
+                variant: Variant::Linux,
+                log,
+                content: &layout.out.join("content/base"),
+                sessions: 1,
+                listen: "127.0.0.1:0",
+                data: DataDir::Temporary,
+                guard: Duration::ZERO,
+                extra_args: &[],
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_server_end_asked_late_is_guarded_from_then() {
+        use std::io::Write;
+
+        let work = std::env::temp_dir().join(format!("mork-harness-{}-server-late-end", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        let gate = work.join("gate");
+        assert!(Command::new("mkfifo").arg(&gate).status().expect("mkfifo").success());
+        let mut hold = fs::File::options().read(true).write(true).open(&gate).expect("fifo");
+        let (layout, log) = gated_server(&work, &gate);
+
+        // Its spawn-to-exit guard is spent already: the server still waits, so it does not end.
+        let spent = start_gated(&layout, &log);
+        let failed = spent.end(None).unwrap_err();
+        assert!(failed.said.unwrap().contains("the server did not end within"), "a spent guard fails the end");
+
+        // The same server, asked to end within a guard counted from the ask, ends once it is let go.
+        let late = start_gated(&layout, &log);
+        writeln!(hold, "go").expect("the server is let go");
+        late.end_within(Duration::from_secs(30), None).expect("the server ends within the guard from the ask");
         let _ = fs::remove_dir_all(&work);
     }
 

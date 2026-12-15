@@ -146,8 +146,7 @@ impl fmt::Display for DisplayMode {
     }
 }
 
-/// Parses the active mode (`*`) on the first output from `xrandr --current` output, matching
-/// `env.sh`'s `display_in_use`.
+/// Parses the active mode (`*`) on the first output from `xrandr --current` output.
 pub fn parse_xrandr_mode(xrandr_output: &str) -> Option<DisplayMode> {
     for line in xrandr_output.lines() {
         let mut fields = line.split_whitespace();
@@ -175,12 +174,12 @@ pub fn query_display_mode(display: &str) -> Option<DisplayMode> {
     parse_xrandr_mode(&stdout)
 }
 
-/// Text for the active mode slot in the render-path line, matching `env.sh`'s `display_mode`.
+/// Text for the active mode slot in the render-path line.
 pub fn display_mode_text(mode: Option<&DisplayMode>) -> String {
     mode.map_or_else(|| "unknown".to_owned(), ToString::to_string)
 }
 
-/// Returns the refresh rate of `display`'s active mode (`env.sh`'s `display_refresh_hz`).
+/// Returns the refresh rate of `display`'s active mode.
 pub fn display_refresh_hz(display: &str) -> Option<String> {
     query_display_mode(display).map(|mode| mode.refresh_hz)
 }
@@ -247,7 +246,10 @@ pub fn format_render_path(base: &str, client_log: &str) -> String {
     format!("{base}; {found}")
 }
 
-/// Formats the `gpus at launch:` line from `/sys/class/drm/renderD*` (`env.sh`'s `gpu_power`).
+/// Formats the `gpus at launch:` line from `/sys/class/drm/renderD*`: whether each GPU slept as a client
+/// launched, by its render node, its vendor and its runtime power state, as the kernel gives them. A first
+/// frame's whole span from launch holds the GPU's wake, which the part's order alone does not prove it met
+/// (scenarios.sh). It is not `gpu ...`, the start of the client's own line that the stamp names the GPU by.
 pub fn gpu_power_line() -> String {
     gpu_power_line_in(Path::new("/sys/class/drm"))
 }
@@ -351,6 +353,16 @@ pub enum DisplayTarget {
     Xvfb,
     /// Real X display named by `MORK_DISPLAY`.
     Real(String),
+    /// The display of the person's own shell (`DISPLAY`): left as it is, neither woken nor measured.
+    Inherited(String),
+}
+
+/// The display of the person's shell, refused with exit 2 when it has none.
+pub fn inherited_display(display: Option<String>) -> Result<String, Exit> {
+    display.filter(|display| !display.is_empty()).ok_or_else(|| Exit {
+        status: 2,
+        said: Some("a person's session opens a window on their display: DISPLAY is not set".to_owned()),
+    })
 }
 
 impl DisplayTarget {
@@ -376,12 +388,31 @@ pub enum Assets {
     Provided(PathBuf),
 }
 
+/// Where the windowed client keeps its player: its keys and the servers it trusts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerFolder {
+    /// Beside the client's log, emptied at the start: a run's player is a stranger every time.
+    Fresh,
+    /// This folder, left as it is: a person's player is the same one the next time.
+    Kept(PathBuf),
+}
+
+impl PlayerFolder {
+    fn path(&self, log: &Path) -> PathBuf {
+        match self {
+            Self::Fresh => Layout::player_folder(log),
+            Self::Kept(folder) => folder.clone(),
+        }
+    }
+}
+
 /// Parameters for launching a supervised windowed client (`client-window`).
 pub struct WindowOptions<'a> {
     pub log: &'a Path,
     pub content: &'a Path,
     pub assets: Assets,
     pub display: DisplayTarget,
+    pub player: PlayerFolder,
     pub args: &'a [&'a str],
     /// Whether the client waits on the display's refresh: `Unsynced` turns that wait off through
     /// Mesa's `vblank_mode`, set on the client's command alone.
@@ -403,7 +434,7 @@ impl WindowClient {
     /// `start` sets once it has woken a real display or started an `Xvfb`. `Assets::None` makes
     /// its working folder here.
     fn command(layout: &Layout, options: &WindowOptions<'_>) -> Result<Command, Exit> {
-        let player_dir = Layout::player_folder(options.log);
+        let player_dir = options.player.path(options.log);
         let mut command = Command::new(layout.window_client_binary());
         match options.sync {
             Sync::Synced => command.env_remove("vblank_mode"),
@@ -435,13 +466,18 @@ impl WindowClient {
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent)?;
         }
-        // window_fresh's rule: truncate the log before anything that might fail.
+        // A client that never ran, or failed before it named its GPU, has drawn nothing: truncate the log
+        // before anything that might fail, so that no earlier run's GPU is named for it.
         File::create(log)?;
 
-        let _ = fs::remove_dir_all(Layout::player_folder(log));
+        prepare_player(options);
 
         let mut command = Self::command(layout, options)?;
         let (xvfb, display, base_render_path, header) = match &options.display {
+            DisplayTarget::Inherited(display) => {
+                let base = format!("window on X display {display}");
+                (None, display.clone(), base, String::new())
+            }
             DisplayTarget::Real(real_display) => {
                 wake_display(real_display)?;
                 let mode = query_display_mode(real_display);
@@ -516,6 +552,13 @@ impl WindowClient {
         let render = self.render_path();
         drop(self.xvfb.take());
         Ok((outcome, render))
+    }
+}
+
+/// Empties the player folder of a fresh player, and leaves a kept one as the person left it.
+fn prepare_player(options: &WindowOptions<'_>) {
+    if options.player == PlayerFolder::Fresh {
+        let _ = fs::remove_dir_all(options.player.path(options.log));
     }
 }
 
@@ -632,6 +675,7 @@ DP-1 connected 2560x1440+1920+0
                     content: Path::new("content"),
                     assets: Assets::Default,
                     display: DisplayTarget::Xvfb,
+                    player: PlayerFolder::Fresh,
                     args: &["--ticks", "5"],
                     sync,
                 },
@@ -643,6 +687,54 @@ DP-1 connected 2560x1440+1920+0
         };
         assert_eq!(vblank_mode(Sync::Unsynced), Some(Some("0".into())));
         assert_eq!(vblank_mode(Sync::Synced), Some(None), "synced removes it from the inherited environment");
+    }
+
+    #[test]
+    fn a_kept_player_folder_is_the_clients_own_and_is_not_emptied() {
+        use std::ffi::OsStr;
+
+        let work = Work::new("player");
+        let layout =
+            Layout { out: work.path().join("out"), cargo: work.path().join("cargo"), run_dir: work.path().join("run") };
+        let log = work.path().join("client.log");
+        let kept = work.path().join("kept-player");
+        let beside_log = Layout::player_folder(&log);
+        for folder in [&kept, &beside_log] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("known_servers"), "127.0.0.1:1 key\n").unwrap();
+        }
+
+        let player_of = |player| {
+            let options = WindowOptions {
+                log: &log,
+                content: Path::new("content"),
+                assets: Assets::Default,
+                display: DisplayTarget::Xvfb,
+                player,
+                args: &[],
+                sync: Sync::Synced,
+            };
+            let command = WindowClient::command(&layout, &options).unwrap();
+            let args: Vec<_> = command.get_args().map(OsStr::to_owned).collect();
+            let at = args.iter().position(|arg| arg == "--player").expect("the client is given its player folder");
+            let folder = PathBuf::from(&args[at + 1]);
+            prepare_player(&options);
+            folder
+        };
+        assert_eq!(player_of(PlayerFolder::Kept(kept.clone())), kept);
+        assert!(kept.join("known_servers").is_file(), "the kept folder keeps what the player trusted");
+        assert_eq!(player_of(PlayerFolder::Fresh), beside_log);
+        assert!(!beside_log.exists(), "a fresh player's folder is emptied at the start");
+    }
+
+    #[test]
+    fn the_inherited_display_is_the_one_the_harness_was_started_on() {
+        assert_eq!(inherited_display(Some(":1".into())).unwrap(), ":1");
+        for unset in [None, Some(String::new())] {
+            let refused = inherited_display(unset).unwrap_err();
+            assert_eq!(refused.status, 2);
+            assert!(refused.said.unwrap().contains("DISPLAY"), "the refusal names the variable");
+        }
     }
 
     #[test]

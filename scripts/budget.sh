@@ -6,7 +6,7 @@
 # lock, the wait for a quiet host, the verdicts and the run table in runs.rs); what stays here is
 # the shell's side of it: the lock taken on a descriptor of the script's own, which a process the
 # script starts cannot open for it, and the thin wrappers that ask the harness: the gate below.
-# world.sh, scenarios.sh, play.sh, frames.sh and bundle-run.sh source it for those, deploy.sh for
+# world.sh, scenarios.sh and bundle-run.sh source it for those, deploy.sh for
 # its lock; the bundle ships it for them.
 
 # Every counted step, and of those every one but the software-drawn ones, which a runner's speed
@@ -115,18 +115,16 @@ budget_run_display() {
 }
 
 # The gate, the one way a run in the harness's table waits and is judged (D-V5L3RY3OGNJDL3DT), which
-# the harness's frame check runs (tools/harness/src/run/gate.rs), the shell frame runs (frames.sh),
-# ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's parts: budget_run_wait
+# the harness's frame and visit runs (tools/harness/src/run/gate.rs) and world.sh go through, and
+# scenarios.sh's parts: budget_run_wait
 # before its stamp begins, budget_run_verdict once its stamp has ended (`harness stamp-end`) and its
 # numbers are out, which also checks what a drawn run's client drew with (the harness's,
 # tools/harness/src/verdict.rs). bundle-run.sh refuses a run that draws with no display before either
 # (budget_run_display). The wait, the verdict and the answer bundle-run.sh writes into the run's logs
 # (budget_run_tell, which deploy.sh holds by `harness logs-hold`) all read the same run table in
 # tools/harness/src/runs.rs, so a run moved in or out of the measurements moves its wait, its lock and
-# its verdict together. The runs that keep no stamp, pitch.sh, walkers.sh, action.sh, first-person.sh
-# and client-test, measure nothing and meet the gate in bundle-run.sh: their answer told, the lock
-# taken without the wait. The ones that draw are refused with no display there too, as by their own
-# display_needed; with no stamp, no verdict checks what drew them. Each stamped run ends its server
+# its verdict together. The one run that keeps no stamp, client-test, measures nothing and meets the
+# gate in bundle-run.sh: its answer told, the lock taken without the wait. Each stamped run ends its server
 # and its stamp whatever its client did, and is judged before its client's or its server's failure
 # fails it, so that a measurement that did not hold reads as void: a server, player or client that did
 # not start among them, and nothing else ends the run between its stamp's begin and its end.

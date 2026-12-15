@@ -66,6 +66,7 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                are not the same measurement
   stamp part <file> <part>     the part's value: its line without the part's name; <file> may be -, for
                                an identity on stdin
+  xvfb-render-path             the render path a window under Xvfb is stamped with
   lock-held <lock file>        how the run holds the lock: exclusive, shared or none
   measured <lock file>         exits 0 when the run holds the lock exclusively, which makes it measured,
                                and 1 when it does not
@@ -159,8 +160,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   run <frame run> [arguments]  runs a frame check, evidence or measured run from the run table through the
                                stamped-run gate; frame [ticks [set]], dig [ticks], frame-unsynced
                                [ticks | set], crowd [actors]
-  frames held <client-log> [--eyes]
-                               fails unless the client shot its viewpoints (or eyes) while its session held";
+  run <visit run> [arguments]  runs the windowed client's visits of a server of their own through the same
+                               gate; first-person, ui-screen [frames], shot [png]
+  run play                     a person's session in the windowed client on the display of their shell";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -315,8 +317,8 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["suite-targets", targets, run] => {
             suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
+        ["xvfb-render-path"] => Ok(writeln!(out, "{}", window::XVFB_RENDER_PATH)?),
         ["run", rest @ ..] => run::dispatch(rest, out),
-        ["frames", rest @ ..] => frames::dispatch(rest),
         _ => Err(Exit::usage()),
     }
 }
@@ -374,6 +376,15 @@ mod tests {
             Err(exit) => (exit.status, exit.said.unwrap_or_default()),
         };
         (status, String::from_utf8(out).unwrap(), said)
+    }
+
+    /// test.sh ends its suite's stamp with the render path of the Xvfb it ran under, which the harness
+    /// alone spells.
+    #[test]
+    fn xvfb_render_path_prints_the_harness_spelling() {
+        let (status, out, _) = called(&["xvfb-render-path"]);
+        assert_eq!((status, out), (0, format!("{}\n", window::XVFB_RENDER_PATH)));
+        assert_eq!(called(&["xvfb-render-path", "extra"]).0, 2, "no arguments");
     }
 
     #[test]
@@ -443,20 +454,7 @@ mod tests {
         assert_eq!(status, 2, "run client-test with unknown variant");
         assert!(said.contains("unknown variant 'bogus'"), "expected variant error on stderr, got {said:?}");
 
-        check_frames_dispatch(&work);
-    }
-
-    fn check_frames_dispatch(work: &Path) {
-        // frames held <client-log> [--eyes]
-        let held_log = work.join("frames-held.log");
-        fs::write(&held_log, "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n").unwrap();
-        let held_log = held_log.to_str().unwrap();
-        assert_eq!(called(&["frames", "held", held_log]).0, 0, "frames held with viewpoint shot");
-        let (status, _, said) = called(&["frames", "held", held_log, "--eyes"]);
-        assert_eq!(status, 1, "frames held --eyes without eyes shot");
-        assert!(said.contains("did not shoot from its eyes"), "{said}");
-        assert_eq!(called(&["frames", "judge"]).0, 2, "frames judge is the harness's own, not a command");
-        assert_eq!(called(&["frames"]).0, 2, "frames with no subcommand");
+        assert_eq!(called(&["frames", "held"]).0, 2, "the frames' gates are run in-process, not a command");
     }
 
     #[test]

@@ -4,7 +4,6 @@ read_if:
   - you write a check that drives a running client
   - a check passes here and fails on a slower host
 refs:
-  - scripts/env.sh#log_fresh
   - tools/harness/src/process.rs#spawn_logged
   - tools/harness/src/window.rs#WindowClient::start
 ---

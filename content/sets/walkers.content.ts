@@ -1,6 +1,7 @@
-// Gait evidence (scripts/walkers.sh): six scripted players, each holding the keys of one way of moving from
-// once it stands (client/src/launch.h, --hold and --pace), stand, step sideways, walk, back away, jump and run,
-// and a seventh client shoots their dolls. A player that goes somewhere also holds a turn key, at this set's
+// Gait evidence (`harness run walkers`, whose seats are in tools/harness/src/run/frame_run.rs): six scripted
+// players, each holding the keys of one way of moving from once it stands (client/src/launch.h, --hold and
+// --pace), stand, step sideways, walk, back away, jump and run, and a seventh client shoots their dolls. A
+// player that goes somewhere also holds a turn key, at this set's
 // turn rate, so that it goes round on a circle and stays in its viewpoint: at a walk's pace, 0.3 of the way,
 // 1.5 m/s, its circle's radius is 0.68 m; at a run's, 5 m/s, 2.27 m.
 //
@@ -33,6 +34,9 @@ const at = (name: string, x: number, dz: number, off: number) => ({
 
 export default change(base, {
   'server.json': {
+    // The seated players' headless clients have no orderly stop, so they are stopped once the view is shot:
+    // their sessions are counted lost sooner, so the run does not wait the shipped while for them.
+    idle_timeout_ms: 2000,
     players: { spawn_x: 36, spawn_z: -190, spawn_spacing_voxels: 4 },
   },
   'client.json': {

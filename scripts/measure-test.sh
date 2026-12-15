@@ -5,10 +5,7 @@
 # nothing (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run,
 # which a run that draws with no display must ask for by name (display_needed), refused otherwise,
 # bundled or not, before it waits or starts anything (budget_run_display), and deployed, with no
-# logs to fetch; while every stamped drawn run (frames, ui-screen, the shot) hands the gate its
-# render path, though the harness's drawn list, which the display refusal asks, is not itself
-# checked against the scripts that draw; and a stamped run whose server, seat or window does not
-# start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
+# logs to fetch; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
@@ -44,8 +41,6 @@ failed=0
 
 # without <file> <pattern>: the file's lines that do not match the pattern.
 without() { grep -v -e "$2" "$1" || true; }
-
-radeon='gpu vendor AMD | renderer VERDE (radeonsi, , ACO, DRM 2.50, 6.12.111+deb13-amd64) | version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1'
 
 # judged_stamp <governor> <others' CPU-seconds>: a complete stamp of a run of 50 s on 8 threads, so
 # that other processes' share in percent is their CPU-seconds over 4.
@@ -147,13 +142,6 @@ printf '%s\n' "" "running 2 tests" "test players_limit ..." "$players_said" "tri
     > "$work/world-wanted.log"
 cmp -s "$work/world.log" "$work/world-wanted.log" \
     || { echo "measure-test: libtest_lines did not end libtest's announcements:" >&2; diff "$work/world-wanted.log" "$work/world.log" >&2 || true; failed=1; }
-
-# Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs
-# (in the harness, which judges them with the render path its client reported), ui-screen and the shot.
-for script in ui-screen.sh play.sh; do
-    grep -Eq '^ *budget_run_verdict .* "\$\{?render_path' "$here/scripts/$script" \
-        || { echo "measure-test: $script does not hand budget_run_verdict its render path" >&2; failed=1; }
-done
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked
@@ -382,7 +370,8 @@ PATH=$saved_path
 unset TEST_SHELF TEST_DERT_STATUS
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
-# exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.
+# exit 2, before it stamps or starts anything (the harness's drawn runs have their own in
+# tests/supervise.rs).
 # needs_display <refused|drawn> <what> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
 needs_display() {
     case $1 in
@@ -402,16 +391,7 @@ needs_display() {
 needs_display refused frame "" ""
 needs_display drawn frame :0 ""
 needs_display drawn frame "" 1
-status=0
-MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/play-out "$here/scripts/play.sh" "$work/play-out/shot.png" \
-    > "$work/out" 2>&1 || status=$?
-if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out" && [ ! -e "$work/play-out" ]; }; then
-    echo "measure-test: a shot with no display was not refused before it began (exit $status):" >&2
-    cat "$work/out" >&2
-    failed=1
-fi
-# So is evidence that draws and keeps no stamp, before it starts a server or makes its run folder, and
-# so are the drawn scenarios and a drawn trial, before their first part or rung, the world part's wait
+# So are the drawn scenarios and a drawn trial, before their first part or rung, the world part's wait
 # for a quiet host among them (budget_run_display).
 # unbundled_refused <run> <script> [<argument>...]
 unbundled_refused() {
@@ -424,9 +404,6 @@ unbundled_refused() {
         failed=1
     fi
 }
-for evidence in pitch walkers action first-person; do
-    unbundled_refused "$evidence" "$evidence.sh"
-done
 unbundled_refused scenarios scenarios.sh all
 unbundled_refused trial-view trial.sh view
 # A bundled run that draws is refused by bundle-run.sh itself, given the lock and no display, before its
@@ -456,77 +433,6 @@ for bundled in frame shot pitch; do
         failed=1
     fi
 done
-
-# A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
-# ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
-# one it is void. Each of the two callers, ui-screen and the shot, runs whole in a build folder of
-# stand-ins: a server that fails or listens and never ends, a headless client that does not join, and an
-# xset that cannot wake the display; the harness's frame runs have their own in tests/supervise.rs. A
-# stand-in harness begins each stamp as a judged stamp, quiet or loaded, waits for nothing and records
-# how the run ended its stamp, as the harness's own tests prove the end; it judges by the harness of
-# this checkout.
-startup=$work/startup
-startup_out=$startup/out
-mkdir -p "$startup/bin" "$startup/cargo/release" "$startup_out/linux" "$startup_out/assets" "$startup_out/run" \
-    "$startup_out/content/base" "$startup_out/content/skewed"
-: > "$startup_out/assets/.unpacked"
-# shellcheck disable=SC2016 # the stand-ins expand their own arguments
-{
-    printf '%s\n' '#!/bin/sh' 'case $TEST_SERVER in' \
-        '    fail) echo "the address is in use"; exit 1 ;;' \
-        '    listen) echo "listening 127.0.0.1:9"; exec sleep 60 ;;' 'esac' > "$startup/cargo/release/mork-server"
-    printf '%s\n' '#!/bin/sh' 'echo "the server could not be reached"' 'exit 1' > "$startup_out/linux/client"
-    printf '%s\n' '#!/bin/sh' 'echo "the window client ran"' 'exit 1' > "$startup_out/linux/client-window"
-    printf '%s\n' '#!/bin/sh' 'echo "unable to open display" >&2' 'exit 1' > "$startup/bin/xset"
-    printf '%s\n' '#!/usr/bin/env bash' 'case $1 in' \
-        '    stamp) [ "$2" != begin ] || { cp "$TEST_STAMP" "$3"; exit 0; } ;;' \
-        '    stamp-end)' \
-        '        { echo "ended with status $4"; ! grep -qs "^gpu " "${5:-}" || echo "a GPU named"' \
-        '          [ -z "${6:-}" ] || echo "render path $6"; } > "$TEST_ENDED"; exit 0 ;;' \
-        '    run-wait) exit 0 ;;' 'esac' \
-        '[ -z "${TEST_HARNESS:-}" ] || exec "$TEST_HARNESS" "$@"' \
-        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
-        > "$startup/harness"
-}
-chmod +x "$startup/cargo/release/mork-server" "$startup_out/linux/client" "$startup_out/linux/client-window" \
-    "$startup/bin/xset" "$startup/harness"
-# started <quiet|loaded> <what> <the line its start says> <server: fail|listen> <script> [<argument>...]:
-# the script's run on a quiet host fails as its start did (exit 1), and on a loaded one is void, its stamp
-# ended either way with no GPU or render path named, though an earlier run's client log named a GPU.
-started() {
-    case $1 in
-        quiet) want=1 started_voids=0 started_stamp=$work/counts.stamp ;;
-        loaded) want=$void started_voids=1 started_stamp=$work/busy.stamp ;;
-    esac
-    started_what=$2 started_said=$3 started_server=$4 started_script=$5
-    shift 5
-    for started_log in play ui-screen; do
-        echo "$radeon" > "$startup_out/run/$started_log-client.log"
-    done
-    : > "$startup/ended"
-    status=0
-    env PATH="$startup/bin:$PATH" MORK_OUT="$startup_out" CARGO_TARGET_DIR="$startup/cargo" MORK_RUN_DIR="" \
-        MORK_HARNESS="$startup/harness" TEST_HARNESS="${MORK_HARNESS:-}" TEST_STAMP="$started_stamp" \
-        TEST_ENDED="$startup/ended" TEST_SERVER="$started_server" MORK_DISPLAY=:0 MORK_SOFTWARE_RENDER="" \
-        MORK_MEASURE_LOCK="" TEST_OTHERS_PERCENT=7 "$here/scripts/$started_script" "$@" > "$work/out" 2>&1 || status=$?
-    [ "$status" -eq "$want" ] \
-        || { echo "measure-test: $started_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    grep -q "^$started_said" "$work/out" \
-        || { echo "measure-test: $started_what did not say '$started_said':" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c " is void, neither pass nor fail: other processes used more than 7 %" "$work/out" || true)
-    [ "$lines" -eq "$started_voids" ] \
-        || { echo "measure-test: $started_what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
-    [ "$(cat "$startup/ended")" = "ended with status 1" ] \
-        || { echo "measure-test: $started_what ended its stamp as: $(cat "$startup/ended")" >&2; cat "$work/out" >&2; failed=1; }
-}
-# Each kind of start in each caller once, and each caller both quiet and loaded: how the verdict judges
-# a failure does not depend on which start failed.
-unwoken="could not wake X display :0"
-unstarted="the server did not start"
-started quiet "a shot whose display does not wake" "$unwoken" listen play.sh "$startup_out/shot.png"
-started loaded "a shot whose server does not start" "$unstarted" fail play.sh "$startup_out/shot.png"
-started quiet "ui-screen whose server does not start" "$unstarted" fail ui-screen.sh 10
-started loaded "ui-screen whose display does not wake" "$unwoken" listen ui-screen.sh 10
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;

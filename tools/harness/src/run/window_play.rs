@@ -18,7 +18,7 @@ use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions, Sessions};
-use crate::window::{Assets, DisplayTarget, ViewTiming, WindowClient, WindowOptions, play_hold};
+use crate::window::{Assets, DisplayTarget, PlayerFolder, ViewTiming, WindowClient, WindowOptions, play_hold};
 use crate::{Done, Exit};
 
 fn parse_heard_ticks(line: &str) -> Option<u64> {
@@ -137,6 +137,7 @@ fn run_ticks_zero(layout: &Layout, content: &Path, address: &str, ticks: u64, gu
             content,
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
+            player: PlayerFolder::Fresh,
             args: &["--ui-clicks", "trust", "--ticks", "0", "--viewpoint-shots", &viewpoints_arg, address],
             sync: Sync::Synced,
         },
@@ -185,6 +186,7 @@ fn run_played_visit(
             content,
             assets: Assets::None,
             display: DisplayTarget::Xvfb,
+            player: PlayerFolder::Fresh,
             args: &["--ui-clicks", "trust", address],
             sync: Sync::Synced,
         },

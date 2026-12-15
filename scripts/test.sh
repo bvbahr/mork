@@ -100,7 +100,8 @@ suite_judge() {
     trap - EXIT
     suite_status=$1
     [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
-    harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path" || exit $?
+    suite_render_path=$(harness xvfb-render-path) || exit $?
+    harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$suite_render_path" || exit $?
     harness judge "the suite" "$whole_budget" "$budget_spent" "$suite_stamp" "$others_percent" "$measure_lock" \
         "$suite_status" || exit $?
     exit 0

@@ -19,6 +19,10 @@ pub const DATA_SUFFIX: &str = "-data";
 /// Folder suffix for player key directories excluded from `deploy.sh` and `trial.sh` fetches.
 pub const PLAYER_SUFFIX: &str = "-player";
 
+/// The file in the assets folder that says `mise run assets` unpacked it. The harness may not depend on
+/// core, so core's own test holds this spelling to its `STAMP_FILE`.
+pub const UNPACKED_STAMP: &str = ".unpacked";
+
 /// A build variant of the client and server binaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
@@ -101,12 +105,17 @@ impl Layout {
         self.out.join("assets")
     }
 
+    /// Whether `mise run assets` has unpacked the assets folder.
+    pub fn assets_unpacked(&self) -> bool {
+        self.assets_dir().join(UNPACKED_STAMP).is_file()
+    }
+
     /// Strips a trailing `.log` suffix from `log` so sibling folders and helper logs share its stem.
     pub fn log_stem(log: &Path) -> PathBuf {
         log.to_str().and_then(|s| s.strip_suffix(".log")).map_or_else(|| log.to_owned(), PathBuf::from)
     }
 
-    /// Player key folder beside `log` (`${log%.log}-player`), matching `env.sh`'s `player_folder`.
+    /// Player key folder beside `log` (`${log%.log}-player`).
     pub fn player_folder(log: &Path) -> PathBuf {
         PathBuf::from(format!("{}{PLAYER_SUFFIX}", Self::log_stem(log).display()))
     }

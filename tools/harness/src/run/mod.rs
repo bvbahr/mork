@@ -1,9 +1,12 @@
 //! Supervised runs executed directly by `mork-harness` (`harness run <name> [args]`).
 
 pub mod client_test;
+pub mod common;
 pub mod frame_run;
 pub mod gate;
 pub mod guards;
+pub mod play;
+pub mod visit_run;
 pub mod window_play;
 pub mod window_smoke;
 pub mod window_ui;
@@ -26,8 +29,10 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         ["window-smoke"] => window_smoke::run(out),
         ["window-ui"] => window_ui::run(out),
         ["window-play"] => window_play::run(out),
+        ["play", words @ ..] => play::run(words, out),
         [name, words @ ..] => match runs::find(name) {
             Some(entry @ Run { how: How::Frames(def), .. }) => frame_run::run(*entry, def, words, out),
+            Some(entry @ Run { how: How::Visits(def), .. }) => visit_run::run(*entry, def, words, out),
             _ => Err(Exit::usage()),
         },
         _ => Err(Exit::usage()),

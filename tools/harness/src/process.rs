@@ -203,7 +203,7 @@ pub struct Process {
 impl Process {
     /// Spawns `command` in its own process group with `PR_SET_PDEATHSIG`, stdin closed, and
     /// stdout/stderr redirected to `log`, which is created and truncated before the child starts
-    /// (`log_fresh`'s rule).
+    /// so that a log left by an earlier run is never read as this one's.
     pub fn spawn_logged(command: &mut Command, log: &Path) -> Result<Self, Exit> {
         Self::spawn_logged_with_header(command, log, "")
     }

@@ -13,12 +13,13 @@ refs:
   - tools/harness/src/verdict.rs#composited
   - tools/harness/src/verdict.rs#logs_hold
   - scripts/env.sh#display_needed
-  - scripts/env.sh#server_start
-  - scripts/env.sh#window_fresh
+  - tools/harness/src/run/common.rs#report_err
+  - tools/harness/src/server.rs#Server::start
+  - tools/harness/src/window.rs#WindowClient::start
   - tools/harness/src/runs.rs
   - tools/harness/src/stamp.rs
   - tools/harness/src/run/gate.rs
-  - tools/harness/src/run/frame_run.rs#Failure
+  - tools/harness/src/run/common.rs#Failure
 ---
 
 # D-V5L3RY3OGNJDL3DT A run that measures is judged void before it is judged failed, through one gate

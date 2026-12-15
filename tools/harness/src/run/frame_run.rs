@@ -3,25 +3,23 @@
 //! family): definitions in the harness's run table (`runs.rs`) and their supervised runner over
 //! `run::gate`, `server::{Server, Player}`, `window::WindowClient` and `frames::judge`.
 
-use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Write;
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use crate::frame_gates;
 use crate::frames::{self, JudgeOptions, Mode, Sync};
 use crate::layout::{Layout, Variant};
-use crate::process::{self, Supervisor, WaitOutcome};
+use crate::process::{self, Supervisor};
 use crate::report::{CheckViewpoint, ClientReport};
+use crate::run::common::{Cause, Failure, finish_client, refuse_without_display, report_err, require_unpacked_assets};
 use crate::run::gate::{self, Shot, StampedRun};
 use crate::run::guards::{
     ClientTiming, SLOWEST_DRAWN_FRAME, ServerTiming, client_guard, server_guard, visit_span, visit_waits,
 };
 use crate::server::{DataDir, Player, SEATED_TICKS, Server, ServerOptions};
-use crate::window::{self, Assets, DisplayTarget, ViewTiming, WindowClient, WindowOptions};
+use crate::window::{self, Assets, DisplayTarget, PlayerFolder, ViewTiming, WindowClient, WindowOptions};
 use crate::{Done, Exit, runs, sys, verdict};
 
 /// Light-check requirements for a check run (`D-XDQ52J3CWCCNGQVL`, `D-YFHP4XFISQ2KNXGW`).
@@ -116,7 +114,7 @@ impl Arguments {
 }
 
 /// Whether a word is a whole number, as a count is written.
-fn is_count(word: &str) -> bool {
+pub fn is_count(word: &str) -> bool {
     !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
 }
 
@@ -203,6 +201,44 @@ const BASE: FrameRun = FrameRun {
 
 pub const DOLL_GROUNDED: FrameRun = FrameRun { set: "doll-grounded", seats: &[IDLE], ..BASE };
 
+// The evidence of the doll as others see it. Each seat is a headless player joining in turn, so that it
+// takes the next seat its set frames; the windowed client, the last to join, flies the set's viewpoints
+// and shoots them.
+//
+// Three players hold a pitch each, up, level and down.
+pub const PITCH: FrameRun =
+    FrameRun { set: "pitch", seats: &[&["--pitch", "0.2"], &["--pitch", "0"], &["--pitch", "-0.2"]], ..BASE };
+
+// (D-CASPI7AZT5UZOQAZ) Six players, each holding the keys of one way of moving: standing, stepping sideways, walking, backing
+// away, jumping where it stands and running. A walk is 0.3 of the way, about the doll's walk gait's 1.5 m/s
+// of the 5 m/s the keys make all the way. One that goes somewhere also turns, so that it goes round within
+// its viewpoint: turning right when backing away, so that it goes round on the side one going forward
+// does. The jumper stays where it stands, as a jump's way in the air is not held to a circle.
+pub const WALKERS: FrameRun = FrameRun {
+    set: "walkers",
+    seats: &[
+        IDLE,
+        &["--hold", "right,turn-left", "--pace", "0.3"],
+        &["--hold", "forward,turn-left", "--pace", "0.3"],
+        &["--hold", "back,turn-right", "--pace", "0.3"],
+        &["--hold", "jump"],
+        &["--hold", "forward,turn-left"],
+    ],
+    ..BASE
+};
+
+// Two players build at the ground ahead of them, every few server ticks at differing beats, between them
+// a third who stands by.
+pub const ACTION: FrameRun = FrameRun {
+    set: "action",
+    seats: &[
+        &["--break-every", "7", "--place-every", "11"],
+        &["--pitch", "0"],
+        &["--place-every", "7", "--break-every", "10"],
+    ],
+    ..BASE
+};
+
 pub const GLOW: FrameRun = FrameRun {
     set: "glow",
     seats: &[IDLE],
@@ -282,7 +318,8 @@ pub const COARSE_LOOK_32: FrameRun =
 
 /// The visit of the standing frame: enough frames at any refresh rate for the 99th percentile to
 /// rest on more than a handful.
-const STANDING: Length = Length::Ticks(600);
+pub const STANDING_TICKS: u64 = 600;
+const STANDING: Length = Length::Ticks(STANDING_TICKS);
 
 // The seven headless players of the eight-player frame, taking the seats of content/sets/players.ts's
 // roof, each moving its own way. A walk is 0.3 of the way, the doll's walk gait's pace; one that goes
@@ -551,57 +588,15 @@ pub const FRAME_BEAMS_COARSE: FrameRun = FrameRun { set: "frame-eyes-coarse", ..
 
 /// Content-derived hang guards for a frame run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FrameGuards {
-    client: Duration,
-    seat_join: Duration,
-    server: Duration,
-}
-
-/// What set a frame run's non-zero body status, used to verify a darkened run failed for its
-/// client's own exit alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cause {
-    None,
-    Client,
-    Other,
-}
-
-/// How a run's body failed: its cause, and what it said of it. The reasons are kept for the judge to
-/// tell once the verdict has said whether the run counts: a run the machine spoiled is void, and what
-/// failed in it is not what it is told for (D-V5L3RY3OGNJDL3DT).
-struct Failure {
-    cause: Cell<Cause>,
-    said: RefCell<Vec<String>>,
-}
-
-impl Failure {
-    fn new() -> Self {
-        Self { cause: Cell::new(Cause::None), said: RefCell::new(Vec::new()) }
-    }
-
-    fn set(&self, cause: Cause) {
-        self.cause.set(cause);
-    }
-
-    fn get(&self) -> Cause {
-        self.cause.get()
-    }
-
-    fn say(&self, said: String) {
-        self.said.borrow_mut().push(said);
-    }
-
-    /// Says what was kept, once: a second call finds nothing left.
-    fn tell(&self) {
-        for said in self.said.take() {
-            eprintln!("{said}");
-        }
-    }
+pub struct FrameGuards {
+    pub client: Duration,
+    pub seat_join: Duration,
+    pub server: Duration,
 }
 
 /// The guards of a visit of `length`: the client's covers the waits of its visit (`visit_waits`) on
 /// top of its stay, and the server's covers every seat's join, then that visit, then the seats' grace.
-fn compute_guards(
+pub fn compute_guards(
     def: &FrameRun,
     length: Length,
     client: ClientTiming,
@@ -709,26 +704,6 @@ fn map_darkened(
     Ok(())
 }
 
-fn exit_status_code(status: ExitStatus) -> u8 {
-    if let Some(code) = status.code() {
-        u8::try_from(code).unwrap_or(1)
-    } else if let Some(sig) = status.signal() {
-        u8::try_from(128 + sig).unwrap_or(1)
-    } else {
-        1
-    }
-}
-
-fn report_err(err: Exit, status: &mut u8, failure: &Failure) {
-    if sys::caught_signal().is_none() {
-        if let Some(said) = err.said {
-            failure.say(said);
-        }
-        *status = err.status;
-        failure.set(Cause::Other);
-    }
-}
-
 /// Runs `entry` on the visit its `words` ask for, refusing words its definition does not take before
 /// anything is made.
 pub fn run(entry: runs::Run, def: &FrameRun, words: &[&str], out: &mut dyn Write) -> Done {
@@ -753,27 +728,14 @@ struct Preflight {
 fn preflight(entry: runs::Run, def: &FrameRun, visit: &Visit, layout: &Layout) -> Result<Preflight, Exit> {
     let name = entry.name;
     let (display, software) = runs::env_display();
-    if entry.drawn && display.is_empty() && !software {
-        return Err(Exit {
-            status: 2,
-            said: Some(format!(
-                "{name} draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run"
-            )),
-        });
-    }
+    refuse_without_display(name, entry.drawn, &display, software)?;
     let content = layout.content_dir(&visit.set).map_err(Exit::fail)?;
     let client_timing = ClientTiming::read(&content).map_err(Exit::fail)?;
     let server_timing = ServerTiming::read(&content).map_err(Exit::fail)?;
     let view_timing = ViewTiming::read(&content).map_err(Exit::fail)?;
     require_measured_viewpoint(&visit.set, visit.length, &view_timing)?;
     let guards = compute_guards(def, visit.length, client_timing, server_timing, view_timing);
-    let assets_dir = layout.assets_dir();
-    if !assets_dir.join(".unpacked").is_file() {
-        return Err(Exit::fail(format!(
-            "{name}: no unpacked assets in {}; mise run assets unpacks them",
-            assets_dir.display()
-        )));
-    }
+    require_unpacked_assets(name, layout)?;
     Ok(Preflight { content, guards })
 }
 
@@ -815,38 +777,19 @@ fn run_window_client(
             content: &ready.content,
             assets: Assets::Default,
             display: DisplayTarget::from_env(),
+            player: PlayerFolder::Fresh,
             args: &carg_refs,
             sync: def.sync,
         },
     ) {
-        Ok(client) => match client.finish(ready.guards.client) {
-            Ok((WaitOutcome::Exited(st), rp)) => {
-                shot.render_path = rp;
-                shot.status = exit_status_code(st);
-                if shot.status == 1 {
-                    failure.set(Cause::Client);
-                } else if shot.status != 0 {
-                    failure.set(Cause::Other);
-                }
-            }
-            Ok((WaitOutcome::TimedOut, rp)) => {
-                shot.render_path = rp;
-                shot.status = 124;
-                failure.set(Cause::Other);
-                if sys::caught_signal().is_none() {
-                    let guard = ready.guards.client.as_secs();
-                    failure.say(if visit.length == Length::Window {
-                        format!(
-                            "the client outlived its guard of {guard} s; does content's measure outlast \
-                             MAX_MEASURE_MS, or its visit.timeout_ms?"
-                        )
-                    } else {
-                        format!("the client outlived its guard of {guard} s")
-                    });
-                }
-            }
-            Err(err) => report_err(err, &mut shot.status, failure),
-        },
+        Ok(client) => {
+            let hint = if visit.length == Length::Window {
+                "; does content's measure outlast MAX_MEASURE_MS, or its visit.timeout_ms?"
+            } else {
+                ""
+            };
+            finish_client(client, ready.guards.client, hint, shot, failure);
+        }
         Err(err) => report_err(err, &mut shot.status, failure),
     }
 }
@@ -1042,11 +985,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
     )
     // A stamp that cannot be ended returns before the judge: what the body kept is still told, unless
     // the run is void.
-    .inspect_err(|exit| {
-        if exit.status != verdict::VOID {
-            failure.tell();
-        }
-    })
+    .inspect_err(|exit| failure.tell_unless_void(exit))
 }
 
 #[cfg(test)]
@@ -1063,12 +1002,18 @@ mod tests {
         def: FrameRun,
     }
 
-    #[test]
-    fn all_nineteen_check_run_definitions_match_their_specification() {
-        let chk = |needs: &'static [&'static str], darken: Option<&'static str>| Some(Check { needs, darken });
-        // A check run is synced, shoots viewpoints, passes the server nothing, does not settle, takes
-        // the judge's on-work timings of its mode, wants no beam exposure and no gates, and no words.
-        let row = |name, set, ticks, seats, client_args, check| ExpectedRun {
+    /// A check or evidence run's definition, spelled out: synced, shooting viewpoints, passing the server
+    /// nothing, not settling, taking the judge's on-work timings of its mode, wanting no beam exposure and
+    /// no gates, and no words.
+    fn row(
+        name: &'static str,
+        set: &'static str,
+        ticks: u64,
+        seats: &'static [&'static [&'static str]],
+        client_args: &'static [&'static str],
+        check: Option<Check>,
+    ) -> ExpectedRun {
+        ExpectedRun {
             name,
             def: FrameRun {
                 set,
@@ -1085,7 +1030,72 @@ mod tests {
                 arguments: Arguments::None,
                 check,
             },
+        }
+    }
+
+    /// The runs that are evidence of the doll: no light check, so no `Check`, and each its own set.
+    fn evidence_runs() -> [ExpectedRun; 3] {
+        [
+            row("pitch", "pitch", 300, &[&["--pitch", "0.2"], &["--pitch", "0"], &["--pitch", "-0.2"]], &[], None),
+            row(
+                "walkers",
+                "walkers",
+                300,
+                &[
+                    &[],
+                    &["--hold", "right,turn-left", "--pace", "0.3"],
+                    &["--hold", "forward,turn-left", "--pace", "0.3"],
+                    &["--hold", "back,turn-right", "--pace", "0.3"],
+                    &["--hold", "jump"],
+                    &["--hold", "forward,turn-left"],
+                ],
+                &[],
+                None,
+            ),
+            row(
+                "action",
+                "action",
+                300,
+                &[
+                    &["--break-every", "7", "--place-every", "11"],
+                    &["--pitch", "0"],
+                    &["--place-every", "7", "--break-every", "10"],
+                ],
+                &[],
+                None,
+            ),
+        ]
+    }
+
+    /// The table's frame runs that measure nothing, by their names.
+    fn unmeasured_frame_runs() -> Vec<&'static runs::Run> {
+        runs::TABLE.iter().filter(|r| matches!(r.how, How::Frames(_)) && !r.measures).collect()
+    }
+
+    /// `item` is in the table as a drawn, unmeasured frame run of its spelled definition, on a set that exists.
+    fn assert_spelled(item: &ExpectedRun) {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("repo root");
+        let entry = runs::find(item.name).unwrap_or_else(|| panic!("missing table entry {}", item.name));
+        assert!(entry.drawn, "{} must be drawn", item.name);
+        assert!(!entry.measures, "{} must not measure", item.name);
+        let How::Frames(def) = entry.how else {
+            panic!("{} must be How::Frames", item.name);
         };
+        assert_eq!(*def, item.def, "definition mismatch for {}", item.name);
+        let content_file = repo_root.join("content/sets").join(format!("{}.content.ts", def.set));
+        assert!(content_file.is_file(), "missing content set file {}", content_file.display());
+    }
+
+    #[test]
+    fn the_evidence_run_definitions_match_their_specification() {
+        for item in &evidence_runs() {
+            assert_spelled(item);
+        }
+    }
+
+    #[test]
+    fn all_nineteen_check_run_definitions_match_their_specification() {
+        let chk = |needs: &'static [&'static str], darken: Option<&'static str>| Some(Check { needs, darken });
         let expected = [
             row("doll-grounded", "doll-grounded", 300, &[&[]], &[], None),
             row("glow", "glow", 300, &[&[]], &[], chk(&["carried", "actors"], None)),
@@ -1122,21 +1132,10 @@ mod tests {
             row("coarse-look-32", "coarse-look-32", 1200, &[&[]], &[], None),
         ];
 
-        let frames_in_table: Vec<_> =
-            runs::TABLE.iter().filter(|r| matches!(r.how, How::Frames(_)) && !r.measures).collect();
-        assert_eq!(frames_in_table.len(), expected.len());
-
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("repo root");
+        // These and the evidence runs are every unmeasured frame run there is.
+        assert_eq!(unmeasured_frame_runs().len(), expected.len() + evidence_runs().len());
         for item in &expected {
-            let entry = runs::find(item.name).unwrap_or_else(|| panic!("missing table entry {}", item.name));
-            assert!(entry.drawn, "{} must be drawn", item.name);
-            assert!(!entry.measures, "{} must not measure", item.name);
-            let How::Frames(def) = entry.how else {
-                panic!("{} must be How::Frames", item.name);
-            };
-            assert_eq!(*def, item.def, "definition mismatch for {}", item.name);
-            let content_file = repo_root.join("content/sets").join(format!("{}.content.ts", def.set));
-            assert!(content_file.is_file(), "missing content set file {}", content_file.display());
+            assert_spelled(item);
         }
     }
 

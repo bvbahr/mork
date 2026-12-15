@@ -14,10 +14,11 @@ use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{Supervisor, WaitOutcome, read_log};
 use crate::run::guards::{
-    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, ticks_span, visit_span,
+    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, ticks_span, visit_attempts,
+    visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions, Sessions};
-use crate::window::{Assets, DisplayTarget, WindowClient, WindowOptions};
+use crate::window::{Assets, DisplayTarget, PlayerFolder, WindowClient, WindowOptions};
 use crate::{Done, Exit, sys};
 
 /// Short visit length passed via `--ticks` for the UI scenarios.
@@ -31,16 +32,6 @@ const CHANGED_CLICKS: &str = "quit";
 const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
 const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
 const UNUSABLE_CLICKS: &str = "quit";
-
-/// Counts the join/forget timeout attempts a `--ui-clicks` script makes: the initial join plus
-/// each `retry` (another join) and `forget` (`client/src/visit.c#visit_forget` arms a fresh
-/// `visit_timeout_ms` deadline).
-fn visit_attempts(ui_clicks: &str) -> u32 {
-    ui_clicks
-        .split(',')
-        .filter(|&click| matches!(click, "retry" | "forget"))
-        .fold(1u32, |attempts, _| attempts.saturating_add(1))
-}
 
 /// Content-derived hang guards for every server and windowed client in `window-ui`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +204,7 @@ impl Context<'_> {
                 content: spec.content,
                 assets: Assets::Default,
                 display: DisplayTarget::Xvfb,
+                player: PlayerFolder::Fresh,
                 args: &args,
                 sync: Sync::Synced,
             },
