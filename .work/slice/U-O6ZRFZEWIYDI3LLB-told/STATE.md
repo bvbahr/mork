@@ -70,9 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 1, the unchanged-sender baseline, is in review; step 2a, the generational handle, is done. Step 2b is dropped (call 2 zombie-only), and step 3's wire decision no longer waits (call 4 answered).
+Step 3a, the wire decision: self-contained refreshes with expiry, a completeness signal in told's header, and the actor-delta clause of D-X64KZJS6PXJEYSZI settled (research/space-station-14.md and lightyear.md on the shelf). Step 4a's send-phase rule is agreed (research/told-send-phase-lead.md, U-X7L3JGQ4JBOQNILS). Steps 1 and 2a are done.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
