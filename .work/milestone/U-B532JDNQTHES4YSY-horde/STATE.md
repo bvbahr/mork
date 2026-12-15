@@ -6,10 +6,10 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - With the proposed 256 actors of the approved workload in a client's view (counted as drawn), the frame scenario on the reference machine holds D-CBCY4M2MH23FPM7A's frame by day and at night with a glowstick and a flashlight carried in view (GPU p99 at most 14 ms with the actors' share at most 4 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), drawn as instanced rigid bones (D-BRIC4XEFD4VCJ7SO) with distance LOD in the mesh and in the composer
-  - Scenario tests show pursuers reach a player where a steering-only control fails. A pursuer that has acquired a player keeps after them once they are out of sight and arrives within its reach in a bounded time, across a chunk boundary, around walls, up and down staircases of whole-block steps, up and down ladders, and up walls for a kind that climbs. A route through an edit is replanned. With the proposed 256 pursuers of eight players and an edit burst, the server tick holds 8 ms CPU p99 on the reference machine.
-  - Activity tiers keep the proposed 512 live actors of the approved workload within the server's 8 ms tick CPU p99 on the reference machine. Actors outside every player's volume live on in abstract regional hordes, the proposed 2,048 beside the live ones, which keep moving while the server runs (with or without players, if the owner confirms that for deadvox). When a player's volume reaches a horde, it unfolds under the owner-approved catch-up policy, with every placed member verified on standable ground with room for its body and out of every player's observation, and the count is conserved across pending unfolds and restarts. A scenario test covers no legal ground, two players approaching from opposite sides, and exhausted live capacity.
-  - Per-entity snapshot priorities hold the busiest of eight concurrent full-view clients' steady downlink to 500 kbit/s with the proposed 256 actors in one player's interest, both concentrated near that player and spread across the interest. The own actor and a bounded set of the highest-priority others are sent every tick, and every other told actor at least every 0.5 s. What does not fit is handled by the owner-approved overload policy and counted. Under the defined loss trace, a client shows no actor longer than the derived expiry after its last word. The measured world scenario on the reference machine judges this. A decision records, from measurements under rtt-100, whether prediction widens to held items and whether other actors' shown positions need more than easing. Any reversal of clients never predicting other actors (D-ZCXI4AUT53R6AEKI) is the owner's call.
+  - With 256 actors of the owner's zombie-only workload (PLAN.md) in a client's view (counted as drawn), the frame scenario on the reference machine holds D-CBCY4M2MH23FPM7A's frame by day and at night with a glowstick and a flashlight carried in view (GPU p99 at most 14 ms with the actors' share at most 4 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), drawn as instanced rigid bones (D-BRIC4XEFD4VCJ7SO) with distance LOD in the mesh and in the composer
+  - Scenario tests show pursuers reach a player where a steering-only control fails. A pursuer that has acquired a player keeps after them once they are out of sight and arrives within its reach in a bounded time, across a chunk boundary, around walls, and up and down staircases, both of whole-block steps and of stair blocks. A pursuer whose body cannot climb (zombie_1 climbs neither ladders nor walls, D-5QXBUJ72AO4XZ4JQ) never routes up a ladder that a player climbs. A route through an edit is replanned. With 256 pursuers of eight players and an edit burst, the server tick holds 8 ms CPU p99 on the reference machine.
+  - Activity tiers keep 512 live actors of the zombie-only workload within the server's 8 ms tick CPU p99 on the reference machine. Actors outside every player's volume live on in abstract regional hordes, 2,048 beside the live ones, seeded at world creation, which keep moving while the server runs, with or without players, and never while it is stopped. When a player's volume reaches a horde, it unfolds under the owner's catch-up policy (PLAN.md, call 5), with every placed member verified on standable ground with room for its body and out of every player's observation, and the count is conserved across pending unfolds and restarts. A scenario test covers no legal ground, two players approaching from opposite sides, and exhausted live capacity.
+  - Per-entity snapshot priorities hold the busiest of eight concurrent full-view clients' steady downlink to 500 kbit/s with 256 actors in one player's interest, both concentrated near that player and spread across the interest. The own actor and a bounded set of the highest-priority others are sent every tick, and every other told actor at least every 0.5 s. What does not fit leaves the told set, lowest priority first, as counted departures (the owner's overload policy, PLAN.md, call 4). Under the defined loss trace, a client shows no actor longer than the derived expiry after its last word. The measured world scenario on the reference machine judges this. A decision records, from measurements under rtt-100, whether prediction widens to held items and whether other actors' shown positions need more than easing. Any reversal of clients never predicting other actors (D-ZCXI4AUT53R6AEKI) is the owner's call.
 ---
 
 # milestone/horde
@@ -29,18 +29,20 @@ In:
   - local steering with separation;
   - a walkability graph per chunk and body class, with regions and portals;
   - a flow field per pursued player;
-  - ladders as a climbable block, and climbing as a body ability selected in content, with the movement mode it needs.
-- Content that places hordes in a world (seeded regional hordes at world creation), and demo hordes for the owner's play, the first in slice 1.
-- A second hunting kind in content, so the horde is a mix of kinds and of body classes (PLAN.md, call 2).
+  - stair blocks of two quarter-metre steps in one 0.5 m block, with the non-cube collision they need (B-H2OKIPFGUELPROWL, folded into slice 3 by the owner's call 6);
+  - ladders as a block climbed by a body with the climbing ability, a player's, with the movement mode it needs; zombie_1 has none (D-5QXBUJ72AO4XZ4JQ).
+- Content that places hordes in a world (seeded regional hordes at world creation, call 11), and demo hordes for the owner's play, the first in slice 1.
 - The steady downlink budget set from the owner's target connection (B-2A7BOWBMRMBGMAOP: 500 kbit/s), measured at full view and held in `world.steady`.
 - The measured decision on widening prediction (the owner's ruling of 2026-12-04 left only that to horde).
 
 Out:
-- Contact, attack, damage, death and bodies (survival-loop; B-W4TQ5CVEYA62KRNH).
-- Bashing through blocks as a costed path edge, by the default of the owner call in PLAN.md. That moves D-ZCXI4AUT53R6AEKI's "measured in horde" with it, through an amendment of that decision. The walkability graph leaves room for the edge.
-- Stair blocks of two quarter-metre steps (B-H2OKIPFGUELPROWL, the owner's future note): staircases here are whole-block steps.
+- Contact, attack, damage, death and bodies (survival-loop; D-HQ4LCC5R2F3YULII, B-W4TQ5CVEYA62KRNH), and zombie corpses as ground that zombies climb (B-RMV4ODXLXYLFTNGH). The walkability graph leaves room for ground that corpses make.
+- Bashing: zombies destroying blocks to gain reach, built on survival-loop's block damage (call 8, D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI). The walkability graph leaves room for its costed edge.
+- A second hunting kind and the mix of kinds: the workloads are zombie-only (call 2), and the mix is survival-loop's content.
+- Climbing walls and vaulting them: no zombie climbs (call 7), and some kinds vault later (B-5KNTTHYPVXJ4CNQU). Dropping the wall-climbing test kind the plan promised is provisional, awaiting the owner (drive-calls/2026-12-16-followups).
+- Hard collision between actors: soft separation only, so actors may brush through each other until survival-loop's contact (call 9).
 - Smarter enemies (D-T5XZ24HUDQ6WR2KP), sound propagation over the region graph, night risers and spawn rules per player (survival-loop's dread).
-- Building widened prediction: horde records the verdict, and building it is a unit of its own after the owner rules.
+- Building widened prediction: horde records the verdict, and building it is a unit of its own after the owner rules (call C3, still open). Predicting other actors reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling (call 12).
 - The edit-burst limit the owner's link-1m ruling also sets: it is applied apart from horde, by B-2A7BOWBMRMBGMAOP's edit-burst criterion (its steady half is in slice told). The 8 Mbit/s streaming allowance is not an edit budget.
 - Harness, CI and devtools work beyond what a horde slice's own measurement needs (owner, 2026-12-15: game-facing work first; AGENTS.md's pull rule). No measurement programme runs beyond each slice's named runs.
 
@@ -57,14 +59,14 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
   - A client is told at most 31 actors a tick, the nearest, in one datagram that every consumer takes as the whole set. Its actor record has no spare byte (L-LV4XWVD3MPHJB3NI), and the C API fixes 31 light slots.
   - The shipped server holds 16 actors and the client 16 remotes.
   - The sim holds ground only within 16 m of players, so a mob farther away freezes.
-  - Nothing paths, and nothing climbs.
+  - Nothing paths, nothing climbs, and every solid is a whole voxel.
 - **Must stay true:**
   - The cornerstones:
     - Per-build determinism (D-276Z5EFVMZJ73CIW). Tiers, staggering and abstract hordes follow tick, id and position, never load timing, and are validated by same-build replay. Bit-equality across platforms is worldgen's alone.
     - Static allocation sized from declared capacities (D-PSG42SGCEEZ762OS), with each enlarged table's footprint stated at freeze and held by zero-allocation tests.
     - An authoritative server (D-B55FU43Y54ZJ5EEM), whose clients never write table actors (D-SMS3YQGY5HXLLELU).
     - mork as a platform (D-3POLEMZNRYHNLS6C). Tiers, navigation and priorities are engine mechanisms; counts, kinds, abilities and horde density are deadvox's content.
-  - The same rules for every actor (D-PEN2IMC2LDAPWBO2): a player climbs a ladder as a zombie does.
+  - The same rules for every actor (D-PEN2IMC2LDAPWBO2): a ladder is climbed by any body whose content gives it the ability, never by a rule for players alone.
   - Navigation data is derived and server-only, never sent or saved, and clients do not predict other actors (D-ZCXI4AUT53R6AEKI).
 - **Budgets** (D-CBCY4M2MH23FPM7A, on the reference machine, powersave):
   - Frame: 60 fps at a 720p world, GPU p99 14 ms with actors 4 ms, main-thread p99 8 ms, no system over 3 ms in any frame.
@@ -72,12 +74,12 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
   - Downlink: 500 kbit/s steady per player (owner, 2026-12-13, link-1m). D-CBCY4M2MH23FPM7A is amended when slice 1 starts, as B-2A7BOWBMRMBGMAOP says.
   - Uplink: 64 kbit/s.
   - Players: eight a server.
-- **Scale targets:** 256 in view, 512 live and 2,048 abstract are proposed targets awaiting the owner, not measured capacity.
+- **Scale targets:** 256 in view, 512 live and 2,048 abstract are the owner's targets (call 1), not measured capacity.
 - **Measuring:**
   - The reference machine, through `mise run deploy`, the smallest existing measured run first (`scenario-world` before `scenarios`, AGENTS.md's Adding a test, item 6).
   - Its deploy lock is one serial queue. Slices may be built in parallel, but their runs there take turns, and each slice names its runs up front.
 - **Process:** frontier and depth slots (AGENTS.md's Drive). Each frontier slice is a tracer of full quality, played on the demo servers as soon as it changes what can be seen. The pull rule keeps harness work out unless a horde slice needs it.
-- **Resources:** skelly-assets' pinned bestiary (`shambler` for zombie_1, more kinds for a mix); the shared world scenario's hunt phase and the desk's `spawn_mob`; the `actors` trial.
+- **Resources:** skelly-assets' pinned bestiary (`shambler` for zombie_1); the shared world scenario's hunt phase and the desk's `spawn_mob`; the `actors` trial.
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
@@ -105,3 +107,4 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 slice/told (U-O6ZRFZEWIYDI3LLB) opened as the frontier, in execute; its steps 1 and 2a start on the defaults
 - 2026-12-15 slice/crowd-draw (U-OU57ZJ47QSKW2V25) opened in the depth slot, in execute; its step 1a starts on the defaults
+- 2026-12-15 owner answered the plan's calls (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): the defaults of C2 and calls 1, 3, 4, 5, 9, 10, 11 and 12; call 2 zombie-only; call 6 stair blocks (B-H2OKIPFGUELPROWL folded into slice 3 and dropped); call 7 no zombie climbs, bodies are climbable ground (D-5QXBUJ72AO4XZ4JQ, B-5KNTTHYPVXJ4CNQU, B-RMV4ODXLXYLFTNGH); call 8 bashing, blocks destroyed for reach, to survival-loop (D-3SOHCVQ423MB7P2D). Criteria, scope and PLAN.md settled except the points asked again on drive-calls/2026-12-16-followups: C3, zombie-corpse lifetime, player-corpse collision and dropping slice 4's wall-climbing test kind.

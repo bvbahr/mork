@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-15
 success_criteria:
-  - 'Frame: on the reference machine the crowd bench draws D256 (190 zombie_1, 64 gorehorn, a crowd doll of the player''s kind and the bench''s own doll, 256 drawn, its counts checked as drawn) within the actors'' 4 ms GPU share and every frame limit (GPU p99 at most 14 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), by day and at night with a glowstick and a flashlight carried in view'
+  - 'Frame: on the reference machine the crowd bench draws D256 (254 zombie_1, a crowd doll of the player''s kind and the bench''s own doll, 256 drawn, its counts checked as drawn) within the actors'' 4 ms GPU share and every frame limit (GPU p99 at most 14 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), by day and at night with a glowstick and a flashlight carried in view'
   - 'Pump: the actors-pump spikes at 256 are explained or bounded, with the evidence in this slice'
   - 'Comparison: the single-kind bogling bench (the actors trial) is kept as it is and measured beside the mix, and any move of D-NDLPFZEBKPAENHEZ''s 128 reference is put to the owner, not made'
   - 'Moved gate: if slice 1 (told) moved its D128 server-told frame gate here, that frame is rerun on the merged code once both slices have landed and its result is recorded, or the gate is recorded as moved on to slice 8'
@@ -15,12 +15,12 @@ success_criteria:
 # slice/crowd-draw
 
 ## Purpose
-Milestone horde's slice 2, in the depth slot, for criterion 1 on the bench: 256 actors of the approved mix drawn and posed on the reference machine within the actors' 4 ms GPU share and the 3 ms per-system limit, by day and at night. Today only one kind's GPU share has held 256, the mix is unmeasured, the framed crowd at 300 spawns overran the share, and the actors pump spikes at 192 and 256.
+Milestone horde's slice 2, in the depth slot, for criterion 1 on the bench: 256 actors of the zombie-only workload drawn and posed on the reference machine within the actors' 4 ms GPU share and the 3 ms per-system limit, by day and at night. Today only one kind's GPU share has held 256, the mix is unmeasured, the framed crowd at 300 spawns overran the share, and the actors pump spikes at 192 and 256.
 
 ## Scope
 In:
-- the crowd's content gains a count per kind, so the bench draws the milestone's D128 and D256 mixes;
-- the bench by day and at night with a glowstick and a flashlight carried in view (call 3's default);
+- the crowd's content gains a count per kind, so the bench draws the milestone's D128 and D256 workloads;
+- the bench by day and at night with a glowstick and a flashlight carried in view (call 3);
 - mesh LOD by distance, derived deterministically from the pinned meshes;
 - composer LOD (far actors posed every k frames, staggered by id) and cuts to the pump's cycles per actor;
 - the actors-pump spikes at 192 and 256, explained or bounded;
@@ -48,7 +48,7 @@ Out:
   - static allocation: LOD meshes and pose caches sized from declared capacities, their footprints stated at freeze (D-PSG42SGCEEZ762OS);
   - the counts and the LOD distances in content, the mechanisms in the engine (D-3POLEMZNRYHNLS6C);
   - the comparable bogling bench unchanged (D-SMS3YQGY5HXLLELU's comparability).
-- **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, unanswered at opening): calls 1 (256 in view), 2 (the mix) and 3 (two carried lights at night) gate the judged runs, not the building; the slice builds and measures on the defaults. How LOD meshes are derived is delegated; the owner judges their look in play.
+- **Owner calls** (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`, answered 2026-12-15): calls 1 (256 in view) and 3 (a glowstick and a flashlight at night) are the defaults; call 2 is zombie-only, so D128 is 126 zombie_1 and D256 254, each with a crowd doll of the player's kind and the bench's own doll. How LOD meshes are derived is delegated; the owner judges their look in play.
 - **Budgets** (D-CBCY4M2MH23FPM7A, the reference machine, powersave): GPU p99 14 ms with actors 4 ms; main-thread p99 8 ms; no system over 3 ms in any frame.
 - **Runs, named up front** (one serial queue on the reference machine, shared with slice/told): `mise run deploy U-OU57ZJ47QSKW2V25 crowd` at D128 and D256, by day and at night, after each step; `trial-actors` for the comparable bogling bench; `world` for the isolated pump bench (`actors_pump::bench`) when the spikes are investigated.
 - **Absorbed backlog:**
@@ -72,7 +72,7 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 1a, a count per kind in the crowd's content, can start now; every step builds and measures on the owner's defaults, and only the judging of D128 and D256 waits on calls 1 to 3.
+Step 1a, a count per kind in the crowd's content, can start now; calls 1 to 3 are answered, so nothing waits on the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

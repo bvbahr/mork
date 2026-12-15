@@ -9,3 +9,4 @@ A tracer's merge owes the demo server restarted on a build that holds it, a note
 
 ## Notes
 - Owner ruled on 2026-12-13 (`AGENTS.md`): a tracer that changes nothing to see or play owes the milestone note and direction review only (no demo or manual change), so `sector-cull` owes its milestone note and direction review.
+- Ruling (2026-12-15, keep, sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): keep both hand-offs until completed: sector-cull's and the devtools client tracer's milestone notes and direction reviews stay owed.

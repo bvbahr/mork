@@ -7,10 +7,16 @@ first, then phases of the shared world scenario; no step adds a server of its ow
 Every measured claim is a bare `mise run deploy U-O6ZRFZEWIYDI3LLB <run>` on the reference machine, and its
 figures go in Evidence.
 
+<<<<<<< HEAD
 **Start now:** steps 1a and 1b, on the owner's defaults. **Waits on the owner:** step 2b on call 2 (the
 workload, gorehorn's content), and step 3a on call 4 (refresh and overload, which sets K, the overload policy and
 E_t); every step after 3a builds on it. The sheet is `drive-calls/2026-12-15-horde-and-backlog.ask.json`; until it
 is answered the defaults stand.
+=======
+**Owner calls answered** (2026-12-15, `drive-calls/2026-12-15-horde-and-backlog.ask.json`): call 2 is zombie-only,
+and call 4 is the default (K 16, the lowest-priority actors leave the told set as counted departures, E_t 48 ticks).
+Nothing waits on the owner; every step after 3a builds on it.
+>>>>>>> origin/records/apply-horde-backlog-answers
 
 ## Steps
 
@@ -28,19 +34,20 @@ is answered the defaults stand.
   control.
 - Evidence: one `scenario-world` run after 1a and 1b, its figures above in Evidence.
 
+<<<<<<< HEAD
 **2. Handle and kind.**
 - [x] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
+=======
+**2. Handle.**
+- [ ] 2a. **The generational handle** (B-DB445PHF25GQVI2G). The server keys actors, hunt targets, desk handles and
+>>>>>>> origin/records/apply-horde-backlog-answers
   wander streams by a generational handle; the wire keeps the slot as its id. Evidence: module tests that a stale
   handle reaches no new occupant of its slot (desk, hunt target) and that wander streams differ across a slot's
   occupants past 32 spawns; zero allocation in steady ticks held. No measured run: the record and the sender are
   unchanged.
-- [ ] 2b. **Gorehorn hunts** (waits on call 2). Gorehorn gains hunt and sight content (default: sight 16 m at 90°,
-  give up after 8 s, wander 0.5 m/s with 3 to 6 s pauses within 8 m, chase at its 1.4 m/s walk), validated at load.
-  Evidence: content module tests; the desk spawns it. The 48-zombie demo does not need it, and a zombie-only answer
-  drops this step.
 
 **3. Consumers, design first.**
-- [ ] 3a. **The wire's design** (waits on call 4). This slice's DESIGN.md settles parts of a tick, the class
+- [ ] 3a. **The wire's design** (call 4 answered: the lowest-priority actors leave the told set). This slice's DESIGN.md settles parts of a tick, the class
   guarantees, the loss trace with E_t derived from it, departures carrying their own tick, per-slot ordering with
   the expiry horizon, and the server's slot reuse bound. After review, the lead records it as a decision on main.
 - [ ] 3b. **Receive path.** `core/src/net/client.rs` accepts every part of a tick, not only a newer tick.
@@ -58,7 +65,7 @@ is answered the defaults stand.
 - [ ] 4a. **Sender.** A static per-seat priority table over `capacity.actors` (nearness, in front of the eye,
   hunting this player); the byte budget a tick from content; parts of a tick; the own actor and K others every tick,
   every other told actor within 0.5 s; departures repeated with their own tick until re-told or E_t ends; overload
-  by the approved policy, counted. Evidence: module tests of each class guarantee and of overload, and a scenario
+  by the owner's policy (call 4), counted. Evidence: module tests of each class guarantee and of overload, and a scenario
   test of the wire.
 - [ ] 4b. **Slot hold-back.** The actor table holds a freed slot back from reuse for more than E_t ticks, its
   headroom stated in the footprint. Evidence: a module test of the hold; the footprint at freeze.
@@ -81,8 +88,7 @@ is answered the defaults stand.
 - [ ] 6a. `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (even through
   A's interest), with eight full-view clients. Run: `scenario-world`. Evidence: the busiest client's steady
   downlink at most 500 kbit/s, tick CPU p99 at most 8 ms, the horde figure added to `world.steady`.
-- [ ] 6b. The frame scenario gains D128 told by the server (94 zombie_1, 32 gorehorn and two players' dolls by call 2's default; its answer
-  sets the mix) by day,
+- [ ] 6b. The frame scenario gains D128 told by the server (126 zombie_1 and two players' dolls, call 2) by day,
   extending an existing frame run. Evidence: that run holds the frame and the actors' share.
 - If the tick fails before tiers, or the frame before crowd-draw, the slice closes on the tracer, the wire and the
   figures, and the failed gate moves by name: R128's tick to slice 5, and the D128 server-told frame to a rerun after

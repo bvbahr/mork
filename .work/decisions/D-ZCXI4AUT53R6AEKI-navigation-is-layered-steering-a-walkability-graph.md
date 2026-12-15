@@ -17,7 +17,7 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
   - local steering, collision, separation and bashing;
   - a walkability graph per chunk and body class, with regions and cross-chunk portals for hierarchical search;
   - one shared flow field per pursued player.
-- Bashing through terrain or buildings is a costed edge, bounded by depth or search radius.
+- Bashing blocks until they are destroyed is a costed edge, bounded by depth or search radius (D-3SOHCVQ423MB7P2D).
 - The region graph also carries sound propagation, with portals and closures attenuating noise.
 - Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors and never predict them.
 
@@ -27,4 +27,4 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 
 ## Consequences
 - Each body class adds one walkability graph per chunk, so classes are shared across kinds.
-- Breakable terrain makes paths run through solid volume. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in the horde milestone.
+- Breakable terrain means a route can require destroying a blocking solid before traversal. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in survival-loop, where bashing destroys blocks for reach (D-3SOHCVQ423MB7P2D).

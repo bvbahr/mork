@@ -5,11 +5,11 @@ slice 2 the source of these steps. Each step is measured before the next. Mesh a
 way, as the milestone's criterion 1 names them; cheaper vertices only while D256 still fails a limit.
 
 Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the reference machine, sharing its
-serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's workloads: 94 and 190
-zombie_1, 32 and 64 gorehorn, a crowd doll of the player's kind and the bench's own doll.
+serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
+(owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** step 1a. Every step builds and measures on the owner's defaults; calls 1 to 3 gate only the judging
-of D128 and D256 (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`).
+**Start now:** step 1a. Calls 1 to 3 are answered (sheet `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so
+D128 and D256 are judged as they are measured.
 
 ## Steps
 

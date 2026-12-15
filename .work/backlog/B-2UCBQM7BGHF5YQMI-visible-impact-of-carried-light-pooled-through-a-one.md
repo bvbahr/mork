@@ -12,3 +12,4 @@ Roof-glow (U-E3DHYCF5QEE4IMLJ) stopped static block light leaking through a one-
 
 ## Notes
 - Pooling confirmed at core/src/world/light.rs#pool and client/src/terrain.c#carried_light.
+- Ruling (2026-12-15, shoot-first, sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): when it comes up in play, show the owner a distant screenshot; the owner judges before any fix.
