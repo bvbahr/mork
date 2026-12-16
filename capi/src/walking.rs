@@ -65,10 +65,11 @@ pub struct Walking {
 }
 
 impl Walking {
-    pub const fn new() -> Self {
+    /// A walk that has heard nothing, whose inputs lead `lead_margin_ticks` further than a round trip asks.
+    pub const fn new(lead_margin_ticks: u32) -> Self {
         Self {
             predictor: Predictor::new(),
-            schedule: Schedule::new(),
+            schedule: Schedule::new(lead_margin_ticks),
             stale_after_ticks: 0,
             kind: None,
             told: None,
@@ -80,9 +81,10 @@ impl Walking {
         }
     }
 
-    /// A join, whose server lets an intent go on for `stale_after_ticks` steps: nothing of the last session is kept.
+    /// A join, whose server lets an intent go on for `stale_after_ticks` steps: nothing of the last session is kept
+    /// but the lead's margin, which is the client's own.
     pub fn begin_session(&mut self, stale_after_ticks: u32) {
-        *self = Self { stale_after_ticks, ..Self::new() };
+        *self = Self { stale_after_ticks, ..Self::new(self.schedule.margin()) };
     }
 
     /// The server put the player somewhere or faced it: what was sent is of a place left, and no input is
@@ -116,9 +118,10 @@ impl Walking {
         self.replica_shown_remeshes = 0;
     }
 
-    /// The session ended: nothing is replayed or stamped until the next welcome.
+    /// The session ended: nothing is replayed or stamped until the next welcome. The lead's margin is the client's
+    /// own, so it stays.
     pub fn end_session(&mut self) {
-        *self = Self::new();
+        *self = Self::new(self.schedule.margin());
     }
 
     /// Clears the replay counters and high-waters at a measured or settled window's start, keeping the ring and horizon.
@@ -305,12 +308,6 @@ impl Walking {
     }
 }
 
-impl Default for Walking {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -376,6 +373,19 @@ mod tests {
     }
 
     #[test]
+    fn the_lead_margin_is_the_clients_own_and_outlasts_a_session() {
+        let (rtt, allowed, hz) = (Some(100_000_000), 8, 30);
+        let mut plain = Walking::new(0);
+        let mut margined = Walking::new(2);
+        assert_eq!(plain.claim(10, allowed, hz, rtt), Stamp::At(14));
+        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16));
+        margined.end_session();
+        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16), "the next session leads as long");
+        margined.begin_session(8);
+        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16), "and so does a join");
+    }
+
+    #[test]
     fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
         use mork_core::build::Build;
         use mork_core::movement::MoveInput;
@@ -393,7 +403,7 @@ mod tests {
         let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
         let standing = ActorState { position: feet, grounded: true, ..ActorState::default() };
 
-        let mut walking = Walking::new();
+        let mut walking = Walking::new(0);
         walking.begin_session(8);
         walking.hear_kind(player_kind);
         walking.begin_world(8);
@@ -450,7 +460,7 @@ mod tests {
         let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
         let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
 
-        let mut walking = Walking::new();
+        let mut walking = Walking::new(0);
         let expected_player =
             mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, |at| floor.block(at));
         let expected_other = mork_core::build::aim_from(

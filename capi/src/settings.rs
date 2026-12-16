@@ -184,6 +184,8 @@ pub struct MorkSettings {
     pub remote_actors: u32,
     /// How the players' actors follow the server: goes into `MorkConfig::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
+    /// Ticks added to every input's lead: goes into `MorkConfig::input_lead_margin_ticks`.
+    pub input_lead_margin_ticks: u32,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
     /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
@@ -448,6 +450,7 @@ impl MorkSettings {
             session: content.world.session(),
             remote_actors: content.world.remote_actors,
             remote_easing: content.world.remote_easing,
+            input_lead_margin_ticks: content.input_lead_margin_ticks,
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,

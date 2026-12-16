@@ -46,11 +46,13 @@ const _: () = assert!(DISTANCE_BINS == 32);
 
 /// The lead an input is stamped with, in ticks: the first boundary strictly beyond a round trip, so that
 /// on a link with none an input is one tick ahead, and no more than the server allows. `rtt_ns` is the
-/// transport's smoothed round trip, if it has a sample. The second is whether the allowance clipped it.
-pub fn lead_ticks(allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> (u32, bool) {
+/// transport's smoothed round trip, if it has a sample. `margin` is the ticks the client's content adds beyond that
+/// (`ClientContent::input_lead_margin_ticks`), which the allowance cuts like the rest. The second is whether the
+/// allowance clipped it.
+pub fn lead_ticks(allowed: u32, tick_hz: u32, rtt_ns: Option<u64>, margin: u32) -> (u32, bool) {
     let allowed = u128::from(allowed.max(1));
     let round_trip_ticks = u128::from(rtt_ns.unwrap_or(0)) * u128::from(tick_hz) / 1_000_000_000;
-    let wanted = 1 + round_trip_ticks;
+    let wanted = 1 + round_trip_ticks + u128::from(margin);
     // At most `allowed`, which is a u32.
     (u32::try_from(wanted.min(allowed)).expect("an allowance fits"), wanted > allowed)
 }
@@ -75,12 +77,14 @@ pub struct Schedule {
     horizon: Option<u64>,
     clipped: u64,
     lead: u32,
+    /// The ticks every lead is made longer by (`lead_ticks`).
+    margin: u32,
 }
 
 impl Schedule {
-    /// A schedule that has made no attempt.
-    pub const fn new() -> Self {
-        Self { clock: None, horizon: None, clipped: 0, lead: 0 }
+    /// A schedule that has made no attempt, whose leads are `margin` ticks longer than a round trip's.
+    pub const fn new(margin: u32) -> Self {
+        Self { clock: None, horizon: None, clipped: 0, lead: 0, margin }
     }
 
     /// The player is placed anew: what was stamped was for a place left, so the send horizon is let go and an
@@ -92,7 +96,7 @@ impl Schedule {
     /// The attempt for `clock`, which is spent by being claimed, whether the input that follows is
     /// queued or not: a full queue is the link's backlog, and the next clock's input goes instead.
     pub fn claim(&mut self, clock: u64, allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> Stamp {
-        let (lead, clipped) = lead_ticks(allowed, tick_hz, rtt_ns);
+        let (lead, clipped) = lead_ticks(allowed, tick_hz, rtt_ns, self.margin);
         self.lead = lead;
         let Some(target) = clock.checked_add(u64::from(lead)) else { return Stamp::Skipped };
         if self.clock.is_some_and(|last| clock <= last) || self.horizon.is_some_and(|last| target <= last) {
@@ -106,6 +110,11 @@ impl Schedule {
     /// The tick the last attempt was for: the horizon the player's pose is shown at.
     pub fn horizon(&self) -> Option<u64> {
         self.horizon
+    }
+
+    /// The ticks every lead is made longer by.
+    pub const fn margin(&self) -> u32 {
+        self.margin
     }
 
     /// The lead of the last claim, in ticks.
@@ -1282,7 +1291,36 @@ mod tests {
             (0, 30, ms(100), 1, true),
         ];
         for (allowed, hz, rtt, lead, clipped) in cases {
-            assert_eq!(lead_ticks(allowed, hz, rtt), (lead, clipped), "{allowed} allowed, {hz} Hz, {rtt:?}");
+            assert_eq!(lead_ticks(allowed, hz, rtt, 0), (lead, clipped), "{allowed} allowed, {hz} Hz, {rtt:?}");
+        }
+    }
+
+    #[test]
+    fn a_margin_lengthens_the_lead_by_its_ticks_and_the_allowance_still_cuts_it() {
+        let ms = |ms: u64| Some(ms * 1_000_000);
+        // (allowed, tick rate, round trip, margin, lead, clipped)
+        let cases = [
+            (8, 30, None, 4, 5, false),
+            (8, 30, ms(33), 4, 5, false),
+            (8, 30, ms(100), 4, 8, false),
+            (8, 30, ms(100), 5, 8, true),
+            (8, 30, ms(400), 4, 8, true),
+            (8, 30, ms(100), 0, 4, false),
+            (3, 30, None, 4, 3, true),
+            (0, 30, None, 4, 1, true),
+            (8, 30, Some(u64::MAX), u32::MAX, 8, true),
+        ];
+        for (allowed, hz, rtt, margin, lead, clipped) in cases {
+            assert_eq!(
+                lead_ticks(allowed, hz, rtt, margin),
+                (lead, clipped),
+                "{allowed} allowed, {hz} Hz, {rtt:?}, margin {margin}"
+            );
+        }
+        // Whatever the round trip, a margin moves the unclipped lead by exactly its ticks.
+        for rtt in [None, ms(1), ms(34), ms(70)] {
+            let (plain, _) = lead_ticks(64, 30, rtt, 0);
+            assert_eq!(lead_ticks(64, 30, rtt, 4), (plain + 4, false), "{rtt:?}");
         }
     }
 
@@ -1292,7 +1330,7 @@ mod tests {
         let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: MAX_STALE_AFTER_TICKS };
         // The largest lead is as far as the clock may be ahead of what the server has applied, and the ring holds
         // twice: one maximum lead plus one maximum window of missing actor frames ahead of `base_tick`.
-        assert_eq!(lead_ticks(MAX_INPUT_LEAD_TICKS, MAX_TICK_HZ, Some(u64::MAX)), (MAX_INPUT_LEAD_TICKS, true));
+        assert_eq!(lead_ticks(MAX_INPUT_LEAD_TICKS, MAX_TICK_HZ, Some(u64::MAX), 0), (MAX_INPUT_LEAD_TICKS, true));
         let base_tick: u64 = 1000;
         let max_lead = u64::from(MAX_INPUT_LEAD_TICKS);
         let full_window = 2 * max_lead;
@@ -1350,6 +1388,20 @@ mod tests {
         assert_eq!(clipping.claim(1, 8, 30, Some(1_000_000_000)), Stamp::At(9));
         assert_eq!(clipping.clipped(), 1, "a stamp the allowance cut short is counted");
         assert_eq!(clipping.claim(u64::MAX, 8, 30, None), Stamp::Skipped, "a tick that is no tick");
+    }
+
+    #[test]
+    fn a_schedule_with_a_margin_stamps_that_many_ticks_further_ahead_and_keeps_it_when_restarted() {
+        let rtt = Some(100_000_000);
+        let (mut plain, mut margined) = (Schedule::default(), Schedule::new(4));
+        assert_eq!(plain.claim(10, 8, 30, rtt), Stamp::At(14));
+        assert_eq!(margined.claim(10, 8, 30, rtt), Stamp::At(18));
+        assert_eq!((margined.lead(), margined.clipped()), (8, 0));
+        margined.restart();
+        assert_eq!(margined.claim(11, 8, 30, rtt), Stamp::At(19), "a restart keeps the margin");
+        let mut cut = Schedule::new(4);
+        assert_eq!(cut.claim(1, 3, 30, None), Stamp::At(4), "the allowance cuts it");
+        assert_eq!(cut.clipped(), 1);
     }
 
     #[test]

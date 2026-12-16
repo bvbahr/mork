@@ -29,6 +29,10 @@ export default {
     // giving each chunk in reach a second slot for rebuilding while meshes pin the old one.
     predicted_slots: 54,
   },
+  // Ticks every input is stamped further ahead than the round trip asks, so that a lost upstream packet's retransmit
+  // lands before the input falls due. 0 is the settled rule (D-3DHMLFXBHQKGS7FD); a set that trials a longer lead
+  // names its ticks here (`horde-lead-trial.content.ts`).
+  input_lead_margin_ticks: 0,
   controls: {
     full_turn_ms: 2850,
     place_block: `${ids.buildingBlocks}:brick`,
