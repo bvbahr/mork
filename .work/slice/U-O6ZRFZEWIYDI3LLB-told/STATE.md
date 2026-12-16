@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Step 3a, the wire decision: self-contained refreshes with expiry, a completeness signal in told's header, and the actor-delta clause of D-X64KZJS6PXJEYSZI settled (research/space-station-14.md and lightyear.md on the shelf). Step 4a's send-phase rule is agreed (research/told-send-phase-lead.md, U-X7L3JGQ4JBOQNILS). Steps 1 and 2a are done.
+Step 3a's design, revised after astra's two reviews, is on branch design/told-wire: DESIGN.md, D-PLHL4VJV6T22U665 (proposed; the lead accepts it at merge) and D-X64KZJS6PXJEYSZI's actor-delta consequence amended. Its schedule follows the shelf's send-phase rule, revision 4 (classes assigned at admission, no eager refreshes); the lead confirms that with told-send-phase (U-X7L3JGQ4JBOQNILS). Then step 3b, the receive path.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -84,6 +84,10 @@ Step 3a, the wire decision: self-contained refreshes with expiry, a completeness
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: once 4a's parts land, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding: a field more on the actor record costs told budget, not one datagram's floor; amend or retire them then
+- [ ] backlog: the per-tick `Tick` datagram (59 B a tick with transport, 14 kbit/s) says nothing part 0 of `Actors` does not, once a client has an actor; drop or fold it if the downlink needs room
+- [ ] backlog: placement's near-actor flag, (b) in DESIGN.md, only with a proved geometric envelope, a conservative fallback and the owner's approval to narrow the criterion; only if the impaired demo shows the window rule withholding too often
+- [ ] decision: D-PLHL4VJV6T22U665 is proposed on the design branch; the lead flips it to accepted at merge, after review
 
 ## Log
 - 2026-12-15 initialized
@@ -92,3 +96,8 @@ Step 3a, the wire decision: self-contained refreshes with expiry, a completeness
 - 2026-12-15 D-CBCY4M2MH23FPM7A amended to 500 kbit/s steady down (owner, 2026-12-13, link-1m); trials.json's world.steady follows
 - 2026-12-15 1a and 1b: hordes of 32 and 128 and eight full-view clients in scenario-world; baseline run recorded in Evidence
 - 2026-12-16 baseline accepted: the corrected scenario-world run's figures are in Evidence; world.tick breaks at hunt32 and hunt128
+- 2026-12-16 3a designed: DESIGN.md settles parts, states and classes, departures, the completeness judgement and flags, values in content, the slot hold, and the budget; D-PLHL4VJV6T22U665 proposed; D-X64KZJS6PXJEYSZI's actor-delta consequence amended
+- 2026-12-16 3a revised after astra's review (adopt with changes; 5 musts, 3 shoulds, 1 nit applied): a per-tick class invariant replaces the balanced average (B 1,536 = reservation 761 + class budget 775, every tick, departures included; no shedding at a physical capacity up to 325; 332 is the stable, departure-free told set); a word an expiry horizon dropped leaves its slot unresolved; 493.2 kbit/s is the modelled datagram envelope, 6.8 kbit/s left, the measured gate the proof; E_t ≤ 255 bounds the tick rates and `expiry_ticks` is a u8; held spawns refused apart and retried; skipped periods excluded from the timing guarantees; placement keeps the window rule (a)
+- 2026-12-16 3a revised after astra's second review (adopt with changes; 5 musts applied): admissions all-or-nothing against reservations and the packed tick, deferred never shed for want of bytes today; shedding a bounded search with a specified exhaustion; K is the told set's top, so a K departure with no promotion finds class room at once (no parked state) and load refuses past 3 × floor((C − 1) / N) ≤ Q − 36 (C ≤ 3,705), which keeps the K guarantee; the packer and its proof at the defaults (two parts, 794 B spare); one conservative unresolved horizon; 1 ≤ N < E_t ≤ 255 on both sides; consistent with the shelf's amended send-phase rule (no eager refreshes)
+- 2026-12-16 3a revised after astra's third review (adopt with changes; 2 musts, 2 shoulds applied): each tick's changes are one plan that settles the final K before any class transfer, so a provisionally promoted floor member keeps its class and deadline; shedding takes one globally ascending priority prefix; transitions split into guaranteed room and the admission check; the recovery script's phases pinned (complete at 64, held at 63 in the tick-48 variant)
+- 2026-12-16 3a revised after astra's fourth review (adopt with changes; 1 must applied): placement is recomputed from the tick's starting charges for every candidate and shedding prefix, and the shedding order includes the plan's demotions, so an unplaced demotion is shed as a departure without subtracting bytes it never charged
