@@ -616,3 +616,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: U-XFKJDTOISW6S4YUI merged 455c3d06 (records)
 - 2026-12-16 review 61 (a7b98785..5ab57e65): 0 must, 5 should, no nits; report review-overarching-2026-12-16d.md on the shelf. Ladder: one trial available, navigation opened (flow 1a started at 9b21cc87), no new horde rung delivered. Its one fix round (the allocation gate, the build-race diagnosis, the early wake's test, the trial's evidence labels, the suite figure's commit) takes the process slot when terrain-pinholes frees one, after flow; the count restarts here, merge 0 of 3 since the review at 5ab57e65
 - 2026-12-16 drive: U-XFKJDTOISW6S4YUI merged 415c9c00 (records)
+- 2026-12-16 drive: U-NV5NTZELGRFDECP2 merged 3185b51c, CI 49916947796; merge 1 of 3 since the review at 5ab57e65
