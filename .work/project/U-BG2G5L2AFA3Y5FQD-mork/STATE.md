@@ -604,3 +604,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: U-OU57ZJ47QSKW2V25 merged 3586c8d5, CI 49873630372; merge 3 of 3 since the review at 93f38b9a
 - 2026-12-16 drive: U-VIYWOGN7IFPCROXO merged 4ad1a47b (records)
 - 2026-12-16 review 60 (93f38b9a..a7b98785): 1 Must, 4 Should, 2 Nit; report review-overarching-2026-12-16c.md on the shelf; none raised to structural; the Must (integrate's parsing and judgement into tools/harness, D-SW75FPCZYXXXX77O) and findings 2 and 5 go with the integrate-test cost work, findings 3, 4, 6 and 7 to a review60-fixes records merge, the far-pose look to the owner; the count restarts here, merge 0 of 3 since the review at a7b98785
+- 2026-12-16 drive: U-BG2G5L2AFA3Y5FQD merged 05fb3dd7, CI 49883459630 (review-fix, not counted)
