@@ -38,7 +38,7 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
-Awaiting the owner's look: sheet drive-calls/2026-12-16-corner-grid on the mork shelf. astra (second review): merge-ready once the owner accepts. On accept: merge task/corner-grid (070b8d67) and update D-POPK6KKQKG2YHS3Z to the corner grid.
+Rejected by the owner: the corner grid folds light over a roof edge where no ray from a held light could reach. Next: find whether the fold is the corner grid's own (light carried to vertices the light cannot see) or a main defect it exposes, then propose rework or scrap. Branch task/corner-grid (070b8d67) stays unmerged.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,3 +54,4 @@ Awaiting the owner's look: sheet drive-calls/2026-12-16-corner-grid on the mork 
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
+- 2026-12-16 owner 2026-12-16 (sheet drive-calls/2026-12-16-corner-grid, corner-grid-look = reject): "in After the light bends around the corner in an unnatural way - it's like it's a sheet of paper folded over the corner (downwards) where no ray from a held light would feasibly reach"

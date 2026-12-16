@@ -43,7 +43,7 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
 
 
 ## Next
-Held for the owner: no anchor can be pinned while the scenarios run fails world.tick, so the owner picks when to merge (sheet drive-calls/2026-12-16-settle-anchor). The code and figures are on task/settle-frame-runs at af27c20e; astra's review is in the scratchpad as settle-anchor-rec.md.
+Held: merges only once a full scenarios run of the change passes every budget and is pinned (owner, settle-merge = hold); frame-beam-night's move awaits the owner (beam-night, implications given in chat). Code and figures on task/settle-frame-runs at af27c20e.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,3 +59,4 @@ Held for the owner: no anchor can be pinned while the scenarios run fails world.
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 owner 2026-12-16 (sheet drive-calls/2026-12-16-settle-anchor): settle-merge = hold (merge once a full scenarios run passes every budget and is pinned); beam-night unanswered, the owner asked for each choice's implications
