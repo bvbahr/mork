@@ -97,6 +97,8 @@ pub struct Mesher {
     mask: Vec<u64>,
     /// A coarse mesh's cells: the chunk's own and those around them.
     cells: Vec<Cell>,
+    /// task/white-pixels debug, never merged: MORK_DEBUG_NO_MERGE meshes every face as its own quad.
+    no_merge: bool,
 }
 
 /// How many steps coarser than every voxel a chunk can be meshed, each doubling a cell's edge.
@@ -122,7 +124,11 @@ fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
 
 impl Mesher {
     pub fn new() -> Self {
-        Self { mask: vec![0; EDGE * EDGE], cells: Vec::with_capacity(MAX_CELLS) }
+        Self {
+            mask: vec![0; EDGE * EDGE],
+            cells: Vec::with_capacity(MAX_CELLS),
+            no_merge: std::env::var_os("MORK_DEBUG_NO_MERGE").is_some(),
+        }
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
@@ -226,10 +232,15 @@ impl Mesher {
                     u += 1;
                     continue;
                 }
-                let w = (u..grid.cells).take_while(|&x| self.mask[x + EDGE * v] == key).count();
-                let h = (v..grid.cells)
-                    .take_while(|&y| self.mask[u + EDGE * y..u + w + EDGE * y].iter().all(|&k| k == key))
-                    .count();
+                let (w, h) = if self.no_merge {
+                    (1, 1)
+                } else {
+                    let w = (u..grid.cells).take_while(|&x| self.mask[x + EDGE * v] == key).count();
+                    let h = (v..grid.cells)
+                        .take_while(|&y| self.mask[u + EDGE * y..u + w + EDGE * y].iter().all(|&k| k == key))
+                        .count();
+                    (w, h)
+                };
                 for y in v..v + h {
                     self.mask[u + EDGE * y..u + w + EDGE * y].fill(0);
                 }

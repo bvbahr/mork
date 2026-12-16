@@ -747,7 +747,10 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
+    /* task/white-pixels debug, never merged: MORK_DEBUG_MAGENTA clears to magenta, so pinholes show. */
+    sg_color clear = getenv("MORK_DEBUG_MAGENTA") != nullptr ? (sg_color){ 1.0f, 0.0f, 1.0f, 1.0f }
+                                                             : (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f };
+    world_target_begin(&app.target, clear);
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
