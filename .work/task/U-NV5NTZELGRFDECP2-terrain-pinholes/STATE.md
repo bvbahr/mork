@@ -29,8 +29,10 @@ measured baseline. Merging is a mesher choice no content can name, so no switch:
 is warranted, and none is, since a switch would keep the defect reachable.
 
 ## Next
-Merge once CI is green; then the owner's visual verdict on the demo (fringes, flicker, lost openings, and whether the
-specks are gone) is the one remaining gate, and closes the first two criteria.
+Merged at 3185b51c, CI 49916947796 green. Two things remain: the owner's visual verdict on the demo (fringes, flicker,
+lost openings, whether the specks are gone), and the first criterion. Three interior ridge clears are not merging's,
+so that criterion stays open until they are explained (the coarse-to-fine backlog item) or the owner revises it. The
+owner's look waits on the demo update.
 
 ## Evidence
 Everything below is on the project's dert shelf, `terrain-pinholes/` (tally.txt, the shots, the capture sets and
