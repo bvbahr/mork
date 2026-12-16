@@ -98,60 +98,73 @@ first.
 
 **The invariant: every class's charge is at most Q, and K is the told set's highest priorities.** The first gives
 mandatory bytes of at most R + Q = B on any tick, whichever class is served, and Packing shows they fit P parts. The
-second holds because the paired swaps below run every tick before admissions; it means a vacant K seat implies no
-floor member (one would have been promoted), so while a seat is vacant every class holds only departures.
+second holds because every tick's plan settles K as the told set's top; it means a vacant K seat implies no floor
+member (one would have been promoted), so while a seat is vacant every class holds only departures.
 
-**Transitions that need no room** (each lowers or keeps a charge):
+**Each tick's changes are one plan, applied whole.** The sender builds the plan against the tick's starting state and
+applies it after its last candidate, before packing; no transfer between classes is applied provisionally, so a
+member whose K membership a later step of the plan reverses never moves.
+1. **Leavers:** told members that left interest or were despawned become departures.
+2. **The final K:** the K highest priorities among the told members that stay and the candidates accepted so far.
+   The members entering K from the floor are the actual promotions; the members leaving K are the outgoing ones
+   (departures and demotions).
+3. **Pairing:** actual promotions pair with outgoing members in priority order, the highest with the highest,
+   deterministically. An outgoing member takes its partner's class: a demotion 36 for 36, a departure 3 in the 36
+   freed. A floor member that does not end in K is not a promotion: it keeps its class and deadline.
+4. **Candidates**, in descending priority with ties by ascending slot: each re-derives steps 2 and 3 with itself
+   added, and is accepted into the plan only under the admission check below; otherwise the plan stays as it was.
+
+**Transitions with guaranteed room**, which need no check:
 - floor to departing: 36 to 3 in its class.
 - departing to untold, once its tick + E_t passes: 3 to 0.
-- a paired swap, a floor member promoted to K and a K member demoted: the demoted takes the promoted one's class (36
-  for 36). Simultaneous swaps pair in priority order, the highest promoted with the highest demoted, deterministically.
-- a K member departs and the highest floor member is promoted into its seat: the departure takes the promoted one's
-  class (3 of the 36 it freed).
-- a K member departs and none can be promoted: the floor is empty, so every class holds only departures and the
+- an outgoing member paired with a promotion: 36 for 36, or 3 in the 36 freed.
+- an unmatched departure from K in a plan without candidates. Without candidates, outgoing members outnumber
+  promotions only when the floor runs out, so the floor is empty: every class holds only departures and the
   least-charged one is at most 3 × floor((C − 1) / N) ≤ Q − 36 (the load condition under The K guarantee). The
-  departure takes that class at once, ties to the lower index. No departure ever waits for a class, so none is parked
-  on a seat and none is moved later (astra's round-2 finding 1 proposed parking with the charge on the vacant seat;
-  this transition makes that state unnecessary).
+  departure raises that class's charge by 3, ties to the lower index. (No departure waits for a class or moves later,
+  so no parked state on a seat is needed.)
 
-**Admissions** are the only transitions that raise a charge. Each is computed in full first and committed only if
-all of its changes fit both the resulting reservations (every class at most Q) and the actual packed tick (this
-tick's mandatory records, the admissions already made this tick and this first tell, packed within P parts and B).
-Nothing is committed before that, not even the cancellation of the slot's departure repeats that a re-tell would make.
-A re-tell of a departing slot frees that departure's 3 B in its class, in the computation, before choosing. There are
-three kinds:
-- **into a vacant K seat** (fewer than K are told): the candidate takes the seat. No class charge rises; the seat's
-  bytes are reserved in R.
-- **into K, demoting the lowest K member X** (K is full and the candidate outranks X): the candidate takes X's seat;
-  X takes the least-charged class with 36 B of room, ties to the lower index, keeping its deadline (its last actual
-  send plus N). If no class has room, the shedding search runs on X's behalf.
-- **into floor** (K is full and the candidate does not outrank X): the candidate takes the least-charged class with
-  36 B of room, ties to the lower index; if none has room, the shedding search runs on its behalf.
+**The admission check** covers every change a candidate brings to the plan: its first tell or re-tell, and the
+outgoing members the re-derived pairing leaves unmatched. When a candidate enters the final K, the lowest member Y of
+the previous final K leaves it: if Y was a K member at the tick's start it is demoted; if Y was an actual promotion it
+stays on the floor in its own class, and the outgoing member paired with it is unmatched. Each change needs room:
+- **the candidate into a vacant K seat** (fewer than K are told): none; the seat's bytes are reserved in R.
+- **the candidate into the floor** (it does not enter the final K): 36 B in a class.
+- **an unmatched demotion**: 36 B in a class, keeping its deadline (its last actual send plus N).
+- **an unmatched departure**: 3 B in a class.
+
+Records of 36 B are placed first, in descending priority, then departures in ascending slot, each in the
+least-charged class with room, ties to the lower index; if one cannot be placed, the shedding search runs. A re-tell
+of a departing slot frees that departure's 3 B in its class before placing. The candidate is accepted only if all of
+its changes fit both the resulting reservations (every class at most Q) and the actual packed tick (this tick's
+mandatory records, the candidates already accepted and this first tell, packed within P parts and B). Nothing is
+changed before that, not even the cancellation of the slot's departure repeats that a re-tell would make.
 
 **Defer, never shed, for want of bytes today.** If the reservations fit but the packed tick does not (this tick's
 class is full, or the parts are), the admission waits for a later tick, unchanged; nothing is shed and no departure
 is cancelled. A re-tell so deferred leaves the slot's departure repeats running until the actual re-tell.
 
-**Shedding (call 4) is a bounded search** that runs only when the reservations cannot take a 36 B record for the one
-it runs for (the floor candidate, or the demoted X), never for want of bytes today:
-1. For each class in index order, take its floor members of lower priority than the one it runs for, lowest priority
-   first, ties to the higher slot, and find the shortest prefix whose shedding (each 36 to 3, a departure in that
-   class) brings the class to at most Q − 36.
-2. Among the classes where such a prefix exists, choose the one whose prefix's highest priority is lowest, then the
-   shortest prefix, then the lower index. Commit the sheds and the admission together, each shed counted, after the
-   same packed-tick check (if the tick cannot take it, defer, shedding nothing).
-3. **Exhaustion:** if no class has such a prefix, nothing changes: the candidate stays untold, counted, and the untold
-   bit stays set. The search visits each floor member at most once per candidate and ends at the first decision.
+**Shedding (call 4) is a bounded search over the globally lowest priorities**, run only when the reservations cannot
+place a candidate's changes, never for want of bytes today:
+1. Order the plan's floor members of lower priority than the candidate by ascending priority, ties by descending slot.
+2. Shed them one at a time in that order, each 36 to 3, a counted departure in its own class, and after each try the
+   placement again on the resulting charges.
+3. Stop at the first prefix with which every change places: the prefix and the candidate are accepted together, after
+   the same packed-tick check (if the tick cannot take them, defer, shedding nothing).
+4. **Exhaustion:** if the whole order is shed and the changes still do not place, nothing changes: the candidate stays
+   untold, counted, and the untold bit stays set.
+The search visits each floor member at most once per candidate. The shed are always the lowest priorities below the
+candidate, whichever class the room is found in, as call 4 asks.
 
-**The K guarantee: the K highest priorities in interest are told every tick.** A vacant seat takes its candidate with
-no class charge. A candidate that demotes X needs room for X, and X outranks every floor member (K is the told set's
-highest), so X's search may shed every floor member of a class, leaving that class's departures and the sheds, 3 B
-each. Over all classes, departures pending and floor members together are at most C − 1 (one per slot, C the physical
-capacity), so some class ends with at most floor((C − 1) / N) of them, a charge of at most 3 × floor((C − 1) / N).
-**Load refuses a configuration with 3 × floor((C − 1) / N) > Q − 36**: then X's search is never exhausted, and every
-K admission commits the tick it arises (its bytes are mandatory, so the packed tick takes them by Packing). At the
-defaults that is 3 × floor((C − 1) / 15) ≤ 739, any C up to 3,705; it is what refuses astra's Q = 36 example.
-Exhaustion remains possible for floor candidates; that is call 4's outcome, and they wait untold.
+**The K guarantee: the K highest priorities in interest are told every tick.** A candidate among them outranks every
+floor member, a provisionally promoted Y included, so its search may shed the whole floor. Then every class holds only
+departures. Departures pending and floor members, the sheds included, are together at most C − 1 (one per slot, C the
+physical capacity), so the least-charged class holds at most 3 × floor((C − 1) / N), and the candidate's one
+unmatched change, 36 B at most, fits there. **Load refuses a configuration with 3 × floor((C − 1) / N) > Q − 36**:
+then a K candidate's search is never exhausted, and it is accepted the tick it arises (its record and a demotion's are
+mandatory bytes, so the packed tick takes them by Packing; a departure's send in the tick it arises is optional and
+never blocks). At the defaults that is 3 × floor((C − 1) / 15) ≤ 739, any C up to 3,705; it is what refuses astra's
+Q = 36 example. Exhaustion remains possible for floor candidates; that is call 4's outcome, and they wait untold.
 
 **Packing.** The sender packs a tick in this order, and encodes each part's actors before its departures:
 1. part 0: the own actor, then the K members;
@@ -264,12 +277,18 @@ Why 1 suffices for members heard: every member is sent on its class's turn, once
 window holds a send of each, first tells lost earlier included. A ghost (a lost departure) is not covered and need not
 be: an extra bystander makes placement more conservative.
 
-**A word an expiry horizon drops leaves the told set unresolved.** The case: an actor last heard at tick 1 departs at 2; the departure and its repeats are all lost; it is re-told at 47, which cancels its
-repeats, and its class's first turn falls at 48 or 49 (the rule's one early refresh). Tick 50 arrives before the
-delayed parts of 47 and 48 (each within the trace's delay). At 50 the client expires the ghost (1 + 48 < 50) and raises
-the slot's watermark to the horizon, 49; the words of 47 and 48 then arrive and are dropped, as they must be, since a
-word at or below the horizon cannot be told from a stale one. Every part of ticks 36 to 50 may be heard with no
-untold bit, yet a told actor is missing.
+**A word an expiry horizon drops leaves the told set unresolved.** The case, its phases pinned:
+- an actor last heard at tick 1 departs at 2, into a class whose turns fall at 2, 17, 32 and 47;
+- the departure's sends at 2, 17 and 32 are all lost (beyond L, which is how a ghost arises);
+- it is re-told at 47, which cancels the repeat due at 47, into a class whose turns fall at 48 and 63 (the rule's one
+  early refresh; the variant at 49 and 64);
+- tick 50 arrives before the delayed parts of 47 and 48 (or 49), each within the trace's delay;
+- at 50 the client expires the ghost (1 + 48 < 50) and raises the slot's watermark to the horizon, 49; the words of 47
+  and 48 (or 49) then arrive and are dropped, as they must be, since a word at or below the horizon cannot be told
+  from a stale one.
+
+With the newest tick still 50, every part of ticks 36 to 50 has been heard with no untold bit, and no departure
+repeat falls in that window to be lost apart from the case; yet a told actor is missing.
 
 **The client keeps one conservative maximum, not per-slot state.** A word dropped because it is at or below a
 watermark that expiry raised, and above the slot's last applied tick, raises the client's unresolved horizon to that
@@ -279,8 +298,8 @@ dropped under a watermark an update or departure raised (ordinary reordering) do
 
 **Recovery.** The re-told actor is held on the first received applicable update stamped above the horizon; absent
 further losses, a send above the horizon occurs within N issued ticks of the horizon. In the case above that is its
-class's turn at 63 or 64, and the set reads complete again from t = 64 (t − 15 ≥ 49), if every part of 50 to 64 was
-heard.
+class's turn at 63 (or 64). In the tick-48 variant the actor is held again at 63, yet the set still reads incomplete
+(63 − 15 = 48 < 49); in both it reads complete from t = 64 (64 − 15 = 49), if every part of 50 to 64 was heard.
 
 **The milestone's no-expiry guarantee, stated for a stay.** A told stay is an uninterrupted run of a slot in the told
 set, from its first tell or re-tell to its departure. Within the covered trace and with no skipped periods, the client
@@ -339,7 +358,8 @@ and occupancy against a grown actor box. It may come back only with:
   the told set, each actor's age and the judgement.
 - 3e: lights follow the told set across parts.
 - 4a: the states and charges, classes and the rotation per issued tick, the reservations, the invariant and its
-  transitions, the three admissions with their all-or-nothing check, deferral, the shedding search and its exhaustion,
+  transitions, the tick's plan with its final K and pairing, the all-or-nothing admission check, deferral, the global
+  shedding search and its exhaustion,
   the packer, the load checks, the flags, counted sheds, exhaustions and held refusals.
 - 4b: the hold, the held refusal, `raise_horde`'s retry and headroom.
 - 4c: E_t from the `Welcome`; the window ring and the unresolved horizon beside the watermarks.
@@ -349,24 +369,30 @@ and occupancy against a grown actor box. It may come back only with:
 Beside the milestone's list and the send-phase rule's Evidence (its cohort tests, the balanced bound for initially
 empty classes with equal-cost admissions whatever the slot residues, deterministic pairing of simultaneous swaps, no
 eager refreshes from spare bytes):
-- **Expiry drop and recovery:** the script above, with the delayed words of 47 and 48 (and a variant with 49) dropped
-  under the horizon, then a post-horizon update: the ghost expires at 50, the set reads incomplete from the first drop,
-  the re-told actor is held on the post-horizon update, and the set reads complete only from t − N ≥ 49, even though
-  the slot recovered earlier.
+- **Expiry drop and recovery:** the script above, phases pinned (departure turns 2, 17, 32, then 47 cancelled by the
+  re-tell; the re-tell's turns 48 and 63, variant 49 and 64): the ghost expires at 50; after the drops, with the
+  newest tick 50, the window 36 to 50 is whole and still reads incomplete; in the tick-48 variant the actor is held
+  again at 63 while the set reads incomplete; both variants read complete at 64.
 - **A continuous stay is never expired:** words every N issued ticks with L lost in a row and the delay bound.
 - **The invariant under every transition at a full class:** a swap, simultaneous swaps paired deterministically, a K
   member departing with and without a promotion, re-tells, sheds; every class at most Q after each.
+- **A provisional promotion reversed:** a floor member due this tick is promoted in the plan when a K member departs,
+  then displaced from the final K by a higher candidate the same tick: it keeps its class, is sent on its turn this
+  tick (its gap at most N), and the unmatched departure is placed in a class with room, shedding if it must.
 - **A K member departing with no floor:** its departure takes the least-charged class at once and is served from that
   class's first turn; with classes loaded to the load bound, that class still has room.
 - **A vacant K seat:** a candidate takes it with no class charge, beside classes at Q.
 - **All or nothing:** an admission that fits the reservations but not the packed tick changes nothing, its slot's
   departure included.
 - **A deferred re-tell with all its repeats still active:** the repeats go on until the actual re-tell.
-- **Exhaustion:** a floor candidate whose search finds no class (every class full of members that outrank it) stays
-  untold, counted, with nothing shed; a K candidate demoting X at the load bound is admitted, X placed after its
-  search; a configuration past the bound is refused at load.
-- **Shedding search:** the chosen class is the one whose highest shed priority is lowest; sheds and admission commit
-  together.
+- **Exhaustion:** a floor candidate whose search sheds its whole order and still finds no room (the classes full of
+  members that outrank it) stays untold, counted, with nothing shed; a K candidate at the load bound is accepted, its
+  unmatched change placed after its search; a configuration past the bound is refused at load.
+- **Shedding takes the globally lowest:** at Q = 775, class A holds 21 floor members and 6 departures (774), class B
+  21 floor members (756), every other class is full of members that outrank the candidate, and the three lowest
+  priorities are in A, B and A in that order. The search sheds the lowest (A, 741: no room) and then the second (B,
+  723: room) and stops; the candidate goes to B. Both sheds and the admission are accepted together, or, failing the
+  packed-tick check, none.
 - **Packing:** every feasible count pair at the defaults fits two parts; a configuration whose pairs need more raises
   P and recomputes H, R and Q; past 16 parts it is refused; actors precede departures in each part.
 - **Per-tick bytes:** never over B, with 223 departures arising in one tick beside a full class.
