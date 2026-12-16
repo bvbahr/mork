@@ -196,13 +196,16 @@ impl Humanoid<'_> {
             // A standing actor's idle is its pose.
             self.idle_pose(common, stance_weight, &mut pose);
         } else {
-            // A walking one blends the walk into the idle.
-            self.idle_pose(common, stance_weight, &mut idle);
+            // A walking one blends the walk into the idle; one walking at full weight never reads the idle.
             let clip = &self.walk;
             sample_clip(clip, walk_cursor(mob.gait_phase, clip.cycles.expect("a walk clip needs cycles")), &mut walk);
             walk.root[1] = ground_offset(&self.body, walk.rot, GROUND_SMOOTHING, fit);
             let idle_blend_speed = clip.idle_blend_speed.expect("a standing walk needs idleBlendSpeed");
-            blend(walk.as_ref(), idle.as_ref(), clamp(1.0 - common.speed / idle_blend_speed, 0.0, 1.0), &mut pose);
+            let idle_weight = clamp(1.0 - common.speed / idle_blend_speed, 0.0, 1.0);
+            if idle_weight > 0.0 {
+                self.idle_pose(common, stance_weight, &mut idle);
+            }
+            blend(walk.as_ref(), idle.as_ref(), idle_weight, &mut pose);
         }
         if let Some(time) = attack_clip_time(mob, &self.attack) {
             apply_overlay(&self.body, &self.attack, &mut pose, time, 0.0, fit);

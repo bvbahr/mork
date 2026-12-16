@@ -7,13 +7,15 @@ mod fixtures;
 use mork_core::actors::arena::OwnedBlock;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use mork_core::actors::compose::{Action, DollInput, FigureInput, MobInput, Scratch};
+use mork_core::actors::compose::{Action, CommonInput, DollInput, FigureInput, MobInput, Scratch};
 use mork_core::actors::doll::Doll;
+use mork_core::actors::layers::{FitScratch, GROUND_SMOOTHING, ground_offset};
 use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
+use mork_core::actors::math::IDENTITY;
 use mork_core::actors::motion::{Motion, Support};
-use mork_core::actors::pose::BoneXform;
+use mork_core::actors::pose::{BoneXform, forward_kinematics, sample_clip};
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::rig::Humanoid;
+use mork_core::actors::rig::{Humanoid, Pose};
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
@@ -177,6 +179,53 @@ fn palette_is_the_composer_in_f32() {
     }
     println!("palette f32 against f64: max error {worst:e}");
     assert!(worst <= F32_TOLERANCE, "palette off by {worst:e}");
+}
+
+/// The idle is blended into a walk by how far its speed is under the walk's idle blend speed, so a mob at that speed
+/// is the walk alone and its stance shows only in a slower one.
+#[test]
+fn a_mob_walking_at_its_idle_blend_speed_is_posed_by_the_walk_whatever_its_stance() {
+    let mut loaded = Loaded::new(1);
+    let (rigs, _table) = loaded.open(1);
+    let (_, humanoid) = first_mob(&rigs);
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let mut scratch = Scratch::new(&block.arena(), rigs.max_bones, rigs.max_extents).expect("room");
+    let blend_speed = humanoid.walk.idle_blend_speed.expect("a walk states its idle blend speed");
+    let mut posed = |speed: f64, stance_weight: f64| {
+        let common = CommonInput { id: Some(7), seed: 7.0, speed, idle_time: Some(1.3) };
+        let mob = MobInput { gait_phase: 1.1, stance_weight: Some(stance_weight), ..MobInput::default() };
+        let mut out = vec![BoneXform::IDENTITY; humanoid.body.bones.len()];
+        humanoid.compose(&common, &mob, &mut scratch, &mut out);
+        out
+    };
+    // The walk alone, sampled and grounded here and not through the composer's blend.
+    let walk = {
+        let (gait_phase, clip) = (1.1, &humanoid.walk);
+        let cursor = ((gait_phase / (TAU * clip.cycles.expect("a walk states its cycles")) % 1.0) + 1.0) % 1.0;
+        let mut rot = vec![IDENTITY; humanoid.body.bones.len()];
+        let mut pose = Pose { root: [0.0; 3], rot: &mut rot };
+        sample_clip(clip, cursor, &mut pose);
+        let mut fit_block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut fit = FitScratch::new(&fit_block.arena(), rigs.max_bones, rigs.max_extents).expect("room");
+        pose.root[1] = ground_offset(&humanoid.body, pose.rot, GROUND_SMOOTHING, &mut fit);
+        let mut out = vec![BoneXform::IDENTITY; humanoid.body.bones.len()];
+        forward_kinematics(&humanoid.body, pose.root, pose.rot, &mut out);
+        out
+    };
+    for stance_weight in [0.0, 1.0] {
+        assert_eq!(
+            posed(blend_speed, stance_weight),
+            walk,
+            "a walk at full weight is the walk, stance {stance_weight}"
+        );
+    }
+    // Primed with the idles of slower walks of both stances, the scratch's leftovers are not read either.
+    posed(blend_speed / 2.0, 1.0);
+    posed(blend_speed / 2.0, 0.0);
+    for stance_weight in [0.0, 1.0] {
+        assert_eq!(posed(blend_speed * 1.01, stance_weight), walk, "just above it too, stance {stance_weight}");
+    }
+    assert_ne!(posed(blend_speed / 2.0, 0.0), posed(blend_speed / 2.0, 1.0), "a slower one shows its stance");
 }
 
 #[test]

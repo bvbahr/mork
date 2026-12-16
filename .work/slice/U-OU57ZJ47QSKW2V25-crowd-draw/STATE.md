@@ -72,7 +72,7 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-Step 3a (the composer's cycles per actor), then 3b. The owner judges 2b's look in motion at both thresholds (20 and
+Step 3b (far actors posed less often). The owner judges 2b's look in motion at both thresholds (20 and
 35 m), which the bench never draws; D256 holds every limit as it stands, so the later steps are for the pump's spikes,
 the announced capacity and the near field. The doll's second level keeps 0.2535 of its triangles against 0.25 asked:
 the parts kept whole by the fallback add to it.
@@ -103,6 +103,20 @@ the parts kept whole by the fallback add to it.
 
   Checks: `mise run check`, `mise run analysis` and `timeout 10m mise run test` pass (the suite took 100 s of its 151 s budget, unmeasured).
 
+- 3a: the profile (stage timers over a 256 crowd of zombies and a doll in sixteen, thrown away after) put a walking mob's cost, per pump, at the walk's sampling (about 77 us), the ground fit (54), the final forward kinematics (38), the blend (34), the idle (64), the attack and flinch overlays (22), the head yaw (10) and the palette conversion (18). The idle was composed for every walking mob and read by none whose speed reached the walk's idle blend speed (`Humanoid::compose_pose` now composes it only where the blend takes it). One cut, by that profile; the poses are not changed: a palette and placement hash (FNV over every f32 bit of 2,400 pumps of 256 actors, attacks, flinches, builds, jumps) is the same before and after at crowd speeds (0.2 to 1.6 m/s) and at up to 3.2 m/s, and the composer's fixtures, `actor_conformance`, `doll_gaits` and `actor_table` pass in the suite; `actor_table`'s new test holds a mob at its idle blend speed, and just above it after scratch primed with slower walks of both stances, to an independently sampled and ground-fitted walk whatever its stance, and a slower one to two. The 11.8 % below is cycles from `actors_pump::counted` over the trial-actors bogling bench (pump only, 256 actors back to back); the `crowd-d256` figures after it are the zombie workload's actors-pump thread CPU timings in ms, a different crowd and measure, so the two are not one number. Reference machine, one run each, deploys of the commit before (f1ddf0f021) and of this (bbcdd06101); `actors_pump::counted`'s 256 actors back to back (the trial-actors bogling crowd), whose cycles are a pump's all counted over its span:
+
+  | | before | after |
+  |---|---|---|
+  | cycles p50 a pump | 1,754,283 | 1,547,558 |
+  | cycles an actor | 6,853 | 6,045 (-11.8 %) |
+  | instructions a pump | 3,978,015 | 3,599,703 |
+  | cpu p50 / p99 / max, us | 489 / 534 / 858 | 432 / 463 / 779 |
+  | 128 actors, cycles an actor | 6,852 | 6,067 |
+
+  `crowd-d256` (the zombie workload, 256 drawn, by day, one run each), actors-pump thread cpu, ms: p50 1.23 to 1.02, p95 1.94 to 1.36, p99 2.43 to 2.00 (upper bound 2.46 to 2.02), max 2.53 to 2.81; frame cpu p99 4.07 to 3.65; gpu p99 unchanged (5.50). The max is one frame of 3,325 and rose, as the spikes step 4 takes (no cause was sought here): it stays under the 3 ms system limit by 0.19 ms, where it had 0.47. The after-idle bench pace (the clock the budget is judged at) at 256: p50 2,272 to 1,999 us, p99 2,344 to 2,069, 4 over 3 ms before and 2 after.
+
+  Tried and dropped, each measured alone against the same hash and not better than the run's noise: reading only the extents' bones' chains for the ground fit (ground fit 54 to 43 us but the final forward kinematics 38 to 58, net nothing); `x.fract()` for the two `% 1.0` wraps of a clip's cursor (sample 77 to 79 us). Left: a slerp's acos and its first sin depend only on the two frames and the bone (about 22 % of the clips' slerps take the trig path, 4 libm calls each, most of the sampling), so storing them per frame pair at load would halve the sampling's trig, about 7 % of a pump, at the price of a table in the block and the loaders.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -114,6 +128,7 @@ the parts kept whole by the fallback add to it.
 - [ ] backlog: the crowd bench stands every actor past 35 m, so levels 0 and 1 are drawn on it in no final upload, and the near field (a crowd within 20 m, which costs what it did) is unmeasured; a viewpoint or a second framing that puts a share of the crowd inside each threshold would measure the levels' mix
 - [ ] decision: trial-actors' bogling bench (256 at the same distances) now draws at level 2 as well, so its figures no longer compare with the runs before 2b; whether D-NDLPFZEBKPAENHEZ's 128 reference moves is the owner's
 - [ ] perf: the level pick adds one sqrt-free distance an actor to the pump (pump p99 at D256 2.43 and 2.56 ms against 2.50 and 2.53 before, not separated); not done: hysteresis (not asked), per-actor culling; gap: `Rigs::level_at`'s mixed-bone branch (a kind whose parts cannot be told apart is drawn whole) has no test at the table
+- [ ] perf: 3a cut one thing the profile showed (the idle composed and unread by a mob walking at full weight, 6,853 to 6,045 cycles an actor); not done: the per-frame-pair slerp angles (about 7 % of a pump, a table in the block), a sparser ground fit (no net gain measured), the per-actor phase of an idle's oscillators (a sine per oscillator per pump, constant for an actor), the doll's gaits (the crowd has two); gap: the spike at 256 (max 2.81 ms in the crowd run, step 4's)
 - [x] decision: the lead adds `core/src/actors/lod.rs#derive` and `core/src/content/client.rs#ClientWorldContent` to D-R37EWRSJYI4E3JIJ's refs on main, at merge
 
 ## Log
@@ -143,3 +158,4 @@ the parts kept whole by the fallback add to it.
 - 2026-12-16 2b review 1: the GPU buffer pool is sized from the renderers' declared bounds (64 kinds at 4 levels no longer overrun sokol's 128), a refused buffer fails the actors' init, the draw test covers distances along every axis and a move between levels, and the mesh call's doc no longer promises each level coarser
 - 2026-12-16 2b review 1: trial-actors run beside the crowd runs on the corrected branch (build 31ce36d10d): share holds at 768 and breaks at 1024, every final upload entirely level 2; the evidence says last upload where it said never, and names each run's worst system (actors-pump)
 - 2026-12-16 2b: the four crowd-d runs measured (build 4f36c3db7f); every actor draws at level 2, the share fell to 0.76 ms at D128 and 1.28 to 1.30 ms at D256, below the hypothesis; the look in motion is the owner's
+- 2026-12-16 3a: a mob walking at full weight no longer composes its idle; 6,853 to 6,045 cycles an actor at 256 (bogling bench), actors-pump p99 2.43 to 2.00 ms in crowd-d256; poses bit-identical

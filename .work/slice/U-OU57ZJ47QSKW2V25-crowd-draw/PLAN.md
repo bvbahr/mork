@@ -8,7 +8,7 @@ Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the
 serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
 (owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** step 3a; steps 1, 2a and 2b are done and measured (2b's look in motion is the owner's). Calls 1 to 3 are answered (sheet
+**Start now:** step 3b; steps 1, 2a, 2b and 3a are done and measured (2b's look in motion is the owner's). Calls 1 to 3 are answered (sheet
 `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so D128 and D256 are judged as they are measured.
 
 ## Steps
@@ -45,9 +45,10 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   Hysteresis is added only if repeated switching is objectionable.
 
 **3. Composer LOD and the pump.**
-- [ ] 3a. **Cycle cuts** (B-YQYKVBXID4UQALRM). Profile posing in `core/src/actors/` and palette assembly, and cut
+- [x] 3a. **Cycle cuts** (B-YQYKVBXID4UQALRM). Profile posing in `core/src/actors/` and palette assembly, and cut
   cycles per actor without changing a pose. Evidence: the composer's fixtures still match; `crowd-d256` with
-  actors-pump's cycles per actor before and after.
+  actors-pump's cycles per actor before and after. Measured: cycles per actor from `actors_pump::counted` on the
+  bogling bench (-11.8 %); `crowd-d256` itself gives actors-pump thread CPU timings, not cycles.
 - [ ] 3b. **Far actors posed less often.** Beyond a content distance, actors are posed every k frames, staggered by
   id so each frame poses an even share; near actors are posed every frame. Evidence: module tests of the stagger
   (every far actor posed once in k frames, an even share a frame, the same schedule on the same build) and of the
