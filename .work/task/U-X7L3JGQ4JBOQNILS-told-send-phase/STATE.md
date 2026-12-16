@@ -32,6 +32,7 @@ Agree the rule with the lead driving slice/told, then write it into told's PLAN.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The told lead agreed the rule at revision 4 of research/told-send-phase-lead.md on the mork shelf (2026-12-16): a class assigned at admission replaces the slot phase. Revision 4's text is astra's, from the review of told's wire design (step 3a). astra checked the wire design against it through rounds 3-5, ending in adopt (9dbd1594). Step 4a can be written into told's PLAN from revision 4.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
