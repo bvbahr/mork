@@ -133,9 +133,12 @@ stays on the floor in its own class, and the outgoing member paired with it is u
 - **an unmatched demotion**: 36 B in a class, keeping its deadline (its last actual send plus N).
 - **an unmatched departure**: 3 B in a class.
 
-Records of 36 B are placed first, in descending priority, then departures in ascending slot, each in the
-least-charged class with room, ties to the lower index; if one cannot be placed, the shedding search runs. A re-tell
-of a departing slot frees that departure's 3 B in its class before placing. The candidate is accepted only if all of
+**Placement** is recomputed from the tick's starting charges for every candidate and every shedding prefix, never
+adjusted from an earlier attempt: the charges of what the plan keeps in place (floor members that stay, paired
+outgoing members, sheds of starting floor members) are applied first, then the records of 36 B that need a class in
+descending priority, then the departures that need one in ascending slot, each in the least-charged class with room,
+ties to the lower index. If one cannot be placed, the shedding search runs. A re-tell of a departing slot frees that
+departure's 3 B in its class before placing. The candidate is accepted only if all of
 its changes fit both the resulting reservations (every class at most Q) and the actual packed tick (this tick's
 mandatory records, the candidates already accepted and this first tell, packed within P parts and B). Nothing is
 changed before that, not even the cancellation of the slot's departure repeats that a re-tell would make.
@@ -147,8 +150,12 @@ is cancelled. A re-tell so deferred leaves the slot's departure repeats running 
 **Shedding (call 4) is a bounded search over the globally lowest priorities**, run only when the reservations cannot
 place a candidate's changes, never for want of bytes today:
 1. Order the plan's floor members of lower priority than the candidate by ascending priority, ties by descending slot.
-2. Shed them one at a time in that order, each 36 to 3, a counted departure in its own class, and after each try the
-   placement again on the resulting charges.
+   They are the starting floor members that stay on the floor and the starting K members the plan demotes, placed or
+   not.
+2. Shed them one at a time in that order, each a counted departure, and after each recompute the placement from the
+   tick's starting charges with the prefix shed. A shed starting floor member keeps its class, at 3 B instead of 36. A
+   shed starting K member becomes an outgoing departure, paired with a promotion or unmatched like any other, and
+   placed by the same rules. No 36 B is ever subtracted for a record that was never placed.
 3. Stop at the first prefix with which every change places: the prefix and the candidate are accepted together, after
    the same packed-tick check (if the tick cannot take them, defer, shedding nothing).
 4. **Exhaustion:** if the whole order is shed and the changes still do not place, nothing changes: the candidate stays
@@ -157,11 +164,11 @@ The search visits each floor member at most once per candidate. The shed are alw
 candidate, whichever class the room is found in, as call 4 asks.
 
 **The K guarantee: the K highest priorities in interest are told every tick.** A candidate among them outranks every
-floor member, a provisionally promoted Y included, so its search may shed the whole floor. Then every class holds only
-departures. Departures pending and floor members, the sheds included, are together at most C − 1 (one per slot, C the
-physical capacity), so the least-charged class holds at most 3 × floor((C − 1) / N), and the candidate's one
-unmatched change, 36 B at most, fits there. **Load refuses a configuration with 3 × floor((C − 1) / N) > Q − 36**:
-then a K candidate's search is never exhausted, and it is accepted the tick it arises (its record and a demotion's are
+floor member, a provisionally promoted Y and every demotion included, so its search may shed the whole floor. Then
+every class holds only departures, and every change left to place is a departure of 3 B. Departures pending are at
+most C − 1 (one per slot, C the physical capacity), so whenever one is placed the least-charged class holds at most
+3 × floor((C − 1) / N), and it fits there. **Load refuses a configuration with 3 × floor((C − 1) / N) > Q − 36**: then a K
+candidate's search is never exhausted, and it is accepted the tick it arises (its record and a demotion's are
 mandatory bytes, so the packed tick takes them by Packing; a departure's send in the tick it arises is optional and
 never blocks). At the defaults that is 3 × floor((C − 1) / 15) ≤ 739, any C up to 3,705; it is what refuses astra's
 Q = 36 example. Exhaustion remains possible for floor candidates; that is call 4's outcome, and they wait untold.
@@ -393,6 +400,11 @@ eager refreshes from spare bytes):
   priorities are in A, B and A in that order. The search sheds the lowest (A, 741: no room) and then the second (B,
   723: room) and stops; the candidate goes to B. Both sheds and the admission are accepted together, or, failing the
   packed-tick check, none.
+- **Shedding an unplaced demotion:** N = 2, K = 3, Q = 48, C = 7 (load passes: 3 × 3 = 9 ≤ 12), three starting K
+  members and an empty floor, and three candidates that outrank all three. The first two candidates each place a
+  demotion, one per class (36 and 36). The third recomputes: the two higher demotions fill both classes and the lowest
+  cannot be placed, so the search sheds it, the lowest of the order, as a departure of 3 B, never subtracting a 36 B
+  it never had. All three candidates enter K, the lowest former K member departs, and the classes charge 39 and 36.
 - **Packing:** every feasible count pair at the defaults fits two parts; a configuration whose pairs need more raises
   P and recomputes H, R and Q; past 16 parts it is refused; actors precede departures in each part.
 - **Per-tick bytes:** never over B, with 223 departures arising in one tick beside a full class.
