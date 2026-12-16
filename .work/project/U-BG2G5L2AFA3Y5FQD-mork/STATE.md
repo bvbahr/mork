@@ -49,6 +49,9 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, hashed whole, so any edit to the pin, a label (a line's tag), a comment or a space, remakes them; merged c4c57fa5. It had no perf surface: a cache key, off the game and the suite's timed steps, whose one cost is a fixtures rebuild (about 200 s on CI) at each edit to the pin (its Harvest lacked the `perf:` line; review 30, findings 6 and 11).
 - milestone/shared-world (U-BGHIMD6A7ESFRYR4) delivered: two players on a LAN share a generated, editable, persistent cubic-chunk world served by an authoritative server, with predicted walking and building, the handshake and content cache, night with a glowstick and flashlight from content, characters that persist by the player's key, and one zombie that hunts by sight and light; every value from content, proven by headless scenario tests and measured on the reference machine. Towards criterion 1, the survival loop is still to come; towards criterion 2, content loads through the declarative pipeline and a new block or light item needs no code change.
 
+## Pending nits
+<!-- Review findings with no concrete cost, kept by the lead until the next overarching review takes them into its report and clears them (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment, nit-place). -->
+
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
 
@@ -606,3 +609,5 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 review 60 (93f38b9a..a7b98785): 1 Must, 4 Should, 2 Nit; report review-overarching-2026-12-16c.md on the shelf; none raised to structural; the Must (integrate's parsing and judgement into tools/harness, D-SW75FPCZYXXXX77O) and findings 2 and 5 go with the integrate-test cost work, findings 3, 4, 6 and 7 to a review60-fixes records merge, the far-pose look to the owner; the count restarts here, merge 0 of 3 since the review at a7b98785
 - 2026-12-16 drive: U-BG2G5L2AFA3Y5FQD merged 05fb3dd7, CI 49883459630 (review-fix, not counted)
 - 2026-12-16 drive: U-H5C44NOYC7ZSJ7F6 merged c4294c19, CI 49887642322; merge 1 of 3 since the review at a7b98785
+- 2026-12-16 drive: U-B532JDNQTHES4YSY merged de2e286e, CI 49901532157; merge 2 of 3 since the review at a7b98785
+- 2026-12-16 drive: main's run 49901532157 on de2e286e is red on the suite budget alone (110 s of 105, no test failing) for a docs-only change, against 93 s on c4294c19's run 49887642322; integrate refused the red run, so the branch was pruned by hand
