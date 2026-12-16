@@ -5,7 +5,7 @@
 
 use crate::support::Server;
 use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
-use mork_capi::state::{MorkPlayer, MorkWalkOutcome, MorkWalked};
+use mork_capi::state::{MorkConnState, MorkPlayer, MorkWalkOutcome, MorkWalked};
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::content::DevtoolsGrant;
@@ -181,6 +181,17 @@ impl Way {
         WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, self.wall_z))).collect()
     }
 
+    /// The layer of the cleared room's top, over the way the player walks.
+    fn ceiling_y(&self) -> i32 {
+        self.start[1] + headroom() - 1
+    }
+
+    /// The voxels of a ceiling over the way up to the wall, in the room's top layer.
+    fn ceiling(&self) -> Vec<VoxelPos> {
+        let ([vx, _, vz], y) = (self.start, self.ceiling_y());
+        WALL_X.flat_map(|x| (vz - 1..self.wall_z).map(move |z| VoxelPos::new(vx + x, y, z))).collect()
+    }
+
     /// Where the wall's face is, in metres along z.
     fn front(&self) -> f64 {
         f64::from(self.wall_z) * voxel()
@@ -302,6 +313,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
 
     fly_under_a_ceiling_and_land(&server, &mut client, &way);
     fly_through_the_wall_and_leave_inside_it(&mut client, &way);
+    rejoin_inside_the_wall_and_stand_on_its_column(&server, &mut client, &way);
     lose_each_stream_of_the_tick(&mut client, &server, "whole link");
     walk_through_a_wall_taken_down_while_replaying(&mut client, &server, &way, "whole link", true);
     end_world_returns_shown_pose_to_authority(&mut client);
@@ -328,11 +340,8 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
 
     // The cleared room's top layer, over the way the player walked: some way above its head. The client holds it
     // before it flies, as it holds the ground, for the flight it shows ahead of the server's word.
-    let ([vx, vy, vz], wall_z) = (way.start, way.wall_z);
-    let ceiling_y = vy + headroom() - 1;
-    let ceiling: Vec<VoxelPos> =
-        WALL_X.flat_map(|x| (vz - 1..wall_z).map(move |z| VoxelPos::new(vx + x, ceiling_y, z))).collect();
-    support::fill(server, &ceiling, support::lamp());
+    let ceiling_y = way.ceiling_y();
+    support::fill(server, &way.ceiling(), support::lamp());
     way.hold_as_the_server_has_them(server, client);
 
     let before = client.view().prediction.counts;
@@ -466,6 +475,73 @@ fn fly_through_the_wall_and_leave_inside_it(client: &mut ScriptedClient, way: &W
     let ticks = client.view().clock_tick - begun;
     println!("noclip phase: {ticks} ticks");
     assert!(ticks < NOCLIP_TICKS, "the phase took {ticks} ticks");
+}
+
+/// The player flies into the wall and leaves with its box in it, in noclip; it joins again and is seen walking, stood
+/// on top of the wall's column with its box clear, where the walk would have held it fast in the wall; and it walks
+/// off the wall to the near floor. The placement is the server's join; the stand itself is the core's.
+fn rejoin_inside_the_wall_and_stand_on_its_column(server: &Server, client: &mut ScriptedClient, way: &Way) {
+    const THROUGH: MoveInput = MoveInput { forward: 40, ..STILL };
+    const OFF: MoveInput = MoveInput { forward: -64, ..STILL };
+    let radius = f64::from(support::player_habitus().radius);
+    let (front, back) = (way.front(), way.front() + voxel());
+    let floor_y = metres(&client.player().position)[1];
+
+    // The ceiling the flight phase left over the way comes down, so that the player can fall to the near floor.
+    support::fill(server, &way.ceiling(), AIR);
+    way.hold_as_the_server_has_them(server, client);
+
+    assert_eq!(client.choose_mode(MorkMovementMode::FlyThrough).mode, MorkMovementMode::FlyThrough);
+    let mut flown_in = false;
+    for _ in 0..NOCLIP_TICKS {
+        let shown = play(client, THROUGH, 1).remove(0).player;
+        if metres(&shown.position)[2] > front + 0.05 {
+            flown_in = true;
+            break;
+        }
+    }
+    assert!(flown_in, "the player flew into the wall");
+    let left = play_and_settle(client, STILL, 4);
+    let at = metres(&left.told_position);
+    assert!(at[2] + radius > front && at[2] - radius < back, "the player is not in the wall at {at:?}");
+    assert_eq!(left.mode, MorkMovementMode::FlyThrough, "the player is left in noclip");
+    let column = voxel_of(&left.told_position);
+
+    client.end_world();
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
+    client.enter(server.local_addr());
+    way.open_with(server, client, &WAY_SPEC);
+    let stood = client.stepping();
+
+    let top = f64::from(way.start[1] + WALL_Y.end() + 1) * voxel();
+    let [x, y, z] = metres(&stood.position);
+    let [stood_x, _, stood_z] = voxel_of(&stood.position);
+    assert_eq!((stood_x, stood_z), (column[0], column[2]), "the player is stood on its column");
+    assert!(
+        (y - top).abs() < 0.01 && z + radius > front && z - radius < back,
+        "the player is at {:?}, not on the wall's top at {top}",
+        (x, y, z)
+    );
+    assert_eq!(stood.mode, MorkMovementMode::Walk, "the player re-enters walking, whatever it was left in");
+    assert!(stood.grounded != 0, "the player stands on the wall");
+    let rested = play_and_settle(client, STILL, 8);
+    assert_eq!(metres(&rested.position), metres(&stood.position), "the player on the wall's top moved or fell");
+
+    // It walks off the wall, and falls to the near floor.
+    for _ in 0..NOCLIP_TICKS {
+        let shown = play(client, OFF, 3).remove(2).player;
+        if metres(&shown.position)[2] + radius < front {
+            break;
+        }
+    }
+    let landed = play_and_settle(client, STILL, 30);
+    let y = metres(&landed.position)[1];
+    assert!(
+        landed.grounded != 0 && (y - floor_y).abs() < 1e-3,
+        "the player is at y {y}, off the near floor at {floor_y}"
+    );
 }
 
 /// Ticks of each walk while a stream of the server's is lost: a second's worth or less at the scenarios' rate.

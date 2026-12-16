@@ -39,7 +39,7 @@ use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::{Actor, ActorHandle, ActorTable, Built, Interest, spawn_mob_state, spawn_state};
+use crate::actors::{Actor, ActorHandle, ActorTable, Built, Interest, rejoin_state, spawn_mob_state, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{
@@ -1010,9 +1010,13 @@ impl Sim {
         };
         // A character stands where it was left, in whichever seat; a new one in the first vacant
         // seat whose spawn has room, so a seat a build walls in stays vacant and the join tries
-        // the next (owner, walled-seat-0: next-seat), searching at most every seat once.
+        // the next (owner, walled-seat-0: next-seat), searching at most every seat once. One left
+        // inside blocks is stood on its column.
         let placed = match character {
-            Some(id) => Some((first, self.characters.get(id).state())),
+            Some(id) => {
+                let left = self.characters.get(id).state();
+                Some((first, rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)))
+            }
             None => iter::once(first).chain(vacant.map(|(seat, _)| seat)).find_map(|seat| {
                 let players = &options.content.players;
                 spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)

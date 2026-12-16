@@ -437,14 +437,17 @@ pub fn stepping_mode<S: Solids>(
     solids: &S,
 ) -> MorkMovementMode {
     let leaving = state.mode == MorkMovementMode::FlyThrough && asked != state.mode;
-    if leaving
-        && habitus.fly_through().is_some()
-        && Collider::of(habitus, state.position.chunk, solids).overlaps(state.position.offset)
-    {
+    if leaving && habitus.fly_through().is_some() && overlaps_solid(habitus, &state.position, solids) {
         state.mode
     } else {
         asked
     }
+}
+
+/// Whether the box of an actor of `habitus` at `position` overlaps a solid voxel of `solids`: the
+/// test the walk's box makes, so an actor it holds fast is one this is true of.
+pub fn overlaps_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition, solids: &S) -> bool {
+    Collider::of(habitus, position.chunk, solids).overlaps(position.offset)
 }
 
 /// The lowest and highest offset in the chunk at height `chunk_y` an actor of `height` may stand at

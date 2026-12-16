@@ -7,10 +7,10 @@ use std::iter;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, MorkMovementMode, reach_columns, stand};
+use mork_core::movement::{ActorState, MorkMovementMode, Solids, overlaps_solid, reach_columns, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
 use mork_core::world::block::MorkBlockTable;
-use mork_core::world::coords::{MAX_Y, SHIFT};
+use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -163,12 +163,23 @@ pub struct SearchTally {
     pub columns_to_seed_top: u32,
 }
 
+/// How far down a column `spawn_state_at` counts ground once it has descended past what stands in
+/// its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ground {
+    /// Down to the ground the terrain seed made: below it is rock, and no place to start a life.
+    Seed,
+    /// All the way down: ground below the seed's top, where it was dug out, is ground.
+    Whole,
+}
+
 /// Stands an actor of `habitus` at `(x, z)` searching up to `search` columns either side along x,
 /// returning its state (if room was found) and the search tally.
 pub(crate) fn spawn_state_at(
     x: i32,
     z: i32,
     search: i32,
+    ground: Ground,
     habitus: &MorkHabitus,
     world: &ChunkStore,
     table: &MorkBlockTable,
@@ -212,7 +223,8 @@ pub(crate) fn spawn_state_at(
                     tally.columns_to_seed_top += 1;
                 }
             }
-            if below < MAX_Y && column.found < column.seed_top { NO_TOP } else { column.found }
+            let under_seed = below < MAX_Y && column.found < column.seed_top;
+            if ground == Ground::Seed && under_seed { NO_TOP } else { column.found }
         };
         let mut solid_at = |cx, cy, cz| {
             voxels_read.set(voxels_read.get() + 1);
@@ -236,7 +248,7 @@ pub(crate) fn spawn_mob_state(
     world: &ChunkStore,
     table: &MorkBlockTable,
 ) -> (Option<ActorState>, SearchTally) {
-    let (mut state, tally) = spawn_state_at(x, z, search_columns(0, habitus), habitus, world, table);
+    let (mut state, tally) = spawn_state_at(x, z, search_columns(0, habitus), Ground::Seed, habitus, world, table);
     if let Some(ref mut s) = state {
         s.yaw = yaw_from_radians(heading_deg.to_radians());
     }
@@ -263,7 +275,42 @@ pub(crate) fn spawn_state(
     let seat = i32::try_from(seat).expect("content bounds the seats");
     let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
     let search = search_columns(players.spawn_spacing_voxels, habitus);
-    spawn_state_at(x, z, search, habitus, world, table).0
+    spawn_state_at(x, z, search, Ground::Seed, habitus, world, table).0
+}
+
+/// What stops an actor in `world` as it has it now, edits included: a voxel `table` says is solid,
+/// and what lies past the world's heights.
+struct WorldSolids<'a> {
+    world: &'a ChunkStore,
+    table: &'a MorkBlockTable,
+}
+
+impl Solids for WorldSolids<'_> {
+    fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
+        !(MIN_Y..MAX_Y).contains(&y) || self.table.solid(self.world.block(VoxelPos::new(x, y, z)))
+    }
+}
+
+/// Where a character that `left` enters the world: as it left, unless its box overlaps solid voxels
+/// there, as it does after a flight through blocks or a build over it while it was away, where
+/// walking would hold it fast (D-O6BDOCIVQ4Z5N5CU). It then stands on the highest place of its
+/// column with room for its box, however far down, as ground dug out below the terrain seed's is
+/// ground, facing as it did, whatever it was granted; and as it left, held, where its column has none.
+pub(crate) fn rejoin_state(
+    left: ActorState,
+    habitus: &MorkHabitus,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> ActorState {
+    if !overlaps_solid(habitus, &left.position, &WorldSolids { world, table }) {
+        return left;
+    }
+    let [x, _, z] = left.position.voxel();
+    spawn_state_at(x, z, 0, Ground::Whole, habitus, world, table).0.map_or(left, |stood| ActorState {
+        yaw: left.yaw,
+        pitch: left.pitch,
+        ..stood
+    })
 }
 
 /// How many voxel columns either side of a seat's own its spawn may stand in, when its own has no
@@ -383,6 +430,8 @@ mod tests {
     use mork_test_support::wall::Stopwatch;
 
     use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
+    use mork_core::world::block::{AIR, MorkBlockId};
+    use mork_core::world::coords::VOXEL_METRES;
     use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::surface_height;
 
@@ -582,13 +631,18 @@ mod tests {
 
     /// The test set's world with `voxels` of its spawn row set to stone, as a griefer builds them.
     fn built(voxels: impl Iterator<Item = VoxelPos>) -> (crate::ServerOptions, ChunkStore) {
+        edited(voxels.map(|at| (at, test_block("stone"))))
+    }
+
+    /// The test set's world with each of `edits` made to it.
+    fn edited(edits: impl Iterator<Item = (VoxelPos, MorkBlockId)>) -> (crate::ServerOptions, ChunkStore) {
         let options = test_options(|_| {});
         let (seed, table) = (options.content.world.terrain_seed, test_shared().table());
         let mut world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 512);
-        for at in voxels {
+        for (at, block) in edits {
             world
-                .edit(at, test_block("stone"), |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
-                .expect("room for the build");
+                .edit(at, block, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                .expect("room for the edit");
         }
         (options, world)
     }
@@ -685,6 +739,78 @@ mod tests {
         let state = spawn_state(players, habitus, 0, &world, &table).expect("room under the roof");
         assert_eq!(state.position, open.position, "on the ground under the roof");
         assert!(state.grounded);
+    }
+
+    /// A character left standing on the ground comes back as it left; one left with its box in a
+    /// block built over the spot, as a flight through blocks leaves it, comes back standing on the
+    /// block's top, facing as it did, at rest and walking; and one whose column is rock from the
+    /// world's bottom to its top, with no place to stand, comes back as it left.
+    #[test]
+    fn a_character_left_inside_blocks_rejoins_standing_on_its_column() {
+        let options = test_options(|_| {});
+        let (players, habitus, table) =
+            (&options.content.players, options.habitus_table.player(), test_shared().table());
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
+        let left = ActorState { yaw: 1234, mode: MorkMovementMode::FlyThrough, ..ground };
+        assert_eq!(rejoin_state(left, habitus, &unbuilt, &table), left, "outside blocks, as it left");
+
+        // A slab twice the player's height, from the ground up, over the columns its box covers.
+        let [x, feet, z] = ground.position.voxel();
+        #[allow(clippy::cast_possible_truncation)] // a body is a few voxels tall
+        let tall = (habitus.height / VOXEL_METRES).ceil() as i32;
+        let top = feet + 2 * tall;
+        let slab = covered(habitus, x, z).flat_map(|(x, z)| (feet..=top).map(move |y| VoxelPos::new(x, y, z)));
+        let (_, world) = built(slab);
+        let inside = ActorState { position: ground.position.moved([0.0, 1.0, 0.0]).expect("a place"), ..left };
+        assert!(overlaps_solid(habitus, &inside.position, &WorldSolids { world: &world, table: &table }));
+        let stood = rejoin_state(inside, habitus, &world, &table);
+        assert_eq!(stood.position.voxel(), [x, top + 1, z], "on the slab's top, in its column");
+        assert!(stands_clear(habitus, &stood, &world, &table), "on what its box covers, clear");
+        assert_eq!((stood.yaw, stood.mode, stood.grounded), (1234, MorkMovementMode::Walk, true));
+        assert_eq!(stood.velocity, [0.0; 3], "at rest");
+
+        let (_, pillared) =
+            built(covered(habitus, x, z).flat_map(|(x, z)| (MIN_Y..MAX_Y).map(move |y| VoxelPos::new(x, y, z))));
+        let trapped = ActorState { position: ground.position.moved([0.0, 1.0, 0.0]).expect("a place"), ..left };
+        assert_eq!(rejoin_state(trapped, habitus, &pillared, &table), trapped, "held where there is no room");
+    }
+
+    /// A roof at the world's top over ground dug out below the terrain seed's: a character left in
+    /// the roof stands on the dug-out floor, which a new spawn, counting ground only down to the
+    /// seed's, does not find.
+    #[test]
+    fn a_character_left_in_a_roof_over_excavated_ground_stands_on_the_floor_dug_out() {
+        let options = test_options(|_| {});
+        let (players, habitus, table) =
+            (&options.content.players, options.habitus_table.player(), test_shared().table());
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
+        let [x, feet, z] = ground.position.voxel();
+        #[allow(clippy::cast_possible_truncation)] // a body is a few voxels tall
+        let tall = (habitus.height / VOXEL_METRES).ceil() as i32;
+        let dug = covered(habitus, x, z)
+            .flat_map(|(x, z)| (feet - 1 - 2 * tall..feet).map(move |y| (VoxelPos::new(x, y, z), AIR)));
+        let roof = covered(habitus, x, z).map(|(x, z)| (VoxelPos::new(x, MAX_Y - 2, z), test_block("stone")));
+        let (_, world) = edited(dug.chain(roof));
+        let left = ActorState {
+            position: MorkPosition::of_voxel_centre([x, MAX_Y - 2, z]),
+            mode: MorkMovementMode::FlyThrough,
+            ..ActorState::default()
+        };
+        assert!(overlaps_solid(habitus, &left.position, &WorldSolids { world: &world, table: &table }));
+        assert_eq!(
+            spawn_state_at(x, z, 0, Ground::Seed, habitus, &world, &table).0,
+            None,
+            "a new spawn counts no ground below the seed's"
+        );
+        let stood = rejoin_state(left, habitus, &world, &table);
+        assert_eq!(stood.position.voxel(), [x, feet - 2 * tall - 1, z], "on the floor dug out, in its column");
+        let solid = |(x, z): (i32, i32), y| table.solid(world.block(VoxelPos::new(x, y, z)));
+        let clear =
+            covered(habitus, x, z).all(|column| (feet - 2 * tall..feet - 2 * tall + tall).all(|y| !solid(column, y)));
+        assert!(clear, "nothing in the box");
+        assert_eq!((stood.mode, stood.grounded), (MorkMovementMode::Walk, true));
     }
 
     /// Where the test set's seats spawn along its row: on the ground of the column, not on a rock
