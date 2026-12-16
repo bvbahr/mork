@@ -312,13 +312,13 @@ What the figures say, none of it a judgement of feel:
   holes) is not touched, as expected.
 - No replay stall in any run; the clean link shows no gap and no correction. Its late inputs (22-36 pooled over the
   four variants, two rounds each) cannot show that the variants cost nothing there.
-- Cost: the tick first adds a packet a tick (sent packets a run 3.4 k to 4.8 k under Cubic, 3.6 k to 5.5 k under
-  BBR) and 1.5 to 3 % more bytes (2.44 to 2.48 MB under Cubic, 2.69 to 2.77 MB under BBR); BBR alone sends 10 % more
+- Cost: the tick first raises the packets sent (3.4 k to 4.8 k a run under Cubic, 3.6 k to 5.5 k under BBR; fewer
+  than one more a tick, the packetisation unseen) and 1.5 to 3 % more bytes (2.44 to 2.48 MB under Cubic, 2.69 to 2.77 MB under BBR); BBR alone sends 10 % more
   bytes than Cubic (2.69 against 2.44 MB), the cause not examined.
 - Chunk streaming: BBR joined the playable state about 1.3 s sooner at the median (4.6 s against 5.9 s; ranges
   4.3-4.9 and 5.3-6.6 s) on the impaired link, the same on the clean one. That is chunk streaming with no bandwidth
-  limit and no other traffic; behaviour on a constrained or shared path is unmeasured, and BBR's window does not back
-  off on random loss.
+  limit and no other traffic; behaviour on a constrained or shared path is unmeasured, and how BBR's loss recovery
+  behaves there is not known.
 
 **The suite's measured run** (Adding a test, item 5: the set `horde-tick-bbr` adds a content build and validation to
 the content and actor fixtures step). `mise run suite-measure` at 64d078a7 on the measuring host (3.3 % other CPU over
@@ -383,9 +383,9 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
 - [ ] process: the temporary trace of the measured run (datagram arrivals, replay corrections and stalls, the server's
   quinn path statistics every 100 ms) found the clock gaps and the congestion figures; the headless client prints no
   heard-clock gap or correction size itself, so a repeat rebuilds the trace
-- perf: measured the downlink cost of the tick first (one more packet a tick, 1.5 to 3 % more bytes) and BBR's effect
-  on the join's chunk streaming (faster); not done: a constrained or shared path, a loaded server, many clients (an
-  8-seat server sends one more packet a tick to each); the gaps are backlog above
+- perf: measured the downlink cost of the tick first (about 41 % more packets under Cubic, 1.5 to 3 % more bytes) and
+  BBR's effect on the join's chunk streaming (faster); not done: a constrained or shared path, a loaded server, many
+  clients (an 8-seat server raises its packets to each); the gaps are backlog above
 
 ## Log
 - 2026-12-16 initialized
