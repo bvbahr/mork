@@ -599,3 +599,5 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: U-BG2G5L2AFA3Y5FQD merged a9a45785 (records)
 - 2026-12-16 drive: integrate-command closed, after integrating its own code merge and review 59's records merge
 - 2026-12-16 drive: crowd-draw 3b (far actors posed less often) started; owner sheet 2026-12-16-lead-trial raised (trial feel and look, lead rule, clock carriers, 2b's look, CI budget)
+- 2026-12-16 drive: U-VIYWOGN7IFPCROXO merged f880ed76, CI 49870874753; merge 2 of 3 since the review at 93f38b9a
+- 2026-12-16 drive: main's run 49870874753 on f880ed76 is red on the suite budget alone (106 s of 105, no test failing); its integrate step took 13 s (8 s on 222b6112's run 49859778122, 2 s when reviewed), the growth the budget is held to catch; integrate refused the red run, so the branch was pruned by hand
