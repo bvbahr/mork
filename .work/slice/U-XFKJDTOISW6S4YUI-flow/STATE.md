@@ -28,7 +28,7 @@ In:
 - navigation's three layers but bashing (D-ZCXI4AUT53R6AEKI): a walkability graph per held chunk and body class with
   regions and portals, a flow field per pursued player and body class, local steering with soft separation;
 - the kind's optional `navigation` entry that selects it (D-SAINYWY2CZTTDPCV), zombie_1 taking it;
-- the hunt's knowledge of a player it has lost from sight, as the owner rules (question 2 in Next), the same for
+- the hunt's knowledge of a player it has lost from sight: where it last saw them (the owner, Next), the same for
   every hunting kind;
 - stair blocks (B-H2OKIPFGUELPROWL, call 6): content, shape and facing, two-box collision in movement for every
   actor and in prediction, the mesh's two steps, gated in content until all of these and navigation hold;
@@ -40,7 +40,7 @@ Out:
 - bashing (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH): survival-loop; the graph only leaves room;
 - the 256-pursuer tick gate with an edit burst (P256), and pursuit beyond the held chunks: slice 5;
 - hard collision between actors (call 9);
-- players placing stair blocks by choice in play, unless the owner rules otherwise (question 1 in Next);
+- players placing stair blocks by choice in play (the owner: content-only, with building work later);
 - sound over the region graph, smarter enemies (D-T5XZ24HUDQ6WR2KP).
 
 ## Context & constraints
@@ -72,16 +72,14 @@ Out:
   about seven working days (1a three, 1b three to four, 1c one). Past either, the lead re-scopes rather than extends.
 
 ## Next
-Initialize: the design and plan await their review (one round, AGENTS.md's reviews), then `phase execute` and step
-1a. Owner questions (put to the owner on a sheet). Question 2 gates step 1b, which changes pursuit; neither gates 1a:
-1. Do players place stair blocks themselves in this slice? Recommended: no; flow's stair blocks come from content (the
-   demo course), and a player choosing what to place, with the facing from where they look, comes with building
-   work, which keeps this rung on pursuit.
-2. While the hunt remembers a player it has lost from sight (`hunt.give_up_s`, 5 s for zombie_1), does the pursuer
-   follow the player where they are now, not where it last saw them, as the milestone's "keeps after them" reads?
-   That means zombies track an unseen player for those seconds. It holds for every hunting kind, so the steering
-   control knows what the navigator knows. Recommended: yes, with 5 s kept and judged in play. A no means fields per
-   remembered place, and a re-read of the milestone's criterion.
+Step 1a is with a coder. Before 1b, a planning pass revises 1b, DESIGN.md and the milestone's criterion for the
+owner's answers (drive-calls/2026-12-16-flow):
+1. player-stairs: content-only. Players do not place stair blocks in this slice; it comes with building work.
+2. unseen-pursuit: last-seen. A pursuer routes to where it last saw the player, never to an unseen player's position,
+   and the owner adds: "but it will listen (and in future: use other senses like smell) to re-acquire". So fields are
+   keyed by a remembered place, not by a pursued seat. Re-acquiring by hearing is the owner's direction; the pass
+   places it (in this slice, before or beside 1b, or a unit of its own, given sound over the region graph is Out
+   above) and re-reads the milestone's "keeps after them". Smell is later.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -102,3 +100,4 @@ Initialize: the design and plan await their review (one round, AGENTS.md's revie
 - 2026-12-16 purpose, scope, criteria, design and plan drafted for review
 - 2026-12-16 review round 1 (fix first) taken: transitions from movement's box, directed fields, residency in the tracer, the pursuit question gating 1b, the stair gate, tighter courses, one sizing description, a shorter tracer
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 the owner answered drive-calls/2026-12-16-flow: player-stairs content-only; unseen-pursuit last-seen, with 'but it will listen (and in future: use other senses like smell) to re-acquire'
