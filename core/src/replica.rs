@@ -3541,12 +3541,10 @@ mod tests {
         assert_eq!(LitActor::of(4, 2, &habitus, &state(edge), None), None, "its head past the world's last chunk");
     }
 
-    /// Tells the replica of a frame of `actors`.
+    /// The told set is `actors`, whole: those the replica held that it does not name are gone. No allocation, as the
+    /// tests that count them tell through it.
     fn frame(replica: &mut Replica, actors: &[LitActor]) {
-        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"), 0);
-        for &actor in actors {
-            replica.light_actor(Some(actor));
-        }
+        replica.light_told(actors.iter().copied());
     }
 
     fn published(replica: &Replica) -> Vec<(u16, u8, Carried)> {
@@ -4093,10 +4091,10 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let far = VoxelPos::new(100, 20, -100);
         let beamers = [1, 2, 3].map(|id| beam_carrier(id, far, [0.0; 3], 0));
-        replica.light_frame(3, 3);
-        for actor in beamers {
-            replica.light_actor(Some(actor));
-        }
+        replica.light_own(3);
+        // The own actor is told after the other two, which hold the earlier slots.
+        frame(&mut replica, &beamers[..2]);
+        frame(&mut replica, &beamers);
         replica.advance();
         let out: Vec<_> = replica.lights.cones.iter().flatten().map(|out| out.light).collect();
         assert_eq!(out.len(), MAX_CONE_JOBS_OUT as usize, "{out:?}");
@@ -4301,8 +4299,13 @@ mod tests {
         assert_eq!((groups.merges[3], groups.corners[3]), (0b110, Some(VoxelPos::new(4, 0, 0))));
         assert_eq!(groups.merges.iter().filter(|&&merges| merges != 0).count(), 2, "{groups:?}");
         assert_eq!(&groups.drawn_by[..9], &[Some(6), Some(3), Some(3), None, Some(6), Some(6), None, None, None]);
-        replica.light_actor(Some(carrier(99, 1, far, 8)));
-        assert!(replica.actor_light(99, 1).is_none(), "an actor past the frame's count is not told of");
+        // One more actor than the slots, the nearest the eye holds a slot or none: the others take the fallback.
+        let over: Vec<_> = full.iter().copied().chain([carrier(99, 1, far, 8)]).collect();
+        frame(&mut replica, &over);
+        assert!(
+            replica.tables.lights.iter().all(|slot| slot.actor.is_some_and(|held| held.id != 99)),
+            "an actor no nearer than those that hold the slots takes none"
+        );
 
         // The next frame is as full, of others: each takes the slot of one gone.
         let others = crowd(100, LIGHT_SLOTS, VoxelPos::new(far.x, far.y + 3, far.z));
@@ -4389,6 +4392,157 @@ mod tests {
         replica.tables.lights.iter().filter(|slot| slot.job.is_some()).count()
     }
 
+    /// The ids of the actors that hold a light slot, ascending.
+    fn holders(replica: &Replica) -> Vec<u16> {
+        let mut ids: Vec<u16> =
+            replica.tables.lights.iter().filter_map(|slot| slot.actor.map(|actor| actor.id)).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// A told set's light slots, with no worker: only who holds a slot is asked.
+    fn membership_replica() -> (Replica, &'static crate::workers::Pool) {
+        clock::start();
+        replica_and_pool(&SPEC)
+    }
+
+    /// The id each slot is held by, by slot.
+    fn slot_ids(replica: &Replica) -> Vec<Option<u16>> {
+        replica.tables.lights.iter().map(|slot| slot.actor.map(|actor| actor.id)).collect()
+    }
+
+    /// The held actor of `id`, if one.
+    fn held_of(replica: &Replica, id: u16) -> Option<LitActor> {
+        replica.tables.lights.iter().filter_map(|slot| slot.actor).find(|held| held.id == id)
+    }
+
+    #[test]
+    fn a_light_is_held_while_the_told_set_names_the_actor_and_not_longer() {
+        let (mut replica, pool) = membership_replica();
+        let far = VoxelPos::new(100, 20, -100);
+        let [a, b] = [1, 2].map(|id| carrier(id, 1, VoxelPos::new(far.x + 3 * i32::from(id), far.y, far.z), 8));
+        frame(&mut replica, &[a, b]);
+        let slot_of_b = slot_ids(&replica).iter().position(|&held| held == Some(2));
+        // The set goes on without a: it is withdrawn, and b, said nothing of anew, keeps its slot.
+        frame(&mut replica, &[b]);
+        assert_eq!(holders(&replica), [2], "a left the set");
+        assert_eq!(slot_ids(&replica).iter().position(|&held| held == Some(2)), slot_of_b);
+        // The set as the parts of its ticks make it, in whatever order: the same holders.
+        frame(&mut replica, &[a, b]);
+        frame(&mut replica, &[b, a]);
+        assert_eq!(holders(&replica), [1, 2]);
+        // Replacement: another actor of the id takes the slot of the one let go.
+        frame(&mut replica, &[carrier(5, 1, far, 8)]);
+        frame(&mut replica, &[carrier(5, 2, far, 6)]);
+        assert_eq!(held_of(&replica, 5).map(|held| (held.incarnation, held.level)), Some((2, 6)));
+        // An actor the client cannot light is no candidate, and withdraws what it held.
+        frame(&mut replica, &[carrier(5, 2, far, MAX_LIGHT + 1)]);
+        assert!(holders(&replica).is_empty(), "a level past the brightest is not lit");
+        frame(&mut replica, &[]);
+        assert_eq!(holders(&replica), Vec::<u16>::new(), "nothing told, nothing held");
+        pool.stop();
+    }
+
+    /// The actors of `ids`, three voxels apart along a row from `far`, by id.
+    fn row(far: VoxelPos, ids: impl IntoIterator<Item = u16>) -> Vec<LitActor> {
+        ids.into_iter().map(|id| carrier(id, 1, VoxelPos::new(far.x + 3 * i32::from(id), far.y, far.z), 8)).collect()
+    }
+
+    #[test]
+    fn slot_pressure_gives_the_slots_to_the_nearest_the_eye_and_never_panics() {
+        let (mut replica, pool) = membership_replica();
+        let far = VoxelPos::new(100, 20, -100);
+        let slots = u16::try_from(LIGHT_SLOTS).expect("few");
+        // Twice the slots' worth of actors told, the farthest first, and the player's own, 0, nearest the row's start.
+        let told_but = |gone: &[u16]| row(far, (0..=2 * slots).rev().filter(|id| !gone.contains(id)));
+        replica.light_own(0);
+        frame(&mut replica, &told_but(&[]));
+        assert_eq!(holders(&replica), (0..slots).collect::<Vec<_>>(), "the nearest the eye hold every slot, own first");
+
+        // A departure: the nearest actor of the set without a slot, said nothing of since, takes it; none other moves.
+        let kept = slot_ids(&replica);
+        frame(&mut replica, &told_but(&[2]));
+        let expected: Vec<u16> = (0..=slots).filter(|&id| id != 2).collect();
+        assert_eq!(holders(&replica), expected, "{slots} fills the slot of 2");
+        let after = slot_ids(&replica);
+        assert!(
+            (0..kept.len()).all(|slot| kept[slot] == after[slot] || kept[slot] == Some(2)),
+            "the others keep their slots: {kept:?} became {after:?}"
+        );
+
+        // A holder moves away: a silent actor takes its slot, and none other moves.
+        frame(&mut replica, &told_but(&[]));
+        let kept = slot_ids(&replica);
+        let mut moved = told_but(&[]);
+        moved.retain(|actor| actor.id != 5);
+        moved.extend(row(VoxelPos::new(far.x + 9_000, far.y, far.z), [5]));
+        frame(&mut replica, &moved);
+        let expected: Vec<u16> = (0..=slots).filter(|&id| id != 5).collect();
+        assert_eq!(holders(&replica), expected, "{slots} fills the slot of 5, moved away");
+        let after = slot_ids(&replica);
+        assert!((0..kept.len()).all(|slot| kept[slot] == after[slot] || kept[slot] == Some(5)));
+
+        // The eye moves, to the far end of the row: the nearest to it hold the slots, and the player's own first.
+        let mut turned = row(far, (1..=2 * slots).rev());
+        turned.extend(row(far, [2 * slots]).into_iter().map(|actor| LitActor { id: 0, ..actor }));
+        frame(&mut replica, &turned);
+        let expected: Vec<u16> = std::iter::once(0).chain(slots + 2..=2 * slots).collect();
+        assert_eq!(holders(&replica), expected, "own, and those nearest its new eye");
+        pool.stop();
+    }
+
+    #[test]
+    fn equals_are_told_apart_by_actor_id_whatever_the_order_the_set_came_in() {
+        let far = VoxelPos::new(100, 20, -100);
+        let slots = u16::try_from(LIGHT_SLOTS).expect("few");
+        // The player, and the slots' worth but two nearer, then two equally far on either side of the eye.
+        let mut set = row(far, 0..slots - 1);
+        set.extend([101, 100].map(|id| {
+            let side = if id == 100 { -1 } else { 1 };
+            carrier(id, 1, VoxelPos::new(far.x + side * 1_000, far.y, far.z), 8)
+        }));
+        let holders_with = |set: &[LitActor]| {
+            let (mut replica, pool) = membership_replica();
+            replica.light_own(0);
+            frame(&mut replica, set);
+            pool.stop();
+            (holders(&replica), slot_ids(&replica))
+        };
+        let (ids, slot_ids_asc) = holders_with(&set);
+        assert!(ids.contains(&100) && !ids.contains(&101), "{ids:?}: the lower id wins the last slot");
+        let reversed: Vec<_> = set.iter().rev().copied().collect();
+        assert_eq!(holders_with(&reversed), (ids, slot_ids_asc), "the same slots, whichever way the parts came");
+    }
+
+    #[test]
+    fn a_distance_across_the_world_is_measured_without_overflow() {
+        let far =
+            |x: i32| LitActor { eye: VoxelPos::new(x, i32::MAX, i32::MAX), ..carrier(1, 1, VoxelPos::new(0, 0, 0), 8) };
+        let eye = Some(VoxelPos::new(i32::MIN, i32::MIN, i32::MIN));
+        let (across, near) = (lights::Rank::of(&far(i32::MAX), 0, eye), lights::Rank::of(&far(i32::MIN), 0, eye));
+        assert!(near < across, "opposite edges of the world are the farthest apart");
+        assert!(across.distance > u128::from(u64::MAX), "and past what 64 bits hold of the squares");
+    }
+
+    #[test]
+    fn a_carried_light_put_away_and_taken_out_in_later_parts_is_withdrawn_and_published_again() {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let walker = carrier(3, 1, standing_place(), 8);
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the light published", |replica| !published(replica).is_empty());
+        // A tick of the set that says the same of the carrier leaves its light be.
+        frame(&mut replica, &[walker]);
+        assert_eq!(published(&replica).len(), 1, "a tick silent of the carrier keeps its light");
+        // Put away in one tick, taken out in the next.
+        frame(&mut replica, &[LitActor { level: 0, ..walker }]);
+        assert_eq!(published(&replica), [], "put away: withdrawn at once");
+        assert!(replica.actor_light(3, 1).is_some(), "the actor keeps its slot and the light it stands in");
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the light published again", |replica| published(replica).len() == 1);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
     #[test]
     fn an_actor_new_to_a_full_frame_takes_the_slot_of_the_one_gone_and_moves_no_other() {
         clock::start();
@@ -4424,10 +4578,10 @@ mod tests {
         assert_eq!(published(&replica).len(), LIGHT_SLOTS as usize);
 
         // A level past the brightest is no actor to light: a worker would refuse its light.
-        replica.light_frame(1, 0);
-        replica.light_actor(Some(carrier(98, 1, far, MAX_LIGHT + 1)));
+        let too_bright = next.iter().copied().chain([carrier(98, 1, far, MAX_LIGHT + 1)]).collect::<Vec<_>>();
+        frame(&mut replica, &too_bright);
         assert!(replica.actor_light(98, 1).is_none(), "level {} is not lit", MAX_LIGHT + 1);
-        assert_eq!(published(&replica), [], "the frame that told of it alone withdrew every other");
+        assert_eq!(published(&replica).len(), LIGHT_SLOTS as usize, "a word of one actor withdraws no other");
 
         pool.stop();
         worker.join().expect("the worker ends");

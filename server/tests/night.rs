@@ -412,6 +412,9 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     watcher.begin_world(&WATCHER);
     let mut carrier = ScriptedClient::start_as(&Player::new(), None);
     carrier.enter(server.local_addr());
+    // The told set lives in the session's block: a client that is asked what the server told holds one.
+    carrier.load_actors();
+    carrier.begin_world(&WATCHER);
     carrier.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
     assert_eq!(carrier.player().wielded, spawn_wielded(), "the server tells the player what it wields");
     let mut seen = Vec::new();
@@ -479,6 +482,7 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
 
     // Run hand-change, flashlight-beam, and hostile-hand checks after the timed dusk/night-hunt phases so
     // neither the 5.0 s nightfall deadline nor last_dark applies to them.
+    carrier.end_world();
     choose_hand(&mut carrier, 0);
     carrier.load_actors();
     carrier.begin_world(&WATCHER);

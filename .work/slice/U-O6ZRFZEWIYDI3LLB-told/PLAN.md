@@ -39,11 +39,11 @@ Nothing waits on the owner; every step after 3a builds on it.
   guarantees, the loss trace with E_t derived from it, departures carrying their own tick, per-slot ordering with
   the expiry horizon, and the server's slot reuse bound. After review, the lead records it as a decision on main.
 - [x] 3b. **Receive path.** `core/src/net/client.rs` accepts every part of a tick, not only a newer tick.
-- [ ] 3c. **Frame actors and placement.** (Also exposes the completeness judgement in the test view, which 3d left
+- [x] 3c. **Frame actors and placement.** (Also exposes the completeness judgement in the test view, which 3d left
   to it; if the judgement waits for 4c's watermarks, 4c exposes it.) `FrameActors` and the placement judgement (`core/src/predict/view.rs#crowded`)
   treat each bystander by its own age and stay conservative on an incomplete or overloaded told set.
 - [x] 3d. **Test view.** `told_actors` exposes the told set with each actor's age.
-- [ ] 3e. **Replica lights.** Light membership follows the told set, not the frame, and persists across parts and
+- [x] 3e. **Replica lights.** Light membership follows the told set, not the frame, and persists across parts and
   silent ticks; a light is withdrawn on departure, expiry or replacement; slot assignment is bounded (the nearest to
   the eye hold the slots, the rest take the slotless fallback, never a panic); slots are sized apart from
   `MAX_ACTORS`, within the ABI's 64-bit mask or with the ABI changed; carried lights keep their put-away rule.

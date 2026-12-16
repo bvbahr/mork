@@ -13,7 +13,7 @@
 use std::cell::Cell;
 
 use super::builds::{Builds, Cause};
-use super::{Crowd, Rules, Terrain};
+use super::{Crowd, Other, Rules, Terrain};
 use crate::actors::position::MorkPosition;
 use crate::build::{self, Aim, Build, Denied, Look};
 use crate::content::MorkHabitus;
@@ -95,7 +95,8 @@ pub(super) fn judge<T: Terrain + Crowd>(
     // From where the server is told the player stands, with the others as the frame told them, and the
     // player's own box where it is.
     let told = ActorState { position: told_position(&own.position), ..*own };
-    let standing = std::iter::once((rules.habitus, own)).chain(view.terrain.others());
+    let standing =
+        std::iter::once((rules.habitus, own)).chain(view.terrain.others().map(|other| (other.habitus, other.state)));
     let result = build::judge(rules.habitus, view.terrain.table(), build, &told, read, standing);
     let cause = if unready.get() {
         Some(Cause::Unready)
@@ -110,18 +111,20 @@ pub(super) fn judge<T: Terrain + Crowd>(
 }
 
 /// Why a placing may not be what the server will judge it for want of knowing who is where: the client
-/// sees the others only as the newest frame told, `stale_ticks` before, and anyone may have moved as
-/// far as the kind's highest speed carries it since.
+/// sees each of the others as the server last told of it, its own `silent_ticks` and the `stale_ticks`
+/// of the newest tick heard before, and anyone may have moved as far as the kind's highest speed carries
+/// it since. A told set that may have left an actor out is not known at all.
 fn crowded<T: Terrain + Crowd>(terrain: &T, rules: &Rules<'_>, build: Build, stale_ticks: u64) -> Option<Cause> {
     let Build::Place { at, .. } = build else { return None };
-    if terrain.frame_full() {
+    if terrain.told_incomplete() {
         return Some(Cause::FullFrame);
     }
-    // A few ticks, a few hundred at the most: exact in an f32.
-    #[allow(clippy::cast_precision_loss)]
-    let seconds = stale_ticks.min(u64::from(u16::MAX)) as f32 * rules.step_seconds;
-    let near = |(habitus, state): (&MorkHabitus, &ActorState)| {
-        build::stands_within(habitus, &state.position, at, habitus.highest_speed() * seconds)
+    let near = |other: Other<'_>| {
+        // A few ticks, a few hundred at the most: exact in an f32.
+        #[allow(clippy::cast_precision_loss)]
+        let seconds =
+            stale_ticks.saturating_add(other.silent_ticks).min(u64::from(u16::MAX)) as f32 * rules.step_seconds;
+        build::stands_within(other.habitus, &other.state.position, at, other.habitus.highest_speed() * seconds)
     };
     terrain.others().any(near).then_some(Cause::Crowded)
 }

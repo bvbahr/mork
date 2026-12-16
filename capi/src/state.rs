@@ -21,8 +21,8 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
     CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WINDOW_EDGE,
-    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitus, MorkHabitusTable, MorkProfiling, MorkPumpLimits,
-    MorkRemoteEasing, SharedContent, between, within,
+    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitusTable, MorkProfiling, MorkPumpLimits, MorkRemoteEasing,
+    SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -33,8 +33,8 @@ use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
-use mork_core::predict::{Crowd, ReplicaTerrain, Sent, Stamp};
-use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, MAX_ACTORS};
+use mork_core::predict::{Crowd, Other, ReplicaTerrain, Sent, Stamp};
+use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, Part};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 #[cfg(feature = "test-inputs")]
 use mork_core::replica::DrawnChecks;
@@ -65,7 +65,6 @@ use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
-#[cfg(any(test, feature = "test-inputs"))]
 use crate::told::{Told, ToldActor};
 use crate::walk_report::WalkReport;
 use crate::walking::{MorkPrediction, Showing, Walking};
@@ -726,87 +725,44 @@ pub struct MorkCore {
     api: CoreApi,
 }
 
-const EMPTY_WIRE: ActorWire = ActorWire {
-    id: 0,
-    incarnation: 0,
-    kind: 0,
-    state: mork_core::movement::ActorState {
-        position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
-        velocity: [0.0; 3],
-        grounded: false,
-        yaw: 0,
-        pitch: 0,
-        mode: MorkMovementMode::Walk,
-    },
-    last_build: None,
-    chasing: false,
-    wielded: 0,
-};
-
-/// The actors of the newest `Actors` frame received from the server (zero heap, independent of drawn actor
-/// capacity): every client has the full frame up to `MAX_ACTORS` to judge predicted placements among.
-struct FrameActors {
-    actors: [ActorWire; MAX_ACTORS],
-    /// How many actors the frame began with.
-    expected: u8,
-    /// How many actors of the frame have arrived so far.
-    received: usize,
-}
-
-impl FrameActors {
-    const fn new() -> Self {
-        Self { actors: [EMPTY_WIRE; MAX_ACTORS], expected: 0, received: 0 }
-    }
-
-    fn begin(&mut self, count: u8) {
-        self.expected = count;
-        self.received = 0;
-    }
-
-    fn push(&mut self, wire: ActorWire) {
-        if self.received < usize::from(self.expected) && self.received < MAX_ACTORS {
-            self.actors[self.received] = wire;
-            self.received += 1;
-        }
-    }
-
-    fn clear(&mut self) {
-        self.expected = 0;
-        self.received = 0;
-    }
-
-    fn slice(&self) -> &[ActorWire] {
-        &self.actors[..self.received]
-    }
-
-    fn bystanders<'a>(&'a self, habitus: &'a MorkHabitusTable, own: u32) -> Bystanders<'a> {
-        let own = u16::try_from(own).expect("the view's actor was set from a u16");
-        Bystanders { frame: self, habitus, own }
-    }
-}
-
-/// The actors a build of the player's is judged among: every actor but the player's own in the newest frame,
-/// at the pose the server told.
-struct Bystanders<'a> {
-    frame: &'a FrameActors,
+/// The actors a build of the player's is judged among: every actor of the told set but the player's own, as the
+/// server last told of each, with the ticks it has gone unheard.
+struct Bystanders<'a, 'block> {
+    /// The session's told set; none before the session's block is begun, and then nothing is told.
+    told: Option<&'a Told<'block>>,
     habitus: &'a MorkHabitusTable,
     own: u16,
 }
 
-impl Crowd for Bystanders<'_> {
-    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
-        self.frame
-            .slice()
-            .iter()
-            .filter(|wire| wire.id != self.own)
-            .filter_map(|wire| Some((self.habitus.of(wire.kind)?, &wire.state)))
+impl<'a, 'block> Bystanders<'a, 'block> {
+    fn of(told: Option<&'a Told<'block>>, habitus: &'a MorkHabitusTable, own: u32) -> Self {
+        let own = u16::try_from(own).expect("the view's actor was set from a u16");
+        Self { told, habitus, own }
     }
 
-    fn frame_full(&self) -> bool {
-        let expected = usize::from(self.frame.expected);
-        expected >= MAX_ACTORS
-            || self.frame.received < expected
-            || self.frame.slice().iter().any(|wire| wire.id != self.own && self.habitus.of(wire.kind).is_none())
+    fn actors(&self) -> impl Iterator<Item = &ToldActor> {
+        let told = self.told.map_or(&[][..], |told| told.told().1);
+        told.iter().filter(|told| told.wire.id != self.own)
+    }
+}
+
+impl Crowd for Bystanders<'_, '_> {
+    fn others(&self) -> impl Iterator<Item = Other<'_>> {
+        self.actors().filter_map(|told| {
+            Some(Other {
+                habitus: self.habitus.of(told.wire.kind)?,
+                state: &told.wire.state,
+                silent_ticks: told.silent,
+            })
+        })
+    }
+
+    /// The judgement of D-PLHL4VJV6T22U665: the told set is complete (`Told::complete`) and every actor of it is of
+    /// a kind the client knows, the player's own included (it is left out only of the collision candidates), since
+    /// one it does not cannot be bounded. Placement and the test view read it here.
+    fn told_incomplete(&self) -> bool {
+        let Some(told) = self.told.filter(|told| told.complete()) else { return true };
+        told.told().1.iter().any(|told| self.habitus.of(told.wire.kind).is_none())
     }
 }
 
@@ -838,11 +794,13 @@ pub struct CoreApi {
     outcome_fenced: bool,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
     skipping: u8,
-    /// The actors of the newest frame received from the server, for build prediction (zero heap).
-    frame_actors: FrameActors,
-    /// The told set, as a test sees it.
-    #[cfg(any(test, feature = "test-inputs"))]
-    told: Told,
+    /// The actors the server has told, which a build of the player's is judged among (zero heap per tick).
+    told: Option<Told<'static>>,
+    /// How many ticks a told actor may go unheard before it is let go (`Message::Welcome`).
+    expiry_ticks: u8,
+    /// The version of the told set the light slots were last reconciled against (`Told::shown_times`); none until the
+    /// session's first.
+    lit_times: Option<u64>,
     /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
@@ -1014,9 +972,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             own_word: None,
             outcome_fenced: false,
             skipping: 0,
-            frame_actors: FrameActors::new(),
-            #[cfg(any(test, feature = "test-inputs"))]
-            told: Told::default(),
+            told: None,
+            expiry_ticks: 0,
+            lit_times: None,
             clock: Clock::default(),
             game_time_at_start_ms: 0,
             timings,
@@ -1103,21 +1061,29 @@ impl CoreApi {
         self.cache = None;
         // The folder's path is on the heap; the default holds none.
         self.profiles = Profiles::default();
-        // The test view's told set, likewise, owns its storage.
-        #[cfg(any(test, feature = "test-inputs"))]
-        self.told.release();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
     /// its world reads the palette and worldgen from it, and a spec with actors its kinds, as their
-    /// table is sized for them.
+    /// table is sized for them. The told set follows the world and the actors' table.
     pub fn session_footprint(
         &self,
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<MorkFootprint, MorkResult> {
-        let bytes = self.actors.session_footprint(spec, announcement)?;
+        let (_, bytes) = self.session_layout(spec, announcement)?;
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
+    }
+
+    /// Where the told set starts in a session block, and the block's bytes: past the world and the actors' table,
+    /// to the end.
+    fn session_layout(
+        &self,
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) -> Result<(usize, usize), MorkResult> {
+        let told_at = self.actors.session_footprint(spec, announcement)?;
+        Ok((told_at, told_at + Told::footprint()))
     }
 
     /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
@@ -1272,6 +1238,13 @@ impl CoreApi {
         if fits != MorkResult::Ok {
             return fits;
         }
+        let (told_at, needed) = match self.session_layout(spec, &announcement) {
+            Ok(layout) => layout,
+            Err(error) => return error,
+        };
+        if len < needed {
+            return MorkResult::BadBlock;
+        }
         let content = self.actors.content().expect("`check_session` accepted the spec, which needs the content");
         // SAFETY: from the caller.
         let session = match unsafe { Session::init(block, len, spec, &content.blocks, &content.worldgen) } {
@@ -1288,6 +1261,12 @@ impl CoreApi {
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement, self.view.server_tick_hz) };
+        // SAFETY: from the caller; `told_at` is inside the block, at the block alignment, past what the world and the
+        // actors' table take.
+        let arena = unsafe { Arena::fill(block.add(told_at), len - told_at) }.expect("a block at the block alignment");
+        self.told = Some(Told::new(&arena).expect("the footprint measured the told set"));
+        self.restart_told();
+        self.lit_times = None;
         self.walking.begin_world(spec.predicted_builds);
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
@@ -1299,6 +1278,7 @@ impl CoreApi {
     pub fn end_session(&mut self) {
         // Only this thread touches the actors' table, so it is let go at once.
         self.actors.end_session();
+        self.told = None;
         self.walking.end_world();
         self.own_word = None;
         self.outcome_fenced = false;
@@ -1434,7 +1414,7 @@ impl CoreApi {
         let content = self.actors.content().expect("a connected player holds its content");
         let replica = self.replica.as_ref().expect("checked above");
         let rules = self.walking.rules(&content.habitus, tick_hz);
-        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+        let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
         let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
         let showing = rules.and_then(|rules| self.walking.extend(tick, &rules, &terrain));
         if let Some((strike_seq, kind)) = self.walking.take_strike() {
@@ -1492,7 +1472,7 @@ impl CoreApi {
         }
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
-        let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+        let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
         let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
         Ok(self.walking.aim(&content.habitus, look, &self.view.player.told_position, &terrain))
     }
@@ -1604,7 +1584,15 @@ impl CoreApi {
     /// the newest tick of a part received whole.
     #[cfg(any(test, feature = "test-inputs"))]
     pub fn told_actors(&self) -> (u64, &[ToldActor]) {
-        self.told.told()
+        self.told.as_ref().map_or((0, &[]), Told::told)
+    }
+
+    /// Whether the told set is complete as of its newest tick, all four conditions of D-PLHL4VJV6T22U665: the one
+    /// judgement placement reads (`Bystanders`), the kinds' included. False while no content is held.
+    #[cfg(any(test, feature = "test-inputs"))]
+    pub fn told_complete(&self) -> bool {
+        let Some(content) = self.actors.content() else { return false };
+        !Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor).told_incomplete()
     }
 
     /// The version of the chunk the mesh drawn of it is of, if one is.
@@ -1901,6 +1889,7 @@ impl CoreApi {
             };
             self.apply(event);
         }
+        self.light_told();
         self.finish_session();
         // The lag the actors' next pump draws the own body by, so the eye placed before it is lowered alike.
         // `show` writes the lag of a pose it shows; this copy carries what no `show` makes: the decay the
@@ -1947,11 +1936,18 @@ impl CoreApi {
         }
     }
 
+    /// Starts the told set over, nothing told, by the timing of the welcome the view shows.
+    fn restart_told(&mut self) {
+        if let Some(told) = &mut self.told {
+            told.begin_session(self.view.server_tick_hz, self.view.join_tick, self.expiry_ticks);
+        }
+    }
+
     /// Lets go of the actors the server told.
     fn forget_actors(&mut self) {
-        self.frame_actors.clear();
-        #[cfg(any(test, feature = "test-inputs"))]
-        self.told.clear();
+        if let Some(told) = &mut self.told {
+            told.clear();
+        }
     }
 
     /// Shows `state` with nothing of the session before: its server, decline, key and clock.
@@ -1964,14 +1960,12 @@ impl CoreApi {
         self.outcome_fenced = false;
     }
 
-    /// A part of a tick begins, of `actors` actors and `departures` departures to come. Part 0 is the frame the
-    /// player is judged against; the actors of a later part are for the told set alone until the frame is built
-    /// of all of a tick's parts.
-    fn hear_part(&mut self, tick: u64, header: Option<ActorsHeader>, actors: u8, departures: u8) {
-        #[cfg(any(test, feature = "test-inputs"))]
-        self.told.begin_part(tick, actors, departures);
-        #[cfg(not(any(test, feature = "test-inputs")))]
-        let _ = (tick, departures);
+    /// A part of a tick begins, of `actors` actors and `departures` departures to come. The told set and the lights
+    /// take every part's words; part 0 is also the frame the player's own actor is heard in.
+    fn hear_part(&mut self, tick: u64, part: Part, header: Option<ActorsHeader>, actors: u8, departures: u8) {
+        if let Some(told) = &mut self.told {
+            told.begin_part(tick, part, header.map(|header| header.flags), actors, departures);
+        }
         match header {
             Some(header) => self.hear_frame(header, actors),
             None => self.skipping = actors,
@@ -1990,23 +1984,19 @@ impl CoreApi {
         self.skipping = 0;
         self.clock.hear(header.tick);
         self.actors.on_frame(header, count);
-        self.frame_actors.begin(count);
-        if let Some(replica) = &mut self.replica {
-            replica.light_frame(count, self.view.player_actor);
-        }
     }
 
     /// An actor of the frame. The player's own publishes the frame's word on its inputs with it, after the reset a new
     /// placement makes, so that nothing of the new placement is heard by what the player did in the last.
     fn hear_actor(&mut self, wire: &ActorWire) {
-        #[cfg(any(test, feature = "test-inputs"))]
-        self.told.hear_actor(*wire);
+        // What the server told is the told set's, whether or not the frame is one the player's own actor is heard in.
+        if let Some(told) = &mut self.told {
+            told.hear_actor(*wire);
+        }
         if self.skipping > 0 {
             self.skipping -= 1;
             return;
         }
-        self.frame_actors.push(*wire);
-        self.light_actor(wire, &wire.state);
         let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
         // Only an actor the frame still counts is heard, and the own actor's word with it (`Actors::on_actor`).
         let commit = if wire.id == own && self.actors.awaits_actor() { self.own.commit() } else { None };
@@ -2045,10 +2035,7 @@ impl CoreApi {
                 game_time_at_start_ms,
                 admissions,
             } => {
-                #[cfg(any(test, feature = "test-inputs"))]
-                self.told.begin_session(expiry_ticks);
-                #[cfg(not(any(test, feature = "test-inputs")))]
-                let _ = expiry_ticks;
+                self.expiry_ticks = expiry_ticks;
                 self.walking.begin_session(stale_after_ticks);
                 self.walk_report.reset();
                 self.own_word = None;
@@ -2065,7 +2052,7 @@ impl CoreApi {
                 self.view.prediction = MorkPrediction::default();
                 self.input_seq = 0;
                 self.own = Own::default();
-                self.forget_actors();
+                self.restart_told();
                 self.skipping = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
@@ -2092,14 +2079,15 @@ impl CoreApi {
                 self.view.state =
                     if verdict == Verdict::Asked { MorkConnState::Trusting } else { MorkConnState::Untrusted };
             }
-            Event::ActorsPart { tick, header, actors, departures, .. } => {
-                self.hear_part(tick, header, actors, departures);
+            Event::ActorsPart { tick, part, header, actors, departures } => {
+                self.hear_part(tick, part, header, actors, departures);
             }
             Event::Actor(wire) => self.hear_actor(&wire),
-            #[cfg(any(test, feature = "test-inputs"))]
-            Event::Departure(departure) => self.told.hear_departure(departure),
-            #[cfg(not(any(test, feature = "test-inputs")))]
-            Event::Departure(_) => {}
+            Event::Departure(departure) => {
+                if let Some(told) = &mut self.told {
+                    told.hear_departure(departure);
+                }
+            }
             Event::BuildOutcome(outcome) => self.hear_build_outcome(outcome),
             Event::Closed => {
                 self.forget_actors();
@@ -2140,19 +2128,27 @@ impl CoreApi {
 }
 
 impl CoreApi {
-    /// Tells the light slots of an actor of the frame: its body from its kind's habitus, standing at `state`, and
-    /// the light of what it wields. A frame tells of each actor once, at the pose the server says: the replica
-    /// counts the actors of the frame down, and one told twice would use up the place of another.
-    fn light_actor(&mut self, wire: &ActorWire, state: &ActorState) {
-        let Some(replica) = &mut self.replica else { return };
+    /// Reconciles the light slots with the told set when it has changed since: the nearest lit actors of it hold
+    /// them. An actor is lit by its body from its kind's habitus, standing at the pose the server says, and the light
+    /// of what it wields; one of a kind the client has no habitus for is not lit (D-SQ2DTK2XMIEMFHXM).
+    fn light_told(&mut self) {
+        let (Some(replica), Some(told)) = (self.replica.as_mut().filter(|replica| !replica.is_ending()), &self.told)
+        else {
+            return;
+        };
+        if self.lit_times == Some(told.shown_times()) {
+            return;
+        }
+        self.lit_times = Some(told.shown_times());
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
         let lights = self.actors.wielded_lights().expect("a session holds its content");
-        let lit = content
-            .habitus
-            .of(wire.kind)
-            .and_then(|habitus| LitActor::of(wire.id, wire.incarnation, habitus, state, lights.of(wire.wielded)));
-        replica.light_actor(lit);
+        replica.light_own(self.view.player_actor);
+        replica.light_told(told.told().1.iter().filter_map(|told| {
+            let wire = &told.wire;
+            let habitus = content.habitus.of(wire.kind)?;
+            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded))
+        }));
     }
 
     /// Matches a server build outcome against tracked builds, starts/keeps/cuts the own strike
@@ -2196,7 +2192,7 @@ impl CoreApi {
             else {
                 return;
             };
-            let bystanders = self.frame_actors.bystanders(&content.habitus, self.view.player_actor);
+            let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
             let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
             let showing = self.walking.heard(&header, told, &rules, &terrain);
             if let Some((strike_seq, kind)) = self.walking.take_strike() {
@@ -2258,7 +2254,8 @@ impl MorkView {
 
 #[cfg(test)]
 mod tests {
-    use mork_core::protocol::{Departure, Part};
+    use mork_core::actors::arena::OwnedBlock;
+    use mork_core::protocol::{Departure, ToldFlags};
 
     use super::*;
 
@@ -2270,7 +2267,7 @@ mod tests {
                 position: MorkPosition { chunk: [0, 0, 0], offset: [x, 1.0, 2.0] },
                 ..ActorState::default()
             },
-            ..EMPTY_WIRE
+            ..ActorWire::default()
         }
     }
 
@@ -2282,6 +2279,12 @@ mod tests {
 
     #[test]
     fn the_bystanders_are_every_other_actor_of_the_newest_frame_and_flag_full_incomplete_or_unknown_frames() {
+        const OWN: u16 = 7;
+        // The crowd as the set has it, read between the sends that change it.
+        fn of<'a>(told: &'a Told<'_>, habitus: &'a MorkHabitusTable) -> Bystanders<'a, 'a> {
+            Bystanders::of(Some(told), habitus, u32::from(OWN))
+        }
+
         let shared =
             SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
         let habitus = shared.actors().habitus_table();
@@ -2290,45 +2293,67 @@ mod tests {
             .map(|i| u8::try_from(i).expect("kind index fits u8"))
             .find(|&kind| kind != player_kind)
             .expect("base content has another actor kind");
-        let own = 7;
+        let own = OWN;
 
-        let mut frame = FrameActors::new();
-        frame.begin(3);
-        frame.push(wire(own, player_kind, 1.0));
-        frame.push(wire(8, player_kind, 3.0));
-        // Incomplete: only 2 of 3 actors have arrived so far.
-        let mid = frame.bystanders(&habitus, u32::from(own));
-        assert!(mid.frame_full(), "an incomplete frame may still omit an actor");
-
-        frame.push(wire(9, other_kind, 5.0));
-        let complete = frame.bystanders(&habitus, u32::from(own));
-        assert!(!complete.frame_full(), "every actor of the frame arrived and its kind is known");
-        let others: Vec<_> = complete.others().map(|(h, state)| (*h, state.position.offset[0])).collect();
+        // A tick of one part, as the pump delivers it.
+        let hear = |told: &mut Told, tick: u64, actors: &[ActorWire]| {
+            let count = u8::try_from(actors.len()).expect("few");
+            told.begin_part(tick, Part { index: 0, last: 0 }, Some(ToldFlags::default()), count, 0);
+            for &actor in actors {
+                told.hear_actor(actor);
+            }
+        };
+        let mut block = OwnedBlock::new(Told::footprint());
+        let arena = block.arena();
+        let mut told = Told::new(&arena).expect("the block is the footprint");
+        told.begin_session(30, 0, 48);
+        // Ticks 1 to 14 are the whole of the first window of a session welcomed at tick 0: the server's first send is 1.
+        for tick in 1..15 {
+            hear(&mut told, tick, &[wire(own, player_kind, 1.0), wire(8, player_kind, 3.0)]);
+        }
+        assert!(!of(&told, &habitus).told_incomplete(), "ticks 1 to 14 are the window");
+        hear(&mut told, 15, &[wire(own, player_kind, 1.0), wire(8, player_kind, 3.0), wire(9, other_kind, 5.0)]);
+        let bystanders = of(&told, &habitus);
+        assert!(!bystanders.told_incomplete(), "the window is whole and every kind is known");
+        let others: Vec<_> = bystanders
+            .others()
+            .map(|other| (*other.habitus, other.state.position.offset[0], other.silent_ticks))
+            .collect();
         assert_eq!(
             others,
-            [(*habitus.of(player_kind).expect("player"), 3.0), (*habitus.of(other_kind).expect("other"), 5.0)],
-            "own is excluded; other players and mobs are kept as told"
+            [(*habitus.of(player_kind).expect("player"), 3.0, 0), (*habitus.of(other_kind).expect("other"), 5.0, 0)],
+            "own is excluded; other players and mobs are kept as told, each by its own age"
         );
+        hear(&mut told, 16, &[]);
+        let ages: Vec<_> = of(&told, &habitus).others().map(|other| other.silent_ticks).collect();
+        assert_eq!(ages, [1, 1], "a tick that says nothing of an actor ages it");
 
-        // Full frame at MAX_ACTORS may have omitted an actor.
-        let full_count = u8::try_from(MAX_ACTORS).expect("MAX_ACTORS fits u8");
-        frame.begin(full_count);
-        for i in 0..full_count {
-            frame.push(wire(u16::from(i), player_kind, f32::from(i)));
-        }
-        assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
+        // A part of the window the client did not hear leaves the set unjudgeable.
+        hear(&mut told, 18, &[]);
+        assert!(of(&told, &habitus).told_incomplete(), "tick 17 was not heard");
 
         // An actor of an unknown kind cannot be bounded.
-        frame.begin(2);
-        frame.push(wire(own, player_kind, 1.0));
-        frame.push(wire(10, u8::MAX, 2.0));
-        assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
+        told.begin_session(30, 0, 48);
+        for tick in 1..15 {
+            hear(&mut told, tick, &[wire(own, player_kind, 1.0), wire(10, u8::MAX, 2.0)]);
+        }
+        assert!(told.complete(), "the window is whole");
+        assert!(of(&told, &habitus).told_incomplete(), "but not every kind is known");
 
-        // Clear resets to an empty frame.
-        frame.clear();
-        let cleared = frame.bystanders(&habitus, u32::from(own));
-        assert_eq!(cleared.others().count(), 0);
-        assert!(!cleared.frame_full());
+        // The player's own kind too: it is left out only of the collision candidates.
+        told.begin_session(30, 0, 48);
+        for tick in 1..15 {
+            hear(&mut told, tick, &[wire(own, u8::MAX, 1.0), wire(8, player_kind, 3.0)]);
+        }
+        assert!(told.complete(), "the window is whole");
+        assert!(of(&told, &habitus).told_incomplete(), "but the own actor's kind is not known");
+        assert_eq!(of(&told, &habitus).others().count(), 1, "and it is no candidate of a collision either way");
+
+        // Clear lets go of everything told, and no set at all tells nothing.
+        told.clear();
+        assert_eq!(of(&told, &habitus).others().count(), 0);
+        let untold = Bystanders::of(None, &habitus, u32::from(own));
+        assert!(untold.told_incomplete() && untold.others().count() == 0, "before a session's block there is no set");
     }
 
     #[test]
@@ -3225,7 +3250,6 @@ mod tests {
         // Two events per pump splits a 2-actor frame (header + 2 actors = 3 events) before its trailing actor.
         client.pump.events = 2;
         let player_kind = shared_content.actors().player_kind();
-        let habitus = shared_content.actors().habitus_table();
 
         let (player_dir, cache_dir) = (Scratch::new("state-split-player"), Scratch::new("state-split-cache"));
         let player_c = CString::new(player_dir.path().to_str().expect("utf8")).expect("no nul");
@@ -3255,6 +3279,20 @@ mod tests {
         // SAFETY: unique borrow of API side during this single-threaded test.
         let api = unsafe { CoreApi::of(core) };
 
+        let alloc = |fp: &MorkFootprint| {
+            let layout = Layout::from_size_align(fp.bytes, fp.alignment).expect("valid layout");
+            // SAFETY: non-zero layout.
+            (unsafe { alloc_zeroed(layout) }, layout)
+        };
+        let mut notes = CacheNotes::default();
+        let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
+        let content_fp = api.content_footprint(identity, &content_dir, None, &mut notes).expect("content footprint");
+        let (content_mem, content_layout) = alloc(&content_fp);
+        // SAFETY: `content_mem` outlives the core, which is shut down before `dealloc`.
+        unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, None, &mut notes) }
+            .expect("load content");
+
+        // Welcomed at tick 100, so the server's first send is tick 101.
         api.apply(Event::Connected {
             tick_hz: 30,
             tick: 100,
@@ -3266,6 +3304,32 @@ mod tests {
             game_time_at_start_ms: 0,
             admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
         });
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 4,
+            columns: 32,
+            mesh_pages: 16,
+            actors: 0,
+            predicted_builds: 8,
+            predicted_slots: 4,
+        };
+        let announcement = MorkAnnouncement::of_this_build(&shared_content);
+        api.view.announcement = announcement;
+        let sess_fp = api.session_footprint(&spec, &announcement).expect("valid session spec");
+        // The told set is counted in the session block, after the world and the actors' table.
+        let without_told = api.actors.session_footprint(&spec, &announcement).expect("valid session spec");
+        assert_eq!(
+            sess_fp.bytes,
+            without_told + Told::footprint(),
+            "the block is the world, the actors and the told set"
+        );
+        let (sess_mem, sess_layout) = alloc(&sess_fp);
+        // SAFETY: `sess_mem` outlives the session, which is ended before `dealloc`.
+        let short = unsafe { api.begin_session(sess_mem, sess_fp.bytes - 1, &spec) };
+        assert_eq!(short, MorkResult::BadBlock, "a block without room for the told set is refused");
+        // SAFETY: as above.
+        assert_eq!(unsafe { api.begin_session(sess_mem, sess_fp.bytes, &spec) }, MorkResult::Ok);
+        assert!(!api.told_complete(), "nothing is heard yet");
 
         // A part of `tick` of the part's actors and departures, as the reader queues it.
         let queue_part = |api: &CoreApi, tick: u64, part: Part, actors: &[ActorWire], departures: &[Departure]| {
@@ -3289,60 +3353,93 @@ mod tests {
             let (tick, told) = api.told_actors();
             (tick, told.iter().map(|told| (told.wire, told.silent)).collect::<Vec<_>>())
         };
+        // The actors holding a light slot, by id: they follow the told set.
+        let lit = |api: &CoreApi| {
+            let mut ids: Vec<_> =
+                api.replica.as_ref().expect("a session is open").light_holders().map(|(id, _)| id).collect();
+            ids.sort_unstable();
+            ids
+        };
 
         let own = wire(1, player_kind, 0.0);
         let hunter_100 = wire(9, player_kind, 4.0);
         let hunter_101 = wire(9, player_kind, 3.0);
 
-        queue_frame(api, 100, &[own, hunter_100]);
+        queue_frame(api, 101, &[own, hunter_100]);
         api.pump_untimed();
         assert_eq!(told(api), (0, vec![]), "no complete frame before trailing actor arrives");
-        assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
+        assert!(!api.told_complete(), "a part under way is not a complete set");
 
         api.pump_untimed();
-        assert_eq!(told(api), (100, vec![(own, 0), (hunter_100, 0)]));
+        assert_eq!(told(api), (101, vec![(own, 0), (hunter_100, 0)]));
+        assert!(api.told_complete(), "welcomed at 100, nothing from its first send, 101, on is missing");
 
-        queue_frame(api, 101, &[own, hunter_101]);
+        queue_frame(api, 102, &[own, hunter_101]);
         api.pump_untimed();
         assert_eq!(
             told(api),
-            (100, vec![(own, 0), (hunter_100, 0)]),
-            "split frame 101 must not hide trailing hunter from told_actors"
+            (101, vec![(own, 0), (hunter_100, 0)]),
+            "split frame 102 must not hide trailing hunter from told_actors"
         );
-        assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
+        assert!(!api.told_complete(), "the split frame is under way");
 
         api.pump_untimed();
-        assert_eq!(told(api), (101, vec![(own, 0), (hunter_101, 0)]));
+        assert_eq!(told(api), (102, vec![(own, 0), (hunter_101, 0)]));
+        assert!(api.told_complete());
 
         // A silent tick: part 0 of no actors is a tick heard, and the told set ages.
-        queue_frame(api, 102, &[]);
+        queue_frame(api, 103, &[]);
         api.pump_untimed();
-        assert_eq!(told(api), (102, vec![(own, 1), (hunter_101, 1)]), "zero-actor frame completes on its header");
+        assert_eq!(told(api), (103, vec![(own, 1), (hunter_101, 1)]), "zero-actor frame completes on its header");
 
         // The next tick's actors come in a later part, behind part 0, and a departure lets one go.
         let (zero, one) = (Part { index: 0, last: 1 }, Part { index: 1, last: 1 });
-        let hunter_103 = wire(9, player_kind, 2.0);
-        queue_part(api, 103, one, &[hunter_103], &[]);
+        let hunter_104 = wire(9, player_kind, 2.0);
+        queue_part(api, 104, one, &[hunter_104], &[]);
         api.pump_untimed();
-        assert_eq!(told(api), (103, vec![(own, 2), (hunter_103, 0)]), "a later part is applied alone");
-        queue_part(api, 103, zero, &[own], &[Departure { slot: 9, tick: 102 }]);
+        assert_eq!(told(api), (104, vec![(own, 2), (hunter_104, 0)]), "a later part is applied alone");
+        assert!(!api.told_complete(), "part 0 of tick 104 is yet to come");
+        queue_part(api, 104, zero, &[own], &[Departure { slot: 9, tick: 103 }]);
         api.pump_untimed();
         api.pump_untimed();
+        assert!(api.told_complete(), "both parts of 104 are heard");
         assert_eq!(
             told(api),
-            (103, vec![(own, 0), (hunter_103, 0)]),
+            (104, vec![(own, 0), (hunter_104, 0)]),
             "a departure from before the hunter's word does not undo it"
         );
-        queue_part(api, 104, zero, &[], &[Departure { slot: 9, tick: 104 }]);
+        assert_eq!(lit(api), [1, 9], "the parts of one tick, told apart, hold the lights of both their actors");
+        queue_part(api, 105, Part { index: 0, last: 0 }, &[], &[Departure { slot: 9, tick: 105 }]);
         api.pump_untimed();
-        assert_eq!(told(api), (104, vec![(own, 1)]), "a departure after the word lets it go");
+        assert_eq!(told(api), (105, vec![(own, 1)]), "a departure after the word lets it go");
+        assert!(api.told_complete(), "tick 105 is one part, heard whole, and every kind is known");
+        assert_eq!(lit(api), [1], "and withdraws its light");
+
+        // A kind the client does not know cannot be bounded: that alone makes the one judgement read incomplete.
+        queue_frame(api, 106, &[own, wire(10, u8::MAX, 2.0)]);
+        api.pump_untimed();
+        api.pump_untimed();
+        assert_eq!(api.told_actors().0, 106);
+        assert!(!api.told_complete(), "an actor of an unknown kind makes the set incomplete, whole window or not");
+        assert_eq!(lit(api), [1], "and is not lit");
+
+        // The player's own kind too: it is left out only of the collision candidates.
+        queue_frame(api, 107, &[wire(1, u8::MAX, 1.0)]);
+        api.pump_untimed();
+        api.pump_untimed();
+        assert_eq!(api.told_actors().0, 107);
+        assert!(!api.told_complete(), "an own actor of an unknown kind makes the set incomplete");
 
         api.apply(Event::Closed);
         assert_eq!(told(api), (0, vec![]));
 
         api.view.state = MorkConnState::Idle;
         api.shutdown();
-        // SAFETY: core has shut down.
-        unsafe { dealloc(core_mem, core_layout) };
+        // SAFETY: session and core have shut down.
+        unsafe {
+            dealloc(sess_mem, sess_layout);
+            dealloc(content_mem, content_layout);
+            dealloc(core_mem, core_layout);
+        }
     }
 }

@@ -1019,6 +1019,25 @@ impl ScriptedClient {
         self.pump_doing(what, |_| {}, |_| None, done)
     }
 
+    /// Whether the told set is complete as of its newest tick, as the last pump left it.
+    pub fn told_complete(&mut self) -> bool {
+        self.core().told_complete()
+    }
+
+    /// Pumps until the told set is complete as of its newest tick (after pumping), the window after the session's
+    /// start in which a build is judged among the actors there rather than conservatively (D-PLHL4VJV6T22U665).
+    pub fn pump_until_told_complete(&mut self) -> Wall {
+        let guard = HangGuard::start();
+        loop {
+            let _ = self.view();
+            if self.told_complete() {
+                return guard.wall();
+            }
+            guard.check("the told set to be complete");
+            std::thread::sleep(PUMP_INTERVAL); // wall: pace
+        }
+    }
+
     /// `pump_until`, for a long wait: `progress` says how far it has come, as done of all, so that
     /// a wait that gives up says where it stood and for how long.
     pub fn pump_until_with(

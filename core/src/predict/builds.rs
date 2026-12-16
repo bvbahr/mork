@@ -276,8 +276,8 @@ pub enum Cause {
     Fallback,
     /// The judge read a voxel the client cannot vouch for: judging it would say it is not held.
     Unready,
-    /// A place while the newest `Actors` frame may omit a bystander: the frame is full, incomplete
-    /// mid-pump, or names an actor kind with no habitus.
+    /// A place while the told set may omit a bystander: it is incomplete (a part of the window unheard, or
+    /// untold or overloaded) or names an actor kind with no habitus.
     FullFrame,
     /// A place whose voxel lies where another actor may have moved to since the frame it was seen in.
     Crowded,

@@ -366,11 +366,11 @@ mod tests {
     }
 
     impl Crowd for Floor {
-        fn others(&self) -> impl Iterator<Item = (&mork_core::content::MorkHabitus, &ActorState)> {
+        fn others(&self) -> impl Iterator<Item = mork_core::predict::Other<'_>> {
             std::iter::empty()
         }
 
-        fn frame_full(&self) -> bool {
+        fn told_incomplete(&self) -> bool {
             false
         }
     }

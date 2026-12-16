@@ -1,6 +1,11 @@
-//! The light slots (D-KVS3DS6QHWFJRKUP): one for each actor the server's last frame told
-//! of, which holds the light its body stands in and, while it wields an item that gives light, the
-//! grid of that light around its eye. A slot is lit by a worker in the box around the actor's body
+//! The light slots (D-KVS3DS6QHWFJRKUP): one for each of the lit actors of the told set nearest the
+//! player's eye, up to the slots there are, which holds the light its body stands in and, while it
+//! wields an item that gives light, the grid of that light around its eye. The rest of the told
+//! set take the slotless fallback (D-PLHL4VJV6T22U665). Who holds a slot follows the told set, not
+//! a frame or a word: the slots are reconciled against the set as it stands (`Replica::light_told`),
+//! so an actor holds one while it is among the nearest of the set, whatever parts and ticks say
+//! nothing of it, and gives it up when it leaves the set or others come nearer. A slot is lit by a
+//! worker in the box around the actor's body
 //! (`world::light::ActorBox`), from the chunks and column tops of the box as the client holds them,
 //! which the job pins as a mesh job does; it is due again when the actor's body, eye or light
 //! changes, or the chunks or tops of its box do.
@@ -8,7 +13,7 @@
 //! A job writes the one of the slot's two buffers that is not published, and its result is
 //! published whole, on this thread, when its completion is taken: the client never sees a grid
 //! half written, nor one of an actor the slot no longer holds. A slot whose actor leaves the
-//! frame, is replaced or puts its light away withdraws it at once; a job under way for it is an
+//! told set, is replaced or puts its light away withdraws it at once; a job under way for it is an
 //! orphan, whose completion only gives back what it pinned.
 //!
 //! What the client draws is the lights merged: carried lights of one
@@ -108,8 +113,6 @@ pub struct Carried {
 pub(super) struct LightSlot {
     /// The actor the slot is of; `None` for a free slot.
     pub(super) actor: Option<LitActor>,
-    /// The frame being read has named the actor.
-    named: bool,
     /// What is published is not what the actor and its box are now.
     pub(super) due: bool,
     /// The slot's tenancy the job under way is for: a job for an actor withdrawn is an orphan
@@ -141,11 +144,8 @@ pub(super) struct LightSlot {
 pub(super) struct Lights {
     /// The client's player, whose beam takes precedence over other actors' beams.
     pub(super) own: u32,
-    /// Actors of the frame being read that are yet to come.
-    expecting: u8,
-    /// Actors of the frame being read that found no slot free when told of: they take the slots of
-    /// those the frame did not name when it ends, so that no actor named later loses its slot.
-    waiting: [Option<LitActor>; LIGHT_SLOTS as usize],
+    /// The voxel the player's eye is in, once its own actor is told: the lit actors nearest it hold the slots.
+    eye: Option<VoxelPos>,
     /// How many times a carried light or a beam's box was published or withdrawn, and how many of
     /// those the client has taken.
     changes: u64,
@@ -312,6 +312,60 @@ pub(crate) fn merged_groups(carried: &[Option<Carried>; LIGHT_SLOTS as usize]) -
     groups
 }
 
+/// How near the eye an actor is to a slot: the player's own actor first, then by distance, then by actor id, so
+/// that no two actors tie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Rank {
+    /// `false` for the player's own actor, which sorts first.
+    other: bool,
+    /// The squared distance from the player's eye: opposite edges of the world are further apart than the squares
+    /// fit 64 bits.
+    pub(super) distance: u128,
+    id: u16,
+}
+
+impl Rank {
+    /// `actor`'s, for the player `own` whose eye is `eye`; the distance is 0 while the eye is not known.
+    pub(super) fn of(actor: &LitActor, own: u32, eye: Option<VoxelPos>) -> Self {
+        let apart = |from: i32, to: i32| u128::from((i64::from(to) - i64::from(from)).unsigned_abs()).pow(2);
+        let distance =
+            eye.map_or(0, |eye| apart(eye.x, actor.eye.x) + apart(eye.y, actor.eye.y) + apart(eye.z, actor.eye.z));
+        Self { other: u32::from(actor.id) != own, distance, id: actor.id }
+    }
+}
+
+/// The nearest actors offered, as many as there are slots, nearest first.
+struct Nearest {
+    held: [Option<(Rank, LitActor)>; LIGHT_SLOTS as usize],
+    len: usize,
+}
+
+impl Default for Nearest {
+    fn default() -> Self {
+        Self { held: [None; LIGHT_SLOTS as usize], len: 0 }
+    }
+}
+
+impl Nearest {
+    /// Keeps `actor` if it is among the nearest so far.
+    fn offer(&mut self, rank: Rank, actor: LitActor) {
+        let full = self.len == self.held.len();
+        let at = self.held[..self.len].iter().flatten().position(|(held, _)| rank < *held).unwrap_or(self.len);
+        if full && at == self.len {
+            return;
+        }
+        let end = self.len.min(self.held.len() - 1);
+        self.held.copy_within(at..end, at + 1);
+        self.held[at] = Some((rank, actor));
+        self.len = (self.len + 1).min(self.held.len());
+    }
+
+    /// The nearest, nearest first.
+    fn held(&self) -> impl Iterator<Item = &LitActor> {
+        self.held[..self.len].iter().flatten().map(|(_, actor)| actor)
+    }
+}
+
 /// The chunks an actor's box meets, from its first, on each axis.
 fn box_chunks(body: Body) -> (ChunkPos, ChunkPos) {
     let origin = body.box_origin();
@@ -321,62 +375,52 @@ fn box_chunks(body: Body) -> (ChunkPos, ChunkPos) {
 }
 
 impl Replica {
-    /// A frame of `count` actors begins; they follow one by one (`light_actor`).
-    pub fn light_frame(&mut self, count: u8, own: u32) {
+    /// The player's own actor is `own`: its beam takes precedence, and its eye is where the nearest lit actors are
+    /// measured from.
+    pub fn light_own(&mut self, own: u32) {
         self.lights.own = own;
-        self.lights.expecting = count;
-        // A frame cut short by a lost datagram never ended: who waited in it is told of again.
-        self.lights.waiting = [None; LIGHT_SLOTS as usize];
-        for slot in self.tables.lights.iter_mut() {
-            slot.named = false;
-        }
-        if count == 0 {
-            self.end_light_frame();
-        }
     }
 
-    /// One actor of the frame; `None` for one told of that the client has no light for, as one of
-    /// a kind it does not know. One past the frame's count is ignored, as the actors told of are.
-    pub fn light_actor(&mut self, actor: Option<LitActor>) {
-        if self.lights.expecting == 0 {
-            return;
-        }
-        self.lights.expecting -= 1;
+    /// The told set is now `actors`, those of it the client lights: the slots go to the nearest of them to the
+    /// player's eye, the player's own actor first and equals by actor id, so who holds one depends on the set and
+    /// on nothing of the order its words came in. A holder that still ranks keeps its slot, one that does not is
+    /// withdrawn, and the slots it frees go to the nearest of the rest, which the set still has: no word of them is
+    /// waited for. The rest take the slotless fallback.
+    pub fn light_told(&mut self, actors: impl Iterator<Item = LitActor> + Clone) {
         // What the client tells is checked as the server's records are: a body too big for a box,
         // an eye outside it or a level past the brightest is no actor to light.
-        let lit = actor.filter(|actor| actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT);
-        if let Some(actor) = lit {
-            self.tell_light(actor);
+        let actors =
+            actors.filter(|actor| actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT);
+        let own = self.lights.own;
+        self.lights.eye = actors.clone().find(|actor| u32::from(actor.id) == own).map(|actor| actor.eye);
+        let mut nearest = Nearest::default();
+        for actor in actors {
+            nearest.offer(Rank::of(&actor, own, self.lights.eye), actor);
         }
-        if self.lights.expecting == 0 {
-            self.end_light_frame();
+        for at in 0..self.tables.lights.len() {
+            if self.tables.lights[at].actor.is_some_and(|held| nearest.held().all(|actor| actor.id != held.id)) {
+                self.withdraw_light(at);
+            }
+        }
+        for actor in nearest.held() {
+            let at = self.light_slot_for(actor).expect("each of the nearest has a slot: no more are ranked than slots");
+            self.tell_light(at, *actor);
         }
     }
 
-    fn tell_light(&mut self, actor: LitActor) {
-        let slots = &mut self.tables.lights;
-        let at = slots.iter().position(|slot| slot.actor.is_some_and(|held| held.id == actor.id));
-        let at = match at {
-            Some(at) if slots[at].actor.is_some_and(|held| held.is(actor.id, actor.incarnation)) => at,
-            Some(at) => {
-                // The id was let go and given to another, which a lost frame may have hidden.
-                self.withdraw_light(at);
-                at
-            }
-            None => {
-                // A free slot, or else a wait for the frame's end, which frees the slots of those
-                // it did not name: a frame tells of no more actors than there are slots.
-                let Some(free) = slots.iter().position(|slot| slot.actor.is_none()) else {
-                    let waiting = &mut self.lights.waiting;
-                    let place = waiting.iter_mut().find(|place| place.is_none());
-                    *place.expect("a frame tells of no more actors than there are slots") = Some(actor);
-                    return;
-                };
-                free
-            }
-        };
+    /// The slot for `actor`, one of the nearest: the one it holds, or a free one. An id let go and given to another
+    /// withdraws the slot's tenancy first.
+    fn light_slot_for(&mut self, actor: &LitActor) -> Option<usize> {
+        let held = self.tables.lights.iter().position(|slot| slot.actor.is_some_and(|held| held.id == actor.id));
+        let Some(at) = held else { return self.tables.lights.iter().position(|slot| slot.actor.is_none()) };
+        if self.tables.lights[at].actor.is_some_and(|held| !held.is(actor.id, actor.incarnation)) {
+            self.withdraw_light(at);
+        }
+        Some(at)
+    }
+
+    fn tell_light(&mut self, at: usize, actor: LitActor) {
         let slot = &mut self.tables.lights[at];
-        slot.named = true;
         let before = slot.actor.replace(actor);
         let moved = before.is_none_or(|before| {
             (before.body, before.eye, before.level, before.colour) != (actor.body, actor.eye, actor.level, actor.colour)
@@ -393,22 +437,6 @@ impl Replica {
             self.light_changed(at);
         }
         self.tell_beam(at);
-    }
-
-    /// An actor the frame did not name has left the player's interest or the world; those that
-    /// waited take the slots it frees.
-    fn end_light_frame(&mut self) {
-        for at in 0..self.tables.lights.len() {
-            let slot = &self.tables.lights[at];
-            if slot.actor.is_some() && !slot.named {
-                self.withdraw_light(at);
-            }
-        }
-        for place in 0..self.lights.waiting.len() {
-            if let Some(actor) = self.lights.waiting[place].take() {
-                self.tell_light(actor);
-            }
-        }
     }
 
     /// Frees the slot of an actor gone: its light is withdrawn, and a job under way is an orphan.
@@ -637,6 +665,11 @@ impl Replica {
     /// No slot is due a new light or a beam's box, or being lit.
     pub(super) fn lights_settled(&self) -> bool {
         self.tables.lights.iter().all(|slot| !slot.due && slot.job.is_none()) && self.beams_settled()
+    }
+
+    /// The actors holding a light slot, as `(id, incarnation)`, by slot.
+    pub fn light_holders(&self) -> impl Iterator<Item = (u16, u8)> + '_ {
+        self.tables.lights.iter().filter_map(|slot| slot.actor.map(|actor| (actor.id, actor.incarnation)))
     }
 
     /// The light the body of actor `id`, `incarnation` stands in, once its slot was lit.

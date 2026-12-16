@@ -189,12 +189,22 @@ pub trait Terrain: Solids {
     }
 }
 
-/// The actors the player builds among, as the newest frame of the server told of them.
+/// One of the actors the player builds among, as the server last told of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Other<'a> {
+    pub habitus: &'a MorkHabitus,
+    pub state: &'a ActorState,
+    /// The ticks the newest tick heard is past the one the actor was told at: how far it may have moved unseen.
+    pub silent_ticks: u64,
+}
+
+/// The actors the player builds among, as the server's told set holds them (D-PLHL4VJV6T22U665).
 pub trait Crowd {
-    /// Every actor but the player's own in the newest frame, with the habitus of its kind.
-    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)>;
-    /// Whether the frame held as many actors as a frame can, or is incomplete, so that it may have left one out.
-    fn frame_full(&self) -> bool;
+    /// Every actor of the told set but the player's own, with the habitus of its kind.
+    fn others(&self) -> impl Iterator<Item = Other<'_>>;
+    /// Whether the told set may have left an actor out: it is incomplete or overloaded, or holds a kind the client
+    /// cannot bound.
+    fn told_incomplete(&self) -> bool;
 }
 
 /// The replica's chunks as a replay reads them: what is the server's word, and a gap anywhere else; and the
@@ -261,12 +271,12 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
 }
 
 impl<C: Crowd> Crowd for ReplicaTerrain<'_, C> {
-    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+    fn others(&self) -> impl Iterator<Item = Other<'_>> {
         self.crowd.others()
     }
 
-    fn frame_full(&self) -> bool {
-        self.crowd.frame_full()
+    fn told_incomplete(&self) -> bool {
+        self.crowd.told_incomplete()
     }
 }
 
@@ -1213,11 +1223,11 @@ mod tests {
     }
 
     impl Crowd for Scene {
-        fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
+        fn others(&self) -> impl Iterator<Item = Other<'_>> {
             std::iter::empty()
         }
 
-        fn frame_full(&self) -> bool {
+        fn told_incomplete(&self) -> bool {
             false
         }
     }

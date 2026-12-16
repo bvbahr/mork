@@ -11,7 +11,7 @@ use mork_core::build::{Build, Denied};
 use mork_core::content::DevtoolsGrant;
 use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
-use mork_core::predict::MorkPredictionCounts;
+use mork_core::predict::{MorkBuildCounts, MorkPredictionCounts};
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, MorkBlockId};
@@ -840,17 +840,6 @@ fn stop_and_settle(client: &mut ScriptedClient) -> MorkPlayer {
         guard.check("player to stop and settle");
     }
 }
-/// Pumps until `client` can claim a fresh clock tick, then calls `play_build` and asserts `Sent`.
-fn play_build_step(client: &mut ScriptedClient, input: MoveInput, build: Build) -> MorkWalked {
-    let heard = client.view().clock_tick;
-    client.pump_until("next clock tick for impaired build", |v| v.clock_tick > heard);
-    check_drawn_impaired(client, "impaired build pump");
-    let walked = client.play_build(input, build);
-    check_drawn_impaired(client, "impaired build send");
-    assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "impaired build was not sent");
-    walked
-}
-
 /// Aims from `client`'s eye at a face of `against` to produce a `Build::Place` at `at`.
 fn aim_place(client: &mut ScriptedClient, at: VoxelPos, against: VoxelPos, block: MorkBlockId) -> Option<Build> {
     let habitus = support::player_habitus();
@@ -920,23 +909,59 @@ fn settle_impaired_chunks(
     }
 }
 
+/// Sends `build` now, without pumping, and says how the client judged it: the counters it moved, or `None` when it
+/// abstained. On a lossy link a part of the told window may be missing, and a build sent then is rightly left
+/// unjudged for that cause alone (`unjudged_full_frame`, the set incomplete at the send). It abstains exactly then:
+/// any other abstention, an abstention with a complete set, or a judgement with an incomplete one is a failure.
+fn send_build(client: &mut ScriptedClient, build: Build, what: &str) -> Option<MorkBuildCounts> {
+    let complete = client.told_complete();
+    let before = client.core().view().prediction.builds;
+    let walked = client.play_build(STILL, build);
+    check_drawn_impaired(client, what);
+    assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "{what}: the build was not sent");
+    let moved = client.core().view().prediction.builds.since(&before);
+    let others = moved.unjudged() - moved.unjudged_full_frame;
+    assert_eq!(others, 0, "{what}: a build went unjudged for a cause other than a missing part: {moved:?}");
+    // Both ways: a build is left unjudged for a missing part exactly when the told set was incomplete at the send.
+    assert_eq!(
+        moved.unjudged_full_frame,
+        u64::from(!complete),
+        "{what}: the build's judgement must abstain exactly when the told set is incomplete (complete: {complete}): \
+         {moved:?}"
+    );
+    complete.then_some(moved)
+}
+
+/// Sends `build` of the client's own box, a place the server denies, on fresh ticks of a complete told set until the
+/// client judges one. Returns the builds sent.
+fn place_until_judged(client: &mut ScriptedClient, build: Build) -> u64 {
+    const ATTEMPTS: u64 = 8;
+    for sent in 1..=ATTEMPTS {
+        client.pump_until_told_complete();
+        let heard = client.view().clock_tick;
+        client.pump_until("next clock tick for impaired build", |v| v.clock_tick > heard);
+        if send_build(client, build, "own-box place").is_some() {
+            return sent;
+        }
+    }
+    ATTEMPTS
+}
+
 /// Pillar jump on `client`: own-box `Denied(Occupied)` check while standing, then jump until clear,
 /// place under oneself (`Judgement::Landed`), and chain-place on top of the predicted pillar block.
 /// Returns the number of builds sent (retrying if takeoff packet loss rolls back the pillar block).
 fn impaired_pillar_jump(client: &mut ScriptedClient, placed: MorkBlockId, name: &str) -> u64 {
-    const MAX_ATTEMPTS: usize = 4;
+    const MAX_ATTEMPTS: usize = 6;
     let [vx, vy, vz] = voxel_of(&client.player().told_position);
     let floor_voxel = VoxelPos::new(vx, vy - 1, vz);
     let feet_voxel = VoxelPos::new(vx, vy, vz);
-    let chain_voxel = VoxelPos::new(vx, vy + 1, vz);
     let mut sent = 0u64;
 
     let before_occ = client.view().prediction.builds.judged_denied[Denied::Occupied.index()];
     let down_aim = client.aim([0.0, -1.0, 0.0]).expect("aims straight down at floor under own feet");
     assert_eq!(down_aim.hit, floor_voxel, "{name}: straight-down aim hits floor under feet");
     assert_eq!(down_aim.before, None, "{name}: aim_from filters own-box voxel while standing");
-    play_build_step(client, STILL, Build::Place { at: feet_voxel, block: placed, look: down_aim.look });
-    sent += 1;
+    sent += place_until_judged(client, Build::Place { at: feet_voxel, block: placed, look: down_aim.look });
     let after_builds = client.view().prediction.builds;
     assert_eq!(
         after_builds.judged_denied[Denied::Occupied.index()],
@@ -944,90 +969,98 @@ fn impaired_pillar_jump(client: &mut ScriptedClient, placed: MorkBlockId, name: 
         "{name}: placing inside own box must be predicted Denied(Occupied); builds={after_builds:?}"
     );
 
-    let clear_y = f64::from(vy + 1) * voxel() + 0.05;
-    let chain_clear_y = f64::from(vy + 2) * voxel() + 0.05;
-    let jump_in = MoveInput { jump: true, ..STILL };
     let mut chained = false;
     for _attempt in 0..MAX_ATTEMPTS {
-        // Wait for each fresh clock tick before inspecting predicted height and placing, so no
-        // server rebase can arrive between the height check and `play_build`'s pre-step judgement.
-        let mut placed_base = false;
-        for _ in 0..20 {
-            let heard = client.view().clock_tick;
-            client.pump_until("pillar jump tick", |v| v.clock_tick > heard);
-            check_drawn_impaired(client, "pillar jump");
-            if metres(&client.core().view().player.position)[1] >= clear_y {
-                let before_landed = client.core().view().prediction.builds.judged_landed;
-                let air_aim = client.aim([0.0, -1.0, 0.0]).expect("aims straight down at floor while airborne");
-                assert_eq!(
-                    air_aim.before,
-                    Some(feet_voxel),
-                    "{name}: airborne straight-down aim hits floor under feet"
-                );
-                let walked =
-                    client.play_build(STILL, Build::Place { at: feet_voxel, block: placed, look: air_aim.look });
-                check_drawn_impaired(client, "pillar place");
-                assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "{name}: pillar place was not sent");
-                sent += 1;
-                assert_eq!(
-                    client.core().view().prediction.builds.judged_landed,
-                    before_landed + 1,
-                    "{name}: airborne pillar place under oneself must be predicted Landed"
-                );
-                placed_base = true;
-                break;
-            }
-            let _ = client.play(jump_in);
-            check_drawn_impaired(client, "pillar jump");
+        chained = pillar_attempt(client, placed, name, &mut sent);
+        if chained {
+            break;
         }
-        assert!(placed_base, "{name}: pillar jump never cleared own feet voxel");
-
-        let mut chain_cleared = false;
-        let mut rolled_back = false;
-        for _ in 0..30 {
-            let heard = client.view().clock_tick;
-            client.pump_until("pillar chain jump tick", |v| v.clock_tick > heard);
-            check_drawn_impaired(client, "pillar chain jump");
-            if metres(&client.core().view().player.position)[1] >= chain_clear_y {
-                chain_cleared = true;
-                let down = client.aim([0.0, -1.0, 0.0]).expect("aims straight down while airborne");
-                if down.hit != feet_voxel {
-                    // Takeoff packet loss rolled `feet_voxel` back to AIR during the jump; settle and retry.
-                    assert_eq!(
-                        down.hit, floor_voxel,
-                        "{name}: expected takeoff-loss rollback to expose floor {floor_voxel:?}, got {:?}",
-                        down.hit
-                    );
-                    rolled_back = true;
-                    break;
-                }
-                let before_chain = client.core().view().prediction.builds.judged_landed;
-                let chain_place = aim_place(client, chain_voxel, feet_voxel, placed)
-                    .expect("airborne chain aim hits predicted pillar block's visible +y face");
-                let walked = client.play_build(STILL, chain_place);
-                check_drawn_impaired(client, "pillar chain place");
-                assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "{name}: pillar chain place was not sent");
-                sent += 1;
-                assert_eq!(
-                    client.core().view().prediction.builds.judged_landed,
-                    before_chain + 1,
-                    "{name}: chain place on predicted pillar must be predicted Landed"
-                );
-                chained = true;
-                break;
-            }
-            let _ = client.play(jump_in);
-            check_drawn_impaired(client, "pillar chain jump");
-        }
-        if rolled_back {
-            stop_and_settle(client);
-            continue;
-        }
-        assert!(chain_cleared, "{name}: pillar jump never cleared chain voxel above feet");
-        break;
+        // A jump the link spoiled: settle where the server says, and jump again from there.
+        stop_and_settle(client);
     }
     assert!(chained, "{name}: pillar jump + chain place did not succeed within {MAX_ATTEMPTS} attempts");
     sent
+}
+
+/// One jump of a pillar from where `client` stands: place under oneself, then chain-place on the predicted block.
+/// True if both were judged `Landed`; false if the link spoiled the jump, by a takeoff loss that rolled the pillar
+/// block back or by a part of the told window missing at a send, where prediction must abstain. Adds the builds
+/// sent to `sent`.
+fn pillar_attempt(client: &mut ScriptedClient, placed: MorkBlockId, name: &str, sent: &mut u64) -> bool {
+    let [vx, vy, vz] = voxel_of(&client.player().told_position);
+    let floor_voxel = VoxelPos::new(vx, vy - 1, vz);
+    let feet_voxel = VoxelPos::new(vx, vy, vz);
+    let chain_voxel = VoxelPos::new(vx, vy + 1, vz);
+    let clear_y = f64::from(vy + 1) * voxel() + 0.05;
+    let chain_clear_y = f64::from(vy + 2) * voxel() + 0.05;
+    let jump_in = MoveInput { jump: true, ..STILL };
+    // An earlier build still awaiting its answer could later pass for the base build's: start with none pending.
+    client.pump_until("no build pending before a pillar attempt", |v| v.prediction.pending_builds == 0);
+    // Wait for each fresh clock tick before inspecting predicted height and placing, so no
+    // server rebase can arrive between the height check and `play_build`'s pre-step judgement.
+    let mut placed_base = false;
+    let mut base_before = MorkBuildCounts::default();
+    for _ in 0..20 {
+        let heard = client.view().clock_tick;
+        client.pump_until("pillar jump tick", |v| v.clock_tick > heard);
+        check_drawn_impaired(client, "pillar jump");
+        if metres(&client.core().view().player.position)[1] >= clear_y {
+            let air_aim = client.aim([0.0, -1.0, 0.0]).expect("aims straight down at floor while airborne");
+            assert_eq!(air_aim.before, Some(feet_voxel), "{name}: airborne straight-down aim hits floor under feet");
+            *sent += 1;
+            base_before = client.core().view().prediction.builds;
+            let Some(judged) =
+                send_build(client, Build::Place { at: feet_voxel, block: placed, look: air_aim.look }, "pillar place")
+            else {
+                return false;
+            };
+            assert_eq!(judged.judged_landed, 1, "{name}: airborne pillar place under oneself must be predicted Landed");
+            placed_base = true;
+            break;
+        }
+        let _ = client.play(jump_in);
+        check_drawn_impaired(client, "pillar jump");
+    }
+    assert!(placed_base, "{name}: pillar jump never cleared own feet voxel");
+
+    for _ in 0..30 {
+        let heard = client.view().clock_tick;
+        client.pump_until("pillar chain jump tick", |v| v.clock_tick > heard);
+        check_drawn_impaired(client, "pillar chain jump");
+        if metres(&client.core().view().player.position)[1] >= chain_clear_y {
+            let down = client.aim([0.0, -1.0, 0.0]).expect("aims straight down while airborne");
+            if down.hit != feet_voxel {
+                // Takeoff packet loss rolled `feet_voxel` back to AIR during the jump: the base build, judged
+                // `Landed`, must have been answered as not landed (denied, unstored, dropped or refused) or
+                // rolled back since, or a vanished pillar is a prediction defect.
+                let since = client.core().view().prediction.builds.since(&base_before);
+                let answered_not_landed = since.outcomes_denied_total()
+                    + since.outcomes_unstored
+                    + since.outcomes_dropped
+                    + since.outcomes_refused;
+                assert!(
+                    since.rollbacks > 0 || answered_not_landed > 0,
+                    "{name}: the predicted pillar vanished with the base build neither answered as not landed nor \
+                     rolled back: {since:?}"
+                );
+                assert_eq!(
+                    down.hit, floor_voxel,
+                    "{name}: expected takeoff-loss rollback to expose floor {floor_voxel:?}, got {:?}",
+                    down.hit
+                );
+                return false;
+            }
+            let chain_place = aim_place(client, chain_voxel, feet_voxel, placed)
+                .expect("airborne chain aim hits predicted pillar block's visible +y face");
+            *sent += 1;
+            let Some(judged) = send_build(client, chain_place, "pillar chain place") else { return false };
+            assert_eq!(judged.judged_landed, 1, "{name}: chain place on predicted pillar must be predicted Landed");
+            return true;
+        }
+        let _ = client.play(jump_in);
+        check_drawn_impaired(client, "pillar chain jump");
+    }
+    panic!("{name}: pillar jump never cleared chain voxel above feet");
 }
 
 /// Both clients contest one shared voxel outside each other's grown box, then settle all chunks.
@@ -1071,15 +1104,26 @@ fn impaired_contested_place(
         }
     }
     let (b1, b2) = contested.expect("found shared contested voxel outside both grown boxes");
-    wait_fresh_tick_pair(client1, client2, "both impaired clients to reach a fresh clock tick for contested place");
+    // A part of the told window lost on the link leaves a build unjudged until the window is past it: wait, guarded,
+    // for fresh ticks of both with both sets complete, as the last pump left them.
+    let guard = HangGuard::start();
+    loop {
+        wait_fresh_tick_pair(client1, client2, "both impaired clients to reach a fresh clock tick for contested place");
+        if client1.told_complete() && client2.told_complete() {
+            break;
+        }
+        guard.check("both impaired clients to hold a complete told set for contested place");
+        std::thread::sleep(Duration::from_millis(2)); // wall: pace
+    }
+    // Nothing pumps from here to the sends: the counters are read from the core as the sends leave them.
     let before_contested = server.stats();
-    let b1_before = client1.view().prediction.builds;
-    let b2_before = client2.view().prediction.builds;
+    let b1_before = client1.core().view().prediction.builds;
+    let b2_before = client2.core().view().prediction.builds;
     let w1 = client1.play_build(STILL, b1);
     let w2 = client2.play_build(STILL, b2);
     assert_eq!((w1.outcome, w2.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
-    let d1 = client1.view().prediction.builds.since(&b1_before);
-    let d2 = client2.view().prediction.builds.since(&b2_before);
+    let d1 = client1.core().view().prediction.builds.since(&b1_before);
+    let d2 = client2.core().view().prediction.builds.since(&b2_before);
     assert_eq!(
         (d1.judged_landed, d2.judged_landed),
         (1, 1),

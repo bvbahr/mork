@@ -31,8 +31,10 @@ struct Field {
     /// When set, the contiguous heard version ahead of `version` (inflight/queued edits).
     heard: Option<u32>,
     others: Vec<(MorkHabitus, ActorState)>,
-    /// The newest frame held as many actors as a frame can.
-    full: bool,
+    /// How many ticks each of `others` was told before the newest tick, by position; none for an actor told in it.
+    silent: Vec<u64>,
+    /// The told set may have left an actor out.
+    incomplete: bool,
     /// Whether the replica has a shown slot for a chunk.
     has_slot: Cell<bool>,
     /// Extra block edits laid over the flat floor, latest winning.
@@ -53,7 +55,8 @@ impl Field {
             version: 0,
             heard: None,
             others: Vec::new(),
-            full: false,
+            silent: Vec::new(),
+            incomplete: false,
             has_slot: Cell::new(true),
             edits: Vec::new(),
             gap: Cell::new(false),
@@ -136,12 +139,16 @@ impl Terrain for Field {
 }
 
 impl Crowd for Field {
-    fn others(&self) -> impl Iterator<Item = (&MorkHabitus, &ActorState)> {
-        self.others.iter().map(|(habitus, state)| (habitus, state))
+    fn others(&self) -> impl Iterator<Item = Other<'_>> {
+        self.others.iter().enumerate().map(|(at, (habitus, state))| Other {
+            habitus,
+            state,
+            silent_ticks: self.silent.get(at).copied().unwrap_or(0),
+        })
     }
 
-    fn frame_full(&self) -> bool {
-        self.full
+    fn told_incomplete(&self) -> bool {
+        self.incomplete
     }
 }
 
@@ -482,7 +489,7 @@ fn the_staleness_is_counted_from_the_newest_frame_to_the_step_that_takes_the_bui
 fn a_placing_among_actors_that_may_not_all_be_known_is_not_guessed_and_a_break_is() {
     let (habitus, mut field) = (habitus(), Field::new());
     let rules = rules(&habitus);
-    field.full = true;
+    field.incomplete = true;
     let mut predictor = started(8, &field, &rules);
     send(&mut predictor, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
     send(&mut predictor, 2, S + 2, breaking([4, 7, 7]));
@@ -1444,7 +1451,7 @@ fn every_outcome_against_every_judgement_matrix() {
     // Part 3: all 5 outcomes against Judgement::Unjudged(Cause::FullFrame).
     {
         let mut field = Field::new();
-        field.full = true;
+        field.incomplete = true;
         let mut predictor = started(16, &field, &rules);
         for seq in 1..=5_u32 {
             send(&mut predictor, seq, S + u64::from(seq), placing([4, 8, 6], [4, 7, 6]));
@@ -1508,13 +1515,13 @@ fn every_unjudged_cause_is_counted_separately_and_writes_nothing() {
     assert!(!writes(&predictor, 3));
     field.others.clear();
 
-    // 4. Cause::FullFrame: newest Actors frame is full.
-    field.full = true;
+    // 4. Cause::FullFrame: the told set may have left an actor out.
+    field.incomplete = true;
     send(&mut predictor, 4, S + 4, placing([4, 8, 6], [4, 7, 6]));
     predictor.extend(S + 4, &rules, &field);
     assert_eq!(judgement(&predictor, 4), Some(Judgement::Unjudged(Cause::FullFrame)));
     assert!(!writes(&predictor, 4));
-    field.full = false;
+    field.incomplete = false;
 
     // 5. Cause::NoSlot: no free shown slot for chunk.
     field.has_slot.set(false);
@@ -1692,6 +1699,46 @@ fn a_gap_under_a_placed_entry_stalls_replay_with_missing_and_absent_chunk_drops_
     field.gone.push(voxel(target).chunk());
     predictor.leave(|c| field.chunk_held(c));
     assert_eq!(predictor.pending_builds(), 0, "entries leave when their chunk becomes Absent");
+}
+
+#[test]
+fn each_other_actor_is_as_uncertain_as_its_own_age_and_an_incomplete_told_set_is_not_guessed_at() {
+    let player_h = habitus();
+    let rules = rules(&player_h);
+    let mut field = Field::new();
+    // Told in the newest tick: past the reach of the 4 ticks the placing is after it, so the build is judged.
+    let remote = actor_at(2.5 + player_h.radius + 0.50, 3.25);
+    let place = placing([4, 8, 6], [4, 7, 6]);
+    field.others.push((player_h, remote));
+    let mut predictor = started(16, &field, &rules);
+    send(&mut predictor, 1, S + 4, place);
+    predictor.extend(S + 4, &rules, &field);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::Crowded)), "within 4 ticks' reach");
+    // The same actor, told no nearer than that, but a bystander the same distance told by a word long ago, and one
+    // told now: only the old one's reach grows with its age.
+    let mut far_off = Field::new();
+    let distant = actor_at(2.5 + player_h.radius + 1.60, 3.25);
+    far_off.others.push((player_h, distant));
+    let mut predictor = started(16, &far_off, &rules);
+    send(&mut predictor, 1, S + 4, place);
+    predictor.extend(S + 4, &rules, &far_off);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed), "told now, it cannot reach the voxel by then");
+    far_off.silent.push(60);
+    let mut predictor = started(16, &far_off, &rules);
+    send(&mut predictor, 1, S + 4, place);
+    predictor.extend(S + 4, &rules, &far_off);
+    assert_eq!(
+        judgement(&predictor, 1),
+        Some(Judgement::Unjudged(Cause::Crowded)),
+        "unheard for 60 ticks, it may have come that far"
+    );
+    // An incomplete or overloaded told set may have left anyone out.
+    far_off.silent.clear();
+    far_off.incomplete = true;
+    let mut predictor = started(16, &far_off, &rules);
+    send(&mut predictor, 1, S + 4, place);
+    predictor.extend(S + 4, &rules, &far_off);
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Unjudged(Cause::FullFrame)));
 }
 
 #[test]

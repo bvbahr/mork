@@ -2043,7 +2043,9 @@ mod dig {
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
-    fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
+    /// On a clean link it also waits for a complete told set, which a clean link judges every build by; on a lossy
+    /// one parts go missing, the wait runs long, and no judgement is asked of the link.
+    fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>, clean: bool) -> ChunkPos {
         client.stepping();
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
@@ -2055,6 +2057,10 @@ mod dig {
         // Wait for one Actors frame with the world held so the predictor seeds a replay cursor.
         let tick = client.view().player.tick;
         client.pump_until("a word after world start", |view| view.player.tick > tick);
+        // A build before the session's first window of ticks is heard is judged conservatively.
+        if clean {
+            client.pump_until_told_complete();
+        }
         centre
     }
 
@@ -2175,9 +2181,9 @@ mod dig {
         for client in &mut *clients {
             client.end_world();
         }
-        let centre = stand_and_follow(&mut clients[0], None);
+        let centre = stand_and_follow(&mut clients[0], None, clean);
         for client in &mut clients[1..] {
-            stand_and_follow(client, Some(centre));
+            stand_and_follow(client, Some(centre), clean);
         }
         let pre_columns: Vec<HashMap<_, _>> = clients
             .iter_mut()

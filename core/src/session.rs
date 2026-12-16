@@ -48,7 +48,6 @@ use std::sync::atomic::{
 
 use crate::actors::arena::Arena;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
-use crate::protocol::MAX_ACTORS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
@@ -95,10 +94,11 @@ pub const NO_PAGE: u32 = u32::MAX;
 /// A neighbour a mesh job has no chunk of: its voxels are what the column tops make of them. Also a
 /// column a light job has no record of, which it takes as open sky (`OPEN_TOPS`).
 pub const NO_SLOT: u32 = u32::MAX;
-/// The light slots a session holds: one for each actor the client lights, whether or not it draws it
-/// (D-KVS3DS6QHWFJRKUP). Those are the actors of a tick's part 0, with a slot to spare.
+/// The light slots a session holds, for the lit actors nearest the eye of the told set, whether or not the client
+/// draws them (D-KVS3DS6QHWFJRKUP). The count is the client's budget of carried lights, apart from how many actors a
+/// tick tells of; a slot is a bit of the ABI's 64-bit masks.
 pub const LIGHT_SLOTS: u32 = 31;
-const _: () = assert!(LIGHT_SLOTS as usize >= MAX_ACTORS, "a slot for every actor of part 0");
+const _: () = assert!(LIGHT_SLOTS <= u64::BITS, "a slot is a bit of the ABI's masks");
 /// The bytes of one of a light slot's buffers: a carried light's, at the block's alignment.
 pub const LIGHT_BUFFER_BYTES: usize = CARRIED_LIGHT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
 /// A light slot's buffers: the two its jobs write in turn, and the merged one.

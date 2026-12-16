@@ -402,6 +402,8 @@ fn prepare_hunt_pad(server: &Server, clients: &mut [ScriptedClient]) -> [i32; 3]
         *client = ScriptedClient::start(None);
         client.enter(server.local_addr());
         client.stepping();
+        // The told set lives in the session's block: a client that is asked what the server told holds one.
+        client.begin_world(&SPEC);
         stand_still(server, client);
     }
     [px, floor_y, pz]
