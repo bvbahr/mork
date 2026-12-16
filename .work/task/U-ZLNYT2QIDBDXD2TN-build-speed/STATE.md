@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -96,14 +96,16 @@ Variants, as cargo `--config` overrides on the same commit (wall / CPU):
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: stable Rust links x86_64 Linux binaries with rust-lld by default, so the linker is no cheap lever (inferred, not measured)
-- [ ] learning: mork-core's unit-test binary at opt-level 2 is the cold build's critical path (88 s of 117 s with full debug info)
-- [ ] backlog: a shared compiler cache for dependencies across worktrees, if new worktrees' cold builds matter
-- [ ] learning: in one measured run, opt-level 1 in mork-core and mork-server doubled the Rust tests' time and aborted night's join-before-night, so opt-level 2 is the floor D-RST3TMLDWCF77PJZ keeps
-- [ ] process: the build host had no MORK_SUITE_HOST and no CLAUDE.local.md naming the measuring host; the owner set it on 2026-12-16
+- [x] learning: stable Rust links x86_64 Linux binaries with rust-lld by default, so the linker is no cheap lever (inferred, not measured) → folded into L-FBDGKHULZJHTMU7T
+- [x] learning: mork-core's unit-test binary at opt-level 2 is the cold build's critical path (88 s of 117 s with full debug info) → L-FBDGKHULZJHTMU7T
+- [x] backlog: a shared compiler cache for dependencies across worktrees, if new worktrees' cold builds matter → B-36ITW6JEK5YXML4B
+- [x] learning: in one measured run, opt-level 1 in mork-core and mork-server doubled the Rust tests' time and aborted night's join-before-night, so opt-level 2 is the floor D-RST3TMLDWCF77PJZ keeps → L-RKKO2JQ3ORCVZRN6
+- [x] process: the build host had no MORK_SUITE_HOST and no CLAUDE.local.md naming the measuring host; the owner set it on 2026-12-16 → nothing further: the setting is the host's, in its own mise config
+- [x] perf: done: dev builds keep line tables (cold test build 117 s to 94 s, edits 10 s to 9 s, disk halved, test time unchanged); not done: mork-core's split (B-VSGIVGFTQQNB42VU), a shared dependency cache (B-36ITW6JEK5YXML4B); no gap left unrecorded
 
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
 - 2026-12-16 baseline and five variants measured; dev builds keep line tables only
 - 2026-12-16 measured suites on the measuring host: opt-level 1 rejected; review addressed
+- 2026-12-16 phase execute → finalize
