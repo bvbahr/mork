@@ -70,7 +70,16 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-Step 2a, the LOD derivation in DESIGN.md. The baseline of step 1 is in Evidence: D256 is over the 4 ms actors share (4.71 and 4.72 ms with the upload), so mesh LOD is the way down.
+Step 2a's code, as DESIGN.md's Mesh LOD settles it (D-R37EWRSJYI4E3JIJ):
+- the per-bone clustering in the core, with the bounded candidate search and the fallback to the original part;
+- the valid-input contract;
+- `world.actor_lod` in client content, validated and passed through `ContentFiles::place` to `Rigs::load` in both
+  passes;
+- the tests PLAN 2a names;
+- the block bytes at freeze.
+
+Then step 2b. It tests the design's geometry-dominated hypothesis of about 1.5 to 1.6 ms for D256, which is not a
+bound.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -84,6 +93,7 @@ Step 2a, the LOD derivation in DESIGN.md. The baseline of step 1 is in Evidence:
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: add the simplifier's and the validation's symbols to D-R37EWRSJYI4E3JIJ's refs once 2a's code exists
 
 ## Log
 - 2026-12-15 initialized
@@ -91,3 +101,16 @@ Step 2a, the LOD derivation in DESIGN.md. The baseline of step 1 is in Evidence:
 - 2026-12-15 phase initialize → execute
 - 2026-12-15 1a: a count per kind in the crowd's content
 - 2026-12-15 1b: night visit with carried lights; zombie-only workloads measured at D128 and D256, day and night (owner's call 2)
+- 2026-12-16 2a design: LOD derivation settled in DESIGN.md (per-bone vertex clustering at load, levels in client content), D-R37EWRSJYI4E3JIJ recorded. A throwaway measurement (meshoptimizer's simplifiers over the pinned meshes, not kept) chose clustering over edge collapse
+- 2026-12-16 2a design reviewed (adopt with changes), all eight findings applied:
+  - a bounded candidate search with a fallback to the original part;
+  - a valid-input and survivor contract, with its tests;
+  - the GPU estimate made a hypothesis, with 2b's separate counts;
+  - D-R37EWRSJYI4E3JIJ cut to why and refs;
+  - the switch distances provisional, judged in motion;
+  - the allocation path and an honest footprint;
+  - the determinism rationale corrected;
+  - the coarse-mesh claim dropped
+- 2026-12-16 2a design re-reviewed (adopt with two changes), both applied:
+  - degenerate source geometry is defined before the quadrics: zero-area triangles add no plane, and a zero-extent part is kept whole;
+  - a mixed-colour corner test is added
