@@ -87,6 +87,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- told tracer (step 5, 8ebe72a6) passed the owner's play on the clean and impaired demo servers; the stop counters are in told's Evidence; tracer note tracer-told.md.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -109,3 +110,4 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - 2026-12-15 slice/crowd-draw (U-OU57ZJ47QSKW2V25) opened in the depth slot, in execute; its step 1a starts on the defaults
 - 2026-12-15 owner answered the plan's calls (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): the defaults of C2 and calls 1, 3, 4, 5, 9, 10, 11 and 12; call 2 zombie-only; call 6 stair blocks (B-H2OKIPFGUELPROWL folded into slice 3 and dropped); call 7 no zombie climbs, bodies are climbable ground (D-5QXBUJ72AO4XZ4JQ, B-5KNTTHYPVXJ4CNQU, B-RMV4ODXLXYLFTNGH); call 8 bashing, blocks destroyed for reach, to survival-loop (D-3SOHCVQ423MB7P2D). Criteria, scope and PLAN.md settled except the points asked again on drive-calls/2026-12-16-followups: C3, zombie-corpse lifetime, player-corpse collision and dropping slice 4's wall-climbing test kind.
 - 2026-12-16 owner answered drive-calls/2026-12-16-followups: C3 yes (measure and decide in horde, build later; the owner leans toward predicting computer-controlled actors, so slice 7 measures other actors by controller and its verdict addresses predicting mobs); slice 4 drops the wall-climbing test kind; player corpses solid ground and every corpse on one lifetime (D-5QXBUJ72AO4XZ4JQ, D-HQ4LCC5R2F3YULII)
+- 2026-12-16 told tracer played and passed (drive-calls/2026-12-16-horde-play); tracer note tracer-told.md; B-FPSR2JNWHGAVWK66 and B-UTMPRMXBIGYPCOLT from the play
