@@ -1,0 +1,169 @@
+//! Navigation's module tests: no sim, a `Solids` laid out by hand and `movement::step` as the judge.
+
+mod fields;
+mod proof;
+mod sizing;
+
+use mork_core::actors::position::MorkPosition;
+use mork_core::content::{MorkFlight, MorkHabitus, SharedContent};
+use mork_core::movement::{SKIN, Solids};
+use mork_core::world::ChunkPos;
+use mork_core::world::coords::{EDGE, VOXEL_METRES};
+
+use super::{BodyClass, Cell, CellRef, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
+
+/// The layer a flat scene's ground rests a body at: the first one over the floor's solid voxels.
+pub(super) const GROUND: i32 = 4;
+
+/// The height of that layer's start, in metres.
+pub(super) const GROUND_METRES: f32 = 2.0;
+
+/// Voxels given as boxes of solid, in world voxel coordinates. Anything outside every box is air, so a
+/// scene is laid out with a floor wide enough for the chunks a test builds.
+pub(super) struct Scene {
+    boxes: Vec<([i32; 3], [i32; 3])>,
+}
+
+impl Solids for Scene {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        self.boxes.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
+    }
+}
+
+impl Scene {
+    /// A floor, solid below `GROUND`, over every place a test builds.
+    pub(super) fn flat() -> Self {
+        Self { boxes: vec![([-64, -64, -64], [95, GROUND - 1, 95])] }
+    }
+
+    /// Solid voxels from `low` to `high`, both included.
+    pub(super) fn with(mut self, low: [i32; 3], high: [i32; 3]) -> Self {
+        self.boxes.push((low, high));
+        self
+    }
+
+    /// A scene of floors at the given layers only, each one voxel thick.
+    pub(super) fn solid_layers(layers: &[i32]) -> Self {
+        Self { boxes: layers.iter().map(|&y| ([-64, y, -64], [95, y, 95])).collect() }
+    }
+}
+
+/// The habitus of `mork.bestiary:zombie_1`, as the demo set's content gives it.
+pub(super) fn zombie() -> MorkHabitus {
+    let folder = mork_test_support::content::compiled("demo-zombie");
+    let shared = SharedContent::load(&folder).expect("the demo set loads");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the demo set has zombie_1");
+    *shared.actors().habitus_table().of(kind).expect("a kind of the set")
+}
+
+pub(super) const COSTS: EdgeCosts = EdgeCosts { walk: 10, diagonal: 20, rise: 5, drop: 5 };
+
+/// The zombie's body class: its box and step from content, a drop of up to three blocks (1.5 m).
+pub(super) fn zombie_class() -> BodyClass {
+    BodyClass { habitus: zombie(), drop_limit_m: 1.5, costs: COSTS }
+}
+
+/// A habitus that no mechanism but walking reads, for the tests that set sizes of their own.
+pub(super) fn habitus_of(radius: f32, height: f32, step_height: f32) -> MorkHabitus {
+    MorkHabitus {
+        radius,
+        height,
+        step_height,
+        flight: MorkFlight::default(),
+        fly_through: MorkFlight::default(),
+        ..zombie()
+    }
+}
+
+/// The chunks a test holds, as residency's places: each chunk's slot is its place in the list.
+pub(super) struct Grid {
+    chunks: Vec<ChunkPos>,
+}
+
+impl Grid {
+    /// The chunks `x` by `y` by `z` from the origin.
+    pub(super) fn of(extent: [i32; 3]) -> Self {
+        let mut chunks = Vec::new();
+        for y in 0..extent[1] {
+            for z in 0..extent[2] {
+                for x in 0..extent[0] {
+                    chunks.push(ChunkPos::new(x, y, z));
+                }
+            }
+        }
+        Self { chunks }
+    }
+
+    pub(super) fn chunks(&self) -> &[ChunkPos] {
+        &self.chunks
+    }
+
+    pub(super) fn field_box(extent: [i32; 3]) -> FieldBox {
+        FieldBox { origin: ChunkPos::new(0, 0, 0), extent }
+    }
+}
+
+impl Places for Grid {
+    fn slot(&self, chunk: ChunkPos) -> Option<usize> {
+        self.chunks.iter().position(|&held| held == chunk)
+    }
+}
+
+/// A pool with every graph of `grid` built, whatever the work.
+pub(super) fn built(class: BodyClass, grid: &Grid, scene: &Scene) -> GraphPool {
+    let mut pool = GraphPool::new(class, grid.chunks().len());
+    for (slot, &chunk) in grid.chunks().iter().enumerate() {
+        pool.assign(slot, chunk);
+        let mut budget = u32::MAX;
+        pool.step(slot, scene, &mut budget);
+    }
+    pool
+}
+
+/// The cell at world voxel column (`x`, `z`) resting at world layer `layer`, in the chunk of `grid` that has it.
+pub(super) fn cell_at(x: i32, z: i32, layer: i32) -> CellRef {
+    let edge = i32::try_from(EDGE).expect("an edge");
+    CellRef {
+        chunk: ChunkPos::new(x.div_euclid(edge), layer.div_euclid(edge), z.div_euclid(edge)),
+        column: u8::try_from(z.rem_euclid(edge) * edge + x.rem_euclid(edge)).expect("a column"),
+        rest: u8::try_from(layer.rem_euclid(edge)).expect("a layer"),
+    }
+}
+
+/// A field of `grid` for `goal`, built in one go.
+pub(super) fn field_for(
+    class: &BodyClass,
+    pool: &mut GraphPool,
+    grid: &Grid,
+    scene: &Scene,
+    extent: [i32; 3],
+    goal: CellRef,
+) -> Field {
+    let places = usize::try_from(extent.iter().product::<i32>()).expect("places");
+    let mut build = FieldBuild::new(class, places);
+    let mut field = Field::new(class, places);
+    build.start(Grid::field_box(extent), goal).expect("the goal is in the box");
+    let mut budget = u32::MAX;
+    assert_eq!(build.advance(pool, grid, scene, &mut budget), Progress::Done);
+    build.finish_into(&mut field);
+    field
+}
+
+/// The cost from the cell at world column (`x`, `z`) resting at world layer `layer`; `None` where it is no cell.
+pub(super) fn cost_from(field: &Field, pool: &GraphPool, grid: &Grid, x: i32, z: i32, layer: i32) -> Option<u32> {
+    let at = cell_at(x, z, layer);
+    let slot = grid.slot(at.chunk)?;
+    let level = pool.level_of(slot, usize::from(at.column), at.rest)?;
+    Some(field.cost(at.chunk, usize::from(at.column), level))
+}
+
+/// The anchor of a cell, as a position: where `movement::step` is asked to stand and to arrive.
+pub(super) fn anchor(chunk: ChunkPos, column: usize, cell: &Cell) -> MorkPosition {
+    let edge = EDGE;
+    #[allow(clippy::cast_precision_loss, reason = "a column of a chunk")]
+    let centre = |index: usize| (index as f32 + 0.5) * VOXEL_METRES;
+    MorkPosition {
+        chunk: [chunk.x, chunk.y, chunk.z],
+        offset: [centre(column % edge), f32::from(cell.rest) * VOXEL_METRES + SKIN, centre(column / edge)],
+    }
+}

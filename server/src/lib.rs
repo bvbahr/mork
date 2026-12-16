@@ -21,6 +21,10 @@ mod generation;
 mod lane;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod mobs;
+// Nothing in the sim reads it yet: step 1b of slice/flow wires it into the tick.
+#[allow(dead_code, unused_imports)]
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod nav;
 pub mod operator;
 mod pacer;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

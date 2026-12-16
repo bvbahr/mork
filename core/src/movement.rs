@@ -22,7 +22,7 @@ use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
-const SKIN: f32 = 1e-3;
+pub const SKIN: f32 = 1e-3;
 
 /// The `MoveInput` axis value of full strength: `forward` and `strafe` run from `-FULL_INPUT` to
 /// `FULL_INPUT`, and a brain that asks for the kind's whole speed ahead sets `forward` to it. One
@@ -175,8 +175,9 @@ pub fn pitch_radians(pitch: i16) -> f32 {
 }
 
 /// An actor's collider: its box, in a frame whose origin is its chunk's low corner: `position` is where it stands,
-/// in metres, and may lie outside the chunk while a step is worked out.
-struct Collider<'a, S> {
+/// in metres, and may lie outside the chunk while a step is worked out. Public so that whatever plans a move
+/// asks the box the step itself collides with, never a copy of it (the server's navigation).
+pub struct Collider<'a, S> {
     solids: &'a S,
     /// World voxel coordinates of the frame's origin.
     origin: [i32; 3],
@@ -186,7 +187,8 @@ struct Collider<'a, S> {
 
 impl<'a, S: Solids> Collider<'a, S> {
     /// The collider of an actor of `habitus` in `chunk`, in the voxels `solids` describes.
-    fn of(habitus: &MorkHabitus, chunk: [i32; 3], solids: &'a S) -> Self {
+    #[must_use]
+    pub fn of(habitus: &MorkHabitus, chunk: [i32; 3], solids: &'a S) -> Self {
         let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
         Self { solids, origin: chunk.map(|c| c.wrapping_mul(edge)), radius: habitus.radius, height: habitus.height }
     }
@@ -223,14 +225,15 @@ impl<S: Solids> Collider<'_, S> {
     }
 
     /// Whether the box at `position` overlaps any solid voxel.
-    fn overlaps(&self, position: [f32; 3]) -> bool {
+    #[must_use]
+    pub fn overlaps(&self, position: [f32; 3]) -> bool {
         let (below, above) = self.reach(Y);
         Self::layers(position[Y] - below, position[Y] + above).any(|layer| self.blocked_at(position, Y, layer))
     }
 
     /// Moves along `axis` by `delta` metres from `position`, stopping at the first solid face;
     /// whether it was stopped.
-    fn slide(&self, position: &mut [f32; 3], axis: usize, delta: f32) -> bool {
+    pub fn slide(&self, position: &mut [f32; 3], axis: usize, delta: f32) -> bool {
         if delta == 0.0 {
             return false;
         }
@@ -262,7 +265,7 @@ impl<S: Solids> Collider<'_, S> {
     }
 
     /// Moves along a horizontal `axis`, climbing a ledge no higher than `step` if one is in the way.
-    fn walk(&self, position: &mut [f32; 3], axis: usize, delta: f32, step: Option<f32>) -> bool {
+    pub fn walk(&self, position: &mut [f32; 3], axis: usize, delta: f32, step: Option<f32>) -> bool {
         let before = *position;
         if !self.slide(position, axis, delta) {
             return false;

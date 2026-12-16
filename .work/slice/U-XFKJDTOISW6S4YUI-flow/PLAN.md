@@ -20,7 +20,7 @@ and differ only in the `navigation` entry. The existing `mork.test:hunter` keeps
 **Tracer (1a to 1c):** one wall course across a chunk boundary through a generated building's two-voxel doorway, no
 stairs, playable on the demo. About eleven working days (STATE.md, Appetite). Hearing (1d) follows the tracer's play.
 
-- [ ] 1a. **The nav module, proven against movement.**
+- [x] 1a. **The nav module, proven against movement.**
   - What it builds: `server/src/nav`, over a `Solids` reader and movement's collider queries. It holds body classes,
     a chunk's graph for a class (anchors, directed transitions, cross-face edges), the flow field built backwards
     under a work budget from a goal snapshot, the bucket queue, and `NavSizing`, all in fixed slabs. No regions yet.

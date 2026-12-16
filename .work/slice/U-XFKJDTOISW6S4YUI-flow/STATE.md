@@ -107,6 +107,45 @@ Owner questions, on the next sheet (recommendation first):
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+Step 1a, `server/src/nav` (module tests only, `cargo test -p mork-server --lib nav::`, 24 tests; the figures are
+after astra's review round, which fixed the queue ring, the diagonal's lift, sizing's overflow checks and the proofs):
+- Against movement (`nav/tests/proof.rs`), zombie_1's box and step from the compiled demo content, and a drop limit
+  of 1.5 m that is a test constant (`nav/tests.rs`), not yet loaded from content. The window is 20 x 20 columns over
+  two by two places and two chunk layers; every admitted edge of every cell is walked anchor to anchor by
+  `movement::step` (an edge whose target place is not held fails the proof), and no straight edge to a cell of the
+  target column, in any held chunk layer, by absolute height, is walked.
+  - floor: 400 cells, 3200 edges admitted, all walked, none refused;
+  - one-block rise: 3200 admitted, rises and drops both walked; two-block wall: 3140 admitted, 20 refused, none climbed;
+  - doorways 1, 2 and 3 voxels wide: 2960, 2946, 2936 admitted (40, 46, 44 refused); no cell on the floor in a gap of
+    one or two, and one in the middle of a gap of three;
+  - pillar 3128 admitted, 12 refused; inside corner 2934, 42 (corners are cut only where the box clears them);
+  - whole-block staircases, up and down: 1 wide 3108 (17 refused), 3 wide 3096 (19), 3 wide with two-voxel treads 3048
+    (29); a turning staircase 3033 (30);
+  - drops of two and three blocks (the 1.5 m limit): 3140 admitted, 60 drops, no rise; four blocks: 3080 admitted,
+    no drop, the cell at x = 16 resting on the platform's edge (rest 8) has no edge to x = 17 (rest 4), and none
+    comes back up;
+  - a rise and a drop of a layer across a chunk face and a chunk layer at once (rest 15 of one place to rest 0 of the
+    place over and next to it, and back): 3200 admitted, 60 rises, 60 drops, each walked;
+  - a corner with a block at one side and a stack of two at the other: both straight edges are admitted, the diagonal
+    that would lift twice in one sample is not (9 refused, each not walked).
+- Fields (`nav/tests/fields.rs`): a drop is followed down and never offered up, and past the limit neither way; the
+  cheaper route wins where the shorter costs more (280 against 160 with the ridge's rise and drop costs 100 and 30);
+  a straight step dearer than a diagonal one (30 against 10) is settled in order, against distances worked by hand,
+  and the same over budget splits; the field is the same over two builds and over budget splits of u32::MAX, 1, 7
+  and 500. A goal that changes on every tick, one work unit a tick, over one place: six builds complete, each in
+  more than a thousand ticks, each field's goal is the one its build started with, and its costs equal an
+  independent whole build's for that goal (no stale slab). Which goal the pursuit starts a build on is 1b's.
+- Sizing (`nav/tests/sizing.rs`): a fixture with four floors in a column (the most cells a column holds) builds every
+  graph, and four fields reach each cell once, in the slabs `NavSizing` counted. Eight distinct classes, each with
+  saturated graphs, its build slab and all four field slots complete at once: the summed allocated bytes equal
+  `NavSizing::bytes()`, class by class and together. A world past a bound (nine classes, a drop limit or step of a
+  chunk, costs that could overflow, a straight or diagonal step of nothing, no fields or an empty box) is refused at
+  load; so is arithmetic that overflows (a box of exactly 2^64 places, places past an i32, cells past a u32, graph
+  bytes, field bytes and their sum), before anything is made; a field is not started for a box or goal it was not
+  sized for, nor for a box whose places overflow.
+- Footprint at the demo's defaults (zombie_1 as the one class, 8 players, field box 5 x 5 x 5 places, 1000 places
+  resident): graph 10,520 B a place (10.5 MB in all); a field 512,000 B (4.1 MB for 8); the build's queue and cursor
+  1,536,104 B; 16.2 MB together.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -117,12 +156,20 @@ Owner questions, on the next sheet (recommendation first):
 -->
 - [ ] decision: navigation's shape: graphs per held chunk and body class built on demand from movement's own box, directed edges, regions and portals, cell fields per remembered goal place and class, shared by the pursuers of one goal from a bounded pool of slots per class, built backwards from a goal snapshot in a build slab under a per-tick work budget and adopted by the build's cohort (DESIGN.md)
 - [ ] decision: a stair block is four palette ids, one per facing, expanded at load; movement reads voxel shapes, not solidity (DESIGN.md)
-- [ ] perf: to be written at finalize
+- [ ] decision: the generated buildings' doors are two voxels wide (`core/src/world/worldgen.rs`), and movement walks them off-centre, but the graph's anchors are column centres where the 0.7 m box needs three clear columns, so the graph has no cell in the door and no route through it. 1a's soundness holds (the graph misses routes, never invents them). Proof: `movement_passes_a_gap_of_two_voxels_that_the_graph_has_no_cell_in`. Off-centre anchors are 1b's first piece, as astra recommends, keeping the real collider and the generated doors (a player-built opening of two is as routable as a generated one): a deterministic horizontal offset for a constrained anchor, used in transition sweeps, goal lookup and steering, with the slab bound and the movement fixtures re-proved, and a two-voxel doorway across a chunk face. Widening doors or changing the body is the owner's call
+- [ ] learning: nav names no seat: `NavLimits.fields` sizes the per-class field pool, whose policy 1b sets
+- [ ] learning: the bucket queue is an intrusive doubly linked list per cost bucket (next and prev per cell, 8 B), not the design's 8 entries a cell; a ring of `max_edge_cost + 1` buckets, where the dearest edge is the dearer of a straight and a diagonal step plus the dearer of a rise and a drop (zero steps are refused at load)
+- [ ] learning: an edge stores the target's rest layer and chunk-layer offset (-1..=1), not a level index; a cell hangs over a ledge where its footprint rests on the highest support under the 3 x 3 columns
+- [ ] learning: one build slab per class, not one shared, as classes' cell counts differ
+- [ ] learning: `movement::Collider` is now public (and `SKIN`), so that whatever plans a move asks the box the step collides with
+- [ ] perf: 1a done: graph builds and field relaxation are counted in work units (one per column scanned, per transition tested, per direction's predecessors read) and resume under any budget; the footprint at the demo defaults is measured above; nothing is timed. Not done: time per unit, the budget's setting from content, the allocation test (1b), regions.
 
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 purpose, scope, criteria, design and plan drafted for review
 - 2026-12-16 review round 1 (fix first) taken: transitions from movement's box, directed fields, residency in the tracer, the pursuit question gating 1b, the stair gate, tighter courses, one sizing description, a shorter tracer
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 step 1a done: the nav module proven against movement, fields and sizing tested; the two-voxel door has no cell (Harvest)
+- 2026-12-16 1a review round 1 fixed: queue ring, diagonal lift, sizing overflow, cross-layer movement proof, moving-goal and saturation tests
 - 2026-12-16 the owner answered drive-calls/2026-12-16-flow: player-stairs content-only; unseen-pursuit last-seen, with 'but it will listen (and in future: use other senses like smell) to re-acquire'
 - 2026-12-16 planning pass for the rulings and 1a's review: fields keyed by remembered goal places from a bounded pool per class; off-centre anchors first in 1b (doorway, the lead's call); hearing to re-acquire as step 1d; a player's place of a stair refused; appetite re-estimated
