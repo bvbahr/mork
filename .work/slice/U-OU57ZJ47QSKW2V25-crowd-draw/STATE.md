@@ -116,6 +116,7 @@ the parts kept whole by the fallback add to it.
   `crowd-d256` (the zombie workload, 256 drawn, by day, one run each), actors-pump thread cpu, ms: p50 1.23 to 1.02, p95 1.94 to 1.36, p99 2.43 to 2.00 (upper bound 2.46 to 2.02), max 2.53 to 2.81; frame cpu p99 4.07 to 3.65; gpu p99 unchanged (5.50). The max is one frame of 3,325 and rose, as the spikes step 4 takes (no cause was sought here): it stays under the 3 ms system limit by 0.19 ms, where it had 0.47. The after-idle bench pace (the clock the budget is judged at) at 256: p50 2,272 to 1,999 us, p99 2,344 to 2,069, 4 over 3 ms before and 2 after.
 
   Tried and dropped, each measured alone against the same hash and not better than the run's noise: reading only the extents' bones' chains for the ground fit (ground fit 54 to 43 us but the final forward kinematics 38 to 58, net nothing); `x.fract()` for the two `% 1.0` wraps of a clip's cursor (sample 77 to 79 us). Left: a slerp's acos and its first sin depend only on the two frames and the bone (about 22 % of the clips' slerps take the trig path, 4 libm calls each, most of the sampling), so storing them per frame pair at load would halve the sampling's trig, about 7 % of a pump, at the price of a table in the block and the loaders.
+- 3a merged 2c2c7dd7 (review merge-ready after two lows fixed), main CI 49855396228; merged gate suite 99 s of 151; bundle 67.2 MB packed
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
