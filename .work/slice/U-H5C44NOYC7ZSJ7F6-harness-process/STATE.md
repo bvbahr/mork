@@ -134,3 +134,4 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 - 2026-12-15 S7b merged as 071ffa20 (merge 1 since review 57) and closed; S7 done, S8 is next
 - 2026-12-15 owner ruled finish-s9 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): S9 runs after S8, its checks of suite and build times against the agreed limits and of the records, and then the slice closes; it is not suspended with verification outstanding
 - 2026-12-16 integrate-command closed: mise run integrate takes the lead's steps after a merge on main (D-2WDMCXIM4XU4YTE6; B-O3COAKVNM4HHQ4AX for the agent branch it leaves)
+- 2026-12-16 owner (sheet 2026-12-16-lead-trial, ci-budget = keep): CI's 105 s budget stays, with no automatic retry; timing-only failures are judged by hand. Owner: "the point is to catch outliers and not 'just add a test' mentality"
