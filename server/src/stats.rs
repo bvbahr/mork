@@ -235,6 +235,22 @@ impl ServerStats {
     pub fn denials(&self) -> impl Iterator<Item = (Denied, u64)> + '_ {
         Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
     }
+
+    /// The mobs' stepping and the actors told, as the stop's lines give them.
+    fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "mobs: hunting {} stalled {} mob-ticks", self.mobs_hunting, self.mobs_stalled)?;
+        writeln!(
+            f,
+            "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {}",
+            self.actors_datagrams,
+            self.actors_parts,
+            self.actors_in_interest,
+            self.actors_told,
+            self.actors_untold,
+            self.actors_exhausted,
+            self.actors_shed
+        )
+    }
 }
 
 /// What a tick of the actors told one client came to: the actors within its interest, those in its told set, the
@@ -725,6 +741,7 @@ impl std::fmt::Display for ServerStats {
             self.inputs_late, self.inputs_refused, self.modes_denied
         )?;
         writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
+        self.fmt_actors(f)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}; spawns held {}",
