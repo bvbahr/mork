@@ -47,8 +47,11 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 ## Next
 The owner plays the set `horde-tick-bbr` on the impaired server (a fresh data folder, as the horde is placed only in
 a new world) beside `demo-horde`, and judges whether the zombies and other players, and the shown clock, move more
-steadily (Evidence, "The tick first and BBR"). The trial does nothing for late inputs and corrections: those wait on
-the lead rule (sheet drive-calls/2026-12-16-lead-rule.ask.json) or on redundant input datagrams (Harvest).
+steadily (Evidence, "The tick first and BBR"). That play waits on the demo's update to main, the owner's to allow.
+The trial does nothing for late inputs and corrections. For those the owner chose to try an adaptive lead
+(drive-calls/2026-12-16-lead-rule, `adaptive`): the server reports how early or late inputs arrive and the client
+adjusts its extra lead gradually within limits, today's default kept until the trial holds on changing links as well
+as steady ones. It is a depth unit of its own under told, planned when a depth slot frees, behind the frontier.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -419,3 +422,4 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
   190, 159), too few rounds for a cause (Evidence)
 - 2026-12-16 review r1 (astra) fixes: late-input claims, packet wording, the sim test observes the early wake
 - 2026-12-16 the trial took a passing measured suite run at 64d078a7 (146 s of 151 s); step lines in Evidence
+- 2026-12-16 the owner answered drive-calls/2026-12-16-lead-rule: adaptive (try adapting the extra lead to the link; today's default kept until it holds)
