@@ -47,10 +47,10 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 ## Next
 This branch merges as is: the content margin, default 0, plus the `horde-lead-trial` set. D-3DHMLFXBHQKGS7FD stays as
 it is, the lead derived. After it, in this order:
-1. Measure input-stream head-of-line blocking directly: quinn-proto's `got stream frame` trace of the server's input
-   stream, the holes and the inputs held behind them, correlated with lateness and corrections. On the clean and
-   impaired links, margins 0 and 4, full pace included. This is the "check further" the owner chose, and the study's
-   corrected first idea (shelf yojimbo-study/yojimbo-study.md).
+1. Done (Evidence, "Head-of-line blocking"): blocking is demonstrated; in the steady state on the impaired link at
+   margin 0 it holds 71 % of the late inputs. The stream and the longer lead stay as the demonstrated remedy for this
+   link; the permanent lead rule is the owner's. Redundant input datagrams (the study's rank 3, which revisits
+   D-NQZOY45L24TQMRQ7 and D-Y44D3GMEBBFV7MLS) wait unless that lead proves insufficient or too costly.
 2. A playable trial of early Tick plus server-side BBR, compared with Cubic (the branch
    `task/impaired-own-feel-clock-carriers` holds the early Tick).
 3. The owner's remark that movement looks jagged while walking, which may be the own-pose corrections rather than the
@@ -175,6 +175,88 @@ stated. The records hold only whole-suite figures: 119–122 s on CI and 97 s on
 100 s unmeasured (crowd-draw). The set adds one more content build and validation to that step; its share of the 29 s
 is not known without a measured run of main for the step.
 
+**Head-of-line blocking of the input stream** (the study's "cheaper experiment", yojimbo-study 2.1). Built from
+f880ed76 with a temporary trace (not committed; it adds a tracing-core subscriber and seven event probes at the points
+below, and the figures are those of this build's unmeasured runs on a loaded build host). Server: quinn-proto's
+`got stream frame` events (stream, offset, length) with a wall-clock stamp, kept for the client's input stream only;
+a line when `Inputs::next` returns an input (with quinn's path statistics: smoothed RTT, congestion window,
+congestion events, lost packets), when `carry_inputs` pushes it (and whether the ring pushed back), and when
+`Sim::take_inputs` begins a tick and pops each input (with `Pilot::receive`'s verdict). Client: a line when the
+input is stamped (stamp, heard clock, lead, smoothed RTT), when its 48 bytes are written to the stream (offset, with
+the path statistics) and at each replay correction (metres). Same host, so one clock. The headless client runs
+as in the trial: demo-horde (margin 0) and `horde-lead-trial` (margin 4), `--hold forward,turn-left --settle`,
+1800 ticks after settling, pace 0.3 and 1.0, clean link and 50 ms with 2 % at each end (client seed r, server seed
+100 + r), rounds 1 to 3, two runs at a time: 24 runs, none cut. What changed from the study: frames come from the
+server's trace alone and the client's write times were added, to separate a delay before the write from a delay
+after it. Lateness is the server's `Received::Late` verdict (`Pilot::receive`: stamp before the tick being taken; the
+late counts below are the server's and reconcile with the classes). For attribution the deadline proxy is entry to
+`take_inputs` on the stamped tick; the drain of the ring can still pop an input that arrives after that entry, so the
+proxy is a measurement boundary, not the verdict. A blocked late input was complete by that boundary while its
+contiguous stream prefix was not.
+
+Per input, `arrived` is when the last of its 48 bytes first reached the server and `readable` when the contiguous
+prefix first covered it; a hole is an interval in which bytes beyond the prefix are present, and an input is held
+when `readable` is after `arrived`. Each late input falls in the first class that fits: held behind a hole (complete
+by the proxy, prefix not); other (complete and in the prefix by the proxy, still late); client send (complete after
+the proxy, claim to write over 5 ms); own bytes delayed (complete after the proxy, arrival more than the link's
+nominal one-way delay plus 5 ms after the write: 50 ms on the impaired link, 0 on the clean one); stale clock (none of
+those, and the heard clock older than that one-way delay by over 5 ms at the claim); and the rest. This tests delay,
+not loss: the trace does not see which packet carried an input. Per run, whole run (the first ~40 inputs included), the
+impaired link (50 ms, 2 % at each end), rounds 1 / 2 / 3:
+
+| margin, pace | late | held behind a hole | own bytes delayed | client send | stale clock | other | holes | held | held past deadline | wait p50 / p99 ms | corr. > 1 cm | in a hole's window |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0, 0.3 | 137 / 204 / 138 | 90 / 127 / 83 | 42 / 52 / 43 | 2 / 4 / 8 | 3 / 20 / 4 | 0 / 1 / 0 | 33 / 45 / 30 | 108 / 155 / 100 | 90 / 128 / 84 | 68 / 103, 69 / 197, 68 / 106 | 69 / 103 / 75 | 68 / 97 / 71 |
+| 0, 1.0 | 147 / 176 / 151 | 95 / 119 / 90 | 42 / 49 / 47 | 5 / 4 / 8 | 5 / 4 / 5 | 0 / 0 / 1 | 33 / 41 / 31 | 114 / 144 / 110 | 96 / 120 / 91 | 68 / 205, 68 / 197, 69 / 105 | 128 / 153 / 125 | 123 / 151 / 119 |
+| 4, 0.3 | 5 / 4 / 3 | 0 / 0 / 0 | 4 / 3 / 3 | 1 / 1 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 31 / 43 / 31 | 107 / 146 / 109 | 0 / 0 / 0 | 69 / 128, 68 / 107, 68 / 108 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 4, 1.0 | 2 / 7 / 4 | 0 / 3 / 0 | 2 / 4 / 4 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 32 / 41 / 33 | 111 / 150 / 108 | 0 / 3 / 0 | 69 / 104, 68 / 188, 68 / 105 | 1 / 4 / 3 | 1 / 4 / 3 |
+
+Clean link, whole runs: margin 0 has 32 to 37 late (client send 29 to 36, stale clock 1 to 2, other 0 to 1; steady
+state 0 or 1), no hole, no held input, 0 to 2 corrections over 1 cm; margin 4 has none of any.
+
+A hole's window is from 50 ms before it opened to 150 ms after it closed (a correction reaches the client one way
+after the tick that caused it). The union of the windows, clipped to the interval from the first write to the last,
+covers 15 to 16 % of it: at margin 0, 63.2 s of 393.2 s whole runs (16.1 %) and 60.8 s of 368.8 s steady state
+(16.5 %). Read from the tables (steady state means inputs from the 60th, impaired link, margin 0, both paces, six
+runs, unless said):
+
+- **Blocking is demonstrated.** 594 of the 834 late inputs (71 %; 604 of 953, 63 %, over whole runs) were complete at
+  the server before their stamped tick's take and readable only after it, held behind an earlier missing byte. They
+  were complete a median 29.7 ms before the boundary (p10 26.5, p90 30.9, pooled over the 594). Another 221 (26.5 %)
+  arrived after the deadline and more than 55 ms after their write, consistent with delayed delivery or
+  retransmission; 4 were delayed before the write, 14 had unusually old heard-clock stamps under the analysis
+  threshold, and 1 fell outside those categories.
+- Hole durations are consistent with quinn's loss-recovery timing: p50 102 ms, p90 104, longest 237 ms, about one
+  round trip. A hole holds 3.4 inputs on average (353 held behind 103 holes, pace 0.3), the held ones waiting 68 ms
+  at the median and 103 to 205 ms at p99. A run's mean is 34 holes against 45 upstream packets the client's quinn
+  declared lost.
+- **The longer lead hides the blocking, it does not remove it.** At margin 4 the holes, the held inputs and their waits
+  are the same (107 to 150 held per run, p50 68 ms), but none stays held past its deadline except 3 inputs in one run
+  (a hole of 220 ms). What remains late is mostly inputs whose own bytes were delayed (2 to 4 a run). Corrections over
+  1 cm fall from 69 to 153 a run to 0 to 4. Pace leaves the holes as they are; full pace turns the same late inputs
+  into more corrections (125 to 153 against 69 to 103 at margin 0).
+- **Corrections coincide with the holes.** 629 of the 653 corrections over 1 cm at margin 0 (96 %; 616 of 628, 98 %,
+  steady state) fall in a hole's window, which covers about 16 % of the time. That is a strong temporal association,
+  not proof that each correction was caused by blocking rather than by the delayed input itself.
+- **Sending and congestion.** Most steady-state writes and arrivals were prompt; this trace does not isolate transport
+  queuing. The claim to the write is 25 us at the median, 4.9 ms at p99 and 21 ms at most; an input arrives a median
+  51.3 ms after its write on the impaired link (p95 52.2), and those later are the delayed ones (p99 187 ms). The trace
+  marks the completion of the write call, not the packet's departure. No input was pushed back by the server's ring
+  (input pushbacks 0 in every run). The lead is 4 ticks at 103 ms of smoothed RTT (8 at margin 4; 1 and 5 on the
+  clean link). The client's quinn counted a run's mean of 41 congestion events and 45 lost packets, the server's
+  downstream path 43 to 51 and 76 to 82.
+- **Start-up.** Start-up also produces late inputs without imposed loss. On the clean link at margin 0, many early
+  inputs spend one or two ticks (33 to 65 ms) between enqueue and completion of the stream write: 29 to 36 of the 32 to
+  37 late inputs of a run, none of them with an imposed loss. On the impaired margin-0 runs the start-up accounts for
+  13, 24, 27 (pace 0.3) and 22, 11, 22 (pace 1.0) of the late inputs, those before the 60th, not all of them
+  attributable to the writer. Investigate command service and write delays during visit loading; the wake-up
+  mechanism responsible is unknown.
+
+Limits: the trace times the server's endpoint when quinn processes a packet, not the socket; the deadline proxy is a
+boundary (above) and includes the sim's own tick lateness (p99 0.1 to 7.7 ms across runs on this loaded host, no tick
+missed); the hole windows say which corrections come at a hole, not that each is one input's fold; one seed set; the
+host was loaded (load 14 on 16 cores).
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -200,7 +282,14 @@ is not known without a measured run of main for the step.
 - [ ] decision: the server's congestion control (quinn's default Cubic) and the Tick's early send, decided together:
   only both together consistently gave 0–6 clock gaps on the owner's link (see the evidence); no decision names either
 - [ ] decision: the lead stays derived, margin 0 by default, until the measurements decide
-- [ ] backlog: redundant inputs on datagrams, conditional on the head-of-line trace of the input stream (Next, 1)
+- [ ] learning: reliable ordered input delivery can hold complete, otherwise timely inputs behind a missing earlier
+  byte; extra lead absorbs much of the recovery delay without removing the blocking. Cue: impaired-own-feel
+  head-of-line evidence, quinn stream-frame offsets and stamped-tick takes
+- [ ] backlog: consider redundant input datagrams if the owner's accepted lead is insufficient or its added
+  application delay is unacceptable; revisit D-NQZOY45L24TQMRQ7 and D-Y44D3GMEBBFV7MLS
+- [ ] backlog: investigate early-visit enqueue-to-write delay, reproducible without imposed loss
+- [ ] process: the temporary measurement method (quinn stream-frame subscriber, probes at the client's stamp and
+  write and the server's read, push and take) is a cue if another comparison needs it
 - [ ] learning: early Tick announcement reduced coincident losses; under Cubic, other gaps increased. Additional
   packets and congestion-window effects are hypotheses.
 
@@ -225,3 +314,6 @@ is not known without a measured run of main for the step.
   further
 - 2026-12-16 owner (sheet 2026-12-16-lead-trial): clock-carriers = build a separate playable trial of early Tick plus
   BBR
+- 2026-12-16 head-of-line measurement: 24 runs (clean and impaired, margins 0 and 4, pace 0.3 and 1.0, three rounds);
+  blocking demonstrated: 71 % of the steady-state late inputs on the impaired link at margin 0 held behind a hole,
+  26.5 % delayed in their own right; the longer lead absorbs the holes without removing them (Evidence)
