@@ -131,7 +131,7 @@ Regression tests for every consumer, the lights' included, come before the sende
 1. **In view.**
    - Mesh LOD and composer LOD on the target workload, the owner's zombie-only crowd with the players' dolls, carrying real lights through the existing frame path.
    - Per-actor culling does nothing for a crowd framed whole, so it is built only if play or the frame scenario shows actors off screen.
-   - Lighting of crowded actors at night is measured, since night's tracer found the GPU, not the CPU, filling the frame (`tracer-night.md` beside shared-world).
+   - Lighting of crowded actors at night is measured, since night's tracer found the GPU, not the CPU, filling the frame (shared-world's `tracer-night.md`, kept in git: `dev-proc dig U-BGHIMD6A7ESFRYR4`).
 2. **Pathing.** All three layers of D-ZCXI4AUT53R6AEKI but bashing (survival-loop's, D-3SOHCVQ423MB7P2D), with regions and portals and a route per body class; stair blocks with their non-cube collision; a ladder block, a climb ability and a climb mode, under the same rules for players, with zombie_1 climbing nothing (D-5QXBUJ72AO4XZ4JQ).
 3. **Tiers and catch-up.**
    - A reduced tier that moves mobs beyond the 16 m sim reach without loading chunks for them.
