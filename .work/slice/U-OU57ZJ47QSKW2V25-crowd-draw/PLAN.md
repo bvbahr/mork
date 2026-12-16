@@ -50,8 +50,11 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   actors-pump's cycles per actor before and after. Measured: cycles per actor from `actors_pump::counted` on the
   bogling bench (-11.8 %); `crowd-d256` itself gives actors-pump thread CPU timings, not cycles.
 - [x] 3b. **Far actors posed less often.** Beyond a content distance, actors are posed every k frames, staggered by
-  a stable phase assigned on entering the far population, so each frame poses an even share; near actors are posed every frame. Evidence: module tests of the stagger
-  (every far actor posed once in k frames, an even share a frame, the same schedule on the same build) and of the
+  a stable phase assigned on entering the far population, after an immediate first pose; balanced phase occupancy
+  gives an even steady-state share, not a per-frame bound (the first pump poses everybody, and selective departures
+  can empty a phase); near actors are posed every frame. Evidence: module tests of the stagger
+  (every far actor posed once in every k pumps after the immediate entry pose, while continuously far, an even share while the phases are balanced, the first-pump and
+  departure exceptions, the same schedule on the same build) and of the
   fixtures for every posed frame; `crowd-d256`.
 
 **4. The pump's spikes** (B-Y2USTBOURUFGQ3NX). Explain or bound the actors-pump spikes at 256 on the code of step 3,

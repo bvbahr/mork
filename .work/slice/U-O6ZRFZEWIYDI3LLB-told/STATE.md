@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Told waits on impaired-own-feel (U-VIYWOGN7IFPCROXO): its trial lead and clock-gap check, then the owner's replay on the impaired demo. Step 5 is ticked and its direction review is applied. Then step 6a, the R128 scale gate, starts.
+Told waits on impaired-own-feel (U-VIYWOGN7IFPCROXO): the lead trial, the clock-carrier check and the owner's replay are done (margin zero kept while the owner checks further); what remains is the owner's lead rule, then the separate playable early-Tick-plus-BBR carrier trial and its judgement (the input-stream blocking is measured). Step 5 is ticked and its direction review is applied. Then step 6a, the R128 scale gate, starts.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

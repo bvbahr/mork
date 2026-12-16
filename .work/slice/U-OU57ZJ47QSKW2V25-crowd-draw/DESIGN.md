@@ -213,14 +213,15 @@ A mod ships no LOD meshes and needs no tool.
 - **In content.** `world.actor_pose` holds `far_from_m` and `every`, validated beside `actor_lod`
   (`ClientWorldContent::validate_actor_pose`: the distance at least 1 m, `every` from 1 to 16) and handed to the rigs
   by the client's content load (`Rigs::with_far_pose`). The rigs pose every actor every pump until given a rate, so
-  the tests that do not name one are unchanged, and `every: 1` is the unstaggered client.
+  the tests that do not name one are unchanged, and `every: 1` is the unstaggered client (every actor posed every pump).
 - **The schedule is a phase an actor keeps.** A far actor (`Rigs::is_far`: its 3D distance from the camera, the one
   the level pick measures, at or past `far_from_m`) takes a phase on entering the far population: the first of the
   least-held phases, counted per phase (`Table::phase_counts`, fixed at the cap of 16, kept as actors leave, go near,
   are seen from their own eyes or despawn). It is posed in the pumps whose `Table::schedule` (the pumps made modulo
   `every`, apart from the public counter, which wraps) is its phase. The share a pump poses is then even whichever
-  slots the crowd stands in (a rule on the slot, `(pump + slot) % every`, poses all of slots 0, 2, 4 at once with
-  `every` 2), every far actor is posed once in any `every` pumps, and one that stays far is never starved by those that
+  slots the crowd stands in once balanced, steady state and not a per-pump bound (the first pump poses everybody,
+  and an actor newly far is posed at once, off its phase); a rule on the slot, `(pump + slot) % every`, poses all of
+  slots 0, 2, 4 at once with `every` 2. A continuously far actor is posed once in every `every` pumps after the immediate entry pose, while continuously far, and one that stays far is never starved by those that
   cross the distance: its phase is its own until it leaves. Ties break by the lowest phase, so the same on the same
   build. The phases of every actor that leaves in a pump are freed before any is given, so actors that leave and
   arrive together do not unbalance the crowd; but the share is even only while arrivals fill what departures empty:

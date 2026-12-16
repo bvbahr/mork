@@ -136,7 +136,7 @@ Done when:
 Steps:
 1. The crowd's content gains a count per kind. Measure D128 and D256. Other rungs run only when they answer a named blocker.
 2. Mesh LOD by distance, derived deterministically from the pinned meshes (B-H4A3HQP4RZLBSDJG's candidates, biggest first).
-3. Composer LOD: far actors posed every k frames, staggered by id, with B-YQYKVBXID4UQALRM's cycle cuts.
+3. Composer LOD: far actors posed every k frames, each on a stable phase taken on entering the far population (after its immediate first pose), with B-YQYKVBXID4UQALRM's cycle cuts.
 4. Cheaper vertices, only if still needed.
 
 Each step is measured before the next. Per-actor culling is built only if the frame scenario or play shows actors

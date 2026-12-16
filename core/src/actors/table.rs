@@ -643,9 +643,10 @@ impl<'a> Table<'a> {
     ///
     /// An actor far from the camera (`Rigs::is_far`) is posed in one pump of `Rigs::pose_every` and drawn as last
     /// posed in the others, its placement and clocks following every pump. Each takes its pump, a phase, on entering
-    /// the far actors: the least held by them, the lowest of those, so that the share a pump poses stays even
-    /// whichever slots they stand in. One with no held pose, a new actor or one that was near in the last pump, is
-    /// posed at once.
+    /// the far actors: the least held by them, the lowest of those, so that while the phases stay balanced the
+    /// share a pump poses is even whichever slots they stand in (departures can empty a phase, so it is no bound on
+    /// every pump). One with no held pose, a new actor or one that was near in the last pump, is posed at once,
+    /// off its phase, as is everybody in the first pump.
     #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
@@ -688,8 +689,8 @@ impl<'a> Table<'a> {
         for actor in self.slots.iter_mut().filter_map(|entry| entry.actor.as_mut()) {
             if actor.far && actor.phase.is_none() {
                 let counts = &mut self.phase_counts[..rigs.pose_every() as usize];
-                // The first of the least-held phases, so that the far population stays even whichever slots its
-                // actors stand in, and the same on every run.
+                // The first of the least-held phases, so that the phases stay balanced as actors arrive,
+                // whichever slots they stand in, and the same on every run.
                 let phase = (0..counts.len()).min_by_key(|&phase| counts[phase]).unwrap_or(0);
                 counts[phase] += 1;
                 actor.phase = Some(phase);

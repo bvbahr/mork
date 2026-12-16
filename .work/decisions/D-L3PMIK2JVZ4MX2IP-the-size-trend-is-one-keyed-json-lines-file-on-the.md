@@ -11,13 +11,13 @@ refs:
   - AGENTS.md
 ---
 
-# D-L3PMIK2JVZ4MX2IP The size trend is one keyed JSON-lines file on the shelf, one writer, a line per merge commit read by ancestry
+# D-L3PMIK2JVZ4MX2IP The size trend is one keyed JSON-lines file on the shelf, one writer, a line per code merge commit read by ancestry
 
 ## Context
 The owner set no budget on the archives' sizes but asked for their trend per merge to main, as structured data on the shelf, so a growth can be bisected and traced after the fact (D-KYQJMLQT7PWN4AUQ).
 
 ## Decision
-One JSON-lines file on the shelf, keyed: a bundle by commit, a results archive by commit, host and trials. Only the harness's Rust writer appends to it, under a lock (D-SW75FPCZYXXXX77O). The lead records each merge commit's bundle before anything else is committed. The packed archive is built and measured, with debug info kept apart. A line names its commit, not its branch, and is not refused off main; a reader keeps main's lines by ancestry, and of two lines of one key (two clones merged by union) the first.
+One JSON-lines file on the shelf, keyed: a bundle by commit, a results archive by commit, host and trials. Only the harness's Rust writer appends to it, under a lock (D-SW75FPCZYXXXX77O). The lead records each code merge commit's bundle (not a records-only `.work/` merge's) before anything else is committed. The packed archive is built and measured, with debug info kept apart. A line names its commit, not its branch, and is not refused off main; a reader keeps main's lines by ancestry, and of two lines of one key (two clones merged by union) the first.
 
 ## Why
 - One appended file over a file per commit or a database: one read answers a bisect, git on the shelf keeps its history, and a line per key keeps a rerun from adding noise.
@@ -25,4 +25,4 @@ One JSON-lines file on the shelf, keyed: a bundle by commit, a results archive b
 - Recording off main allowed, read by ancestry, over refusing a commit not on main: whether a commit is main's is asked of the recording clone's `main`, which is wrong in a worktree or an unfetched clone, while the history answers it any time later.
 
 ## Consequences
-Bisecting a growth reads the file, not the builds. A commit off main can be recorded for a bisect's midpoint without polluting main's trend. A merge costs about 25 to 50 s more on the build host.
+Bisecting a growth reads the file, not the builds. A commit off main can be recorded for a bisect's midpoint without polluting main's trend. A code merge costs about 25 to 50 s more on the build host.
