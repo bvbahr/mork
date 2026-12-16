@@ -141,3 +141,4 @@ Step 5's direction review runs through astra, then step 5 is ticked and step 6 (
 - 2026-12-16 4a revised after astra's review (fix first: 2 blockers, 4 majors): overload by DESIGN's rules, class turns, the outbox minimum, the stronger scenario; and 4c done on the branch: the remote table in the session block, the announcement carrying the actor capacity, the watermark ordering in the receive path
 - 2026-12-16 5: the `demo-horde` set and its two-client test; the stop prints the mobs' and told counters; the deploy waits for the merge
 - 2026-12-16 3c and 3e revised after astra's fourth review: each pillar attempt starts with no build pending, so a vanished pillar is answered for by its own base build and not by the earlier own-box place; the dig scenarios on a lossy link no longer wait for a complete told set
+- 2026-12-16 owner (drive-calls/2026-12-16-after-told-tracer): r128-reach = yes and d128-drawn = yes; steps 6a and 6b say so

@@ -9,6 +9,7 @@ success_criteria:
   - 'Frame: on the reference machine the crowd bench draws D256 (254 zombie_1, a crowd doll of the player''s kind and the bench''s own doll, 256 drawn, its counts checked as drawn) within the actors'' 4 ms GPU share and every frame limit (GPU p99 at most 14 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), by day and at night with a glowstick and a flashlight carried in view'
   - 'Pump: the actors-pump spikes at 256 are explained or bounded, with the evidence in this slice'
   - 'Comparison: the single-kind bogling bench (the actors trial) is kept as it is and measured beside the mix, and any move of D-NDLPFZEBKPAENHEZ''s 128 reference is put to the owner, not made'
+  - 'Announced capacity: the client sizes its drawn-actor table from the actor capacity the server announces, not its local content, with the table''s footprint stated at freeze and a test where the local and announced capacities differ; a base-set client joining a demo-horde server draws all 48 zombies'
   - 'Moved gate: if slice 1 (told) moved its D128 server-told frame gate here, that frame is rerun on the merged code once both slices have landed and its result is recorded, or the gate is recorded as moved on to slice 8'
 ---
 
@@ -25,7 +26,8 @@ In:
 - composer LOD (far actors posed every k frames, staggered by id) and cuts to the pump's cycles per actor;
 - the actors-pump spikes at 192 and 256, explained or bounded;
 - cheaper vertices, only if the frame still fails after LOD;
-- the rerun of slice 1's D128 server-told frame, if that gate moved here.
+- the rerun of slice 1's D128 server-told frame, if that gate moved here;
+- the drawn-actor table sized from the server's announced capacity (owner, drive-calls/2026-12-16-after-told-tracer, crowd-draw-capacity = yes): the tracer showed a base client told all 48 zombies but drawing 15.
 
 Out:
 - per-actor culling, unless the frame scenario or play shows actors off screen costing the share (a crowd framed whole gains nothing from it);
@@ -121,3 +123,4 @@ asked: the parts kept whole by the fallback add to it.
 - 2026-12-16 2a: the LOD derivation and `world.actor_lod` built and tested; the kind's `Lods::mixed_bone_faces` stands for the design's "the load notes it", the load having no log
 - 2026-12-16 2a review fixes: ties go to the least source vertex; the block evidence is on base content and checks the exact fill; the quadrics are asserted finite; the decision's refs are left to the lead as a Harvest item
 - 2026-12-16 2a cost: the derivation's time cut to about half by clustering each part once for all the levels (task/crowd-lod-cost)
+- 2026-12-16 owner (drive-calls/2026-12-16-after-told-tracer, crowd-draw-capacity = yes): scope and a criterion gain the drawn-actor table sized from the announced capacity

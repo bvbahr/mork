@@ -78,9 +78,14 @@ Nothing waits on the owner; every step after 3a builds on it.
 **6. Scale gate.**
 - [ ] 6a. `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (even through
   A's interest), with eight full-view clients. Run: `scenario-world`. Evidence: the busiest client's steady
-  downlink at most 500 kbit/s, tick CPU p99 at most 8 ms, the horde figure added to `world.steady`.
+  downlink at most 500 kbit/s, tick CPU p99 at most 8 ms, the horde figure added to `world.steady`. The
+  concentrated layout stands every mob where it can move: its own chunk and every neighbour held, on suitable
+  ground, within vertical interest too; both layouts report active and stalled mobs apart, so a cheap tick cannot
+  mean frozen mobs, and the spread layout proves the wire, not full simulation, until tiers (owner,
+  drive-calls/2026-12-16-after-told-tracer, r128-reach = yes).
 - [ ] 6b. The frame scenario gains D128 told by the server (126 zombie_1 and two players' dolls, call 2) by day,
-  extending an existing frame run. Evidence: that run holds the frame and the actors' share.
+  extending an existing frame run. Evidence: that run holds the frame and the actors' share, with all 128
+  verified drawn, not only told (owner, same sheet, d128-drawn = yes).
 - If the tick fails before tiers, or the frame before crowd-draw, the slice closes on the tracer, the wire and the
   figures, and the failed gate moves by name: R128's tick to slice 5, and the D128 server-told frame to a rerun after
   slice 2 merges, at the latest in slice 8.

@@ -12,3 +12,4 @@ The zombie stops at its habitus's reach and nothing happens (owner, 2026-12-11),
 
 ## Notes
 - From slice zombie's harvest (U-45X757YODQ7ARBVM). B-MMTFZ3LIG2S426CI covers an attack clip's wind-up against its hit time.
+- 2026-12-16 the owner (drive-calls/2026-12-16-after-told-tracer, r128-reach comment): actors having no collision is a gap. Horde's call 9 gives soft separation in steering (slice 3) and no hard collision between actors, so players and zombies pass through each other until this item's contact; collision between bodies belongs here when it is scoped.
