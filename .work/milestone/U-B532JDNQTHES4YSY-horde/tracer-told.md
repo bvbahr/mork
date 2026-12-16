@@ -1,6 +1,6 @@
 # What told's tracer taught about the big picture
 
-Slice/told's tracer (step 5, a 48-zombie horde about the spawn) merged at 8ebe72a6. The owner played it on the clean and impaired demo servers and passed both (drive-calls/2026-12-16-horde-play). The servers' stop counters are in the milestone's Evidence.
+Slice/told's tracer (step 5, a 48-zombie horde about the spawn) merged at 8ebe72a6. The owner played it on the clean and impaired demo servers and passed both (drive-calls/2026-12-16-horde-play). The servers' stop counters are in told's Evidence.
 
 - **The 31-actor ceiling is gone at the wire, not yet everywhere.** Every zombie reached both test players and the owner, and none was shed. On the impaired server, 22 of 126,861 actor-ticks in interest went untold, with none shed and the told budget never exhausted. What still caps a crowd sits outside the wire: how many actors the client draws (from its local content, not the server's announcement), and how far the sim steps mobs.
 - **"Within reach" means held chunks, not metres.** A mob moves only while its own chunk and every neighbour are held, so a horde spread over open ground is partly frozen until tiers step beyond the players' ground. Content that places crowds has to mind the chunk grid and the terrain under it: the base spawn's cliff put placed mobs out of reach.

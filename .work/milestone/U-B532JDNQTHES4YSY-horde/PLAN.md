@@ -242,7 +242,7 @@ Done when:
 - **Figures.** Slices 5 and 6's figures still hold on the merged code.
 - **Owner.** The owner has played it with a second player, and the numbers are recorded.
 
-A join into a scene of players already standing (B-6PXRH67DW35AI4PP) is measured only if play exposes a join
+A join into a scene of players already standing is measured only if play exposes a join
 blocker.
 
 ## Owner calls

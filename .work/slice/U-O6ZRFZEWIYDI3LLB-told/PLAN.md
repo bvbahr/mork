@@ -2,7 +2,8 @@
 
 Each step is one commit with its tests, taken in order unless it says otherwise. The milestone's DESIGN.md holds
 the why, and its PLAN.md slice 1 the source of these steps. Tests follow AGENTS.md's Adding a test: module tests
-first, then phases of the shared world scenario; no step adds a server of its own.
+first, then phases of the shared world scenario; no step adds a server of its own, except step 5's horde test, whose
+clients need the demo set's client files (its reason is in `server/tests/servers.txt`).
 
 Every measured claim is a bare `mise run deploy U-O6ZRFZEWIYDI3LLB <run>` on the reference machine, and its
 figures go in Evidence.
@@ -69,7 +70,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   step lag ends. Evidence: a remotes module test.
 
 **5. Demo, before the scale gate.**
-- [ ] A content set with a 48-zombie horde within the sim's 16 m reach of the spawn, deployed on the clean and
+- [x] A content set with a 48-zombie horde within the sim's 16 m reach of the spawn, deployed on the clean and
   impaired demo servers at the merged commit, with the client manual updated. Evidence: two clients following it
   count every zombie told; the servers' stop counters; the owner's play. Then the tracer note beside the milestone
   and the direction review (AGENTS.md, after a tracer merges).
