@@ -619,3 +619,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: U-NV5NTZELGRFDECP2 merged 3185b51c, CI 49916947796; merge 1 of 3 since the review at 5ab57e65
 - 2026-12-16 drive: U-XFKJDTOISW6S4YUI merged cfcb0db3, CI 49920628457; merge 2 of 3 since the review at 5ab57e65
 - 2026-12-16 drive: U-BG2G5L2AFA3Y5FQD merged 8eb8745a, CI 49923882874 (review-fix, not counted)
+- 2026-12-16 drive: U-XFKJDTOISW6S4YUI merged 8b08620e (records)
