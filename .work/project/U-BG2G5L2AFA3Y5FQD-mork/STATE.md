@@ -591,3 +591,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: impaired-own-feel diagnosed and merged (records, c40d15f4); held on the owner's sheet drive-calls/2026-12-16-impaired-own-feel
 - 2026-12-16 drive: integrate-command started
 - 2026-12-16 drive: crowd-draw 2b merged c3ab8858, CI 49832218630; merge 2 of 3 since the review at 969c9675
+- 2026-12-16 drive: impaired-own-feel trial lead and clock-gap check started (owner's sheet answered)
