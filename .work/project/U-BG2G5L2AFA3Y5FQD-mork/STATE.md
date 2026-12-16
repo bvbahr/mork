@@ -588,3 +588,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: told step 5 (demo horde) merged 8ebe72a6, CI 49805574773; merge 1 of 3 since the review at 969c9675; demo servers deploying for the owner's play
 - 2026-12-16 drive: review58-fixes merged ab9bc5bb (review-fix merge, not counted) and closed; direction review after told's tracer applied; sheet drive-calls/2026-12-16-after-told-tracer raised
 - 2026-12-16 drive: owner's after-told-tracer rulings applied (all yes); impaired-own-feel (U-VIYWOGN7IFPCROXO) started ahead of told step 6
+- 2026-12-16 drive: impaired-own-feel diagnosed and merged (records, c40d15f4); held on the owner's sheet drive-calls/2026-12-16-impaired-own-feel

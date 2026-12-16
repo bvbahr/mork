@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-16
+awaiting: owner
 success_criteria:
   - 'The cause is found and named: mouse-look and the own walk, each on its own path, at the owner''s link.'
   - On that link, the owner judges mouse-look smooth and the own walk acceptable.
