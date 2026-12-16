@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Told waits on impaired-own-feel (U-VIYWOGN7IFPCROXO): the lead trial, the clock-carrier check and the owner's replay are done (margin zero kept while the owner checks further); what remains is the owner's lead rule, then the separate playable early-Tick-plus-BBR carrier trial and its judgement (the input-stream blocking is measured). Step 5 is ticked and its direction review is applied. Then step 6a, the R128 scale gate, starts.
+Step 6a, the R128 scale gate, is next, then D128. It no longer waits on impaired-own-feel (U-VIYWOGN7IFPCROXO), which goes on separately: owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment, step6-wait = no-wait. A later transport change may call for fresh figures. Step 5 is ticked and its direction review applied.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -142,3 +142,4 @@ Told waits on impaired-own-feel (U-VIYWOGN7IFPCROXO): the lead trial, the clock-
 - 2026-12-16 5: the `demo-horde` set and its two-client test; the stop prints the mobs' and told counters; the deploy waits for the merge
 - 2026-12-16 3c and 3e revised after astra's fourth review: each pillar attempt starts with no build pending, so a vanished pillar is answered for by its own base build and not by the earlier own-box place; the dig scenarios on a lossy link no longer wait for a complete told set
 - 2026-12-16 owner (drive-calls/2026-12-16-after-told-tracer): r128-reach = yes and d128-drawn = yes; steps 6a and 6b say so
+- 2026-12-16 owner (2026-12-16, goal-alignment step6-wait = no-wait): step 6 no longer waits on impaired-own-feel
