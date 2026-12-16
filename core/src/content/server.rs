@@ -165,6 +165,28 @@ impl ServerToldContent {
     }
 }
 
+/// The controller that paces a client's connection from the server's end.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CongestionControl {
+    /// quinn's default.
+    Cubic,
+    /// quinn's experimental BBR, aimed at keeping queues short.
+    Bbr,
+}
+
+/// How the server sends what it tells each tick, for trials of the link's feel (task impaired-own-feel).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSendingContent {
+    /// The congestion control of each client's connection, at the server's end.
+    pub congestion: CongestionControl,
+    /// Whether a tick's number goes out as the tick begins, before the tick's work, giving the transport the chance
+    /// to send it in a packet of its own, instead of with what the tick tells after it: the client's clock advances
+    /// from the number or the actors' header, and told together a link loses both at once.
+    pub tick_first: bool,
+}
+
 /// The runtime world settings, plain `Copy` data without the content's raw `mobs` map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerWorldConfig {
@@ -472,6 +494,7 @@ pub struct ServerContent {
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
     pub devtools: ServerDevtoolsContent,
+    pub sending: ServerSendingContent,
 }
 
 /// Who may use this server's developer tools, which move a player as no game's rules do.
@@ -520,6 +543,7 @@ pub struct ServerConfig {
     pub world: ServerWorldConfig,
     pub players: ServerPlayersContent,
     pub devtools: ServerDevtoolsContent,
+    pub sending: ServerSendingContent,
 }
 
 impl ServerConfig {
@@ -561,6 +585,7 @@ impl ServerContent {
             world: self.world.config(),
             players: self.players,
             devtools: self.devtools,
+            sending: self.sending,
         }
     }
 
@@ -721,9 +746,11 @@ mod tests {
 
     const DEVTOOLS: &str = r#""devtools": {"grant": "everyone"}"#;
 
+    const SENDING: &str = r#""sending": {"congestion": "cubic", "tick_first": false}"#;
+
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, "content_patience_ms": 30000, {capacity}, {world}, {PLAYERS}, {DEVTOOLS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, "content_patience_ms": 30000, {capacity}, {world}, {PLAYERS}, {DEVTOOLS}, {SENDING}}}"#
         ))
     }
 
@@ -732,7 +759,7 @@ mod tests {
         let fine = world(8, 64, 4, 1000);
         let granting = |devtools: &str| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {fine}, {PLAYERS}, {devtools}}}"#
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {fine}, {PLAYERS}, {devtools}, {SENDING}}}"#
             );
             ServerContent::parse(&json).map(|server| server.devtools.grant)
         };
@@ -742,6 +769,23 @@ mod tests {
         assert!(granting(r#""devtools": {}"#).is_err());
         let base = ServerContent::load(&base()).expect("the base server content loads");
         assert_eq!(base.devtools.grant, DevtoolsGrant::Everyone);
+    }
+
+    #[test]
+    fn the_server_sends_by_cubic_with_the_tick_with_the_rest_unless_content_trials_otherwise() {
+        let fine = world(8, 64, 4, 1000);
+        let sending = |sending: &str| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {fine}, {PLAYERS}, {DEVTOOLS}, {sending}}}"#
+            );
+            ServerContent::parse(&json).map(|server| server.sending)
+        };
+        let trial = sending(r#""sending": {"congestion": "bbr", "tick_first": true}"#).expect("a trial is content");
+        assert_eq!((trial.congestion, trial.tick_first), (CongestionControl::Bbr, true));
+        assert!(sending(r#""sending": {"congestion": "reno", "tick_first": false}"#).is_err(), "no controller unnamed");
+        assert!(sending(r#""sending": {"congestion": "bbr"}"#).is_err(), "both are named");
+        let base = ServerContent::load(&base()).expect("the base server content loads");
+        assert_eq!((base.sending.congestion, base.sending.tick_first), (CongestionControl::Cubic, false));
     }
 
     #[test]
@@ -956,7 +1000,7 @@ mod tests {
     fn a_join_waits_a_bounded_while() {
         let parses = |patience_ms: u32| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, "content_patience_ms": 30000, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, "content_patience_ms": 30000, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}, {SENDING}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -969,7 +1013,7 @@ mod tests {
     fn a_content_stage_waits_a_bounded_while() {
         let parses = |patience_ms: u32| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}, {SENDING}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -984,7 +1028,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""keep_character_after_s": 600"#, &format!(r#""keep_character_after_s": {seconds}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}, {SENDING}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -999,7 +1043,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}, {SENDING}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).map(drop)

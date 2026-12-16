@@ -57,6 +57,12 @@ export default {
     spawn_spacing_voxels: 32,
     keep_character_after_s: 600,
   },
+  // How the server sends: a trial of the link's feel sets the controller to 'bbr' (experimental in quinn) and sends the
+  // tick's number first (`horde-tick-bbr.content.ts`).
+  sending: {
+    congestion: 'cubic',
+    tick_first: false,
+  },
   // A server is built on before a game is played on it: whoever joins may fly.
   devtools: {
     grant: 'everyone',

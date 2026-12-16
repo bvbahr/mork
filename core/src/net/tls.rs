@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use quinn::congestion::{BbrConfig, CubicConfig};
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -16,6 +17,7 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
 use super::trust::{Credential, Fingerprint};
+use crate::content::CongestionControl;
 use crate::protocol::ALPN;
 
 /// The name clients ask for, and every certificate is made for. A self-made certificate is not
@@ -187,6 +189,10 @@ pub fn server_config(server: &Credential, content: &crate::content::ServerConfig
     transport.send_window(cap.send_bytes.into());
     transport.datagram_receive_buffer_size(Some(cap.datagram_receive_bytes as usize));
     transport.datagram_send_buffer_size(cap.datagram_send_bytes as usize);
+    match content.sending.congestion {
+        CongestionControl::Cubic => transport.congestion_controller_factory(Arc::new(CubicConfig::default())),
+        CongestionControl::Bbr => transport.congestion_controller_factory(Arc::new(BbrConfig::default())),
+    };
     config.transport_config(Arc::new(transport));
     config
 }

@@ -45,7 +45,10 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-Awaiting the owner's lead rule: sheet drive-calls/2026-12-16-lead-rule.ask.json (reviewed by astra). Then the early Tick plus BBR playable trial (branch task/impaired-own-feel-clock-carriers holds the early Tick).
+The owner plays the set `horde-tick-bbr` on the impaired server (a fresh data folder, as the horde is placed only in
+a new world) beside `demo-horde`, and judges whether the zombies and other players, and the shown clock, move more
+steadily (Evidence, "The tick first and BBR"). The trial does nothing for late inputs and corrections: those wait on
+the lead rule (sheet drive-calls/2026-12-16-lead-rule.ask.json) or on redundant input datagrams (Harvest).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -248,6 +251,85 @@ boundary (above) and includes the sim's own tick lateness (p99 0.1 to 7.7 ms acr
 missed); the hole windows say which corrections come at a hole, not that each is one input's fold; one seed set; the
 host was loaded (load 14 on 16 cores).
 
+**The tick first and BBR** (the owner's trial of the clock carriers, 2026-12-16). quinn 0.11.12 / quinn-proto 0.11.19
+carries `BbrConfig` in the default build, marked "Experimental! Use at your own risk" and nothing needs enabling: the
+server sets it per connection (`TransportConfig::congestion_controller_factory`), so it is usable as a trial.
+Both changes are server content, `sending.congestion` (`cubic`, the default, or `bbr`) and `sending.tick_first`
+(`false`), and the set `horde-tick-bbr` is `demo-horde` with `bbr` and `true`. For the figures below the two alone
+were temporary sets (`demo-horde` with only `{sending: {tick_first: true}}` or only `{sending: {congestion: 'bbr'}}`;
+not committed). Method: the headless client against a local server of the set on the quiet measuring host (load 0.4
+on 4 cores; the build host's load of 47 put 40 gaps over 50 ms on a clean link, so it could not be used), one run at a
+time, runs interleaved by round over the four sets; built from 06f0772e with a temporary trace (not committed: the
+client's datagram arrivals by tag, tick and part, the replay's corrections over 1 cm and stalls, the settle instant,
+and, every 100 ms, the server's quinn path statistics: smoothed RTT, congestion window, congestion events, lost and
+sent packets). `--settle --hold forward,turn-left --pace 0.3` (and 1.0), 1800 ticks after settling (about 60 s),
+the owner's link (50 ms and 2 % at each end; client seed r, server seed 100 + r), five rounds at pace 0.3, two on the
+clean link, three at full pace; a gap is the time between advances of the heard clock (the newest tick of either
+carrier, as before). Per run over the settled leg, rounds in order; `Cubic` is the default (`demo-horde`):
+
+| link, pace | server | gaps > 50 ms | > 100 ms | longest gap ms | ticks lost on both carriers | late inputs | corrections > 1 cm | largest mm | replay stalls |
+|---|---|---|---|---|---|---|---|---|---|
+| clean, 0.3 | all four | 0 | 0 | 35-38 | 0 | 22-36 | 0 | 0 | 0 |
+| impaired, 0.3 | Cubic | 36 / 50 / 48 / 36 / 47 | 2 / 3 / 0 / 0 / 5 | 105 / 104 / 72 / 100 / 104 | 33 / 43 / 40 / 33 / 37 | 133 / 180 / 144 / 172 / 148 | 55 / 86 / 61 / 82 / 66 | 35 / 500 / 26 / 500 / 501 | 0 |
+| impaired, 0.3 | the tick first, Cubic | 77 / 98 / 85 / 72 / 71 | 6 / 1 / 15 / 13 / 1 | 104 / 103 / 130 / 129 / 104 | 6 / 5 / 8 / 5 / 3 | 193 / 274 / 177 / 214 / 198 | 75 / 104 / 68 / 89 / 79 | 134 / 500 / 269 / 429 / 500 | 0 |
+| impaired, 0.3 | BBR | 36 / 34 / 43 / 42 / 36 | 0 / 0 / 1 / 1 / 0 | 69 / 68 / 102 / 100 / 68 | 36 / 34 / 44 / 43 / 36 | 160 / 189 / 176 / 213 / 154 | 66 / 77 / 72 / 96 / 70 | 500 / 80 / 108 / 500 / 61 | 0 |
+| impaired, 0.3 | the tick first, BBR | 0 / 1 / 1 / 2 / 2 | 0 | 36 / 66 / 67 / 67 / 67 | 0 / 1 / 1 / 2 / 2 | 166 / 206 / 159 / 204 / 194 | 67 / 77 / 62 / 84 / 79 | 136 / 54 / 500 / 500 / 135 | 0 |
+| impaired, full | Cubic | 43 / 48 / 45 | 3 / 6 / 6 | 102 / 104 / 104 | 36 / 33 / 29 | 143 / 142 / 229 | 114 / 112 / 195 | 477 / 886 / 502 | 0 |
+| impaired, full | the tick first, Cubic | 80 / 84 / 75 | 1 / 3 / 5 | 101 / 104 / 131 | 3 / 6 / 4 | 220 / 173 / 239 | 165 / 136 / 181 | 583 / 475 / 503 | 0 |
+| impaired, full | BBR | 24 / 39 / 43 | 1 / 0 / 0 | 100 / 69 / 68 | 25 / 39 / 43 | 190 / 161 / 198 | 121 / 93 / 154 | 275 / 503 / 502 | 0 |
+| impaired, full | the tick first, BBR | 1 / 2 / 1 | 0 | 67 / 67 / 66 | 1 / 2 / 1 | 159 / 142 / 227 | 110 / 92 / 155 | 512 / 268 / 503 | 0 |
+
+The server's quinn statistics over the settled leg, impaired, pace 0.3, rounds in order (smoothed RTT 103 ms in every
+run, clean 0 to 1 ms): congestion window (median) Cubic 5.5 to 5.8 kB with a floor of 3.2 to 3.7 kB, the tick first
+under Cubic 5.5 to 5.8 kB with a floor of 2.9 to 3.3 kB, BBR 1.9 to 2.0 MB (floor 1.06 to 1.09 MB), the tick first
+under BBR 1.97 to 2.0 MB. Congestion events: Cubic 32 / 44 / 40 / 33 / 37, the tick first under Cubic 67 / 74 / 66 / 66
+/ 65, BBR 36 / 34 / 44 / 43 / 37, the tick first under BBR 80 / 80 / 65 / 85 / 70; lost packets 65-76, 92-103, 67-82
+and 102-122; packets sent by the server 3.4 to 3.5 k, 4.7 to 4.9 k, 3.6 k, 5.5 k, bytes sent by it 2.43 to 2.46 MB,
+2.46 to 2.50, 2.68 to 2.70, 2.74 to 2.79. The conditioner has no bandwidth limit, so BBR's window is its bandwidth
+estimate over an unconstrained loopback and says nothing about a constrained path.
+
+Told stream: the ticks whose header or a part was not heard (a tick's actors are one or two datagrams, lost
+independently at 2 %), 33-44 for Cubic, 36-46 for the tick first under Cubic, 34-44 for BBR and 31-41 for both: not
+moved. Gaps over 100 ms between completed ticks of the told stream: 10 over the five rounds under Cubic (2 / 3 / 0 /
+0 / 5), 38 for the tick first under Cubic, 2 for BBR, 1 for both. Chunk streaming through the join
+(`connect-to-playable`, ms, impaired, five rounds): Cubic 5296-6580, the tick first under Cubic 5280-6824, BBR
+4315-4928, both 4529-5043; clean 2.85-3.10 s for all four.
+
+What the figures say, none of it a judgement of feel:
+- The clock's gaps over 50 ms fall from 36-50 a minute to 0-2 only with both changes; each alone leaves them (BBR) or
+  nearly double them (the tick first under Cubic). The mechanism is consistent with the figures, not proved: the early
+  wake gives the transport the chance to send the tick in a packet of its own, which it need not do (the trace does
+  not see packetisation), and the ticks lost on both carriers fall from 33-43 to 0-2; under Cubic the packets sent
+  rose about 41 % (3.4 k to 4.8 k), congestion events roughly doubled with the window near its floor, and the
+  datagrams came in bursts (gaps not due to a coincident loss 67-93 for the tick first under Cubic against 3-10 for
+  Cubic). quinn-proto 0.11.19's BBR also has loss recovery that can shrink its window; on this unconstrained link it
+  kept a much larger observed window (about 2 MB against 5.5-5.8 kB), which is not shown to be the cause. The remaining
+  longest gaps are 66-67 ms, one tick missed.
+- Late inputs, corrections over 1 cm and their largest did not improve. Median late inputs per run, Cubic / early Tick
+  / BBR / both: 148 / 198 / 176 / 194 at pace 0.3 (five rounds) and 143 / 220 / 190 / 159 at full pace (three rounds);
+  every variant's median is above Cubic's, early Tick alone most. The samples are too small to establish a cause or to
+  say the rise is more than chance, and the upstream path is not the server's controller. Cause 1 (the input stream's
+  holes) is not touched, as expected.
+- No replay stall in any run; the clean link shows no gap and no correction. Its late inputs (22-36 pooled over the
+  four variants, two rounds each) cannot show that the variants cost nothing there.
+- Cost: the tick first adds a packet a tick (sent packets a run 3.4 k to 4.8 k under Cubic, 3.6 k to 5.5 k under
+  BBR) and 1.5 to 3 % more bytes (2.44 to 2.48 MB under Cubic, 2.69 to 2.77 MB under BBR); BBR alone sends 10 % more
+  bytes than Cubic (2.69 against 2.44 MB), the cause not examined.
+- Chunk streaming: BBR joined the playable state about 1.3 s sooner at the median (4.6 s against 5.9 s; ranges
+  4.3-4.9 and 5.3-6.6 s) on the impaired link, the same on the clean one. That is chunk streaming with no bandwidth
+  limit and no other traffic; behaviour on a constrained or shared path is unmeasured, and BBR's window does not back
+  off on random loss.
+
+**The suite's measured run** (Adding a test, item 5: the set `horde-tick-bbr` adds a content build and validation to
+the content and actor fixtures step). `mise run suite-measure` at 64d078a7 on the measuring host (3.3 % other CPU over
+10 s, powersave governor): exit 0, "the suite took 146 s of its 151 s budget (measured)". Step lines, in seconds:
+content and actor fixtures 18, unpack assets 1, build harness 0, build rust tests 67, build linux 29, build asan 10,
+build ui analyzer 0, measurement glue 8, prune builds 2, wall check 0, integrate log 1, integrate 21, server ledger 0,
+rust tests 74, rust doc tests 1, client linux 7, unit linux 1, ui analyze 0, ui linux 1, window without assets 6,
+window ui 7, window play 4, client asan 7, unit asan 3, ui asan 3. No measured run of main's fixtures step is held, as
+before, so the set's share of the 18 s is not known; the earlier lead run (121 s at 0cd5eafc) had no integrate steps
+(22 s here), which accounts for most of the difference in the total.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -283,6 +365,27 @@ host was loaded (load 14 on 16 cores).
   write and the server's read, push and take) is a cue if another comparison needs it
 - [ ] learning: early Tick announcement reduced coincident losses; under Cubic, other gaps increased. Additional
   packets and congestion-window effects are hypotheses.
+- [ ] learning: on the owner's link Cubic's window sits at 3 to 6 kB; the tick sent first (about 41 % more packets
+  under Cubic) roughly doubled its congestion events (33-44 to 65-74) and the heard clock's gaps over 50 ms (36-50 to
+  71-98); with BBR, which kept a much larger observed window on this unconstrained link, the same change leaves 0-2.
+  The early wake offers separate packets, which the transport need not make. Cue: impaired-own-feel, the tick first
+  and BBR
+- [ ] decision: the server's `sending` content (`congestion`, `tick_first`) is default off; whether the base turns both
+  on waits for the owner's play of `horde-tick-bbr` and for BBR on a constrained path
+- [ ] backlog: measure BBR against Cubic on a path with a bandwidth limit and other traffic, with chunk bursts (the
+  conditioner has no bandwidth limit); BBR is experimental in quinn
+- [ ] backlog: study rank 6 (an `ActorsPart` advancing the heard clock) is not trialled; the tick first already leaves
+  0-2 gaps
+- [ ] backlog: median late inputs per run were higher in the three trial variants than under Cubic, 198 / 176 / 194
+  against 148 at pace 0.3 and 220 / 190 / 159 against 143 at full pace (early Tick, BBR, both); too few rounds to
+  establish a cause
+- [ ] backlog: BBR alone sent 10 % more bytes than Cubic over a run on the impaired link; unexamined
+- [ ] process: the temporary trace of the measured run (datagram arrivals, replay corrections and stalls, the server's
+  quinn path statistics every 100 ms) found the clock gaps and the congestion figures; the headless client prints no
+  heard-clock gap or correction size itself, so a repeat rebuilds the trace
+- perf: measured the downlink cost of the tick first (one more packet a tick, 1.5 to 3 % more bytes) and BBR's effect
+  on the join's chunk streaming (faster); not done: a constrained or shared path, a loaded server, many clients (an
+  8-seat server sends one more packet a tick to each); the gaps are backlog above
 
 ## Log
 - 2026-12-16 initialized
@@ -308,3 +411,11 @@ host was loaded (load 14 on 16 cores).
 - 2026-12-16 head-of-line measurement: 24 runs (clean and impaired, margins 0 and 4, pace 0.3 and 1.0, three rounds);
   blocking demonstrated: 71 % of the steady-state late inputs on the impaired link at margin 0 held behind a hole,
   26.5 % delayed in their own right; the longer lead absorbs the holes without removing them (Evidence)
+- 2026-12-16 tick-and-BBR trial built: server.json `sending` (congestion cubic|bbr, tick_first; both default off), set
+  horde-tick-bbr
+- 2026-12-16 tick-and-BBR measured (40 headless runs, quiet host): the heard clock's gaps over 50 ms fall from 36-50 to
+  0-2 a minute only with both changes; the tick first alone nearly doubles them under Cubic; corrections do not
+  improve and median late inputs are higher in every variant (pace 0.3: 148 Cubic, 198, 176, 194; full pace: 143, 220,
+  190, 159), too few rounds for a cause (Evidence)
+- 2026-12-16 review r1 (astra) fixes: late-input claims, packet wording, the sim test observes the early wake
+- 2026-12-16 the trial took a passing measured suite run at 64d078a7 (146 s of 151 s); step lines in Evidence
