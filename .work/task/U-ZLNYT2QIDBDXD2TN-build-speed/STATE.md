@@ -37,6 +37,37 @@ mork-core's crate, deferred by the owner to B-VSGIVGFTQQNB42VU (2026-12-16).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+Measured on the build host (16 cores, load 21 to 48 from other agents, so wall times are noisy and CPU times are the
+steadier figure), as `cargo test --workspace --no-run --timings` in a fresh target folder per variant, the build the
+suite's nextest step makes; an edit is a real one-line function appended to `core/src/clock.rs` or `server/src/lib.rs`.
+
+Baseline, main at 1724d092 (rustc 1.99.1):
+
+| build | wall | CPU |
+|---|---|---|
+| cold | 117 s | 750 s |
+| core edit | 10.0 s | 46 s |
+| server edit | 3.2 s | 15 s |
+
+- Cold: mork-core's unit-test binary (`lib (test)`, opt-level 2) takes 88 s from 23 s in, and is the critical path; the
+  dependencies are done by 23 s.
+- Core edit: mork-core's test lib 8.6 s, then capi and server and their test binaries.
+- Test binaries are already linked by rust-lld (`.comment`: LLD 23.1.1), stable's default on x86_64 Linux.
+
+Variants, as cargo `--config` overrides on the same commit (wall / CPU):
+
+| variant | cold | core edit | server edit | target |
+|---|---|---|---|---|
+| baseline | 117 s / 750 s | 10.0 s / 46 s | 3.2 s / 15 s | 6.7 G |
+| dev `debug = "line-tables-only"` | 94 s / 549 s | 9 s / 30 s | 2.2 s / 9 s | 3.5 G |
+| core, server opt-level 1 | 131 s / 577 s | 9–12 s / 43–49 s | 4 s / 12 s | 6.2 G |
+| opt-level 1 and line tables | 68 s / 410 s | 4 s / 29 s | 1.0 s / 7 s | 3.2 G |
+| core, server opt-level 0 | 32 s / 246 s | 5 s / 48 s | 1.6 s / 14 s | 6.0 G |
+
+- Line tables: kept. A third less CPU on every build, half the disk, no runtime effect; backtraces (the panic hook,
+  `core/tests/crash_log.rs`) need only line tables, as release already has them.
+- opt-level: the cold build's time is there, but D-RST3TMLDWCF77PJZ rests on the suite's runtime, so it is judged
+  with the suite's time beside the build's, and is the owner's call.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +80,4 @@ mork-core's crate, deferred by the owner to B-VSGIVGFTQQNB42VU (2026-12-16).
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 baseline and five variants measured; dev builds keep line tables only

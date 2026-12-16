@@ -30,6 +30,11 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
+[profile.dev]
+# Line tables keep backtraces readable, as in release. Full debug info cost about a third of each
+# build's CPU time and half its disk, and nothing reads variables from a dev build.
+debug = "line-tables-only"
+
 [profile.dev.package.mork-core]
 # Lighting and meshing a chunk is some thirty times slower unoptimised, which starves the tests'
 # servers of their ticks while clients mesh. Debug assertions and overflow checks stay on.
