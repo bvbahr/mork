@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-16
-awaiting: owner
 success_criteria:
   - 'The cause is found and named: mouse-look and the own walk, each on its own path, at the owner''s link.'
   - On that link, the owner judges mouse-look smooth and the own walk acceptable.
@@ -46,20 +45,7 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner's ruling on the input lead and replay in play. No production code has changed. The upstream-loss
-remedy proposed changes a settled rule; the downstream clock-delivery question remains open. Sheet:
-drive-calls/2026-12-16-impaired-own-feel.
-
-- **A, recommended: trial a longer input lead** (four extra ticks at rtt-100, as the experiment) in play before
-  choosing a permanent lead rule; it changes D-3DHMLFXBHQKGS7FD. Doubling as a general rule is not what the
-  experiment tested.
-- **B: inputs as redundant datagrams**, the lead kept; changes D-NQZOY45L24TQMRQ7 and D-Y44D3GMEBBFV7MLS. Not measured.
-- **C: keep today's lead while measuring a narrower allowance** across clean, delayed and lossy links.
-- **Missed clock updates:** investigate separately: whether the Tick message and the actors header, the two carriers
-  of the server tick, are lost together.
-- **The owner's replay** on the impaired server judges the feel (success criterion 2), steps on the sheet.
+The owner chose A as a trial and the clock-gap check now (sheet 2026-12-16-impaired-own-feel). A coder builds the trial lead (four extra ticks over today's lead, as measured, on a branch the owner plays; D-3DHMLFXBHQKGS7FD changes only once the owner settles a permanent rule) and checks whether the Tick message and the actors header are lost together. Then the owner's replay on the impaired demo, clean against trial.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -143,3 +129,4 @@ The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corr
 - 2026-12-16 phase initialize → execute
 - 2026-12-16 reproduced without a person; two causes named, both needing a settled rule changed: proposals A and B
   for the owner, held for the ruling and the replay
+- 2026-12-16 owner (sheet 2026-12-16-impaired-own-feel): lead-remedy = trial-longer-lead; clock-gaps = now
