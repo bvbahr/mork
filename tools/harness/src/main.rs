@@ -16,6 +16,7 @@
 
 mod frames;
 mod identity;
+mod integrate;
 mod layout;
 mod ledger;
 mod lock;
@@ -157,6 +158,19 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                post-session viewpoint culling and parsing its report lines
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile
+  integrate <command> ...      what scripts/integrate.sh reads and judges, in the repository it runs in:
+                               cadence <state> <mode> <unit> <commit> (whether the merge is logged, its
+                               number among the counted and the review; refuses a log that does not
+                               read and a counted merge when the review is due), review-due <mode> <n>
+                               <review>, log-line <mode> <unit> <commit> <CI run> <n> <review>,
+                               tree <state> <saved record> (clean, pending or dirty), mode <commit>
+                               <yes|no> (how the merge is logged), log-commit <state> <saved record>
+                               <mode> <unit> <commit>, ci-verdict <commit> <gh's line> (the run's id; 3
+                               to poll again), tip <checkpoint> <commit> <unit> <branch> <mode> (the
+                               tip to integrate), checkpoint <file> <unit> <branch> <mode> <tip>,
+                               tips <branch> <tip> (the refs to prune), integrated <commit> <tip> (a
+                               squash of the tip), worktrees <repository> <branch> (what is removed or
+                               kept, NUL-separated)
   run <frame run> [arguments]  runs a frame check, evidence or measured run from the run table through the
                                stamped-run gate; frame [ticks [set]], dig [ticks], frame-unsynced
                                [ticks | set], crowd [actors]
@@ -317,6 +331,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["suite-targets", targets, run] => {
             suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
+        ["integrate", rest @ ..] => integrate::dispatch(rest, out),
         ["xvfb-render-path"] => Ok(writeln!(out, "{}", window::XVFB_RENDER_PATH)?),
         ["run", rest @ ..] => run::dispatch(rest, out),
         _ => Err(Exit::usage()),

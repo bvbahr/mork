@@ -129,7 +129,6 @@ fi
 step "measurement glue" scripts/measure-test.sh
 step "prune builds" scripts/prune-builds-test.sh
 step "wall check" scripts/wall-check-test.sh
-step "integrate log" scripts/integrate-log-test.sh
 step "integrate" scripts/integrate-test.sh
 # The ledger of the tests that start a server names only tests there are (D-XZPKTZAKR3B25SHE).
 server_ledger() {
