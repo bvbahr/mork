@@ -52,12 +52,13 @@ fn snapshot(tick: u64, actors: &[ActorWire]) -> Vec<u8> {
 /// A snapshot that says `header` of the client's inputs.
 fn told(header: ActorsHeader, actors: &[ActorWire]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    encode_actors(&mut bytes, &header, actors);
+    encode_actors(&mut bytes, &header, actors, &[]);
     bytes
 }
 
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
-    let (header, actors) = actors_in(bytes).expect("valid snapshot");
+    let (header, records) = actors_in(bytes).expect("valid snapshot");
+    let actors = records.actors();
     remotes.begin_frame(table, header, u8::try_from(actors.len()).expect("wire count"));
     let mut own = None;
     for actor in actors {

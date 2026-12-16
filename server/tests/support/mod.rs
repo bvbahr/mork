@@ -561,18 +561,18 @@ impl ScriptedClient {
         self.view().player
     }
 
-    /// The actors of the last complete actors frame received from the server (after pumping), with its tick.
+    /// The actors the newest tick told, as the server last said (after pumping), with that tick: the told set's
+    /// actors not silent since, since the server tells every actor of the interest each tick.
     pub fn told_actors(&mut self) -> (u64, Vec<mork_core::protocol::ActorWire>) {
         let _ = self.view();
-        let (tick, actors) = self.core().told_actors();
-        (tick, actors.to_vec())
+        let (tick, told) = self.core().told_actors();
+        (tick, told.iter().filter(|told| told.silent == 0).map(|told| told.wire).collect())
     }
 
-    /// The wire record of actor `id` in the last complete actors frame received from the server (after pumping).
+    /// The wire record of actor `id` in the newest tick's told actors (after pumping), with that tick.
     pub fn told_actor(&mut self, id: u16) -> Option<(u64, mork_core::protocol::ActorWire)> {
-        let _ = self.view();
-        let (tick, actors) = self.core().told_actors();
-        actors.iter().copied().find(|actor| actor.id == id).map(|actor| (tick, actor))
+        let (tick, actors) = self.told_actors();
+        actors.into_iter().find(|actor| actor.id == id).map(|actor| (tick, actor))
     }
 
     /// Where the other players are drawn, in metres from the player's own position, after a frame

@@ -1327,8 +1327,9 @@ impl Replica {
             Event::ColumnDigest { column, state } => self.on_column_digest(column, state),
             Event::ColumnRefused { column, .. } => self.on_column_refused(column),
             Event::Connected { .. }
-            | Event::ActorsFrame { .. }
+            | Event::ActorsPart { .. }
             | Event::Actor(_)
+            | Event::Departure(_)
             | Event::BuildOutcome(_)
             | Event::AwaitingContent
             | Event::Declined(_)

@@ -16,7 +16,7 @@ use crate::inbox::{Inbox, Parcel};
 use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
-use crate::protocol::{ActorWire, ActorsHeader, BuildOutcome, Decline, MorkDeclineDetail, Refusal};
+use crate::protocol::{ActorWire, ActorsHeader, BuildOutcome, Decline, Departure, MorkDeclineDetail, Part, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
@@ -81,18 +81,27 @@ pub enum Event {
         input_lead_ticks: u32,
         /// How many steps with no input an intent lasts (`Message::Welcome`).
         stale_after_ticks: u32,
+        /// The ticks a told actor may go unheard before it is expired (`Message::Welcome`).
+        expiry_ticks: u8,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
         /// Whether the server admits each movement mode for the player (`Message::Welcome`).
         admissions: [MorkModeAdmission; MOVEMENT_MODES],
     },
-    /// An `Actors` datagram arrived: `count` `Actor` events, which follow at once, belong to it.
-    /// Datagrams older than one already delivered are dropped, so frames only go forward.
-    ActorsFrame {
-        header: ActorsHeader,
-        count: u8,
+    /// A part of a tick's actors arrived, whole: `actors` `Actor` events and then `departures` `Departure` events,
+    /// which follow at once, belong to it. Part 0 carries the client's own state in `header`; a later part carries
+    /// none. A part of a tick older than one already delivered is dropped, and so is a part heard twice, so
+    /// the ticks only go forward; the parts of one tick come in any order.
+    ActorsPart {
+        tick: u64,
+        part: Part,
+        header: Option<ActorsHeader>,
+        actors: u8,
+        departures: u8,
     },
     Actor(ActorWire),
+    /// A departure of the part just announced: the slot left the client's told set as of `tick`.
+    Departure(Departure),
     /// One outcome of the player's own builds from a `Builds` datagram.
     BuildOutcome(BuildOutcome),
     /// The content the server announced is in the content cache, fetched or verified there, under
@@ -398,7 +407,7 @@ impl Shared {
         self.ignore_actors.store(ignore, Relaxed);
     }
 
-    /// Runtime: notes that every event of the `Actors` frame for `tick` is now queued in `events`.
+    /// Runtime: notes that every event of every part of the actors of `tick` is now queued in `events`.
     #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))] // the counter is a test build's
     pub fn record_actors_queued(&self, tick: u64) {
         #[cfg(feature = "test-hooks")]
@@ -407,7 +416,7 @@ impl Shared {
         let _ = tick;
     }
 
-    /// API thread: the highest `Actors` frame tick whose events are all queued in `events`.
+    /// API thread: the highest tick of actors whose parts' events are all queued in `events`.
     #[cfg(feature = "test-hooks")]
     pub fn actors_queued_tick(&self) -> u64 {
         self.actors_queued_tick.load(std::sync::atomic::Ordering::Acquire)

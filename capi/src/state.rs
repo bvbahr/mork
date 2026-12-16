@@ -65,6 +65,8 @@ use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
+#[cfg(any(test, feature = "test-inputs"))]
+use crate::told::{Told, ToldActor};
 use crate::walk_report::WalkReport;
 use crate::walking::{MorkPrediction, Showing, Walking};
 
@@ -749,90 +751,32 @@ struct FrameActors {
     expected: u8,
     /// How many actors of the frame have arrived so far.
     received: usize,
-    tick: u64,
-    /// The last frame whose actors all arrived, so `CoreApi::told_actors` never exposes a frame split by the pump cap.
-    #[cfg(any(test, feature = "test-inputs"))]
-    complete: CompleteFrame,
-}
-
-#[cfg(any(test, feature = "test-inputs"))]
-struct CompleteFrame {
-    actors: [ActorWire; MAX_ACTORS],
-    len: usize,
-    tick: u64,
-}
-
-#[cfg(any(test, feature = "test-inputs"))]
-impl CompleteFrame {
-    const fn new() -> Self {
-        Self { actors: [EMPTY_WIRE; MAX_ACTORS], len: 0, tick: 0 }
-    }
-
-    fn clear(&mut self) {
-        self.len = 0;
-        self.tick = 0;
-    }
-
-    fn slice(&self) -> &[ActorWire] {
-        &self.actors[..self.len]
-    }
 }
 
 impl FrameActors {
     const fn new() -> Self {
-        Self {
-            actors: [EMPTY_WIRE; MAX_ACTORS],
-            expected: 0,
-            received: 0,
-            tick: 0,
-            #[cfg(any(test, feature = "test-inputs"))]
-            complete: CompleteFrame::new(),
-        }
+        Self { actors: [EMPTY_WIRE; MAX_ACTORS], expected: 0, received: 0 }
     }
 
-    fn begin(&mut self, tick: u64, count: u8) {
+    fn begin(&mut self, count: u8) {
         self.expected = count;
         self.received = 0;
-        self.tick = tick;
-        #[cfg(any(test, feature = "test-inputs"))]
-        if count == 0 {
-            self.commit_complete();
-        }
     }
 
     fn push(&mut self, wire: ActorWire) {
         if self.received < usize::from(self.expected) && self.received < MAX_ACTORS {
             self.actors[self.received] = wire;
             self.received += 1;
-            #[cfg(any(test, feature = "test-inputs"))]
-            if self.received == usize::from(self.expected) {
-                self.commit_complete();
-            }
         }
-    }
-
-    #[cfg(any(test, feature = "test-inputs"))]
-    fn commit_complete(&mut self) {
-        self.complete.actors[..self.received].copy_from_slice(&self.actors[..self.received]);
-        self.complete.len = self.received;
-        self.complete.tick = self.tick;
     }
 
     fn clear(&mut self) {
         self.expected = 0;
         self.received = 0;
-        self.tick = 0;
-        #[cfg(any(test, feature = "test-inputs"))]
-        self.complete.clear();
     }
 
     fn slice(&self) -> &[ActorWire] {
         &self.actors[..self.received]
-    }
-
-    #[cfg(any(test, feature = "test-inputs"))]
-    fn complete(&self) -> (u64, &[ActorWire]) {
-        (self.complete.tick, self.complete.slice())
     }
 
     fn bystanders<'a>(&'a self, habitus: &'a MorkHabitusTable, own: u32) -> Bystanders<'a> {
@@ -894,8 +838,11 @@ pub struct CoreApi {
     outcome_fenced: bool,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
     skipping: u8,
-    /// The actors of the newest frame received from the server, for build prediction and tests (zero heap).
+    /// The actors of the newest frame received from the server, for build prediction (zero heap).
     frame_actors: FrameActors,
+    /// The told set, as a test sees it.
+    #[cfg(any(test, feature = "test-inputs"))]
+    told: Told,
     /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
@@ -1068,6 +1015,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             outcome_fenced: false,
             skipping: 0,
             frame_actors: FrameActors::new(),
+            #[cfg(any(test, feature = "test-inputs"))]
+            told: Told::default(),
             clock: Clock::default(),
             game_time_at_start_ms: 0,
             timings,
@@ -1154,6 +1103,9 @@ impl CoreApi {
         self.cache = None;
         // The folder's path is on the heap; the default holds none.
         self.profiles = Profiles::default();
+        // The test view's told set, likewise, owns its storage.
+        #[cfg(any(test, feature = "test-inputs"))]
+        self.told.release();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
@@ -1648,10 +1600,11 @@ impl CoreApi {
         self.shared.actors_queued_tick()
     }
 
-    /// The actors of the last complete frame received from the server, with its tick.
+    /// The actors told by the parts received from the server, each with the ticks since it was last told, and
+    /// the newest tick of a part received whole.
     #[cfg(any(test, feature = "test-inputs"))]
-    pub fn told_actors(&self) -> (u64, &[ActorWire]) {
-        self.frame_actors.complete()
+    pub fn told_actors(&self) -> (u64, &[ToldActor]) {
+        self.told.told()
     }
 
     /// The version of the chunk the mesh drawn of it is of, if one is.
@@ -1994,14 +1947,35 @@ impl CoreApi {
         }
     }
 
+    /// Lets go of the actors the server told.
+    fn forget_actors(&mut self) {
+        self.frame_actors.clear();
+        #[cfg(any(test, feature = "test-inputs"))]
+        self.told.clear();
+    }
+
     /// Shows `state` with nothing of the session before: its server, decline, key and clock.
     fn start_view(&mut self, state: MorkConnState) {
         self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
         self.clock = Clock::default();
-        self.frame_actors.clear();
+        self.forget_actors();
         self.walking.end_session();
         self.own_word = None;
         self.outcome_fenced = false;
+    }
+
+    /// A part of a tick begins, of `actors` actors and `departures` departures to come. Part 0 is the frame the
+    /// player is judged against; the actors of a later part are for the told set alone until the frame is built
+    /// of all of a tick's parts.
+    fn hear_part(&mut self, tick: u64, header: Option<ActorsHeader>, actors: u8, departures: u8) {
+        #[cfg(any(test, feature = "test-inputs"))]
+        self.told.begin_part(tick, actors, departures);
+        #[cfg(not(any(test, feature = "test-inputs")))]
+        let _ = (tick, departures);
+        match header {
+            Some(header) => self.hear_frame(header, actors),
+            None => self.skipping = actors,
+        }
     }
 
     /// A frame of `count` actors begins. Its tick is heard and the others it names are framed at once, but what its
@@ -2016,7 +1990,7 @@ impl CoreApi {
         self.skipping = 0;
         self.clock.hear(header.tick);
         self.actors.on_frame(header, count);
-        self.frame_actors.begin(header.tick, count);
+        self.frame_actors.begin(count);
         if let Some(replica) = &mut self.replica {
             replica.light_frame(count, self.view.player_actor);
         }
@@ -2025,6 +1999,8 @@ impl CoreApi {
     /// An actor of the frame. The player's own publishes the frame's word on its inputs with it, after the reset a new
     /// placement makes, so that nothing of the new placement is heard by what the player did in the last.
     fn hear_actor(&mut self, wire: &ActorWire) {
+        #[cfg(any(test, feature = "test-inputs"))]
+        self.told.hear_actor(*wire);
         if self.skipping > 0 {
             self.skipping -= 1;
             return;
@@ -2065,9 +2041,14 @@ impl CoreApi {
                 actor,
                 input_lead_ticks,
                 stale_after_ticks,
+                expiry_ticks,
                 game_time_at_start_ms,
                 admissions,
             } => {
+                #[cfg(any(test, feature = "test-inputs"))]
+                self.told.begin_session(expiry_ticks);
+                #[cfg(not(any(test, feature = "test-inputs")))]
+                let _ = expiry_ticks;
                 self.walking.begin_session(stale_after_ticks);
                 self.walk_report.reset();
                 self.own_word = None;
@@ -2084,7 +2065,7 @@ impl CoreApi {
                 self.view.prediction = MorkPrediction::default();
                 self.input_seq = 0;
                 self.own = Own::default();
-                self.frame_actors.clear();
+                self.forget_actors();
                 self.skipping = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
@@ -2111,18 +2092,24 @@ impl CoreApi {
                 self.view.state =
                     if verdict == Verdict::Asked { MorkConnState::Trusting } else { MorkConnState::Untrusted };
             }
-            Event::ActorsFrame { header, count } => self.hear_frame(header, count),
+            Event::ActorsPart { tick, header, actors, departures, .. } => {
+                self.hear_part(tick, header, actors, departures);
+            }
             Event::Actor(wire) => self.hear_actor(&wire),
+            #[cfg(any(test, feature = "test-inputs"))]
+            Event::Departure(departure) => self.told.hear_departure(departure),
+            #[cfg(not(any(test, feature = "test-inputs")))]
+            Event::Departure(_) => {}
             Event::BuildOutcome(outcome) => self.hear_build_outcome(outcome),
             Event::Closed => {
-                self.frame_actors.clear();
+                self.forget_actors();
                 self.walking.end_session();
                 self.own_word = None;
                 self.outcome_fenced = false;
                 self.view.state = MorkConnState::Closed;
             }
             Event::Replaced => {
-                self.frame_actors.clear();
+                self.forget_actors();
                 self.walking.end_session();
                 self.own_word = None;
                 self.outcome_fenced = false;
@@ -2130,7 +2117,7 @@ impl CoreApi {
             }
             Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
-                self.frame_actors.clear();
+                self.forget_actors();
                 self.walking.end_session();
                 self.own_word = None;
                 self.outcome_fenced = false;
@@ -2271,6 +2258,8 @@ impl MorkView {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::protocol::{Departure, Part};
+
     use super::*;
 
     fn wire(id: u16, kind: u8, x: f32) -> ActorWire {
@@ -2283,6 +2272,12 @@ mod tests {
             },
             ..EMPTY_WIRE
         }
+    }
+
+    /// The announcement of a tick's part 0, of `actors` actors, as the client's reader queues it.
+    fn part_zero(header: ActorsHeader, actors: u8) -> Event {
+        let part = Part { index: 0, last: 0 };
+        Event::ActorsPart { tick: header.tick, part, header: Some(header), actors, departures: 0 }
     }
 
     #[test]
@@ -2298,7 +2293,7 @@ mod tests {
         let own = 7;
 
         let mut frame = FrameActors::new();
-        frame.begin(10, 3);
+        frame.begin(3);
         frame.push(wire(own, player_kind, 1.0));
         frame.push(wire(8, player_kind, 3.0));
         // Incomplete: only 2 of 3 actors have arrived so far.
@@ -2317,14 +2312,14 @@ mod tests {
 
         // Full frame at MAX_ACTORS may have omitted an actor.
         let full_count = u8::try_from(MAX_ACTORS).expect("MAX_ACTORS fits u8");
-        frame.begin(11, full_count);
+        frame.begin(full_count);
         for i in 0..full_count {
             frame.push(wire(u16::from(i), player_kind, f32::from(i)));
         }
         assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
 
         // An actor of an unknown kind cannot be bounded.
-        frame.begin(12, 2);
+        frame.begin(2);
         frame.push(wire(own, player_kind, 1.0));
         frame.push(wire(10, u8::MAX, 2.0));
         assert!(frame.bystanders(&habitus, u32::from(own)).frame_full());
@@ -2543,6 +2538,7 @@ mod tests {
                 actor: 1,
                 input_lead_ticks: 8,
                 stale_after_ticks: 8,
+                expiry_ticks: 48,
                 game_time_at_start_ms: 0,
                 admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
             });
@@ -2654,7 +2650,7 @@ mod tests {
                 chasing: false,
                 last_build: None,
             };
-            api.apply(Event::ActorsFrame { header, count: 1 });
+            api.apply(part_zero(header, 1));
             api.apply(Event::Actor(wire));
         }
 
@@ -3168,7 +3164,7 @@ mod tests {
             let header = ActorsHeader { tick, placement: 1, ..ActorsHeader::default() };
             let api = fx.api();
             api.runtime.as_ref().expect("running").block_on(async {
-                api.shared.emit(Event::ActorsFrame { header, count: 1 }).await;
+                api.shared.emit(part_zero(header, 1)).await;
                 api.shared.emit(Event::Actor(actor)).await;
             });
             api.clock.hear(tick);
@@ -3213,7 +3209,8 @@ mod tests {
     }
 
     #[test]
-    fn told_actors_holds_last_complete_frame_when_pump_cap_splits_frame() {
+    #[allow(clippy::too_many_lines)] // one core, started once, runs the whole scenario
+    fn told_actors_ages_across_parts_and_holds_the_last_complete_part_when_pump_cap_splits_it() {
         use std::alloc::{Layout, alloc_zeroed, dealloc};
         use std::ffi::CString;
         use std::ptr::null;
@@ -3265,19 +3262,32 @@ mod tests {
             actor: 1,
             input_lead_ticks: 8,
             stale_after_ticks: 8,
+            expiry_ticks: 48,
             game_time_at_start_ms: 0,
             admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
         });
 
-        let queue_frame = |api: &CoreApi, tick: u64, actors: &[ActorWire]| {
-            let count = u8::try_from(actors.len()).expect("few actors");
-            let header = ActorsHeader { tick, placement: 1, ..ActorsHeader::default() };
+        // A part of `tick` of the part's actors and departures, as the reader queues it.
+        let queue_part = |api: &CoreApi, tick: u64, part: Part, actors: &[ActorWire], departures: &[Departure]| {
+            let (count, gone) =
+                (u8::try_from(actors.len()).expect("few"), u8::try_from(departures.len()).expect("few"));
+            let header = (part.index == 0).then_some(ActorsHeader { tick, placement: 1, ..ActorsHeader::default() });
             api.runtime.as_ref().expect("running").block_on(async {
-                api.shared.emit(Event::ActorsFrame { header, count }).await;
+                api.shared.emit(Event::ActorsPart { tick, part, header, actors: count, departures: gone }).await;
                 for &actor in actors {
                     api.shared.emit(Event::Actor(actor)).await;
                 }
+                for &departure in departures {
+                    api.shared.emit(Event::Departure(departure)).await;
+                }
             });
+        };
+        let queue_frame = |api: &CoreApi, tick: u64, actors: &[ActorWire]| {
+            queue_part(api, tick, Part { index: 0, last: 0 }, actors, &[]);
+        };
+        let told = |api: &CoreApi| {
+            let (tick, told) = api.told_actors();
+            (tick, told.iter().map(|told| (told.wire, told.silent)).collect::<Vec<_>>())
         };
 
         let own = wire(1, player_kind, 0.0);
@@ -3286,30 +3296,49 @@ mod tests {
 
         queue_frame(api, 100, &[own, hunter_100]);
         api.pump_untimed();
-        assert_eq!(api.told_actors(), (0, &[][..]), "no complete frame before trailing actor arrives");
+        assert_eq!(told(api), (0, vec![]), "no complete frame before trailing actor arrives");
         assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
 
         api.pump_untimed();
-        assert_eq!(api.told_actors(), (100, &[own, hunter_100][..]));
+        assert_eq!(told(api), (100, vec![(own, 0), (hunter_100, 0)]));
 
         queue_frame(api, 101, &[own, hunter_101]);
         api.pump_untimed();
         assert_eq!(
-            api.told_actors(),
-            (100, &[own, hunter_100][..]),
+            told(api),
+            (100, vec![(own, 0), (hunter_100, 0)]),
             "split frame 101 must not hide trailing hunter from told_actors"
         );
         assert!(api.frame_actors.bystanders(&habitus, 1).frame_full(), "bystanders still flags the split frame");
 
         api.pump_untimed();
-        assert_eq!(api.told_actors(), (101, &[own, hunter_101][..]));
+        assert_eq!(told(api), (101, vec![(own, 0), (hunter_101, 0)]));
 
+        // A silent tick: part 0 of no actors is a tick heard, and the told set ages.
         queue_frame(api, 102, &[]);
         api.pump_untimed();
-        assert_eq!(api.told_actors(), (102, &[][..]), "zero-actor frame completes on its header");
+        assert_eq!(told(api), (102, vec![(own, 1), (hunter_101, 1)]), "zero-actor frame completes on its header");
+
+        // The next tick's actors come in a later part, behind part 0, and a departure lets one go.
+        let (zero, one) = (Part { index: 0, last: 1 }, Part { index: 1, last: 1 });
+        let hunter_103 = wire(9, player_kind, 2.0);
+        queue_part(api, 103, one, &[hunter_103], &[]);
+        api.pump_untimed();
+        assert_eq!(told(api), (103, vec![(own, 2), (hunter_103, 0)]), "a later part is applied alone");
+        queue_part(api, 103, zero, &[own], &[Departure { slot: 9, tick: 102 }]);
+        api.pump_untimed();
+        api.pump_untimed();
+        assert_eq!(
+            told(api),
+            (103, vec![(own, 0), (hunter_103, 0)]),
+            "a departure from before the hunter's word does not undo it"
+        );
+        queue_part(api, 104, zero, &[], &[Departure { slot: 9, tick: 104 }]);
+        api.pump_untimed();
+        assert_eq!(told(api), (104, vec![(own, 1)]), "a departure after the word lets it go");
 
         api.apply(Event::Closed);
-        assert_eq!(api.told_actors(), (0, &[][..]));
+        assert_eq!(told(api), (0, vec![]));
 
         api.view.state = MorkConnState::Idle;
         api.shutdown();

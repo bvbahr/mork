@@ -24,7 +24,7 @@ use mork_core::movement::{
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal,
-    told_position,
+    ToldFlags, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
@@ -1456,14 +1456,11 @@ impl Sim {
         }
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
-            let nearby = self.interest.select(
-                &self.actors,
-                own,
-                tick,
-                metres(world.interest.horizontal_m),
-                metres(world.interest.vertical_m),
-            );
-            let told = nearby.len();
+            let told = self
+                .interest
+                .select(&self.actors, own, tick, metres(world.interest.horizontal_m), metres(world.interest.vertical_m))
+                .len();
+            let within = self.interest.in_interest();
             let acknowledged = client.pilot.acknowledgement();
             let header = ActorsHeader {
                 tick,
@@ -1472,9 +1469,12 @@ impl Sim {
                 refused_seq: acknowledged.refused_seq,
                 placement: client.pilot.placement(),
                 held: client.pilot.held(shared.options.content.players.stale_after_ticks),
+                // One part holds the nearest of the interest; the rest of it is untold, as the wire says.
+                last_part: 0,
+                flags: ToldFlags { untold: told < within, overloaded: false },
             };
-            queued |= send(lane, shared, &Datagram::of_actors(&header, nearby));
-            shared.stats.actors_told(self.interest.in_interest(), told);
+            queued |= send(lane, shared, &Datagram::of_actors(&header, self.interest.told(), &[]));
+            shared.stats.actors_told(within, told);
         }
         let per_tick = shared.options.content.world.digests_per_tick as usize;
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);

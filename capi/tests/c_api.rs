@@ -396,6 +396,7 @@ impl StubServer {
                                 actor: 0,
                                 input_lead_ticks: 8,
                                 stale_after_ticks: 8,
+                                expiry_ticks: 48,
                                 game_time_at_start_ms: 0,
                                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                             };
@@ -441,7 +442,7 @@ impl StubServer {
 
     /// Sends the client welcomed last an actors frame of `header` and `actors`, as the server's tick would.
     fn send_actors(&self, header: ActorsHeader, actors: Vec<ActorWire>) {
-        let datagram = bytes::Bytes::from(Message::Actors { header, actors }.encode());
+        let datagram = bytes::Bytes::from(Message::Actors { header, actors, departures: Vec::new() }.encode());
         let ticker = self.ticker.lock().expect("no test thread panics holding the lock");
         assert!(ticker.as_ref().expect("a client welcomed").send(datagram), "the connection is up");
     }

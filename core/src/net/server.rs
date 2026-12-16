@@ -189,6 +189,7 @@ pub struct Welcome {
     pub actor: u16,
     pub input_lead_ticks: u32,
     pub stale_after_ticks: u32,
+    pub expiry_ticks: u8,
     pub game_time_at_start_ms: u64,
     pub admissions: [MorkModeAdmission; MOVEMENT_MODES],
 }
@@ -271,6 +272,7 @@ impl Session {
             actor,
             input_lead_ticks,
             stale_after_ticks,
+            expiry_ticks,
             game_time_at_start_ms,
             admissions,
         } = welcome;
@@ -281,6 +283,7 @@ impl Session {
             actor,
             input_lead_ticks,
             stale_after_ticks,
+            expiry_ticks,
             game_time_at_start_ms,
             admissions,
         };

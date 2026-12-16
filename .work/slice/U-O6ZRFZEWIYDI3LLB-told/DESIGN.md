@@ -362,7 +362,8 @@ and occupancy against a grown actor box. It may come back only with:
 - 3b: two tags and the part byte; every part of a tick accepted; the watermark compares the part's tick, and a
   departure's tick less its age; `expiry_ticks` in the `Welcome` and the shared 1 ≤ N < E_t ≤ 255 check.
 - 3c and 3d: the four-part completeness judgement replaces `frame_full`; the unresolved horizon; the test view exposes
-  the told set, each actor's age and the judgement.
+  the told set, each actor's age and the judgement. 3d exposed the set and the ages; the judgement is exposed with
+  the judgement itself, in 3c (or 4c, where the unresolved horizon and the watermarks it reads are built).
 - 3e: lights follow the told set across parts.
 - 4a: the states and charges, classes and the rotation per issued tick, the reservations, the invariant and its
   transitions, the tick's plan with its final K and pairing, the all-or-nothing admission check, deferral, the global
@@ -414,7 +415,7 @@ eager refreshes from spare bytes):
 
 ## Records
 
-- D-PLHL4VJV6T22U665 (proposed, structural): why the told wire is shaped so, with refs. The lead accepts it at merge.
+- D-PLHL4VJV6T22U665 (accepted, structural): why the told wire is shaped so, with refs.
 - D-X64KZJS6PXJEYSZI, amended in place: only its actor-delta consequence, now a short rationale and a ref to
   D-PLHL4VJV6T22U665; the decision and the intents sentence stand.
 - Once 4a lands, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding (harvested).

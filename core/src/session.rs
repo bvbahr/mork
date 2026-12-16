@@ -95,10 +95,10 @@ pub const NO_PAGE: u32 = u32::MAX;
 /// A neighbour a mesh job has no chunk of: its voxels are what the column tops make of them. Also a
 /// column a light job has no record of, which it takes as open sky (`OPEN_TOPS`).
 pub const NO_SLOT: u32 = u32::MAX;
-/// The light slots a session holds: one for each actor a frame of the server can tell of, whether
-/// or not the client draws it (D-KVS3DS6QHWFJRKUP).
-#[allow(clippy::cast_possible_truncation)] // an actor count is a byte
-pub const LIGHT_SLOTS: u32 = MAX_ACTORS as u32;
+/// The light slots a session holds: one for each actor the client lights, whether or not it draws it
+/// (D-KVS3DS6QHWFJRKUP). Those are the actors of a tick's part 0, with a slot to spare.
+pub const LIGHT_SLOTS: u32 = 31;
+const _: () = assert!(LIGHT_SLOTS as usize >= MAX_ACTORS, "a slot for every actor of part 0");
 /// The bytes of one of a light slot's buffers: a carried light's, at the block's alignment.
 pub const LIGHT_BUFFER_BYTES: usize = CARRIED_LIGHT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
 /// A light slot's buffers: the two its jobs write in turn, and the merged one.

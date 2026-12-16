@@ -7,6 +7,7 @@ use super::{
     chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::protocol::MAX_DIGESTS;
+use crate::told::{self, ToldBound};
 use crate::world::coords::WORLD_HEIGHT_METRES;
 
 /// A tick's digests fit one datagram.
@@ -134,6 +135,26 @@ pub struct MobSpawn {
     pub heading_deg: f32,
 }
 
+/// The loss trace the told wire's expiry covers (D-PLHL4VJV6T22U665): what the horizon a client expires a told actor
+/// after (`told::expiry_ticks`) is derived from.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerToldContent {
+    /// The consecutive lost updates of one actor that the trace covers: past them, an actor may be expired
+    /// and pop.
+    pub losses_covered: u32,
+    /// The trace's delay and reordering bound, in milliseconds.
+    pub delay_ms: u32,
+}
+
+impl ServerToldContent {
+    /// The ticks a client lets a told actor go unheard before it expires it, at `tick_hz`
+    /// (`told::expiry_ticks`); the content's load refuses a trace that breaks the told wire's bounds.
+    pub fn expiry_ticks(&self, tick_hz: u32) -> Result<u8, ToldBound> {
+        told::expiry_ticks(tick_hz, self.losses_covered, self.delay_ms)
+    }
+}
+
 /// The runtime world settings, plain `Copy` data without the content's raw `mobs` map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ServerWorldConfig {
@@ -152,6 +173,7 @@ pub struct ServerWorldConfig {
     pub chunk_loads_per_tick: u32,
     pub load_ticks: u32,
     pub interest: ExtentContent,
+    pub told: ServerToldContent,
 }
 
 impl ServerWorldConfig {
@@ -246,6 +268,8 @@ pub struct ServerWorldContent {
     /// An actor's interest: how far from a player's actor, in metres around its position and never
     /// rounded to chunks, another actor is told to that player.
     pub interest: ExtentContent,
+    /// The loss trace the told wire's expiry horizon covers.
+    pub told: ServerToldContent,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key
     /// order.
     pub mobs: BTreeMap<String, MobSpawnContent>,
@@ -270,6 +294,7 @@ impl ServerWorldContent {
             chunk_loads_per_tick: self.chunk_loads_per_tick,
             load_ticks: self.load_ticks,
             interest: self.interest,
+            told: self.told,
         }
     }
 
@@ -484,6 +509,13 @@ pub struct ServerConfig {
     pub devtools: ServerDevtoolsContent,
 }
 
+impl ServerConfig {
+    /// The ticks a client lets a told actor go unheard before it expires it, which the load checked.
+    pub fn expiry_ticks(&self) -> u8 {
+        self.world.told.expiry_ticks(self.tick_hz).expect("the load refused a trace that breaks the told wire's bounds")
+    }
+}
+
 impl ServerContent {
     /// The runtime server settings, without the raw `world.mobs` spawn map.
     pub fn config(&self) -> ServerConfig {
@@ -601,6 +633,7 @@ impl Content for ServerContent {
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
+        world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
         let mob_room = usize::try_from(capacity.actors - capacity.players).expect("actors >= players");
         between("world.mobs", world.mobs.len(), 0, mob_room).map_err(|why| format!("{why}, the mobs' room"))?;
         for (key, spawn) in &world.mobs {
@@ -639,7 +672,8 @@ mod tests {
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
                 "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
-                "interest": {{"horizontal_m": 64, "vertical_m": 16}}, "mobs": {{}}}}"#
+                "interest": {{"horizontal_m": 64, "vertical_m": 16}},
+                "told": {{"losses_covered": 2, "delay_ms": 100}}, "mobs": {{}}}}"#
         )
     }
 
@@ -818,6 +852,27 @@ mod tests {
         assert!(reaching(CHUNK_EDGE_METRES + 1).is_ok());
         let refused = reaching(CHUNK_EDGE_METRES).expect_err("one chunk of vertical reach is a step alone");
         assert!(refused.contains("sim_reach.vertical_m"), "{refused}");
+    }
+
+    #[test]
+    fn the_told_wire_admits_the_tick_rates_its_expiry_fits_and_refuses_the_rest_naming_the_bound() {
+        let told = |tick_hz: u32, losses_covered: u32, delay_ms: u32| {
+            let told = format!(r#""told": {{"losses_covered": {losses_covered}, "delay_ms": {delay_ms}}}"#);
+            server(
+                tick_hz,
+                5000,
+                &world(1, 1, 1, 1).replace(r#""told": {"losses_covered": 2, "delay_ms": 100}"#, &told),
+            )
+        };
+        assert_eq!(told(30, 2, 100).map(|content| content.config().expiry_ticks()), Ok(48));
+        assert!(told(159, 2, 100).is_ok(), "3 x 79 + 16 = 253");
+        let refused = told(160, 2, 100).expect_err("3 x 80 + 16 = 256");
+        assert!(refused.contains("world.told") && refused.contains("256"), "{refused}");
+        assert!(told(508, 0, 1).is_ok(), "no loss to cover: a floor interval of 254 and a tick of delay");
+        let refused = told(1, 2, 100).expect_err("no floor interval at 1 Hz");
+        assert!(refused.contains("world.told") && refused.contains("floor interval"), "{refused}");
+        let refused = told(30, u32::MAX, 100).expect_err("an expiry that overflows");
+        assert!(refused.contains("overflow"), "{refused}");
     }
 
     #[test]

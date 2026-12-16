@@ -400,6 +400,11 @@ impl Interest {
             let rank = if handle == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
             self.offer(rank, actor.wire(handle, tick));
         }
+        self.told()
+    }
+
+    /// The actors told at the last selection, the client's own first.
+    pub(crate) fn told(&self) -> &[ActorWire] {
         &self.wire[..self.len]
     }
 

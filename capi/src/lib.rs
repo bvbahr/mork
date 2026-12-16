@@ -15,6 +15,8 @@ pub mod settings;
 pub mod sky;
 pub mod state;
 pub mod timings;
+#[cfg(any(test, feature = "test-inputs"))]
+pub mod told;
 pub mod walk_report;
 pub mod walking;
 

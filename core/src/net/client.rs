@@ -25,8 +25,8 @@ use crate::announcement::MorkAnnouncement;
 use crate::content::{CacheNotes, ContentCache, ContentOrigin, SharedContent};
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
-    CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Tag, actors_in, builds_in, chunk_answer_in,
-    column_answer_in, column_digests_in, digests_in, shared_content_in,
+    ActorsHeader, CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Part, PartRecords, Tag, actors_in,
+    actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, digests_in, shared_content_in,
 };
 use crate::shared::{Command, Event, Shared};
 
@@ -590,6 +590,7 @@ async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::S
             actor,
             input_lead_ticks,
             stale_after_ticks,
+            expiry_ticks,
             game_time_at_start_ms,
             admissions,
         }) => Event::Connected {
@@ -599,6 +600,7 @@ async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::S
             actor,
             input_lead_ticks,
             stale_after_ticks,
+            expiry_ticks,
             game_time_at_start_ms,
             admissions,
         },
@@ -671,8 +673,87 @@ async fn read_answers(
     }
 }
 
+/// Which parts of the newest tick of actors the client has heard, so that each part is taken once and the ticks
+/// only go forward: a part of an older tick is dropped (the per-slot watermarks, which will order what a part
+/// says of a slot against what the client holds, are the remote table's, D-PLHL4VJV6T22U665).
+#[derive(Default)]
+struct Parts {
+    newest: Option<NewestTick>,
+}
+
+#[derive(Clone, Copy)]
+struct NewestTick {
+    tick: u64,
+    last: u8,
+    /// A bit for each part heard: part `i` is bit `i`.
+    heard: u16,
+}
+
+impl Parts {
+    /// Whether the part is news, noting it: of the newest tick or a newer one, and not heard before. The parts of
+    /// a tick must agree on its last, or the server has broken the protocol.
+    fn take(&mut self, tick: u64, part: Part) -> Result<bool, Failure> {
+        let bit = 1 << part.index;
+        match &mut self.newest {
+            Some(newest) if tick < newest.tick => Ok(false),
+            Some(newest) if tick == newest.tick => {
+                if part.last != newest.last {
+                    return Err(Failure(MorkFailure::Protocol));
+                }
+                let news = newest.heard & bit == 0;
+                newest.heard |= bit;
+                Ok(news)
+            }
+            newest => {
+                *newest = Some(NewestTick { tick, last: part.last, heard: bit });
+                Ok(true)
+            }
+        }
+    }
+
+    /// Whether every part of the newest tick has been heard.
+    fn whole(&self) -> bool {
+        self.newest.is_some_and(|newest| u32::from(newest.heard) == (1 << (u32::from(newest.last) + 1)) - 1)
+    }
+}
+
+/// A part's tick, its place among the tick's, and the own state part 0 carries.
+struct PartHeard {
+    tick: u64,
+    part: Part,
+    header: Option<ActorsHeader>,
+}
+
+/// Delivers a part of a tick's actors: its announcement, then its actors, then its departures, unless the part is
+/// not news (`Parts::take`) or a test loses it (`Shared::ignores_actors`), which is gone.
+async fn on_part(
+    shared: &Shared,
+    parts: &mut Parts,
+    heard: PartHeard,
+    records: PartRecords<'_>,
+) -> Result<(), Failure> {
+    let PartHeard { tick, part, header } = heard;
+    if shared.ignores_actors() || !parts.take(tick, part)? {
+        return Ok(());
+    }
+    let (actors, departures) = (records.actors(), records.departures());
+    let actor_count = u8::try_from(actors.len()).expect("a part holds at most 255 actors");
+    let departure_count = u8::try_from(departures.len()).expect("a part holds at most 255 departures");
+    shared.emit(Event::ActorsPart { tick, part, header, actors: actor_count, departures: departure_count }).await;
+    for actor in actors {
+        shared.emit(Event::Actor(actor)).await;
+    }
+    for departure in departures {
+        shared.emit(Event::Departure(departure)).await;
+    }
+    if parts.whole() {
+        shared.record_actors_queued(tick);
+    }
+    Ok(())
+}
+
 /// Handles a datagram from the server.
-async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> Result<(), Failure> {
+async fn on_datagram(shared: &Shared, bytes: &[u8], parts: &mut Parts) -> Result<(), Failure> {
     match bytes.first().copied().and_then(Tag::from_byte) {
         Some(Tag::Digests) => {
             for digest in digests_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
@@ -690,17 +771,13 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
             }
         }
         Some(Tag::Actors) => {
-            let (header, actors) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
-            // A snapshot that overtook this one on the way already said what is newer; one a test loses is gone.
-            if header.tick > *newest_actors && !shared.ignores_actors() {
-                *newest_actors = header.tick;
-                let count = u8::try_from(actors.len()).expect("a datagram holds at most MAX_ACTORS");
-                shared.emit(Event::ActorsFrame { header, count }).await;
-                for actor in actors {
-                    shared.emit(Event::Actor(actor)).await;
-                }
-                shared.record_actors_queued(header.tick);
-            }
+            let (header, records) = actors_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+            let part = Part { index: 0, last: header.last_part };
+            on_part(shared, parts, PartHeard { tick: header.tick, part, header: Some(header) }, records).await?;
+        }
+        Some(Tag::ActorsPart) => {
+            let (tick, part, records) = actors_part_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+            on_part(shared, parts, PartHeard { tick, part, header: None }, records).await?;
         }
         _ => match Message::decode(bytes) {
             Some(Message::Tick { tick }) => shared.record_tick(tick),
@@ -722,7 +799,7 @@ async fn serve(
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
 ) -> Result<Event, Failure> {
-    let mut newest_actors = 0;
+    let mut parts = Parts::default();
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
@@ -730,7 +807,7 @@ async fn serve(
                     // Before the datagram's events, so that what a frame lets the client do is judged by a
                     // round trip as new as the frame.
                     shared.publish_rtt(connection.rtt());
-                    on_datagram(shared, &bytes, &mut newest_actors).await?;
+                    on_datagram(shared, &bytes, &mut parts).await?;
                 }
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
@@ -1071,9 +1148,9 @@ mod tests {
         use crate::protocol::BuildOutcome;
 
         let shared = Shared::new();
-        let mut newest_actors = 0;
-        let run = |bytes: &[u8], newest: &mut u64| {
-            let mut fut = std::pin::pin!(on_datagram(&shared, bytes, newest));
+        let mut newest_actors = Parts::default();
+        let run = |bytes: &[u8], parts: &mut Parts| {
+            let mut fut = std::pin::pin!(on_datagram(&shared, bytes, parts));
             match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
                 Poll::Ready(result) => result,
                 Poll::Pending => panic!("Builds datagram handling never awaits"),
@@ -1105,6 +1182,142 @@ mod tests {
         zero_seq[2..6].fill(0);
         assert!(matches!(run(&zero_seq, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
         assert!(shared.poll_event().is_none(), "malformed entry emits nothing");
+    }
+
+    /// What a test hears of the actors datagrams `on_datagram` was given: each part's tick and index with the ids of
+    /// its actors, and its departures' slots, in the order the events came.
+    #[derive(Debug, PartialEq)]
+    struct Heard {
+        tick: u64,
+        part: u8,
+        actors: Vec<u16>,
+        departures: Vec<u16>,
+    }
+
+    /// The client's reading of datagrams of actors, one at a time, and the parts it queued.
+    struct Reading {
+        shared: Shared,
+        parts: Parts,
+    }
+
+    impl Reading {
+        fn new() -> Self {
+            Self { shared: Shared::new(), parts: Parts::default() }
+        }
+
+        fn read(&mut self, message: &Message) -> Result<(), Failure> {
+            use std::future::Future;
+            use std::task::{Context, Poll, Waker};
+
+            let bytes = message.encode();
+            let mut fut = std::pin::pin!(on_datagram(&self.shared, &bytes, &mut self.parts));
+            match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(result) => result,
+                Poll::Pending => panic!("actors datagram handling never awaits"),
+            }
+        }
+
+        /// The first part of `tick`, of the tick's `last` + 1 parts.
+        fn part_zero(&mut self, tick: u64, last: u8, actors: &[u16], departures: &[u16]) -> Result<(), Failure> {
+            let header = crate::protocol::ActorsHeader { tick, last_part: last, ..Default::default() };
+            self.read(&Message::Actors { header, actors: wires(actors), departures: gone(tick, departures) })
+        }
+
+        /// A later part of `tick`.
+        fn part(&mut self, tick: u64, index: u8, last: u8, actors: &[u16], departures: &[u16]) -> Result<(), Failure> {
+            let part = crate::protocol::Part { index, last };
+            self.read(&Message::ActorsPart { tick, part, actors: wires(actors), departures: gone(tick, departures) })
+        }
+
+        /// The parts queued since the last call.
+        fn heard(&self) -> Vec<Heard> {
+            let mut heard: Vec<Heard> = Vec::new();
+            while let Some(event) = self.shared.poll_event() {
+                match event {
+                    Event::ActorsPart { tick, part, .. } => {
+                        heard.push(Heard { tick, part: part.index, actors: Vec::new(), departures: Vec::new() });
+                    }
+                    Event::Actor(wire) => heard.last_mut().expect("after its part").actors.push(wire.id),
+                    Event::Departure(departure) => {
+                        heard.last_mut().expect("after its part").departures.push(departure.slot);
+                    }
+                    _ => panic!("only parts were sent"),
+                }
+            }
+            heard
+        }
+    }
+
+    fn wires(ids: &[u16]) -> Vec<crate::protocol::ActorWire> {
+        ids.iter().map(|&id| crate::protocol::ActorWire { id, ..Default::default() }).collect()
+    }
+
+    fn gone(tick: u64, slots: &[u16]) -> Vec<crate::protocol::Departure> {
+        slots.iter().map(|&slot| crate::protocol::Departure { slot, tick: tick - 1 }).collect()
+    }
+
+    fn heard(tick: u64, part: u8, actors: &[u16], departures: &[u16]) -> Heard {
+        Heard { tick, part, actors: actors.to_vec(), departures: departures.to_vec() }
+    }
+
+    #[test]
+    fn the_parts_of_a_tick_are_each_taken_in_whatever_order_they_come() {
+        let mut reading = Reading::new();
+        // The tick's second part, then its first, then the next tick's alone: no part waits for another.
+        reading.part(10, 1, 1, &[5], &[7]).expect("part 1");
+        reading.part_zero(10, 1, &[2, 3], &[]).expect("part 0");
+        reading.part_zero(11, 0, &[2], &[]).expect("a tick of one part");
+        assert_eq!(reading.heard(), [heard(10, 1, &[5], &[7]), heard(10, 0, &[2, 3], &[]), heard(11, 0, &[2], &[])]);
+    }
+
+    #[test]
+    fn a_part_heard_twice_or_of_a_tick_the_client_has_left_is_dropped_whole() {
+        let mut reading = Reading::new();
+        reading.part_zero(10, 1, &[2], &[]).expect("part 0");
+        reading.part_zero(10, 1, &[2], &[]).expect("part 0 again");
+        reading.part(10, 1, 1, &[5], &[]).expect("part 1");
+        reading.part(10, 1, 1, &[5], &[]).expect("part 1 again");
+        reading.part_zero(11, 0, &[], &[]).expect("the next tick");
+        reading.part(10, 1, 1, &[6], &[]).expect("a part of the tick before");
+        reading.part_zero(9, 0, &[8], &[]).expect("a tick long gone");
+        assert_eq!(reading.heard(), [heard(10, 0, &[2], &[]), heard(10, 1, &[5], &[]), heard(11, 0, &[], &[])]);
+    }
+
+    #[test]
+    fn a_part_that_never_comes_leaves_the_next_tick_heard_and_the_tick_never_whole() {
+        let mut reading = Reading::new();
+        reading.part_zero(10, 2, &[2], &[]).expect("part 0");
+        assert!(!reading.parts.whole());
+        reading.part(10, 2, 2, &[4], &[]).expect("part 2; part 1 is lost");
+        assert!(!reading.parts.whole(), "a tick lacking a part is not whole");
+        reading.part_zero(11, 2, &[2], &[]).expect("the next tick");
+        reading.part(11, 1, 2, &[3], &[]).expect("its part 1");
+        reading.part(11, 2, 2, &[4], &[]).expect("its part 2");
+        assert!(reading.parts.whole());
+        let ticks: Vec<_> = reading.heard().iter().map(|part| (part.tick, part.part)).collect();
+        assert_eq!(ticks, [(10, 0), (10, 2), (11, 0), (11, 1), (11, 2)]);
+    }
+
+    #[test]
+    fn ticks_of_no_actors_at_the_floor_are_heard_like_any_other() {
+        let mut reading = Reading::new();
+        let floor = 15;
+        reading.part_zero(100, 0, &[2], &[]).expect("a word");
+        for tick in 101..=100 + floor {
+            reading.part_zero(tick, 0, &[], &[]).expect("a silent tick");
+            assert!(reading.parts.whole());
+        }
+        let ticks: Vec<_> = reading.heard().iter().map(|part| (part.tick, part.actors.len())).collect();
+        assert_eq!(ticks.len(), 16);
+        assert_eq!((ticks[0], ticks[1], ticks[15]), ((100, 1), (101, 0), (115, 0)));
+    }
+
+    #[test]
+    fn a_part_that_disagrees_with_its_tick_on_the_last_is_a_failure_of_the_protocol() {
+        let mut reading = Reading::new();
+        reading.part_zero(10, 1, &[], &[]).expect("part 0 of two");
+        assert!(matches!(reading.part(10, 1, 2, &[], &[]), Err(Failure(MorkFailure::Protocol))));
+        assert!(matches!(reading.part(10, 3, 3, &[], &[]), Err(Failure(MorkFailure::Protocol))));
     }
 
     fn test_server_config() -> crate::content::ServerConfig {
@@ -1198,6 +1411,7 @@ mod tests {
                         actor: 0,
                         input_lead_ticks: 8,
                         stale_after_ticks: 8,
+                        expiry_ticks: 48,
                         game_time_at_start_ms: 0,
                         admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                     })
@@ -1383,6 +1597,7 @@ mod tests {
                             actor: 0,
                             input_lead_ticks: 8,
                             stale_after_ticks: 8,
+                            expiry_ticks: 48,
                             game_time_at_start_ms: 0,
                             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                         })
@@ -1665,6 +1880,7 @@ mod tests {
             actor: 0,
             input_lead_ticks: 8,
             stale_after_ticks: 8,
+            expiry_ticks: 48,
             game_time_at_start_ms: 0,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }

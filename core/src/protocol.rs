@@ -23,16 +23,19 @@
 //!   does not admit is denied and the session goes on, while a mode the wire does not name is
 //!   malformed and ends it;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, `Builds` carrying the
-//!   client's recent build outcomes (repeated for `BUILD_OUTCOME_REPEATS` ticks), an `Actors`
-//!   snapshot per tick of the actors near the client, an `Edit` per edit of a chunk the client
-//!   wants, and `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height
-//!   in a column it wants, and `ColumnDigests` of the columns it wants whose heights an edit has
-//!   changed.
+//!   client's recent build outcomes (repeated for `BUILD_OUTCOME_REPEATS` ticks), the actors of
+//!   the client's told set each tick in up to `MAX_PARTS` parts (an `Actors`, which is part 0 and
+//!   carries the client's own state, then an `ActorsPart` each), an `Edit` per edit of a chunk the
+//!   client wants, and `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a
+//!   height in a column it wants, and `ColumnDigests` of the columns it wants whose heights an
+//!   edit has changed.
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
-//! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
-//! which says all of it again, an actor's last build among it: its kind and how many ticks ago it
-//! took effect, so that a lost snapshot loses no build. Inputs are reliable and ordered as well:
+//! it from a digest and asks for the chunk again, and one that misses a part of a tick's actors
+//! has the actor's next word, which is the actor's whole state again, never a change of it, its
+//! last build among it: its kind and how many ticks ago it took effect, so that a lost part loses
+//! no build. An actor leaves the told set by a departure stamped with its own tick, or by expiry
+//! (`told`), never by silence in a part. Inputs are reliable and ordered as well:
 //! they are few and small, and one that arrived out of order or not at all would be a different
 //! walk. A message is a tag byte
 //! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
@@ -53,9 +56,10 @@ use bytes::BufMut;
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Denied, Look};
-use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+use crate::content::{MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid};
+use crate::told;
 use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
@@ -78,8 +82,9 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 13] = [
+const PROTOCOL_SOURCES: [&[u8]; 14] = [
     include_bytes!("protocol.rs"),
+    include_bytes!("told.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("world/sky.rs"),
@@ -147,10 +152,29 @@ pub const MAX_DIGESTS: usize = (MAX_DATAGRAM_BYTES - DIGESTS_HEADER_BYTES) / DIG
 const _: () = assert!(COLUMN_DIGEST_BYTES <= DIGEST_BYTES, "a full ColumnDigests fits a datagram");
 const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte");
 
-/// The bytes of an `Actors` before its actors: the tag, the tick, what the client's inputs came to
-/// (the last applied and the tick it took, the last refused), the placement and the held intent
-/// (`ActorsHeader`) and the count.
-const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES + 1;
+/// The bytes of an `Actors` (a tick's part 0) before its records: the tag, the tick, what the client's
+/// inputs came to (the last applied and the tick it took, the last refused), the placement and the held intent
+/// (`ActorsHeader`), the part byte, the told flags, the actor count and the departure count.
+const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES + PART_BYTES + 1 + 1 + 1;
+
+/// The bytes of an `ActorsPart` (a tick's later part) before its records: the tag, the tick, the part byte,
+/// the actor count and the departure count.
+const ACTORS_PART_HEADER_BYTES: usize = 1 + 8 + PART_BYTES + 1 + 1;
+
+/// A part's place among its tick's: one byte, this part's index in the low nibble and the tick's last in the high.
+const PART_BYTES: usize = 1;
+const PART_NIBBLE_BITS: u32 = 4;
+const PART_NIBBLE_MASK: u8 = (1 << PART_NIBBLE_BITS) - 1;
+
+/// The most parts a tick has: what a nibble counts.
+pub const MAX_PARTS: usize = 1 << PART_NIBBLE_BITS;
+
+/// The bits of the told flags byte that are named.
+const TOLD_UNTOLD_BIT: u8 = 1;
+const TOLD_OVERLOADED_BIT: u8 = 1 << 1;
+
+/// A departure record: the slot and the departure's age in ticks, which the part's tick less gives its own tick.
+const DEPARTURE_BYTES: usize = 2 + 1;
 
 /// A placement generation: a `u32`.
 const PLACEMENT_BYTES: usize = 4;
@@ -171,10 +195,14 @@ const _: () = assert!(
 /// fixed point, its facing and its pitch, its last build's kind (with its chase bit) and age, and the item it wields.
 const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
 
-/// The most actors one `Actors` carries: what fits a datagram.
+/// The most actors one `Actors` (a tick's part 0) carries: what fits a datagram beside its header.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
-const _: () = assert!(MAX_ACTORS >= 31, "eight players and the mobs around them fit one datagram");
+const _: () = assert!(MAX_ACTORS >= 30, "the own actor and 29 others ride part 0");
 const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte");
+
+/// The most actors one `ActorsPart` (a tick's later part) carries.
+pub const MAX_PART_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_PART_HEADER_BYTES) / ACTOR_BYTES;
+const _: () = assert!(MAX_PART_ACTORS <= u8::MAX as usize, "an actor count is a byte");
 
 /// The bytes of a `Builds` before its outcomes: the tag and the count.
 const BUILDS_HEADER_BYTES: usize = 1 + 1;
@@ -507,6 +535,35 @@ pub struct ActorsHeader {
     pub placement: u32,
     /// What the player's actor goes on doing with no input to apply.
     pub held: HeldIntent,
+    /// The index of the tick's last part, which this part 0 names for the tick it opens.
+    pub last_part: u8,
+    /// What the sender says of the client's told set as of this tick.
+    pub flags: ToldFlags,
+}
+
+/// What part 0 says of the client's told set (D-PLHL4VJV6T22U665): the client trusts the set as complete only
+/// when no part 0 it relies on says otherwise.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ToldFlags {
+    /// The client's interest holds actors that are not in its told set: candidates not yet admitted, or shed.
+    pub untold: bool,
+    /// Overload has shed actors from the told set that are still in interest.
+    pub overloaded: bool,
+}
+
+/// A part's place among its tick's parts: the tick has parts `0..=last`, and this is `index`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Part {
+    pub index: u8,
+    pub last: u8,
+}
+
+/// A slot's departure from a client's told set, as of the tick it is stamped with: a later repeat of it keeps that
+/// tick, so that it removes neither the same actor told again nor a new occupant of the slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Departure {
+    pub slot: u16,
+    pub tick: u64,
 }
 
 /// The intent a player's actor keeps while no input applies, as the sim holds it after a tick's
@@ -569,6 +626,9 @@ pub enum Message {
         /// How many steps with no input an intent lasts before it turns neutral, at most
         /// `MAX_STALE_AFTER_TICKS`: what a client needs to continue a held intent (`ActorsHeader::held`).
         stale_after_ticks: u32,
+        /// The ticks a told actor may go unheard before the client expires it (`told::check` bounds it by the tick
+        /// rate): what the server's covered loss trace derives (`told::expiry_ticks`).
+        expiry_ticks: u8,
         /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
         /// shared content's day (`world::day`), the time and the sky of every tick.
         game_time_at_start_ms: u64,
@@ -650,11 +710,19 @@ pub enum Message {
     ColumnEdit(ColumnEdit),
     Digests(Vec<ChunkDigest>),
     ColumnDigests(Vec<ColumnDigest>),
-    /// The actors near the client, all of them as of `tick`: one the client knows and this does not
-    /// list is gone from where it can be seen.
+    /// Part 0 of a tick's actors, with the client's own state: every record in it is the actor's whole
+    /// state as of `header.tick`, and a slot it lists no more is told by a departure, never by silence.
     Actors {
         header: ActorsHeader,
         actors: Vec<ActorWire>,
+        departures: Vec<Departure>,
+    },
+    /// A later part of a tick's actors (D-PLHL4VJV6T22U665): applicable alone, as of `tick`.
+    ActorsPart {
+        tick: u64,
+        part: Part,
+        actors: Vec<ActorWire>,
+        departures: Vec<Departure>,
     },
     /// The client's recent build outcomes, repeated for `BUILD_OUTCOME_REPEATS` ticks.
     Builds(Vec<BuildOutcome>),
@@ -703,6 +771,7 @@ pub enum Tag {
     ContentWant = 22,
     SharedContent = 23,
     Builds = 24,
+    ActorsPart = 25,
 }
 
 impl Tag {
@@ -732,6 +801,7 @@ impl Tag {
             Self::ContentWant,
             Self::SharedContent,
             Self::Builds,
+            Self::ActorsPart,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -751,9 +821,10 @@ impl Tag {
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
-            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 4 + 8 + MOVEMENT_MODES,
+            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
             Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + 1 + 1 + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
+            Self::ActorsPart => ACTORS_PART_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
             Self::Edit => CHUNK_POS_BYTES + 4 + 2 + 2 + 8,
@@ -781,9 +852,12 @@ impl Tag {
                 let count = usize::from(*body.first()?);
                 (count <= MAX_DIGESTS).then_some(count * COLUMN_DIGEST_BYTES)
             }
-            Self::Actors => {
-                let count = usize::from(*body.get(Self::Actors.fixed_body_len() - 1)?);
-                (count <= MAX_ACTORS).then_some(count * ACTOR_BYTES)
+            Self::Actors | Self::ActorsPart => {
+                // The two counts end the fixed body: the actors' and the departures'.
+                let at = self.fixed_body_len() - 2;
+                let (actors, departures) = (usize::from(*body.get(at)?), usize::from(*body.get(at + 1)?));
+                let len = actors * ACTOR_BYTES + departures * DEPARTURE_BYTES;
+                (1 + self.fixed_body_len() + len <= MAX_DATAGRAM_BYTES).then_some(len)
             }
             Self::Builds => {
                 let count = usize::from(*body.first()?);
@@ -796,6 +870,13 @@ impl Tag {
             _ => Some(0),
         }
     }
+}
+
+/// How many actor records and departure records a part's header says follow it.
+#[derive(Clone, Copy)]
+struct PartCounts {
+    actors: u8,
+    departures: u8,
 }
 
 /// A cursor over a message's bytes.
@@ -916,21 +997,61 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
-        let header = ActorsHeader {
+    /// A part byte, which is malformed when its index is past the tick's last.
+    fn part(&mut self) -> Option<Part> {
+        let byte = self.u8()?;
+        let (index, last) = (byte & PART_NIBBLE_MASK, byte >> PART_NIBBLE_BITS);
+        (index <= last).then_some(Part { index, last })
+    }
+
+    /// The told flags, which are malformed when a bit that is not named is set.
+    fn told_flags(&mut self) -> Option<ToldFlags> {
+        let bits = self.u8()?;
+        (bits & !(TOLD_UNTOLD_BIT | TOLD_OVERLOADED_BIT) == 0)
+            .then_some(ToldFlags { untold: bits & TOLD_UNTOLD_BIT != 0, overloaded: bits & TOLD_OVERLOADED_BIT != 0 })
+    }
+
+    /// An `Actors`'s header and the two counts that end it; part 0 has index 0, and its `last_part` is the tick's.
+    fn actors_header(&mut self) -> Option<(ActorsHeader, PartCounts)> {
+        let mut header = ActorsHeader {
             tick: self.u64()?,
             applied_seq: self.u32()?,
             applied_tick: self.u64()?,
             refused_seq: self.u32()?,
             placement: self.u32()?,
             held: self.held()?,
+            ..ActorsHeader::default()
         };
-        let count = usize::from(self.u8()?);
-        (count <= MAX_ACTORS).then_some((header, count))
+        let part = self.part().filter(|part| part.index == 0)?;
+        header.last_part = part.last;
+        header.flags = self.told_flags()?;
+        Some((header, self.part_counts()?))
+    }
+
+    /// An `ActorsPart`'s tick and part, which is never part 0, and the two counts that end its header.
+    fn actors_part_header(&mut self) -> Option<(u64, Part, PartCounts)> {
+        let tick = self.u64()?;
+        let part = self.part().filter(|part| part.index != 0)?;
+        Some((tick, part, self.part_counts()?))
+    }
+
+    fn part_counts(&mut self) -> Option<PartCounts> {
+        Some(PartCounts { actors: self.u8()?, departures: self.u8()? })
+    }
+
+    /// A departure of a part stamped `tick`, which cannot have been before the first tick.
+    fn departure(&mut self, tick: u64) -> Option<Departure> {
+        let (slot, age) = (self.slot()?, self.u8()?);
+        Some(Departure { slot, tick: tick.checked_sub(u64::from(age))? })
+    }
+
+    /// A slot, which is malformed when it is past the most a server may declare.
+    fn slot(&mut self) -> Option<u16> {
+        self.u16().filter(|slot| u32::from(*slot) < MAX_SERVER_ACTORS)
     }
 
     fn actor(&mut self) -> Option<ActorWire> {
-        let (id, kind, flags) = (self.u16()?, self.u8()?, self.u8()?);
+        let (id, kind, flags) = (self.slot()?, self.u8()?, self.u8()?);
         let chunk = [self.i32()?, self.i32()?, self.i32()?];
         let mut offset = [0.0; 3];
         for value in &mut offset {
@@ -1206,8 +1327,28 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     out.put_u8(actor.wielded);
 }
 
-/// Writes an `Actors` message of `actors`, which must not be more than `MAX_ACTORS`.
-pub fn encode_actors(out: &mut impl BufMut, header: &ActorsHeader, actors: &[ActorWire]) {
+fn put_part(out: &mut impl BufMut, part: Part) {
+    assert!(part.index <= part.last && usize::from(part.last) < MAX_PARTS, "a tick has at most MAX_PARTS parts");
+    out.put_u8(part.last << PART_NIBBLE_BITS | part.index);
+}
+
+/// Writes a part's two counts, then its actors, then its departures, each as old as the part's `tick` lets it be.
+fn put_records(out: &mut impl BufMut, tick: u64, actors: &[ActorWire], departures: &[Departure]) {
+    out.put_u8(u8::try_from(actors.len()).expect("a part carries at most a datagram's actors"));
+    out.put_u8(u8::try_from(departures.len()).expect("a part carries at most a datagram's departures"));
+    for actor in actors {
+        put_actor(out, actor);
+    }
+    for departure in departures {
+        let age = tick.checked_sub(departure.tick).and_then(|age| u8::try_from(age).ok());
+        out.put_u16_le(departure.slot);
+        out.put_u8(age.expect("a departure is sent no later than a byte of ticks after it"));
+    }
+}
+
+/// Writes an `Actors` message, a tick's part 0, of `actors` and `departures`, which must fit a datagram
+/// (`MAX_ACTORS` actors at most).
+pub fn encode_actors(out: &mut impl BufMut, header: &ActorsHeader, actors: &[ActorWire], departures: &[Departure]) {
     out.put_u8(Tag::Actors as u8);
     out.put_u64_le(header.tick);
     out.put_u32_le(header.applied_seq);
@@ -1220,22 +1361,82 @@ pub fn encode_actors(out: &mut impl BufMut, header: &ActorsHeader, actors: &[Act
     out.put_i8(held.strafe);
     let keys = if held.jump { HELD_JUMP_BIT } else { 0 } | if held.descend { HELD_DESCEND_BIT } else { 0 };
     out.put_u16_le(keys | held.remaining_ticks << HELD_REMAINING_SHIFT);
-    out.put_u8(u8::try_from(actors.len()).expect("a datagram carries at most MAX_ACTORS"));
-    for actor in actors {
-        put_actor(out, actor);
+    put_part(out, Part { index: 0, last: header.last_part });
+    let told = if header.flags.untold { TOLD_UNTOLD_BIT } else { 0 }
+        | if header.flags.overloaded { TOLD_OVERLOADED_BIT } else { 0 };
+    out.put_u8(told);
+    put_records(out, header.tick, actors, departures);
+}
+
+/// Writes an `ActorsPart` message, a tick's later part, of `actors` and `departures`, which must fit a datagram.
+pub fn encode_actors_part(
+    out: &mut impl BufMut,
+    tick: u64,
+    part: Part,
+    actors: &[ActorWire],
+    departures: &[Departure],
+) {
+    assert!(part.index != 0, "part 0 is an `Actors`");
+    out.put_u8(Tag::ActorsPart as u8);
+    out.put_u64_le(tick);
+    put_part(out, part);
+    put_records(out, tick, actors, departures);
+}
+
+/// The records of a part read in place, all checked: the actors, then the departures.
+#[derive(Clone, Copy, Debug)]
+pub struct PartRecords<'a> {
+    tick: u64,
+    actors: &'a [u8],
+    departures: &'a [u8],
+}
+
+impl<'a> PartRecords<'a> {
+    /// The part's actors, each the actor's whole state as of the part's tick.
+    pub fn actors(&self) -> impl ExactSizeIterator<Item = ActorWire> + use<'a> {
+        let mut reader = Reader(self.actors);
+        (0..self.actors.len() / ACTOR_BYTES).map(move |_| reader.actor().expect("the actors were checked"))
+    }
+
+    /// The part's departures, each with the tick it departed at.
+    pub fn departures(&self) -> impl ExactSizeIterator<Item = Departure> + use<'a> {
+        let (mut reader, tick) = (Reader(self.departures), self.tick);
+        (0..self.departures.len() / DEPARTURE_BYTES)
+            .map(move |_| reader.departure(tick).expect("the departures were checked"))
     }
 }
 
-/// An `Actors` message read in place: its header and its actors; `None` unless `bytes` is exactly one.
-pub fn actors_in(bytes: &[u8]) -> Option<(ActorsHeader, impl ExactSizeIterator<Item = ActorWire> + '_)> {
+/// The records after a part's header, which must be exactly the counts it said, and each well formed.
+fn records_in<'a>(reader: &Reader<'a>, tick: u64, counts: PartCounts) -> Option<PartRecords<'a>> {
+    let (actors, departures) =
+        (usize::from(counts.actors) * ACTOR_BYTES, usize::from(counts.departures) * DEPARTURE_BYTES);
+    (reader.0.len() == actors + departures).then_some(())?;
+    let (actors, departures) = reader.0.split_at(actors);
+    // Checked whole before any is read, so that what is returned never ends in the middle.
+    let mut check = Reader(actors);
+    (0..counts.actors).try_for_each(|_| check.actor().map(drop))?;
+    let mut check = Reader(departures);
+    (0..counts.departures).try_for_each(|_| check.departure(tick).map(drop))?;
+    Some(PartRecords { tick, actors, departures })
+}
+
+/// An `Actors` message read in place: its header and its records; `None` unless `bytes` is exactly one.
+pub fn actors_in(bytes: &[u8]) -> Option<(ActorsHeader, PartRecords<'_>)> {
     let mut reader = Reader(bytes);
     (Tag::from_byte(reader.u8()?)? == Tag::Actors).then_some(())?;
-    let (header, count) = reader.actors_header()?;
-    (reader.0.len() == count * ACTOR_BYTES).then_some(())?;
-    // Checked whole before any is read, so that what is returned never ends in the middle.
-    let mut check = Reader(reader.0);
-    (0..count).try_for_each(|_| check.actor().map(drop))?;
-    Some((header, (0..count).map(move |_| reader.actor().expect("the actors were checked"))))
+    let (header, counts) = reader.actors_header()?;
+    (bytes.len() <= MAX_DATAGRAM_BYTES).then_some(())?;
+    Some((header, records_in(&reader, header.tick, counts)?))
+}
+
+/// An `ActorsPart` message read in place: its tick, its place among the tick's parts and its records; `None`
+/// unless `bytes` is exactly one.
+pub fn actors_part_in(bytes: &[u8]) -> Option<(u64, Part, PartRecords<'_>)> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::ActorsPart).then_some(())?;
+    let (tick, part, counts) = reader.actors_part_header()?;
+    (bytes.len() <= MAX_DATAGRAM_BYTES).then_some(())?;
+    Some((tick, part, records_in(&reader, tick, counts)?))
 }
 
 /// Wire codes for `BuildOutcome`, written explicitly in this module because `build.rs` is not in
@@ -1373,16 +1574,21 @@ impl Message {
             Self::ColumnDigests(_) => Tag::ColumnDigests,
             Self::Input { .. } => Tag::Input,
             Self::Actors { .. } => Tag::Actors,
+            Self::ActorsPart { .. } => Tag::ActorsPart,
             Self::Builds(_) => Tag::Builds,
         }
     }
 
     /// Appends the message to `out`, which a sender keeps and reuses.
+    #[allow(clippy::too_many_lines)] // one arm a tag
     pub fn encode_into(&self, out: &mut impl BufMut) {
         match self {
             Self::Digests(digests) => return encode_digests(out, digests),
             Self::ColumnDigests(digests) => return encode_column_digests(out, digests),
-            Self::Actors { header, actors } => return encode_actors(out, header, actors),
+            Self::Actors { header, actors, departures } => return encode_actors(out, header, actors, departures),
+            Self::ActorsPart { tick, part, actors, departures } => {
+                return encode_actors_part(out, *tick, *part, actors, departures);
+            }
             Self::Builds(outcomes) => return encode_builds(out, outcomes),
             Self::SharedContent { payload } => {
                 encode_shared_content_header(out, payload.len());
@@ -1399,6 +1605,7 @@ impl Message {
             | Self::Digests(_)
             | Self::ColumnDigests(_)
             | Self::Actors { .. }
+            | Self::ActorsPart { .. }
             | Self::Builds(_) => {}
             Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
             Self::Unwant { pos } => put_pos(out, *pos),
@@ -1443,6 +1650,7 @@ impl Message {
                 actor,
                 input_lead_ticks,
                 stale_after_ticks,
+                expiry_ticks,
                 game_time_at_start_ms,
                 admissions,
             } => {
@@ -1452,6 +1660,7 @@ impl Message {
                 out.put_u16_le(*actor);
                 out.put_u32_le(*input_lead_ticks);
                 out.put_u32_le(*stale_after_ticks);
+                out.put_u8(*expiry_ticks);
                 out.put_u64_le(*game_time_at_start_ms);
                 for admission in admissions {
                     out.put_u8(u8::try_from(*admission as u32).expect("an admission's value is a byte"));
@@ -1504,16 +1713,20 @@ impl Message {
                 };
                 Self::Want { pos, full }
             }
-            Tag::Welcome => Self::Welcome {
-                tick_hz: reader.u32()?,
-                tick: reader.u64()?,
-                terrain_seed: reader.u64()?,
-                actor: reader.u16()?,
-                input_lead_ticks: reader.u32()?,
-                stale_after_ticks: Some(reader.u32()?).filter(|ticks| *ticks <= MAX_STALE_AFTER_TICKS)?,
-                game_time_at_start_ms: reader.u64()?,
-                admissions: reader.admissions()?,
-            },
+            Tag::Welcome => {
+                let tick_hz = reader.u32()?;
+                Self::Welcome {
+                    tick_hz,
+                    tick: reader.u64()?,
+                    terrain_seed: reader.u64()?,
+                    actor: reader.u16()?,
+                    input_lead_ticks: reader.u32()?,
+                    stale_after_ticks: Some(reader.u32()?).filter(|ticks| *ticks <= MAX_STALE_AFTER_TICKS)?,
+                    expiry_ticks: Some(reader.u8()?).filter(|ticks| told::check(tick_hz, *ticks).is_ok())?,
+                    game_time_at_start_ms: reader.u64()?,
+                    admissions: reader.admissions()?,
+                }
+            }
             Tag::Input => {
                 let (seq, placement, tick) = (reader.u32()?, reader.u32()?, reader.u64()?);
                 let input = MoveInput {
@@ -1536,8 +1749,21 @@ impl Message {
                 }
             }
             Tag::Actors => {
-                let (header, actors) = actors_in(bytes)?;
-                return Some(Self::Actors { header, actors: actors.collect() });
+                let (header, records) = actors_in(bytes)?;
+                return Some(Self::Actors {
+                    header,
+                    actors: records.actors().collect(),
+                    departures: records.departures().collect(),
+                });
+            }
+            Tag::ActorsPart => {
+                let (tick, part, records) = actors_part_in(bytes)?;
+                return Some(Self::ActorsPart {
+                    tick,
+                    part,
+                    actors: records.actors().collect(),
+                    departures: records.departures().collect(),
+                });
             }
             Tag::Builds => return Some(Self::Builds(builds_in(bytes)?.collect())),
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
@@ -1658,8 +1884,29 @@ mod tests {
                 descend: true,
                 remaining_ticks: u16::try_from(MAX_STALE_AFTER_TICKS).expect("a few hundred"),
             },
+            last_part: 15,
+            flags: ToldFlags { untold: true, overloaded: true },
         }
     }
+
+    /// An `Actors` message of `actors` alone, as a sender with nothing to depart from sends it.
+    fn actors_of(header: ActorsHeader, actors: Vec<ActorWire>) -> Message {
+        Message::Actors { header, actors, departures: Vec::new() }
+    }
+
+    /// The departures a part of `tick` carries at their oldest and youngest: a byte of ticks ago, and now.
+    fn departures(tick: u64) -> Vec<Departure> {
+        vec![Departure { slot: HIGHEST_SLOT, tick: tick - 255 }, Departure { slot: 0, tick }]
+    }
+
+    /// The highest slot a server may declare.
+    const HIGHEST_SLOT: u16 = {
+        assert!(MAX_SERVER_ACTORS <= 1 << 16, "a server's slots fit the wire's");
+        #[allow(clippy::cast_possible_truncation, reason = "asserted just above")]
+        {
+            (MAX_SERVER_ACTORS - 1) as u16
+        }
+    };
 
     /// An actor whose every number is one the wire holds exactly; its last build is none, a break or a placing, by id.
     fn actor(id: u16) -> ActorWire {
@@ -1687,6 +1934,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one sample a message and a bound
     fn samples() -> Vec<Message> {
         let state = ChunkState { version: 4, hash: u64::MAX };
         vec![
@@ -1707,6 +1955,7 @@ mod tests {
                 actor: 3,
                 input_lead_ticks: 15,
                 stale_after_ticks: MAX_STALE_AFTER_TICKS,
+                expiry_ticks: 48,
                 game_time_at_start_ms: u64::MAX,
                 admissions: [MorkModeAdmission::Admitted, MorkModeAdmission::KindCannot, MorkModeAdmission::NotGranted],
             },
@@ -1751,8 +2000,21 @@ mod tests {
                 }),
                 mode: Some(MorkMovementMode::Walk),
             },
-            Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
-            Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
+            actors_of(actors_header(), vec![actor(1); MAX_ACTORS]),
+            actors_of(ActorsHeader::default(), Vec::new()),
+            Message::Actors { header: actors_header(), actors: vec![actor(2); 3], departures: departures(u64::MAX) },
+            Message::ActorsPart {
+                tick: u64::MAX,
+                part: Part { index: 15, last: 15 },
+                actors: vec![actor(1); MAX_PART_ACTORS],
+                departures: Vec::new(),
+            },
+            Message::ActorsPart {
+                tick: 255,
+                part: Part { index: 1, last: 1 },
+                actors: Vec::new(),
+                departures: departures(255),
+            },
             Message::Declined { reason: Decline::ContentMismatch, detail: full_detail() },
             Message::Declined { reason: Decline::ServerFull, detail: MorkDeclineDetail::NONE },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
@@ -1911,11 +2173,139 @@ mod tests {
     #[test]
     fn actors_read_in_place_as_they_decode() {
         let actors: Vec<_> = (0..3).map(actor).collect();
-        let bytes = Message::Actors { header: actors_header(), actors: actors.clone() }.encode();
+        let departures = departures(actors_header().tick);
+        let bytes = Message::Actors { header: actors_header(), actors: actors.clone(), departures: departures.clone() }
+            .encode();
         let (header, read) = actors_in(&bytes).expect("an actors message");
-        assert_eq!((header, read.collect::<Vec<_>>()), (actors_header(), actors));
+        assert_eq!(header, actors_header());
+        assert_eq!((read.actors().collect::<Vec<_>>(), read.departures().collect::<Vec<_>>()), (actors, departures));
         assert!(actors_in(&bytes[..bytes.len() - 1]).is_none());
         assert!(actors_in(&Message::Tick { tick: 1 }.encode()).is_none());
+    }
+
+    #[test]
+    fn a_later_part_reads_in_place_as_it_decodes_and_is_not_part_zero() {
+        let part = Part { index: 2, last: 5 };
+        let actors: Vec<_> = (0..3).map(actor).collect();
+        let departures = departures(900);
+        let bytes =
+            Message::ActorsPart { tick: 900, part, actors: actors.clone(), departures: departures.clone() }.encode();
+        let (tick, heard, read) = actors_part_in(&bytes).expect("an actors part");
+        assert_eq!((tick, heard), (900, part));
+        assert_eq!((read.actors().collect::<Vec<_>>(), read.departures().collect::<Vec<_>>()), (actors, departures));
+        assert!(actors_part_in(&bytes[..bytes.len() - 1]).is_none());
+        assert!(actors_in(&bytes).is_none(), "a part is no part 0");
+        let part_zero = actors_of(actors_header(), Vec::new()).encode();
+        assert!(actors_part_in(&part_zero).is_none(), "part 0 is no later part");
+    }
+
+    /// Where in an `Actors` its part byte is, and in an `ActorsPart`.
+    const PART_AT: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES;
+    const LATER_PART_AT: usize = 1 + 8;
+
+    #[test]
+    fn a_part_byte_names_the_part_in_its_low_nibble_and_the_last_in_its_high_and_nothing_past_the_last() {
+        let header = ActorsHeader { last_part: 0xA, ..ActorsHeader::default() };
+        let bytes = Message::Actors { header, actors: Vec::new(), departures: Vec::new() }.encode();
+        assert_eq!(bytes[PART_AT], 0xA0, "part 0 of 0xA: the last in the high nibble");
+        let later = Message::ActorsPart {
+            tick: 1,
+            part: Part { index: 3, last: 0xF },
+            actors: Vec::new(),
+            departures: Vec::new(),
+        }
+        .encode();
+        assert_eq!(later[LATER_PART_AT], 0xF3);
+        let mut past_last = later.clone();
+        past_last[LATER_PART_AT] = 0x23;
+        assert_eq!(Message::decode(&past_last), None, "part 3 of a tick that ends at 2");
+        let mut zero = later;
+        zero[LATER_PART_AT] = 0x50;
+        assert_eq!(Message::decode(&zero), None, "a later part is never part 0");
+        let mut not_zero = bytes;
+        not_zero[PART_AT] = 0xA1;
+        assert_eq!(Message::decode(&not_zero), None, "an `Actors` is always part 0");
+    }
+
+    #[test]
+    fn the_told_flags_name_two_bits_and_refuse_the_rest() {
+        let flags =
+            |untold, overloaded| ActorsHeader { flags: ToldFlags { untold, overloaded }, ..ActorsHeader::default() };
+        let encoded = |header| Message::Actors { header, actors: Vec::new(), departures: Vec::new() }.encode();
+        let flags_at = PART_AT + PART_BYTES;
+        assert_eq!(encoded(flags(true, false))[flags_at], 1);
+        assert_eq!(encoded(flags(false, true))[flags_at], 2);
+        assert_eq!(encoded(flags(false, false))[flags_at], 0);
+        for bit in 2..8 {
+            let mut bytes = encoded(flags(true, true));
+            bytes[flags_at] |= 1 << bit;
+            assert_eq!(Message::decode(&bytes), None, "bit {bit} is not named");
+        }
+    }
+
+    #[test]
+    fn a_departure_is_its_slot_and_an_age_in_ticks_and_cannot_be_older_than_the_first_tick() {
+        let header = ActorsHeader { tick: 300, ..ActorsHeader::default() };
+        let departures = vec![Departure { slot: 0x0102, tick: 300 - 255 }];
+        let bytes = Message::Actors { header, actors: Vec::new(), departures }.encode();
+        assert_eq!(bytes[bytes.len() - DEPARTURE_BYTES..], [0x02, 0x01, 255], "the slot, then the age in a byte");
+        let young = ActorsHeader { tick: 254, ..ActorsHeader::default() };
+        let mut before_the_first = Message::Actors { header: young, actors: Vec::new(), departures: vec![] }.encode();
+        let count_at = before_the_first.len() - 1;
+        before_the_first[count_at] = 1;
+        before_the_first.extend_from_slice(&[0, 0, 255]);
+        assert_eq!(Message::decode(&before_the_first), None, "255 ticks before tick 254");
+    }
+
+    #[test]
+    fn a_slot_past_the_most_a_server_may_declare_is_refused_in_an_actor_and_in_a_departure() {
+        let header = ActorsHeader { tick: 300, ..ActorsHeader::default() };
+        let at = |actors: Vec<ActorWire>, departures: Vec<Departure>| {
+            Message::Actors { header, actors, departures }.encode()
+        };
+        let highest = at(vec![actor(HIGHEST_SLOT)], vec![Departure { slot: HIGHEST_SLOT, tick: 300 }]);
+        assert!(Message::decode(&highest).is_some(), "the highest slot is admitted");
+        let past = HIGHEST_SLOT + 1;
+        assert_eq!(Message::decode(&at(vec![actor(past)], vec![])), None, "an actor past the slots");
+        assert_eq!(
+            Message::decode(&at(vec![], vec![Departure { slot: past, tick: 300 }])),
+            None,
+            "a departure past them"
+        );
+        let later = |actors: Vec<ActorWire>, departures: Vec<Departure>| {
+            Message::ActorsPart { tick: 300, part: Part { index: 1, last: 1 }, actors, departures }.encode()
+        };
+        assert_eq!(Message::decode(&later(vec![actor(past)], vec![])), None, "a later part's actor past the slots");
+        assert_eq!(
+            Message::decode(&later(vec![], vec![Departure { slot: past, tick: 300 }])),
+            None,
+            "a later part's departure past them"
+        );
+        assert!(
+            Message::decode(&later(vec![actor(HIGHEST_SLOT)], vec![])).is_some(),
+            "a later part admits the highest"
+        );
+    }
+
+    #[test]
+    fn counts_that_say_more_than_the_bytes_hold_or_than_a_datagram_does_are_refused() {
+        let bytes = Message::ActorsPart {
+            tick: 300,
+            part: Part { index: 1, last: 1 },
+            actors: vec![actor(0); 2],
+            departures: departures(300),
+        }
+        .encode();
+        let actors_at = LATER_PART_AT + PART_BYTES;
+        assert_eq!(bytes[actors_at..actors_at + 2], [2, 2]);
+        for index in [actors_at, actors_at + 1] {
+            let mut lying = bytes.clone();
+            lying[index] = 3;
+            assert_eq!(Message::decode(&lying), None, "a count past the bytes at {index}");
+        }
+        let mut full = bytes;
+        full[actors_at] = u8::MAX;
+        assert_eq!(Tag::ActorsPart.trailing_len(&full[1..]), None, "255 actors are past a datagram");
     }
 
     #[test]
@@ -1923,7 +2313,13 @@ mod tests {
         let state = ChunkState { version: 4, hash: 9 };
         let fullest = [
             Message::Tick { tick: u64::MAX },
-            Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] },
+            actors_of(actors_header(), vec![actor(0); MAX_ACTORS]),
+            Message::ActorsPart {
+                tick: u64::MAX,
+                part: Part { index: 15, last: 15 },
+                actors: vec![actor(0); MAX_PART_ACTORS],
+                departures: Vec::new(),
+            },
             Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
@@ -1935,7 +2331,13 @@ mod tests {
             assert!(bytes.len() <= MAX_DATAGRAM_BYTES, "{message:?} takes {} bytes", bytes.len());
         }
         let one_more = [
-            Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS + 1] },
+            actors_of(actors_header(), vec![actor(0); MAX_ACTORS + 1]),
+            Message::ActorsPart {
+                tick: u64::MAX,
+                part: Part { index: 15, last: 15 },
+                actors: vec![actor(0); MAX_PART_ACTORS + 1],
+                departures: Vec::new(),
+            },
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS + 1]),
             Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES + 1]),
         ];
@@ -2024,10 +2426,19 @@ mod tests {
     }
 
     #[test]
-    fn a_full_snapshot_takes_every_byte_of_a_datagram() {
-        let bytes = Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] }.encode();
-        assert_eq!((MAX_ACTORS, bytes.len(), ACTORS_HEADER_BYTES), (31, MAX_DATAGRAM_BYTES, 34));
-        assert_eq!(26 + 8 + MAX_ACTORS * ACTOR_BYTES, 1150, "an actor byte more would take an actor from the most");
+    fn the_most_actors_a_part_carries_leave_less_than_an_actor_of_a_datagram() {
+        let part_zero = actors_of(actors_header(), vec![actor(0); MAX_ACTORS]).encode();
+        assert_eq!((MAX_ACTORS, ACTORS_HEADER_BYTES, part_zero.len()), (30, 37, 37 + 30 * ACTOR_BYTES));
+        assert!(MAX_DATAGRAM_BYTES - part_zero.len() < ACTOR_BYTES, "an actor more would not fit");
+        let part = Message::ActorsPart {
+            tick: 1,
+            part: Part { index: 1, last: 1 },
+            actors: vec![actor(0); MAX_PART_ACTORS],
+            departures: Vec::new(),
+        }
+        .encode();
+        assert_eq!((MAX_PART_ACTORS, ACTORS_PART_HEADER_BYTES), (31, 12));
+        assert_eq!(part.len(), MAX_DATAGRAM_BYTES - (MAX_DATAGRAM_BYTES - 12) % ACTOR_BYTES);
     }
 
     /// Where in an `Actors` its placement is, and the held intent after it: its two axes, then the u16 of keys and steps left.
@@ -2038,7 +2449,7 @@ mod tests {
     fn a_header_s_placement_and_held_intent_sit_where_the_layout_says_and_its_unnamed_bits_are_zero() {
         let held = HeldIntent { forward: -3, strafe: 4, jump: true, descend: false, remaining_ticks: 200 };
         let header = ActorsHeader { placement: 0x0102_0304, held, ..ActorsHeader::default() };
-        let bytes = Message::Actors { header, actors: Vec::new() }.encode();
+        let bytes = actors_of(header, Vec::new()).encode();
         assert_eq!(bytes[PLACEMENT_AT..PLACEMENT_AT + 4], [4, 3, 2, 1]);
         assert_eq!(bytes[HELD_AT..HELD_AT + 2], [253, 4]);
         assert_eq!(
@@ -2067,6 +2478,7 @@ mod tests {
                 actor: 0,
                 input_lead_ticks: 0,
                 stale_after_ticks,
+                expiry_ticks: 48,
                 game_time_at_start_ms: 0,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
@@ -2076,14 +2488,44 @@ mod tests {
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS + 1)).is_none());
     }
 
+    /// The bound is the one `told::check` holds both sides to, so a client refuses what a server must not say:
+    /// each bound it names, at the tick rate the Welcome gives.
+    #[test]
+    fn a_welcome_that_says_an_expiry_not_past_the_floor_interval_is_refused() {
+        let welcome = |tick_hz, expiry_ticks| {
+            Message::Welcome {
+                tick_hz,
+                tick: 0,
+                terrain_seed: 0,
+                actor: 0,
+                input_lead_ticks: 0,
+                stale_after_ticks: 0,
+                expiry_ticks,
+                game_time_at_start_ms: 0,
+                admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+            }
+            .encode()
+        };
+        assert!(Message::decode(&welcome(30, 48)).is_some(), "the defaults");
+        assert!(Message::decode(&welcome(30, 16)).is_some(), "one past the floor interval of 15");
+        assert!(Message::decode(&welcome(30, 15)).is_none(), "the floor interval itself");
+        assert!(Message::decode(&welcome(30, 0)).is_none());
+        assert!(Message::decode(&welcome(1, 1)).is_none(), "no floor interval at 1 Hz");
+        assert!(
+            Message::decode(&welcome(508, 255)).is_some(),
+            "a floor interval of 254 leaves the last tick of a byte"
+        );
+        assert!(Message::decode(&welcome(510, 255)).is_none(), "a floor interval of 255 leaves none");
+    }
+
     #[test]
     fn an_actor_is_placed_within_a_tenth_of_a_millimetre_and_never_past_its_chunk() {
         let wire = |offset: f32, velocity: f32| {
             let mut one = actor(0);
             one.state.position.offset = [offset, 0.0, 8.0 - 1e-6];
             one.state.velocity = [velocity, 1000.0, -1000.0];
-            let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
-            actors_in(&bytes).expect("one").1.next().expect("an actor").state
+            let bytes = actors_of(ActorsHeader::default(), vec![one]).encode();
+            actors_in(&bytes).expect("one").1.actors().next().expect("an actor").state
         };
         let state = wire(1.234_567, 3.3);
         assert!((state.position.offset[0] - 1.234_567).abs() < 1.0 / 8192.0);
@@ -2097,8 +2539,8 @@ mod tests {
         for offset in [[0.044_194_162, 0.0, 0.366_873_03], [1.234_567, 7.999_9, 8.0 - 1e-6], [3.0, 0.5, 0.000_06]] {
             let mut one = actor(0);
             one.state.position.offset = offset;
-            let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
-            let heard = actors_in(&bytes).expect("one").1.next().expect("an actor").state.position;
+            let bytes = actors_of(ActorsHeader::default(), vec![one]).encode();
+            let heard = actors_in(&bytes).expect("one").1.actors().next().expect("an actor").state.position;
             let told = told_position(&one.state.position);
             assert_eq!(heard.offset.map(f32::to_bits), told.offset.map(f32::to_bits), "{offset:?}");
             assert_eq!(heard.chunk, told.chunk);
@@ -2171,12 +2613,12 @@ mod tests {
                 one.state.mode = mode;
                 one.state.grounded = grounded;
                 one.incarnation = incarnation;
-                let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
-                let heard = actors_in(&bytes).expect("one").1.next().expect("an actor");
+                let bytes = actors_of(ActorsHeader::default(), vec![one]).encode();
+                let heard = actors_in(&bytes).expect("one").1.actors().next().expect("an actor");
                 assert_eq!((heard.state.mode, heard.state.grounded, heard.incarnation), (mode, grounded, incarnation));
             }
         }
-        let mut bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        let mut bytes = actors_of(ActorsHeader::default(), vec![actor(0)]).encode();
         // The flags are the byte after an actor's id and kind.
         let flags = ACTORS_HEADER_BYTES + 3;
         bytes[flags] |= MODE_MASK;
@@ -2195,6 +2637,7 @@ mod tests {
             actor: 0,
             input_lead_ticks: 0,
             stale_after_ticks: 0,
+            expiry_ticks: 48,
             game_time_at_start_ms: 0,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
@@ -2224,7 +2667,7 @@ mod tests {
         let input = plain_input();
         // The pitch is the two bytes before the jump.
         let pitch = jump_at(&input) - 2;
-        let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
+        let actors = actors_of(ActorsHeader::default(), vec![actor(1)]).encode();
         // The pitch is the two bytes before an actor's last build and the item it wields.
         let last = actors.len() - 6;
         for (mut bytes, at) in [(input, pitch), (actors, last)] {
@@ -2243,14 +2686,14 @@ mod tests {
     /// tags, with or without the top chase bit, decode, and a missing build accepts only age 0.
     #[test]
     fn an_actor_s_last_build_that_is_not_one_is_refused() {
-        let base = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        let base = actors_of(ActorsHeader::default(), vec![actor(0)]).encode();
         let at = base.len() - 4;
         let check = |byte: u8, age: u16| {
             let mut bytes = base.clone();
             let [low, high] = u16::to_le_bytes(age);
             bytes[at..at + 3].copy_from_slice(&[byte, low, high]);
-            let decoded = actors_in(&bytes).map(|(_, mut actors)| {
-                let heard = actors.next().expect("one");
+            let decoded = actors_in(&bytes).map(|(_, records)| {
+                let heard = records.actors().next().expect("one");
                 (heard.last_build, heard.chasing)
             });
             let expected = match byte {
@@ -2282,15 +2725,15 @@ mod tests {
         ] {
             let told = |chasing| {
                 let one = ActorWire { last_build, chasing, ..actor(0) };
-                Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode()
+                actors_of(ActorsHeader::default(), vec![one]).encode()
             };
             let (calm, chasing) = (told(false), told(true));
             let differing: Vec<usize> = (0..calm.len()).filter(|&at| calm[at] != chasing[at]).collect();
             assert_eq!(differing, [calm.len() - 4], "{last_build:?}: one byte");
             assert_eq!(chasing[calm.len() - 4], calm[calm.len() - 4] | 0x80, "{last_build:?}: the top bit");
             for (bytes, expected) in [(&calm, false), (&chasing, true)] {
-                let (_, mut actors) = actors_in(bytes).expect("decodes");
-                let heard = actors.next().expect("one");
+                let (_, records) = actors_in(bytes).expect("decodes");
+                let heard = records.actors().next().expect("one");
                 assert_eq!((heard.last_build, heard.chasing), (last_build, expected), "{last_build:?}");
             }
         }
@@ -2300,11 +2743,11 @@ mod tests {
     /// Which numbers name an item is the content's to say, as for an actor's kind.
     #[test]
     fn an_actor_s_wielded_item_is_its_last_byte_and_any_byte_decodes() {
-        let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        let bytes = actors_of(ActorsHeader::default(), vec![actor(0)]).encode();
         for wielded in [0, 1, 2, u8::MAX] {
             let mut bytes = bytes.clone();
             *bytes.last_mut().expect("an actor") = wielded;
-            let decoded = actors_in(&bytes).map(|(_, mut actors)| actors.next().expect("one").wielded);
+            let decoded = actors_in(&bytes).map(|(_, records)| records.actors().next().expect("one").wielded);
             assert_eq!(decoded, Some(wielded));
         }
     }
@@ -2366,8 +2809,8 @@ mod tests {
 
     #[test]
     fn more_actors_than_a_datagram_carries_are_refused() {
-        let mut bytes = Message::Actors { header: ActorsHeader::default(), actors: Vec::new() }.encode();
-        bytes[ACTORS_HEADER_BYTES - 1] = u8::try_from(MAX_ACTORS + 1).expect("small");
+        let mut bytes = actors_of(ActorsHeader::default(), Vec::new()).encode();
+        bytes[ACTORS_HEADER_BYTES - 2] = u8::try_from(MAX_ACTORS + 1).expect("small");
         assert_eq!(Message::decode(&bytes), None);
         assert_eq!(Tag::Actors.trailing_len(&bytes[1..]), None);
     }
@@ -2540,7 +2983,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 2_046_374_303_580_857_954, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 6_865_361_521_747_273_880, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
@@ -2570,8 +3013,15 @@ mod tests {
     fn the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema() {
         use mork_test_support::sources::{agree, rust_files};
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let layout =
-            ["protocol.rs", "world/codec.rs", "world/hash.rs", "world/sky.rs", "content/shared.rs", "identity.rs"];
+        let layout = [
+            "protocol.rs",
+            "told.rs",
+            "world/codec.rs",
+            "world/hash.rs",
+            "world/sky.rs",
+            "content/shared.rs",
+            "identity.rs",
+        ];
         assert_eq!(agree(&PROTOCOL_SOURCES, &rust_files(&src), &layout, &["Identified", "Structural"]), Ok(()));
     }
 }
