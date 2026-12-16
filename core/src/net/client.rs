@@ -577,33 +577,45 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
     }
 }
 
+/// The session a welcome opens, unless the actor it makes the player is not one of the `slots` the server announced
+/// it keeps: every actor the client holds is bounded by them, the player's own with the rest.
+fn connected(welcome: &Message, slots: u32) -> Option<Event> {
+    let &Message::Welcome {
+        tick_hz,
+        tick,
+        terrain_seed,
+        actor,
+        input_lead_ticks,
+        stale_after_ticks,
+        expiry_ticks,
+        game_time_at_start_ms,
+        admissions,
+    } = welcome
+    else {
+        return None;
+    };
+    (u32::from(actor) < slots).then_some(Event::Connected {
+        tick_hz,
+        tick,
+        terrain_seed,
+        actor,
+        input_lead_ticks,
+        stale_after_ticks,
+        expiry_ticks,
+        game_time_at_start_ms,
+        admissions,
+    })
+}
+
 /// Reads the server's answer to a join: its welcome, after which the session goes on, or its
 /// decline where it would have welcomed.
 async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::SendStream>, Failure> {
     let Staged { connection, send, recv, scratch, .. } = staged;
     read_frame(recv, scratch).await?;
     let connected = match Message::decode(scratch) {
-        Some(Message::Welcome {
-            tick_hz,
-            tick,
-            terrain_seed,
-            actor,
-            input_lead_ticks,
-            stale_after_ticks,
-            expiry_ticks,
-            game_time_at_start_ms,
-            admissions,
-        }) => Event::Connected {
-            tick_hz,
-            tick,
-            terrain_seed,
-            actor,
-            input_lead_ticks,
-            stale_after_ticks,
-            expiry_ticks,
-            game_time_at_start_ms,
-            admissions,
-        },
+        Some(welcome @ Message::Welcome { .. }) => {
+            connected(&welcome, shared.announced().actors).ok_or(Failure(MorkFailure::Protocol))?
+        }
         // A server with no place left says so where it would have welcomed, or, with every seat
         // held by other players, at the hello.
         Some(Message::Declined { reason, detail }) => {
@@ -673,47 +685,73 @@ async fn read_answers(
     }
 }
 
-/// Which parts of the newest tick of actors the client has heard, so that each part is taken once and the ticks
-/// only go forward: a part of an older tick is dropped (the per-slot watermarks, which will order what a part
-/// says of a slot against what the client holds, are the remote table's, D-PLHL4VJV6T22U665).
-#[derive(Default)]
+/// The ticks of parts the client remembers: a power of two beyond the told wire's longest expiry (`MAX_EXPIRY_TICKS`),
+/// so that a part is judged against every tick its words can still matter for.
+const PART_TICKS: usize = 256;
+const _: () = assert!(PART_TICKS > crate::told::MAX_EXPIRY_TICKS as usize);
+
+/// Which parts of the recent ticks of actors the client has heard, so that each part is taken once and in whatever
+/// order its tick comes: a part of an older tick is as much news as a newer one, as the capi's told set orders the
+/// words of each slot by their ticks (the per-slot watermarks, D-PLHL4VJV6T22U665). A part of a tick older than the
+/// window, or one the window has already seen, is dropped. A part naming a slot past the server's announced actor
+/// capacity is a failure of the protocol.
 struct Parts {
-    newest: Option<NewestTick>,
+    /// The server's actor slots, from its announcement.
+    slots: u32,
+    newest: u64,
+    /// What each recent tick is known by: tick `t` is entry `t % PART_TICKS`.
+    ticks: [TickParts; PART_TICKS],
 }
 
 #[derive(Clone, Copy)]
-struct NewestTick {
+struct TickParts {
     tick: u64,
+    heard: bool,
     last: u8,
     /// A bit for each part heard: part `i` is bit `i`.
-    heard: u16,
+    parts: u16,
+}
+
+impl TickParts {
+    const NONE: Self = Self { tick: 0, heard: false, last: 0, parts: 0 };
 }
 
 impl Parts {
-    /// Whether the part is news, noting it: of the newest tick or a newer one, and not heard before. The parts of
-    /// a tick must agree on its last, or the server has broken the protocol.
-    fn take(&mut self, tick: u64, part: Part) -> Result<bool, Failure> {
-        let bit = 1 << part.index;
-        match &mut self.newest {
-            Some(newest) if tick < newest.tick => Ok(false),
-            Some(newest) if tick == newest.tick => {
-                if part.last != newest.last {
-                    return Err(Failure(MorkFailure::Protocol));
-                }
-                let news = newest.heard & bit == 0;
-                newest.heard |= bit;
-                Ok(news)
-            }
-            newest => {
-                *newest = Some(NewestTick { tick, last: part.last, heard: bit });
-                Ok(true)
-            }
-        }
+    /// The parts of a server with `slots` actor slots, none heard.
+    fn of(slots: u32) -> Self {
+        Self { slots, newest: 0, ticks: [TickParts::NONE; PART_TICKS] }
     }
 
-    /// Whether every part of the newest tick has been heard.
-    fn whole(&self) -> bool {
-        self.newest.is_some_and(|newest| u32::from(newest.heard) == (1 << (u32::from(newest.last) + 1)) - 1)
+    fn entry_of(tick: u64) -> usize {
+        usize::try_from(tick % PART_TICKS as u64).expect("an index of the window")
+    }
+
+    /// Whether the part is news, noting it: not heard before, and of a tick within the window. The parts of a tick
+    /// must agree on its last, or the server has broken the protocol.
+    fn take(&mut self, tick: u64, part: Part) -> Result<bool, Failure> {
+        if self.newest.saturating_sub(tick) >= PART_TICKS as u64 {
+            return Ok(false);
+        }
+        let entry = &mut self.ticks[Self::entry_of(tick)];
+        if entry.heard && tick < entry.tick {
+            return Ok(false);
+        }
+        if !entry.heard || tick > entry.tick {
+            *entry = TickParts { tick, heard: true, last: part.last, parts: 0 };
+        } else if part.last != entry.last {
+            return Err(Failure(MorkFailure::Protocol));
+        }
+        let bit = 1 << part.index;
+        let news = entry.parts & bit == 0;
+        entry.parts |= bit;
+        self.newest = self.newest.max(tick);
+        Ok(news)
+    }
+
+    /// Whether every part of `tick` has been heard.
+    fn whole(&self, tick: u64) -> bool {
+        let entry = &self.ticks[Self::entry_of(tick)];
+        entry.heard && entry.tick == tick && u32::from(entry.parts) == (1 << (u32::from(entry.last) + 1)) - 1
     }
 }
 
@@ -737,6 +775,10 @@ async fn on_part(
         return Ok(());
     }
     let (actors, departures) = (records.actors(), records.departures());
+    let past = |slot: u16| u32::from(slot) >= parts.slots;
+    if records.actors().any(|actor| past(actor.id)) || records.departures().any(|departure| past(departure.slot)) {
+        return Err(Failure(MorkFailure::Protocol));
+    }
     let actor_count = u8::try_from(actors.len()).expect("a part holds at most 255 actors");
     let departure_count = u8::try_from(departures.len()).expect("a part holds at most 255 departures");
     shared.emit(Event::ActorsPart { tick, part, header, actors: actor_count, departures: departure_count }).await;
@@ -746,7 +788,7 @@ async fn on_part(
     for departure in departures {
         shared.emit(Event::Departure(departure)).await;
     }
-    if parts.whole() {
+    if parts.whole(tick) {
         shared.record_actors_queued(tick);
     }
     Ok(())
@@ -799,7 +841,7 @@ async fn serve(
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
 ) -> Result<Event, Failure> {
-    let mut parts = Parts::default();
+    let mut parts = Parts::of(shared.announced().actors);
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
@@ -1148,7 +1190,7 @@ mod tests {
         use crate::protocol::BuildOutcome;
 
         let shared = Shared::new();
-        let mut newest_actors = Parts::default();
+        let mut newest_actors = Parts::of(SLOTS);
         let run = |bytes: &[u8], parts: &mut Parts| {
             let mut fut = std::pin::pin!(on_datagram(&shared, bytes, parts));
             match fut.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
@@ -1184,6 +1226,9 @@ mod tests {
         assert!(shared.poll_event().is_none(), "malformed entry emits nothing");
     }
 
+    /// The actor slots of the servers the tests read.
+    const SLOTS: u32 = 64;
+
     /// What a test hears of the actors datagrams `on_datagram` was given: each part's tick and index with the ids of
     /// its actors, and its departures' slots, in the order the events came.
     #[derive(Debug, PartialEq)]
@@ -1202,7 +1247,7 @@ mod tests {
 
     impl Reading {
         fn new() -> Self {
-            Self { shared: Shared::new(), parts: Parts::default() }
+            Self { shared: Shared::new(), parts: Parts::of(SLOTS) }
         }
 
         fn read(&mut self, message: &Message) -> Result<(), Failure> {
@@ -1271,29 +1316,89 @@ mod tests {
     }
 
     #[test]
-    fn a_part_heard_twice_or_of_a_tick_the_client_has_left_is_dropped_whole() {
+    fn a_part_heard_twice_is_dropped_whole_and_one_of_an_older_tick_is_taken_once() {
         let mut reading = Reading::new();
         reading.part_zero(10, 1, &[2], &[]).expect("part 0");
         reading.part_zero(10, 1, &[2], &[]).expect("part 0 again");
         reading.part(10, 1, 1, &[5], &[]).expect("part 1");
         reading.part(10, 1, 1, &[5], &[]).expect("part 1 again");
         reading.part_zero(11, 0, &[], &[]).expect("the next tick");
-        reading.part(10, 1, 1, &[6], &[]).expect("a part of the tick before");
-        reading.part_zero(9, 0, &[8], &[]).expect("a tick long gone");
-        assert_eq!(reading.heard(), [heard(10, 0, &[2], &[]), heard(10, 1, &[5], &[]), heard(11, 0, &[], &[])]);
+        reading.part(10, 1, 1, &[6], &[]).expect("a part of the tick before, heard");
+        reading.part_zero(9, 0, &[8], &[]).expect("a tick the client has not heard, reordered behind two");
+        reading.part_zero(9, 0, &[8], &[]).expect("and again");
+        assert_eq!(
+            reading.heard(),
+            [heard(10, 0, &[2], &[]), heard(10, 1, &[5], &[]), heard(11, 0, &[], &[]), heard(9, 0, &[8], &[])]
+        );
+    }
+
+    #[test]
+    fn a_part_of_a_tick_the_window_has_left_is_dropped_and_the_window_holds_the_longest_expiry() {
+        let mut reading = Reading::new();
+        let window = PART_TICKS as u64;
+        reading.part_zero(1000, 0, &[2], &[]).expect("a word");
+        reading.part_zero(1000 - window + 1, 0, &[3], &[]).expect("the oldest tick the window holds");
+        reading.part_zero(1000 - window, 0, &[4], &[]).expect("one the window has left");
+        assert_eq!(reading.heard(), [heard(1000, 0, &[2], &[]), heard(1000 - window + 1, 0, &[3], &[])]);
+        // A tick that took the place of the one before it in the window is not the older one's.
+        reading.part_zero(1000 + window, 0, &[5], &[]).expect("a tick a window on");
+        reading.part_zero(1000, 0, &[6], &[]).expect("the tick it replaced");
+        assert_eq!(reading.heard(), [heard(1000 + window, 0, &[5], &[])]);
+    }
+
+    #[test]
+    fn a_part_naming_a_slot_past_the_announced_capacity_is_a_failure_of_the_protocol() {
+        let mut reading = Reading::new();
+        let last = u16::try_from(SLOTS - 1).expect("a slot");
+        reading.part_zero(10, 0, &[last], &[]).expect("the last slot");
+        assert!(matches!(reading.part_zero(11, 0, &[last + 1], &[]), Err(Failure(MorkFailure::Protocol))));
+        assert!(matches!(reading.part_zero(12, 0, &[], &[last + 1]), Err(Failure(MorkFailure::Protocol))));
+        assert_eq!(reading.heard(), [heard(10, 0, &[last], &[])], "a refused part emits nothing");
+    }
+
+    #[test]
+    fn the_newest_tick_is_within_the_window_at_the_top_of_the_ticks_and_the_window_ends_where_it_says() {
+        let (mut parts, part) = (Parts::of(SLOTS), Part { index: 0, last: 0 });
+        let window = PART_TICKS as u64;
+        assert!(parts.take(u64::MAX, part).expect("the newest tick"), "it is heard, not outside a window");
+        assert!(parts.take(u64::MAX - window + 1, part).expect("the oldest the window holds"));
+        assert!(!parts.take(u64::MAX - window, part).expect("one the window has left"), "dropped");
+    }
+
+    #[test]
+    fn a_welcome_names_an_actor_of_the_announced_slots_or_is_not_one() {
+        use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
+
+        let welcome = |actor| Message::Welcome {
+            tick_hz: 30,
+            tick: 1,
+            terrain_seed: 1,
+            actor,
+            input_lead_ticks: 8,
+            stale_after_ticks: 8,
+            expiry_ticks: 48,
+            game_time_at_start_ms: 0,
+            admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+        };
+        let last = u16::try_from(SLOTS - 1).expect("a slot");
+        assert!(matches!(connected(&welcome(last), SLOTS), Some(Event::Connected { actor, .. }) if actor == last));
+        assert!(connected(&welcome(last + 1), SLOTS).is_none(), "the first slot past the announced");
+        assert!(connected(&welcome(0), 0).is_none(), "a server that announced no slots has no actor for the player");
+        assert!(connected(&Message::Join, SLOTS).is_none(), "only a welcome opens a session");
     }
 
     #[test]
     fn a_part_that_never_comes_leaves_the_next_tick_heard_and_the_tick_never_whole() {
         let mut reading = Reading::new();
         reading.part_zero(10, 2, &[2], &[]).expect("part 0");
-        assert!(!reading.parts.whole());
+        assert!(!reading.parts.whole(10));
         reading.part(10, 2, 2, &[4], &[]).expect("part 2; part 1 is lost");
-        assert!(!reading.parts.whole(), "a tick lacking a part is not whole");
+        assert!(!reading.parts.whole(10), "a tick lacking a part is not whole");
         reading.part_zero(11, 2, &[2], &[]).expect("the next tick");
         reading.part(11, 1, 2, &[3], &[]).expect("its part 1");
         reading.part(11, 2, 2, &[4], &[]).expect("its part 2");
-        assert!(reading.parts.whole());
+        assert!(reading.parts.whole(11));
+        assert!(!reading.parts.whole(10), "the earlier tick stays short");
         let ticks: Vec<_> = reading.heard().iter().map(|part| (part.tick, part.part)).collect();
         assert_eq!(ticks, [(10, 0), (10, 2), (11, 0), (11, 1), (11, 2)]);
     }
@@ -1305,7 +1410,7 @@ mod tests {
         reading.part_zero(100, 0, &[2], &[]).expect("a word");
         for tick in 101..=100 + floor {
             reading.part_zero(tick, 0, &[], &[]).expect("a silent tick");
-            assert!(reading.parts.whole());
+            assert!(reading.parts.whole(tick));
         }
         let ticks: Vec<_> = reading.heard().iter().map(|part| (part.tick, part.actors.len())).collect();
         assert_eq!(ticks.len(), 16);
@@ -1327,6 +1432,7 @@ mod tests {
 
     fn test_announcement(shared_content: &SharedContent) -> MorkAnnouncement {
         MorkAnnouncement { content: MorkContentIdentity::of(shared_content), ..MorkAnnouncement::of_this_core() }
+            .with_actors(SLOTS)
     }
 
     fn test_link(folder: &Scratch, shared_content: &SharedContent) -> Link {

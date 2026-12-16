@@ -3,7 +3,8 @@
 //! strike among them, and each row says the item its actor wields as last told.
 
 use super::*;
-use mork_core::actors::arena::OwnedBlock;
+use crate::told::Told;
+use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::compose::{Action, FigureInput};
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
@@ -13,7 +14,7 @@ use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_core::movement::{MAX_PITCH, MorkMovementMode, pitch_radians};
-use mork_core::protocol::{ActorsHeader, LastBuild, actors_in, encode_actors};
+use mork_core::protocol::{ActorsHeader, Departure, LastBuild, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
 const OWN: u16 = 99;
@@ -21,13 +22,26 @@ const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
 const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, carry_ms: 200, step_ms: 200 };
 
-/// Entries for two actors of the base content's kinds, eased as `EASING` says, from a server ticking at `tick_hz`.
-fn eased(tick_hz: u32) -> Remotes {
+/// The slots of the server the tests hear: the own actor's, `OWN`, is the last.
+const SLOTS: usize = OWN as usize + 1;
+
+/// Entries for a server of `SLOTS` slots of the base content's kinds, eased as `EASING` says, from a server ticking at
+/// `tick_hz`. Their block is left to the process: a test is short, and a block of a few kilobytes.
+fn eased(tick_hz: u32) -> Remotes<'static> {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
-    Remotes::new(2, Easing::new(EASING), &shared.actors().habitus_table(), tick_hz)
+    let habitus = shared.actors().habitus_table();
+    let bytes = Arena::measure(|arena| Remotes::new(arena, SLOTS, Easing::new(EASING), &habitus, tick_hz).map(drop))
+        .expect("the footprint measures");
+    let block = Box::leak(Box::new(OwnedBlock::new(bytes)));
+    Remotes::new(&block.arena(), SLOTS, Easing::new(EASING), &habitus, tick_hz).expect("the block is the footprint")
 }
 
 fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
+    with_tables_of(2, run);
+}
+
+/// Two tables of `rows` actors each.
+fn with_tables_of(rows: u32, run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
     let content = mork_test_support::content::compiled("base");
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let shared = SharedContent::load(&content).expect("the base shared content loads");
@@ -36,12 +50,12 @@ fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) 
     let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs");
     let kind = u8::try_from(rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("doll"))
         .expect("wire kind");
-    let bytes = Table::footprint(2, &rigs).expect("table footprint");
+    let bytes = Table::footprint(rows, &rigs).expect("table footprint");
     let mut left = OwnedBlock::new(bytes);
     let mut right = OwnedBlock::new(bytes);
-    let mut a = Table::new(&left.arena(), 2, &rigs, 1).expect("first table");
+    let mut a = Table::new(&left.arena(), rows, &rigs, 1).expect("first table");
     // Deliberately different handle generations: compare replicated semantics, not local identity.
-    let mut b = Table::new(&right.arena(), 2, &rigs, 100).expect("second table");
+    let mut b = Table::new(&right.arena(), rows, &rigs, 100).expect("second table");
     run(&rigs, &mut a, &mut b, kind);
 }
 
@@ -56,16 +70,20 @@ fn told(header: ActorsHeader, actors: &[ActorWire]) -> Vec<u8> {
     bytes
 }
 
+/// A snapshot as the client takes it: the own actor of its frame, and the others as a told set of it alone, every one
+/// told at its tick.
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
     let (header, records) = actors_in(bytes).expect("valid snapshot");
     let actors = records.actors();
-    remotes.begin_frame(table, header, u8::try_from(actors.len()).expect("wire count"));
+    remotes.begin_frame(header, u8::try_from(actors.len()).expect("wire count"));
     let mut own = None;
     for actor in actors {
         if let Some(state) = remotes.on_actor(rigs, table, &actor, OWN) {
             own = Some(state);
         }
     }
+    let told: Vec<_> = records.actors().map(|wire| ToldActor { wire, silent: 0 }).collect();
+    remotes.follow(rigs, table, &told, header.tick, OWN);
     own
 }
 
@@ -76,8 +94,8 @@ fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f3
 }
 
 /// The entry of the actor of `id`.
-fn entry(remotes: &Remotes, id: u16) -> &Remote {
-    remotes.entries.iter().find(|remote| remote.id == id).expect("an entry")
+fn entry<'a>(remotes: &'a Remotes, id: u16) -> &'a Remote {
+    remotes.entries[usize::from(id)].as_ref().expect("an entry")
 }
 
 /// The row the table drew `handle` in.
@@ -202,7 +220,7 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
             wielded: 0,
         };
         receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
-        let handle = remotes.entries[0].handle;
+        let handle = entry(&remotes, 1).handle;
         let playing = |table: &Table<'_>| match table.input_of(rigs, handle).expect("a live doll").figure {
             FigureInput::Doll(doll) => doll.action,
             FigureInput::Mob(_) => unreachable!("a doll"),
@@ -244,14 +262,14 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         receive(&mut remotes, rigs, table, &snapshot(0, &[actor]));
         advance(&mut remotes, rigs, table, 0.05);
         assert_eq!(table.row_wielded(), [2]);
-        let old = remotes.entries[0].handle;
+        let old = entry(&remotes, 1).handle;
         actor.incarnation = 1;
         actor.state.velocity = [0.0; 3];
         actor.state.grounded = true;
         actor.state.yaw = 32768;
         actor.wielded = 0;
         receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
-        let new = remotes.entries[0].handle;
+        let new = entry(&remotes, 1).handle;
         assert_ne!(old, new);
         assert!(table.position_of(old).is_err());
         advance(&mut remotes, rigs, table, 0.05);
@@ -261,7 +279,7 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         assert_eq!(table.row_wielded(), [0], "the actor given the id wields what it is told, not the one before");
         receive(&mut remotes, rigs, table, &snapshot(2, &[]));
         advance(&mut remotes, rigs, table, 0.05);
-        assert!(remotes.entries.is_empty());
+        assert_eq!(remotes.made().count(), 0);
         assert_eq!(table.rows(), 0);
         assert!(table.position_of(new).is_err());
     });
@@ -408,7 +426,8 @@ fn a_climb_shown_ahead_of_the_word_lags_the_eye_once(rigs: &Rigs<'_>, table: &mu
     receive(&mut remotes, rigs, table, &word(10, [0.0; 3]));
     receive(&mut remotes, rigs, table, &word(11, up));
     assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "a word with nothing shown before it is heard as told");
-    receive(&mut remotes, rigs, table, &snapshot(12, &[]));
+    // The frame holds the own actor till the session ends: the table is left to the next test.
+    table.despawn(entry(&remotes, OWN).handle).expect("the own actor's body is the table's");
 }
 
 /// The own actor `own`, standing at `CAMERA` as last told at tick 8 and seen `from_its_eyes`, up a step it walked a
@@ -579,5 +598,386 @@ fn a_mob_told_chasing_takes_the_aggravated_stance_and_leaves_it_when_told_not() 
         step(&mut left, a, &mut right, b, 45);
         assert_eq!(stance(&right, b), (false, 0.0), "told calm again: back to the slack stance");
         assert_eq!(a.palette_row(0), b.palette_row(0), "once faded out, palettes match calm again");
+    });
+}
+
+/// A server's session as the client's pump takes it: the told set heard part by part, the remote table following it
+/// after each, retired actors first, as `CoreApi::pump_untimed` does.
+struct Trace<'a> {
+    told: Told<'a>,
+    remotes: Remotes<'static>,
+    /// The parts `pump_parts` delivered, by tick and index: the receiver takes none twice, so a script cannot send one.
+    delivered: Vec<(u64, u8)>,
+}
+
+/// A part as the pump takes it: its tick, its place (`index`, `last`), the others it tells and the departures.
+type Delivery<'a> = (u64, (u8, u8), &'a [ActorWire], &'a [Departure]);
+
+impl<'a> Trace<'a> {
+    fn new(arena: &Arena<'a>) -> Self {
+        let mut told = Told::new(arena, SLOTS).expect("the block is the footprint");
+        told.begin_session(30, 0, 48);
+        Self { told, remotes: eased(30), delivered: Vec::new() }
+    }
+
+    /// Part `index` of `last + 1` of `tick`, of `actors` and `departures`, heard whole and followed: a pump of it
+    /// alone.
+    fn part(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        tick: u64,
+        (index, last): (u8, u8),
+        actors: &[ActorWire],
+        departures: &[Departure],
+    ) {
+        self.hear(rigs, table, tick, (index, last), actors, departures);
+        self.reconcile(table, rigs);
+    }
+
+    /// One pump of whole ticks, each of one part with `own` and `others` and `gone`: every tick is heard before the
+    /// table follows the set, as `CoreApi::pump_untimed` reads its events before it reconciles.
+    fn pump(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        own: ActorWire,
+        ticks: &[(u64, &[ActorWire], &[Departure])],
+    ) {
+        let parts: Vec<_> = ticks.iter().map(|&(tick, others, gone)| (tick, (0, 0), others, gone)).collect();
+        self.pump_parts(rigs, table, own, &parts);
+    }
+
+    /// One pump of parts, each `(tick, (index, last), others, gone)`, heard before the table follows the set. The
+    /// own actor is part 0's alone. A part is heard once, as the receiver takes no part twice.
+    fn pump_parts(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, own: ActorWire, parts: &[Delivery]) {
+        for &(tick, (index, last), others, gone) in parts {
+            assert!(!self.delivered.contains(&(tick, index)), "part {index} of tick {tick} is delivered twice");
+            self.delivered.push((tick, index));
+            let first = (index == 0).then_some(own);
+            let actors: Vec<_> = first.into_iter().chain(others.iter().copied()).collect();
+            self.hear(rigs, table, tick, (index, last), &actors, gone);
+        }
+        self.reconcile(table, rigs);
+    }
+
+    /// The ticks `ticks` of the own actor alone, each its own pump: the own actor is told every tick, so the clock of
+    /// the set runs.
+    fn own_ticks(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, own: ActorWire, ticks: std::ops::Range<u64>) {
+        for tick in ticks {
+            self.pump(rigs, table, own, &[(tick, &[], &[])]);
+        }
+    }
+
+    /// Hears a part, as `CoreApi::hear_part` does, and follows nothing yet.
+    fn hear(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        tick: u64,
+        (index, last): (u8, u8),
+        actors: &[ActorWire],
+        departures: &[Departure],
+    ) {
+        let header = (index == 0).then_some(ToldFlags::default());
+        let (count, gone) = (u8::try_from(actors.len()).expect("few"), u8::try_from(departures.len()).expect("few"));
+        self.told.begin_part(tick, Part { index, last }, header, count, gone);
+        for actor in actors {
+            self.told.hear_actor(*actor);
+        }
+        for departure in departures {
+            self.told.hear_departure(*departure);
+        }
+        if index == 0 {
+            // The frame of part 0 is the own actor's.
+            let header = ActorsHeader { tick, ..ActorsHeader::default() };
+            self.remotes.begin_frame(header, count);
+            for actor in actors {
+                self.remotes.on_actor(rigs, table, actor, OWN);
+            }
+        }
+    }
+
+    /// What the pump does after its events: the actors the set let go are retired first, then the others follow it.
+    fn reconcile(&mut self, table: &mut Table<'_>, rigs: &Rigs<'_>) {
+        let remotes = &mut self.remotes;
+        self.told.drain_retired(|id| remotes.retire(table, id));
+        let (newest, told) = self.told.told();
+        remotes.follow(rigs, table, told, newest, OWN);
+    }
+
+    fn drawn(&self) -> Vec<u16> {
+        self.remotes.made().map(|remote| remote.id).collect()
+    }
+}
+
+fn with_trace(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Trace<'_>, u8)) {
+    with_tables_of(4, |rigs, table, _, kind| {
+        let mut block = OwnedBlock::new(Told::footprint(SLOTS));
+        run(rigs, table, &mut Trace::new(&block.arena()), kind);
+    });
+}
+
+fn at(id: u16, incarnation: u8, kind: u8, x: f32) -> ActorWire {
+    let position = CAMERA.moved([x, 0.0, 0.0]).expect("near");
+    ActorWire { id, incarnation, kind, state: ActorState { position, ..ActorState::default() }, ..ActorWire::default() }
+}
+
+#[test]
+fn others_stay_drawn_across_parts_and_silent_turns_until_the_server_lets_them_go() {
+    with_trace(|rigs, table, trace, kind| {
+        let (own, hunter) = (at(OWN, 0, kind, 0.0), at(5, 0, kind, 1.0));
+        // The frame of part 0 names the own actor alone, as a part 0 of a full tick does; the hunter is told in part 1.
+        trace.part(rigs, table, 1, (0, 1), &[own], &[]);
+        assert_eq!(trace.drawn(), [OWN]);
+        trace.part(rigs, table, 1, (1, 1), &[hunter], &[]);
+        assert_eq!(trace.drawn(), [5, OWN], "told in the later part, and drawn");
+        let body = entry(&trace.remotes, 5).handle;
+        // Its turn is not every tick's: ticks of the own actor alone leave it drawn, ageing in the told set, to the
+        // last tick of its horizon.
+        for tick in 2..=49 {
+            trace.part(rigs, table, tick, (0, 0), &[own], &[]);
+            assert_eq!(trace.drawn(), [5, OWN], "silent for {} ticks, held for 48", tick - 1);
+            assert_eq!(entry(&trace.remotes, 5).handle, body, "the same body throughout");
+        }
+        trace.part(rigs, table, 50, (0, 0), &[own], &[]);
+        assert_eq!(trace.drawn(), [OWN], "silent past the horizon: gone");
+        advance(&mut trace.remotes, rigs, table, 0.0);
+        assert_eq!(table.rows(), 1);
+        // The server's word on it, when it comes, brings it back.
+        trace.part(rigs, table, 51, (0, 0), &[own, at(5, 0, kind, 2.0)], &[]);
+        assert_eq!(trace.drawn(), [5, OWN]);
+    });
+}
+
+#[test]
+fn a_departure_lets_an_actor_go_and_a_word_older_than_the_one_drawn_changes_nothing() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        trace.part(rigs, table, 10, (0, 0), &[own, at(5, 0, kind, 3.0)], &[]);
+        let body = entry(&trace.remotes, 5).handle;
+        // A tick before, reordered behind it, tells it elsewhere: the word drawn by is the newer.
+        trace.part(rigs, table, 9, (0, 0), &[own, at(5, 0, kind, 1.0)], &[]);
+        assert_eq!(entry(&trace.remotes, 5).told, at(5, 0, kind, 3.0).state, "the older word is not heard");
+        assert_eq!(entry(&trace.remotes, 5).told_tick, 10);
+        assert_eq!(entry(&trace.remotes, 5).handle, body);
+        // A departure the server stamped before the word it came after does not undo the word; one after does.
+        trace.part(rigs, table, 11, (0, 0), &[own], &[Departure { slot: 5, tick: 9 }]);
+        assert_eq!(trace.drawn(), [5, OWN]);
+        trace.part(rigs, table, 12, (0, 0), &[own], &[Departure { slot: 5, tick: 12 }]);
+        assert_eq!(trace.drawn(), [OWN]);
+        assert!(table.position_of(body).is_err(), "its body is the table's no more");
+    });
+}
+
+#[test]
+fn a_word_past_the_horizon_of_the_held_one_retires_the_body_though_the_incarnation_came_round() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        trace.part(rigs, table, 1, (0, 0), &[own, at(5, 7, kind, 1.0)], &[]);
+        let before = entry(&trace.remotes, 5).handle;
+        // Within the horizon the same incarnation is the same actor, told on.
+        trace.part(rigs, table, 49, (0, 0), &[own, at(5, 7, kind, 2.0)], &[]);
+        assert_eq!(entry(&trace.remotes, 5).handle, before, "49 - 1 is within the 48 held");
+        // Past it, with every tick of the actor's silence unheard, the same incarnation is another actor's: its body
+        // is let go and a new one drawn, and the light of the old with it.
+        trace.part(rigs, table, 98, (0, 0), &[own, at(5, 7, kind, 3.0)], &[]);
+        let after = entry(&trace.remotes, 5).handle;
+        assert_ne!(after, before, "a new body for the actor that came since");
+        assert!(table.position_of(before).is_err());
+        assert_eq!(entry(&trace.remotes, 5).told_tick, 98);
+        advance(&mut trace.remotes, rigs, table, 0.0);
+        assert_eq!(table.rows(), 2, "the own and the new one, no more");
+    });
+}
+
+#[test]
+fn a_part_of_an_older_tick_behind_the_newest_draws_the_actors_it_tells_of_that_the_set_has_no_word_of() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        trace.part(rigs, table, 20, (0, 1), &[own], &[]);
+        trace.part(rigs, table, 21, (0, 0), &[own], &[]);
+        // Part 1 of tick 20, behind tick 21: it tells of an actor no other word has.
+        trace.part(rigs, table, 20, (1, 1), &[at(6, 0, kind, 1.0)], &[]);
+        assert_eq!(trace.drawn(), [6, OWN], "a reordered part is heard");
+        assert_eq!(entry(&trace.remotes, 6).told_tick, 20);
+        let drawn = table.position_of(entry(&trace.remotes, 6).handle).expect("drawn");
+        assert_eq!(drawn, CAMERA.moved([1.0, 0.0, 0.0]).expect("near"), "where it was told, to ease from");
+        // The age is the told set's ticks at the server's rate, no clock.
+        // wall: count
+        let ticks_old = (entry(&trace.remotes, 6).age * 30.0).round();
+        assert_eq!(ticks_old.to_bits(), 1.0_f32.to_bits(), "a tick old when the newest is 21");
+    });
+}
+
+#[test]
+fn an_actor_expired_or_departed_and_told_again_in_the_pump_it_went_in_is_a_new_body_not_a_continuation() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        let hunter = at(5, 7, kind, 1.0);
+        trace.pump(rigs, table, own, &[(1, &[hunter], &[])]);
+        let first = entry(&trace.remotes, 5).handle;
+        // Silent past its horizon, 1 + 48, and told again with the number come round, all before the table follows.
+        trace.own_ticks(rigs, table, own, 2..50);
+        trace.pump(rigs, table, own, &[(50, &[], &[]), (51, &[hunter], &[])]);
+        let second = entry(&trace.remotes, 5).handle;
+        assert_ne!(second, first, "the expiry is not lost to the word that fills the slot after it");
+        assert!(table.position_of(first).is_err());
+        assert_eq!(trace.told.pops(), 1);
+        // A departure and the actor again, in one pump.
+        trace.pump(rigs, table, own, &[(52, &[], &[Departure { slot: 5, tick: 52 }]), (53, &[hunter], &[])]);
+        let third = entry(&trace.remotes, 5).handle;
+        assert_ne!(third, second, "nor the departure");
+        assert!(table.position_of(second).is_err());
+        // An actor that is told on is the one body.
+        trace.pump(rigs, table, own, &[(54, &[hunter], &[])]);
+        assert_eq!(entry(&trace.remotes, 5).handle, third);
+        assert_eq!(trace.told.pops(), 1, "a departure is not a pop");
+    });
+}
+
+#[test]
+fn the_covered_loss_and_delay_trace_keeps_the_actors_it_covers_and_lets_the_ghost_of_a_lost_departure_expire() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        let (hunter, ghost, unseen) = (at(5, 1, kind, 1.0), at(6, 2, kind, 3.0), at(7, 3, kind, 2.0));
+        trace.pump(rigs, table, own, &[(1, &[hunter, ghost, unseen], &[])]);
+        let (body, ghost_body) = (entry(&trace.remotes, 5).handle, entry(&trace.remotes, 6).handle);
+        // A sender of K = 0 from a fresh start, N = 15 classes, tells the slots 5, 7 and 6 on the turns of the classes
+        // 0, 1 and 2 (the rank is by nearness among equals: the hunter at 1 m, the unseen actor at 2, the ghost at 3): `turn(class, k)` is the tick of the class's k-th turn after the first telling at 1. A record
+        // rides the packet of its tick with the own actor, so a lost record is a whole packet lost.
+        let turn = |class: u64, k: u64| 1 + class + 15 * k;
+        // The hunter (class 0) loses its updates of 16 and 31 (L = 2) and is heard at 46, three ticks late, with tick 49
+        // heard before it. The ghost (class 2) departed at 2, and every send of its departure is lost: the first and
+        // its turns 3, 18, 33 and 48; it is a ghost until its horizon, 1 + 48, is past. A third actor (class 1) loses
+        // every update up to 32 and its update of 47 comes after the expiry of its actor (a delay past the trace).
+        let lost = [
+            turn(1, 0),
+            turn(2, 0),
+            turn(0, 1),
+            turn(1, 1),
+            turn(2, 1),
+            turn(0, 2),
+            turn(1, 2),
+            turn(2, 2),
+            turn(2, 3),
+        ];
+        let (delayed_hunter, delayed_unseen) = (turn(0, 3), turn(1, 3));
+        assert_eq!([lost[0], lost[8], delayed_hunter, delayed_unseen], [2, 48, 46, 47]);
+        for tick in (2..=48).filter(|tick| !lost.contains(tick) && ![delayed_hunter, delayed_unseen].contains(tick)) {
+            trace.pump(rigs, table, own, &[(tick, &[], &[])]);
+            assert_eq!(trace.drawn(), [5, 6, 7, OWN], "held at {tick}: silent for {} of 48", tick - 1);
+        }
+        trace.pump_parts(rigs, table, own, &[(49, (0, 0), &[], &[]), (delayed_hunter, (0, 0), &[hunter], &[])]);
+        assert_eq!(
+            trace.drawn(),
+            [5, 6, 7, OWN],
+            "a word at exactly the horizon keeps its actor: the ghost holds at 49 - 1"
+        );
+        trace.pump(rigs, table, own, &[(50, &[], &[])]);
+        assert_eq!(trace.drawn(), [5, OWN], "the ghost expired, its departure never heard");
+        assert!(table.position_of(ghost_body).is_err());
+        assert_eq!(entry(&trace.remotes, 5).handle, body, "the hunter, three updates apart, is the one body");
+        assert_eq!(entry(&trace.remotes, 5).told_tick, 46);
+        assert_eq!(trace.told.pops(), 0, "nothing in the covered trace pops");
+        // A word sent before the horizon, 47, and heard after the expiry cannot bring its actor back.
+        trace.pump_parts(rigs, table, own, &[(51, (0, 0), &[], &[]), (delayed_unseen, (0, 0), &[unseen], &[])]);
+        assert_eq!(trace.drawn(), [5, OWN]);
+    });
+}
+
+#[test]
+fn thirty_two_replacements_the_client_never_heard_are_one_new_actor_with_the_first_ones_incarnation() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        // The thirty-second occupant, its incarnation round to the first's (five bits), after thirty-two holds of
+        // more than the horizon each.
+        let occupant = at(5, 7, kind, 1.0);
+        trace.pump(rigs, table, own, &[(1, &[occupant], &[])]);
+        let first = entry(&trace.remotes, 5).handle;
+        let tick = 1 + 32 * 49;
+        trace.own_ticks(rigs, table, own, 2..tick);
+        trace.pump(rigs, table, own, &[(tick, &[occupant], &[])]);
+        let last = entry(&trace.remotes, 5).handle;
+        assert_ne!(last, first, "taken as a new actor");
+        assert!(table.position_of(first).is_err());
+        assert_eq!(trace.told.pops(), 1);
+        // The same as the first packet after complete silence: the clock has not moved since the first.
+        let mut silent_block = OwnedBlock::new(Told::footprint(SLOTS));
+        let mut silent = Trace::new(&silent_block.arena());
+        silent.pump(rigs, table, own, &[(1, &[at(6, 7, kind, 1.0)], &[])]);
+        let before = entry(&silent.remotes, 6).handle;
+        silent.pump(rigs, table, own, &[(tick, &[at(6, 7, kind, 1.0)], &[])]);
+        assert_ne!(entry(&silent.remotes, 6).handle, before);
+    });
+}
+
+#[test]
+fn a_late_repeat_of_a_departure_removes_neither_the_actor_told_again_nor_the_new_occupant_of_the_slot() {
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        let departed = Departure { slot: 5, tick: 10 };
+        trace.pump(rigs, table, own, &[(1, &[at(5, 1, kind, 1.0)], &[])]);
+        trace.own_ticks(rigs, table, own, 2..10);
+        trace.pump(rigs, table, own, &[(10, &[], &[departed])]);
+        assert_eq!(trace.drawn(), [OWN], "the departure takes it");
+        // A sender of K = 0 from a fresh start tells the lone actor on the turns of class 0, `turn(k)` 15 ticks apart
+        // from the first telling at 1. Its departure, first sent at 10, repeats on the turns 16 and 31 and stops once the
+        // actor is told again, at 41. A departure rides part 0 with the own actor, so the repeats are whole packets,
+        // delayed, their ticks not heard when they were sent: the first comes after the re-entry, the second after the
+        // slot's reuse.
+        let turn = |k: u64| 1 + 15 * k;
+        let (first_repeat, second_repeat) = (turn(1), turn(2));
+        for tick in (11..41).filter(|&tick| tick != first_repeat && tick != second_repeat) {
+            trace.pump(rigs, table, own, &[(tick, &[], &[])]);
+        }
+        trace.pump(rigs, table, own, &[(41, &[at(5, 1, kind, 2.0)], &[])]);
+        let again = entry(&trace.remotes, 5).handle;
+        trace.pump_parts(rigs, table, own, &[(42, (0, 0), &[], &[]), (first_repeat, (0, 0), &[], &[departed])]);
+        assert_eq!(trace.drawn(), [5, OWN], "a repeat of a departure from before its word removes nothing");
+        assert_eq!(entry(&trace.remotes, 5).handle, again);
+        // The returning actor despawns at 43: its departure is first sent then and repeats on the turns 46, 61, 76 and
+        // 91, every send lost. The slot is reused after its hold, and the second repeat comes in the pump of the
+        // occupant's word.
+        let occupant = at(5, 2, kind, 3.0);
+        let lost: Vec<u64> = std::iter::once(43).chain((3..7).map(turn)).collect();
+        assert_eq!(lost, [43, 46, 61, 76, 91]);
+        for tick in (43..100).filter(|tick| !lost.contains(tick)) {
+            trace.pump(rigs, table, own, &[(tick, &[], &[])]);
+        }
+        trace.pump_parts(
+            rigs,
+            table,
+            own,
+            &[(100, (0, 0), &[occupant], &[]), (second_repeat, (0, 0), &[], &[departed])],
+        );
+        assert_eq!(trace.drawn(), [5, OWN]);
+        assert_eq!(entry(&trace.remotes, 5).told, occupant.state, "the new occupant, drawn from its own word");
+        assert_ne!(entry(&trace.remotes, 5).handle, again, "a new body, the repeat having taken nothing of it");
+    });
+}
+
+#[test]
+fn drawing_the_told_set_through_arrivals_expiries_retirements_and_departures_allocates_nothing() {
+    use mork_test_support::{thread_allocations, thread_live_bytes};
+
+    with_trace(|rigs, table, trace, kind| {
+        let own = at(OWN, 0, kind, 0.0);
+        let (allocations, live) = (thread_allocations(), thread_live_bytes());
+        for round in 0..4u8 {
+            let base = u64::from(round) * 200;
+            // A hunter arrives, is silent to its expiry, comes round again past its horizon with the same incarnation,
+            // and a departure takes it.
+            trace.part(rigs, table, base + 1, (0, 0), &[own, at(5, 7, kind, 1.0)], &[]);
+            for tick in base + 2..base + 60 {
+                trace.part(rigs, table, tick, (0, 0), &[own], &[]);
+            }
+            trace.part(rigs, table, base + 100, (0, 0), &[own, at(5, 7, kind, 2.0)], &[]);
+            trace.part(rigs, table, base + 101, (0, 0), &[own], &[Departure { slot: 5, tick: base + 101 }]);
+            advance(&mut trace.remotes, rigs, table, 0.05);
+        }
+        assert_eq!(thread_allocations(), allocations, "no word, expiry, retirement or departure allocates");
+        assert_eq!(thread_live_bytes(), live, "and none grows the heap");
+        assert_eq!(trace.remotes.made().count(), 1, "the own actor alone is left");
     });
 }

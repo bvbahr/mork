@@ -14,8 +14,15 @@
 //! which would jolt the view, so the own actor and the eye with it are drawn lagging below it and
 //! rise to it over the content's time (`StepLag`). The others' easing smooths their steps already.
 //!
-//! The entries are made once, with the session, and never grow past the table's capacity.
+//! The others are told by the told set (`told::Told`), not by the frame of a tick: a tick's parts, and the floor's
+//! turns between its words, come in any order and a tick apart, so what a frame names is no measure of who is gone.
+//! The remote table follows the set (`Remotes::follow`): an actor it holds a word of is drawn, by that word's tick;
+//! one the set has let go, departed or expired, is not. Only the player's own actor is the frame's.
+//!
+//! The entries lie in the session's block (D-VJ4AJBXXRDPTBKNA), one for each slot the server's announcement says its
+//! table holds and indexed by it, so that no tick allocates and the footprint counts them.
 
+use mork_core::actors::arena::{Arena, Full};
 use mork_core::actors::compose::Action;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::rigs::Rigs;
@@ -25,6 +32,8 @@ use mork_core::content::{MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemot
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
 use mork_core::world::light::ActorLight;
+
+use crate::told::ToldActor;
 
 #[cfg(test)]
 mod tests;
@@ -80,6 +89,7 @@ impl StepLag {
 /// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
 const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
+#[derive(Clone, Copy)]
 struct Remote {
     id: u16,
     incarnation: u8,
@@ -90,8 +100,8 @@ struct Remote {
     told_tick: u64,
     /// Seconds since `told`.
     age: f32,
-    /// Whether the frame being read has named it.
-    named: bool,
+    /// The round of `follow` that last found it in the told set.
+    followed: u64,
     /// Whether it is the player's own.
     own: bool,
     /// How far below `told` it is drawn from its eyes, if it is the player's own.
@@ -133,8 +143,13 @@ impl Remote {
     }
 }
 
-pub struct Remotes {
-    entries: Vec<Remote>,
+pub struct Remotes<'a> {
+    /// The entry of each slot of the server's table, by slot: the actor drawn for it.
+    entries: &'a mut [Option<Remote>],
+    /// One past the highest slot an entry was made for in the session: the walks over the entries stop there.
+    reach: usize,
+    /// How many times `follow` ran, which marks the entries the told set still names.
+    round: u64,
     easing: Easing,
     /// How each kind walks and flies, which tells a step up from a teleport.
     habitus: MorkHabitusTable,
@@ -148,30 +163,47 @@ pub struct Remotes {
     own_build: Option<u32>,
 }
 
-impl Remotes {
-    /// Entries for `capacity` actors, of the kinds `habitus` tells, from a server ticking at `tick_hz`.
-    pub fn new(capacity: usize, easing: Easing, habitus: &MorkHabitusTable, tick_hz: u32) -> Self {
-        Self {
-            entries: Vec::with_capacity(capacity),
+impl<'a> Remotes<'a> {
+    /// The entries for a server whose table holds `slots`, laid in `arena`, of the kinds `habitus` tells, from a
+    /// server ticking at `tick_hz`.
+    pub fn new(
+        arena: &Arena<'a>,
+        slots: usize,
+        easing: Easing,
+        habitus: &MorkHabitusTable,
+        tick_hz: u32,
+    ) -> Result<Self, Full> {
+        Ok(Self {
+            entries: arena.slice(slots, None)?,
+            reach: 0,
+            round: 0,
             easing,
             habitus: *habitus,
             tick_seconds: 1.0 / f64::from(tick_hz),
             expecting: 0,
             heard: ActorsHeader::default(),
             own_build: None,
-        }
+        })
+    }
+
+    /// The entries made, by slot.
+    fn made(&self) -> impl Iterator<Item = &Remote> {
+        self.entries[..self.reach].iter().flatten()
+    }
+
+    fn made_mut(&mut self) -> impl Iterator<Item = &mut Remote> {
+        self.entries[..self.reach].iter_mut().flatten()
+    }
+
+    /// The entry of the player's own actor.
+    fn own_remote(&mut self) -> Option<&mut Remote> {
+        self.made_mut().find(|remote| remote.own)
     }
 
     /// A frame of `count` actors begins, saying `header` of the client's inputs; they follow one by one.
-    pub fn begin_frame(&mut self, table: &mut Table<'_>, header: ActorsHeader, count: u8) {
+    pub fn begin_frame(&mut self, header: ActorsHeader, count: u8) {
         self.expecting = count;
         self.heard = header;
-        for remote in &mut self.entries {
-            remote.named = false;
-        }
-        if count == 0 {
-            self.end_frame(table);
-        }
     }
 
     /// Whether the frame under way has an actor yet to come: one past its count is ignored (`on_actor`).
@@ -179,7 +211,8 @@ impl Remotes {
         self.expecting > 0
     }
 
-    /// One actor of the frame, the player's own being `own`: its state is returned, and it is drawn as the others.
+    /// One actor of the frame, the player's own being `own`: of the frame, the player's own alone is heard, its state
+    /// returned, and it is drawn as the others. The others are the told set's (`follow`).
     pub fn on_actor(
         &mut self,
         rigs: &Rigs<'_>,
@@ -191,12 +224,52 @@ impl Remotes {
             return None;
         }
         self.expecting -= 1;
-        let own = wire.id == own;
-        self.tell(rigs, table, wire, own);
-        if self.expecting == 0 {
-            self.end_frame(table);
+        if wire.id != own {
+            return None;
         }
-        own.then_some(wire.state)
+        self.tell(rigs, table, wire, self.heard.tick, 0.0, true);
+        Some(wire.state)
+    }
+
+    /// Draws the others as the told set `told` says, as of its `newest` tick: each actor in it, by the word of its
+    /// tick; none that is not, which the server's silence or its departure has let go. The player's own is the frame's,
+    /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing.
+    pub fn follow(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, told: &[ToldActor], newest: u64, own: u16) {
+        self.round += 1;
+        let tick_seconds = self.tick_seconds;
+        for actor in told.iter().filter(|actor| actor.wire.id != own) {
+            let wire = &actor.wire;
+            let tick = newest - actor.silent;
+            let held = self.entries.get(usize::from(wire.id)).copied().flatten();
+            let newer = held.is_none_or(|held| !held.is_the_actor_of(wire) || tick > held.told_tick);
+            if newer {
+                // Ticks silent, a few dozen at most.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                let age = (actor.silent as f64 * tick_seconds) as f32;
+                self.tell(rigs, table, wire, tick, age, false);
+            }
+            if let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id)) {
+                remote.followed = self.round;
+            }
+        }
+        let round = self.round;
+        for slot in &mut self.entries[..self.reach] {
+            if let Some(remote) = slot.filter(|remote| remote.followed != round && !remote.own) {
+                let _ = table.despawn(remote.handle);
+                *slot = None;
+            }
+        }
+    }
+
+    /// The actor of slot `id` is let go, its word having come past the horizon of the one held: whatever is drawn of
+    /// it is of an actor that left, even where its incarnation has come round to the same.
+    pub fn retire(&mut self, table: &mut Table<'_>, id: u16) {
+        if let Some(slot) = self.entries.get_mut(usize::from(id))
+            && let Some(remote) = slot.filter(|remote| !remote.own)
+        {
+            let _ = table.despawn(remote.handle);
+            *slot = None;
+        }
     }
 
     /// The player's own actor is shown at `pose`, which `seconds` have passed since the last shown: the core's
@@ -204,7 +277,7 @@ impl Remotes {
     /// cannot. The step lag follows it (`Remote::hear_step`), so that a climb is lagged once, as it is shown.
     pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
         let step_seconds = self.easing.step_seconds;
-        let Some(remote) = self.entries.iter_mut().find(|remote| remote.own) else { return };
+        let Some(remote) = self.entries[..self.reach].iter_mut().flatten().find(|remote| remote.own) else { return };
         let Some(habitus) = self.habitus.of(remote.kind) else { return };
         let from = remote.shown.unwrap_or(remote.told);
         remote.hear_step(habitus, &from, pose, seconds, step_seconds);
@@ -213,13 +286,19 @@ impl Remotes {
 
     /// The player's own actor in the table, once the server has told of it and it has room there.
     pub fn own(&self) -> Option<MorkActorHandle> {
-        self.entries.iter().find(|remote| remote.own).map(|remote| remote.handle)
+        self.made().find(|remote| remote.own).map(|remote| remote.handle)
+    }
+
+    /// The body drawn for the actor of slot `id`, as a scripted client tells one from another.
+    #[cfg(any(test, feature = "test-inputs"))]
+    pub fn body_of(&self, id: u16) -> Option<MorkActorHandle> {
+        self.entries.get(usize::from(id)).copied().flatten().map(|remote| remote.handle)
     }
 
     /// Metres the player's own actor is drawn below where the server has it, seen from its eyes, as it rises up a
     /// step: the eye is lowered by as much. The lag the next `advance` places it by.
     pub fn own_step_lag(&self) -> f32 {
-        self.entries.iter().find(|remote| remote.own).map_or(0.0, |remote| remote.step.metres)
+        self.made().find(|remote| remote.own).map_or(0.0, |remote| remote.step.metres)
     }
 
     /// The player's own actor plays a build of `kind` from its start, as judged for the input of
@@ -256,7 +335,7 @@ impl Remotes {
     /// its strike cut short, and a step it was rising is let go.
     pub fn reset_own(&mut self, table: &mut Table<'_>) {
         let striking = self.own_build.take().is_some();
-        if let Some(remote) = self.entries.iter_mut().find(|remote| remote.own) {
+        if let Some(remote) = self.own_remote() {
             remote.step = StepLag::default();
             remote.shown = None;
             if striking {
@@ -268,32 +347,44 @@ impl Remotes {
 
     /// The entry of the actor `wire` tells of, made if it has none. `None` for one that is left
     /// undrawn: of a kind the client does not have, or with no room in the table.
-    fn entry_for(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) -> Option<usize> {
-        let at = self.entries.iter().position(|remote| remote.id == wire.id);
-        if let Some(at) = at {
-            if self.entries[at].is_the_actor_of(wire) {
-                return Some(at);
-            }
-            // The id was let go and given to another, which a lost frame may have hidden.
-            let _ = table.despawn(self.entries.swap_remove(at).handle);
+    fn entry_for(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64) -> Option<usize> {
+        let at = usize::from(wire.id);
+        let slot = self.entries.get_mut(at)?;
+        if let Some(held) = slot.filter(|held| !held.is_the_actor_of(wire)) {
+            // The slot was let go and given to another, which words lost or reordered may have hidden.
+            let _ = table.despawn(held.handle);
+            *slot = None;
         }
-        let heading = heading_radians(wire.state.yaw);
-        let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
-        let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
-        let (told, told_tick, step) = (wire.state, self.heard.tick, StepLag::default());
-        let shown = None;
-        let entry =
-            Remote { id, incarnation, kind, handle, told, told_tick, age: 0.0, named: true, own: false, step, shown };
-        self.entries.push(entry);
-        Some(self.entries.len() - 1)
+        if slot.is_none() {
+            let heading = heading_radians(wire.state.yaw);
+            let handle =
+                table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
+            let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
+            let (told, step, shown) = (wire.state, StepLag::default(), None);
+            *slot = Some(Remote {
+                id,
+                incarnation,
+                kind,
+                handle,
+                told,
+                told_tick: tick,
+                age: 0.0,
+                followed: 0,
+                own: false,
+                step,
+                shown,
+            });
+            self.reach = self.reach.max(at + 1);
+        }
+        Some(at)
     }
 
-    /// What `wire` tells of its actor, which is the player's own when `own` says so: its build is not heard, and its
-    /// step lag follows the move.
-    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, own: bool) {
-        let Some(at) = self.entry_for(rigs, table, wire) else { return };
-        let (tick, tick_seconds, step_seconds) = (self.heard.tick, self.tick_seconds, self.easing.step_seconds);
-        let remote = &mut self.entries[at];
+    /// What `wire` tells of its actor, as of `tick`, when `age` seconds ago, which is the player's own when `own`
+    /// says so: its build is not heard, and its step lag follows the move.
+    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64, age: f32, own: bool) {
+        let Some(at) = self.entry_for(rigs, table, wire, tick) else { return };
+        let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
+        let remote = self.entries[at].as_mut().expect("`entry_for` made the entry");
         match self.habitus.of(wire.kind).filter(|_| own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             Some(_) if remote.shown.is_some() => {}
@@ -308,8 +399,7 @@ impl Remotes {
         }
         remote.told = wire.state;
         remote.told_tick = tick;
-        remote.age = 0.0;
-        remote.named = true;
+        remote.age = age;
         remote.own = own;
         let motion = Motion { chasing: wire.chasing, ..Motion::from_state(&wire.state) };
         // The handle is the table's own and the numbers are finite: the wire decoded them.
@@ -317,28 +407,18 @@ impl Remotes {
         if own {
             return;
         }
-        // A build whose age saturated is long past, and plays nothing.
-        let action = wire
-            .last_build
-            .and_then(|last: LastBuild| Some(Action::playing(last.kind, f64::from(last.ticks()?) * self.tick_seconds)));
+        // A build whose age saturated is long past, and plays nothing; the word's own age is on it.
+        let action = wire.last_build.and_then(|last: LastBuild| {
+            Some(Action::playing(last.kind, f64::from(last.ticks()?) * tick_seconds + f64::from(age)))
+        });
         let _ = table.set_action(remote.handle, action);
         let _ = table.set_wielded(remote.handle, wire.wielded);
-    }
-
-    /// An actor the frame did not name has left the player's interest or the world.
-    fn end_frame(&mut self, table: &mut Table<'_>) {
-        self.entries.retain(|remote| {
-            if !remote.named {
-                let _ = table.despawn(remote.handle);
-            }
-            remote.named
-        });
     }
 
     /// Each actor drawn is drawn by the light its body stands in, as `light_of` gives it for an actor's id and
     /// incarnation, and by the slotless default while none is found.
     pub fn light(&self, table: &mut Table<'_>, light_of: impl Fn(u16, u8) -> Option<ActorLight>) {
-        for remote in &self.entries {
+        for remote in self.made() {
             let light =
                 light_of(remote.id, remote.incarnation).map_or(MorkActorLight::slotless(), MorkActorLight::from);
             // The handle is the table's own, and a light found is within the levels.
@@ -351,8 +431,9 @@ impl Remotes {
     /// eye does over it this frame, and the lag then falls by `dt`.
     pub fn advance(&mut self, table: &mut Table<'_>, dt: f32, from_its_eyes: bool) {
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
-        for remote in &mut self.entries {
-            remote.age = (remote.age + dt).min(self.easing.carry_seconds);
+        let carry_seconds = self.easing.carry_seconds;
+        for remote in self.made_mut() {
+            remote.age = (remote.age + dt).min(carry_seconds);
             if remote.own && from_its_eyes {
                 // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
                 let pose = remote.shown.unwrap_or(remote.told).position;

@@ -4,11 +4,10 @@
 
 use std::iter;
 
-use mork_core::actors::position::MorkPosition;
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, MorkMovementMode, Solids, overlaps_solid, reach_columns, stand};
-use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
+use mork_core::movement::{ActorState, Solids, heading_sin_cos, overlaps_solid, reach_columns, stand};
+use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild};
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
@@ -45,7 +44,7 @@ impl Actor {
     }
 
     /// What clients are told of it at `tick`, as the id and incarnation of `handle`.
-    fn wire(&self, handle: ActorHandle, tick: u64) -> ActorWire {
+    pub(crate) fn wire(&self, handle: ActorHandle, tick: u64) -> ActorWire {
         let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
         ActorWire {
             id: handle.id,
@@ -77,7 +76,7 @@ impl ActorHandle {
     pub const NONE: Self = Self { id: 0, generation: 0 };
 
     /// What clients are told of the generation: its count wrapped to the wire's width.
-    pub(crate) fn incarnation(self) -> u8 {
+    pub fn incarnation(self) -> u8 {
         u8::try_from(self.generation % u32::from(INCARNATIONS)).expect("a remainder of the wire's width fits")
     }
 }
@@ -390,93 +389,108 @@ struct Searched {
     reached_seed_top: bool,
 }
 
-/// The actors one client is told of: those within its interest, the nearest first when more than a
-/// datagram holds, and always its own. Its scratch is allocated with the sim, so selecting
-/// allocates nothing.
+/// A slot's standing among the actors a client may be told of: nonzero while the actor is within its interest,
+/// and the higher the better. Whether the actor hunts the client's player counts first, then whether it stands in
+/// front of the player, then how near it is, and the lower slot wins a tie, so the ranks of two actors differ.
+type Rank = u64;
+
+/// What the actors around one client are to it: each slot's rank, and the slots within its interest, best first.
+/// The table is the sim's one scratch, shared by every client's turn over the sim's capacity and ranked afresh for
+/// each, allocated with the sim, so ranking allocates nothing: a client's sender reads its ranking within its turn
+/// and keeps nothing of the scratch but the charges of its own told set. The order the sender admits by is this rank,
+/// best first, which is the priority of DESIGN's static per-seat table: hunting the player, in front of its eye,
+/// nearness, then the lower slot.
 pub(crate) struct Interest {
-    wire: [ActorWire; MAX_ACTORS],
-    /// How far each of the first `len` is, squared; the client's own is least.
-    rank: [f32; MAX_ACTORS],
+    /// Each slot's rank, 0 for one outside the interest and for the client's own.
+    ranks: Box<[Rank]>,
+    /// The slots within the interest besides the client's own, by descending rank.
+    order: Box<[u16]>,
     len: usize,
-    /// The actors within the interest at the last selection, those a datagram had no room for too.
-    within: usize,
+    /// Whether the client's own actor was in the table at the last ranking.
+    own_present: bool,
 }
 
-const NOBODY: ActorWire = ActorWire {
-    id: 0,
-    incarnation: 0,
-    kind: 0,
-    state: ActorState {
-        position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
-        velocity: [0.0; 3],
-        grounded: false,
-        yaw: 0,
-        pitch: 0,
-        mode: MorkMovementMode::Walk,
-    },
-    last_build: None,
-    chasing: false,
-    wielded: 0,
-};
+/// Which of the two ways an actor matters to a player more than its nearness it has: hunting the player counts
+/// above standing in front of it, so a hunter behind is told before a bystander ahead.
+const HUNTING_TIER: u32 = 2;
+const FRONT_TIER: u32 = 1;
+const NEARNESS_BITS: u32 = 30;
 
 impl Interest {
-    pub(crate) const fn new() -> Self {
-        Self { wire: [NOBODY; MAX_ACTORS], rank: [0.0; MAX_ACTORS], len: 0, within: 0 }
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            ranks: vec![0; capacity].into_boxed_slice(),
+            order: vec![0; capacity].into_boxed_slice(),
+            len: 0,
+            own_present: false,
+        }
     }
 
-    /// How many actors were within the interest at the last `select`, the client's own included:
-    /// the told ones and those a datagram had no room for.
+    pub(crate) const fn bytes(capacity: usize) -> usize {
+        capacity * (size_of::<Rank>() + size_of::<u16>())
+    }
+
+    /// How many actors were within the interest at the last `rank`, the client's own included.
     pub(crate) const fn in_interest(&self) -> usize {
-        self.within
+        self.len + self.own_present as usize
     }
 
-    /// The actors `own` is told of at `tick`, with `horizontal_m` and `vertical_m` of interest each way.
-    pub(crate) fn select(
+    /// Whether the client's own actor was in the table at the last `rank`.
+    pub(crate) const fn own_present(&self) -> bool {
+        self.own_present
+    }
+
+    /// The slot's rank at the last `rank`: 0 for an actor outside the interest, and for the client's own.
+    pub(crate) fn of(&self, slot: u16) -> Rank {
+        self.ranks[usize::from(slot)]
+    }
+
+    /// The slots within the interest besides the client's own, best first.
+    pub(crate) fn order(&self) -> &[u16] {
+        &self.order[..self.len]
+    }
+
+    /// Ranks the actors for `own`, with `horizontal_m` and `vertical_m` of interest each way. `hunting` says whether
+    /// an actor holds the client's player as its target.
+    pub(crate) fn rank(
         &mut self,
         table: &ActorTable,
         own: ActorHandle,
-        tick: u64,
         horizontal_m: f32,
         vertical_m: f32,
-    ) -> &[ActorWire] {
-        (self.len, self.within) = (0, 0);
-        let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
+        hunting: impl Fn(ActorHandle) -> bool,
+    ) {
+        for &slot in &self.order[..self.len] {
+            self.ranks[usize::from(slot)] = 0;
+        }
+        self.len = 0;
+        self.own_present = false;
+        let Some((centre, yaw)) = table.get(own).map(|actor| (actor.state.position, actor.state.yaw)) else { return };
+        self.own_present = true;
+        let (sin, cos) = heading_sin_cos(yaw);
         for (handle, actor) in table.iter() {
             let [dx, dy, dz] = centre.to(&actor.state.position);
             let near = dx.abs() <= horizontal_m && dz.abs() <= horizontal_m && dy.abs() <= vertical_m;
-            if handle != own && !near {
+            if handle == own || !near {
                 continue;
             }
-            self.within += 1;
-            let rank = if handle == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
-            self.offer(rank, actor.wire(handle, tick));
-        }
-        self.told()
-    }
-
-    /// The actors told at the last selection, the client's own first.
-    pub(crate) fn told(&self) -> &[ActorWire] {
-        &self.wire[..self.len]
-    }
-
-    /// Takes the actor if there is room, or in place of the farthest if it is nearer.
-    fn offer(&mut self, rank: f32, actor: ActorWire) {
-        let place = if self.len < MAX_ACTORS {
+            let ahead = dx * sin + dz * cos > 0.0;
+            let tier = if hunting(handle) {
+                HUNTING_TIER
+            } else if ahead {
+                FRONT_TIER
+            } else {
+                0
+            };
+            // A squared distance is never negative, so its bits grow with it; the nearer is the larger.
+            let nearness = (u32::MAX - (dx * dx + dy * dy + dz * dz).to_bits()) >> (u32::BITS - NEARNESS_BITS);
+            let standing = u64::from(tier << NEARNESS_BITS | nearness);
+            self.ranks[usize::from(handle.id)] = (standing << u16::BITS | u64::from(u16::MAX - handle.id)) + 1;
+            self.order[self.len] = handle.id;
             self.len += 1;
-            self.len - 1
-        } else {
-            let (farthest, far) = self
-                .rank
-                .iter()
-                .copied()
-                .enumerate()
-                .fold((0, f32::MIN), |most, (at, rank)| if rank > most.1 { (at, rank) } else { most });
-            if rank >= far {
-                return;
-            }
-            farthest
-        };
-        (self.rank[place], self.wire[place]) = (rank, actor);
+        }
+        let ranks = &self.ranks;
+        self.order[..self.len].sort_unstable_by_key(|&slot| std::cmp::Reverse(ranks[usize::from(slot)]));
     }
 }
 
@@ -485,7 +499,9 @@ impl Interest {
 mod tests {
     use mork_test_support::wall::Stopwatch;
 
+    use mork_core::actors::position::MorkPosition;
     use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
+    use mork_core::movement::MorkMovementMode;
     use mork_core::world::block::{AIR, MorkBlockId};
     use mork_core::world::coords::VOXEL_METRES;
     use mork_core::world::store::generated_chunk;
@@ -618,97 +634,106 @@ mod tests {
         assert_eq!(next_generation(0), 1);
     }
 
-    fn ids(told: &[ActorWire]) -> Vec<u16> {
-        let mut ids: Vec<u16> = told.iter().map(|actor| actor.id).collect();
-        ids.sort_unstable();
-        ids
+    /// The ranks of `table` for `own`, with nobody hunting it.
+    fn ranked(table: &ActorTable, own: ActorHandle, horizontal_m: f32) -> Interest {
+        let mut interest = Interest::new(table.capacity());
+        interest.rank(table, own, horizontal_m, 5.0, |_| false);
+        interest
+    }
+
+    /// A player `x` m along from the origin, `z` m to its side, which looks along x.
+    fn looking_along_x(x: f32, z: f32) -> Actor {
+        let mut actor = walker(x);
+        actor.state.position.offset[2] = z;
+        actor.state.yaw = 16384;
+        actor
     }
 
     #[test]
-    fn a_client_is_told_of_its_own_actor_and_those_within_its_interest() {
+    fn a_client_ranks_the_actors_within_its_interest_besides_its_own_nearest_first() {
         let mut table = table_of(4);
         let own = table.spawn(walker(1.0)).expect("room");
         let near = table.spawn(walker(3.0)).expect("room");
         let far = table.spawn(walker(7.9)).expect("room");
-        let mut interest = Interest::new();
-        assert_eq!(ids(interest.select(&table, own, 0, 5.0, 5.0)), [own.id, near.id]);
-        assert_eq!(ids(interest.select(&table, own, 0, 0.0, 5.0)), [own.id], "interest of nothing is still itself");
-        assert_eq!(ids(interest.select(&table, far, 0, 2.0, 5.0)), [far.id]);
+        let interest = ranked(&table, own, 5.0);
+        assert_eq!(interest.order(), [near.id], "the one beyond reach is out, and the client's own is not ranked");
+        assert_eq!((interest.of(own.id), interest.of(far.id)), (0, 0));
+        assert!(interest.of(near.id) > 0 && interest.own_present());
+        let interest = ranked(&table, own, 0.0);
+        assert_eq!((interest.order().len(), interest.in_interest()), (0, 1), "interest of nothing is still itself");
+        assert_eq!(ranked(&table, far, 2.0).order(), [] as [u16; 0]);
         let nobody = ActorHandle { id: 3, generation: 1 };
-        assert_eq!(
-            ids(interest.select(&table, nobody, 0, 5.0, 5.0)),
-            [] as [u16; 0],
-            "a client with no actor hears of none"
-        );
+        let interest = ranked(&table, nobody, 5.0);
+        assert_eq!((interest.order().len(), interest.in_interest()), (0, 0), "a client with no actor hears of none");
     }
 
     #[test]
-    fn what_a_datagram_cannot_hold_is_the_farthest_left_out() {
-        let mut table = table_of(MAX_ACTORS + 10);
-        let own = table.spawn(walker(0.0)).expect("room");
-        // Far ones first, so that nearer ones must displace them.
-        for step in (1..=MAX_ACTORS + 9).rev() {
-            table.spawn(walker(step as f32 * 0.01)).expect("room");
-        }
-        let mut interest = Interest::new();
-        let told = interest.select(&table, own, 0, 100.0, 100.0);
-        assert_eq!(told.len(), MAX_ACTORS);
-        assert!(told.iter().any(|actor| actor.id == own.id));
-        let farthest = told.iter().map(|actor| actor.state.position.offset[0]).fold(0.0, f32::max);
-        assert!(
-            farthest <= (MAX_ACTORS as f32 - 1.0) * 0.01 + 1e-4,
-            "the nearest {MAX_ACTORS} are told, not {farthest}"
-        );
+    fn the_nearer_ranks_higher_and_the_lower_slot_wins_a_tie() {
+        let mut table = table_of(5);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let far = table.spawn(looking_along_x(4.0, 0.0)).expect("room");
+        let near = table.spawn(looking_along_x(2.0, 0.0)).expect("room");
+        let tied = table.spawn(looking_along_x(2.0, 0.0)).expect("room");
+        let interest = ranked(&table, own, 9.0);
+        assert_eq!(interest.order(), [near.id, tied.id, far.id]);
+        assert!(interest.of(near.id) > interest.of(tied.id) && interest.of(tied.id) > interest.of(far.id));
     }
 
     #[test]
-    fn the_actors_within_the_interest_are_counted_whether_or_not_a_datagram_holds_them() {
-        let mut table = table_of(MAX_ACTORS + 10);
+    fn in_front_of_the_eye_outranks_the_nearer_behind_and_hunting_the_player_outranks_both() {
+        let mut table = table_of(5);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let behind = table.spawn(looking_along_x(-1.0, 0.0)).expect("room");
+        let ahead = table.spawn(looking_along_x(6.0, 0.0)).expect("room");
+        let hunter = table.spawn(looking_along_x(-8.0, 0.0)).expect("room");
+        let mut interest = Interest::new(table.capacity());
+        interest.rank(&table, own, 20.0, 5.0, |handle| handle == hunter);
+        assert_eq!(interest.order(), [hunter.id, ahead.id, behind.id]);
+    }
+
+    #[test]
+    fn the_ranks_are_made_afresh_each_time_and_slots_a_client_left_behind_are_unranked() {
+        let mut table = table_of(3);
         let own = table.spawn(walker(0.0)).expect("room");
-        let mut interest = Interest::new();
-        assert_eq!(interest.select(&table, own, 0, 5.0, 5.0).len(), 1);
-        assert_eq!(interest.in_interest(), 1, "its own actor alone");
-        for step in 1..=MAX_ACTORS + 9 {
-            table.spawn(walker(step as f32 * 0.01)).expect("room");
-        }
-        let told = interest.select(&table, own, 0, 100.0, 100.0).len();
-        assert_eq!((told, interest.in_interest()), (MAX_ACTORS, MAX_ACTORS + 10));
-        interest.select(&table, own, 0, 0.0, 5.0);
-        assert_eq!(interest.in_interest(), 1, "each selection counts afresh");
+        let near = table.spawn(walker(1.0)).expect("room");
+        let mut interest = Interest::new(table.capacity());
+        interest.rank(&table, own, 5.0, 5.0, |_| false);
+        assert!(interest.of(near.id) > 0);
+        assert!(table.despawn(near));
+        interest.rank(&table, own, 5.0, 5.0, |_| false);
+        assert_eq!((interest.of(near.id), interest.order().len()), (0, 0));
+    }
+
+    /// What `actor` is told as at `tick`, as the actor `handle`.
+    fn told(actor: &Actor, tick: u64) -> ActorWire {
+        actor.wire(ActorHandle { id: 0, generation: 1 }, tick)
     }
 
     #[test]
     fn an_actor_is_told_its_last_build_aged_to_the_tick_and_no_older_than_the_wire_says() {
-        let mut table = table_of(1);
-        let own = table.spawn(walker(0.0)).expect("room");
-        let mut interest = Interest::new();
-        let told = |interest: &mut Interest, table: &ActorTable, tick| interest.select(table, own, tick, 1.0, 1.0)[0];
-        assert_eq!(told(&mut interest, &table, 9).last_build, None, "nothing built yet");
-        table.get_mut(own).expect("spawned").last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
+        let mut actor = walker(0.0);
+        assert_eq!(told(&actor, 9).last_build, None, "nothing built yet");
+        actor.last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
         for (tick, age) in [(100, 0), (101, 1), (355, 255), (65_634, 65_534), (65_635, 65_535), (u64::MAX, 65_535)] {
-            let last = told(&mut interest, &table, tick).last_build;
+            let last = told(&actor, tick).last_build;
             assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
         }
     }
 
     #[test]
     fn an_actor_is_told_chasing_as_it_is() {
-        let mut table = table_of(1);
-        let own = table.spawn(walker(0.0)).expect("room");
-        let mut interest = Interest::new();
-        assert!(!interest.select(&table, own, 1, 1.0, 1.0)[0].chasing, "not chasing until its brain says");
-        table.get_mut(own).expect("spawned").chasing = true;
-        assert!(interest.select(&table, own, 2, 1.0, 1.0)[0].chasing);
+        let mut actor = walker(0.0);
+        assert!(!told(&actor, 1).chasing, "not chasing until its brain says");
+        actor.chasing = true;
+        assert!(told(&actor, 2).chasing);
     }
 
     #[test]
     fn an_actor_is_told_wielding_its_item_and_spawns_empty_handed() {
-        let mut table = table_of(1);
-        let own = table.spawn(walker(0.0)).expect("room");
-        let mut interest = Interest::new();
-        assert_eq!(interest.select(&table, own, 1, 1.0, 1.0)[0].wielded, 0, "an empty hand until a kit is given");
-        table.get_mut(own).expect("spawned").wielded = 7;
-        assert_eq!(interest.select(&table, own, 2, 1.0, 1.0)[0].wielded, 7);
+        let mut actor = walker(0.0);
+        assert_eq!(told(&actor, 1).wielded, 0, "an empty hand until a kit is given");
+        actor.wielded = 7;
+        assert_eq!(told(&actor, 2).wielded, 7);
     }
 
     #[test]

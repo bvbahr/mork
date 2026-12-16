@@ -1,12 +1,11 @@
 //! The told set the client holds from the parts it has heard, each actor with the ticks since it was last told, and
 //! the judgement of whether the set is complete (D-PLHL4VJV6T22U665). Placement judges a build among these actors,
-//! each by its own age, and a test sees the wire through them. Remotes and the drawn actors are the remote table's:
-//! until its per-slot watermarks, the core client takes only the newest tick's parts, so the ordering below is
-//! what it will take the whole of.
+//! each by its own age, and a test sees the wire through them. The actors drawn (`remotes::Remotes`) follow this set
+//! slot by slot, and the replica's lights follow it too, so that one ordering, the watermarks below, says what each
+//! of them holds: the core client delivers every part of every recent tick, in whatever order it came.
 //!
 //! The set lives in the session's block (D-VJ4AJBXXRDPTBKNA), laid in an `Arena` at its bounds so that no tick
-//! allocates and the session's footprint counts it. Until the announcement carries the server's actor capacity (the
-//! remote table's step), the bound is every slot a server may declare.
+//! allocates and the session's footprint counts it: a slot for each the server's announcement says its table holds.
 //!
 //! A part's records are held back until all of them are here, as a frame's were: a pump may end between a part's
 //! announcement and its last record, and the set never shows a part split by it.
@@ -19,12 +18,8 @@
 //! 4. every actor's kind is one the client knows, which the one who knows the kinds judges (`state::Bystanders`).
 
 use mork_core::actors::arena::{Arena, Full};
-use mork_core::content::MAX_SERVER_ACTORS;
 use mork_core::protocol::{ActorWire, Departure, Part, ToldFlags};
 use mork_core::told::{MAX_EXPIRY_TICKS, floor_interval};
-
-/// The slots the set holds words for: every slot a server may declare.
-const TOLD_SLOTS: usize = MAX_SERVER_ACTORS as usize;
 
 /// The most actors, and the most departures, a part announces: a count is a byte.
 const PART_RECORDS: usize = u8::MAX as usize;
@@ -53,6 +48,14 @@ struct Slot {
     /// The tick at or below which a word is dropped: what the slot settled at, or, once its actor is expired, the
     /// horizon its last word held to, since a word at or below it cannot be told from a stale one.
     mark: Option<u64>,
+}
+
+impl Slot {
+    /// Whether the word was let go for the silence past its horizon, and no departure or newer word since: the mark
+    /// is then past the tick settled, which a word or a departure sets it level with. The actor's next word pops back.
+    fn expired(&self) -> bool {
+        matches!((self.settled, self.mark), (Some(settled), Some(mark)) if mark > settled)
+    }
 }
 
 /// A part whose records are arriving: its place among its tick's, what part 0 says of the set, how many records it
@@ -111,8 +114,16 @@ pub struct Told<'a> {
     window: &'a mut [TickHeard],
     /// The conservative maximum of the watermarks an expiry raised over words that were dropped for them.
     unresolved: u64,
-    /// The slots, by slot.
+    /// The slots, by slot: as many as the server's table holds.
     slots: &'a mut [Slot],
+    /// The slots whose held actor expired, or a departure took, or a word came for past its horizon, since the last
+    /// `drain_retired`, beside the slots: whatever is drawn of the actor is not the continuation of what comes next.
+    retired: &'a mut [bool],
+    /// How many times an actor expired and was told again after its horizon, or a word came for it past it: the
+    /// actor popped back into view.
+    pops: u64,
+    /// Whether any slot is retired.
+    retiring: bool,
     /// One past the highest slot written in the session: the walks over the slots stop there.
     reach: usize,
     arriving: Arriving<'a>,
@@ -124,15 +135,16 @@ pub struct Told<'a> {
 }
 
 impl Told<'_> {
-    /// The bytes `new` lays out.
-    pub fn footprint() -> usize {
-        Arena::measure(|arena| Told::new(arena).map(drop)).expect("the measuring arena has no bound")
+    /// The bytes `new` lays out for a server whose table holds `slots`.
+    pub fn footprint(slots: usize) -> usize {
+        Arena::measure(|arena| Told::new(arena, slots).map(drop)).expect("the measuring arena has no bound")
     }
 }
 
 impl<'a> Told<'a> {
-    /// The storage of a set, laid in `arena` at its bounds, holding nothing: `begin_session` starts one.
-    pub fn new(arena: &Arena<'a>) -> Result<Self, Full> {
+    /// The storage of a set of a server whose table holds `slots`, laid in `arena` at its bounds, holding nothing:
+    /// `begin_session` starts one.
+    pub fn new(arena: &Arena<'a>, slots: usize) -> Result<Self, Full> {
         let arriving = Arriving {
             tick: 0,
             part: Part::default(),
@@ -152,10 +164,13 @@ impl<'a> Told<'a> {
             newest: 0,
             window: arena.slice(MAX_EXPIRY_TICKS as usize, TickHeard::default())?,
             unresolved: 0,
-            slots: arena.slice(TOLD_SLOTS, Slot::default())?,
+            slots: arena.slice(slots, Slot::default())?,
+            retired: arena.slice(slots, false)?,
+            retiring: false,
+            pops: 0,
             reach: 0,
             arriving,
-            shown: arena.slice(TOLD_SLOTS, ToldActor::default())?,
+            shown: arena.slice(slots, ToldActor::default())?,
             shown_len: 0,
             shown_times: 0,
         })
@@ -177,6 +192,9 @@ impl<'a> Told<'a> {
         self.newest = 0;
         self.unresolved = 0;
         self.slots[..self.reach].fill(Slot::default());
+        self.retired[..self.reach].fill(false);
+        self.retiring = false;
+        self.pops = 0;
         self.reach = 0;
         self.window.fill(TickHeard::default());
         self.arriving.clear();
@@ -226,6 +244,26 @@ impl<'a> Told<'a> {
         self.shown_times
     }
 
+    /// How many times an actor popped back this session: it was let go for the silence past its horizon, or a word
+    /// came for it past the horizon of the one held, and then it was told. Within the scripted loss trace none does.
+    pub const fn pops(&self) -> u64 {
+        self.pops
+    }
+
+    /// Hands `each` the slots whose actor left the set since the last call, by expiry, by a departure or by a word
+    /// that came for it past its horizon: what is drawn of the actor, its body and its light, is of one that left, and
+    /// is let go before the slot's next word, which may be in the same pump, is taken for its continuation.
+    pub fn drain_retired(&mut self, mut each: impl FnMut(u16)) {
+        if !std::mem::take(&mut self.retiring) {
+            return;
+        }
+        for (slot, retired) in self.retired[..self.reach].iter_mut().enumerate() {
+            if std::mem::take(retired) {
+                each(u16::try_from(slot).expect("a slot of the wire"));
+            }
+        }
+    }
+
     /// The tick the set's unresolved horizon stands at: a word dropped under a watermark an expiry raised keeps the
     /// set incomplete until the window is past it.
     pub fn unresolved(&self) -> u64 {
@@ -260,10 +298,19 @@ impl<'a> Told<'a> {
         self.heard = true;
         self.newest = self.newest.max(tick);
         self.note_part_heard();
-        let Self { slots, reach, unresolved, arriving, .. } = self;
+        let Self { slots, retired, retiring, pops, reach, unresolved, arriving, expiry_ticks, .. } = self;
         for wire in &arriving.heard_actors[..arriving.actors_heard] {
             let slot = slot_of(slots, wire.id);
             *reach = (*reach).max(usize::from(wire.id) + 1);
+            // A word past the horizon of the one held is of an actor that has come since: what was held is retired
+            // first, before the two are compared, so that an incarnation that wrapped to the same number is not
+            // taken for the actor that left.
+            if let Some(held) = slot.word.filter(|held| tick.saturating_sub(held.tick) > *expiry_ticks) {
+                let mark = Some(held.tick.saturating_add(*expiry_ticks));
+                *slot = Slot { word: None, settled: slot.settled, mark };
+                retired[usize::from(wire.id)] = true;
+                *retiring = true;
+            }
             if let Some(mark) = slot.mark.filter(|&mark| tick <= mark) {
                 // Dropped for a watermark an expiry raised, over what the slot last applied: the actor may be told,
                 // and what this set holds of it is missing.
@@ -272,13 +319,22 @@ impl<'a> Told<'a> {
                 }
                 continue;
             }
-            *slot = Slot { word: Some(Word { wire: *wire, tick }), settled: Some(tick), mark: Some(tick) };
+            *pops += u64::from(slot.expired());
+            let word = Some(Word { wire: *wire, tick });
+            *slot = Slot { word, settled: Some(tick), mark: Some(tick) };
         }
         for departure in &arriving.heard_departures[..arriving.departures_heard] {
+            let at = usize::from(departure.slot);
             let slot = slot_of(slots, departure.slot);
-            *reach = (*reach).max(usize::from(departure.slot) + 1);
+            *reach = (*reach).max(at + 1);
             // An actor told after the departure is back, not gone.
             if slot.mark.is_none_or(|mark| departure.tick > mark) {
+                // What is drawn of the actor is gone with it, though a word may fill the slot before the pump
+                // reconciles what is drawn.
+                if slot.word.is_some() {
+                    retired[at] = true;
+                    *retiring = true;
+                }
                 *slot = Slot { word: None, settled: Some(departure.tick), mark: Some(departure.tick) };
             }
         }
@@ -303,10 +359,14 @@ impl<'a> Told<'a> {
     /// Lets go of the words the newest tick has outlived, and shows the rest.
     fn show(&mut self) {
         let (newest, expiry) = (self.newest, self.expiry_ticks);
-        for slot in &mut self.slots[..self.reach] {
+        for (at, slot) in self.slots[..self.reach].iter_mut().enumerate() {
             if let Some(word) = slot.word.filter(|word| newest - word.tick > expiry) {
-                // What was heard of the slot holds until the horizon its last word reached.
-                *slot = Slot { word: None, settled: slot.settled, mark: Some(word.tick.saturating_add(expiry)) };
+                // What was heard of the slot holds until the horizon its last word reached; what is drawn of the
+                // actor is let go with it, though a word may fill the slot before the pump reconciles it.
+                let mark = Some(word.tick.saturating_add(expiry));
+                *slot = Slot { word: None, settled: slot.settled, mark };
+                self.retired[at] = true;
+                self.retiring = true;
             }
         }
         let told = self.slots[..self.reach].iter().filter_map(|slot| slot.word);
@@ -329,9 +389,13 @@ fn slot_of(slots: &mut [Slot], slot: u16) -> &mut Slot {
 #[cfg(test)]
 mod tests {
     use mork_core::actors::arena::OwnedBlock;
+    use mork_core::content::MAX_SERVER_ACTORS;
     use mork_core::session::BLOCK_ALIGNMENT;
 
     use super::*;
+
+    /// The slots of the server the tests hear: as many as a server may declare.
+    const SLOTS: usize = MAX_SERVER_ACTORS as usize;
 
     /// The highest slot a server may declare.
     const HIGHEST: u16 = {
@@ -344,7 +408,7 @@ mod tests {
 
     /// A block the set fills exactly.
     fn block() -> OwnedBlock {
-        OwnedBlock::new(Told::footprint())
+        OwnedBlock::new(Told::footprint(SLOTS))
     }
 
     /// 30 Hz: N = 15, welcomed at tick 0, so that the server's first send is tick 1.
@@ -353,7 +417,7 @@ mod tests {
     }
 
     fn session_at<'a>(arena: &Arena<'a>, welcomed: u64) -> Told<'a> {
-        let mut told = Told::new(arena).expect("the block is the footprint");
+        let mut told = Told::new(arena, SLOTS).expect("the block is the footprint");
         told.begin_session(30, welcomed, 48);
         told
     }
@@ -666,18 +730,77 @@ mod tests {
 
     #[test]
     fn the_footprint_is_the_whole_layout_and_a_smaller_block_is_refused() {
-        let footprint = Told::footprint();
-        let slots = TOLD_SLOTS * (size_of::<Slot>() + size_of::<ToldActor>());
+        let footprint = Told::footprint(SLOTS);
+        let slots = SLOTS * (size_of::<Slot>() + size_of::<ToldActor>() + size_of::<bool>());
         assert!(
             footprint >= slots && footprint.is_multiple_of(BLOCK_ALIGNMENT),
             "{footprint} B hold {slots} B of slots"
         );
         let mut exact = OwnedBlock::new(footprint);
         let arena = exact.arena();
-        Told::new(&arena).expect("the footprint is what the layout takes");
+        Told::new(&arena, SLOTS).expect("the footprint is what the layout takes");
         assert_eq!(arena.used(), footprint);
         let mut short = OwnedBlock::new(footprint - BLOCK_ALIGNMENT);
-        assert!(Told::new(&short.arena()).is_err(), "a block short of the footprint is refused");
+        assert!(Told::new(&short.arena(), SLOTS).is_err(), "a block short of the footprint is refused");
+    }
+
+    #[test]
+    fn the_set_is_sized_by_the_slots_the_server_announced_and_not_the_most_it_may_declare() {
+        let (small, most) = (Told::footprint(64), Told::footprint(SLOTS));
+        assert!(small * 2 < most, "a server of 64 slots takes {small} B, the most it may declare {most} B");
+        let mut block = OwnedBlock::new(Told::footprint(64));
+        let mut told = Told::new(&block.arena(), 64).expect("the footprint of 64 slots");
+        told.begin_session(30, 0, 48);
+        hear(&mut told, 1, &[actor(63)], &[]);
+        assert_eq!(ages(&told), vec![(63, 0)], "the last of its slots is told");
+    }
+
+    #[test]
+    #[should_panic(expected = "is past the 64 slots")]
+    fn a_slot_past_the_announced_slots_fails_loudly() {
+        let mut block = OwnedBlock::new(Told::footprint(64));
+        let mut told = Told::new(&block.arena(), 64).expect("the footprint of 64 slots");
+        told.begin_session(30, 0, 48);
+        hear(&mut told, 1, &[actor(64)], &[]);
+    }
+
+    #[test]
+    fn a_word_past_the_horizon_of_the_one_held_retires_the_actor_before_the_two_are_compared() {
+        let mut block = block();
+        let mut told = session(&block.arena());
+        let retired = |told: &mut Told| {
+            let mut slots = Vec::new();
+            told.drain_retired(|slot| slots.push(slot));
+            slots
+        };
+        hear(&mut told, 1, &[actor(7), actor(8)], &[]);
+        hear(&mut told, 49, &[actor(7)], &[]);
+        assert_eq!(retired(&mut told), Vec::<u16>::new(), "49 - 1 = 48 is within the horizon: the same actor");
+        hear(&mut told, 98, &[actor(8)], &[]);
+        assert_eq!(retired(&mut told), vec![7, 8], "98 - 1 > 48 for slot 8, and slot 7, silent since 49, expired");
+        assert_eq!(retired(&mut told), Vec::<u16>::new(), "each is handed over once");
+        assert_eq!(ages(&told), vec![(8, 0)]);
+        assert_eq!(told.pops(), 1, "slot 8 was told again past its horizon; slot 7 has not come back");
+    }
+
+    #[test]
+    fn an_expiry_and_a_departure_each_retire_the_actor_they_take_though_a_word_fills_the_slot_at_once() {
+        let mut block = block();
+        let mut told = session(&block.arena());
+        let retired = |told: &mut Told| {
+            let mut slots = Vec::new();
+            told.drain_retired(|slot| slots.push(slot));
+            slots
+        };
+        hear(&mut told, 1, &[actor(3), actor(4)], &[]);
+        hear(&mut told, 40, &[actor(4)], &[Departure { slot: 3, tick: 39 }]);
+        assert_eq!(retired(&mut told), vec![3], "the departure is of a held word");
+        hear(&mut told, 41, &[actor(3)], &[]);
+        assert_eq!(retired(&mut told), Vec::<u16>::new());
+        hear(&mut told, 42, &[actor(4)], &[Departure { slot: 3, tick: 42 }]);
+        hear(&mut told, 43, &[actor(3)], &[]);
+        assert_eq!(retired(&mut told), vec![3], "a departure of the held word, then a word of the slot");
+        assert_eq!(told.pops(), 0, "a departure is not a pop");
     }
 
     #[test]

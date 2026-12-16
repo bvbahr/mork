@@ -10,6 +10,8 @@
 
 use std::fmt;
 
+pub mod budget;
+
 /// The longest horizon the wire holds: a departure's age is a byte, and every send of one falls within `E_t`.
 pub const MAX_EXPIRY_TICKS: u32 = u8::MAX as u32;
 

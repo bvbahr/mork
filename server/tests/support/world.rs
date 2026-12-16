@@ -842,7 +842,16 @@ impl<'a> Crowd<'a> {
     /// actors datagram was made of, the actors within its interest and those it was told.
     pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
         let before = self.server.stats();
-        for_ticks(self.server, ticks, &mut self.players, |n, player| horde.pace.step(n, player));
+        let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
+        let expected: Vec<(u16, u8)> = horde.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect();
+        let mut hearing = vec![Hearing::default(); self.players.len()];
+        for_ticks(self.server, ticks, &mut self.players, |n, player| {
+            horde.pace.step(n, player);
+            // A second in, the horde is settled: every client is told of each hunter, every word within the floor interval.
+            if server.stats().ticks >= warm {
+                hearing[n].sample(player, &expected);
+            }
+        });
         let after = self.server.stats();
         let counted = after.ticks - before.ticks;
         let (hunting, stalled) = (after.mobs_hunting - before.mobs_hunting, after.mobs_stalled - before.mobs_stalled);
@@ -856,12 +865,41 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
         report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, datagrams)), "actors");
         report(&format!("{name}.interest.told"), format!("{:.1}", per(told, datagrams)), "actors");
+        let untold = after.actors_untold - before.actors_untold;
+        report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, datagrams)), "actors");
+        let parts = after.actors_parts - before.actors_parts;
+        report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, datagrams)), "datagrams");
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
         checks.check(name, datagrams > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= datagrams * (hunters + players), || {
             format!("{in_interest} actors within {datagrams} datagrams' interest, fewer than {hunters} hunters and {players} players each")
         });
+        // The told wire: the content's budget holds this horde, so overload left nobody out and shed nobody, and a
+        // client heard each told actor within the floor interval, those past the every-tick ones in their class's turn.
+        // What is checked is the told set's identities and ages as a client holds it: which part of a tick carried a
+        // word, and that part 0 holds the every-tick set, is the sender module tests' (`server/src/told.rs`).
+        let (shed, untold) = (after.actors_shed - before.actors_shed, after.actors_untold - before.actors_untold);
+        checks.check(name, (shed, untold) == (0, 0), || format!("overload left out {untold} and shed {shed} actors"));
+        let others_every_tick = super::server_content().world.told.others_every_tick as usize;
+        let others = expected.len() + self.players.len() - 1;
+        for (n, hearing) in hearing.iter().enumerate() {
+            let Hearing { samples, oldest, lacking, fewest, most } = *hearing;
+            checks.check(name, samples > 0, || format!("client {n} was never sampled"));
+            checks.check(name, lacking == 0, || {
+                format!("client {n} was missing a hunter or held it as another incarnation in {lacking} of {samples} samples")
+            });
+            checks.check(name, oldest <= u64::from(TICK_HZ / 2), || {
+                format!("client {n} holds an actor unheard for {oldest} ticks, past the floor interval")
+            });
+            checks.check(name, fewest >= others, || {
+                format!("client {n} was told of {fewest} actors in a sample, short of the {others} others")
+            });
+            // Past the every-tick ones, the others wait their class's turn: some word is older than the newest tick.
+            checks.check(name, most <= 1 + others_every_tick || oldest > 0, || {
+                format!("client {n} was told {most} actors and none waited for its class's turn")
+            });
+        }
     }
 
     /// Despawns the horde's hunters through the desk, the players pacing till the last is gone.
@@ -1018,6 +1056,39 @@ pub struct Horde {
     pace: Pace,
     /// The ticks a spawn waited for a held slot to be free, summed over the hunters.
     held_retries: u64,
+}
+
+/// What a client's told set held over the samples of a window.
+#[derive(Clone, Copy)]
+struct Hearing {
+    samples: u64,
+    /// The most ticks any told actor's word was behind the client's newest tick.
+    oldest: u64,
+    /// The samples that lacked an expected actor (or held it as another incarnation).
+    lacking: u64,
+    /// The fewest and the most actors a sample held.
+    fewest: usize,
+    most: usize,
+}
+
+impl Default for Hearing {
+    fn default() -> Self {
+        Self { samples: 0, oldest: 0, lacking: 0, fewest: usize::MAX, most: 0 }
+    }
+}
+
+impl Hearing {
+    /// Notes `player`'s told set, which must hold each of the `expected` (id, incarnation) pairs.
+    fn sample(&mut self, player: &mut ScriptedClient, expected: &[(u16, u8)]) {
+        let (newest, told) = player.told_actors();
+        let missing = expected
+            .iter()
+            .any(|&(id, incarnation)| !told.iter().any(|(_, wire)| (wire.id, wire.incarnation) == (id, incarnation)));
+        self.samples += 1;
+        self.lacking += u64::from(missing);
+        self.oldest = told.iter().map(|(word, _)| newest - word).fold(self.oldest, u64::max);
+        (self.fewest, self.most) = (self.fewest.min(told.len()), self.most.max(told.len()));
+    }
 }
 
 /// Ticks of a leg the players pace before they turn back.

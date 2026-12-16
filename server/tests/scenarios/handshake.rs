@@ -5,8 +5,8 @@
 //! (D-WKXBE4UQWRSC7MZS).
 
 use crate::support::{
-    Player, ScriptedClient, content_announcement, server_log_line, start_server, start_server_announcing,
-    start_server_with, wait_for,
+    Player, ScriptedClient, content_announcement, server_content, server_log_line, start_server,
+    start_server_announcing, start_server_with, wait_for,
 };
 use mork_capi::state::{MorkConnState, MorkDecline};
 use mork_core::announcement::MorkAnnouncement;
@@ -149,7 +149,11 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     assert!(client.answer_content_stage().is_none());
     client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
     let view = client.view();
-    assert_eq!(view.announcement, content_announcement());
+    assert_eq!(
+        view.announcement,
+        content_announcement().with_actors(server_content().capacity.actors),
+        "the server adds the actor slots its table holds"
+    );
     assert_eq!(view.announcement.build_id, BUILD_ID);
     assert_eq!(view.decline, MorkDecline::None, "a join starts afresh");
     assert_eq!(view.decline_detail, MorkDeclineDetail::NONE);

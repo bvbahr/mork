@@ -1,0 +1,597 @@
+#![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // small counts, and a random pick of a few
+
+use mork_core::told::expiry_ticks;
+
+use super::*;
+use crate::actors::Actor;
+
+const TICK_HZ: u32 = 30;
+const HORIZON_M: f32 = 1000.0;
+/// The defaults' B.
+const BYTES: u32 = 1536;
+
+/// A table, the interest and the sender of one client, and what a client that heard every datagram knows.
+struct Rig {
+    table: ActorTable,
+    interest: Interest,
+    sender: Sender,
+    out: Outbox,
+    budget: Budget,
+    own: ActorHandle,
+    horizon_m: f32,
+    /// The tick the next plan is for, and how many plans there have been.
+    tick: u64,
+    issued: usize,
+    /// The issued plan each slot was last heard at, until a departure removes it.
+    heard: Vec<Option<usize>>,
+    /// What each tick sent of departures, as the tick, slot and the departure's own tick.
+    sent_departures: Vec<(u64, u16, u64)>,
+    /// The bytes of every tick, and the actors the plans shed and the candidates they exhausted.
+    bytes: Vec<usize>,
+    shed: usize,
+    exhausted: usize,
+    /// The class each plan served.
+    served: Vec<u8>,
+    /// Every record of every tick, to tell two runs apart.
+    trace: Vec<(u64, u16, u64)>,
+}
+
+fn actor_at(x: f32) -> Actor {
+    let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
+    Actor::new(0, ActorState { position, ..ActorState::default() })
+}
+
+impl Rig {
+    fn new(capacity: usize, others: u32, bytes: u32) -> Self {
+        Self::at_rate(TICK_HZ, capacity, others, bytes)
+    }
+
+    fn at_rate(tick_hz: u32, capacity: usize, others: u32, bytes: u32) -> Self {
+        let budget = Budget::derive(tick_hz, u32::try_from(capacity).expect("fits"), others, bytes).expect("budget");
+        let expiry = expiry_ticks(tick_hz, 2, 100).expect("expiry");
+        let mut table = ActorTable::new(capacity, expiry);
+        let own = table.spawn(actor_at(0.0)).expect("room");
+        Self {
+            interest: Interest::new(capacity),
+            sender: Sender::new(budget, expiry, capacity),
+            out: Outbox::new(&budget),
+            table,
+            budget,
+            own,
+            horizon_m: HORIZON_M,
+            tick: 0,
+            issued: 0,
+            heard: vec![None; capacity],
+            sent_departures: Vec::new(),
+            bytes: Vec::new(),
+            shed: 0,
+            exhausted: 0,
+            served: Vec::new(),
+            trace: Vec::new(),
+        }
+    }
+
+    /// `count` others, the nearest 0.1 m from the own actor and each next 2 cm farther; the first spawned is
+    /// the nearest.
+    fn crowd(&mut self, count: usize) -> Vec<ActorHandle> {
+        (0..count).map(|index| self.spawn(0.1 + index as f32 * 0.02)).collect()
+    }
+
+    fn spawn(&mut self, x: f32) -> ActorHandle {
+        self.table.spawn(actor_at(x)).expect("room")
+    }
+
+    fn move_to(&mut self, handle: ActorHandle, x: f32) {
+        if let Some(actor) = self.table.get_mut(handle) {
+            actor.state.position.offset[0] = x;
+        }
+    }
+
+    fn kind(&self, handle: ActorHandle) -> Kind {
+        self.sender.kind[usize::from(handle.id)]
+    }
+
+    fn class_of(&self, handle: ActorHandle) -> u8 {
+        self.sender.class[usize::from(handle.id)]
+    }
+
+    /// The class the next plan serves.
+    fn next_class(&self) -> usize {
+        self.sender.turn
+    }
+
+    /// Tells one tick and holds what the client hears of it, judging it by the told wire's guarantees.
+    fn step(&mut self) -> Plan {
+        self.step_over(0)
+    }
+
+    /// Tells the tick after `skipped` periods the clock ran over.
+    fn step_over(&mut self, skipped: u64) -> Plan {
+        self.tick += skipped;
+        let (tick, issued) = (self.tick, self.issued);
+        (self.tick, self.issued) = (tick + 1, issued + 1);
+        self.table.begin_tick(tick);
+        self.interest.rank(&self.table, self.own, self.horizon_m, 100.0, |_| false);
+        self.served.push(self.sender.served());
+        let plan = self.sender.plan(tick, &self.table, &self.interest, self.own, &mut self.out);
+        self.shed += plan.shed;
+        self.exhausted += plan.exhausted;
+        self.bytes.push(plan.layout.bytes);
+        assert!(
+            plan.layout.bytes <= self.budget.bytes(),
+            "tick {tick}: {} bytes of {}",
+            plan.layout.bytes,
+            self.budget.bytes()
+        );
+        let mut told_now = Vec::new();
+        for index in 0..plan.layout.used {
+            let (actors, departures) = self.out.part(&plan.layout, index);
+            for actor in actors {
+                let slot = usize::from(actor.id);
+                if let Some(before) = self.heard[slot] {
+                    let gap = issued - before;
+                    assert!(gap <= self.budget.interval(), "tick {tick}: slot {slot} unheard for {gap} issued ticks");
+                }
+                told_now.push((actor.id, index));
+                self.trace.push((tick, actor.id, u64::from(actor.incarnation)));
+                self.heard[slot] = Some(issued);
+            }
+            for departure in departures {
+                let slot = usize::from(departure.slot);
+                assert!(tick - departure.tick <= self.sender.expiry, "tick {tick}: a departure past E_t");
+                self.sent_departures.push((tick, departure.slot, departure.tick));
+                self.trace.push((tick, departure.slot, departure.tick + (1 << 40)));
+                if self.heard[slot].is_some() {
+                    self.heard[slot] = None;
+                }
+            }
+        }
+        self.judge(tick, &plan, &told_now);
+        plan
+    }
+
+    fn judge(&self, tick: u64, plan: &Plan, told_now: &[(u16, usize)]) {
+        let (interval, class_bytes) = (self.budget.interval(), self.budget.class_bytes());
+        for class in 0..interval {
+            let members =
+                self.sender.class.iter().zip(self.sender.kind.iter()).filter(|(c, _)| usize::from(**c) == class);
+            let charge: usize = members
+                .map(|(_, kind)| match kind {
+                    Kind::Floor => ACTOR_BYTES,
+                    Kind::Departing => DEPARTURE_BYTES,
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(charge, self.sender.charge[class], "tick {tick}: class {class}'s charge is what it holds");
+            assert!(charge <= class_bytes, "tick {tick}: class {class} holds {charge} of {class_bytes}");
+        }
+        assert_eq!(told_now[0], (self.own.id, 0), "tick {tick}: the own actor leads part 0");
+        let others = self.interest.order();
+        for (slot, kind) in self.sender.kind.iter().enumerate() {
+            let heard = self.heard[slot];
+            match kind {
+                Kind::Floor => {
+                    let heard = heard.expect("a floor member has been heard");
+                    let waited = self.issued - 1 - heard;
+                    assert!(waited < interval, "tick {tick}: slot {slot} is due, unheard for {waited} issued ticks");
+                }
+                Kind::Every => {
+                    assert_eq!(heard, Some(self.issued - 1), "tick {tick}: slot {slot} is told every tick");
+                    assert!(
+                        told_now.iter().any(|&(told, part)| usize::from(told) == slot && part == 0),
+                        "tick {tick}: slot {slot} is among part 0's"
+                    );
+                }
+                _ => {}
+            }
+        }
+        let floor = self.sender.kind.iter().filter(|&&kind| kind == Kind::Floor).count();
+        let every = self.sender.kind.iter().filter(|&&kind| kind == Kind::Every).count();
+        assert!(every <= self.budget.others(), "tick {tick}: {every} told every tick");
+        assert_eq!(plan.told, 1 + every + floor, "tick {tick}: the told set is what the plan counts");
+        assert_eq!(plan.untold, others.len() - every - floor, "tick {tick}: the rest of the interest is untold");
+        assert!(plan.exhausted <= plan.untold, "tick {tick}: exhausted candidates are untold");
+        let best = others.len().min(self.budget.others());
+        assert!(
+            every == best || plan.untold > 0,
+            "tick {tick}: the K best are told every tick unless the packed tick deferred them"
+        );
+    }
+
+    fn run(&mut self, ticks: u64) {
+        for _ in 0..ticks {
+            self.step();
+        }
+    }
+
+    /// The departures of `slot` sent from `from`.
+    fn departures_of(&self, slot: u16, from: u64) -> Vec<(u64, u64)> {
+        self.sent_departures
+            .iter()
+            .filter(|(tick, of, _)| *of == slot && *tick >= from)
+            .map(|(tick, _, dep)| (*tick, *dep))
+            .collect()
+    }
+}
+
+#[test]
+fn the_own_actor_and_the_best_are_told_every_tick_and_each_other_in_its_class_s_turn() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(40);
+    rig.run(45);
+    for handle in &crowd {
+        assert!(rig.heard[usize::from(handle.id)].is_some(), "slot {} was told", handle.id);
+    }
+    let plan = rig.step();
+    assert_eq!((plan.untold, plan.overloaded, plan.shed, plan.told), (0, false, 0, 1 + 40));
+    let floor: Vec<_> = crowd.iter().filter(|handle| rig.kind(**handle) == Kind::Floor).collect();
+    assert_eq!((floor.len(), crowd.len() - floor.len()), (24, 16), "the best 16 are told every tick");
+    let mut turns = vec![0; rig.budget.interval()];
+    for handle in floor {
+        turns[usize::from(rig.class_of(*handle))] += 1;
+    }
+    assert!(turns.iter().all(|&members| members <= 2), "the floor is spread over the classes: {turns:?}");
+}
+
+#[test]
+fn an_actor_that_is_gone_is_a_departure_repeated_with_its_own_tick_until_the_horizon_ends() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(30);
+    rig.run(20);
+    let leaving = crowd[29];
+    assert_eq!(rig.kind(leaving), Kind::Floor);
+    let class = rig.class_of(leaving);
+    assert!(rig.table.despawn(leaving));
+    let gone = rig.tick;
+    rig.run(60);
+    let sent = rig.departures_of(leaving.id, gone);
+    assert!(sent.iter().all(|&(_, dep)| dep == gone), "each repeat keeps the tick the actor left at: {sent:?}");
+    assert!(sent.iter().all(|&(tick, _)| tick <= gone + 48), "none after E_t: {sent:?}");
+    assert!(sent.len() >= 3, "at least L + 1 = 3 sends in the horizon: {sent:?}");
+    let turns = sent.iter().filter(|&&(tick, _)| tick % 15 == u64::from(class)).count();
+    assert!(turns >= sent.len() - 1, "the sends are in the class's turn, bar one early at the start: {sent:?}");
+    assert_eq!(rig.heard[usize::from(leaving.id)], None, "the client forgot it");
+    assert_eq!(rig.kind(leaving), Kind::Untold, "and the sender has done with it");
+    assert_eq!(rig.sender.charge.iter().sum::<usize>(), 13 * ACTOR_BYTES, "nothing of it is charged");
+}
+
+#[test]
+fn an_actor_told_again_ends_its_departure_and_is_heard() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(30);
+    rig.run(20);
+    let wanderer = crowd[29];
+    rig.move_to(wanderer, 2000.0);
+    rig.step();
+    assert_eq!(rig.kind(wanderer), Kind::Departing);
+    rig.run(5);
+    rig.move_to(wanderer, 1.0);
+    let back = rig.tick;
+    rig.run(20);
+    assert_eq!(rig.kind(wanderer), Kind::Floor);
+    assert!(rig.heard[usize::from(wanderer.id)].is_some(), "it is heard again");
+    let late = rig.departures_of(wanderer.id, back + 1);
+    assert!(late.is_empty(), "a departure ends when the actor is told again: {late:?}");
+}
+
+#[test]
+fn a_nearer_arrival_takes_a_place_among_the_best_and_the_one_it_displaces_joins_the_floor() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(30);
+    rig.run(20);
+    let (displaced, arrival) = (crowd[15], crowd[29]);
+    assert_eq!((rig.kind(displaced), rig.kind(arrival)), (Kind::Every, Kind::Floor));
+    let class = rig.class_of(arrival);
+    rig.move_to(arrival, 0.01);
+    rig.step();
+    assert_eq!((rig.kind(displaced), rig.kind(arrival)), (Kind::Floor, Kind::Every));
+    assert_eq!(rig.class_of(displaced), class, "the displaced takes the class the promoted leaves");
+    rig.run(20);
+}
+
+#[test]
+fn simultaneous_swaps_pair_the_best_with_the_best() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(30);
+    rig.run(40);
+    let (first, second) = (crowd[16], crowd[17]);
+    let (class_first, class_second) = (rig.class_of(first), rig.class_of(second));
+    assert_ne!(class_first, class_second);
+    rig.move_to(first, 0.005);
+    rig.move_to(second, 0.006);
+    rig.step();
+    let (higher, lower) = (crowd[14], crowd[15]);
+    assert_eq!((rig.kind(first), rig.kind(second)), (Kind::Every, Kind::Every));
+    assert_eq!((rig.class_of(higher), rig.class_of(lower)), (class_first, class_second));
+    rig.run(20);
+}
+
+#[test]
+fn a_promotion_a_candidate_takes_the_seat_of_stays_on_the_floor_in_its_class() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    let crowd = rig.crowd(30);
+    rig.run(40);
+    // A K member leaves, which would promote the best of the floor; a nearer arrival takes the seat instead.
+    let (leaving, promoted) = (crowd[0], crowd[16]);
+    let class = rig.class_of(promoted);
+    assert_eq!(rig.kind(promoted), Kind::Floor);
+    assert!(rig.table.despawn(leaving));
+    let arrival = rig.spawn(0.01);
+    rig.step();
+    assert_eq!((rig.kind(arrival), rig.kind(leaving)), (Kind::Every, Kind::Departing));
+    assert_eq!((rig.kind(promoted), rig.class_of(promoted)), (Kind::Floor, class), "it keeps its class");
+    rig.run(20);
+}
+
+/// A rig of `others` actors told long enough that every class holds what it can.
+fn settled(capacity: usize, others: usize) -> (Rig, Vec<ActorHandle>) {
+    let mut rig = Rig::new(capacity, 16, BYTES);
+    let crowd = rig.crowd(others);
+    rig.run(120);
+    (rig, crowd)
+}
+
+#[test]
+fn what_the_classes_cannot_hold_stays_untold_counted_as_exhausted_and_the_worst_ranked_are_the_ones() {
+    // 16 told every tick and 21 a class of 15: 331 told of 380.
+    let (mut rig, crowd) = settled(400, 380);
+    let plan = rig.step();
+    assert_eq!((plan.told, plan.untold, plan.shed), (1 + 16 + 315, 380 - 331, 0));
+    assert_eq!(plan.exhausted, plan.untold, "none of them waits for a tick with room: the classes have none");
+    assert!(!plan.overloaded, "nothing was shed, only left out");
+    for handle in &crowd[..331] {
+        assert_ne!(rig.kind(*handle), Kind::Untold, "slot {} ranks well enough", handle.id);
+    }
+    for handle in &crowd[331..] {
+        assert_eq!(rig.kind(*handle), Kind::Untold, "slot {} does not", handle.id);
+    }
+}
+
+#[test]
+fn overload_sheds_the_lowest_ranked_as_counted_departures_and_says_so() {
+    let (mut rig, crowd) = settled(400, 331);
+    assert_eq!(rig.step().untold, 0);
+    // Three nearer than any: each takes a place among the best, and three of the floor have to go.
+    let arrivals: Vec<_> = (0..3).map(|index| rig.spawn(0.01 + index as f32 * 0.001)).collect();
+    let mut sheds = 0;
+    let mut flagged = false;
+    for _ in 0..3 {
+        let plan = rig.step();
+        sheds += plan.shed;
+        flagged |= plan.overloaded;
+    }
+    assert_eq!(sheds, 3, "each is a counted departure");
+    assert!(flagged, "and the tick says that overload left actors out");
+    for handle in &arrivals {
+        assert_eq!(rig.kind(*handle), Kind::Every);
+    }
+    let last = crowd.len() - 1;
+    for handle in &crowd[last - 2..] {
+        assert_ne!(rig.kind(*handle), Kind::Floor, "the farthest, slot {}, went first", handle.id);
+        assert_ne!(rig.kind(*handle), Kind::Every);
+    }
+    let held = crowd.iter().filter(|handle| rig.kind(**handle) == Kind::Floor).count();
+    assert_eq!(held, 315, "and the classes are as full as they were");
+    rig.run(60);
+    let plan = rig.step();
+    assert_eq!((plan.untold, plan.overloaded), (3, true), "the shed stay out for as long as they are in interest");
+    assert!(rig.sender.shed[usize::from(crowd[last].id)]);
+}
+
+#[test]
+fn an_arrival_that_outranks_a_member_of_a_full_floor_replaces_it_when_the_packed_tick_can_take_it() {
+    let (mut rig, crowd) = settled(400, 331);
+    let lowest = crowd[330];
+    let class = rig.class_of(lowest);
+    // Between two members of the floor: above the lowest, below the best.
+    let arrival = rig.spawn(0.1 + 300.5 * 0.02);
+    let mut deferred = 0;
+    while rig.kind(arrival) == Kind::Untold {
+        let served = rig.next_class();
+        let plan = rig.step();
+        if rig.kind(arrival) == Kind::Untold {
+            assert_ne!(served, usize::from(class), "the class of the member to give way can take it");
+            assert_eq!((plan.untold, plan.exhausted, plan.shed), (1, 0, 0), "it waits, nothing shed for it");
+            deferred += 1;
+        } else {
+            assert_eq!((plan.untold, plan.shed), (1, 1), "the member below it is shed, and in interest still");
+            assert_eq!(plan.layout.bytes, 1520, "the tick of a replacement: R + 20 records + a departure + the new");
+        }
+        assert!(deferred < 15, "a full floor does not lock out the arrival");
+    }
+    assert_eq!((rig.kind(arrival), rig.class_of(arrival)), (Kind::Floor, class));
+    assert_eq!(rig.kind(lowest), Kind::Departing, "the member below it gave way");
+}
+
+#[test]
+fn a_first_telling_the_packed_tick_has_no_room_for_waits_for_a_tick_that_has() {
+    let (mut rig, crowd) = settled(400, 331);
+    let emptied: Vec<_> =
+        crowd.iter().filter(|handle| rig.kind(**handle) == Kind::Floor && rig.class_of(**handle) == 7).collect();
+    assert_eq!(emptied.len(), 21);
+    for handle in &emptied[..10] {
+        assert!(rig.table.despawn(**handle));
+    }
+    while rig.tick % 15 != 3 {
+        rig.step();
+    }
+    let newcomer = rig.spawn(9.0);
+    let plan = rig.step();
+    assert_eq!((plan.untold, plan.exhausted, plan.shed), (1, 0, 0), "tick 3 serves a full class, which has no room");
+    assert_eq!(rig.kind(newcomer), Kind::Untold);
+    let mut turn = 0;
+    while rig.kind(newcomer) == Kind::Untold {
+        assert_eq!(rig.step().shed, 0);
+        turn += 1;
+        assert!(turn <= 15, "a class's turn comes within the floor interval");
+    }
+    assert_eq!((rig.kind(newcomer), rig.class_of(newcomer)), (Kind::Floor, 7), "it joined the class with room");
+}
+
+#[test]
+fn a_re_telling_the_packed_tick_has_no_room_for_leaves_its_departure_repeats_running() {
+    let (mut rig, crowd) = settled(400, 331);
+    let emptied: Vec<_> =
+        crowd.iter().filter(|handle| rig.kind(**handle) == Kind::Floor && rig.class_of(**handle) == 7).collect();
+    for handle in &emptied[..10] {
+        assert!(rig.table.despawn(**handle));
+    }
+    let wanderer = *emptied[10];
+    while rig.tick % 15 != 2 {
+        rig.step();
+    }
+    rig.move_to(wanderer, 9000.0);
+    rig.step();
+    assert_eq!(rig.kind(wanderer), Kind::Departing);
+    let (since, charge) = (rig.sender.since[usize::from(wanderer.id)], rig.sender.charge.clone());
+    // It comes back as a full class is served: class 7 has room, the packed tick has none.
+    while rig.tick % 15 != 5 {
+        rig.step();
+    }
+    rig.move_to(wanderer, 0.1 + 330.0 * 0.02);
+    let plan = rig.step();
+    assert_eq!((plan.untold, plan.exhausted), (1, 0), "it waits");
+    assert_eq!(rig.kind(wanderer), Kind::Departing, "its departure goes on");
+    assert_eq!(rig.sender.since[usize::from(wanderer.id)], since);
+    assert_eq!(rig.sender.charge[7], charge[7], "and its bytes are held");
+    let mut turn = 0;
+    while rig.kind(wanderer) == Kind::Departing {
+        rig.step();
+        turn += 1;
+        assert!(turn <= 15);
+    }
+    assert!(rig.heard[usize::from(wanderer.id)].is_some());
+}
+
+#[test]
+fn a_departure_burst_beside_a_full_class_stays_within_the_bytes_and_is_heard_the_horizon_through() {
+    let (mut rig, crowd) = settled(400, 331);
+    let leaving: Vec<_> = crowd.iter().filter(|handle| rig.kind(**handle) == Kind::Floor).take(223).collect();
+    assert_eq!(leaving.len(), 223);
+    for handle in &leaving {
+        rig.move_to(**handle, 9000.0);
+    }
+    let gone = rig.tick;
+    rig.run(60);
+    assert!(rig.bytes.iter().all(|&bytes| bytes <= 1536));
+    for handle in leaving {
+        let sent = rig.departures_of(handle.id, gone);
+        assert!(sent.len() >= 3, "slot {} is told gone at least L + 1 times: {sent:?}", handle.id);
+        assert_eq!(rig.kind(*handle), Kind::Untold);
+    }
+}
+
+#[test]
+fn an_unplaced_demotion_is_shed_as_a_departure_and_never_subtracts_what_it_never_had() {
+    // N = 2, K = 3, Q = 48, C = 7: the load passes (3 x 3 = 9 <= 12).
+    let mut rig = Rig::at_rate(4, 7, 3, 279);
+    assert_eq!((rig.budget.interval(), rig.budget.class_bytes()), (2, 48));
+    let old = rig.crowd(3);
+    rig.run(10);
+    for handle in &old {
+        assert_eq!(rig.kind(*handle), Kind::Every);
+    }
+    let arrivals: Vec<_> = (0..3).map(|index| rig.spawn(0.01 + index as f32 * 0.001)).collect();
+    let plan = rig.step();
+    assert_eq!((plan.shed, plan.untold), (1, 1), "the lowest is shed, and in interest still");
+    for handle in &arrivals {
+        assert_eq!(rig.kind(*handle), Kind::Every);
+    }
+    assert_eq!((rig.kind(old[0]), rig.kind(old[1]), rig.kind(old[2])), (Kind::Floor, Kind::Floor, Kind::Departing));
+    assert_eq!(rig.sender.charge.to_vec(), vec![39, 36], "the two placed, the lowest a departure of 3");
+    rig.run(20);
+}
+
+#[test]
+fn a_class_cursor_serves_each_class_in_turn_across_skipped_periods() {
+    let mut rig = Rig::new(64, 16, BYTES);
+    rig.crowd(40);
+    rig.run(30);
+    for round in 0..80 {
+        // Every fourth tick the clock runs over two periods, some of them a due class's.
+        rig.step_over(if round % 4 == 3 { 2 } else { 0 });
+    }
+    let interval = rig.budget.interval();
+    for pair in rig.served.windows(2) {
+        assert_eq!((usize::from(pair[0]) + 1) % interval, usize::from(pair[1]), "a class turn was skipped");
+    }
+    let plan = rig.step();
+    assert_eq!(plan.untold, 0, "and every floor member was heard within its interval of issued ticks");
+}
+
+/// A deterministic run of moving, arriving and leaving actors, over tight bytes so that overload happens.
+fn wandering(seed: u64, capacity: usize, crowd: usize, ticks: u64) -> Rig {
+    let mut rig = Rig::new(capacity, 16, BYTES);
+    let mut state = seed;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut crowd = rig.crowd(crowd);
+    for _ in 0..ticks {
+        for _ in 0..4 {
+            let pick = (next() % crowd.len() as u64) as usize;
+            match next() % 6 {
+                0 => {
+                    if rig.table.despawn(crowd[pick])
+                        && let Ok(arrival) = rig.table.spawn(actor_at((next() % 400) as f32 * 0.01))
+                    {
+                        crowd[pick] = arrival;
+                    }
+                }
+                1 | 2 => rig.move_to(crowd[pick], (next() % 4000) as f32 * 0.01),
+                _ => {
+                    let at = rig.table.get(crowd[pick]).map_or(0.0, |actor| actor.state.position.offset[0]);
+                    rig.move_to(crowd[pick], at + 0.05);
+                }
+            }
+        }
+        if rig.tick == 150 {
+            rig.horizon_m = 6.0;
+        }
+        if rig.tick == 220 {
+            rig.horizon_m = HORIZON_M;
+        }
+        rig.step();
+    }
+    rig
+}
+
+#[test]
+fn the_guarantees_hold_through_arrivals_departures_and_a_shrinking_interest_and_the_same_run_gives_the_same_sends() {
+    let (first, second) =
+        (wandering(0x9E37_79B9_7F4A_7C15, 120, 90, 300), wandering(0x9E37_79B9_7F4A_7C15, 120, 90, 300));
+    assert_eq!(first.trace, second.trace, "the sends are deterministic");
+    assert!(first.bytes.iter().all(|&bytes| bytes <= 1536));
+    assert!(first.bytes.iter().any(|&bytes| bytes > 1400), "the run fills ticks");
+    assert_ne!(first.trace, wandering(7, 120, 90, 300).trace, "and are of the run");
+}
+
+/// 400 others, more than the classes hold (331) and told long enough to fill them, then a nearer arrival each
+/// tick, each displacing one of the best and so a floor member, and some of them leaving again.
+fn crowded_past_the_classes() -> Rig {
+    let mut rig = Rig::new(560, 16, BYTES);
+    rig.crowd(400);
+    rig.run(120);
+    let mut arrivals = Vec::new();
+    for index in 0..120 {
+        arrivals.push(rig.spawn(0.09 - index as f32 * 0.0005));
+        if index % 3 == 2 {
+            assert!(rig.table.despawn(arrivals.swap_remove(index / 2)));
+        }
+        rig.step();
+    }
+    rig.run(120);
+    rig
+}
+
+#[test]
+fn the_guarantees_hold_past_the_range_where_nothing_is_shed_and_the_same_run_gives_the_same_sends() {
+    let (first, second) = (crowded_past_the_classes(), crowded_past_the_classes());
+    assert_eq!(first.trace, second.trace, "the sends are deterministic");
+    assert!(first.shed >= 80, "each arrival past the full classes sheds one: {}", first.shed);
+    assert!(first.exhausted > 0, "and the rest wait outside");
+    assert!(first.bytes.iter().all(|&bytes| bytes <= 1536));
+}

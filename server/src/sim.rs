@@ -23,10 +23,11 @@ use mork_core::movement::{
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal,
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Part, Refusal,
     ToldFlags, told_position,
 };
 use mork_core::thread_cpu;
+use mork_core::told::budget::Budget;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
@@ -57,7 +58,8 @@ use crate::mobs::{
 };
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::stats::HuntWord;
+use crate::stats::{ActorsTold, HuntWord};
+use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -190,11 +192,19 @@ struct Client {
     /// The character the actor is, held until the seat is free.
     character: Option<CharacterId>,
     pilot: Pilot,
+    /// The actors the client is told of, and the schedule that keeps them.
+    sender: Sender,
 }
 
 /// How many chunks and columns one client may follow at most.
 #[derive(Clone, Copy)]
 struct Follows {
+    /// The slots of the actor table, which a client's told set is kept over.
+    actors: usize,
+    /// What a client's tick of actors may take.
+    told: Budget,
+    /// How long a departure is repeated.
+    expiry_ticks: u8,
     chunks: usize,
     columns: usize,
     /// The answer slots of the client's lane.
@@ -206,6 +216,9 @@ struct Follows {
 impl Follows {
     fn of(content: &ServerConfig) -> Self {
         Self {
+            actors: content.capacity.actors as usize,
+            told: content.told_budget(),
+            expiry_ticks: content.expiry_ticks(),
             chunks: content.world.max_subscriptions() as usize,
             columns: content.world.max_column_subscriptions() as usize,
             answers: content.capacity.answers_in_flight as usize,
@@ -221,6 +234,7 @@ impl Client {
             actor: None,
             character: None,
             pilot: Pilot::new(input_room),
+            sender: Sender::new(most.told, most.expiry_ticks, most.actors),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -247,11 +261,13 @@ impl Client {
             + most.answers * size_of::<Option<Want>>()
             + most.chunk_buffers * size_of::<u32>()
             + Pilot::bytes(input_room)
+            + Sender::bytes(&most.told, most.actors)
     }
 
     fn vacate(&mut self) {
         self.seat = Seat::Vacant;
         self.actor = None;
+        self.sender.reset();
         self.character = None;
         self.pilot.reset();
         self.len = 0;
@@ -406,8 +422,10 @@ pub(crate) struct Sim {
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
-    /// What a client's actors are selected into.
+    /// How the actors rank for the client being told, made afresh for each.
     interest: Interest,
+    /// The records of the tick being told to a client, laid in its parts.
+    outbox: Outbox,
     /// How long one tick lasts, in seconds, which is what an actor's step covers.
     step_seconds: f32,
 }
@@ -467,7 +485,8 @@ impl Sim {
                 u64::from(content.world.load_ticks),
                 blocks,
             ),
-            interest: Interest::new(),
+            interest: Interest::new(content.capacity.actors as usize),
+            outbox: Outbox::new(&most.told),
             step_seconds: step_seconds(content.tick_hz),
         }
     }
@@ -480,6 +499,8 @@ impl Sim {
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
+            + Interest::bytes(content.capacity.actors as usize)
+            + Outbox::bytes(&content.told_budget())
             + Mobs::bytes(content.capacity.actors as usize)
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
@@ -1477,12 +1498,17 @@ impl Sim {
         }
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
-            let told = self
-                .interest
-                .select(&self.actors, own, tick, metres(world.interest.horizontal_m), metres(world.interest.vertical_m))
-                .len();
-            let within = self.interest.in_interest();
+            let (mobs, hunted) = (&self.mobs, own);
+            self.interest.rank(
+                &self.actors,
+                own,
+                metres(world.interest.horizontal_m),
+                metres(world.interest.vertical_m),
+                |handle| mobs.get(handle).and_then(|mob| mob.target).is_some_and(|target| target.handle == hunted),
+            );
+            let plan = client.sender.plan(tick, &self.actors, &self.interest, own, &mut self.outbox);
             let acknowledged = client.pilot.acknowledgement();
+            let last = u8::try_from(plan.layout.used - 1).expect("a tick has at most 16 parts");
             let header = ActorsHeader {
                 tick,
                 applied_seq: acknowledged.applied_seq,
@@ -1490,12 +1516,27 @@ impl Sim {
                 refused_seq: acknowledged.refused_seq,
                 placement: client.pilot.placement(),
                 held: client.pilot.held(shared.options.content.players.stale_after_ticks),
-                // One part holds the nearest of the interest; the rest of it is untold, as the wire says.
-                last_part: 0,
-                flags: ToldFlags { untold: told < within, overloaded: false },
+                last_part: last,
+                flags: ToldFlags { untold: plan.untold > 0, overloaded: plan.overloaded },
             };
-            queued |= send(lane, shared, &Datagram::of_actors(&header, self.interest.told(), &[]));
-            shared.stats.actors_told(within, told);
+            for index in 0..plan.layout.used {
+                let (actors, departures) = self.outbox.part(&plan.layout, index);
+                let datagram = if index == 0 {
+                    Datagram::of_actors(&header, actors, departures)
+                } else {
+                    let part = Part { index: u8::try_from(index).expect("a tick has at most 16 parts"), last };
+                    Datagram::of_actors_part(tick, part, actors, departures)
+                };
+                queued |= send(lane, shared, &datagram);
+            }
+            shared.stats.actors_told(ActorsTold {
+                in_interest: plan.in_interest,
+                told: plan.told,
+                parts: plan.layout.used,
+                untold: plan.untold,
+                exhausted: plan.exhausted,
+                shed: plan.shed,
+            });
         }
         let per_tick = shared.options.content.world.digests_per_tick as usize;
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);
@@ -4206,13 +4247,17 @@ mod tests {
 
     #[test]
     fn a_tick_with_every_datagram_and_a_height_changing_edit_drops_nothing_at_min_outbox() {
-        use mork_core::content::MIN_OUTBOX;
         use mork_core::protocol::Tag;
 
         let options = test_options(|content| {
             content.players.spawn_spacing_voxels = 0;
-            content.capacity.outbox = MIN_OUTBOX;
+            // 29 told every tick fill part 0 but for 33 bytes, so a floor record opens a second part.
+            content.world.told.others_every_tick = 29;
+            content.world.told.bytes_per_tick = 2000;
+            content.capacity.actors = 40;
+            content.capacity.outbox = content.min_outbox();
         });
+        assert_eq!(options.content.min_outbox(), 8, "the tick's two parts and the six datagrams beside them");
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let seed = options.content.world.terrain_seed;
         let state =
@@ -4233,6 +4278,12 @@ mod tests {
         }
 
         let feet = sim.actors.get(actor).expect("actor").state.position;
+        // Thirty others stand beside it: 29 are told every tick and the thirtieth takes a second part.
+        for index in 1..=30u8 {
+            let position = feet.moved([0.25 * f32::from(index), 0.0, 0.0]).expect("near");
+            let others = ActorState { position, ..sim.actors.get(actor).expect("actor").state };
+            sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), others)).expect("room");
+        }
         let [fx, fy, fz] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
         let ground = (0..4)
             .map(|down| VoxelPos::new(fx, fy - down, fz))
@@ -4261,7 +4312,7 @@ mod tests {
 
         sim.run_tick(&shared, tick);
 
-        assert_eq!(sim_stats(&shared).datagrams_dropped, 0, "MIN_OUTBOX holds all seven datagrams without dropping");
+        assert_eq!(sim_stats(&shared).datagrams_dropped, 0, "the minimum holds all eight datagrams without dropping");
         let tags: Vec<_> = std::iter::from_fn(|| shared.lanes[0].outbox.pop())
             .map(|datagram| datagram.as_slice().first().copied().and_then(Tag::from_byte))
             .collect();
@@ -4273,6 +4324,7 @@ mod tests {
                 Some(Tag::Tick),
                 Some(Tag::Builds),
                 Some(Tag::Actors),
+                Some(Tag::ActorsPart),
                 Some(Tag::Digests),
                 Some(Tag::ColumnDigests),
             ]

@@ -46,7 +46,7 @@ export default {
     chunk_loads_per_tick: 6,
     load_ticks: 2,
     interest: { horizontal_m: 96, vertical_m: 48 },
-    told: { losses_covered: 2, delay_ms: 100 },
+    told: { others_every_tick: 16, bytes_per_tick: 1536, losses_covered: 2, delay_ms: 100 },
     mobs: {} as Record<string, unknown>,
   },
   players: {

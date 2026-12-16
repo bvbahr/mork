@@ -8,7 +8,8 @@
 //! player's controls hold (an action, a script's gate, a turn) is of a place it is no longer in. The
 //! bar stays until the frame's own actor arrives with the generation's own word, which commits
 //! together with a reset, once, before any acknowledgement of the new generation is heard. A frame
-//! of an older generation than the newest heard is ignored whole.
+//! of an older generation than the newest heard is ignored whole, and so is one of an older tick of the generation:
+//! the parts of a tick may come out of order, and the own state is never rolled back to an older word.
 
 use mork_core::protocol::ActorsHeader;
 
@@ -36,6 +37,9 @@ pub struct Own {
     committed: u32,
     /// The newest generation any header has told.
     heard: u32,
+    /// The newest tick any header of the generation heard has told: a frame of an older tick of it came out of
+    /// order, and is let go.
+    tick: u64,
     /// The current frame's header, until its own actor commits it or the next header takes its place.
     staged: Option<ActorsHeader>,
     /// How many times a commit changed the generation this session.
@@ -45,10 +49,11 @@ pub struct Own {
 impl Own {
     /// A header of an actors frame is heard.
     pub fn hear_header(&mut self, header: ActorsHeader) -> Frame {
-        if header.placement < self.heard {
+        if header.placement < self.heard || (header.placement == self.heard && header.tick < self.tick) {
             self.staged = None;
             return Frame::Superseded;
         }
+        self.tick = if header.placement == self.heard { self.tick.max(header.tick) } else { header.tick };
         self.heard = header.placement;
         self.staged = Some(header);
         Frame::Current
@@ -127,6 +132,20 @@ mod tests {
         assert_eq!(own.commit(), Some(Commit { header: header(1, 1), reset: true }));
         assert_eq!(own.hear_header(header(0, 9)), Frame::Superseded, "reordered, once committed");
         assert_eq!((own.placement(), own.barred()), (1, false));
+    }
+
+    #[test]
+    fn a_frame_of_an_older_tick_of_the_generation_is_let_go_and_never_rolls_the_own_state_back() {
+        let mut own = Own::default();
+        let at = |tick, applied_seq| ActorsHeader { tick, ..header(0, applied_seq) };
+        assert_eq!(own.hear_header(at(101, 7)), Frame::Current);
+        assert_eq!(own.commit(), Some(Commit { header: at(101, 7), reset: false }));
+        assert_eq!(own.hear_header(at(100, 6)), Frame::Superseded, "reordered behind the newer tick");
+        assert_eq!(own.commit(), None, "nothing of it is published");
+        assert_eq!(own.hear_header(at(101, 7)), Frame::Current, "the same tick is not older");
+        // A new generation starts its ticks over from its own header: the older tick it comes with is not stale.
+        assert_eq!(own.hear_header(ActorsHeader { tick: 90, ..header(1, 0) }), Frame::Current);
+        assert_eq!(own.hear_header(at(120, 9)), Frame::Superseded, "of the generation before, whatever its tick");
     }
 
     #[test]

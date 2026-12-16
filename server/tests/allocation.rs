@@ -25,7 +25,7 @@ use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
-use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, threads};
+use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
 use mork_test_support::wall::{HangGuard, report};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
@@ -365,10 +365,12 @@ fn record_pair_frame(
     frames: &mut BTreeMap<u64, (MorkPosition, MorkPosition)>,
 ) {
     let _ = c1.view();
-    let (tick, actors) = c0.told_actors();
-    let p0 = actors.iter().find(|actor| actor.id == p0_id).map(|actor| actor.state.position);
-    let hunter = actors.iter().find(|actor| actor.id == hunter_id).map(|actor| actor.state.position);
-    if let (Some(p0_pos), Some(hunter_pos)) = (p0, hunter) {
+    let (_, actors) = c0.told_actors();
+    let word = |id| actors.iter().find(|(_, actor)| actor.id == id).map(|(tick, actor)| (*tick, actor.state.position));
+    // The pair is judged where both were told at the one tick.
+    if let (Some((tick, p0_pos)), Some((hunter_tick, hunter_pos))) = (word(p0_id), word(hunter_id))
+        && tick == hunter_tick
+    {
         frames.insert(tick, (p0_pos, hunter_pos));
     }
 }
@@ -567,6 +569,52 @@ fn assert_last_seen_arrival_and_stand(
     );
 }
 
+/// Raises a crowd beside the players, whose others the tick of actors cannot hold in one datagram, and has the
+/// clients hear a span of ticks told in parts, inside the counted allocation window: the sender's plan and its parts
+/// allocate nothing over many parts either.
+fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient]) {
+    const CROWD: usize = 40;
+    const PLACES: i32 = 64;
+    let held_ticks = u64::from(
+        support::server_content().world.told.expiry_ticks(TICK_HZ).expect("the content's trace holds at this rate"),
+    );
+    let [mx, _, mz] = clients[0].player().position.voxel();
+    let (kind, mut retries, mut crowd) = (support::hunting_kind(), 0, Vec::new());
+    for place in 0..PLACES {
+        let (x, z) = (mx + 3 + place % 8 * 2, mz - 8 + place / 8 * 2);
+        let spawned = support::world::spawn_through_the_hold(
+            held_ticks,
+            &mut retries,
+            || server.spawn_mob(kind, x, z, 0.0),
+            || pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default())),
+        );
+        match spawned {
+            Ok(spawned) => crowd.push(spawned.handle),
+            Err(SpawnMobError::NoPlace(_)) => {}
+            Err(refused) => panic!("a crowd of {CROWD} was refused at {} of them: {refused:?}", crowd.len()),
+        }
+        if crowd.len() == CROWD {
+            break;
+        }
+    }
+    assert!(crowd.len() >= CROWD * 3 / 4, "only {} of {CROWD} mobs found ground beside the players", crowd.len());
+    let before = server.stats();
+    pump_ticks(clients, SPAN_TICKS, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+    let after = server.stats();
+    let (datagrams, parts) =
+        (after.actors_datagrams - before.actors_datagrams, after.actors_parts - before.actors_parts);
+    assert!(
+        datagrams > 0 && parts > datagrams,
+        "{datagrams} datagrams of actors took {parts} parts, none of them several: {} mobs, {} within interest and {} told",
+        crowd.len(),
+        after.actors_in_interest - before.actors_in_interest,
+        after.actors_told - before.actors_told
+    );
+    for mob in crowd {
+        server.despawn_mob(mob).expect("a crowd mob despawns");
+    }
+}
+
 /// Exercises the full hunting-mob lifecycle inside the counted allocation window: establishes a
 /// `Seen` verdict on `clients[0]`, observes the hunter closing in, deliberately breaks line of
 /// sight around a corner wall (`Hidden`), records the tick-qualified last-seen and loss positions,
@@ -651,6 +699,11 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
         // The second seat stays beyond the hunter's sight even at its easternmost point.
         content.players.spawn_spacing_voxels = 40;
+        // Room for the crowd the counted spans tell in parts: 29 others fill part 0 and the rest wait for the next.
+        content.capacity.actors += 64;
+        content.world.told.others_every_tick = 29;
+        content.world.told.bytes_per_tick = 2000;
+        content.capacity.outbox = content.capacity.outbox.max(16);
         support::laying_desk(content)
     });
     let mut clients = vec![join(&server), join(&server)];
@@ -683,6 +736,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     }
     a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads(&server, &mut clients);
     exercise_hunt_lifecycle(&server, &mut clients);
+    exercise_a_crowd_told_in_parts(&server, &mut clients);
     let (sim, generation) = {
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)

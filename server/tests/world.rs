@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use mork_capi::state::MorkConnState;
 use mork_capi::timings::MorkTiming;
 use mork_core::build::{Build, Look};
-use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
@@ -421,11 +420,12 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
 /// show it what it missed, and it holds the server's chunk all the same.
 #[test]
 fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
-    const EDITS_TOGETHER: usize = MIN_OUTBOX as usize + 2;
+    let min_outbox = support::server_content().config().min_outbox();
+    let edits_together = min_outbox as usize + 2;
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        // A tick sends its tick, its build outcomes, its actors, its digests and its column
+        // A tick sends its tick, its build outcomes, its actors' parts, its digests and its column
         // digests, and an edit up to two (its chunk edit and its column edit).
-        content.capacity.outbox = MIN_OUTBOX;
+        content.capacity.outbox = min_outbox;
         content
     });
     let mut client = ScriptedClient::start(None);
@@ -435,12 +435,12 @@ fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
     let mut next = 0;
     while server.stats().datagrams_dropped == 0 {
         guard.check("an edit to be dropped from the smallest outbox");
-        let voxels = (next..next + EDITS_TOGETHER)
+        let voxels = (next..next + edits_together)
             // Each a voxel not yet a lamp: an edit that changes nothing sends nothing, and the
             // chunk has room for a chunk's volume of them.
             .map(|at| pos.voxel(at % VOLUME));
         edit_together(&server, voxels);
-        next += EDITS_TOGETHER;
+        next += edits_together;
     }
     let truth = server.chunk_state(pos);
     let guard = HangGuard::start();

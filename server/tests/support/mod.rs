@@ -561,18 +561,19 @@ impl ScriptedClient {
         self.view().player
     }
 
-    /// The actors the newest tick told, as the server last said (after pumping), with that tick: the told set's
-    /// actors not silent since, since the server tells every actor of the interest each tick.
-    pub fn told_actors(&mut self) -> (u64, Vec<mork_core::protocol::ActorWire>) {
+    /// The told set as the server last said (after pumping), with the newest tick: each actor with the tick of the
+    /// word its record is from, which is the newest tick less its silence. The server tells the actors it ranks best
+    /// every tick and each other in its class's turn, so an actor's word may be older than the newest tick.
+    pub fn told_actors(&mut self) -> (u64, Vec<(u64, mork_core::protocol::ActorWire)>) {
         let _ = self.view();
         let (tick, told) = self.core().told_actors();
-        (tick, told.iter().filter(|told| told.silent == 0).map(|told| told.wire).collect())
+        (tick, told.iter().map(|told| (tick - told.silent, told.wire)).collect())
     }
 
-    /// The wire record of actor `id` in the newest tick's told actors (after pumping), with that tick.
+    /// The wire record of actor `id` in the told set (after pumping), with the tick of the word it is from.
     pub fn told_actor(&mut self, id: u16) -> Option<(u64, mork_core::protocol::ActorWire)> {
-        let (tick, actors) = self.told_actors();
-        actors.into_iter().find(|actor| actor.id == id).map(|actor| (tick, actor))
+        let (_, actors) = self.told_actors();
+        actors.into_iter().find(|(_, actor)| actor.id == id)
     }
 
     /// Where the other players are drawn, in metres from the player's own position, after a frame

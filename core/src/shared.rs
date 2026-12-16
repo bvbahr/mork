@@ -411,7 +411,7 @@ impl Shared {
     #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))] // the counter is a test build's
     pub fn record_actors_queued(&self, tick: u64) {
         #[cfg(feature = "test-hooks")]
-        self.actors_queued_tick.store(tick, std::sync::atomic::Ordering::Release);
+        self.actors_queued_tick.fetch_max(tick, std::sync::atomic::Ordering::Release);
         #[cfg(not(feature = "test-hooks"))]
         let _ = tick;
     }
@@ -443,6 +443,20 @@ mod tests {
         assert_eq!(shared.rtt_ns(), Some(u64::MAX), "one longer than a u64 holds is the longest");
         shared.clear_rtt();
         assert_eq!(shared.rtt_ns(), None);
+    }
+
+    /// Parts of the ticks complete out of order, and the highest tick queued never moves backwards.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_highest_tick_queued_does_not_move_backwards_when_a_tick_completes_late() {
+        let shared = Shared::new();
+        shared.record_actors_queued(102);
+        shared.record_actors_queued(101);
+        assert_eq!(shared.actors_queued_tick(), 102);
+        shared.record_actors_queued(103);
+        assert_eq!(shared.actors_queued_tick(), 103);
+        shared.reset_ticks();
+        assert_eq!(shared.actors_queued_tick(), 0, "a new session starts again");
     }
 
     /// The count and the highest tick are read as one moment: a link that loses no tick has them

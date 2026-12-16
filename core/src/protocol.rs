@@ -105,9 +105,9 @@ const PROTOCOL_SOURCES: [&[u8]; 14] = [
 /// `the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn` pins beside it.
 pub const ALPN: &[u8] = b"mork/handshake3";
 
-/// An announcement on the wire: the build id, the protocol digest, the worldgen version and the
-/// content's two identities.
-const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 8 + 4 + 8 * 2;
+/// An announcement on the wire: the build id, the protocol digest, the worldgen version, the
+/// content's two identities and the server's actor slots.
+const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 8 + 4 + 8 * 2 + 4;
 
 /// A shared content payload's length, before the payload: 32 bits, as the bound is past sixteen.
 const SHARED_CONTENT_LEN_BYTES: usize = 4;
@@ -134,6 +134,10 @@ const QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES: usize = 1 + 8;
 pub const MAX_DATAGRAM_BYTES: usize =
     QUIC_MIN_UDP_PAYLOAD_BYTES - QUIC_SHORT_HEADER_OVERHEAD_BYTES - QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES;
 
+/// What one datagram takes of the link beyond its payload, at the most: the transport's envelope, which a byte
+/// budget on what a client is sent charges each datagram.
+pub const DATAGRAM_ENVELOPE_BYTES: usize = QUIC_SHORT_HEADER_OVERHEAD_BYTES + QUIC_DATAGRAM_FRAME_OVERHEAD_BYTES;
+
 /// The bytes of a `Digests` or a `ColumnDigests` before its digests: the tag and the count.
 const DIGESTS_HEADER_BYTES: usize = 1 + 1;
 
@@ -155,11 +159,11 @@ const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte
 /// The bytes of an `Actors` (a tick's part 0) before its records: the tag, the tick, what the client's
 /// inputs came to (the last applied and the tick it took, the last refused), the placement and the held intent
 /// (`ActorsHeader`), the part byte, the told flags, the actor count and the departure count.
-const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES + PART_BYTES + 1 + 1 + 1;
+pub const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES + PART_BYTES + 1 + 1 + 1;
 
 /// The bytes of an `ActorsPart` (a tick's later part) before its records: the tag, the tick, the part byte,
 /// the actor count and the departure count.
-const ACTORS_PART_HEADER_BYTES: usize = 1 + 8 + PART_BYTES + 1 + 1;
+pub const ACTORS_PART_HEADER_BYTES: usize = 1 + 8 + PART_BYTES + 1 + 1;
 
 /// A part's place among its tick's: one byte, this part's index in the low nibble and the tick's last in the high.
 const PART_BYTES: usize = 1;
@@ -174,7 +178,7 @@ const TOLD_UNTOLD_BIT: u8 = 1;
 const TOLD_OVERLOADED_BIT: u8 = 1 << 1;
 
 /// A departure record: the slot and the departure's age in ticks, which the part's tick less gives its own tick.
-const DEPARTURE_BYTES: usize = 2 + 1;
+pub const DEPARTURE_BYTES: usize = 2 + 1;
 
 /// A placement generation: a `u32`.
 const PLACEMENT_BYTES: usize = 4;
@@ -193,7 +197,7 @@ const _: () = assert!(
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
 /// fixed point, its facing and its pitch, its last build's kind (with its chase bit) and age, and the item it wields.
-const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
+pub const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
 
 /// The most actors one `Actors` (a tick's part 0) carries: what fits a datagram beside its header.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
@@ -1119,7 +1123,8 @@ impl<'a> Reader<'a> {
         let protocol_digest = self.u64()?;
         let worldgen_version = self.u32()?;
         let content = MorkContentIdentity { structural: self.u64()?, full: self.u64()? };
-        let announcement = MorkAnnouncement { build_id, worldgen_version, protocol_digest, content };
+        let actors = self.u32()?;
+        let announcement = MorkAnnouncement { build_id, worldgen_version, protocol_digest, content, actors };
         announcement.is_well_formed().then_some(announcement)
     }
 }
@@ -1130,6 +1135,7 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     out.put_u32_le(announcement.worldgen_version);
     out.put_u64_le(announcement.content.structural);
     out.put_u64_le(announcement.content.full);
+    out.put_u32_le(announcement.actors);
 }
 
 /// Writes a `SharedContent` message's tag and length, which `len` bytes of payload must follow on
@@ -1853,6 +1859,7 @@ mod tests {
             protocol_digest: PROTOCOL_DIGEST,
             worldgen_version: 2,
             content: MorkContentIdentity { structural: u64::MAX, full: 5 },
+            actors: 4096,
         }
     }
 
@@ -2914,6 +2921,12 @@ mod tests {
         assert!(!decodes(|a| a.build_id[5] = 0), "a build id after padding");
         assert!(decodes(|a| a.content = MorkContentIdentity::default()), "any identity");
         assert!(decodes(|a| a.worldgen_version = u32::MAX), "any worldgen version");
+        let highest = MAX_SERVER_ACTORS;
+        assert!(
+            decodes(|a| a.actors = 0) && decodes(|a| a.actors = highest),
+            "no slots, and the most a server declares"
+        );
+        assert!(!decodes(|a| a.actors = highest + 1), "more slots than a server may declare");
     }
 
     /// What a peer of any protocol must still read, so that it can be told no or say which protocol
@@ -2983,7 +2996,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 6_865_361_521_747_273_880, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 17_718_563_044_079_377_784, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

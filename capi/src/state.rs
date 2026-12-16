@@ -801,6 +801,8 @@ pub struct CoreApi {
     /// The version of the told set the light slots were last reconciled against (`Told::shown_times`); none until the
     /// session's first.
     lit_times: Option<u64>,
+    /// The same, for the actors drawn (`follow_told`).
+    drawn_times: Option<u64>,
     /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
@@ -975,6 +977,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             told: None,
             expiry_ticks: 0,
             lit_times: None,
+            drawn_times: None,
             clock: Clock::default(),
             game_time_at_start_ms: 0,
             timings,
@@ -1083,7 +1086,7 @@ impl CoreApi {
         announcement: &MorkAnnouncement,
     ) -> Result<(usize, usize), MorkResult> {
         let told_at = self.actors.session_footprint(spec, announcement)?;
-        Ok((told_at, told_at + Told::footprint()))
+        Ok((told_at, told_at + Told::footprint(announcement.actors as usize)))
     }
 
     /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
@@ -1264,9 +1267,10 @@ impl CoreApi {
         // SAFETY: from the caller; `told_at` is inside the block, at the block alignment, past what the world and the
         // actors' table take.
         let arena = unsafe { Arena::fill(block.add(told_at), len - told_at) }.expect("a block at the block alignment");
-        self.told = Some(Told::new(&arena).expect("the footprint measured the told set"));
+        self.told = Some(Told::new(&arena, announcement.actors as usize).expect("the footprint measured the told set"));
         self.restart_told();
         self.lit_times = None;
+        self.drawn_times = None;
         self.walking.begin_world(spec.predicted_builds);
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
@@ -1889,6 +1893,8 @@ impl CoreApi {
             };
             self.apply(event);
         }
+        self.retire_told();
+        self.follow_told();
         self.light_told();
         self.finish_session();
         // The lag the actors' next pump draws the own body by, so the eye placed before it is lowered alike.
@@ -2128,6 +2134,31 @@ impl CoreApi {
 }
 
 impl CoreApi {
+    /// Lets go of the actors the told set says came back past their horizon (`Told::drain_retired`): their drawn
+    /// bodies and their lights are of the actors that left, and are gone before the words of the new are drawn and lit.
+    fn retire_told(&mut self) {
+        let Some(told) = &mut self.told else { return };
+        let (actors, mut replica) = (&mut self.actors, self.replica.as_mut().filter(|replica| !replica.is_ending()));
+        told.drain_retired(|id| {
+            actors.retire(id);
+            if let Some(replica) = replica.as_deref_mut() {
+                replica.retire_light(id);
+            }
+        });
+    }
+
+    /// Draws the others as the told set says when it has changed since (`Actors::follow`).
+    fn follow_told(&mut self) {
+        let Some(told) = &self.told else { return };
+        if self.drawn_times == Some(told.shown_times()) {
+            return;
+        }
+        self.drawn_times = Some(told.shown_times());
+        let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
+        let (newest, actors) = told.told();
+        self.actors.follow(actors, newest, own);
+    }
+
     /// Reconciles the light slots with the told set when it has changed since: the nearest lit actors of it hold
     /// them. An actor is lit by its body from its kind's habitus, standing at the pose the server says, and the light
     /// of what it wields; one of a kind the client has no habitus for is not lit (D-SQ2DTK2XMIEMFHXM).
@@ -2259,6 +2290,9 @@ mod tests {
 
     use super::*;
 
+    /// The actor slots of the server the tests hear.
+    const SLOTS: u32 = 64;
+
     fn wire(id: u16, kind: u8, x: f32) -> ActorWire {
         ActorWire {
             id,
@@ -2303,9 +2337,9 @@ mod tests {
                 told.hear_actor(actor);
             }
         };
-        let mut block = OwnedBlock::new(Told::footprint());
+        let mut block = OwnedBlock::new(Told::footprint(SLOTS as usize));
         let arena = block.arena();
-        let mut told = Told::new(&arena).expect("the block is the footprint");
+        let mut told = Told::new(&arena, SLOTS as usize).expect("the block is the footprint");
         told.begin_session(30, 0, 48);
         // Ticks 1 to 14 are the whole of the first window of a session welcomed at tick 0: the server's first send is 1.
         for tick in 1..15 {
@@ -2420,7 +2454,7 @@ mod tests {
             predicted_builds: 8,
             predicted_slots: 4,
         };
-        let announcement = MorkAnnouncement::of_this_build(&shared);
+        let announcement = MorkAnnouncement::of_this_build(&shared).with_actors(SLOTS);
         (api.view.state, api.view.announcement, api.view.server_tick_hz) = (MorkConnState::Connected, announcement, 30);
         let sess_fp = api.session_footprint(&spec, &announcement).expect("valid session spec");
         let (sess_mem, sess_layout) = alloc(&sess_fp);
@@ -2555,7 +2589,7 @@ mod tests {
                 predicted_builds,
                 predicted_slots,
             };
-            let announcement = MorkAnnouncement::of_this_build(&shared);
+            let announcement = MorkAnnouncement::of_this_build(&shared).with_actors(SLOTS);
             api.apply(Event::Connected {
                 tick_hz: 30,
                 tick: 100,
@@ -2679,6 +2713,77 @@ mod tests {
             api.apply(Event::Actor(wire));
         }
 
+        /// A tick of one part, heard as the reader queues it, with no pump after: its own actor, which says
+        /// `applied_seq`, `others` beside it and `gone`, its departures.
+        fn hear_tick(
+            &mut self,
+            tick: u64,
+            (applied_seq, at): (u32, MorkPosition),
+            others: &[mork_core::protocol::ActorWire],
+            gone: &[Departure],
+        ) {
+            use mork_core::protocol::ActorsHeader;
+
+            let own = self.own_wire(at);
+            let header =
+                ActorsHeader { tick, placement: 1, applied_seq, applied_tick: tick, ..ActorsHeader::default() };
+            let (actors, departures) =
+                (u8::try_from(others.len() + 1).expect("few"), u8::try_from(gone.len()).expect("few"));
+            let api = self.api();
+            api.apply(Event::ActorsPart {
+                tick,
+                part: Part { index: 0, last: 0 },
+                header: Some(header),
+                actors,
+                departures,
+            });
+            api.apply(Event::Actor(own));
+            for &other in others {
+                api.apply(Event::Actor(other));
+            }
+            for &departure in gone {
+                api.apply(Event::Departure(departure));
+            }
+        }
+
+        /// The player's own actor of the welcome, standing at `at`.
+        fn own_wire(&self, at: MorkPosition) -> mork_core::protocol::ActorWire {
+            use mork_core::movement::ActorState;
+            use mork_core::protocol::ActorWire;
+
+            let kind = self.shared.actors().player_kind();
+            ActorWire {
+                id: 1,
+                incarnation: 1,
+                kind,
+                state: ActorState { position: at, grounded: true, ..ActorState::default() },
+                ..ActorWire::default()
+            }
+        }
+
+        /// Where the player stood, `metres` along.
+        fn along(&self, metres: f32) -> MorkPosition {
+            let mut position = self.standing;
+            position.offset[0] += metres;
+            position
+        }
+
+        /// Another actor of the server beside the player, by its slot, `metres` along from where the player stands.
+        fn bystander(&self, id: u16, metres: f32) -> mork_core::protocol::ActorWire {
+            use mork_core::movement::ActorState;
+            use mork_core::protocol::ActorWire;
+
+            let position = self.along(metres);
+            let kind = self.shared.actors().player_kind();
+            ActorWire {
+                id,
+                incarnation: 3,
+                kind,
+                state: ActorState { position, grounded: true, ..ActorState::default() },
+                ..ActorWire::default()
+            }
+        }
+
         fn feed_actors(&mut self, tick: u64, applied_seq: u32, refused_seq: u32) {
             let player_kind = self.shared.actors().player_kind();
             let standing = self.standing;
@@ -2731,6 +2836,76 @@ mod tests {
                 std::alloc::dealloc(self.core_mem, self.core_layout);
             }
         }
+    }
+
+    #[test]
+    fn a_part_zero_reordered_behind_a_newer_one_gives_the_told_set_its_actors_and_the_own_actor_nothing() {
+        let mut fx = StateFixture::start(4);
+        let (at_newer, at_older) = (fx.along(2.0), fx.along(1.0));
+
+        // Both in one pump, the older behind the newer: the newer's word on the own inputs and pose stands.
+        let older_only = fx.bystander(10, 3.0);
+        fx.hear_tick(102, (7, at_newer), &[], &[]);
+        fx.hear_tick(101, (6, at_older), &[older_only], &[]);
+        fx.api().pump_untimed();
+        let player = fx.api().view().player;
+        assert_eq!((player.tick, player.applied_seq, player.told_position), (102, 7, at_newer));
+        let (_, told) = fx.api().told_actors();
+        assert_eq!(told.iter().map(|told| told.wire.id).collect::<Vec<_>>(), [1, 10], "the actors of both are told");
+
+        // And across pumps, with the part behind the newest of the pumps before.
+        fx.hear_tick(104, (9, at_newer), &[], &[]);
+        fx.api().pump_untimed();
+        fx.hear_tick(103, (8, at_older), &[], &[]);
+        fx.api().pump_untimed();
+        let player = fx.api().view().player;
+        assert_eq!((player.tick, player.applied_seq, player.told_position), (104, 9, at_newer));
+    }
+
+    #[test]
+    fn an_actor_expired_or_departed_and_told_again_in_one_pump_is_drawn_and_lit_afresh() {
+        let mut fx = StateFixture::start(4);
+        let standing = (0, fx.standing);
+        let hunter = fx.bystander(9, 2.0);
+        let drawn = |fx: &mut StateFixture| {
+            let api = fx.api();
+            let replica = api.replica.as_ref().expect("a session is open");
+            (api.actors.body_of(9).expect("drawn"), replica.light_tenancy(9).expect("lit"))
+        };
+
+        fx.hear_tick(101, standing, &[hunter], &[]);
+        fx.api().pump_untimed();
+        let first = drawn(&mut fx);
+
+        // The silence runs past the horizon, 101 + 48, and the actor is told again, its number come round.
+        fx.hear_tick(150, standing, &[], &[]);
+        fx.hear_tick(151, standing, &[hunter], &[]);
+        fx.api().pump_untimed();
+        let second = drawn(&mut fx);
+        assert_ne!(second.0, first.0, "a new body, not the old one continued");
+        assert_ne!(second.1, first.1, "and a new tenancy of the light");
+        assert_eq!(fx.api().actors.body_of(9), Some(second.0));
+
+        // A departure, then the actor again, before the pump reconciles.
+        fx.hear_tick(152, standing, &[], &[Departure { slot: 9, tick: 152 }]);
+        fx.hear_tick(153, standing, &[hunter], &[]);
+        fx.api().pump_untimed();
+        let third = drawn(&mut fx);
+        assert_ne!(third.0, second.0, "a departure then a word is a new body");
+        assert_ne!(third.1, second.1, "and a new tenancy of the light");
+
+        // An actor that stays, word after word, is the one body and the one light.
+        fx.hear_tick(154, standing, &[hunter], &[]);
+        fx.api().pump_untimed();
+        assert_eq!(drawn(&mut fx), third);
+
+        // Thirty-two occupants of its slot never heard, the last with the number of the first: one new actor, as
+        // the first packet after a silence of the actors, the own actor's every-tick word the only clock.
+        fx.hear_tick(154 + 32 * 49, standing, &[hunter], &[]);
+        fx.api().pump_untimed();
+        let last = drawn(&mut fx);
+        assert_ne!(last.0, third.0, "a new body");
+        assert_ne!(last.1, third.1, "and a new tenancy of the light");
     }
 
     #[test]
@@ -3313,14 +3488,14 @@ mod tests {
             predicted_builds: 8,
             predicted_slots: 4,
         };
-        let announcement = MorkAnnouncement::of_this_build(&shared_content);
+        let announcement = MorkAnnouncement::of_this_build(&shared_content).with_actors(SLOTS);
         api.view.announcement = announcement;
         let sess_fp = api.session_footprint(&spec, &announcement).expect("valid session spec");
         // The told set is counted in the session block, after the world and the actors' table.
         let without_told = api.actors.session_footprint(&spec, &announcement).expect("valid session spec");
         assert_eq!(
             sess_fp.bytes,
-            without_told + Told::footprint(),
+            without_told + Told::footprint(SLOTS as usize),
             "the block is the world, the actors and the told set"
         );
         let (sess_mem, sess_layout) = alloc(&sess_fp);

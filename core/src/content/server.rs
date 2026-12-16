@@ -7,6 +7,7 @@ use super::{
     chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::protocol::MAX_DIGESTS;
+use crate::told::budget::{Budget, BudgetFault};
 use crate::told::{self, ToldBound};
 use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -57,10 +58,9 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
-/// The fewest datagrams an outbox must hold: a tick sends its tick, its build outcomes, its
-/// actors, its digests and its column digests, and an edit up to two, its chunk edit and its
-/// column edit.
-pub const MIN_OUTBOX: u32 = 7;
+/// The datagrams a tick sends a client besides its actors' parts: its tick, its build outcomes, its digests and
+/// its column digests, and an edit up to two, its chunk edit and its column edit.
+pub const DATAGRAMS_BESIDE_ACTORS: u32 = 6;
 
 /// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
 pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
@@ -135,11 +135,16 @@ pub struct MobSpawn {
     pub heading_deg: f32,
 }
 
-/// The loss trace the told wire's expiry covers (D-PLHL4VJV6T22U665): what the horizon a client expires a told actor
-/// after (`told::expiry_ticks`) is derived from.
+/// How a client is told of the actors around it (D-PLHL4VJV6T22U665): the loss trace its expiry covers, which the
+/// horizon a client expires a told actor after (`told::expiry_ticks`) is derived from, and what the sender spends.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerToldContent {
+    /// K: the actors besides the client's own that are told every tick, the highest in priority; every other told
+    /// actor is told within half a second.
+    pub others_every_tick: u32,
+    /// B: the bytes of one client's told traffic a tick, each datagram charged its envelope (`told::budget`).
+    pub bytes_per_tick: u32,
     /// The consecutive lost updates of one actor that the trace covers: past them, an actor may be expired
     /// and pop.
     pub losses_covered: u32,
@@ -152,6 +157,11 @@ impl ServerToldContent {
     /// (`told::expiry_ticks`); the content's load refuses a trace that breaks the told wire's bounds.
     pub fn expiry_ticks(&self, tick_hz: u32) -> Result<u8, ToldBound> {
         told::expiry_ticks(tick_hz, self.losses_covered, self.delay_ms)
+    }
+
+    /// What the content's K and B come to for a table of `actors` slots at `tick_hz`, or why they cannot be kept.
+    pub fn budget(&self, tick_hz: u32, actors: u32) -> Result<Budget, BudgetFault> {
+        Budget::derive(tick_hz, actors, self.others_every_tick, self.bytes_per_tick)
     }
 }
 
@@ -517,6 +527,24 @@ impl ServerConfig {
     pub fn expiry_ticks(&self) -> u8 {
         self.world.told.expiry_ticks(self.tick_hz).expect("the load refused a trace that breaks the told wire's bounds")
     }
+
+    /// The bytes a client's tick of actors takes, which the load checked.
+    pub fn told_budget(&self) -> Budget {
+        self.world
+            .told
+            .budget(self.tick_hz, self.capacity.actors)
+            .expect("the load refused a told budget the schedule cannot keep")
+    }
+
+    /// The fewest datagrams an outbox must hold: the actors' parts of a tick and the others it sends.
+    pub fn min_outbox(&self) -> u32 {
+        min_outbox(&self.told_budget())
+    }
+}
+
+/// The fewest datagrams an outbox must hold when a tick of actors takes `told`'s parts.
+fn min_outbox(told: &Budget) -> u32 {
+    DATAGRAMS_BESIDE_ACTORS + u32::try_from(told.parts()).expect("a tick has at most 16 parts")
 }
 
 impl ServerContent {
@@ -594,7 +622,6 @@ impl Content for ServerContent {
         )?;
         within("capacity.network_peak_bytes", capacity.network_peak_bytes, MAX_NETWORK_BYTES)?;
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
-        between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
         // Each is lent to one answer in flight.
         within("capacity.chunk_answers_in_flight", capacity.chunk_answers_in_flight, capacity.answers_in_flight)?;
@@ -637,6 +664,8 @@ impl Content for ServerContent {
         within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
+        let told = world.told.budget(self.tick_hz, capacity.actors).map_err(|fault| format!("world.told: {fault}"))?;
+        between("capacity.outbox", capacity.outbox, min_outbox(&told), MAX_QUEUE_DEPTH)?;
         let mob_room = usize::try_from(capacity.actors - capacity.players).expect("actors >= players");
         between("world.mobs", world.mobs.len(), 0, mob_room).map_err(|why| format!("{why}, the mobs' room"))?;
         for (key, spawn) in &world.mobs {
@@ -676,9 +705,11 @@ mod tests {
                 "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest": {{"horizontal_m": 64, "vertical_m": 16}},
-                "told": {{"losses_covered": 2, "delay_ms": 100}}, "mobs": {{}}}}"#
+                "told": {TOLD}, "mobs": {{}}}}"#
         )
     }
+
+    const TOLD: &str = r#"{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": 2, "delay_ms": 100}"#;
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
@@ -760,7 +791,10 @@ mod tests {
         assert!(checked("joins_in_flight", 1) && !checked("joins_in_flight", 0));
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
-        assert!(checked("outbox", 7) && !checked("outbox", 6), "a tick sends five datagrams and an edit up to two");
+        assert!(
+            checked("outbox", 8) && !checked("outbox", 7),
+            "the defaults' two parts, five others and an edit's two"
+        );
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
         assert!(!checked("answers_in_flight", 1), "fewer answers than may carry blocks");
@@ -860,12 +894,10 @@ mod tests {
     #[test]
     fn the_told_wire_admits_the_tick_rates_its_expiry_fits_and_refuses_the_rest_naming_the_bound() {
         let told = |tick_hz: u32, losses_covered: u32, delay_ms: u32| {
-            let told = format!(r#""told": {{"losses_covered": {losses_covered}, "delay_ms": {delay_ms}}}"#);
-            server(
-                tick_hz,
-                5000,
-                &world(1, 1, 1, 1).replace(r#""told": {"losses_covered": 2, "delay_ms": 100}"#, &told),
-            )
+            let told = format!(
+                r#"{{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": {losses_covered}, "delay_ms": {delay_ms}}}"#
+            );
+            server(tick_hz, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
         assert_eq!(told(30, 2, 100).map(|content| content.config().expiry_ticks()), Ok(48));
         assert!(told(159, 2, 100).is_ok(), "3 x 79 + 16 = 253");
@@ -876,6 +908,38 @@ mod tests {
         assert!(refused.contains("world.told") && refused.contains("floor interval"), "{refused}");
         let refused = told(30, u32::MAX, 100).expect_err("an expiry that overflows");
         assert!(refused.contains("overflow"), "{refused}");
+    }
+
+    #[test]
+    fn the_told_wire_refuses_the_others_and_bytes_its_schedule_cannot_keep_naming_the_bound() {
+        let told = |others: u32, bytes: u32| {
+            let told = TOLD
+                .replace(r#""others_every_tick": 16"#, &format!(r#""others_every_tick": {others}"#))
+                .replace(r#""bytes_per_tick": 1536"#, &format!(r#""bytes_per_tick": {bytes}"#));
+            server(30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
+        };
+        assert!(told(16, 1536).is_ok() && told(29, 2000).is_ok());
+        assert_eq!(told(16, 1536).map(|content| content.config().told_budget().class_bytes()), Ok(775));
+        let refused = told(30, 2000).expect_err("part 0 holds the own actor and 29 others");
+        assert!(refused.contains("world.told") && refused.contains("30 others"), "{refused}");
+        let refused = told(16, 600).expect_err("the every-tick records alone are 699 bytes");
+        assert!(refused.contains("world.told") && refused.contains("699"), "{refused}");
+    }
+
+    #[test]
+    fn the_outbox_holds_every_part_of_a_tick_of_actors_beside_the_other_datagrams() {
+        let outbox = |others: u32, bytes: u32, outbox: u32| {
+            let told = TOLD
+                .replace(r#""others_every_tick": 16"#, &format!(r#""others_every_tick": {others}"#))
+                .replace(r#""bytes_per_tick": 1536"#, &format!(r#""bytes_per_tick": {bytes}"#));
+            let capacity = CAPACITY.replace(r#""outbox": 8"#, &format!(r#""outbox": {outbox}"#));
+            server_with(&capacity, 30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
+        };
+        assert!(outbox(4, 600, 7).is_ok() && outbox(4, 600, 6).is_err(), "one part: it and the six others");
+        assert!(outbox(16, 1536, 8).is_ok() && outbox(16, 1536, 7).is_err(), "two parts");
+        let content = outbox(16, 2400, 9).expect("three parts and the six others");
+        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 9));
+        assert!(outbox(16, 2400, 8).is_err());
     }
 
     #[test]

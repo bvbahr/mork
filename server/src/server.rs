@@ -79,7 +79,8 @@ pub struct ServerOptions {
     pub secret_seed: u64,
     /// What the server tells every client that joins about its build and content; the world's
     /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
-    /// that plays a server of another protocol, worldgen or content changes it, and nothing else does.
+    /// that plays a server of another protocol, worldgen or content changes it, and nothing else does. The actor
+    /// slots it says are the content's `capacity.actors`, whatever this holds.
     pub announcement: MorkAnnouncement,
     /// Writes a line to the server's log, which tells the operator in detail why something
     /// happened that a player meets, such as a declined join (D-WKXBE4UQWRSC7MZS). The binary's

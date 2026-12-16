@@ -338,7 +338,7 @@ fn horner(series: &[f64], squared: f64) -> f64 {
 /// The sine and cosine of a heading, the same bits on every host: no host trigonometry (D-276Z5EFVMZJ73CIW).
 /// The yaw is reduced by quadrant and reflection into the first eighth of a turn as integers, the
 /// polynomials run in `f64` and the result is rounded once to `f32`. A zero is positive.
-pub(crate) fn heading_sin_cos(yaw: u16) -> (f32, f32) {
+pub fn heading_sin_cos(yaw: u16) -> (f32, f32) {
     let quadrant = yaw / QUADRANT_STEPS;
     let within = yaw % QUADRANT_STEPS;
     let reflected = within > QUADRANT_STEPS / 2;

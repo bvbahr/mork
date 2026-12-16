@@ -51,7 +51,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   floor, slot pressure, a carried light put away and taken out across parts), while the server still sends one part.
 
 **4. Sender and remotes.**
-- [ ] 4a. **Sender**, and the content values K and B alone (the receive half, `world.told`'s L and delay and
+- [x] 4a. **Sender**, and the content values K and B alone (the receive half, `world.told`'s L and delay and
   E_t came with 3b, and the hold with 4b). A static per-seat priority table over `capacity.actors` (nearness, in front of the eye,
   hunting this player); the byte budget a tick from content; parts of a tick; the own actor and K others every tick,
   every other told actor within 0.5 s; departures repeated with their own tick until re-told or E_t ends; overload
@@ -59,7 +59,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   test of the wire.
 - [x] 4b. **Slot hold-back.** The actor table holds a freed slot back from reuse for more than E_t ticks, its
   headroom stated in the footprint. Evidence: a module test of the hold; the footprint at freeze.
-- [ ] 4c. **Remote table.** The remote table moves into the session block, sized from the actor capacity the
+- [x] 4c. **Remote table.** The remote table moves into the session block, sized from the actor capacity the
   announcement carries and indexed by id, with the per-slot watermarks beside it (B-YPZKNWQ6F4WOIWVI's remote half).
   Remotes keep a silent actor until E_t in server ticks, then expire it and raise its watermark to the horizon; an
   arrival past the held actor's last tick plus E_t retires it and its light before incarnations are compared.

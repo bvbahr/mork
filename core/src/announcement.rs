@@ -3,7 +3,7 @@
 //! handshake declines a client the two disagree for, and the same type is the client's own side of
 //! that comparison, so one function judges both.
 
-use crate::content::SharedContent;
+use crate::content::{MAX_SERVER_ACTORS, SharedContent};
 use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, MorkDeclineDetail, PROTOCOL_DIGEST};
 use crate::world::worldgen::WORLDGEN_VERSION;
@@ -23,6 +23,10 @@ pub struct MorkAnnouncement {
     pub protocol_digest: u64,
     /// The identity of the server's shared content, which the client holds before it joins.
     pub content: MorkContentIdentity,
+    /// The actor slots the server's table holds (`capacity.actors`), which the client sizes what it holds of each
+    /// slot by (D-VJ4AJBXXRDPTBKNA): no actor the server tells has an id at or past it. 0 for a client's own record,
+    /// which has no table.
+    pub actors: u32,
 }
 
 /// The announcement of nothing: what a view shows before a server has announced anything.
@@ -33,6 +37,7 @@ impl Default for MorkAnnouncement {
             worldgen_version: 0,
             protocol_digest: 0,
             content: MorkContentIdentity::default(),
+            actors: 0,
         }
     }
 }
@@ -46,14 +51,21 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces with `shared` content.
+    /// What this build announces with `shared` content, of no actor slots: a server says its own (`with_actors`).
     pub fn of_this_build(shared: &SharedContent) -> Self {
         Self {
             build_id: BUILD_ID,
             worldgen_version: WORLDGEN_VERSION,
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::of(shared),
+            actors: 0,
         }
+    }
+
+    /// This announcement of a server whose table holds `actors` slots.
+    #[must_use]
+    pub const fn with_actors(self, actors: u32) -> Self {
+        Self { actors, ..self }
     }
 
     /// What a client of this core is, to hold a server against: the protocol digest, the worldgen
@@ -66,6 +78,7 @@ impl MorkAnnouncement {
             worldgen_version: WORLDGEN_VERSION,
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::default(),
+            actors: 0,
         }
     }
 
@@ -74,9 +87,10 @@ impl MorkAnnouncement {
         padded_text(&self.build_id)
     }
 
-    /// Whether the record holds what a peer may send: a build id of text. The wire accepts nothing else.
+    /// Whether the record holds what a peer may send: a build id of text, and no more actor slots than a server may
+    /// declare. The wire accepts nothing else.
     pub fn is_well_formed(&self) -> bool {
-        self.build().is_some()
+        self.build().is_some() && self.actors <= MAX_SERVER_ACTORS
     }
 
     /// Why a client that holds `self` cannot play on a server that announces `server`, with what
@@ -179,5 +193,6 @@ mod tests {
         assert!(broken(|_| {}));
         assert!(!broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'x'), "text after padding");
         assert!(!broken(|a| a.build_id[0] = b'\n'), "a byte that is not printable");
+        assert!(broken(|a| a.actors = MAX_SERVER_ACTORS) && !broken(|a| a.actors = MAX_SERVER_ACTORS + 1));
     }
 }

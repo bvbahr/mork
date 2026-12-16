@@ -42,6 +42,7 @@ use crate::crowd::{Crowd, CrowdError};
 use crate::remotes::{Easing, Remotes};
 use crate::settings::{MORK_BLOCK_KINDS, srgb};
 use crate::state::{MorkDecline, MorkResult};
+use crate::told::ToldActor;
 
 /// A bone's floats in the palette: a row-major 3x4 transform, three RGBA texels. Restated here, as
 /// the header lists this crate's constants only.
@@ -291,8 +292,8 @@ pub struct Actors {
     easing: Easing,
     content: Option<Held<'static>>,
     table: Option<Table<'static>>,
-    /// The other players the server tells of, drawn in the table.
-    remotes: Option<Remotes>,
+    /// The other players the server tells of, drawn in the table, and the player's own.
+    remotes: Option<Remotes<'static>>,
     /// The generation the next session's table starts at, kept apart from the session block so
     /// that a handle from one session names nothing in the next.
     next_generation: u32,
@@ -390,8 +391,11 @@ impl Actors {
             return Err(MorkResult::BadArgument);
         }
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
-        let actors = Arena::measure(|arena| Self::lay(arena, spec.actors, rigs, 1).map(drop))
-            .map_err(|_| MorkResult::BadArgument)?;
+        let actors = Arena::measure(|arena| {
+            Self::lay(arena, spec.actors, rigs, 1)?;
+            Remotes::new(arena, announcement.actors as usize, self.easing, &content.habitus, 1).map(drop)
+        })
+        .map_err(|_| MorkResult::BadArgument)?;
         Ok((world, world + actors))
     }
 
@@ -446,13 +450,15 @@ impl Actors {
         else {
             unreachable!("`check_session` accepted the spec, which needs the content and its rigs");
         };
-        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing, &content.content.habitus, tick_hz));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
         let (table, crowd) = Self::lay(&arena, spec.actors, rigs, self.next_generation)
             .expect("the block was checked to fit the table and the crowd");
-        (self.table, self.crowd) = (Some(table), Some(crowd));
+        let remotes =
+            Remotes::new(&arena, announcement.actors as usize, self.easing, &content.content.habitus, tick_hz)
+                .expect("the block was checked to fit the remotes");
+        (self.table, self.crowd, self.remotes) = (Some(table), Some(crowd), Some(remotes));
     }
 
     /// Drops the table: its block is about to be the client's again.
@@ -590,8 +596,24 @@ impl Actors {
     /// A frame of `count` actors from the server begins, saying `header` of the client's inputs; with no table to show
     /// them in, it is let go.
     pub fn on_frame(&mut self, header: ActorsHeader, count: u8) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.begin_frame(header, count);
+        }
+    }
+
+    /// Draws the others as the told set says (`Remotes::follow`), `told` being the actors of it as of `newest`, the
+    /// player's own being `own`.
+    pub fn follow(&mut self, told: &[ToldActor], newest: u64, own: u16) {
+        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
+        if let (Some(remotes), Some(table), Some(rigs)) = (&mut self.remotes, &mut self.table, rigs) {
+            remotes.follow(rigs, table, told, newest, own);
+        }
+    }
+
+    /// The actor of slot `id` is retired (`Remotes::retire`).
+    pub fn retire(&mut self, id: u16) {
         if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
-            remotes.begin_frame(table, header, count);
+            remotes.retire(table, id);
         }
     }
 
@@ -624,6 +646,12 @@ impl Actors {
         let (Some(rigs), Some(table)) = (self.rigs(), &self.table) else { return Err(MorkResult::BadState) };
         let handle = *table.row_handles().get(row).ok_or(MorkResult::BadArgument)?;
         table.input_of(rigs, handle).map_err(MorkResult::from)
+    }
+
+    /// The body drawn for the actor of slot `id`.
+    #[cfg(any(test, feature = "test-inputs"))]
+    pub fn body_of(&self, id: u16) -> Option<MorkActorHandle> {
+        self.remotes.as_ref().and_then(|remotes| remotes.body_of(id))
     }
 
     /// The player's own actor in the table, as a scripted client tells its row from the others'.

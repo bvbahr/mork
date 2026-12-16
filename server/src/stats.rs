@@ -167,11 +167,20 @@ pub struct ServerStats {
     /// target already had (`HuntWord::perception_lights` counts both).
     pub world_light_floods: u64,
     pub world_light_reuses: u64,
-    /// The actors within a client's interest, and those it was told of, added up over every Actors
-    /// datagram the sim made, which are `actors_datagrams`.
+    /// The actors within a client's interest, and those in its told set, added up over every tick the sim told a
+    /// client of its actors, which are `actors_datagrams`: the tick's parts are `actors_parts`.
     pub actors_in_interest: u64,
     pub actors_told: u64,
     pub actors_datagrams: u64,
+    pub actors_parts: u64,
+    /// The actors within a client's interest and not in its told set, added up the same way: those the tick had no
+    /// room for, those overload kept out, and those shed.
+    pub actors_untold: u64,
+    /// Of those, the candidates no shedding could make room for, counted apart from those that wait for a tick
+    /// with room.
+    pub actors_exhausted: u64,
+    /// The actors overload took out of a told set, each a counted departure.
+    pub actors_shed: u64,
     /// Perception light evaluations skipped because an in-world chunk or column top of the
     /// target's light box was not held by residency.
     pub perception_unavailable: u64,
@@ -228,13 +237,29 @@ impl ServerStats {
     }
 }
 
-/// What the Actors datagrams were made of, added up: how many, the actors within each client's
-/// interest, and those the datagrams hold.
+/// What a tick of the actors told one client came to: the actors within its interest, those in its told set, the
+/// datagrams its parts were, those within the interest the set does not hold, of those the ones no shedding made
+/// room for, and those overload shed.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ActorsTold {
+    pub(crate) in_interest: usize,
+    pub(crate) told: usize,
+    pub(crate) parts: usize,
+    pub(crate) untold: usize,
+    pub(crate) exhausted: usize,
+    pub(crate) shed: usize,
+}
+
+/// What the ticks of actors were made of, added up: how many, and what each came to.
 #[derive(Clone, Copy, Debug, Default)]
 struct Tally {
     datagrams: u64,
     in_interest: u64,
     told: u64,
+    parts: u64,
+    untold: u64,
+    exhausted: u64,
+    shed: u64,
 }
 
 #[derive(Debug)]
@@ -461,13 +486,17 @@ impl Counters {
         counter.fetch_add(1, Relaxed);
     }
 
-    /// Counts an Actors datagram made of `in_interest` actors, `told` of which it holds.
-    /// The three totals move together under one lock, which only the sim thread takes to write and
-    /// a snapshot takes to read, so that a snapshot never holds a datagram without its actors.
-    pub(crate) fn actors_told(&self, in_interest: usize, told: usize) {
+    /// Counts a tick of actors told one client.
+    /// The totals move together under one lock, which only the sim thread takes to write and
+    /// a snapshot takes to read, so that a snapshot never holds a tick without its actors.
+    pub(crate) fn actors_told(&self, tick: ActorsTold) {
         let mut totals = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        totals.in_interest += in_interest as u64;
-        totals.told += told as u64;
+        totals.in_interest += tick.in_interest as u64;
+        totals.told += tick.told as u64;
+        totals.parts += tick.parts as u64;
+        totals.untold += tick.untold as u64;
+        totals.exhausted += tick.exhausted as u64;
+        totals.shed += tick.shed as u64;
         totals.datagrams += 1;
     }
 
@@ -618,6 +647,10 @@ impl Counters {
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_datagrams: told.datagrams,
+            actors_parts: told.parts,
+            actors_untold: told.untold,
+            actors_exhausted: told.exhausted,
+            actors_shed: told.shed,
             perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
@@ -775,7 +808,8 @@ mod tests {
             let (counters, done) = (counters.clone(), done.clone());
             std::thread::spawn(move || {
                 for _ in 0..200_000 {
-                    counters.actors_told(136, 31);
+                    let tick = ActorsTold { in_interest: 136, told: 31, parts: 2, untold: 105, exhausted: 4, shed: 3 };
+                    counters.actors_told(tick);
                 }
                 done.store(true, Relaxed);
             })
@@ -784,6 +818,10 @@ mod tests {
             let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());
             assert_eq!(stats.actors_in_interest, 136 * stats.actors_datagrams, "interest keeps pace with datagrams");
             assert_eq!(stats.actors_told, 31 * stats.actors_datagrams, "told keeps pace with datagrams");
+            assert_eq!(stats.actors_parts, 2 * stats.actors_datagrams, "parts keep pace with datagrams");
+            assert_eq!(stats.actors_untold, 105 * stats.actors_datagrams, "untold keeps pace with datagrams");
+            assert_eq!(stats.actors_exhausted, 4 * stats.actors_datagrams, "exhausted keeps pace with datagrams");
+            assert_eq!(stats.actors_shed, 3 * stats.actors_datagrams, "shed keeps pace with datagrams");
         }
         writer.join().expect("writer ends");
         let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());

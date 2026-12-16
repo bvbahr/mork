@@ -33,6 +33,8 @@ mod session;
 mod sim;
 pub mod stats;
 mod storage;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod told;
 
 pub use actors::{ActorHandle, SearchTally};
 pub use desk::{DespawnMobError, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};

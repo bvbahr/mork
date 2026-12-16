@@ -408,6 +408,16 @@ impl Replica {
         }
     }
 
+    /// The actor `id` was retired: the word that told of it came past its horizon from its last, so it is no
+    /// continuation of the actor the light was of, even where the slot's number and incarnation are the same
+    /// (the incarnation wraps). Its light is withdrawn, and the next `light_told` gives the new one its own.
+    pub fn retire_light(&mut self, id: u16) {
+        let held = self.tables.lights.iter().position(|slot| slot.actor.is_some_and(|held| held.id == id));
+        if let Some(at) = held {
+            self.withdraw_light(at);
+        }
+    }
+
     /// The slot for `actor`, one of the nearest: the one it holds, or a free one. An id let go and given to another
     /// withdraws the slot's tenancy first.
     fn light_slot_for(&mut self, actor: &LitActor) -> Option<usize> {
@@ -665,6 +675,12 @@ impl Replica {
     /// No slot is due a new light or a beam's box, or being lit.
     pub(super) fn lights_settled(&self) -> bool {
         self.tables.lights.iter().all(|slot| !slot.due && slot.job.is_none()) && self.beams_settled()
+    }
+
+    /// How many actors the light slot of actor `id` has held before it: a light given again to an actor retired is a
+    /// new tenancy, where one the actor kept is the same. `None` while the actor holds no slot.
+    pub fn light_tenancy(&self, id: u16) -> Option<u32> {
+        self.tables.lights.iter().find(|slot| slot.actor.is_some_and(|actor| actor.id == id)).map(|slot| slot.tenancy)
     }
 
     /// The actors holding a light slot, as `(id, incarnation)`, by slot.

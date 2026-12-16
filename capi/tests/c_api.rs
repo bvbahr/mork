@@ -80,9 +80,12 @@ fn text_of(text: &[c_char]) -> String {
     unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().expect("the core writes UTF-8").to_string()
 }
 
+/// The actor slots the stub servers announce: more than any actor id the tests tell of.
+const ANNOUNCED_ACTORS: u32 = 256;
+
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(shared())
+    MorkAnnouncement::of_this_build(shared()).with_actors(ANNOUNCED_ACTORS)
 }
 
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
