@@ -45,7 +45,10 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-The owner chose A as a trial and the clock-gap check now (sheet 2026-12-16-impaired-own-feel). A coder builds the trial lead (four extra ticks over today's lead, as measured, on a branch the owner plays; D-3DHMLFXBHQKGS7FD changes only once the owner settles a permanent rule) and checks whether the Tick message and the actors header are lost together. Then the owner's replay on the impaired demo, clean against trial.
+The owner plays the trial: the impaired demo with the client of set `horde-lead-trial` against the client of
+`demo-horde`, on one commit (D-3DHMLFXBHQKGS7FD changes only once the owner settles a permanent rule). The clock
+carriers share a packet; sending the Tick first (branch `task/impaired-own-feel-clock-carriers`) separates them, but
+the gaps go only if the server's congestion control changes with it: the owner's call.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -93,7 +96,8 @@ demo-horde run still had an 11 mm correction.
 recorded pose per run, versus none without downstream loss; lead + 4 left them as they were (33). If neither the Tick
 message nor the actors header advances the heard clock in time, no new stamp is made; with a steady lead, the next
 clock can advance the pose by two steps. The trace records calls that update the pose, not rendered frames or the
-camera eye. Independent delivery of the clock carriers remains to be checked.
+camera eye. The clock carriers share one packet and are lost together; delivered apart they are lost independently,
+and the gaps then follow the congestion control (below).
 
 **Mouse-look** uses local facing even when an input is skipped (`client/src/walk.c#walk_step`;
 `client/src/window_main.c#place_camera`; D-HR6SQVUPUB32GVK5). Scripted turning in place showed no positional
@@ -103,6 +107,49 @@ a previously shown prediction being corrected; whether that accounts for the per
 replay.
 
 The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corrected it to the text above.
+
+**The trial lead** is `input_lead_margin_ticks` in `client.json` (`content/local/client.ts`, 0 by default): ticks added
+to `lead_ticks` before the server's allowance cuts it. The set `horde-lead-trial` is `demo-horde` with 4. Headless
+client against a local server of `demo-horde`, the owner's link (50 ms and 2 % at each end, seeds `r1`/`r2` for round
+r), 1800 ticks (about 58 s after settling), pace 0.3 turning left; three rounds, runs interleaved with the clock-gap
+runs below, so the host's load was shared. Server stop counter for late inputs; corrections by the replay's counters:
+
+| client | round | inputs late | corrections > 1 cm | largest |
+|---|---|---|---|---|
+| margin 0 | 1 / 2 / 3 | 139 / 145 / 161 | 63 / 68 / 72 | 55 / 80 / 474 mm |
+| margin 4 | 1 / 2 / 3 | 16 / 4 / 5 | 8 / 0 / 1 | 117 / 4 / 11 mm |
+
+The late inputs on a clean link are 31–36 a run (above), so margin 4 leaves the loss-caused ones gone. Latency-only
+(no loss) is unchanged by the code path: the default of 0 reproduces `lead_ticks` bit for bit (tests below).
+
+**Do the clock carriers share a packet?** Yes. The sim queued the `Tick` datagram first in each client's outbox and
+the actors datagrams after it in one pass; the session task sends them in one synchronous loop, so quinn packs the
+small `Tick` and the actors header into one UDP packet (`datagrams.write` fills a packet while the next datagram
+fits), and the link conditioner and a real link lose the packet whole. A client trace of every datagram's arrival (not
+committed) over seven runs on the owner's link (the first, then the three rounds at each margin), ticks after
+settling: the `Tick` lost 32, 36, 34, 48, 27, 41 and 45 times, the actors header lost exactly as often, and every loss
+of one carrier a loss of both. In the first run the two arrived within 110 us of each other for all 1707 ticks. Gaps
+over 50 ms between advances of the heard clock (the newest tick of either carrier), per run of about 58 s: 39–59; of
+those, 27–47 are a tick lost on both carriers and 6–13 are other (a delivery that comes in bursts).
+
+**Delivered independently.** Sending the `Tick` as the tick begins, before its work (`announce_tick`, the branch
+`task/impaired-own-feel-clock-carriers`), puts the two in packets of their own, and the carriers are then lost
+independently: both lost 0–9 a run against 32–48. Per run, owner's link, three rounds each:
+
+| server | congestion control | gaps > 50 ms | of them a tick lost on both carriers |
+|---|---|---|---|
+| before | quinn's default (Cubic) | 43 / 39 / 59 (m0), 40 / 50 / 56 (m4) | 34 / 33 / 47, 27 / 41 / 44 |
+| the Tick sent first | Cubic | 35 / 56 / 46 (m0), 20 / 39 / 59 (m4) | 0 / 9 / 4, 4 / 1 / 3 |
+| before | BBR (probe, not committed) | 34 / 30 / 37 | 34 / 30 / 37 |
+| the Tick sent first | BBR (probe) | 0 / 6 / 2; 2 / 2 / 0 | 0 / 4 / 2; 2 / 2 / 0 |
+
+Sent first alone removes the coincident gaps but not the total, which stays at 20–59 a run: the other gaps rise from
+6–13 to 16–56. A reading that fits, tested only by the BBR rows: with twice the packets a run, twice as many are lost,
+each cuts Cubic's congestion window, and quinn holds datagrams back against it (a latency-only link shows no gap in
+either server, 0 in 4 runs). Under BBR, which does not cut its rate for a lost packet, the sent-first server leaves
+0–6. Only the two together remove the gaps; neither is a settled rule (no decision names the
+congestion control), so the transport change is for the owner. Corrections, late inputs and their maxima did not move
+with the carriers, only with the lead margin.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -123,7 +170,14 @@ The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corr
   with a continuously turning leg, recording actual RTT and lead, late arrivals, correction counts and maxima, replay
   work and fallbacks. Include full pace and the original key changes. The owner's judgement remains the acceptance
   test for feel.
-- [ ] - [ ] decision: when the owner settles a permanent input-lead rule, D-3DHMLFXBHQKGS7FD changes to name the rule and the content's `input_lead_margin_ticks` as its knob (or the margin leaves content for a derived rule); the trial lives in `client.json`, set `horde-lead-trial`
+- [ ] decision: when the owner settles a permanent input-lead rule, D-3DHMLFXBHQKGS7FD changes to name the rule and
+  `input_lead_margin_ticks` as its knob, or the margin leaves content for a derived rule; the trial lives in
+  `client.json` and the set `horde-lead-trial`
+- [ ] decision: the server's congestion control (quinn's default Cubic) and the Tick's own packet, decided together:
+  only both together removed the clock gaps on the owner's link (see the evidence); no decision names either
+- [ ] learning: quinn packs every datagram queued in one pass into one packet, so two datagrams of a tick fate-share
+  on a lossy link however separate their messages are; a datagram that must not be lost with another is sent apart
+  in time, and each extra packet is one more loss event for the congestion controller
 
 ## Log
 - 2026-12-16 initialized
@@ -132,3 +186,4 @@ The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corr
   for the owner, held for the ruling and the replay
 - 2026-12-16 owner (sheet 2026-12-16-impaired-own-feel): lead-remedy = trial-longer-lead; clock-gaps = now
 - 2026-12-16 trial lead built: client.json input_lead_margin_ticks (default 0), set horde-lead-trial at 4
+- 2026-12-16 clock carriers measured: one packet, lost together; sent apart (side branch) and with BBR the gaps go; trial lead measured at margin 0 and 4
