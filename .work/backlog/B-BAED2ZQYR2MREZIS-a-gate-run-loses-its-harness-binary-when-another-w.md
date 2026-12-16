@@ -2,15 +2,17 @@
 created: 2026-12-16
 ---
 
-# B-BAED2ZQYR2MREZIS A gate run loses its harness binary when another worktree rebuilds the shared build folder The suite's 'build linux' step ran, then scripts/env.sh:121 found no cargo/debug/mork-harness in /scratch/<user>/mork/<hash>/, and the test task failed before any test ran (the Tick+BBR merge gate, 2026-12-16). The Tick+BBR coder saw an unexplained 'task failed' the same day, and the integrate coder named the shared build folder as a race. Worktrees of one checkout share one build folder, so a build in one can replace or remove the other's binaries mid-run. It has blocked a game merge's gate twice in a day, which is the cost.
-
-Done when: a gate run's binaries cannot be replaced by another worktree's build while it runs (a folder per worktree, or a lock held for the run), and a merge gate run beside a worktree build passes.
+# B-BAED2ZQYR2MREZIS A gate run lost its harness binary; the cause is not yet diagnosed
 
 ## Why
-TODO: the need or problem, and who has it.
+The Tick+BBR merge gate (2026-12-16) failed before any test ran: the suite's 'build linux' step ran, then scripts/env.sh:121 reported "/scratch/…/cargo/debug/mork-harness: No such file or directory". The failure is real and it stopped a game merge's gate (impaired-own-feel, U-VIYWOGN7IFPCROXO). The cause is not known. The tick-and-BBR coder's unexplained 'task failed' the same day is not shown to be the same failure.
+
+An earlier version of this item blamed worktrees of one checkout sharing a build folder. That is not the configuration: `MORK_BUILD` is shared, but `MORK_OUT` is keyed by the checkout path (scripts/env.sh) and `CARGO_TARGET_DIR` derives from it, and the suite exports the built harness's absolute path for later calls (scripts/test.sh). A missing binary does not show which process removed it, or that another worktree resolved the same path.
 
 ## Done-when
-<!-- Optional. Write one observable outcome per line, starting each with "- ". -->
+- The cause of the missing `mork-harness` is identified from evidence: both runs' checkout roots, resolved `MORK_OUT`, Cargo target dir, harness path and checkout record, and the process that wrote or removed the binary.
+- The failure is reproduced beside a worktree build before any fix is chosen.
+- A concurrent build cannot invalidate a gate run, by whatever fix the diagnosis shows is needed (no further per-worktree folder is presumed).
 
 ## Notes
-TODO
+Pull rule: this takes the harness slot only when it blocks a game merge again, or main's CI shows it.

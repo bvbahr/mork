@@ -260,7 +260,11 @@ server sets it per connection (`TransportConfig::congestion_controller_factory`)
 Both changes are server content, `sending.congestion` (`cubic`, the default, or `bbr`) and `sending.tick_first`
 (`false`), and the set `horde-tick-bbr` is `demo-horde` with `bbr` and `true`. For the figures below the two alone
 were temporary sets (`demo-horde` with only `{sending: {tick_first: true}}` or only `{sending: {congestion: 'bbr'}}`;
-not committed). Method: the headless client against a local server of the set on the quiet measuring host (load 0.4
+not committed). These 40 runs are a diagnostic comparison, not a measured result: the suite's measuring host was
+used as a quiet machine, but the runs were not taken under the reference-machine deploy and validity protocol
+(D-P3OJF4OCK3VFPXCE), the trace and server were temporary, and the path was unconstrained and packetisation unseen.
+They are evidence for offering the playable trial, not a judged performance claim; a permanent transport change on
+performance grounds needs the reference-machine route first. Method: the headless client against a local server of the set on the quiet measuring host (load 0.4
 on 4 cores; the build host's load of 47 put 40 gaps over 50 ms on a clean link, so it could not be used), one run at a
 time, runs interleaved by round over the four sets; built from 06f0772e with a temporary trace (not committed: the
 client's datagram arrivals by tag, tick and part, the replay's corrections over 1 cm and stalls, the settle instant,
@@ -298,7 +302,7 @@ moved. Gaps over 100 ms between completed ticks of the told stream: 10 over the 
 (`connect-to-playable`, ms, impaired, five rounds): Cubic 5296-6580, the tick first under Cubic 5280-6824, BBR
 4315-4928, both 4529-5043; clean 2.85-3.10 s for all four.
 
-What the figures say, none of it a judgement of feel:
+What the diagnostic figures say, none of it a judgement of feel or a measured result:
 - The clock's gaps over 50 ms fall from 36-50 a minute to 0-2 only with both changes; each alone leaves them (BBR) or
   nearly double them (the tick first under Cubic). The mechanism is consistent with the figures, not proved: the early
   wake gives the transport the chance to send the tick in a packet of its own, which it need not do (the trace does
@@ -324,7 +328,8 @@ What the figures say, none of it a judgement of feel:
   behaves there is not known.
 
 **The suite's measured run** (Adding a test, item 5: the set `horde-tick-bbr` adds a content build and validation to
-the content and actor fixtures step). `mise run suite-measure` at 64d078a7 on the measuring host (3.3 % other CPU over
+the content and actor fixtures step). `mise run suite-measure` at 64d078a7, the branch's commit and not the merged main (969a461d, whose
+suite has no `integrate log` step and a different `integrate` step), on the measuring host (3.3 % other CPU over
 10 s, powersave governor): exit 0, "the suite took 146 s of its 151 s budget (measured)". Step lines, in seconds:
 content and actor fixtures 18, unpack assets 1, build harness 0, build rust tests 67, build linux 29, build asan 10,
 build ui analyzer 0, measurement glue 8, prune builds 2, wall check 0, integrate log 1, integrate 21, server ledger 0,
@@ -386,7 +391,7 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
 - [ ] process: the temporary trace of the measured run (datagram arrivals, replay corrections and stalls, the server's
   quinn path statistics every 100 ms) found the clock gaps and the congestion figures; the headless client prints no
   heard-clock gap or correction size itself, so a repeat rebuilds the trace
-- perf: measured the downlink cost of the tick first (about 41 % more packets under Cubic, 1.5 to 3 % more bytes) and
+- perf: compared (diagnostically, not a measured result) the downlink cost of the tick first (about 41 % more packets under Cubic, 1.5 to 3 % more bytes) and
   BBR's effect on the join's chunk streaming (faster); not done: a constrained or shared path, a loaded server, many
   clients (an 8-seat server raises its packets to each); the gaps are backlog above
 
@@ -416,10 +421,13 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
   26.5 % delayed in their own right; the longer lead absorbs the holes without removing them (Evidence)
 - 2026-12-16 tick-and-BBR trial built: server.json `sending` (congestion cubic|bbr, tick_first; both default off), set
   horde-tick-bbr
-- 2026-12-16 tick-and-BBR measured (40 headless runs, quiet host): the heard clock's gaps over 50 ms fall from 36-50 to
+- 2026-12-16 tick-and-BBR compared, diagnostic and not a measured result (40 headless runs, quiet host): the heard clock's gaps over 50 ms fall from 36-50 to
   0-2 a minute only with both changes; the tick first alone nearly doubles them under Cubic; corrections do not
   improve and median late inputs are higher in every variant (pace 0.3: 148 Cubic, 198, 176, 194; full pace: 143, 220,
   190, 159), too few rounds for a cause (Evidence)
 - 2026-12-16 review r1 (astra) fixes: late-input claims, packet wording, the sim test observes the early wake
-- 2026-12-16 the trial took a passing measured suite run at 64d078a7 (146 s of 151 s); step lines in Evidence
+- 2026-12-16 the trial took a passing measured suite run at 64d078a7 (146 s of 151 s, the branch commit's, not main's); step lines in Evidence
+- 2026-12-16 review 61 fixes: the early announcement's test now checks the lane's wake notification (before it checked
+  queue order only), the announcement comment says the carriers may share a packet, the 40 runs are labelled
+  diagnostic, and the 146 s suite figure is the branch commit 64d078a7's
 - 2026-12-16 the owner answered drive-calls/2026-12-16-lead-rule: adaptive (try adapting the extra lead to the link; today's default kept until it holds)

@@ -1484,8 +1484,8 @@ impl Sim {
 
     /// Puts this tick's number in each client's outbox and wakes its task, as the tick begins (`sending.tick_first`):
     /// the tick's work stands between it and what `tell` sends after, so that the transport may send the two in
-    /// packets of their own, which the link loses separately. Told together they share a packet, and the client's clock,
-    /// which either advances, waits on a tick whose one packet was lost (D-GYSU6IRHWRKW2AAF).
+    /// packets of their own, which the link loses separately. Told together they may share a packet, and the client's
+    /// clock, which either advances, waits on a tick whose one packet was lost (D-GYSU6IRHWRKW2AAF).
     fn announce_tick(&mut self, shared: &Shared, tick: u64) {
         let told = Datagram::of(&Message::Tick { tick });
         for (client, lane) in self.clients.iter().zip(&shared.lanes) {
@@ -4130,9 +4130,15 @@ mod tests {
         let mut builders = Builders::stepping_by(1, |content| content.sending.tick_first = true);
         let lane = &builders.shared.lanes[0];
         while lane.outbox.pop().is_some() {}
+        // A notification is held for the lane's task until it takes it: take what setup left, so that the one
+        // seen after the announcement is the announcement's own, ready before `tell` has queued anything.
+        let woken =
+            |lane: &Lane| pin!(lane.wake.notified()).poll(&mut Context::from_waker(Waker::noop())) == Poll::Ready(());
+        woken(lane);
         builders.tick += 1;
         let tick = builders.tick;
         builders.sim.announce_tick(&builders.shared, tick);
+        assert!(woken(lane), "announcing the tick wakes the lane's task to send it as the tick begins");
         let announced = lane.outbox.pop().expect("the tick is announced");
         assert_eq!(Message::decode(announced.as_slice()), Some(Message::Tick { tick }));
         assert!(lane.outbox.pop().is_none(), "nothing but the tick goes out as it begins");
