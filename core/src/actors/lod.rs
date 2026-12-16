@@ -13,7 +13,6 @@
 //! the content block and to fill it, so the two must place the same slices.
 
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 use super::arena::Arena;
 use super::glb::{Mesh, MorkActorVertex};
@@ -45,18 +44,38 @@ pub fn derive<'a>(arena: &Arena<'a>, mesh: &Mesh<'a>, keeps: &[f64]) -> Result<L
     let Some(parts) = Part::split(mesh) else {
         return Ok(Lods { levels: arena.slice(keeps.len(), *mesh)?, mixed_bone_faces: true });
     };
-    let levels = arena.collect(keeps.iter(), |&keep| level(arena, mesh, &parts, keep))?;
+    if keeps.is_empty() {
+        return Ok(Lods { levels: &[], mixed_bone_faces: false });
+    }
+    // Each part is clustered for all the shares together: the grids' results do not depend on the share asked for.
+    let pieces: Vec<Vec<Piece>> = parts
+        .iter()
+        .map(|part| match Welded::of(mesh, part) {
+            Some(welded) => welded.simplified(keeps),
+            None => keeps.iter().map(|_| None).collect(),
+        })
+        .zip(&parts)
+        .map(|(simplified, part)| {
+            simplified.into_iter().map(|piece| piece.unwrap_or_else(|| part.whole(mesh))).collect()
+        })
+        .collect();
+    let levels = arena.collect(0..keeps.len(), |level| {
+        let parts_at_level = pieces.iter().map(|part_pieces| &part_pieces[level]);
+        level_of(arena, mesh, parts_at_level)
+    })?;
     Ok(Lods { levels, mixed_bone_faces: false })
 }
 
-/// `mesh` with each of its parts at `keep` of its triangles, in bone order, placed in `arena`.
-fn level<'a>(arena: &Arena<'a>, mesh: &Mesh<'a>, parts: &[Part], keep: f64) -> Result<Mesh<'a>, LoadError> {
+/// `mesh` with each of its parts as `pieces` gives it, in bone order, placed in `arena`.
+fn level_of<'a, 'p>(
+    arena: &Arena<'a>,
+    mesh: &Mesh<'a>,
+    pieces: impl Iterator<Item = &'p Piece>,
+) -> Result<Mesh<'a>, LoadError> {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
-    for part in parts {
-        let piece =
-            Welded::of(mesh, part).and_then(|welded| welded.simplified(keep)).unwrap_or_else(|| part.whole(mesh));
+    for piece in pieces {
         let first = u32::try_from(vertices.len()).expect("the pieces before were counted");
-        vertices.extend(piece.vertices);
+        vertices.extend_from_slice(&piece.vertices);
         if u32::try_from(vertices.len()).is_err() {
             return Err(LoadError::Broken("a derived mesh has more vertices than a u32 counts".into()));
         }
@@ -203,21 +222,25 @@ impl<'m> Welded<'m> {
         Some(Self { mesh, part, positions, sources, corners, planes, areas, origin: low, side })
     }
 
-    /// The part at the most triangles up to `keep` of its own, as the best grid gives them; `None` when no grid
-    /// leaves any, or all leave more.
-    fn simplified(&self, keep: f64) -> Option<Piece> {
+    /// The part at each of `keeps`, in its order: the most triangles up to that share of its own, as the best grid
+    /// gives them, where the least grid wins a tie; `None` when no grid leaves any, or all leave more. The 64 grids are
+    /// evaluated once for all the shares; then one candidate is rebuilt for each share that has a best grid.
+    fn simplified(&self, keeps: &[f64]) -> Vec<Option<Piece>> {
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // a share of a triangle count, floored
-        let target = (keep * self.part.triangles.len() as f64).floor() as usize;
-        let mut best: Option<Candidate> = None;
+        let target = |keep: &f64| (keep * self.part.triangles.len() as f64).floor() as usize;
+        let targets: Vec<usize> = keeps.iter().map(target).collect();
+        // Each share's best so far: the grid and the triangles it leaves.
+        let mut best: Vec<Option<(u32, usize)>> = vec![None; targets.len()];
         for grid in 1..=MAX_GRID {
-            let candidate = self.candidate(grid);
-            let kept = candidate.survivors.len();
-            if (1..=target).contains(&kept) && best.as_ref().is_none_or(|best| kept > best.survivors.len()) {
-                best = Some(candidate);
+            let kept = self.candidate(grid).survivors.len();
+            for (target, best) in targets.iter().zip(&mut best) {
+                if (1..=*target).contains(&kept) && best.is_none_or(|(_, most)| kept > most) {
+                    *best = Some((grid, kept));
+                }
             }
         }
-        best.map(|best| self.piece(&best))
+        best.into_iter().map(|best| best.map(|(grid, _)| self.piece(&self.candidate(grid)))).collect()
     }
 
     /// The part clustered on a grid of `grid` cells along its longest side.
@@ -278,7 +301,7 @@ impl<'m> Welded<'m> {
     /// The source triangles whose corners fall in three cells and whose representatives span an area, of those that
     /// repeat the same cells in the same winding only the largest, or the first of equals.
     fn survivors(&self, cells: &[usize], representatives: &[usize]) -> Vec<usize> {
-        let mut kept: BTreeMap<[usize; 3], usize> = BTreeMap::new();
+        let mut spanning: Vec<([usize; 3], usize)> = Vec::new();
         for (triangle, corner) in self.corners.iter().enumerate() {
             let triangle_cells = corner.map(|at| cells[at]);
             let [a, b, c] = triangle_cells;
@@ -287,21 +310,19 @@ impl<'m> Welded<'m> {
             }
             let [p, q, r] = triangle_cells.map(|cell| self.positions[representatives[cell]]);
             let length = norm(cross(sub(q, p), sub(r, p)));
-            if !(length > 0.0 && length.is_finite()) {
-                continue;
-            }
-            match kept.entry(rotated_to_least(triangle_cells)) {
-                Entry::Vacant(slot) => {
-                    slot.insert(triangle);
-                }
-                Entry::Occupied(mut slot) => {
-                    if self.areas[triangle] > self.areas[*slot.get()] {
-                        slot.insert(triangle);
-                    }
-                }
+            if length > 0.0 && length.is_finite() {
+                spanning.push((rotated_to_least(triangle_cells), triangle));
             }
         }
-        let mut survivors: Vec<usize> = kept.into_values().collect();
+        // Triangles of the same cells are then together, in source order.
+        spanning.sort_unstable();
+        let mut survivors = Vec::new();
+        for same_cells in spanning.chunk_by(|(one, _), (other, _)| one == other) {
+            let largest = same_cells[1..].iter().fold(same_cells[0].1, |largest, &(_, triangle)| {
+                if self.areas[triangle] > self.areas[largest] { triangle } else { largest }
+            });
+            survivors.push(largest);
+        }
         survivors.sort_unstable();
         survivors
     }
@@ -514,7 +535,7 @@ mod tests {
                 "stopping at the first grid past the target loses: {counts:?}"
             );
             let grid = u32::try_from(first).expect("a small index") + 1;
-            let chosen = welded.simplified(0.9375).expect("a part this large reaches its share");
+            let chosen = welded.simplified(&[0.9375]).remove(0).expect("a part this large reaches its share");
             assert_eq!(chosen.triangles.len(), best, "{counts:?}");
             assert_eq!(chosen, welded.piece(&welded.candidate(grid)), "the smallest grid of the best count");
         });
@@ -694,6 +715,17 @@ mod tests {
             }
         }
         assert_eq!(derived(&vertices, &indices, &[]).expect("no levels asked").levels, vec![]);
+    }
+
+    #[test]
+    fn no_levels_asked_for_derive_none_and_still_report_a_face_across_bones() {
+        let (vertices, indices) = crooked_sheet(12);
+        let none = derived(&vertices, &indices, &[]).expect("derived");
+        assert_eq!(none, Derived { levels: vec![], mixed_bone_faces: false });
+        let mut across = vertices.clone();
+        across[0].bone = 1;
+        let across = derived(&across, &indices, &[]).expect("derived");
+        assert_eq!(across, Derived { levels: vec![], mixed_bone_faces: true });
     }
 
     #[test]
