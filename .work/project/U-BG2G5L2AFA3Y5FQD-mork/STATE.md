@@ -574,3 +574,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-15 milestone/vehicles (U-PCVPSGR2BQ3ZLP6E) opened and started, slice/ramps (U-QK36SQWLGL4C4XC2) created under it, on the owner's ramps sheet (gpc21:/opt/coding/share/mork/ramps/ramps.ask.json)
 - 2026-12-16 drive: told 2a (generational handle) and focus-release merged; owner's horde-and-backlog answers applied (4 decisions), follow-ups sheet raised; corner-grid and rejoin-stand started; told baseline and crowd-draw reworked after review
 - 2026-12-16 drive: crowd-draw 1 and told 1 (baseline) merged; told 3a and crowd-draw 2a designs started; rejoin-stand and corner-grid back from review for fixes; send-phase rule agreed (rev. 3)
+- 2026-12-16 drive: crowd-lod design merged (acd53ebe) and 2a coding started; told wire in third review round; settle-frame-runs started; send-phase rule rev 4; demo servers stopped
