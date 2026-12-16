@@ -34,8 +34,7 @@ mork-core's crate, deferred by the owner to B-VSGIVGFTQQNB42VU (2026-12-16).
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The opt-level question needs the suite's time at opt-level 1 (exp/build-speed-opt1, 20086ce5) beside opt-level 2
-(5e56c83e); a measured run needs MORK_SUITE_HOST, which this host lacks, so the owner is asked how to take it.
+CI on the branch and a review of the line-tables change, then merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -77,6 +76,13 @@ Variants, as cargo `--config` overrides on the same commit (wall / CPU):
 - Linker: not tried; rust-lld already links the test binaries, so mold or wild would replace a fast linker.
 - Cranelift: not tried; it needs a nightly toolchain, and would leave mork-core, the critical path, on LLVM at
   opt-level 2 or give up the speed D-RST3TMLDWCF77PJZ keeps.
+- Measured suite on the measuring host (other load 0.5 %), the owner's `MORK_SUITE_HOST` set 2026-12-16:
+  5e56c83e (opt-level 2, line tables) passed, the suite 114 s of its 151 s budget, the Rust tests 331 test-seconds.
+  20086ce5 (opt-level 1 in mork-core and mork-server, `exp/build-speed-opt1`, not for merge) failed: night's
+  `every_client_sees_the_glowstick_wielded_and_night_hunt` aborted on "the client joined before night, at tick 150",
+  the Rust tests took 630 test-seconds, and `world viewer` (65.4 s against 12.7 s, target 19.8) and `world crowd`
+  (53.7 s against 30.0 s, target 42) passed their pinned targets. opt-level 1 rejected; D-RST3TMLDWCF77PJZ stands.
+  The second run's builds reused the first's warm folder, so its build times are not compared.
 - CPU time moves with the host's load too (549 s at load 40, 411 s at load 18 for the same build), so comparisons
   here hold only for large differences.
 
@@ -90,9 +96,11 @@ Variants, as cargo `--config` overrides on the same commit (wall / CPU):
 - [ ] learning: stable Rust links x86_64 Linux binaries with rust-lld, so a faster linker gains little here
 - [ ] learning: mork-core's unit-test binary at opt-level 2 is the cold build's critical path (88 s of 117 s)
 - [ ] backlog: a shared compiler cache for dependencies across worktrees, if new worktrees' cold builds matter
-- [ ] process: the build host has no MORK_SUITE_HOST, so no measured suite run can be taken from it
+- [ ] learning: opt-level 1 in mork-core and mork-server doubles the Rust tests' time and fails night's join-before-night, so opt-level 2 is the floor D-RST3TMLDWCF77PJZ keeps
+- [ ] process: the build host had no MORK_SUITE_HOST and no CLAUDE.local.md naming the measuring host; the owner set it (deb15) on 2026-12-16
 
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
 - 2026-12-16 baseline and five variants measured; dev builds keep line tables only
+- 2026-12-16 measured suites on deb15: opt-level 1 rejected
