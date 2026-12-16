@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -101,3 +101,4 @@ Initialize: the design and plan await their review (one round, AGENTS.md's revie
 - 2026-12-16 initialized
 - 2026-12-16 purpose, scope, criteria, design and plan drafted for review
 - 2026-12-16 review round 1 (fix first) taken: transitions from movement's box, directed fields, residency in the tracer, the pursuit question gating 1b, the stair gate, tighter courses, one sizing description, a shorter tracer
+- 2026-12-16 phase initialize → execute
