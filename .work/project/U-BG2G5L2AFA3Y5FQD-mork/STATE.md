@@ -582,3 +582,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 milestone shared-world (U-BGHIMD6A7ESFRYR4) delivered and closed: all eleven criteria hold (its last Evidence); PLAN's slice 13 playable waived and largest-view (B-QQYOWTSUQFIPT4P3) deferred on the owner's word (sheet drive-calls/2026-12-15-horde-and-backlog, sw-unrun-slices = close-defer); horde is next
 - 2026-12-16 owner's answers on drive-calls/2026-12-16-followups applied: horde C3 yes (verdict in horde, build later; leaning toward predicting computer-controlled actors), slice 4's wall-climbing test kind dropped, bodies on game time keeping their items, one lifetime and one physical rule for every corpse; B-64H7VMQE23TACTO5 dropped for D-BAAAVMG4ECFKHPOK
 - 2026-12-16 drive: told 3c+3e merged (bc8b9984) after four astra rounds; crowd-draw 2b or told 4a next
+- 2026-12-16 drive: told 4a+4c merged (883a2e76) after seven astra rounds; 4d teleport snap started
