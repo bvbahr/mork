@@ -34,6 +34,8 @@ mork-core's crate, deferred by the owner to B-VSGIVGFTQQNB42VU (2026-12-16).
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The opt-level question needs the suite's time at opt-level 1 (exp/build-speed-opt1, 20086ce5) beside opt-level 2
+(5e56c83e); a measured run needs MORK_SUITE_HOST, which this host lacks, so the owner is asked how to take it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -68,6 +70,15 @@ Variants, as cargo `--config` overrides on the same commit (wall / CPU):
   `core/tests/crash_log.rs`) need only line tables, as release already has them.
 - opt-level: the cold build's time is there, but D-RST3TMLDWCF77PJZ rests on the suite's runtime, so it is judged
   with the suite's time beside the build's, and is the owner's call.
+- sccache (`RUSTC_WRAPPER`, a fresh cache, then a second fresh target folder): 0 % Rust hits of 144, as each
+  target folder's path differs; the cold builds' gain over the line-tables run (54 s and 50 s against 94 s) came from
+  a quieter host (load 18 to 25 against 40). Rejected: the dependencies are done 23 s into a cold build, before
+  mork-core starts, which bounds any cache's gain, and per-checkout target folders defeat it as configured.
+- Linker: not tried; rust-lld already links the test binaries, so mold or wild would replace a fast linker.
+- Cranelift: not tried; it needs a nightly toolchain, and would leave mork-core, the critical path, on LLVM at
+  opt-level 2 or give up the speed D-RST3TMLDWCF77PJZ keeps.
+- CPU time moves with the host's load too (549 s at load 40, 411 s at load 18 for the same build), so comparisons
+  here hold only for large differences.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -76,6 +87,10 @@ Variants, as cargo `--config` overrides on the same commit (wall / CPU):
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: stable Rust links x86_64 Linux binaries with rust-lld, so a faster linker gains little here
+- [ ] learning: mork-core's unit-test binary at opt-level 2 is the cold build's critical path (88 s of 117 s)
+- [ ] backlog: a shared compiler cache for dependencies across worktrees, if new worktrees' cold builds matter
+- [ ] process: the build host has no MORK_SUITE_HOST, so no measured suite run can be taken from it
 
 ## Log
 - 2026-12-16 initialized
