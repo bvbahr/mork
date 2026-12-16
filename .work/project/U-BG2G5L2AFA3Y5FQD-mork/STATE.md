@@ -593,3 +593,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: crowd-draw 2b merged c3ab8858, CI 49832218630; merge 2 of 3 since the review at 969c9675
 - 2026-12-16 drive: impaired-own-feel trial lead and clock-gap check started (owner's sheet answered)
 - 2026-12-16 drive: crowd-draw merged 2c2c7dd7, CI 49855396228; merge 3 of 3 since the review at 969c9675
+- 2026-12-16 review 59 (969c9675..93f38b9a): 0 Must, 3 Should, 3 Nit; report review-overarching-2026-12-16b.md on the shelf; D-NDLPFZEBKPAENHEZ and D-SQ2DTK2XMIEMFHXM raised to structural; findings go to a review59-fixes records merge; the count restarts here, merge 0 of 3 since the review at 93f38b9a
