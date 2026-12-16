@@ -7,6 +7,7 @@ read_if:
   - you upgrade, patch or replace Quinn
 refs:
   - core/src/net/socket.rs#endpoint_on
+  - server/tests/allocation.rs#steady_ticks_allocate_nothing_on_the_sim_and_generation_threads
 ---
 
 # D-BAAAVMG4ECFKHPOK Quinn's endpoint event queue and draining connections stay unmeasured until a problem shows
@@ -21,4 +22,4 @@ No measurement of it is planned. Patching Quinn to cap the queue, limiting incom
 Game-facing work comes first (owner, 2026-12-15), which holds new measurement work, and no excessive memory use has been seen.
 
 ## Consequences
-Quinn's endpoint queue is a third-party allocation exception (D-PSG42SGCEEZ762OS) left unmeasured on the owner's word. Where the queue sits in Quinn's source is on B-64H7VMQE23TACTO5 in git (`dev-proc dig B-64H7VMQE23TACTO5`), and the options for a fix are on the sheet.
+Quinn remains part of the measured network-runtime exception (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7). The owner dropped separate measurement of the endpoint queue and draining connections, not the existing network-worker regression checks. Where the queue sits in Quinn's source is on B-64H7VMQE23TACTO5 in git (`dev-proc dig B-64H7VMQE23TACTO5`), and the options for a fix are on the sheet.
