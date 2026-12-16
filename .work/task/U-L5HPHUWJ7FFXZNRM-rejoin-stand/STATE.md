@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -49,10 +49,11 @@ A character re-enters walking at every join (D-O6BDOCIVQ4Z5N5CU), where it was l
 - Module test `actors::tests::a_character_left_inside_blocks_rejoins_standing_on_its_column`: a clear one is unchanged, one inside a slab stands on the slab's top, clear, upright, facing as it did, and one in a column of rock from the world's bottom to its top is held as left.
 - Module test `actors::tests::a_character_left_in_a_roof_over_excavated_ground_stands_on_the_floor_dug_out`: a roof at the world's top over ground dug out below the seed's top; a new spawn finds none there, the rejoin stands on the dug-out floor.
 - Scenario phase `rejoin_inside_the_wall_and_stand_on_its_column` in `server/tests/scenarios/walk.rs` (no new server, so no `servers.txt` entry): the player flies into the wall in noclip, leaves, rejoins and is told walking, grounded, on the wall's top in its column with its box clear; it walks off to the near floor. With the placement stubbed out the phase fails at the player's y inside the wall.
+- Merged as d346d8ce after astra's review and re-review (merge); merged suite passed (162 s of 151, host loaded, unjudged). D-O6BDOCIVQ4Z5N5CU's Consequences amended.
 
 ## Harvest
-- [ ] decision: D-O6BDOCIVQ4Z5N5CU's consequence (a player left in noclip inside blocks returns held fast) no longer holds; finalize amends it or records the stand at the join
-- [ ] perf: the join reads the box's voxels once and scans the column only when they overlap; a whole-column search through deep rock descends about a voxel a step, bounded by the world's height and made at a join only, so no gap
+- [x] decision: D-O6BDOCIVQ4Z5N5CU's consequence (a player left in noclip inside blocks returns held fast) no longer holds; finalize amends it or records the stand at the join
+- [x] perf: the join reads the box's voxels once and scans the column only when they overlap; a whole-column search through deep rock descends about a voxel a step, bounded by the world's height and made at a join only, so no gap
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -64,3 +65,4 @@ A character re-enters walking at every join (D-O6BDOCIVQ4Z5N5CU), where it was l
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
 - 2026-12-16 a join inside solid blocks stands the character on its column (`rejoin_state`), with a module test and a scenario phase
+- 2026-12-16 phase execute → finalize
