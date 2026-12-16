@@ -9,6 +9,7 @@ read_if:
 refs:
   - core/src/held.rs#Held
   - core/src/protocol.rs#HeldIntent
+  - core/src/protocol.rs#ACTORS_HEADER_BYTES
   - server/src/pilot.rs#relocate
   - server/src/sim.rs#place
 ---
@@ -19,15 +20,15 @@ refs:
 A replay starts from the server's post-step state of the own actor and steps the inputs not yet applied. To give the server's result it must also know what the pilot does on the ticks no input covers, and when the server has put the player somewhere new (a join, a relocation, a respawn), so that inputs made for the old place are not replayed onto the new one.
 
 ## Decision
-- Each actors frame carries the pilot's held intent after the step (two axes, jump, descend, and the steps left before it turns neutral); one rule, `Held`, is what both the pilot and the replay do with no input.
-- Each actors frame carries a placement generation, every input echoes the generation it was made for, and the server drops an input of an older one whole; one restart transition seats, places and faces a player.
+- Each tick's part zero (the actors header) carries the pilot's held intent after the step (two axes, jump, descend, and the steps left before it turns neutral); one rule, `Held`, is what both the pilot and the replay do with no input.
+- Part zero also carries a placement generation, every input echoes the generation it was made for, and the server drops an input of an older one whole; one restart transition seats, places and faces a player.
 
 ## Why
 - A stalled server keeps one pose through many ticks, so the age of the last acknowledgement does not tell how often the pilot held or went quiet, and a held jump cannot be read back from velocity.
 - The actor's incarnation tells a new actor in an old slot, not the same actor moved; it has five bits (D-WVI7RZ4E2DOVIKAN) and changes on no relocation.
 - A distance threshold misses a turn in place and takes a loss or a ledge for a teleport.
-- The eight bytes per datagram this costs fit the ceiling exactly (a full snapshot is 1150 of 1150 bytes); per actor they would not.
+- The eight bytes this costs ride part zero's header alone, once a tick, where per actor they would cost every part's capacity and the told budget.
 
 ## Consequences
-- The datagram has no slack left; the next field per frame or per actor needs its own decision against L-LV4XWVD3MPHJB3NI.
+- Part zero's capacity is what its header leaves; since the told wire (D-PLHL4VJV6T22U665) a later field is judged against the current protocol bounds (L-LV4XWVD3MPHJB3NI), not a single datagram's floor, and a field more in the header costs part zero alone.
 - A session that has used every generation ends rather than reusing one.

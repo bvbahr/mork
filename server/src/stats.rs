@@ -168,10 +168,10 @@ pub struct ServerStats {
     pub world_light_floods: u64,
     pub world_light_reuses: u64,
     /// The actors within a client's interest, and those in its told set, added up over every tick the sim told a
-    /// client of its actors, which are `actors_datagrams`: the tick's parts are `actors_parts`.
+    /// client of its actors, which are `actors_client_ticks`: the datagrams those ticks took are `actors_parts`.
     pub actors_in_interest: u64,
     pub actors_told: u64,
-    pub actors_datagrams: u64,
+    pub actors_client_ticks: u64,
     pub actors_parts: u64,
     /// The actors within a client's interest and not in its told set, added up the same way: those the tick had no
     /// room for, those overload kept out, and those shed.
@@ -242,7 +242,7 @@ impl ServerStats {
         writeln!(
             f,
             "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {}",
-            self.actors_datagrams,
+            self.actors_client_ticks,
             self.actors_parts,
             self.actors_in_interest,
             self.actors_told,
@@ -254,7 +254,7 @@ impl ServerStats {
 }
 
 /// What a tick of the actors told one client came to: the actors within its interest, those in its told set, the
-/// datagrams its parts were, those within the interest the set does not hold, of those the ones no shedding made
+/// parts (datagrams) it took, those within the interest the set does not hold, of those the ones no shedding made
 /// room for, and those overload shed.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ActorsTold {
@@ -266,10 +266,10 @@ pub(crate) struct ActorsTold {
     pub(crate) shed: usize,
 }
 
-/// What the ticks of actors were made of, added up: how many, and what each came to.
+/// What the ticks of actors were made of, added up: how many client ticks, and what each came to.
 #[derive(Clone, Copy, Debug, Default)]
 struct Tally {
-    datagrams: u64,
+    client_ticks: u64,
     in_interest: u64,
     told: u64,
     parts: u64,
@@ -513,7 +513,7 @@ impl Counters {
         totals.untold += tick.untold as u64;
         totals.exhausted += tick.exhausted as u64;
         totals.shed += tick.shed as u64;
-        totals.datagrams += 1;
+        totals.client_ticks += 1;
     }
 
     pub(crate) fn perception_unavailable(&self) {
@@ -662,7 +662,7 @@ impl Counters {
             world_light_reuses: self.world_light_reuses.load(Relaxed),
             actors_in_interest: told.in_interest,
             actors_told: told.told,
-            actors_datagrams: told.datagrams,
+            actors_client_ticks: told.client_ticks,
             actors_parts: told.parts,
             actors_untold: told.untold,
             actors_exhausted: told.exhausted,
@@ -818,7 +818,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_snapshot_of_the_actors_told_holds_every_datagram_with_its_actors() {
+    fn a_snapshot_of_the_actors_told_holds_every_client_tick_with_its_actors() {
         let counters = Arc::new(Counters::default());
         let done = Arc::new(AtomicBool::new(false));
         let writer = {
@@ -833,17 +833,21 @@ mod tests {
         };
         while !done.load(Relaxed) {
             let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());
-            assert_eq!(stats.actors_in_interest, 136 * stats.actors_datagrams, "interest keeps pace with datagrams");
-            assert_eq!(stats.actors_told, 31 * stats.actors_datagrams, "told keeps pace with datagrams");
-            assert_eq!(stats.actors_parts, 2 * stats.actors_datagrams, "parts keep pace with datagrams");
-            assert_eq!(stats.actors_untold, 105 * stats.actors_datagrams, "untold keeps pace with datagrams");
-            assert_eq!(stats.actors_exhausted, 4 * stats.actors_datagrams, "exhausted keeps pace with datagrams");
-            assert_eq!(stats.actors_shed, 3 * stats.actors_datagrams, "shed keeps pace with datagrams");
+            assert_eq!(
+                stats.actors_in_interest,
+                136 * stats.actors_client_ticks,
+                "interest keeps pace with client ticks"
+            );
+            assert_eq!(stats.actors_told, 31 * stats.actors_client_ticks, "told keeps pace with client ticks");
+            assert_eq!(stats.actors_parts, 2 * stats.actors_client_ticks, "parts keep pace with client ticks");
+            assert_eq!(stats.actors_untold, 105 * stats.actors_client_ticks, "untold keeps pace with client ticks");
+            assert_eq!(stats.actors_exhausted, 4 * stats.actors_client_ticks, "exhausted keeps pace with client ticks");
+            assert_eq!(stats.actors_shed, 3 * stats.actors_client_ticks, "shed keeps pace with client ticks");
         }
         writer.join().expect("writer ends");
         let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());
         assert_eq!(
-            (stats.actors_datagrams, stats.actors_in_interest, stats.actors_told),
+            (stats.actors_client_ticks, stats.actors_in_interest, stats.actors_told),
             (200_000, 27_200_000, 6_200_000)
         );
     }

@@ -55,7 +55,7 @@ Records it is held to (DESIGN.md weighs each):
 ## Next
 No child is open; task 4 (admins) waits for a server that needs it. To finalize the slice:
 1. Criterion 2's shots: the window UI scenario under a content set that drops or reorders a tool, beside the base set's (a task, or the lead's own small change).
-2. Noclip on the demo server for the owner's play: its feel, speeds 20/12/60 and key N, and lift or stay when it is left inside a wall (default stay; a lift is a backlog item). Their word goes in Evidence; B-W362CNPYXLJNOCTV (a character that rejoins inside blocks) is the owner's call beside it.
+2. Noclip on the demo server for the owner's play: its feel, speeds 20/12/60 and key N, and lift or stay when it is left inside a wall (default stay; a lift is a backlog item). Their word goes in Evidence. A character that rejoins inside blocks is settled: the owner ruled it (2026-12-15) and `rejoin_state` implements it (D-O6BDOCIVQ4Z5N5CU); only the feel of leaving noclip during play is pending.
 3. The tracer note and direction review the lead owes (B-JDMRHNF6XDQ5YYTL).
 4. Then verify the six criteria, harvest (the perf line with figures, the crowd run's margin among them), and close.
 

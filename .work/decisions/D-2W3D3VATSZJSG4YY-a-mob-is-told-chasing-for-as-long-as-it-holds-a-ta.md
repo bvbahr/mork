@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - you change when a mob's chase stance is shown
@@ -7,6 +8,8 @@ read_if:
 refs:
   - server/src/sim.rs#step_mob
   - core/src/protocol.rs#CHASE_FLAG
+  - server/src/sim.rs#tell
+  - capi/src/remotes.rs#Remotes
 ---
 
 # D-2W3D3VATSZJSG4YY A mob is told chasing for as long as it holds a target

@@ -601,11 +601,11 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
     let before = server.stats();
     pump_ticks(clients, SPAN_TICKS, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
     let after = server.stats();
-    let (datagrams, parts) =
-        (after.actors_datagrams - before.actors_datagrams, after.actors_parts - before.actors_parts);
+    let (client_ticks, parts) =
+        (after.actors_client_ticks - before.actors_client_ticks, after.actors_parts - before.actors_parts);
     assert!(
-        datagrams > 0 && parts > datagrams,
-        "{datagrams} datagrams of actors took {parts} parts, none of them several: {} mobs, {} within interest and {} told",
+        client_ticks > 0 && parts > client_ticks,
+        "{client_ticks} client ticks of actors took {parts} parts, none of them several: {} mobs, {} within interest and {} told",
         crowd.len(),
         after.actors_in_interest - before.actors_in_interest,
         after.actors_told - before.actors_told

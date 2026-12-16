@@ -1,7 +1,7 @@
 //! The light slots (D-KVS3DS6QHWFJRKUP): one for each of the lit actors of the told set nearest the
 //! player's eye, up to the slots there are, which holds the light its body stands in and, while it
 //! wields an item that gives light, the grid of that light around its eye. The rest of the told
-//! set take the slotless fallback (D-PLHL4VJV6T22U665). Who holds a slot follows the told set, not
+//! set take the slotless fallback (D-KVS3DS6QHWFJRKUP). Who holds a slot follows the told set, not
 //! a frame or a word: the slots are reconciled against the set as it stands (`Replica::light_told`),
 //! so an actor holds one while it is among the nearest of the set, whatever parts and ticks say
 //! nothing of it, and gives it up when it leaves the set or others come nearer. A slot is lit by a

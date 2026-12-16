@@ -10,7 +10,8 @@ use mork_core::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, POOLED_EDG
 
 use crate::settings::srgb;
 
-/// The light slots a session holds: one for each actor a frame of the server can tell of.
+/// The light slots a session holds: the nearest lit actors of the told set hold them, the rest of the
+/// set take the slotless fallback (D-KVS3DS6QHWFJRKUP).
 pub const MORK_LIGHT_SLOTS: u32 = 31;
 /// The side of a carried light's grid in voxels, its source at the centre.
 pub const MORK_CARRIED_GRID_SIDE: u32 = 29;

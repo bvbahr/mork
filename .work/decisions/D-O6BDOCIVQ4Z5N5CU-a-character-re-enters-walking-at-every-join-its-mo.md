@@ -1,11 +1,14 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - changing what a character keeps between sessions
   - a grant that changes while players are away
 refs:
   - server/src/characters.rs#state
+  - server/src/actors.rs#rejoin_state
+  - server/src/sim.rs#admit
 ---
 
 # D-O6BDOCIVQ4Z5N5CU A character re-enters walking at every join; its movement mode is not kept

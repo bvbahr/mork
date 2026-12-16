@@ -18,7 +18,7 @@ success_criteria:
 # slice/told
 
 ## Purpose
-Milestone horde's slice 1, the frontier's tracer for criterion 4: two players follow a horde of more than 31 server zombies and see every one of them, within the 500 kbit/s steady downlink. Today a client is told at most the nearest 31 actors a tick in one datagram that every consumer takes as the whole set, so the horde cannot be seen at all.
+Milestone horde's slice 1, the frontier's tracer for criterion 4: two players follow a horde of more than 31 server zombies and see every one of them, within the 500 kbit/s steady downlink. Before this slice a client was told at most the nearest 31 actors a tick in one datagram that every consumer took as the whole set, so the horde could not be seen at all; the slice's baseline, not the code now (see Evidence).
 
 ## Scope
 In:
@@ -41,7 +41,7 @@ Out:
 
 ## Context & constraints
 - **Design:** the milestone's DESIGN.md (Replication, Expiry and ordering, Each consumer changes with the wire) is this slice's design; the wire's own decision record (step 3) settles the format of parts, departures and priorities. PLAN.md here orders the work.
-- **Already true:** the milestone's DESIGN.md, What exists, lists the code each step changes: `Interest::select` keeps the nearest 31, `Sim::tell` sends one `Actors` datagram a tick, every consumer takes it as the whole set, and the replica's `tell_light` panics past its slots.
+- **Already true at the start (the pre-told baseline):** the milestone's DESIGN.md, What exists, listed the code each step changes: `Interest::select` kept the nearest 31, `Sim::tell` sent one `Actors` datagram a tick, every consumer took it as the whole set, and the replica's `tell_light` panicked past its slots. Now `Interest::rank`, `Sender::plan` (`server/src/told.rs`), `Told` (`capi/src/told.rs`) and `Replica::light_told` replace them.
 - **Must stay true:**
   - the cornerstones: per-build determinism (D-276Z5EFVMZJ73CIW); static allocation sized from declared capacities, each enlarged table's footprint stated at freeze and held by zero-allocation tests (D-PSG42SGCEEZ762OS); the authoritative server, whose clients never write table actors (D-B55FU43Y54ZJ5EEM, D-SMS3YQGY5HXLLELU); mechanisms in the engine with counts, K, L and the byte budget in content (D-3POLEMZNRYHNLS6C);
   - the actor record has no spare byte (L-LV4XWVD3MPHJB3NI, D-WVI7RZ4E2DOVIKAN);
@@ -54,7 +54,7 @@ Out:
   - B-AKJYSKDQR6PKSYQO (Origin, below): its replication half; the stepping half is slice 5's.
   - B-DB445PHF25GQVI2G: the server adopts the generational handle (`server/src/actors.rs#ActorHandle`, as `core/src/actors/table.rs` has) for actors, hunt targets, desk calls and wander streams, and the wire keeps the slot as its id (owner, 2026-12-08; overarching reviews 43 and 46 found it a defect on main); done in step 2a.
   - B-NOR756USZ5J22677: another actor's blend eases a teleport; only a gap past `MAX_MOVE_METRES` (now `core/src/actors/position.rs`) goes there at once (`capi/src/remotes.rs#Remotes::advance`), unlike the own actor's step lag, which a teleport ends; done in step 4d.
-  - B-YPZKNWQ6F4WOIWVI, its remote half: `capi/src/remotes.rs#Remotes` keeps a `Vec<Remote>` found by linear search outside the session block.
+  - B-YPZKNWQ6F4WOIWVI, its remote half: at the start `capi/src/remotes.rs#Remotes` kept a `Vec<Remote>` found by linear search outside the session block; 4c put it in the session block.
   - B-2A7BOWBMRMBGMAOP, its steady downlink half: the busiest of eight full-view players over settled phases, join excluded, held to 500 kbit/s in `world.steady`, and D-CBCY4M2MH23FPM7A amended.
 - **Edit bursts:** the owner's link-1m ruling also sets the edit-burst limit. The 2026-12-15 backlog cull moved B-JSYFN2YQEJG2PN7A's batching half into B-2A7BOWBMRMBGMAOP and dropped B-JSKIPV35F4COEEVF, so the burst criteria now live in B-2A7BOWBMRMBGMAOP, not in the two items the milestone's STATE and PLAN name.
 
@@ -65,8 +65,8 @@ Promoted from backlog: B-AKJYSKDQR6PKSYQO Scale non-player actor stepping and re
 The zombie tracer steps and replicates mobs. The horde still needs activity tiers outside player-held ground and replication that fits the actor datagram.
 
 ### Notes
-- Replication sends every actor's full state every tick, at most `protocol::MAX_ACTORS` a datagram, already at its assert's floor with no room for another actor byte (L-LV4XWVD3MPHJB3NI); that cannot carry a horde.
-- Prerequisites: B-DB445PHF25GQVI2G (wrapping wire identities for actors) and B-2A7BOWBMRMBGMAOP (per-player bandwidth budget held in a test) land first; both say before mobs scale.
+- Baseline, before the slice: replication sent every actor's full state every tick, at most `protocol::MAX_ACTORS` a datagram, already at its assert's floor with no room for another actor byte (L-LV4XWVD3MPHJB3NI, since amended); that could not carry a horde.
+- Prerequisites (the first absorbed whole, the second's steady downlink half absorbed; see the 2026-12-15 log): B-DB445PHF25GQVI2G (wrapping wire identities for actors) and B-2A7BOWBMRMBGMAOP (per-player bandwidth budget held in a test) land first; both say before mobs scale.
 
 
 ## Next
@@ -96,7 +96,7 @@ Step 5's direction review runs through astra, then step 5 is ticked and step 6 (
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: once 4a's parts land, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding: a field more on the actor record costs told budget, not one datagram's floor; amend or retire them then
+- [x] learning: once 4a's parts land, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding: a field more on the actor record costs told budget, not one datagram's floor; amend or retire them then
 - [ ] backlog: the per-tick `Tick` datagram (59 B a tick with transport, 14 kbit/s) says nothing part 0 of `Actors` does not, once a client has an actor; drop or fold it if the downlink needs room
 - [ ] backlog: placement's near-actor flag, (b) in DESIGN.md, only with a proved geometric envelope, a conservative fallback and the owner's approval to narrow the criterion; only if the impaired demo shows the window rule withholding too often
 - [ ] decision: D-PLHL4VJV6T22U665 is accepted (after five review rounds); nothing to record

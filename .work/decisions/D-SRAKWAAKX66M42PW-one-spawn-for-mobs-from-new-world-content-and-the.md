@@ -10,6 +10,7 @@ refs:
   - server/src/sim.rs#spawn_content_mobs
   - server/src/desk.rs#SpawnMobError
   - server/src/desk.rs#DespawnMobError
+  - server/src/actors.rs#ActorHandle
   - core/src/content/server.rs#mob_room
   - core/src/content/server.rs#resolve_mob_spawns
 ---
@@ -20,10 +21,10 @@ refs:
 A new world needs its zombie, and a scenario phase needs a mob where and when it starts and gone after, so the shared world's other phases measure what they did before. D-REPCQO4RHZF3I3F3 has content place mobs only in a new world.
 
 ## Decision
-`Sim::spawn_mob` is the one way a mob is stood. Its callers are server content's keyed `world.mobs`, in sorted-key order, and the operator desk. The desk's spawn and removal keep the desk's queue and budget, return typed errors, and remove only a mob whose id and incarnation both match. Mobs hold at most `capacity.actors` less `capacity.players` slots.
+`Sim::spawn_mob` is the one way a mob is stood. Its callers are server content's keyed `world.mobs`, in sorted-key order, and the operator desk. The desk's spawn and removal keep the desk's queue and budget, return typed errors, and remove only a mob whose handle (slot and generation) matches. Mobs hold at most `capacity.actors` less `capacity.players` slots.
 
 ## Why
-One path means content spawns and test spawns stand a mob by the same search. A keyed map is what D-KXNRJ3JUHPPXMNEZ asks of entries a patch can target, and sorted keys are a deterministic order. Matching the incarnation keeps a stale handle from removing the slot's new occupant until the incarnation wraps (B-DB445PHF25GQVI2G), and refusing players means the desk can never unseat one. The room bound means a mob never takes the place a joining player needs.
+One path means content spawns and test spawns stand a mob by the same search. A keyed map is what D-KXNRJ3JUHPPXMNEZ asks of entries a patch can target, and sorted keys are a deterministic order. Matching the full generation of the handle keeps a stale handle from removing the slot's new occupant; the wire's five-bit incarnation is only a projection of it and is not this guard (D-WVI7RZ4E2DOVIKAN). And refusing players means the desk can never unseat one. The room bound means a mob never takes the place a joining player needs.
 
 ## Consequences
 A game spawn rule (B-P4QVZO3FSG7XQSKZ) and any further spawner go through the same spawn and the same room. Only hunters can be spawned until B-IVCEKS322SZIR4NZ lifts it.

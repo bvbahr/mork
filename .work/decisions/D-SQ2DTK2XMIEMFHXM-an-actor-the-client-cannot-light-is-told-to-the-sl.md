@@ -11,7 +11,7 @@ refs:
 # D-SQ2DTK2XMIEMFHXM An actor the client cannot light is told to the slots as unlit
 
 ## Context
-The client's light slots hold a carried light per lit actor of the told set, reconciled against the set as it stands. An actor of a kind the client's content lacks, or whose body or eye leaves the world, has no light the client can compute.
+The client's light slots hold a carried light for the lit actors of the told set nearest the eye, as many as there are slots (D-KVS3DS6QHWFJRKUP), reconciled against the set as it stands. An actor of a kind the client's content lacks, or whose body or eye leaves the world, has no light the client can compute.
 
 ## Decision
 Such an actor counts as unlit in the reconciliation, so a slot it held is withdrawn, rather than left as it was.

@@ -839,7 +839,7 @@ impl<'a> Crowd<'a> {
     /// The players pace among the horde for `ticks`, and the figures of the hunt over them are
     /// reported under `name`: the hunters holding a target and the mobs stalled, how many lights of
     /// targets were flooded and how many reused the world light they had, and what a client's
-    /// actors datagram was made of, the actors within its interest and those it was told.
+    /// tick of actors was made of, the actors within its interest, those it was told and the parts it took.
     pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
         let before = self.server.stats();
         let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
@@ -855,7 +855,7 @@ impl<'a> Crowd<'a> {
         let after = self.server.stats();
         let counted = after.ticks - before.ticks;
         let (hunting, stalled) = (after.mobs_hunting - before.mobs_hunting, after.mobs_stalled - before.mobs_stalled);
-        let datagrams = after.actors_datagrams - before.actors_datagrams;
+        let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
         let in_interest = after.actors_in_interest - before.actors_in_interest;
         let told = after.actors_told - before.actors_told;
         report(&format!("{name}.hunters.active"), format!("{:.1}", per(hunting, counted)), "hunters");
@@ -863,17 +863,17 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
         report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
-        report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, datagrams)), "actors");
-        report(&format!("{name}.interest.told"), format!("{:.1}", per(told, datagrams)), "actors");
+        report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, client_ticks)), "actors");
+        report(&format!("{name}.interest.told"), format!("{:.1}", per(told, client_ticks)), "actors");
         let untold = after.actors_untold - before.actors_untold;
-        report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, datagrams)), "actors");
+        report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, client_ticks)), "actors");
         let parts = after.actors_parts - before.actors_parts;
-        report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, datagrams)), "datagrams");
+        report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
-        checks.check(name, datagrams > 0, || "no client was told of any actors".to_owned());
-        checks.check(name, in_interest >= datagrams * (hunters + players), || {
-            format!("{in_interest} actors within {datagrams} datagrams' interest, fewer than {hunters} hunters and {players} players each")
+        checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
+        checks.check(name, in_interest >= client_ticks * (hunters + players), || {
+            format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
         });
         // The told wire: the content's budget holds this horde, so overload left nobody out and shed nobody, and a
         // client heard each told actor within the floor interval, those past the every-tick ones in their class's turn.

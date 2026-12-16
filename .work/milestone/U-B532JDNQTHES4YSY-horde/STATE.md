@@ -55,7 +55,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
   - The client draws actors as one instanced draw per kind from a bone palette, composed by the core's composer, which is held to skelly-assets' fixtures.
   - The `actors` trial measures a client-only crowd of one kind (bogling) on the reference machine. 128 actors is the working frame reference, and that single kind's GPU share held at 256 (D-NDLPFZEBKPAENHEZ).
   - DESIGN.md lists what exists, with its code.
-- **Not yet true, and binding on the plan:**
+- **Not yet true at the pre-told baseline (plan drafted 2026-12-15), and binding on it; slice/told has since replaced the told-at-most-31 and 16-remotes lines with `Interest::rank`, `Sender::plan`, `Told` and the session-block `Remotes`:**
   - A client is told at most 31 actors a tick, the nearest, in one datagram that every consumer takes as the whole set. Its actor record has no spare byte (L-LV4XWVD3MPHJB3NI), and the C API fixes 31 light slots.
   - The shipped server holds 16 actors and the client 16 remotes.
   - The sim holds ground only within 16 m of players, so a mob farther away freezes.
