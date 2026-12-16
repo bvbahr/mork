@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -71,7 +71,7 @@ drive slot is free, after the game-facing units ahead of it.
 
 
 ## Next
-Review round 2, then the lead's criterion 3.
+Finalize: harvest, then close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -81,6 +81,7 @@ Review round 2, then the lead's criterion 3.
 - review round 2 fixed (6 items): exact one-insertion diff for a pending or completed log commit, whole record forms and a start-anchored reset, direct agent-* worktrees kept as NUL-safe arrays, origin revalidated before pruning and logging, --no-renames -z classification; each with a fixture in integrate-test.sh / integrate-log-test.sh; suite 112 s of 151 (unmeasured).
 - round 3: pending recovery needs a successful extraction, a nonempty checkpoint line and no mode change; the reset is one anchored form (review n: or review n (from..to): ...; the count restarts here, merge 0 of 3 since the review at to); the exact insertion must lie in ## Log, pending and completed; tests for each
 - round 4: a failed git diff --summary refuses the pending change (stubbed git, pending-summary); the prose-only log fixture is restored
+- criterion 3: the code merge 222b6112 integrated by the command itself (main CI 49859778122 green, sizes 67.2/274.7 MB, branch and build folder pruned, log 'merge 1 of 3 since the review at 93f38b9a', a507ad09); the records merge a9a45785 (review 59 fixes) integrated as '(records)' with no CI or sizes (5c65b6b0). It kept task/review59-fixes because the conflict-resolved squash's tree differs from the branch merge, as designed; the branch was removed by hand after its files were checked equal on main
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -89,7 +90,10 @@ Review round 2, then the lead's criterion 3.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: integrate prunes a branch only when its merge is proved by tree, so a conflict-resolved squash keeps the branch for the lead to remove → D-2WDMCXIM4XU4YTE6
+- [x] backlog: integrate leaves the harness's worktree-agent-<id> branch of a pruned agent worktree → B-O3COAKVNM4HHQ4AX
 
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 phase execute → finalize
