@@ -18,12 +18,18 @@ B-W4TQ5CVEYA62KRNH asked when to settle permadeath against respawn and whether a
 - Death is permanent: a character that dies is gone.
 - The player comes back as a new character, a freshie, in a freshie zone. A world has one or more, placed by content.
 - A dead character's body is world state. It stays while its chunk is held for a player; once no player holds its chunk, it stays 10 minutes more and then goes. The 10 minutes are a content value.
-- Provisional, awaiting the owner (drive-calls/2026-12-16-followups): the clock the 10 minutes run on, whether the body keeps the character's items, and whether a zombie's corpse follows the same lifetime.
+- The 10 minutes run in game time (owner, 2026-12-16, drive-calls/2026-12-16-followups, death-clock = game-time).
+- The body keeps the character's items until it is looted or goes (death-inventory = keeps, 2026-12-16).
+- Every corpse, a zombie's included, follows this lifetime (corpse-lifetime = same, 2026-12-16).
 
 ## Why
 - The player goes on in the shared world while the character ends: the freshie start is a new character, not the old one restored.
 - Freshie zones give every new start a known place chosen by the world's content, not wherever the last character fell.
 - A body never vanishes while a player can be near it. The bound after that keeps bodies nobody is near from filling the save.
+- Game time is every world clock's (D-ACRGUUGY43XFEXGW), so a body's time stops with the server and a restart neither drops nor renews it.
+- A body that keeps the items is something worth going back for, and a risk to whoever loots it.
+- One lifetime for every corpse keeps one rule: a mound of zombie corpses (D-5QXBUJ72AO4XZ4JQ) stands as long as any body does.
 
 ## Consequences
 - The character record (D-PGXHPDFUMPM7NPDX) ends at death and a new one starts at the respawn.
+- The 10 minutes are game minutes, so a body nobody holds goes after 10 / GameTimeFactor real minutes.

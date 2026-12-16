@@ -1,0 +1,24 @@
+---
+status: accepted
+date: 2026-12-16
+read_if:
+  - you see the server's memory grow under network load
+  - you prepare a public server
+  - you upgrade, patch or replace Quinn
+refs:
+  - core/src/net/socket.rs#endpoint_on
+---
+
+# D-BAAAVMG4ECFKHPOK Quinn's endpoint event queue and draining connections stay unmeasured until a problem shows
+
+## Context
+Quinn queues endpoint-to-connection events on an unbounded channel before flow control, and a closed connection can keep transport state after its serving task lets go of its place; mork's own limits bound neither fully (B-64H7VMQE23TACTO5, dropped with this decision). The owner had asked on 2026-12-13 to measure Quinn's memory before deciding whether to change the transport.
+
+## Decision
+No measurement of it is planned. Patching Quinn to cap the queue, limiting incoming packet rates in front of it, or changing the transport is reconsidered only if a problem appears (owner, 2026-12-16, drive-calls/2026-12-16-followups, bl-64h7-quinn = drop-measurement).
+
+## Why
+Game-facing work comes first (owner, 2026-12-15), which holds new measurement work, and no excessive memory use has been seen.
+
+## Consequences
+Quinn's endpoint queue is a third-party allocation exception (D-PSG42SGCEEZ762OS) left unmeasured on the owner's word. Where the queue sits in Quinn's source is on B-64H7VMQE23TACTO5 in git (`dev-proc dig B-64H7VMQE23TACTO5`), and the options for a fix are on the sheet.

@@ -174,9 +174,9 @@ Done when:
 - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder edges per body class.
 
 Settled by the owner: zombie_1 climbs neither ladders nor walls, and players climb ladders (the original scope).
-Provisional, awaiting the owner (drive-calls/2026-12-16-followups): dropping the test kind the plan promised would
-prove wall climbing either way. Until the owner answers, this slice builds no wall climbing, and the test kind
-stays owed if the answer keeps it. Vaulting comes later (B-5KNTTHYPVXJ4CNQU).
+The wall-climbing test kind the plan promised is dropped (owner, 2026-12-16, drive-calls/2026-12-16-followups,
+horde-ladder-slice = drop-test): this slice tests that players climb and zombies cannot follow, and builds no wall
+climbing, since no kind climbs walls until vaulting comes (B-5KNTTHYPVXJ4CNQU).
 
 ## 5. tiers: 512 live actors within the tick, and the scale gates [3; 2, 4 at scale]
 
@@ -229,8 +229,8 @@ need more than easing.
 
 Done when, under rtt-100 with slice 1's horde:
 - **Held items.** Switching a held item is measured against an immediate-feedback baseline: the latency a player sees, with its tail.
-- **Other actors.** Their shown positions are compared, time-aligned, with the server's, by refresh class (every tick, and at the maximum age), with the tail, against the current easing.
-- **Verdict.** A decision records it. A verdict for predicting other actors reverses D-ZCXI4AUT53R6AEKI and is the owner's call before any unit opens. Any other work it calls for is a backlog item.
+- **Other actors.** Their shown positions are compared, time-aligned, with the server's, by refresh class (every tick, and at the maximum age) and by controller (mobs, and other players), with the tail, against the current easing.
+- **Verdict.** A decision records it. The owner leans toward predicting computer-controlled actors (C3, 2026-12-16), so the verdict says for mobs what a client would predict them from, and how that keeps what the secret seed drives, a mob's wander included, underivable by a client (D-FM5HROUS7T3JWQNK). A verdict for predicting other actors reverses D-ZCXI4AUT53R6AEKI and is the owner's call before any unit opens. Any other work it calls for is a backlog item.
 
 ## 8. horde-night: two players against a horde at night [1, all]
 
@@ -247,7 +247,8 @@ blocker.
 
 ## Owner calls
 
-The owner answered every call but C3 on 2026-12-15 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json).
+The owner answered every call but C3 on 2026-12-15 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json), and
+C3 and the follow-ups on 2026-12-16 (sheet drive-calls/2026-12-16-followups).
 Each call below states its answer, then what it gates.
 
 **Settled, for the record.** Criterion 1's "instanced GPU skinning" was reworded to D-BRIC4XEFD4VCJ7SO's instanced
@@ -255,7 +256,7 @@ rigid bones, which that decision specifies.
 
 **Confirmations:**
 - **C2. Hordes move on an empty server.** *Answered yes:* deadvox's abstract hordes move while a server runs, with or without players, and never while it is stopped. D-ACRGUUGY43XFEXGW settles the clock; D-JVZKFAZKHJMQBQBJ allowed it, and deadvox now requires it. *Gates:* slice 6.
-- **C3. Horde records the prediction verdict only.** *Open:* asked again (drive-calls/2026-12-16-followups). Building it is a later unit. The original milestone criterion asks only to decide from measurements whether prediction widens, and the owner's ruling of 2026-12-04 left only that to horde.
+- **C3. Horde records the prediction verdict only.** *Answered yes* (2026-12-16, horde-c3-prediction): horde measures and decides, and building it is a later unit. The owner added: "i think prediction of computer controlled actors makes better sense than not to predict them", which slice 7's verdict weighs. *Gates:* slice 7. The original milestone criterion asks only to decide from measurements whether prediction widens, and the owner's ruling of 2026-12-04 left only that to horde.
 
 **Calls.**
 1. **Scale targets.** *Answered:* 256 in view, 512 live and 2,048 abstract, targets and not measured capacity. *Why:* 256 is the most the single-kind GPU share held, and is "hundreds". 512 leaves the tiers room beyond view, and abstract hordes are records. *Gates:* the judged runs of slices 2, 5 and 6, not their building.
@@ -286,12 +287,12 @@ rigid bones, which that decision specifies.
 
    *Gates:* slice 6's design.
 6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note is slice 3's stair-block work. *Gates:* slice 3.
-7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Zombie corpses have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; corpses come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. Provisional, awaiting the owner (drive-calls/2026-12-16-followups): dropping the wall-climbing test kind, and whether player corpses are solid too. *Gates:* slice 4.
+7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Zombie corpses have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; corpses come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. On 2026-12-16 the owner dropped the wall-climbing test kind (horde-ladder-slice = drop-test), made player corpses solid ground too (corpse-collision = same) and put every corpse on one lifetime (corpse-lifetime = same, D-HQ4LCC5R2F3YULII). *Gates:* slice 4.
 8. **Bashing.** *Answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
 9. **Actors against actors.** *Answered:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
 10. **Owner play.** *Answered:* the owner's play is slice 1's and slice 8's done-when, not a fifth criterion. *Why:* it keeps the milestone's four intents while still closing on play.
 11. **Where hordes come from.** *Answered:* horde adds seeded regional hordes from content at world creation (density per region, from the secret seed). Night risers and per-player spawning stay in survival-loop. *Why:* abstract hordes need a source in a real world, and this is the smallest spawn rule that serves the criterion. *Gates:* slice 6.
-12. **A gate on predicting other actors.** *Answered:* slice 7 may recommend predicting other actors, but adopting it reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling before any unit opens. *Why:* a settled call is the owner's to reopen. *Gates:* any unit after slice 7.
+12. **A gate on predicting other actors.** *Answered:* slice 7 may recommend predicting other actors, but adopting it reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling before any unit opens. The owner leans toward predicting computer-controlled actors (C3, 2026-12-16); the reversal is still ruled on slice 7's verdict. *Why:* a settled call is the owner's to reopen. *Gates:* any unit after slice 7.
 
 **Delegated, not asked:** how LOD meshes are derived. Deriving them deterministically from the pinned meshes is
 engineering within the asset contract. The owner judges the look in play, and is asked only before a request to
