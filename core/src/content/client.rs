@@ -214,11 +214,6 @@ impl ClientWorldContent {
         Ok(())
     }
 
-    /// The shares of the full mesh's triangles the derived levels keep, nearest level first.
-    pub fn actor_lod_keeps(&self) -> Vec<f64> {
-        self.actor_lod.iter().map(|level| level.keeps).collect()
-    }
-
     /// The levels are few, start farther out each, and keep a share of the triangles that falls.
     fn validate_actor_lod(&self) -> Result<(), String> {
         between("the levels of world.actor_lod", self.actor_lod.len(), 0, MAX_ACTOR_LOD_LEVELS)?;
@@ -976,9 +971,9 @@ mod tests {
                 world: ClientWorldContent { actor_lod: levels.to_vec(), ..base.world.clone() },
                 ..base.clone()
             };
-            content.validate().map(|()| content.world.actor_lod_keeps())
+            content.validate().map(|()| content.world.actor_lod)
         };
-        assert_eq!(leveled(&[level(20, 0.5), level(35, 0.25)]), Ok(vec![0.5, 0.25]));
+        assert_eq!(leveled(&[level(20, 0.5), level(35, 0.25)]), Ok(vec![level(20, 0.5), level(35, 0.25)]));
         assert_eq!(leveled(&[]), Ok(vec![]), "a client may draw every kind whole");
         let refused = |levels: &[ActorLodLevel]| leveled(levels).expect_err("refused");
         assert!(refused(&[level(35, 0.5), level(20, 0.25)]).contains("from_m 20 does not grow"));

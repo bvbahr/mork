@@ -11,7 +11,8 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* Draws the actors as one instanced draw per kind: each kind's static mesh, every vertex moved
+/* Draws the actors as one instanced draw per kind and level of detail that has any actor: the
+   kind's static mesh at the level the core picked for the actor by its distance, every vertex moved
    rigidly by its bone's transform from the core's palette, which lives in an RGBA32F texture with
    one row per actor and three texels per bone, placed relative to the camera. GL only for now: the
    shaders are GLSL. */
@@ -35,15 +36,22 @@ typedef struct ActorLightLevels {
     float block;
 } ActorLightLevels;
 
+/* The GPU buffers the renderer holds at most: a vertex and an index buffer for each kind's mesh at each
+   level, then the placements and the lights. */
+constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 2;
+
 typedef struct ActorsRenderer {
     sg_pipeline actor_pipeline;
     ActorLighting lighting;
-    sg_buffer vertices[MORK_MAX_ACTOR_KINDS];
-    sg_buffer indices[MORK_MAX_ACTOR_KINDS];
-    uint32_t index_counts[MORK_MAX_ACTOR_KINDS];
+    /* Each kind's mesh at each of its levels, level 0 the whole mesh. */
+    sg_buffer vertices[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
+    sg_buffer indices[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
+    uint32_t vertex_counts[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
+    uint32_t index_counts[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
     /* Each kind's bones, which every drawn actor of it poses. */
     uint32_t bones[MORK_MAX_ACTOR_KINDS];
     uint32_t kind_count;
+    uint32_t level_count;
     sg_image palette;
     sg_view palette_view;
     sg_sampler nearest;
@@ -52,8 +60,8 @@ typedef struct ActorsRenderer {
     sg_buffer lights;
     ActorLightLevels *light_levels;
     uint32_t capacity;
-    /* Each kind's rows as last uploaded: what is drawn, until the next upload. */
-    MorkKindRange drawn[MORK_MAX_ACTOR_KINDS];
+    /* Each kind's rows at each level as last uploaded: what is drawn, until the next upload. */
+    MorkKindRange drawn[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
 } ActorsRenderer;
 
 /* Whether the graphics backend in use is one the renderer has shaders for. */
@@ -76,12 +84,16 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                         const BeamUniforms *beamed);
 
-/* The load last uploaded: the actors drawn, in all and of each kind, the triangles their meshes hold,
-   and the bones posed. */
+/* The load last uploaded: the actors drawn, in all, of each kind and at each level, the vertices and
+   triangles their meshes hold, the instanced draws (the kinds and levels that have an actor) and the
+   bones posed. */
 typedef struct ActorsLoad {
     uint64_t actors;
     uint64_t by_kind[MORK_MAX_ACTOR_KINDS];
+    uint64_t by_level[MORK_MAX_ACTOR_LEVELS];
+    uint64_t vertices;
     uint64_t triangles;
+    uint64_t draws;
     uint64_t bones;
 } ActorsLoad;
 

@@ -17,7 +17,7 @@ use mork_core::actors::manifest::KindFiles;
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::LoadError;
-use mork_core::actors::rigs::{Kind, Rigs};
+use mork_core::actors::rigs::Rigs;
 use mork_core::actors::stamp::Stamp;
 #[cfg(any(test, feature = "test-inputs"))]
 use mork_core::actors::table::MorkActorHandle;
@@ -25,8 +25,8 @@ use mork_core::actors::table::{ActorError, FirstPerson, MorkActorMesh, MorkActor
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
-    CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
-    WieldedLights,
+    ActorLodLevel, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable,
+    SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
@@ -49,11 +49,15 @@ use crate::told::ToldActor;
 pub const MORK_FLOATS_PER_BONE: u32 = 12;
 /// The most actor kinds content may name, which a renderer sizes its per-kind state by.
 pub const MORK_MAX_ACTOR_KINDS: usize = 64;
+/// The most meshes a kind is drawn by: its own and the levels derived from it, which a renderer sizes its per-level
+/// state by.
+pub const MORK_MAX_ACTOR_LEVELS: usize = 4;
 /// `MorkContent::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
 /// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
 pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLOATS_PER_BONE);
 const _: () = assert!(MORK_MAX_ACTOR_KINDS == mork_core::content::MORK_MAX_ACTOR_KINDS);
+const _: () = assert!(MORK_MAX_ACTOR_LEVELS == mork_core::content::MAX_ACTOR_LOD_LEVELS + 1);
 
 /// The content a client runs, as the content block holds it and C reads it
 /// (`mork_core_content`): what the shared content and the client's references in it become.
@@ -171,14 +175,14 @@ pub struct ContentSource<'a> {
 }
 
 /// The content as read for placing: the shared content and the cache entry it came from, the
-/// client's references in it, the most its block may take, the share of its triangles each level of an actor's mesh
-/// keeps (`world.actor_lod`), and the kinds' files when an asset folder is given.
+/// client's references in it, the most its block may take, the levels an actor's mesh is drawn at
+/// (`world.actor_lod`), and the kinds' files when an asset folder is given.
 struct ContentFiles {
     shared: SharedContent,
     origin: ContentOrigin,
     references: ClientReferences,
     budget_bytes: usize,
-    lod_keeps: Vec<f64>,
+    lods: Vec<ActorLodLevel>,
     kinds: Option<Vec<KindFiles>>,
 }
 
@@ -200,7 +204,7 @@ impl ContentFiles {
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
-        Ok(Self { shared, origin, references, budget_bytes, lod_keeps: client.world.actor_lod_keeps(), kinds })
+        Ok(Self { shared, origin, references, budget_bytes, lods: client.world.actor_lod, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -209,7 +213,7 @@ impl ContentFiles {
         let content = arena.place(MorkContent::of(&self.shared, &self.references))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
-        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds, &self.lod_keeps)).transpose()?;
+        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds, &self.lods)).transpose()?;
         Ok(Held { content, day, lights, rigs, origin: self.origin })
     }
 
@@ -470,11 +474,18 @@ impl Actors {
         }
     }
 
-    /// The kinds held, and kind `kind`'s mesh, valid while the content is held; an error when the
+    /// Kind `kind`'s mesh at level `level`, valid while the content is held; an error when the
     /// content was loaded without its kinds.
-    pub fn mesh(&self, kind: u32) -> Result<MorkActorMesh, MorkResult> {
+    pub fn mesh(&self, kind: u32, level: u32) -> Result<MorkActorMesh, MorkResult> {
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
-        rigs.kinds.get(kind as usize).map(Kind::mesh_view).ok_or(MorkResult::BadArgument)
+        let kind = rigs.kinds.get(kind as usize).ok_or(MorkResult::BadArgument)?;
+        kind.mesh_view(level as usize).ok_or(MorkResult::BadArgument)
+    }
+
+    /// The meshes each kind is drawn by: its own and one for each level `world.actor_lod` derives.
+    pub fn level_count(&self) -> Result<u32, MorkResult> {
+        let rigs = self.rigs().ok_or(MorkResult::BadState)?;
+        Ok(u32::try_from(rigs.levels()).expect("the content bounds the levels"))
     }
 
     pub fn kind_count(&self) -> Result<u32, MorkResult> {

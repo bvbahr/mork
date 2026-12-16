@@ -36,6 +36,9 @@ typedef struct TerrainLight {
     float colours[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 
+/* The GPU buffers the mirror holds: quads, headers and drawn runs, each with its staging buffer. */
+constexpr int TERRAIN_GPU_BUFFERS = 6;
+
 typedef struct TerrainRenderer {
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
        written to and copied from. */

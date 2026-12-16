@@ -18,7 +18,7 @@ use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
 use mork_core::build::BuildKind;
-use mork_core::content::SharedContent;
+use mork_core::content::{ActorLodLevel, SharedContent};
 use mork_core::thread_cpu;
 use mork_test_support::wall::percentile;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -156,7 +156,7 @@ fn palette_is_the_composer_in_f32() {
     let mut worst = 0f64;
     for _ in 0..40 {
         table.pump(&rigs, 1.0 / 30.0, FAR, None).expect("pumped");
-        for (kind, range) in table.kind_ranges().iter().enumerate() {
+        for (kind, range) in table.ranges().iter().enumerate() {
             let figure = &rigs.kinds[kind].figure;
             for row in range.first_row as usize..(range.first_row + range.rows) as usize {
                 let input = table.input_of(&rigs, table.row_handles()[row]).expect("a live actor");
@@ -188,8 +188,8 @@ fn rows_are_grouped_by_kind_and_placed_from_the_camera() {
     let camera = FAR.moved([-3.0, 1.7, -40.0]).expect("a short move");
     table.pump(&rigs, 0.0, camera, None).expect("pumped");
     assert_eq!(table.rows(), 30);
-    assert_eq!(table.kind_ranges().iter().map(|r| r.rows).sum::<u32>(), 30);
-    for (kind, range) in table.kind_ranges().iter().enumerate() {
+    assert_eq!(table.ranges().iter().map(|r| r.rows).sum::<u32>(), 30);
+    for (kind, range) in table.ranges().iter().enumerate() {
         for row in range.first_row as usize..(range.first_row + range.rows) as usize {
             let n = handles.iter().position(|h| *h == table.row_handles()[row]).expect("a spawned actor");
             assert_eq!(n % 3, kind);
@@ -258,7 +258,7 @@ fn pumped_as_walked(
     let rows: Vec<_> = walked.iter().map(|&(handle, _)| handle).collect();
     assert_eq!(table.row_handles(), rows, "{case}: the rows' actors");
     let mut first_row = 0;
-    for (kind, range) in table.kind_ranges().iter().enumerate() {
+    for (kind, range) in table.ranges().iter().enumerate() {
         let rows = u32::try_from(walked.iter().filter(|&&(_, of)| of as usize == kind).count()).expect("small");
         assert_eq!((range.first_row, range.rows), (first_row, rows), "{case}: kind {kind}'s rows");
         first_row += rows;
@@ -625,9 +625,101 @@ fn loading_the_kinds_leaves_the_heap_as_it_found_it() {
     let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
     let before = thread_live_bytes();
     let arena = block.arena();
-    Rigs::load(&arena, &files, &[0.5, 0.25]).expect("the kinds load");
+    let levels = [ActorLodLevel { from_m: 20, keeps: 0.5 }, ActorLodLevel { from_m: 35, keeps: 0.25 }];
+    Rigs::load(&arena, &files, &levels).expect("the kinds load");
     drop(arena);
     assert_eq!(thread_live_bytes() - before, 0, "bytes a content load left on the heap");
+}
+
+/// An actor is drawn by the level its distance from the camera gives: each of every kind's levels starts at its
+/// distance exactly, whichever way the actor lies from the camera, the rows are ordered by kind and then level, and
+/// each occupied pair is one range of rows, emptied when its actors move to another level.
+#[test]
+fn an_actor_is_drawn_by_the_level_its_distance_gives_and_each_pair_is_one_range() {
+    // Offsets from the camera and the level each gives: the edges along Z, then along the other axes and between them,
+    // which a distance counted along one axis alone would place wrong.
+    const BANDS: [([f32; 3], usize); 12] = [
+        ([0.0, 0.0, 0.0], 0),
+        ([0.0, 0.0, 19.99], 0),
+        ([0.0, 0.0, 20.0], 1),
+        ([0.0, 0.0, 34.99], 1),
+        ([0.0, 0.0, 35.0], 2),
+        ([0.0, 0.0, 300.0], 2),
+        ([20.0, 0.0, 0.0], 1),
+        ([0.0, -35.0, 0.0], 2),
+        ([14.1, 14.1, 0.0], 0),
+        ([14.15, 14.15, 0.0], 1),
+        ([11.5, 11.5, 11.5], 0),
+        ([20.0, 20.0, 20.0], 1),
+    ];
+    let levels = [ActorLodLevel { from_m: 20, keeps: 0.5 }, ActorLodLevel { from_m: 35, keeps: 0.25 }];
+    let files = files();
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &levels).expect("the kinds load"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &levels).expect("the kinds fit what was measured");
+    let (kinds, level_count) = (rigs.kinds.len(), rigs.levels());
+    assert_eq!(level_count, 3, "the whole mesh and the two levels");
+    let mut table_block = OwnedBlock::new(Table::footprint(64, &rigs).expect("measured"));
+    let mut table = Table::new(&table_block.arena(), 64, &rigs, 1).expect("the table fits what was measured");
+    // One actor of each kind in each band, spawned band by band, and what each is drawn as.
+    let mut spawned = Vec::new();
+    for (offset, level) in BANDS {
+        for kind in 0..kinds {
+            assert!(!rigs.kinds[kind].lods.mixed_bone_faces, "the base kinds' parts are told apart");
+            let at = FAR.moved(offset).expect("a short move");
+            let handle = table.spawn(&rigs, u32::try_from(kind).expect("a kind number"), 7, at, 0.0).expect("room");
+            spawned.push((handle, kind, level));
+        }
+    }
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let view = table.view();
+    assert_eq!((view.kind_count as usize, view.level_count as usize), (kinds, level_count));
+    assert_eq!(table.ranges().len(), kinds * level_count, "a range for each pair, occupied or not");
+    assert_drawn_by_pair(&table, level_count, &spawned);
+    // The farthest actors come to the camera: their levels' ranges empty, the nearest level's grow, and the rest of
+    // the rows move up to follow.
+    for (handle, _, level) in &mut spawned {
+        if *level == 2 {
+            table.place(*handle, FAR).expect("a live actor");
+            *level = 0;
+        }
+    }
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    assert_drawn_by_pair(&table, level_count, &spawned);
+    assert!(
+        (0..kinds).all(|kind| table.ranges()[kind * level_count + 2].rows == 0),
+        "nothing is left at the farthest level"
+    );
+    for kind in rigs.kinds {
+        let triangles: Vec<_> =
+            (0..level_count).map(|level| kind.mesh_view(level).expect("a level").index_count).collect();
+        assert!(
+            triangles.windows(2).all(|pair| pair[1] < pair[0]),
+            "{}: each level is coarser: {triangles:?}",
+            kind.name
+        );
+        assert!(kind.mesh_view(level_count).is_none(), "{}: no level past the last", kind.name);
+    }
+}
+
+/// Checks that the table's ranges are one for each kind and level in that order, each over exactly the rows of the
+/// actors `spawned` (handle, kind, level) says are drawn there, the ranges following one another without a gap.
+fn assert_drawn_by_pair(table: &Table<'_>, level_count: usize, spawned: &[(MorkActorHandle, usize, usize)]) {
+    let mut first_row = 0;
+    for (at, range) in table.ranges().iter().enumerate() {
+        let (kind, level) = (at / level_count, at % level_count);
+        let wanted: Vec<_> = spawned
+            .iter()
+            .filter(|&&(_, of_kind, of_level)| (of_kind, of_level) == (kind, level))
+            .map(|&(handle, ..)| handle)
+            .collect();
+        assert_eq!(range.rows as usize, wanted.len(), "kind {kind} level {level}: its actors");
+        assert_eq!(range.first_row, first_row, "kind {kind} level {level}: ordered by kind, then level");
+        let rows = range.first_row as usize..(range.first_row + range.rows) as usize;
+        let mut drawn: Vec<_> = rows.map(|row| table.row_handles()[row]).collect();
+        drawn.sort_by_key(|handle| wanted.iter().position(|other| other == handle));
+        assert_eq!(drawn, wanted, "kind {kind} level {level}");
+        first_row += range.rows;
+    }
 }
 
 #[test]

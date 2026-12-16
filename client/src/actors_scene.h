@@ -72,8 +72,9 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                        const BeamUniforms *beamed);
 
-/* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, then
-   `actors: kind <k> drawn <n>` for each kind with any drawn, when the scene has started. */
+/* Prints the load the last upload drew, as `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws,
+   <b> bones`, then `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each
+   level with any drawn, when the scene has started. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

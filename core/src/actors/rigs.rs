@@ -13,7 +13,7 @@ use super::glb::Mesh;
 use super::lod::{self, Lods};
 use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
-use crate::content::within;
+use crate::content::{ActorLodLevel, within};
 
 /// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
 /// most bones (`Rigs::max_bones`).
@@ -57,6 +57,9 @@ pub struct Rigs<'a> {
     pub max_bones: usize,
     /// The largest rig's extent boxes, which the ground fit's scratch is sized for.
     pub max_extents: usize,
+    /// The distance in metres from which an actor is drawn at each level beyond the first, nearest first: one for
+    /// each level every kind's `lods` holds.
+    lod_from_m: &'a [f64],
 }
 
 impl<'a> Kind<'a> {
@@ -107,21 +110,40 @@ impl<'a> Kind<'a> {
 }
 
 impl Rigs<'_> {
-    /// The bytes `load` places for `files` and `lod_keeps`, as they are now.
-    pub fn footprint(files: &[KindFiles], lod_keeps: &[f64]) -> Result<usize, LoadError> {
-        Arena::measure(|arena| Rigs::load(arena, files, lod_keeps).map(drop))
+    /// The bytes `load` places for `files` and `lods`, as they are now.
+    pub fn footprint(files: &[KindFiles], lods: &[ActorLodLevel]) -> Result<usize, LoadError> {
+        Arena::measure(|arena| Rigs::load(arena, files, lods).map(drop))
+    }
+
+    /// The meshes each kind is drawn by: its own, then one for each level of `load`'s `lods`.
+    pub const fn levels(&self) -> usize {
+        self.lod_from_m.len() + 1
+    }
+
+    /// The level an actor of kind `kind` is drawn at when it stands `offset` metres from the eye: the last level
+    /// whose distance it has reached, or the first, for a kind whose mesh cannot be told apart by part
+    /// (`Lods::mixed_bone_faces`).
+    pub fn level_at(&self, kind: usize, offset: [f32; 3]) -> usize {
+        if self.kinds[kind].lods.mixed_bone_faces {
+            return 0;
+        }
+        let squared: f64 = offset.iter().map(|&metres| f64::from(metres).powi(2)).sum();
+        self.lod_from_m.iter().take_while(|&&from| squared >= from * from).count()
     }
 }
 
 impl<'a> Rigs<'a> {
-    /// Loads every kind of `files`, in order, into `arena`, each kind's mesh derived at each of `lod_keeps`, the
-    /// share of its triangles a level keeps (`lod::derive`).
-    pub fn load(arena: &Arena<'a>, files: &[KindFiles], lod_keeps: &[f64]) -> Result<Self, LoadError> {
-        let kinds = arena.collect(files.iter(), |files| Kind::load(arena, files, lod_keeps))?;
+    /// Loads every kind of `files`, in order, into `arena`, each kind's mesh derived at each of `lods`: the share
+    /// of its triangles a level keeps (`lod::derive`), and the distance from which an actor is drawn by it.
+    pub fn load(arena: &Arena<'a>, files: &[KindFiles], lods: &[ActorLodLevel]) -> Result<Self, LoadError> {
+        let keeps: Vec<f64> = lods.iter().map(|level| level.keeps).collect();
+        let kinds = arena.collect(files.iter(), |files| Kind::load(arena, files, &keeps))?;
+        let lod_from_m = arena.collect(lods.iter(), |level| Ok::<_, LoadError>(f64::from(level.from_m)))?;
         Ok(Self {
             kinds,
             max_bones: kinds.iter().map(|kind| kind.figure.body().bones.len()).max().unwrap_or(0),
             max_extents: kinds.iter().map(|kind| kind.figure.body().extents.len()).max().unwrap_or(0),
+            lod_from_m,
         })
     }
 }

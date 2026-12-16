@@ -224,13 +224,25 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     return true;
 }
 
+/* The buffers sokol_imgui makes: its vertices, its indices and its staging. */
+constexpr int UI_GPU_BUFFERS = 3;
+
+/* The GPU buffer pool the client's renderers need at most, which sokol's default of 128 does not hold
+   once the actors have all their kinds at all their levels. */
+constexpr int GPU_BUFFER_POOL = ACTORS_GPU_BUFFERS + TERRAIN_GPU_BUFFERS + BEAMS_GPU_BUFFERS + CARRIED_GPU_BUFFERS
+                              + UI_GPU_BUFFERS;
+
 static void init(void)
 {
     /* What the window and its graphics context took, apart from the rest of the first frame. First in
        init, as the first-frame budget leaves out the span from launch-to-main-end to here
        (tools/harness/src/trial/logs.rs own_first_frame). */
     report_launch_mark("launch-to-init");
-    sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
+    sg_setup(&(sg_desc){
+        .environment = sglue_environment(),
+        .buffer_pool_size = GPU_BUFFER_POOL,
+        .logger.func = slog_func,
+    });
     gpu_report();
     display_report();
     gpu_timer_init();

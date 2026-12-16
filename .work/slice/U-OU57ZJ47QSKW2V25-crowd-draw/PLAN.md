@@ -8,7 +8,7 @@ Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the
 serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
 (owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** step 2b; steps 1 and 2a are done and measured. Calls 1 to 3 are answered (sheet
+**Start now:** step 3a; steps 1, 2a and 2b are done and measured (2b's look in motion is the owner's). Calls 1 to 3 are answered (sheet
 `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so D128 and D256 are judged as they are measured.
 
 ## Steps
@@ -35,7 +35,7 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
     values;
   - measured equal to filled block size;
   - the actual block bytes at freeze, the increment and the total.
-- [ ] 2b. **Drawing by distance.** The instanced draw picks each actor's LOD by its distance, one draw per occupied
+- [x] 2b. **Drawing by distance.** The instanced draw picks each actor's LOD by its distance, one draw per occupied
   kind and level. Evidence:
   - a draw test of the level chosen at each distance band;
   - the four crowd-d runs (D128 and D256, day and night), each reporting vertices, triangles, occupied draws, actors

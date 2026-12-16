@@ -15,6 +15,9 @@
    camera's chunk, and the world's shaders sample those grids. The mirror is sized for every slot at
    init (D-PSG42SGCEEZ762OS). GL only, as the terrain is: its shaders read storage buffers. */
 
+/* The GPU buffers the mirror holds: the storage buffer and its staging buffer. */
+constexpr int CARRIED_GPU_BUFFERS = 2;
+
 /* The storage buffer's binding in each shader that samples the grids, past the terrain's three. */
 #define CARRIED_BINDING 3
 

@@ -29,16 +29,17 @@ use mork_capi::state::{
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
-    mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view, mork_core_aim,
-    mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest, mork_core_check_light,
-    mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts,
-    mork_core_decline_join, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
-    mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
-    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
-    mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view,
+    mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest,
+    mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
+    mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand,
+    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_disconnect, mork_core_footprint,
+    mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers, mork_core_light_slots,
+    mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui, mork_core_look_from,
+    mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end,
+    mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust,
+    mork_core_unwant_chunk, mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -2852,10 +2853,22 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(kinds as usize, shared.actors().kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.
-    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, &raw mut mesh) }, MorkResult::Ok);
+    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, 0, &raw mut mesh) }, MorkResult::Ok);
     assert!(mesh.vertex_count > 0 && mesh.index_count.is_multiple_of(3) && mesh.bones > 0);
     // SAFETY: as above.
-    assert_eq!(unsafe { mork_core_actor_mesh(core, kinds, &raw mut mesh) }, MorkResult::BadArgument);
+    assert_eq!(unsafe { mork_core_actor_mesh(core, kinds, 0, &raw mut mesh) }, MorkResult::BadArgument);
+    let mut levels = 0;
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_levels(core, &raw mut levels) }, MorkResult::Ok);
+    assert_eq!(levels, 3, "the base client's whole mesh and its two levels");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, levels - 1, &raw mut mesh) }, MorkResult::Ok);
+    let coarsest = mesh.index_count;
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, 0, &raw mut mesh) }, MorkResult::Ok);
+    assert!(coarsest < mesh.index_count, "the last level is coarser than the whole mesh");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_actor_mesh(core, 0, levels, &raw mut mesh) }, MorkResult::BadArgument);
 
     let spec = MorkSessionSpec { actors: 2, ..SPEC };
     let session = Block::of(&session_footprint(core, Some(&spec), Some(&announcement)).expect("accepted"));

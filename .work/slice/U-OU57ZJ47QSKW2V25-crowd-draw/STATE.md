@@ -72,15 +72,10 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-Step 2b, as DESIGN.md's "Left to step 2b" lists it, from the levels 2a leaves in each `Kind::lods`:
-- the core picks each actor's level by its distance, from `world.actor_lod`'s `from_m` (2a carries only the shares to
-  `Rigs::load`; the distances are still in client content, unread);
-- the rows are ordered by kind and then level, one instanced draw for each occupied pair;
-- the mesh call gains a level.
-
-It tests the design's geometry-dominated hypothesis of about 1.5 to 1.6 ms for D256, which is not a bound. The owner
-judges the look in motion at both thresholds. The doll's second level keeps 0.2535 of its triangles against 0.25
-asked: the parts kept whole by the fallback add to it.
+Step 3a (the composer's cycles per actor), then 3b. The owner judges 2b's look in motion at both thresholds (20 and
+35 m), which the bench never draws; D256 holds every limit as it stands, so the later steps are for the pump's spikes,
+the announced capacity and the near field. The doll's second level keeps 0.2535 of its triangles against 0.25 asked:
+the parts kept whole by the fallback add to it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -91,6 +86,23 @@ asked: the parts kept whole by the fallback add to it.
 
 - 2a cost: main's CI went red at 2a (the suite but its drawn steps, 112 s of 105 s; the five runs before took 83 to 96 s). The derivation ran 84 times in one suite (42 loads, each a measure and a fill pass) at about 270 ms a pass in the test profile with two levels, 528 ms with four, 139 ms with one: about 22 CPU-seconds, over the rust tests. It was laying all 64 grids over each part once per level, though a grid's survivors do not depend on the share asked for. `derive` now evaluates the 64 grids once for all the levels, then rebuilds one candidate for each level that has a best grid, `survivors` sorts instead of mapping, and a derive of no levels (`&[]`, which most suite callers pass) returns at once, before any grid search: 147 ms a pass with two levels and 156 ms with four, the same as with one. Output unchanged: the four kinds' levels hashed over their vertex and index bits are identical before and after for the base levels, for four levels and for one, and the block sizes are equal; the lod tests pass as they were. On CI the same code swings by a quarter between runs, so the saving is not seen there: "the suite but its drawn steps" took 85 and 86 s before 2a (two runs), 88, 96 and 112 s at 2a's own commit (three), and 113, 102 and 103 s with this change (three), against its 105 s. Those CI runs were before the no-levels return. Locally the rust tests' user CPU was 3m21 at 2a and with the first form of the change, and 2m59 and 3m14 with the no-levels return (nextest, 16 cores, loaded); the derivation is about 15 CPU-seconds of it (74 passes of about 210 ms), so it is a small part of what swings.
 
+- 2b: the level is picked by `Rigs::level_at` in `Table::pump`; the draw test is `core/tests/actor_table.rs`'s `an_actor_is_drawn_by_the_level_its_distance_gives_and_each_pair_is_one_range` (an actor of each kind at 0, 19.99, 20, 34.99, 35 and 300 m along Z, 20 m along X, 35 m along Y, and diagonally at 19.9, 20.01, 19.9 and 34.6 m: each level starting at its distance exactly whichever way the actor lies, rows ordered by kind and then level, each (kind, level) pair one range holding its actors, a second pump moving the farthest actors to the camera and emptying the farthest level's ranges, each level's mesh coarser than the last and none past the last), with `capi/tests/c_api.rs` for the mesh call's level and `mork_core_actor_levels`. Reference machine, build 4f36c3db7f, one run each, p99 upper bounds, against step 1b's figures. Each run reports `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws, <b> bones` and `actors: level <l> drawn <n>`:
+
+  | run | actors | vertices | triangles | draws | gpu-actors | gpu-upload | share | gpu | frame cpu | pump p99 (max) |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | crowd-d128 | 128 | 161,948 | 60,480 | 2 | 0.638 | 0.123 | 0.761 | 4.52 | 2.59 | 1.22 (1.49) |
+  | crowd-d128-night | 128 | 161,948 | 60,480 | 2 | 0.631 | 0.124 | 0.755 | 6.20 | 2.88 | 1.38 (1.78) |
+  | crowd-d256 | 256 | 306,588 | 114,240 | 2 | 1.103 | 0.181 | 1.284 | 5.54 | 4.00 | 2.43 (2.61) |
+  | crowd-d256-night | 256 | 306,588 | 114,240 | 2 | 1.119 | 0.179 | 1.298 | 7.10 | 4.22 | 2.56 (2.65) |
+
+  Before (1b): share 2.606 and 2.585 (D128), 4.708 and 4.722 (D256), triangles drawn 334k and 643k, gpu 6.39, 8.10, 8.96 and 10.59, frame cpu 2.85, 2.88, 4.22 and 4.22. In the last upload of each of the four runs every actor is drawn at level 2 (`level 2 drawn` equals the actors drawn, both kinds, the bench's own doll included): the counts are those of the final upload, not of the whole measured window, and the bench's crowd is placed 38 m and farther from the eye, past the 35 m start of level 2, so two draws are occupied; whether an actor that walks was nearer at another frame of the window is not verified. The share limit (4 ms), gpu p99 (14 ms) and main-thread p99 (8 ms) hold at D128 and D256, by day and by night. The worst system of each run by its largest single frame (thread cpu, every `timing` line but the frame's own and the GPU's) is `actors-pump` in all four: 1.49 ms (D128), 1.78 ms (D128 night), 2.61 ms (D256) and 2.65 ms (D256 night), so the 3 ms per-system limit holds with 0.35 ms to spare at the worst; the next system is the terrain upload at 0.60 to 0.71 ms. The pump's spikes remain (step 4's).
+
+  Against the hypothesis (about 1.5 to 1.6 ms of share at D256 on about 172k triangles, about 1.0 ms at D128): the triangles drawn are 114k, not 172k, because level 2 of the shambler keeps 420 of 2,414 triangles (0.174) where the estimate took 0.25, and the bench's own doll is at level 2 too, not whole; the share is 1.28 to 1.30 ms at D256 and 0.76 ms at D128, below both estimates. The 1b linear fit (about 0.33 ms plus 6.8 us a thousand triangles) predicts 0.74 ms at D128 (observed 0.76) and 1.11 ms at D256 (observed 1.28 to 1.30): geometry dominates, and the 0.17 to 0.19 ms over at D256 is more than the fit's, which the doubled rows may explain (gpu-upload is 0.18 against 0.12 ms at D128); no run separates the two.
+
+  `trial-actors`, unchanged, beside them (build 31ce36d10d, the corrected branch, reference machine): the bogling bench's GPU share holds at 768 actors (3.05 to 3.82 ms, noisy) and breaks at 1024 (4.02 to 4.97), where before 2b it held 3.95 of 4 ms at 256; the frame limit holds at 192 and breaks at 256 on `system.max` in one of three runs (2.54 to 3.16 ms there, 1.88 to 2.05 at 192), the same limiter as before. At 256: share 1.1 ms, gpu p99 5.3 ms, main cpu p99 3.4 to 4.1 ms; at 128: share 0.7, gpu 4.9, cpu 2.8. Every rung's final upload is entirely level 2 (`level 2 drawn` equals the actors drawn, 65 to 1025, two draws, 101,828 triangles at 256), so the bench stands every bogling past 35 m, as far as a final upload shows. The reference is unchanged here: whether D-NDLPFZEBKPAENHEZ's 128 moves is the owner's, kept as a Harvest decision.
+
+  Checks: `mise run check`, `mise run analysis` and `timeout 10m mise run test` pass (the suite took 100 s of its 151 s budget, unmeasured).
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -99,6 +111,9 @@ asked: the parts kept whole by the fallback add to it.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: the suite budget's margin ("the suite but its drawn steps", 105 s) is under 20 s against CI swings of about 25 s between runs of the same code (2a's commit took 88, 96 and 112 s); two cheaper derivations remain open: a per-process cache of derived pieces, which drops the second of each measure and fill pair, and skipping coarse grids that cannot beat the best found
+- [ ] backlog: the crowd bench stands every actor past 35 m, so levels 0 and 1 are drawn on it in no final upload, and the near field (a crowd within 20 m, which costs what it did) is unmeasured; a viewpoint or a second framing that puts a share of the crowd inside each threshold would measure the levels' mix
+- [ ] decision: trial-actors' bogling bench (256 at the same distances) now draws at level 2 as well, so its figures no longer compare with the runs before 2b; whether D-NDLPFZEBKPAENHEZ's 128 reference moves is the owner's
+- [ ] perf: the level pick adds one sqrt-free distance an actor to the pump (pump p99 at D256 2.43 and 2.56 ms against 2.50 and 2.53 before, not separated); not done: hysteresis (not asked), per-actor culling; gap: `Rigs::level_at`'s mixed-bone branch (a kind whose parts cannot be told apart is drawn whole) has no test at the table
 - [x] decision: the lead adds `core/src/actors/lod.rs#derive` and `core/src/content/client.rs#ClientWorldContent` to D-R37EWRSJYI4E3JIJ's refs on main, at merge
 
 ## Log
@@ -124,3 +139,7 @@ asked: the parts kept whole by the fallback add to it.
 - 2026-12-16 2a review fixes: ties go to the least source vertex; the block evidence is on base content and checks the exact fill; the quadrics are asserted finite; the decision's refs are left to the lead as a Harvest item
 - 2026-12-16 2a cost: the derivation's time cut to about half by clustering each part once for all the levels (task/crowd-lod-cost)
 - 2026-12-16 owner (drive-calls/2026-12-16-after-told-tracer, crowd-draw-capacity = yes): scope and a criterion gain the drawn-actor table sized from the announced capacity
+- 2026-12-16 2b: the core picks each actor's level by distance (`Rigs::level_at`), orders rows by kind and level, and the renderer draws each occupied pair once; the mesh call takes a level
+- 2026-12-16 2b review 1: the GPU buffer pool is sized from the renderers' declared bounds (64 kinds at 4 levels no longer overrun sokol's 128), a refused buffer fails the actors' init, the draw test covers distances along every axis and a move between levels, and the mesh call's doc no longer promises each level coarser
+- 2026-12-16 2b review 1: trial-actors run beside the crowd runs on the corrected branch (build 31ce36d10d): share holds at 768 and breaks at 1024, every final upload entirely level 2; the evidence says last upload where it said never, and names each run's worst system (actors-pump)
+- 2026-12-16 2b: the four crowd-d runs measured (build 4f36c3db7f); every actor draws at level 2, the share fell to 0.76 ms at D128 and 1.28 to 1.30 ms at D256, below the hypothesis; the look in motion is the owner's

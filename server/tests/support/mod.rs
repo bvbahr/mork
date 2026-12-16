@@ -674,15 +674,18 @@ impl ScriptedClient {
         // and its rows' placements and palette rows are as long as it says.
         let (kinds, placements, palette, handles) = unsafe {
             (
-                std::slice::from_raw_parts(view.kinds, view.kind_count as usize),
+                std::slice::from_raw_parts(view.ranges, (view.kind_count * view.level_count) as usize),
                 std::slice::from_raw_parts(view.placements, rows),
                 std::slice::from_raw_parts(view.palette, rows * row_floats),
                 std::slice::from_raw_parts(view.handles, rows),
             )
         };
         let mut heights = vec![None; rows];
-        for (kind, range) in kinds.iter().enumerate() {
-            let mesh = actors.mesh(u32::try_from(kind).expect("a kind number fits")).expect("a loaded kind");
+        for (at, range) in kinds.iter().enumerate() {
+            let levels = view.level_count as usize;
+            let (kind, level) = (u32::try_from(at / levels), u32::try_from(at % levels));
+            let mesh =
+                actors.mesh(kind.expect("a kind number"), level.expect("a level number")).expect("a loaded level");
             // SAFETY: the mesh is valid while the content is held, which it is until the session ends.
             let vertices = unsafe { std::slice::from_raw_parts(mesh.vertices, mesh.vertex_count as usize) };
             for row in range.first_row as usize..(range.first_row + range.rows) as usize {

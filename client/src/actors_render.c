@@ -278,30 +278,47 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
         return false;
     }
+    uint32_t levels = 0;
+    if (mork_core_actor_levels(core, &levels) != MorkResult_Ok || levels == 0 || levels > MORK_MAX_ACTOR_LEVELS) {
+        fprintf(stderr, "actors: the core holds no levels of actor meshes the renderer can draw\n");
+        return false;
+    }
     renderer->kind_count = kinds;
+    renderer->level_count = levels;
     for (uint32_t kind = 0; kind < kinds; kind++) {
-        MorkActorMesh mesh = {};
-        if (mork_core_actor_mesh(core, kind, &mesh) != MorkResult_Ok) {
-            fprintf(stderr, "actors: the core gave an error for kind %u's mesh\n", (unsigned)kind);
-            return false;
+        for (uint32_t level = 0; level < levels; level++) {
+            MorkActorMesh mesh = {};
+            if (mork_core_actor_mesh(core, kind, level, &mesh) != MorkResult_Ok) {
+                fprintf(stderr, "actors: the core gave an error for kind %u's mesh at level %u\n", (unsigned)kind,
+                        (unsigned)level);
+                return false;
+            }
+            size_t vertex_bytes, index_bytes;
+            if (ckd_mul(&vertex_bytes, mesh.vertex_count, sizeof *mesh.vertices)
+                || ckd_mul(&index_bytes, mesh.index_count, sizeof *mesh.indices) || mesh.index_count > INT32_MAX) {
+                fprintf(stderr, "actors: kind %u's mesh at level %u is too large to draw\n", (unsigned)kind,
+                        (unsigned)level);
+                return false;
+            }
+            renderer->vertices[kind][level] = sg_make_buffer(&(sg_buffer_desc){
+                .data = { mesh.vertices, vertex_bytes },
+                .label = "actor mesh vertices",
+            });
+            renderer->indices[kind][level] = sg_make_buffer(&(sg_buffer_desc){
+                .usage.index_buffer = true,
+                .data = { mesh.indices, index_bytes },
+                .label = "actor mesh indices",
+            });
+            if (sg_query_buffer_state(renderer->vertices[kind][level]) != SG_RESOURCESTATE_VALID
+                || sg_query_buffer_state(renderer->indices[kind][level]) != SG_RESOURCESTATE_VALID) {
+                fprintf(stderr, "actors: the GPU refused kind %u's mesh at level %u\n", (unsigned)kind,
+                        (unsigned)level);
+                return false;
+            }
+            renderer->vertex_counts[kind][level] = mesh.vertex_count;
+            renderer->index_counts[kind][level] = mesh.index_count;
+            renderer->bones[kind] = mesh.bones;
         }
-        size_t vertex_bytes, index_bytes;
-        if (ckd_mul(&vertex_bytes, mesh.vertex_count, sizeof *mesh.vertices)
-            || ckd_mul(&index_bytes, mesh.index_count, sizeof *mesh.indices) || mesh.index_count > INT32_MAX) {
-            fprintf(stderr, "actors: kind %u's mesh is too large to draw\n", (unsigned)kind);
-            return false;
-        }
-        renderer->vertices[kind] = sg_make_buffer(&(sg_buffer_desc){
-            .data = { mesh.vertices, vertex_bytes },
-            .label = "actor mesh vertices",
-        });
-        renderer->indices[kind] = sg_make_buffer(&(sg_buffer_desc){
-            .usage.index_buffer = true,
-            .data = { mesh.indices, index_bytes },
-            .label = "actor mesh indices",
-        });
-        renderer->index_counts[kind] = mesh.index_count;
-        renderer->bones[kind] = mesh.bones;
     }
     renderer->palette = sg_make_image(&(sg_image_desc){
         .usage.write_transient = true,
@@ -322,6 +339,10 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(MorkPlacement),
         .label = "actor placements",
     });
+    if (sg_query_buffer_state(renderer->placements) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the placements buffer\n");
+        return false;
+    }
     renderer->capacity = capacity;
     renderer->light_levels = calloc(capacity, sizeof *renderer->light_levels);
     if (renderer->light_levels == nullptr) {
@@ -333,6 +354,10 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(ActorLightLevels),
         .label = "actor lights",
     });
+    if (sg_query_buffer_state(renderer->lights) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the lights buffer\n");
+        return false;
+    }
     renderer->actor_pipeline = make_actor_pipeline(check);
     if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
@@ -350,8 +375,12 @@ void actors_render_shutdown(ActorsRenderer *renderer)
 
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
 {
+    /* The view's ranges are indexed by kind and level, as the renderer's levels are the core's. */
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
-        renderer->drawn[kind] = kind < view->kind_count ? view->kinds[kind] : (MorkKindRange){};
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            bool given = kind < view->kind_count && level < view->level_count;
+            renderer->drawn[kind][level] = given ? view->ranges[kind * view->level_count + level] : (MorkKindRange){};
+        }
     }
     if (view->rows == 0) {
         return;
@@ -389,25 +418,27 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
     sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
-        const MorkKindRange *range = &renderer->drawn[kind];
-        if (range->rows == 0) {
-            continue;
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            const MorkKindRange *range = &renderer->drawn[kind][level];
+            if (range->rows == 0) {
+                continue;
+            }
+            /* No base instance below GL 4.2: the placements and the lights start at the range's first
+               row by offset, and the palette's by uniform. */
+            sg_apply_bindings(&(sg_bindings){
+                .vertex_buffers = { renderer->vertices[kind][level], renderer->placements, renderer->lights },
+                .vertex_buffer_offsets = {
+                    [1] = (int)(range->first_row * sizeof(MorkPlacement)),
+                    [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
+                },
+                .index_buffer = renderer->indices[kind][level],
+                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
+                .samplers[0] = renderer->nearest,
+            });
+            uniforms.first_row = (int32_t)range->first_row;
+            sg_apply_uniforms(0, &SG_RANGE(uniforms));
+            sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);
         }
-        /* No base instance below GL 4.2: the placements and the lights start at the kind's first row
-           by offset, and the palette's by uniform. */
-        sg_apply_bindings(&(sg_bindings){
-            .vertex_buffers = { renderer->vertices[kind], renderer->placements, renderer->lights },
-            .vertex_buffer_offsets = {
-                [1] = (int)(range->first_row * sizeof(MorkPlacement)),
-                [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
-            },
-            .index_buffer = renderer->indices[kind],
-            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
-            .samplers[0] = renderer->nearest,
-        });
-        uniforms.first_row = (int32_t)range->first_row;
-        sg_apply_uniforms(0, &SG_RANGE(uniforms));
-        sg_draw(0, (int)renderer->index_counts[kind], (int)range->rows);
     }
 }
 
@@ -415,12 +446,17 @@ ActorsLoad actors_render_load(const ActorsRenderer *renderer)
 {
     ActorsLoad load = {};
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
-        uint64_t rows = renderer->drawn[kind].rows;
-        load.actors += rows;
-        load.by_kind[kind] = rows;
-        /* Three indices a triangle. */
-        load.triangles += rows * (renderer->index_counts[kind] / 3);
-        load.bones += rows * renderer->bones[kind];
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            uint64_t rows = renderer->drawn[kind][level].rows;
+            load.actors += rows;
+            load.by_kind[kind] += rows;
+            load.by_level[level] += rows;
+            load.vertices += rows * renderer->vertex_counts[kind][level];
+            /* Three indices a triangle. */
+            load.triangles += rows * (renderer->index_counts[kind][level] / 3);
+            load.draws += rows != 0;
+            load.bones += rows * renderer->bones[kind];
+        }
     }
     return load;
 }

@@ -197,8 +197,14 @@ by the same function, at the client's levels, under the contract above:
 
 A mod ships no LOD meshes and needs no tool.
 
-### Left to step 2b
-These follow from the derivation and are 2b's to build:
-- the core picks each actor's level by its distance;
-- the core orders the rows by kind and then level, so each occupied (kind, level) pair is one instanced draw;
-- the mesh call gains a level.
+### Drawing by distance (step 2b)
+- **The core picks the level.** Each pump gives every actor the last level whose `from_m` its distance from the
+  camera has reached (`Rigs::level_at`): the distance is the 3D length of the camera-relative offset the pump already
+  computes, and a level starts at its distance exactly. There is no hysteresis. A kind with mixed-bone faces has no
+  parts to simplify and is drawn whole at every distance.
+- **The rows follow.** `Table::pump` orders rows by kind, then level, and writes one range for each (kind, level)
+  pair, occupied or not (`MorkActorsView::ranges`, indexed `kind * level_count + level`, sized from the declared
+  kinds and levels). The renderer makes one instanced draw for each occupied pair.
+- **The mesh call.** `mork_core_actor_mesh` takes a level, and `mork_core_actor_levels` counts them.
+- **The distances stay in content.** `Rigs::load` takes `world.actor_lod` whole, so a level's shares and its
+  distance reach the core together.

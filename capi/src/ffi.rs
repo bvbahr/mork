@@ -965,19 +965,42 @@ pub unsafe extern "C" fn mork_core_actor_kinds(core: *mut MorkCore, out: *mut u3
     unsafe { with_actors(core, |actors| deliver(out, actors.kind_count())) }
 }
 
-/// Kind `kind`'s mesh, stored in `out`; borrowed from the content block, so valid until the
-/// content is released.
+/// The number of meshes each actor kind is drawn by, stored in `out`: its own, level 0, and one for each level
+/// the client's content derives from it, nearest first (`MorkActorsView::level_count`).
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
 #[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_actor_mesh(core: *mut MorkCore, kind: u32, out: *mut MorkActorMesh) -> MorkResult {
+pub unsafe extern "C" fn mork_core_actor_levels(core: *mut MorkCore, out: *mut u32) -> MorkResult {
     if out.is_null() {
         return MorkResult::BadArgument;
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe { with_actors(core, |actors| deliver(out, actors.mesh(kind))) }
+    unsafe { with_actors(core, |actors| deliver(out, actors.level_count())) }
+}
+
+/// Kind `kind`'s mesh at level `level`, stored in `out`: level 0 is the whole mesh, each next one a mesh derived
+/// from it, which may keep all its detail (a mixed-bone kind repeats the original, and a part the derivation cannot
+/// merge keeps its geometry).
+/// `MorkResult_BadArgument` for a level `mork_core_actor_levels` does not count. Borrowed from the content block, so
+/// valid until the content is released.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_actor_mesh(
+    core: *mut MorkCore,
+    kind: u32,
+    level: u32,
+    out: *mut MorkActorMesh,
+) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { with_actors(core, |actors| deliver(out, actors.mesh(kind, level))) }
 }
 
 /// Stands the client's own crowd, which a bench or trial sets and ordinary play does not, of `count` actors on a

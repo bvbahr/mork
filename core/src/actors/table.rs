@@ -1,8 +1,8 @@
 //! The live actors: a fixed number of slots keyed by generational handle (D-JVZKFAZKHJMQBQBJ),
 //! placed in the session block, each actor a figure of a loaded kind. A pump advances every
 //! actor's clocks and position, composes it, and writes the frame's view: one palette row and one
-//! camera-relative placement per actor, grouped by kind so that a client draws each kind with one
-//! instanced call. Nothing here allocates.
+//! camera-relative placement per actor, grouped by kind and by the level of its mesh its distance gives,
+//! so that a client draws each occupied pair with one instanced call. Nothing here allocates.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -88,7 +88,7 @@ pub struct FirstPerson {
     pub eye: MorkFirstPersonEye,
 }
 
-/// The palette rows of one kind.
+/// The palette rows of the actors of one kind drawn at one level of its mesh.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkKindRange {
@@ -100,7 +100,8 @@ pub struct MorkKindRange {
 /// `placements[r]`, posed by `palette[r * row_floats ..]`: per bone, in body order, a row-major 3x4 rigid
 /// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz); it wields
 /// the item `wielded[r]`, a number among the items content's, 0 for an empty hand, and is drawn by the
-/// light `lights[r]`.
+/// light `lights[r]`. The rows are ordered by kind, then by the level of the kind's mesh the actor is drawn at, which
+/// its distance from the camera picks (`Rigs::level_at`): each (kind, level) pair is one instanced draw.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorsView {
@@ -113,11 +114,13 @@ pub struct MorkActorsView {
     pub wielded: *const u8,
     pub lights: *const MorkActorLight,
     pub kind_count: u32,
-    /// Indexed by kind.
-    pub kinds: *const MorkKindRange,
+    /// The meshes each kind is drawn by: its own, then each level derived from it.
+    pub level_count: u32,
+    /// Indexed by `kind * level_count + level`.
+    pub ranges: *const MorkKindRange,
 }
 
-/// A loaded kind's static mesh, valid while the content is held.
+/// A loaded kind's static mesh at one level, valid while the content is held.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorMesh {
@@ -162,6 +165,8 @@ struct Actor {
     /// The item it wields, 0 for an empty hand.
     wielded: u8,
     light: MorkActorLight,
+    /// The level of its kind's mesh it was drawn at in the last pump, by its distance from the camera.
+    level: usize,
 }
 
 /// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
@@ -384,6 +389,9 @@ pub struct Table<'a> {
     handles: &'a mut [MorkActorHandle],
     wielded: &'a mut [u8],
     lights: &'a mut [MorkActorLight],
+    /// The levels of each kind's mesh, as the rigs hold them.
+    levels: usize,
+    /// A range for each (kind, level), kind by kind.
     ranges: &'a mut [MorkKindRange],
     scratch: Scratch<'a>,
     xforms: &'a mut [BoneXform],
@@ -431,7 +439,8 @@ impl<'a> Table<'a> {
             handles: arena.slice(rows, MorkActorHandle::default())?,
             wielded: arena.slice(rows, 0u8)?,
             lights: arena.slice(rows, MorkActorLight::slotless())?,
-            ranges: arena.slice(rigs.kinds.len(), MorkKindRange::default())?,
+            levels: rigs.levels(),
+            ranges: arena.slice(rigs.kinds.len() * rigs.levels(), MorkKindRange::default())?,
             scratch: Scratch::new(arena, rigs.max_bones, rigs.max_extents)?,
             xforms: arena.slice(rigs.max_bones, BoneXform::IDENTITY)?,
         })
@@ -467,6 +476,7 @@ impl<'a> Table<'a> {
             figure: FigureState::of(&rigs.kinds[kind].figure),
             wielded: 0,
             light: MorkActorLight::slotless(),
+            level: 0,
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -629,13 +639,18 @@ impl<'a> Table<'a> {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
             }
             actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
+            actor.level = rigs.level_at(actor.kind, camera.to(&actor.position));
         }
         let mut row = 0;
-        for (index, kind) in rigs.kinds.iter().enumerate() {
-            let first_row = row;
+        for (at, range) in self.ranges.iter_mut().enumerate() {
+            let (index, level) = (at / self.levels, at % self.levels);
+            let (kind, first_row) = (&rigs.kinds[index], row);
             let xforms = &mut self.xforms[..kind.figure.body().bones.len()];
             for (slot, entry) in self.slots.iter().enumerate() {
-                let Some(actor) = entry.actor.as_ref().filter(|actor| actor.kind == index) else { continue };
+                let Some(actor) = entry.actor.as_ref().filter(|actor| (actor.kind, actor.level) == (index, level))
+                else {
+                    continue;
+                };
                 let seen = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
                 if seen.is_some() && matches!(kind.figure, Figure::Mob { .. }) {
                     continue;
@@ -669,7 +684,7 @@ impl<'a> Table<'a> {
                 self.lights[row] = actor.light;
                 row += 1;
             }
-            self.ranges[index] = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
+            *range = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
         }
         self.rows = row;
         self.pumps += 1;
@@ -687,8 +702,9 @@ impl<'a> Table<'a> {
             handles: self.handles.as_ptr(),
             wielded: self.wielded.as_ptr(),
             lights: self.lights.as_ptr(),
-            kind_count: self.ranges.len() as u32,
-            kinds: self.ranges.as_ptr(),
+            kind_count: (self.ranges.len() / self.levels) as u32,
+            level_count: self.levels as u32,
+            ranges: self.ranges.as_ptr(),
         }
     }
 
@@ -715,7 +731,8 @@ impl<'a> Table<'a> {
         &self.lights[..self.rows]
     }
 
-    pub fn kind_ranges(&self) -> &[MorkKindRange] {
+    /// The rows of each (kind, level), indexed as the view's are.
+    pub fn ranges(&self) -> &[MorkKindRange] {
         self.ranges
     }
 
@@ -731,14 +748,19 @@ pub fn pump_arguments_valid(dt: f32, camera: MorkPosition, eye: Option<MorkFirst
 }
 
 impl Kind<'_> {
+    /// The mesh of level `level`: 0 is the kind's own, each next one derived from it. `None` past the last.
     #[allow(clippy::cast_possible_truncation)] // a loaded mesh's counts fit u32
-    pub fn mesh_view(&self) -> MorkActorMesh {
-        MorkActorMesh {
-            vertices: self.mesh.vertices.as_ptr(),
-            vertex_count: self.mesh.vertices.len() as u32,
-            indices: self.mesh.indices.as_ptr(),
-            index_count: self.mesh.indices.len() as u32,
+    pub fn mesh_view(&self, level: usize) -> Option<MorkActorMesh> {
+        let mesh = match level.checked_sub(1) {
+            None => &self.mesh,
+            Some(derived) => self.lods.levels.get(derived)?,
+        };
+        Some(MorkActorMesh {
+            vertices: mesh.vertices.as_ptr(),
+            vertex_count: mesh.vertices.len() as u32,
+            indices: mesh.indices.as_ptr(),
+            index_count: mesh.indices.len() as u32,
             bones: self.figure.body().bones.len() as u32,
-        }
+        })
     }
 }

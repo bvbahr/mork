@@ -14,6 +14,9 @@
    its eye to the fragment through its box, as the sim's cone light does (`core::world::cone`). The
    mirror is sized for every slot at init (D-PSG42SGCEEZ762OS). GL only, as the terrain is. */
 
+/* The GPU buffers the mirror holds: the storage buffer and its staging buffer. */
+constexpr int BEAMS_GPU_BUFFERS = 2;
+
 /* The storage buffer's binding in the terrain's fragment stage, past the carried lights'. */
 #define BEAMS_BINDING 4
 

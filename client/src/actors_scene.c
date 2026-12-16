@@ -109,11 +109,17 @@ void actors_scene_report(const ActorsScene *scene)
         return;
     }
     ActorsLoad load = actors_render_load(&scene->renderer);
-    printf("actors: %" PRIu64 " drawn, %" PRIu64 " triangles, %" PRIu64 " bones\n", load.actors, load.triangles,
-           load.bones);
+    printf("actors: %" PRIu64 " drawn, %" PRIu64 " vertices, %" PRIu64 " triangles, %" PRIu64 " draws, %" PRIu64
+           " bones\n",
+           load.actors, load.vertices, load.triangles, load.draws, load.bones);
     for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
         if (load.by_kind[kind] != 0) {
             printf("actors: kind %" PRIu32 " drawn %" PRIu64 "\n", kind, load.by_kind[kind]);
+        }
+    }
+    for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
+        if (load.by_level[level] != 0) {
+            printf("actors: level %" PRIu32 " drawn %" PRIu64 "\n", level, load.by_level[level]);
         }
     }
 }

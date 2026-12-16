@@ -7,10 +7,10 @@ use mork_core::actors::glb::{Mesh, MorkActorVertex};
 use mork_core::actors::manifest::{KindFiles, Manifest};
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::content::{ClientContent, Local, SharedContent};
+use mork_core::content::{ActorLodLevel, ClientContent, Local, SharedContent};
 
-/// The base kinds as the release holds them, and the share of its triangles each of the base client's levels keeps.
-fn base() -> (Vec<KindFiles>, Vec<f64>) {
+/// The base kinds as the release holds them, and the base client's levels.
+fn base() -> (Vec<KindFiles>, Vec<ActorLodLevel>) {
     let (assets, content) =
         (mork_test_support::assets::unpacked(STAMP_FILE), mork_test_support::content::compiled("base"));
     let shared = SharedContent::load(&content).expect("the base shared content loads");
@@ -18,8 +18,8 @@ fn base() -> (Vec<KindFiles>, Vec<f64>) {
         .expect("the placed manifest loads")
         .kind_files(&assets, &shared)
         .expect("every base kind is in the release");
-    let keeps = ClientContent::load(&content).expect("the base client content loads").world.actor_lod_keeps();
-    (files, keeps)
+    let lods = ClientContent::load(&content).expect("the base client content loads").world.actor_lod;
+    (files, lods)
 }
 
 /// What a mesh holds, by value: a `Mesh` holds pointers, which two loads do not share.
@@ -43,26 +43,26 @@ fn kinds_by_value(rigs: &Rigs<'_>) -> Vec<(String, Values, Vec<Values>)> {
         .collect()
 }
 
-fn loaded<T>(files: &[KindFiles], keeps: &[f64], check: impl for<'a> FnOnce(&Arena<'a>, Rigs<'a>) -> T) -> T {
-    let bytes = Rigs::footprint(files, keeps).expect("the kinds load");
+fn loaded<T>(files: &[KindFiles], lods: &[ActorLodLevel], check: impl for<'a> FnOnce(&Arena<'a>, Rigs<'a>) -> T) -> T {
+    let bytes = Rigs::footprint(files, lods).expect("the kinds load");
     let mut block = OwnedBlock::new(bytes);
     let arena = block.arena();
-    let rigs = Rigs::load(&arena, files, keeps).expect("the kinds fit what was measured");
+    let rigs = Rigs::load(&arena, files, lods).expect("the kinds fit what was measured");
     assert_eq!(arena.used(), bytes, "the kinds fill exactly what was measured");
     check(&arena, rigs)
 }
 
 #[test]
 fn the_block_holds_exactly_what_was_measured_and_the_levels_are_what_it_adds() {
-    let (files, keeps) = base();
-    assert!(!keeps.is_empty(), "the base client derives levels");
+    let (files, lods) = base();
+    assert!(!lods.is_empty(), "the base client derives levels");
     let without = Rigs::footprint(&files, &[]).expect("the kinds load");
-    let with = Rigs::footprint(&files, &keeps).expect("the kinds load with their levels");
+    let with = Rigs::footprint(&files, &lods).expect("the kinds load with their levels");
     println!(
-        "the base kinds' block: {without} bytes without levels, {with} with {keeps:?}: {} bytes more",
+        "the base kinds' block: {without} bytes without levels, {with} with {lods:?}: {} bytes more",
         with - without
     );
-    loaded(&files, &keeps, |_, rigs| {
+    loaded(&files, &lods, |_, rigs| {
         for kind in rigs.kinds {
             let full = kind.mesh.indices.len() / 3;
             let levels: Vec<usize> = kind.lods.levels.iter().map(|level| level.indices.len() / 3).collect();
@@ -73,7 +73,7 @@ fn the_block_holds_exactly_what_was_measured_and_the_levels_are_what_it_adds() {
                 kind.lods.levels.iter().map(|level| level.vertices.len()).collect::<Vec<_>>(),
                 kind.lods.mixed_bone_faces
             );
-            assert_eq!(kind.lods.levels.len(), keeps.len());
+            assert_eq!(kind.lods.levels.len(), lods.len());
         }
     });
     assert!(with > without);
@@ -81,16 +81,16 @@ fn the_block_holds_exactly_what_was_measured_and_the_levels_are_what_it_adds() {
 
 #[test]
 fn a_pinned_mesh_derived_twice_gives_the_same_vertex_and_index_values() {
-    let (files, keeps) = base();
-    let first = loaded(&files, &keeps, |_, rigs| kinds_by_value(&rigs));
-    let second = loaded(&files, &keeps, |_, rigs| kinds_by_value(&rigs));
+    let (files, lods) = base();
+    let first = loaded(&files, &lods, |_, rigs| kinds_by_value(&rigs));
+    let second = loaded(&files, &lods, |_, rigs| kinds_by_value(&rigs));
     assert_eq!(first, second);
 }
 
 #[test]
 fn every_level_triangle_keeps_to_one_bone_and_each_level_is_coarser_than_the_one_before() {
-    let (files, keeps) = base();
-    loaded(&files, &keeps, |_, rigs| {
+    let (files, lods) = base();
+    loaded(&files, &lods, |_, rigs| {
         for kind in rigs.kinds {
             let mut before = kind.mesh.indices.len();
             for level in kind.lods.levels {
