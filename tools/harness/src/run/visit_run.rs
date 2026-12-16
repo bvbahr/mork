@@ -664,8 +664,8 @@ mod tests {
             viewpoints: 4,
             check_settle_frames: 120,
         };
-        // The frames runner's eyes visit with no seat: the visit alone.
-        let eyes = FrameRun { seats: &[], shots: Shots::Eyes, ..frame_run::FRAME_EYES };
+        // The frames runner's eyes visit with no seat and no settle: the visit alone.
+        let eyes = FrameRun { seats: &[], shots: Shots::Eyes, settle: false, ..frame_run::FRAME_EYES };
         for def in ["first-person", "shot"] {
             for visit in table_entry(def).1.visits {
                 let ticks = visit.ticks.unwrap_or(client.visit_ticks);

@@ -42,11 +42,13 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held for the measuring host: take one `scenarios` deploy of this change there (frame-eyes is the scenarios part; frame-walk and the beam runs are measured by `harness run` on it), judge it, and have the lead or the owner pin it as the new anchor (`scripts/scenarios-store.sh pin <id>`). Fill the new figures into Evidence beside the old ones; the old figures are the anchor's.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Code: frame-eyes, frame-walk, frame-beam, -beam-glow, -beam-near, -beam-glow-near, -beams and -beams-coarse have `settle: true` in `tools/harness/src/run/frame_run.rs`; the harness passes `--settle` to the windowed client and to every seat from that flag (frame-build's per-argument `--settle` dropped for it), and the judge wants only `mesh-job` and `worker-job` (`ui-script` runs before the settle). frame-players and frame-beam-night stay whole-visit.
+- Harness unit tests 196 pass (definition table, client and seat arguments, guards); `mise run check` 13 s of 60 s, `mise run analysis` 25 s of 60 s, `mise run test` 125 s of 151 s (warm build; the first try hit the 10 min limit in builds on this host at load average 165).
+- Old figures (anchor run 20261215T220120Z-scenarios, e7f5c39498, whole visit, frame-eyes): gpu.p99 7807 us, frame.p99 1423 us, system.max 1280 us, actors.gpu-share 1852 us, resident 144543744 bytes; connect-to-near-meshed 6235 ms, connect-to-playable 16465 ms. frame-walk and the beam runs have no anchored figures.
+- New figures: none. Local software-rendered runs of frame-eyes, frame-walk and frame-beams all timed out in the settle wait at load average 165 (frames of 0.5 s); the unchanged frame-players, which does not settle, failed the same way there, so the host, not the change, stopped them. The budgets in trials.json are absolute and unchanged; they are not re-set without a measured run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,7 +57,10 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: frame-players and frame-beam-night still read whole visits; the move-once ruling named frame-eyes, frame-walk and the beam runs, and frame-beam-night (a glow-set viewpoint run with one idle seat, no builders) was read as outside it. The owner says whether it moves too.
+- [ ] backlog: a local software-rendered run of a settled frame run cannot finish on a host at load average above about 100; the measuring host is the only place its figures come from.
 
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 phase initialize → execute
+- 2026-12-16 frame-eyes, frame-walk and the beam runs settle (flag-driven `--settle` for client and seats); tests, check and analysis pass; the measured anchor awaits the measuring host

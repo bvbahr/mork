@@ -3,8 +3,8 @@
 # and its crowd and viewer in one process, then the roof's worlds, a server each on a clean and a
 # lossy link (world.sh's `scenario::world`), then, for all, the drawn parts, a whole visit's frames
 # without the wait on the refresh (`harness run frame-unsynced`), the frames of the eight players the server is
-# sized for, all eight in view, then from the eyes of one of them with only its own body in view
-# (`harness run frame-players` and `frame-eyes`), and the UI's screen (`harness run ui-screen`). The unsynced
+# sized for, all eight in view, then from the eyes of one of them with only its own body in view,
+# read over the settled leg alone (`harness run frame-players` and `frame-eyes`), and the UI's screen (`harness run ui-screen`). The unsynced
 # frame part, which judges the first frame on the client's own span, the GPU's wake left out
 # (D-CBCY4M2MH23FPM7A). It follows the world, which draws nothing, so its client meets the GPU cold,
 # as a player does, and the whole span from launch and sokol's span, which it reports beside the

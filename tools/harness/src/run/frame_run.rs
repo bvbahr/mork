@@ -134,7 +134,8 @@ pub struct FrameRun {
     /// Arguments of the server beyond those the harness builds.
     pub server_args: &'static [&'static str],
     pub client_args: &'static [&'static str],
-    /// Whether the windowed client runs `--settle`, which adds waits to its visit.
+    /// Whether the windowed client and every seat run `--settle`, which adds waits to their visits and
+    /// keeps the join out of the counts and timings.
     pub settle: bool,
     pub on_work: OnWork,
     /// Whether the judge wants the flashlights' beam exposure lines.
@@ -352,88 +353,20 @@ const BEAMS_SEATS: &[&[&str]] = &[
 ];
 
 /// `PLAYERS_SEATS` under the owner's `rtt-100` impairment, 50 ms and 2% loss each way, symmetric with
-/// the server's and the windowed client's, each of its own seed (3 to 9), settling before it builds.
+/// the server's and the windowed client's, each of its own seed (3 to 9).
 const BUILD_SEATS: &[&[&str]] = &[
-    &[
-        "--hold",
-        "forward,turn-left",
-        "--pace",
-        "0.3",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "3",
-        "--settle",
-    ],
-    &[
-        "--hold",
-        "right,turn-left",
-        "--pace",
-        "0.3",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "4",
-        "--settle",
-    ],
-    &[
-        "--hold",
-        "back,turn-right",
-        "--pace",
-        "0.3",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "5",
-        "--settle",
-    ],
-    &["--hold", "jump", "--latency-ms", "50", "--loss-permille", "20", "--seed", "6", "--settle"],
-    &[
-        "--place-every",
-        "21",
-        "--break-every",
-        "30",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "7",
-        "--settle",
-    ],
-    &[
-        "--place-every",
-        "24",
-        "--break-every",
-        "33",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "8",
-        "--settle",
-    ],
-    &[
-        "--place-every",
-        "27",
-        "--break-every",
-        "39",
-        "--latency-ms",
-        "50",
-        "--loss-permille",
-        "20",
-        "--seed",
-        "9",
-        "--settle",
-    ],
+    &["--hold", "forward,turn-left", "--pace", "0.3", "--latency-ms", "50", "--loss-permille", "20", "--seed", "3"],
+    &["--hold", "right,turn-left", "--pace", "0.3", "--latency-ms", "50", "--loss-permille", "20", "--seed", "4"],
+    &["--hold", "back,turn-right", "--pace", "0.3", "--latency-ms", "50", "--loss-permille", "20", "--seed", "5"],
+    &["--hold", "jump", "--latency-ms", "50", "--loss-permille", "20", "--seed", "6"],
+    &["--place-every", "21", "--break-every", "30", "--latency-ms", "50", "--loss-permille", "20", "--seed", "7"],
+    &["--place-every", "24", "--break-every", "33", "--latency-ms", "50", "--loss-permille", "20", "--seed", "8"],
+    &["--place-every", "27", "--break-every", "39", "--latency-ms", "50", "--loss-permille", "20", "--seed", "9"],
 ];
+
+/// What a settled visit's judge wants of the work timings: `ui-script` runs at load, before the
+/// settle clears the counts, so only the mesh and worker jobs still have work in the window.
+const SETTLED_ON_WORK: OnWork = OnWork::Only(&["mesh-job", "worker-job"]);
 
 // The windowed player builds at the roof ahead of it at a builder's own pitch (-0.1 turns), its
 // striking arm in view. A steeper look would show the feet too, but once a break has dug through the
@@ -449,19 +382,8 @@ const WALKER: &[&str] = &["--hold", "forward,turn-left", "--pace", "0.3"];
 const WALK_LEAST_SHARE: u64 = 10;
 const WALK_LEAST_PATH_M: f64 = 1.0;
 const DIGGER: &[&str] = &["--break-every", "6", "--place-every", "10"];
-const BUILDER_IMPAIRED: &[&str] = &[
-    "--latency-ms",
-    "50",
-    "--loss-permille",
-    "20",
-    "--seed",
-    "2",
-    "--settle",
-    "--place-every",
-    "21",
-    "--break-every",
-    "30",
-];
+const BUILDER_IMPAIRED: &[&str] =
+    &["--latency-ms", "50", "--loss-permille", "20", "--seed", "2", "--place-every", "21", "--break-every", "30"];
 const BUILDER_WIELDING_FLASHLIGHT: &[&str] = &["--hand", "1", "--place-every", "21", "--break-every", "30"];
 const BUILDER_WIELDING_GLOWSTICK: &[&str] = &["--hand", "0", "--place-every", "21", "--break-every", "30"];
 const LINK_IMPAIRED: &[&str] = &["--link-latency-ms", "50", "--link-loss-permille", "20", "--link-seed", "1"];
@@ -527,7 +449,9 @@ pub const FRAME_PLAYERS: FrameRun =
     FrameRun { set: "frame-players", length: STANDING, sync: Sync::Unsynced, seats: PLAYERS_SEATS, ..BASE };
 
 /// The eight players' world seen from the eyes of the one looking down at the roof it builds at, its
-/// own striking arm in view, so that the frame holds the own body's fill.
+/// own striking arm in view, so that the frame holds the own body's fill. It is settled, as are the
+/// walk and the beam runs below: the windowed client and every seat wait until their view has
+/// settled, so the visit's counts and timings are the scene's and not the join's (L-IB7KYENKBAM3YMSW).
 pub const FRAME_EYES: FrameRun = FrameRun {
     set: "frame-eyes",
     length: STANDING,
@@ -535,6 +459,8 @@ pub const FRAME_EYES: FrameRun = FrameRun {
     shots: Shots::Eyes,
     seats: PLAYERS_SEATS,
     client_args: BUILDER,
+    settle: true,
+    on_work: SETTLED_ON_WORK,
     ..BASE
 };
 
@@ -549,27 +475,21 @@ pub const FRAME_WALK: FrameRun = FrameRun {
     shots: Shots::Eyes,
     seats: PLAYERS_SEATS,
     client_args: WALKER,
+    settle: true,
+    on_work: SETTLED_ON_WORK,
     gates: RunGates::Walk,
     ..BASE
 };
 
 /// `FRAME_EYES` under the owner's `rtt-100` impairment (50 ms and 2% loss each way, the server's
-/// seed 1, the windowed builder's 2, the seats' 3 to 9), with `--settle` on the windowed client and
-/// every seat so that builders build only once their view has settled and the visit's ticks, timings
-/// and `builds predicted:` counts cover the settled window alone. `ui-script` runs at load before the
-/// settle, so the judge does not want it; the mesh and worker jobs still have work in the window.
+/// seed 1, the windowed builder's 2, the seats' 3 to 9), so that the `builds predicted:` counts too
+/// cover the settled window alone.
 pub const FRAME_BUILD: FrameRun = FrameRun {
-    set: "frame-eyes",
-    length: STANDING,
-    sync: Sync::Unsynced,
-    shots: Shots::Eyes,
     seats: BUILD_SEATS,
     server_args: LINK_IMPAIRED,
     client_args: BUILDER_IMPAIRED,
-    settle: true,
-    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
     gates: RunGates::Build,
-    ..BASE
+    ..FRAME_EYES
 };
 
 /// Glow's midnight viewpoints watch one player with the spawn kit's glowstick, while the windowed
@@ -583,16 +503,8 @@ pub const FRAME_BEAM_NIGHT: FrameRun =
 // coarse terrain from 32 m out, the base set's from 48 m; the `beams` have the seven wield their
 // flashlights too, the most beams a set carries, and `beams-coarse` that over terrain coarse from 8 m
 // out, so that the seven's beams, watched, reach coarse faces.
-pub const FRAME_BEAM: FrameRun = FrameRun {
-    set: "frame-eyes",
-    length: STANDING,
-    sync: Sync::Unsynced,
-    shots: Shots::Eyes,
-    seats: PLAYERS_SEATS,
-    client_args: BUILDER_WIELDING_FLASHLIGHT,
-    beam_exposure: true,
-    ..BASE
-};
+pub const FRAME_BEAM: FrameRun =
+    FrameRun { client_args: BUILDER_WIELDING_FLASHLIGHT, beam_exposure: true, ..FRAME_EYES };
 pub const FRAME_BEAM_GLOW: FrameRun = FrameRun { client_args: BUILDER_WIELDING_GLOWSTICK, ..FRAME_BEAM };
 pub const FRAME_BEAM_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM };
 pub const FRAME_BEAM_GLOW_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM_GLOW };
@@ -633,6 +545,9 @@ pub fn compute_guards(
     FrameGuards { client: client_g, seat_join, server: server_g }
 }
 
+/// The client option that holds a visit's counts and timings back until its view has settled.
+const SETTLE: &str = "--settle";
+
 fn client_args(def: &FrameRun, visit: &Visit, paths: &RunPaths<'_>, address: &str) -> Vec<String> {
     let path = |path: &Path| path.to_string_lossy().into_owned();
     let mut args = vec!["--ui-clicks".to_owned(), "trust".to_owned(), "--shot".to_owned(), path(paths.shot_png)];
@@ -647,12 +562,26 @@ fn client_args(def: &FrameRun, visit: &Visit, paths: &RunPaths<'_>, address: &st
             args.push(darken.to_owned());
         }
     }
+    if def.settle {
+        args.push(SETTLE.to_owned());
+    }
     args.extend(def.client_args.iter().map(|&arg| arg.to_owned()));
     args.extend(visit.extra_client_args.iter().cloned());
     if let Some(ticks) = visit.length.ticks() {
         args.extend(["--ticks".to_owned(), ticks.to_string()]);
     }
     args.push(address.to_owned());
+    args
+}
+
+/// The arguments of a seat's headless client: the seat's own, settling as the windowed client does,
+/// then the ticks that hold it through the visit.
+fn seat_client_args<'a>(def: &FrameRun, seat: &[&'a str]) -> Vec<&'a str> {
+    let mut args = seat.to_vec();
+    if def.settle {
+        args.push(SETTLE);
+    }
+    args.extend_from_slice(&["--ticks", SEATED_TICKS]);
     args
 }
 
@@ -848,8 +777,7 @@ fn run_body(
         }
         let seat_log = layout.run_dir.join(format!("{}-seat-{}.log", paths.name, idx + 1));
         let player_dir = Layout::player_folder(&seat_log);
-        let mut args: Vec<&str> = seat_args.to_vec();
-        args.extend_from_slice(&["--ticks", SEATED_TICKS]);
+        let args = seat_client_args(def, seat_args);
         match Player::join(
             layout,
             Variant::Linux,
@@ -1264,17 +1192,19 @@ mod tests {
         };
         let guards = |def: &FrameRun| compute_guards(def, def.length, client, server, view);
 
-        let eyes = guards(&FRAME_EYES);
+        let players = guards(&FRAME_PLAYERS);
         let stay = ticks_span(600, server.tick_hz) + view.camera_path;
-        assert_eq!(eyes.client, t * 2 + stay + GUARD_MARGIN);
+        assert_eq!(players.client, t * 2 + stay + GUARD_MARGIN);
 
-        let build = guards(&FRAME_BUILD);
-        assert_eq!(build.client.checked_sub(eyes.client), Some(t * 2), "a settled visit waits twice more");
-        assert_eq!(build.seat_join, eyes.seat_join, "a seat's settle happens while the run holds it");
+        for settled in [&FRAME_EYES, &FRAME_WALK, &FRAME_BEAM, &FRAME_BUILD] {
+            let g = guards(settled);
+            assert_eq!(g.client.checked_sub(players.client), Some(t * 2), "a settled visit waits twice more");
+            assert_eq!(g.seat_join, players.seat_join, "a seat's settle happens while the run holds it");
+        }
 
         // A longer visit asked for moves the guard by the ticks it adds.
-        let longer = compute_guards(&FRAME_EYES, Length::Ticks(900), client, server, view);
-        assert_eq!(longer.client.checked_sub(eyes.client), Some(ticks_span(300, server.tick_hz)));
+        let longer = compute_guards(&FRAME_PLAYERS, Length::Ticks(900), client, server, view);
+        assert_eq!(longer.client.checked_sub(players.client), Some(ticks_span(300, server.tick_hz)));
 
         for def in [&FRAME, &DIG, &FRAME_PLAYERS, &FRAME_EYES, &FRAME_BUILD, &FRAME_BEAM_NIGHT] {
             let g = guards(def);
@@ -1401,7 +1331,14 @@ mod tests {
             seats: shell_seats(|_, seat| seat.to_owned()),
             ..Spelled::standing(set)
         };
-        let eyes = |set| Spelled { shots: Shots::Eyes, ..players(set) };
+        // The eyes, the walk, the builds and the beam runs all settle, and want the work timings a settled
+        // window still has.
+        let eyes = |set| Spelled {
+            shots: Shots::Eyes,
+            settle: true,
+            on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+            ..players(set)
+        };
         let builder = "--place-every 21 --break-every 30";
         let beam = |set, hand: &str| Spelled {
             client_args: format!("--hand {hand} {builder}"),
@@ -1451,13 +1388,10 @@ mod tests {
                 "frame-build",
                 Spelled {
                     seats: shell_seats(|index, seat| {
-                        format!("{seat} --latency-ms 50 --loss-permille 20 --seed {} --settle", index + 3)
+                        format!("{seat} --latency-ms 50 --loss-permille 20 --seed {}", index + 3)
                     }),
                     server_args: "--link-latency-ms 50 --link-loss-permille 20 --link-seed 1".into(),
-                    client_args:
-                        "--latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30".into(),
-                    settle: true,
-                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    client_args: "--latency-ms 50 --loss-permille 20 --seed 2 --place-every 21 --break-every 30".into(),
                     gates: RunGates::Build,
                     ..eyes("frame-eyes")
                 },
@@ -1497,15 +1431,28 @@ mod tests {
     fn measured_client_arguments_follow_the_shells_words_in_the_harness_order() {
         assert_eq!(
             client_args_of("frame-build", &FRAME_BUILD).join(" "),
-            "--ui-clicks trust --shot /run/frame-build.png --eyes /run/frame-build-eyes.png \
-             --latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30 \
+            "--ui-clicks trust --shot /run/frame-build.png --eyes /run/frame-build-eyes.png --settle \
+             --latency-ms 50 --loss-permille 20 --seed 2 --place-every 21 --break-every 30 \
              --ticks 600 127.0.0.1:7777"
         );
+        for (name, def) in [("frame-eyes", &FRAME_EYES), ("frame-walk", &FRAME_WALK), ("frame-beams", &FRAME_BEAMS)] {
+            assert!(client_args_of(name, def).contains(&"--settle".to_owned()), "{name}'s windowed client settles");
+        }
+        assert!(!client_args_of("frame-players", &FRAME_PLAYERS).contains(&"--settle".to_owned()));
         assert_eq!(
             client_args_of("dig", &DIG).join(" "),
             "--ui-clicks trust --shot /run/dig.png --viewpoint-shots /run/dig-viewpoints \
              --break-every 6 --place-every 10 --ticks 600 127.0.0.1:7777"
         );
+    }
+
+    #[test]
+    fn a_settled_run_settles_every_seat_after_its_own_words() {
+        assert_eq!(
+            seat_client_args(&FRAME_EYES, &["--hold", "jump"]),
+            ["--hold", "jump", "--settle", "--ticks", SEATED_TICKS]
+        );
+        assert_eq!(seat_client_args(&FRAME_PLAYERS, &["--hold", "jump"]), ["--hold", "jump", "--ticks", SEATED_TICKS]);
     }
 
     #[test]
