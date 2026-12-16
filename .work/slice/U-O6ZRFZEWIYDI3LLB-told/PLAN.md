@@ -35,7 +35,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   unchanged.
 
 **3. Consumers, design first.**
-- [ ] 3a. **The wire's design** (call 4 answered: the lowest-priority actors leave the told set). This slice's DESIGN.md settles parts of a tick, the class
+- [x] 3a. **The wire's design** (call 4 answered: the lowest-priority actors leave the told set). This slice's DESIGN.md settles parts of a tick, the class
   guarantees, the loss trace with E_t derived from it, departures carrying their own tick, per-slot ordering with
   the expiry horizon, and the server's slot reuse bound. After review, the lead records it as a decision on main.
 - [ ] 3b. **Receive path.** `core/src/net/client.rs` accepts every part of a tick, not only a newer tick.
