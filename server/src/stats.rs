@@ -113,6 +113,9 @@ pub struct ServerStats {
     pub sessions_replaced: u64,
     /// Characters a player new to a full table took the place of.
     pub characters_replaced: u64,
+    /// Mob spawns refused because every free actor slot was held back (`SpawnMobError::Held`), apart
+    /// from those refused for a full table.
+    pub spawns_held: u64,
     /// The shared content sent to clients that asked for it (`ContentWant`), and the bytes of its
     /// messages.
     pub content_sent: u64,
@@ -276,6 +279,7 @@ pub(crate) struct Counters {
     sessions_ended_lost: AtomicU64,
     sessions_replaced: AtomicU64,
     characters_replaced: AtomicU64,
+    spawns_held: AtomicU64,
     content_sent: AtomicU64,
     content_bytes_sent: AtomicU64,
     chunks_served: AtomicU64,
@@ -341,6 +345,7 @@ impl Default for Counters {
             sessions_ended_lost: AtomicU64::default(),
             sessions_replaced: AtomicU64::default(),
             characters_replaced: AtomicU64::default(),
+            spawns_held: AtomicU64::default(),
             content_sent: AtomicU64::default(),
             content_bytes_sent: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
@@ -503,6 +508,10 @@ impl Counters {
         self.characters_replaced.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn spawn_held(&self) {
+        self.spawns_held.fetch_add(1, Relaxed);
+    }
+
     pub(crate) fn content_sent(&self, bytes: u64) {
         self.content_sent.fetch_add(1, Relaxed);
         self.content_bytes_sent.fetch_add(bytes, Relaxed);
@@ -623,6 +632,7 @@ impl Counters {
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
             sessions_replaced: self.sessions_replaced.load(Relaxed),
             characters_replaced: self.characters_replaced.load(Relaxed),
+            spawns_held: self.spawns_held.load(Relaxed),
             content_sent: self.content_sent.load(Relaxed),
             content_bytes_sent: self.content_bytes_sent.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
@@ -684,13 +694,14 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
         writeln!(
             f,
-            "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}",
+            "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}; spawns held {}",
             self.sessions_started,
             self.sessions_ended_clean,
             self.declined(),
             self.sessions_ended_lost,
             self.sessions_replaced,
-            self.characters_replaced
+            self.characters_replaced,
+            self.spawns_held
         )?;
         let by = |reason: Decline| self.sessions_declined[reason.index()];
         writeln!(

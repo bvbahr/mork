@@ -87,37 +87,88 @@ fn next_generation(generation: u32) -> u32 {
     generation.checked_add(1).unwrap_or(1)
 }
 
+/// Why no actor can be put in the table: every slot is taken, or every free one is held back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoSlot {
+    /// Every slot holds an actor.
+    Full,
+    /// A slot is free, but each was freed too lately to be given to another actor yet.
+    Held,
+}
+
+/// The actors, in slots whose numbers are the ids clients are told. A freed slot is held back from
+/// reuse for more than `hold_ticks` ticks, so that every word clients may still hear of its old
+/// actor is over before a new actor's first (D-PLHL4VJV6T22U665): the table's capacity counts the
+/// held slots, live actors and held slots alike, and its live capacity is the capacity less the
+/// slots held at that moment.
 pub(crate) struct ActorTable {
     slots: Box<[Option<Actor>]>,
     /// The generation of each slot's latest actor, kept after it leaves so that its handle stays stale.
     generations: Box<[u32]>,
+    /// The last tick each slot is held through after its actor left (meaningless for a slot never
+    /// used, which its generation of 0 tells). Saturating, so that a hold reaching past the last
+    /// tick is held through it and never released early.
+    last_held: Box<[u64]>,
+    /// How many ticks a freed slot is held for, after the tick it was freed in: the told wire's
+    /// expiry horizon `E_t`, so that a slot freed at tick `d` is reusable from `d + E_t + 1`.
+    hold_ticks: u64,
+    /// The tick the sim is running, which frees and spawns are stamped with.
+    now: u64,
 }
 
 impl ActorTable {
-    pub(crate) fn new(capacity: usize) -> Self {
-        Self { slots: vec![None; capacity].into_boxed_slice(), generations: vec![0; capacity].into_boxed_slice() }
+    pub(crate) fn new(capacity: usize, hold_ticks: u8) -> Self {
+        Self {
+            slots: vec![None; capacity].into_boxed_slice(),
+            generations: vec![0; capacity].into_boxed_slice(),
+            last_held: vec![0; capacity].into_boxed_slice(),
+            hold_ticks: u64::from(hold_ticks),
+            now: 0,
+        }
     }
 
     pub(crate) const fn bytes(capacity: usize) -> usize {
-        capacity * (size_of::<Option<Actor>>() + size_of::<u32>())
+        capacity * (size_of::<Option<Actor>>() + size_of::<u32>() + size_of::<u64>())
     }
 
-    /// Puts `actor` in the first free slot and returns its handle; `None` when the table is full.
-    pub(crate) fn spawn(&mut self, actor: Actor) -> Option<ActorHandle> {
-        let (index, slot) = self.slots.iter_mut().enumerate().find(|(_, slot)| slot.is_none())?;
-        *slot = Some(actor);
+    /// The table is at `tick`, which the slots freed and taken from now on are judged against.
+    pub(crate) fn begin_tick(&mut self, tick: u64) {
+        self.now = tick;
+    }
+
+    /// The first slot that holds no actor and is not held back, or why there is none.
+    pub(crate) fn vacancy(&self) -> Result<usize, NoSlot> {
+        let mut held = false;
+        for (index, slot) in self.slots.iter().enumerate() {
+            if slot.is_some() {
+                continue;
+            }
+            if self.generations[index] == 0 || self.now > self.last_held[index] {
+                return Ok(index);
+            }
+            held = true;
+        }
+        Err(if held { NoSlot::Held } else { NoSlot::Full })
+    }
+
+    /// Puts `actor` in the first slot free of its hold and returns its handle, or why it cannot.
+    pub(crate) fn spawn(&mut self, actor: Actor) -> Result<ActorHandle, NoSlot> {
+        let index = self.vacancy()?;
+        self.slots[index] = Some(actor);
         let generation = next_generation(self.generations[index]);
         self.generations[index] = generation;
         let id = u16::try_from(index).expect("content bounds the actors to what an id holds");
-        Some(ActorHandle { id, generation })
+        Ok(ActorHandle { id, generation })
     }
 
-    /// Removes the actor `handle` names; whether it was there.
+    /// Removes the actor `handle` names, holding its slot back from the next actor; whether it was
+    /// there.
     pub(crate) fn despawn(&mut self, handle: ActorHandle) -> bool {
         let Some(slot) = self.slots.get_mut(usize::from(handle.id)) else { return false };
         let held = self.generations[usize::from(handle.id)] == handle.generation && slot.is_some();
         if held {
             *slot = None;
+            self.last_held[usize::from(handle.id)] = self.now.saturating_add(self.hold_ticks);
         }
         held
     }
@@ -449,24 +500,94 @@ mod tests {
         Actor::new(test_options(|_| {}).habitus_table.player_kind(), ActorState { position, ..ActorState::default() })
     }
 
+    /// How long the tests' tables hold a freed slot back.
+    const HOLD: u8 = 3;
+
+    /// A table of `capacity` slots at tick 0 that holds a freed slot for `HOLD` ticks.
+    fn table_of(capacity: usize) -> ActorTable {
+        ActorTable::new(capacity, HOLD)
+    }
+
+    /// Lets the hold of every slot freed so far run out.
+    fn wait_out_the_hold(table: &mut ActorTable) {
+        table.begin_tick(table.now + u64::from(HOLD) + 1);
+    }
+
     #[test]
     fn a_table_fills_refuses_and_reuses_what_was_let_go() {
-        let mut table = ActorTable::new(2);
+        let mut table = table_of(2);
         let (first, second) = (table.spawn(walker(0.0)).expect("room"), table.spawn(walker(0.0)).expect("room"));
-        assert_eq!((first.id, second.id, table.spawn(walker(0.0))), (0, 1, None));
+        assert_eq!((first.id, second.id, table.spawn(walker(0.0))), (0, 1, Err(NoSlot::Full)));
         assert!(table.despawn(first));
         assert!(table.get(first).is_none());
+        wait_out_the_hold(&mut table);
         let reused = table.spawn(walker(0.0)).expect("room");
         assert_eq!(reused.id, 0);
         assert_eq!(table.iter().map(|(handle, _)| handle).collect::<Vec<_>>(), [reused, second]);
     }
 
+    /// A slot freed at tick `d` is given to no actor before `d + HOLD + 1`, the tick the hold is
+    /// over, whichever of its neighbours are taken or free; a table with a slot free of its hold
+    /// refuses nobody, and one whose free slots are all held refuses as held, not as full.
+    #[test]
+    fn a_freed_slot_is_held_back_for_more_than_the_hold_and_a_table_of_held_slots_says_so() {
+        let mut table = table_of(3);
+        table.begin_tick(10);
+        let handles: Vec<_> = (0..3).map(|_| table.spawn(walker(0.0)).expect("room")).collect();
+        assert_eq!(table.vacancy(), Err(NoSlot::Full), "no slot is free yet");
+
+        assert!(table.despawn(handles[1]));
+        let held_until = 10 + u64::from(HOLD);
+        for tick in 10..=held_until {
+            table.begin_tick(tick);
+            assert_eq!(table.vacancy(), Err(NoSlot::Held), "freed at 10, still held at {tick}");
+            assert_eq!(table.spawn(walker(0.0)), Err(NoSlot::Held));
+        }
+        table.begin_tick(held_until + 1);
+        assert_eq!(table.vacancy(), Ok(1), "reusable from the tick after the hold");
+
+        // A slot freed later holds its own time out, and an earlier free slot is taken first.
+        assert!(table.despawn(handles[2]));
+        let taken = table.spawn(walker(0.0)).expect("slot 1 is free of its hold");
+        assert_eq!(taken.id, 1, "the slot free of its hold is taken, not the one just freed");
+        assert_eq!(table.spawn(walker(0.0)), Err(NoSlot::Held), "slot 2 was freed at tick {}", held_until + 1);
+        table.begin_tick(held_until + 1 + u64::from(HOLD) + 1);
+        assert_eq!(table.spawn(walker(0.0)).map(|handle| handle.id), Ok(2));
+    }
+
+    /// A hold that ends at the last tick the clock holds releases there, and one that reaches past
+    /// it is never released early by the clock stopping short.
+    #[test]
+    fn a_hold_ending_at_the_last_tick_releases_there_and_one_reaching_past_it_never_does() {
+        let last = u64::MAX;
+        let mut table = table_of(2);
+        let (ends_at_last, runs_past) =
+            (table.spawn(walker(0.0)).expect("room"), table.spawn(walker(0.0)).expect("room"));
+
+        // Freed HOLD + 1 ticks before the last tick: held through the tick before it, free at it.
+        table.begin_tick(last - u64::from(HOLD) - 1);
+        assert!(table.despawn(ends_at_last));
+        table.begin_tick(last - 1);
+        assert_eq!(table.vacancy(), Err(NoSlot::Held));
+        table.begin_tick(last);
+        assert_eq!(table.vacancy(), Ok(0), "reusable from the tick after the hold, which is the last");
+
+        // Freed one tick later, the hold reaches past the last tick: held through it.
+        table.begin_tick(last - u64::from(HOLD));
+        assert!(table.despawn(runs_past));
+        table.begin_tick(last);
+        assert_eq!(table.vacancy(), Ok(0), "slot 0 is still the free one");
+        table.spawn(walker(0.0)).expect("slot 0 is free of its hold");
+        assert_eq!(table.vacancy(), Err(NoSlot::Held), "slot 1's hold reaches past the last tick");
+    }
+
     #[test]
     fn a_handle_kept_past_its_actor_reaches_neither_the_slot_nor_the_actor_that_took_it() {
-        let mut table = ActorTable::new(1);
+        let mut table = table_of(1);
         let first = table.spawn(walker(0.0)).expect("room");
         assert!(table.despawn(first));
         assert!(!table.despawn(first), "a slot let go of holds no actor to remove");
+        wait_out_the_hold(&mut table);
         let second = table.spawn(walker(5.0)).expect("room");
         assert_eq!(first.id, second.id);
         assert_ne!(first, second);
@@ -477,11 +598,12 @@ mod tests {
 
     #[test]
     fn a_slot_given_to_another_actor_is_another_generation_and_the_wire_wraps_it_to_its_incarnation() {
-        let mut table = ActorTable::new(1);
+        let mut table = table_of(1);
         let first = table.spawn(walker(0.0)).expect("room");
         let mut last = first;
         for _ in 0..u32::from(INCARNATIONS) {
             assert!(table.despawn(last));
+            wait_out_the_hold(&mut table);
             last = table.spawn(walker(0.0)).expect("room");
             assert_ne!(last, first);
         }
@@ -504,7 +626,7 @@ mod tests {
 
     #[test]
     fn a_client_is_told_of_its_own_actor_and_those_within_its_interest() {
-        let mut table = ActorTable::new(4);
+        let mut table = table_of(4);
         let own = table.spawn(walker(1.0)).expect("room");
         let near = table.spawn(walker(3.0)).expect("room");
         let far = table.spawn(walker(7.9)).expect("room");
@@ -522,7 +644,7 @@ mod tests {
 
     #[test]
     fn what_a_datagram_cannot_hold_is_the_farthest_left_out() {
-        let mut table = ActorTable::new(MAX_ACTORS + 10);
+        let mut table = table_of(MAX_ACTORS + 10);
         let own = table.spawn(walker(0.0)).expect("room");
         // Far ones first, so that nearer ones must displace them.
         for step in (1..=MAX_ACTORS + 9).rev() {
@@ -541,7 +663,7 @@ mod tests {
 
     #[test]
     fn the_actors_within_the_interest_are_counted_whether_or_not_a_datagram_holds_them() {
-        let mut table = ActorTable::new(MAX_ACTORS + 10);
+        let mut table = table_of(MAX_ACTORS + 10);
         let own = table.spawn(walker(0.0)).expect("room");
         let mut interest = Interest::new();
         assert_eq!(interest.select(&table, own, 0, 5.0, 5.0).len(), 1);
@@ -557,7 +679,7 @@ mod tests {
 
     #[test]
     fn an_actor_is_told_its_last_build_aged_to_the_tick_and_no_older_than_the_wire_says() {
-        let mut table = ActorTable::new(1);
+        let mut table = table_of(1);
         let own = table.spawn(walker(0.0)).expect("room");
         let mut interest = Interest::new();
         let told = |interest: &mut Interest, table: &ActorTable, tick| interest.select(table, own, tick, 1.0, 1.0)[0];
@@ -571,7 +693,7 @@ mod tests {
 
     #[test]
     fn an_actor_is_told_chasing_as_it_is() {
-        let mut table = ActorTable::new(1);
+        let mut table = table_of(1);
         let own = table.spawn(walker(0.0)).expect("room");
         let mut interest = Interest::new();
         assert!(!interest.select(&table, own, 1, 1.0, 1.0)[0].chasing, "not chasing until its brain says");
@@ -581,7 +703,7 @@ mod tests {
 
     #[test]
     fn an_actor_is_told_wielding_its_item_and_spawns_empty_handed() {
-        let mut table = ActorTable::new(1);
+        let mut table = table_of(1);
         let own = table.spawn(walker(0.0)).expect("room");
         let mut interest = Interest::new();
         assert_eq!(interest.select(&table, own, 1, 1.0, 1.0)[0].wielded, 0, "an empty hand until a kit is given");

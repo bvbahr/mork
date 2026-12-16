@@ -32,6 +32,9 @@ pub enum SpawnMobError {
     NotAHunter,
     /// The mobs' room (`capacity.actors - capacity.players`) is full.
     NoRoom,
+    /// Every free actor slot was freed too lately to be given to another actor (the told wire's
+    /// hold, D-PLHL4VJV6T22U665): asking again on a later tick may find one.
+    Held,
     /// No place to stand within the stand search, or a column outside the world.
     NoPlace(SearchTally),
 }

@@ -300,6 +300,35 @@ impl Scenario {
     }
 }
 
+/// The horde's retry of a spawn that finds only held slots, with a scripted spawn and no server: it
+/// takes the answer given on the last ask it is allowed (the hold's ticks and one more), gives up
+/// after that with what it was told, and counts each wait with a frame of the players.
+#[test]
+fn a_spawn_finding_only_held_slots_is_asked_again_for_the_hold_and_one_tick_more() {
+    use mork_server::SpawnMobError::{Held, NoRoom};
+    use support::world::spawn_through_the_hold;
+
+    let hold = 3;
+    let run = |held_asks: u64, then: Result<u8, mork_server::SpawnMobError>| {
+        let (mut asks, mut frames, mut retries) = (0, 0, 0);
+        let answer = spawn_through_the_hold(
+            hold,
+            &mut retries,
+            || {
+                asks += 1;
+                if asks <= held_asks { Err(Held) } else { then }
+            },
+            || frames += 1,
+        );
+        (answer, asks, frames, retries)
+    };
+
+    assert_eq!(run(0, Ok(7)), (Ok(7), 1, 0, 0), "a free slot is taken at once");
+    assert_eq!(run(hold + 1, Ok(7)), (Ok(7), hold + 2, hold + 1, hold + 1), "served on the last ask allowed");
+    assert_eq!(run(hold + 2, Ok(7)), (Err(Held), hold + 2, hold + 1, hold + 1), "held past it: given up");
+    assert_eq!(run(2, Err(NoRoom)), (Err(NoRoom), 3, 2, 2), "another refusal ends the waiting");
+}
+
 #[test]
 fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     let mut scenario = Scenario::start(|_| None);
@@ -1664,6 +1693,19 @@ mod scenario {
                 content.capacity.players += 1;
                 content.capacity.actors += 1;
             }) - block,
+            "bytes",
+        );
+        // A slot the told wire's hold keeps back is a slot all the same, and some tables grow
+        // faster than the slots (the verdicts by their square), so the headroom
+        // (`world::HORDE_HEADROOM`) is priced as a whole, over the slots the largest horde and the
+        // players need, which is the table the world scenario raises it on.
+        let horde = world::HORDES.into_iter().max().expect("a horde");
+        let needed = support::server_content().capacity.players + u32::try_from(horde).expect("a few mobs");
+        let headroom = u32::try_from(world::HORDE_HEADROOM).expect("a few slots");
+        report(
+            &format!("server.block.horde_headroom_over_{needed}_actor_slots"),
+            block_with(|content| content.capacity.actors = needed + headroom)
+                - block_with(|content| content.capacity.actors = needed),
             "bytes",
         );
         report("server.block.per_character", block_with(|content| content.capacity.characters += 1) - block, "bytes");

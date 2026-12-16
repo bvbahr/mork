@@ -382,7 +382,10 @@ pub struct ServerCapacityContent {
     pub loads_in_flight: u32,
     /// Requests from the server's own process (edits, state reads) that may wait for a tick.
     pub operator_requests: u32,
-    /// Actors the sim holds at once, the players' among them.
+    /// Actor slots the sim holds, the players' among them. A slot an actor left is held back from
+    /// the next actor for the told wire's expiry horizon (`told::expiry_ticks`), so this counts the
+    /// slots held as well as the actors alive: set it above the most actors alive by the slots a
+    /// churn of spawns and removals keeps held, or a spawn finds only held slots and is refused.
     pub actors: u32,
     /// Characters the server keeps, one for every player who has joined it. A player new to a full
     /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is

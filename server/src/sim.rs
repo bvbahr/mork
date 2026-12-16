@@ -39,7 +39,9 @@ use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::{Actor, ActorHandle, ActorTable, Built, Interest, rejoin_state, spawn_mob_state, spawn_state};
+use crate::actors::{
+    Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, rejoin_state, spawn_mob_state, spawn_state,
+};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{
@@ -441,7 +443,7 @@ impl Sim {
                 MAX_DIGESTS],
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
             dispatched: 0,
-            actors: ActorTable::new(content.capacity.actors as usize),
+            actors: ActorTable::new(content.capacity.actors as usize, content.expiry_ticks()),
             mobs: Mobs::new(content.capacity.actors as usize, content.capacity.mob_room()),
             light_cache: LightCache::new(content.capacity.actors as usize),
             verdicts: Verdicts::new(content.capacity.actors as usize),
@@ -580,6 +582,7 @@ impl Sim {
     /// around the players, the players' steps, and then what each client is told. Clients go in
     /// an order that rotates a place each tick, so that none is always last.
     fn run_tick(&mut self, shared: &Shared, tick: u64) {
+        self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
         let seats = self.clients.len();
@@ -815,8 +818,18 @@ impl Sim {
         if !self.mobs.has_room() {
             return Err(SpawnMobError::NoRoom);
         }
+        // Judged before the search for a place, which costs the more: a slot held back makes it vain.
+        if let Err(no_slot) = self.actors.vacancy() {
+            return Err(match no_slot {
+                NoSlot::Full => SpawnMobError::NoRoom,
+                NoSlot::Held => {
+                    shared.stats.spawn_held();
+                    SpawnMobError::Held
+                }
+            });
+        }
         let state = place(habitus, &self.store)?;
-        let handle = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
+        let handle = self.actors.spawn(Actor::new(kind, state)).expect("the slot found before the place is still free");
         let wander = options.wander_table.of(kind).map(|wander| {
             let params = WanderParams::new(wander, habitus, options.content.tick_hz);
             let stream = WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, handle);
@@ -1029,9 +1042,14 @@ impl Sim {
             }
             return gate.decline(Full::Walled);
         };
-        let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
-            return gate.decline(Full::Actors);
-        };
+        // The slot is looked for before the character is made and taken after it, so that a join
+        // that fails on the character never spends a slot's hold on an actor nobody was told of.
+        match self.actors.vacancy() {
+            Ok(_) => {}
+            // The join waits for the slot's hold to end, as it waits for a seat being left.
+            Err(NoSlot::Held) => return gate.put_back(),
+            Err(NoSlot::Full) => return gate.decline(Full::Actors),
+        }
         let character = match character {
             Some(id) => id,
             None => match self.characters.create(player, &state) {
@@ -1041,7 +1059,6 @@ impl Sim {
                     id
                 }
                 None => {
-                    self.actors.despawn(actor);
                     if any_leaving() {
                         return gate.put_back();
                     }
@@ -1049,6 +1066,10 @@ impl Sim {
                 }
             },
         };
+        let actor = self
+            .actors
+            .spawn(Actor::new(options.habitus_table.player_kind(), state))
+            .expect("the vacancy found above is still there");
         self.characters.take_up(character, seat, tick);
         let entered = self.actors.get_mut(actor).expect("the actor was just spawned");
         entered.wielded = self.characters.kit(character).wielded();
@@ -2700,6 +2721,13 @@ mod tests {
             self.shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
         }
 
+        /// Lets the hold of every slot freed so far run out: the ticks it takes pass unrun, as a
+        /// tick the server missed does.
+        fn wait_out_the_hold(&mut self) {
+            self.tick += u64::from(self.shared.options.content.expiry_ticks()) + 1;
+            self.sim.actors.begin_tick(self.tick);
+        }
+
         /// Who `mob` holds as its hunt target.
         fn target_of(&self, mob: ActorHandle) -> Option<ActorHandle> {
             self.sim.mobs.get(mob).expect("mob").target.map(|target| target.handle)
@@ -2810,11 +2838,13 @@ mod tests {
         assert_eq!(arena.target_of(mob), None, "dropped on despawn");
 
         // Spawn a new player in the same slot, acquire it, then replace it out of sight.
+        arena.wait_out_the_hold();
         let p1_new = arena.add_player(1, 4.0, 0.0);
         assert_eq!(p1_new.id, p1.id);
         arena.step_tick();
         assert_eq!(arena.target_of(mob), Some(p1_new));
         arena.sim.actors.despawn(p1_new);
+        arena.wait_out_the_hold();
         let p1_third = arena.add_player(1, 15.0, 0.0);
         assert_eq!(p1_third.id, p1.id);
         arena.step_tick();
@@ -2836,6 +2866,7 @@ mod tests {
         let mut stranger = seen;
         for _ in 0..INCARNATIONS {
             assert!(arena.sim.actors.despawn(stranger));
+            arena.wait_out_the_hold();
             stranger = arena.add_player(1, 15.0, 0.0);
         }
         assert_eq!((stranger.id, stranger.incarnation()), (seen.id, seen.incarnation()), "told as the same actor");
@@ -3301,6 +3332,7 @@ mod tests {
         let mut current = stale;
         for _ in 0..INCARNATIONS {
             assert_eq!(arena.sim.despawn_mob(current), Ok(()));
+            arena.wait_out_the_hold();
             current = arena.sim.spawn_mob(&arena.shared, hunter, x, z, 0.0).expect("spawn").handle;
         }
         assert_eq!((current.id, current.incarnation()), (stale.id, stale.incarnation()), "told as the same mob");
@@ -3474,7 +3506,9 @@ mod tests {
         );
 
         // 6. Stale handles after slot reuse report NoSuchMob / NoSuchTarget.
+        let after_the_hold = tick + u64::from(options.content.expiry_ticks()) + 1;
         sim.despawn_mob(m_handle).expect("despawn");
+        sim.actors.begin_tick(after_the_hold);
         let m_reused = sim.spawn_mob(&shared, hunter, cx, cz, 0.0).expect("respawn");
         assert_eq!(m_reused.handle.id, m_handle.id);
         assert_ne!(m_reused.handle, m_handle);
@@ -3482,6 +3516,7 @@ mod tests {
         assert_eq!(sim.perception(m_reused.handle, p_handle).state, PerceptionState::NotEvaluated);
 
         sim.actors.despawn(p_handle);
+        sim.actors.begin_tick(after_the_hold + u64::from(options.content.expiry_ticks()) + 1);
         let p_reused =
             sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("re");
         assert_eq!(p_reused.id, p_handle.id);
@@ -3503,7 +3538,8 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
 
         // Prearranged batch of 24 requests: 8 spawns (slots 0..8, generation 1), then 8 (despawn,
-        // spawn) pairs whose handles follow from first-free-slot and generation rules (generation 2).
+        // spawn) pairs whose handles follow from the first slot free of its hold: the slot just
+        // despawned is held, so each spawn takes the next of the table's free slots 8..16.
         let mut batch = Vec::with_capacity(24);
         for _ in 0..8 {
             batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 0.0 });
@@ -3526,21 +3562,63 @@ mod tests {
                 other => panic!("expected SpawnMob Ok at {slot}, got {other:?}"),
             }
         }
-        // Next 8 pairs despawn generation 1 and respawn into the same slot at generation 2.
+        // Next 8 pairs despawn generation 1 and respawn into slots no hold keeps back.
         for slot in 0..8 {
             assert_eq!(replies[8 + 2 * slot], Reply::DespawnMob(Ok(())));
             match replies[8 + 2 * slot + 1] {
                 Reply::SpawnMob(Ok(spawned)) => {
-                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), generation: 2 });
+                    assert_eq!(
+                        spawned.handle,
+                        ActorHandle { id: u16::try_from(8 + slot).expect("fits"), generation: 1 }
+                    );
                 }
                 other => panic!("expected respawn Ok at {slot}, got {other:?}"),
             }
         }
         assert_eq!(sim.mobs.count(), 8);
         for slot in 0u16..8 {
-            assert!(sim.mobs.is_mob(slot));
-            assert_eq!(sim.actors.occupant(slot).map(|(handle, _)| handle.generation), Some(2));
+            assert!(sim.actors.occupant(slot).is_none(), "slot {slot} is free, held back from the respawns");
+            assert!(sim.mobs.is_mob(slot + 8));
         }
+    }
+
+    /// A spawn that finds only held slots free is refused as held and counted, apart from one
+    /// refused for want of the mobs' room; it is served once the hold is over.
+    #[test]
+    fn a_desk_spawn_finding_only_held_slots_is_refused_as_held_counted_and_served_after_the_hold() {
+        let options = test_options(|content| {
+            content.capacity.players = 1;
+            content.capacity.actors = 2; // mob_room = 1
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
+        let held_count = || shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).spawns_held;
+        let hold = u64::from(options.content.expiry_ticks());
+
+        let seat = Actor::new(options.habitus_table.player_kind(), ActorState::default());
+        sim.actors.begin_tick(1);
+        sim.actors.spawn(seat).expect("the player's slot, which stays taken");
+        let mob = sim.spawn_mob(&shared, hunter, x, z, 0.0).expect("spawn").handle;
+        assert_eq!(sim.spawn_mob(&shared, hunter, x, z, 0.0), Err(SpawnMobError::NoRoom), "the mobs' room is full");
+        assert_eq!(held_count(), 0, "a full room is no held slot");
+
+        // The mob's slot is the table's only free one, freed at tick 1.
+        sim.despawn_mob(mob).expect("despawn");
+        for tick in 1..=1 + hold {
+            sim.actors.begin_tick(tick);
+            assert_eq!(
+                sim.spawn_mob(&shared, hunter, x, z, 0.0),
+                Err(SpawnMobError::Held),
+                "freed at 1, held at {tick}"
+            );
+        }
+        assert_eq!(held_count(), hold + 1, "every refusal is counted");
+
+        sim.actors.begin_tick(2 + hold);
+        let again = sim.spawn_mob(&shared, hunter, x, z, 0.0).expect("the hold is over").handle;
+        assert_eq!((again.id, again.generation), (mob.id, mob.generation + 1));
+        assert_eq!(held_count(), hold + 1, "an accepted spawn is not counted");
     }
 
     fn dark_day() -> mork_core::world::day::Day {
@@ -4294,11 +4372,14 @@ mod tests {
         assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait while seat 0 has left");
         assert!(sim.clients[0].seat == Seat::Leaving);
         assert_eq!(sim.actors.iter().count(), 0, "no actor leaked when put back before Full::Characters");
+        let vacancy = sim.actors.vacancy();
+        assert!(vacancy.is_ok(), "a slot is free to take");
 
-        // Still waiting while seat 0 is `Leaving`.
+        // Still waiting while seat 0 is `Leaving`: the failed attempts spent no slot's hold.
         step(&mut sim, leave_tick + 3);
         assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 0 is Leaving");
         assert_eq!(sim.actors.iter().count(), 0);
+        assert_eq!(sim.actors.vacancy(), vacancy, "a join that failed on its character held no slot back");
 
         // Once seat 0 releases, Player 2's character becomes replaceable and the stranger is admitted.
         shared.lanes[0].answers[0].pass_to(Phase::Done);
@@ -4307,6 +4388,56 @@ mod tests {
         step(&mut sim, leave_tick + 5);
         assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { .. })));
         assert_eq!(sim.actors.iter().count(), 1);
+    }
+
+    /// With one actor slot and one seat, a stranger knocking after the player left waits at the gate
+    /// through the slot's hold, to its last held tick, and is admitted the tick after.
+    #[test]
+    fn a_stranger_waits_at_the_gate_through_the_hold_of_the_only_actor_slot_and_is_admitted_after() {
+        use std::future::Future;
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let options = test_options(|content| {
+            content.capacity.players = 1;
+            content.capacity.actors = 1;
+            content.capacity.characters = 2;
+        });
+        let hold = u64::from(options.content.expiry_ticks());
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let answer = |gate: &Gate| pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()));
+        let step = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        };
+
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        step(&mut sim, 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+        assert_eq!(sim.actors.vacancy(), Err(NoSlot::Full), "the player holds the only slot");
+
+        shared.lanes[0].leave();
+        assert!(shared.gates[0].claim(Fingerprint([2; 32])));
+        let mut freed = 2;
+        step(&mut sim, freed);
+        while sim.actors.iter().count() > 0 {
+            freed += 1;
+            step(&mut sim, freed);
+        }
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "the stranger waits for the seat");
+
+        for tick in freed + 1..=freed + hold {
+            step(&mut sim, tick);
+            assert_eq!(answer(&shared.gates[0]), Poll::Pending, "the slot freed at {freed} is held at {tick}");
+        }
+        step(&mut sim, freed + hold + 1);
+        assert!(
+            matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })),
+            "admitted from the tick after the hold"
+        );
     }
 
     /// With two seats where the vacant seat is walled and the other's player just left, a stranger

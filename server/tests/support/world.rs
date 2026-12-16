@@ -73,6 +73,11 @@ const HORDE_PLACES_PER_HUNTER: usize = 4;
 const HORDE_STRIDE: usize = 7;
 /// The hunters the horde phases raise, in order: the hunt of thirty-two, then of a horde.
 pub const HORDES: [usize; 2] = [32, 128];
+/// The actor slots beyond a horde's and the players' that the world's table holds, for the slots
+/// freed hunters leave held back for the told wire's expiry horizon (D-PLHL4VJV6T22U665): the unfit
+/// hunters a raise sends away at once, and the tail of the horde before it. A raise that finds only
+/// held slots waits for one, which the phase reports.
+pub const HORDE_HEADROOM: usize = 16;
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -195,11 +200,13 @@ pub fn start_world_server() -> Server {
     start_world_server_for(0)
 }
 
-/// `start_world_server`, with room for `mobs` mobs beside the players when content has less.
+/// `start_world_server`, with room for `mobs` mobs beside the players, and `HORDE_HEADROOM` slots
+/// held for the freed ones, when content has less.
 pub fn start_world_server_for(mobs: usize) -> Server {
     start_server_with(TICK_HZ, None, |mut content| {
         content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
-        let room = content.capacity.players + u32::try_from(mobs).expect("a few mobs");
+        let headroom = if mobs == 0 { 0 } else { HORDE_HEADROOM };
+        let room = content.capacity.players + u32::try_from(mobs + headroom).expect("a few mobs");
         content.capacity.actors = content.capacity.actors.max(room);
         content
     })
@@ -784,17 +791,34 @@ impl<'a> Crowd<'a> {
     /// while: a horde for `hold_horde`, and `disperse_horde` to end it. The desk takes one spawn a
     /// tick, so the hunters arrive over a few times `count` ticks, which no phase measures. A
     /// hunter that stands more than `HORDE_VERTICAL_M` from the crowd's height is sent away again,
-    /// and the next place tried.
+    /// and the next place tried. A spawn that finds only held slots (the told wire's hold on a
+    /// slot just freed) is asked again a tick later, for at most the hold's ticks and one more,
+    /// which are counted in the horde (`Horde::held_retries`).
     pub fn raise_horde(&mut self, count: usize) -> Horde {
         self.settle();
         let centre = self.midpoint();
         let [centre_x, _, centre_z] = centre.voxel();
         let kind = super::hunting_kind();
         let places = count * HORDE_PLACES_PER_HUNTER;
-        let mut horde = Horde { hunters: Vec::with_capacity(count), pace: Pace::new(self.players.len()) };
+        let mut horde =
+            Horde { hunters: Vec::with_capacity(count), pace: Pace::new(self.players.len()), held_retries: 0 };
+        let held_ticks = u64::from(
+            super::server_content()
+                .world
+                .told
+                .expiry_ticks(TICK_HZ)
+                .expect("the content's trace holds at the world's tick rate"),
+        );
         for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
             let ([dx, dz], heading) = horde_place(place, places);
-            let spawned = match self.server.spawn_mob(kind, centre_x + dx, centre_z + dz, heading) {
+            let (server, players, pace) = (self.server, &mut self.players, &mut horde.pace);
+            let spawned = spawn_through_the_hold(
+                held_ticks,
+                &mut horde.held_retries,
+                || server.spawn_mob(kind, centre_x + dx, centre_z + dz, heading),
+                || pace.frame(players),
+            );
+            let spawned = match spawned {
                 Ok(spawned) => spawned,
                 Err(SpawnMobError::NoPlace(_)) => continue,
                 Err(refused) => panic!("a hunter of {count} was refused: {refused:?}"),
@@ -827,6 +851,7 @@ impl<'a> Crowd<'a> {
         let told = after.actors_told - before.actors_told;
         report(&format!("{name}.hunters.active"), format!("{:.1}", per(hunting, counted)), "hunters");
         report(&format!("{name}.mobs.stalled"), stalled, "mob-ticks");
+        report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
         report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
         report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, datagrams)), "actors");
@@ -964,11 +989,35 @@ impl<'a> Crowd<'a> {
     }
 }
 
+/// Asks `spawn` again, after a `frame` of the players, for as long as it finds only held slots: a
+/// slot freed this tick is free to take `hold_ticks + 1` ticks on, so that many asks are made again
+/// at most, each counted in `retries`. What `spawn` last said is the answer.
+pub fn spawn_through_the_hold<T>(
+    hold_ticks: u64,
+    retries: &mut u64,
+    mut spawn: impl FnMut() -> Result<T, SpawnMobError>,
+    mut frame: impl FnMut(),
+) -> Result<T, SpawnMobError> {
+    let mut waited = 0;
+    loop {
+        match spawn() {
+            Err(SpawnMobError::Held) if waited <= hold_ticks => {
+                waited += 1;
+                *retries += 1;
+                frame();
+            }
+            answer => return answer,
+        }
+    }
+}
+
 /// The hunters of a horde phase, which the desk spawned (`Crowd::raise_horde`), and the pace the
 /// players keep among them.
 pub struct Horde {
     hunters: Vec<ActorHandle>,
     pace: Pace,
+    /// The ticks a spawn waited for a held slot to be free, summed over the hunters.
+    held_retries: u64,
 }
 
 /// Ticks of a leg the players pace before they turn back.
