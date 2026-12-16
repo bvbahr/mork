@@ -7,7 +7,7 @@ owner:
 created: 2026-12-16
 success_criteria:
   - A cold and an incremental (one-line core edit) build of the Rust workspace are measured on the build host, before and after, with cargo --timings
-  - Each lever tried (dev opt-level, crate split, linker, codegen backend, caching) has its measured effect recorded in Evidence, kept or rejected with the reason
+  - Each lever tried (dev opt-level, linker, codegen backend, caching) has its measured effect recorded in Evidence, kept or rejected with the reason
   - Kept changes pass the suite, and any change to D-RST3TMLDWCF77PJZ or D-25NNWIRHCCKJBMSL goes to the owner first
 ---
 
@@ -18,9 +18,10 @@ The owner finds the Rust build heavy enough to weigh leaving Rust for Nim. Measu
 Rust's own levers answers that more cheaply than a rewrite of the core and server (owner, 2026-12-16).
 
 ## Scope
-In: the Rust workspace's dev and test builds on the build host: Cargo profiles, crate boundaries of mork-core,
-the host linker for Rust's own test binaries, the codegen backend, compiler caching.
-Out: the C client's build, the Windows cross-build's toolchain, release builds, a change of language.
+In: the Rust workspace's dev and test builds on the build host: Cargo profiles, the host linker for Rust's own test
+binaries, the codegen backend, compiler caching.
+Out: the C client's build, the Windows cross-build's toolchain, release builds, a change of language; splitting
+mork-core's crate, deferred by the owner to B-VSGIVGFTQQNB42VU (2026-12-16).
 
 ## Context & constraints
 - D-RST3TMLDWCF77PJZ (structural) keeps mork-core and mork-server at opt-level 2 in dev, because unoptimised ticks
