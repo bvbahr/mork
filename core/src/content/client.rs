@@ -128,6 +128,20 @@ pub struct ActorLodLevel {
     pub keeps: f64,
 }
 
+/// The most pumps apart a far actor's poses may be (`ActorPoseRate::every`).
+pub const MAX_ACTOR_POSE_EVERY: u32 = 16;
+
+/// How often an actor is posed, by its distance from the camera: one beyond `far_from_m` is posed once in `every`
+/// pumps, staggered by a stable phase assigned on entering the far population, and drawn as last posed between.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorPoseRate {
+    /// The distance, in metres, from which an actor is posed less often.
+    pub far_from_m: u32,
+    /// How many pumps pass between a far actor's poses, from 1 (posed every pump) to `MAX_ACTOR_POSE_EVERY`.
+    pub every: u32,
+}
+
 /// What the client holds of the world: its session block is sized from these and the server's
 /// announcement.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -138,6 +152,8 @@ pub struct ClientWorldContent {
     /// that is drawn up to the first level's distance. Each starts farther out and keeps fewer triangles than the one
     /// before. Levels are the client's own tuning: they reach no sim, wire or content digest.
     pub actor_lod: Vec<ActorLodLevel>,
+    /// How much less often the actors far from the camera are posed. The client's own tuning, as the levels are.
+    pub actor_pose: ActorPoseRate,
     /// Slots beyond the view distance's chunks, in which a chunk's next version is built while its
     /// current one is still in use.
     pub spare_slots: u32,
@@ -237,6 +253,13 @@ impl ClientWorldContent {
             before = *level;
         }
         Ok(())
+    }
+
+    /// The far distance is past the camera, and the poses are no further apart than a held pose may look right.
+    fn validate_actor_pose(&self) -> Result<(), String> {
+        let ActorPoseRate { far_from_m, every } = self.actor_pose;
+        at_least("world.actor_pose.far_from_m", far_from_m, 1)?;
+        between("world.actor_pose.every", every, 1, MAX_ACTOR_POSE_EVERY)
     }
 
     /// The counts by kind add up to the crowd, and name no kind beside them.
@@ -807,6 +830,7 @@ impl Content for ClientContent {
         }
         self.world.validate_actor_counts()?;
         self.world.validate_actor_lod()?;
+        self.world.validate_actor_pose()?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         at_least("visit.ticks", self.visit.ticks, 1)?;
@@ -897,7 +921,7 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
-                           "actor_lod": [], "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
+                           "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
@@ -1007,6 +1031,27 @@ mod tests {
         let four = [level(10, 0.8), level(20, 0.6), level(30, 0.4), level(40, 0.2)];
         assert!(refused(&four).contains("outside 0..=3"), "at most three derived levels");
         assert!(leveled(&four[..3]).is_ok());
+    }
+
+    #[test]
+    fn the_far_poses_start_past_the_camera_and_are_no_further_apart_than_the_most() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let rated = |far_from_m, every| {
+            let content = ClientContent {
+                world: ClientWorldContent { actor_pose: ActorPoseRate { far_from_m, every }, ..base.world.clone() },
+                ..base.clone()
+            };
+            content.validate().map(|()| content.world.actor_pose)
+        };
+        assert_eq!(rated(35, 2), Ok(ActorPoseRate { far_from_m: 35, every: 2 }));
+        assert_eq!(rated(1, 1), Ok(ActorPoseRate { far_from_m: 1, every: 1 }), "every pump is a rate");
+        assert!(rated(35, MAX_ACTOR_POSE_EVERY).is_ok());
+        assert_eq!(
+            rated(35, MAX_ACTOR_POSE_EVERY + 1),
+            Err(format!("world.actor_pose.every {} is outside 1..={MAX_ACTOR_POSE_EVERY}", MAX_ACTOR_POSE_EVERY + 1))
+        );
+        assert_eq!(rated(35, 0), Err(format!("world.actor_pose.every 0 is outside 1..={MAX_ACTOR_POSE_EVERY}")));
+        assert_eq!(rated(0, 2), Err("world.actor_pose.far_from_m 0 is outside 1..".to_owned()));
     }
 
     #[test]

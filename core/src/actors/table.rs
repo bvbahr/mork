@@ -18,6 +18,7 @@ use super::pose::BoneXform;
 use super::position::MorkPosition;
 use super::rig::Humanoid;
 use super::rigs::{Figure, Kind, Rigs};
+use crate::content::MAX_ACTOR_POSE_EVERY;
 use crate::world::light::{ActorLight, MAX_LIGHT};
 
 /// Names an actor. Generation 0 never names one, so a zeroed handle is a null handle.
@@ -167,6 +168,15 @@ struct Actor {
     light: MorkActorLight,
     /// The level of its kind's mesh it was drawn at in the last pump, by its distance from the camera.
     level: usize,
+    /// The pump of each run of `Rigs::pose_every` it is posed in while far, its schedule's phase, given when it
+    /// enters the far population (`Rigs::is_far` in a pump; never the first person's) and kept until it leaves.
+    /// `None` while it is not far: it is posed every pump.
+    phase: Option<usize>,
+    /// Whether the pump in progress found it far: between the pump's two passes over the slots.
+    far: bool,
+    /// Whether its slot's entry of the table's `poses` holds its last pose: set by a pose it made far, cleared in
+    /// every pump it is not far in, and not yet by a spawn.
+    held: bool,
 }
 
 /// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
@@ -382,9 +392,18 @@ pub struct Table<'a> {
     free: &'a mut [u32],
     free_count: usize,
     pumps: u64,
+    /// The phase the next pump poses the far actors of: the pumps made modulo `Rigs::pose_every`, kept apart from
+    /// the pump count so that a count that wraps cannot break the cadence.
+    schedule: usize,
+    /// How many far actors hold each phase.
+    phase_counts: [u32; MAX_ACTOR_POSE_EVERY as usize],
     rows: usize,
     row_floats: usize,
     palette: &'a mut [f32],
+    /// The last pose of each far actor, a palette row a slot: what it is drawn as in the pumps that do not pose it.
+    poses: &'a mut [f32],
+    /// The rows the last pump composed afresh, the rest being far actors' held poses.
+    posed: usize,
     placements: &'a mut [MorkPlacement],
     handles: &'a mut [MorkActorHandle],
     wielded: &'a mut [u8],
@@ -432,9 +451,13 @@ impl<'a> Table<'a> {
             free,
             free_count: rows,
             pumps: 0,
+            schedule: 0,
+            phase_counts: [0; MAX_ACTOR_POSE_EVERY as usize],
             rows: 0,
             row_floats,
             palette: arena.slice(rows * row_floats, 0.0)?,
+            poses: arena.slice(rows * row_floats, 0.0)?,
+            posed: 0,
             placements: arena.slice(rows, MorkPlacement::default())?,
             handles: arena.slice(rows, MorkActorHandle::default())?,
             wielded: arena.slice(rows, 0u8)?,
@@ -477,6 +500,9 @@ impl<'a> Table<'a> {
             wielded: 0,
             light: MorkActorLight::slotless(),
             level: 0,
+            phase: None,
+            far: false,
+            held: false,
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -496,7 +522,9 @@ impl<'a> Table<'a> {
     }
 
     pub fn despawn(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
-        self.actor_mut(handle)?;
+        if let Some(phase) = self.actor_mut(handle)?.phase {
+            self.phase_counts[phase] -= 1;
+        }
         let slot = &mut self.slots[handle.slot as usize];
         slot.actor = None;
         slot.generation = next_generation(slot.generation);
@@ -612,6 +640,12 @@ impl<'a> Table<'a> {
     /// nothing to hide from its eyes, a mob's, has no row: the eye is somewhere inside its body, which drawn whole
     /// would block the view. Any other actor, and that one without an eye, is drawn whole where it walks. A
     /// `first_person` whose actor is gone is a `StaleHandle`, and nothing moves.
+    ///
+    /// An actor far from the camera (`Rigs::is_far`) is posed in one pump of `Rigs::pose_every` and drawn as last
+    /// posed in the others, its placement and clocks following every pump. Each takes its pump, a phase, on entering
+    /// the far actors: the least held by them, the lowest of those, so that the share a pump poses stays even
+    /// whichever slots they stand in. One with no held pose, a new actor or one that was near in the last pump, is
+    /// posed at once.
     #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
@@ -639,15 +673,37 @@ impl<'a> Table<'a> {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
             }
             actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
-            actor.level = rigs.level_at(actor.kind, camera.to(&actor.position));
+            let offset = camera.to(&actor.position);
+            actor.level = rigs.level_at(actor.kind, offset);
+            actor.far = eye.is_none() && rigs.is_far(offset);
+            if let (false, Some(phase)) = (actor.far, actor.phase) {
+                self.phase_counts[phase] -= 1;
+                actor.phase = None;
+            }
+            // Whatever it was last drawn as is its own to pose again once it is far: not a held pose from before a
+            // pump it was near or seen from its own eyes in.
+            actor.held &= actor.far;
         }
-        let mut row = 0;
+        // The phases of those that left are free before any is given, whichever slots leave and arrive together.
+        for actor in self.slots.iter_mut().filter_map(|entry| entry.actor.as_mut()) {
+            if actor.far && actor.phase.is_none() {
+                let counts = &mut self.phase_counts[..rigs.pose_every() as usize];
+                // The first of the least-held phases, so that the far population stays even whichever slots its
+                // actors stand in, and the same on every run.
+                let phase = (0..counts.len()).min_by_key(|&phase| counts[phase]).unwrap_or(0);
+                counts[phase] += 1;
+                actor.phase = Some(phase);
+            }
+        }
+        let (mut row, mut posed) = (0, 0);
         for (at, range) in self.ranges.iter_mut().enumerate() {
             let (index, level) = (at / self.levels, at % self.levels);
             let (kind, first_row) = (&rigs.kinds[index], row);
             let xforms = &mut self.xforms[..kind.figure.body().bones.len()];
-            for (slot, entry) in self.slots.iter().enumerate() {
-                let Some(actor) = entry.actor.as_ref().filter(|actor| (actor.kind, actor.level) == (index, level))
+            let floats = xforms.len() * FLOATS_PER_BONE;
+            for (slot, entry) in self.slots.iter_mut().enumerate() {
+                let generation = entry.generation;
+                let Some(actor) = entry.actor.as_mut().filter(|actor| (actor.kind, actor.level) == (index, level))
                 else {
                     continue;
                 };
@@ -655,31 +711,43 @@ impl<'a> Table<'a> {
                 if seen.is_some() && matches!(kind.figure, Figure::Mob { .. }) {
                     continue;
                 }
-                kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
                 let mut offset = camera.to(&actor.position);
-                if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
-                    let [x, _, z] = doll.posed_eye(xforms);
-                    doll.hide_for_first_person(xforms);
-                    let (sin, cos) = f64::from(actor.motion.heading).sin_cos();
-                    // The posed eye turned into the world as the renderer turns the row (`MorkPlacement::yaw`).
-                    let (eye_x, eye_z) = (cos * x + sin * z, cos * z - sin * x);
-                    let [to_x, _, to_z] = camera.to(&eye.position);
-                    offset[0] = to_x - eye_x as f32;
-                    offset[2] = to_z - eye_z as f32;
-                }
-                let palette = &mut self.palette[row * self.row_floats..][..xforms.len() * FLOATS_PER_BONE];
-                for (out, BoneXform { r, t }) in
-                    palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
-                {
-                    for axis in 0..3 {
-                        for column in 0..3 {
-                            out[axis * 4 + column] = r[axis * 3 + column] as f32;
-                        }
-                        out[axis * 4 + 3] = t[axis] as f32;
+                let (palette, unused) = self.palette[row * self.row_floats..][..self.row_floats].split_at_mut(floats);
+                // Past its kind's bones a row holds no other actor's, so that a row is a function of its actor.
+                unused.fill(0.0);
+                let pose = &mut self.poses[slot * self.row_floats..][..floats];
+                if actor.held && actor.phase != Some(self.schedule) {
+                    palette.copy_from_slice(pose);
+                } else {
+                    kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
+                    if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
+                        let [x, _, z] = doll.posed_eye(xforms);
+                        doll.hide_for_first_person(xforms);
+                        let (sin, cos) = f64::from(actor.motion.heading).sin_cos();
+                        // The posed eye turned into the world as the renderer turns the row (`MorkPlacement::yaw`).
+                        let (eye_x, eye_z) = (cos * x + sin * z, cos * z - sin * x);
+                        let [to_x, _, to_z] = camera.to(&eye.position);
+                        offset[0] = to_x - eye_x as f32;
+                        offset[2] = to_z - eye_z as f32;
                     }
+                    for (out, BoneXform { r, t }) in
+                        palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
+                    {
+                        for axis in 0..3 {
+                            for column in 0..3 {
+                                out[axis * 4 + column] = r[axis * 3 + column] as f32;
+                            }
+                            out[axis * 4 + 3] = t[axis] as f32;
+                        }
+                    }
+                    actor.held = actor.phase.is_some();
+                    if actor.held {
+                        pose.copy_from_slice(palette);
+                    }
+                    posed += 1;
                 }
                 self.placements[row] = MorkPlacement { offset, yaw: actor.motion.heading };
-                self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
+                self.handles[row] = MorkActorHandle { slot: slot as u32, generation };
                 self.wielded[row] = actor.wielded;
                 self.lights[row] = actor.light;
                 row += 1;
@@ -687,7 +755,9 @@ impl<'a> Table<'a> {
             *range = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
         }
         self.rows = row;
-        self.pumps += 1;
+        self.posed = posed;
+        self.pumps = self.pumps.wrapping_add(1);
+        self.schedule = (self.schedule + 1) % rigs.pose_every() as usize;
         Ok(())
     }
 
@@ -738,6 +808,17 @@ impl<'a> Table<'a> {
 
     pub fn rows(&self) -> usize {
         self.rows
+    }
+
+    /// The pump of each run of `Rigs::pose_every` the actor is posed in while it is far from the camera as of the last
+    /// pump, `None` while it is not: posed every pump.
+    pub fn pose_phase(&self, handle: MorkActorHandle) -> Result<Option<usize>, ActorError> {
+        Ok(self.actor(handle)?.phase)
+    }
+
+    /// How many of the last pump's rows were posed afresh: the others are far actors drawn as last posed.
+    pub fn posed(&self) -> usize {
+        self.posed
     }
 }
 

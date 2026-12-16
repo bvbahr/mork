@@ -208,3 +208,34 @@ A mod ships no LOD meshes and needs no tool.
 - **The mesh call.** `mork_core_actor_mesh` takes a level, and `mork_core_actor_levels` counts them.
 - **The distances stay in content.** `Rigs::load` takes `world.actor_lod` whole, so a level's shares and its
   distance reach the core together.
+
+### Posing far actors less often (step 3b)
+- **In content.** `world.actor_pose` holds `far_from_m` and `every`, validated beside `actor_lod`
+  (`ClientWorldContent::validate_actor_pose`: the distance at least 1 m, `every` from 1 to 16) and handed to the rigs
+  by the client's content load (`Rigs::with_far_pose`). The rigs pose every actor every pump until given a rate, so
+  the tests that do not name one are unchanged, and `every: 1` is the unstaggered client.
+- **The schedule is a phase an actor keeps.** A far actor (`Rigs::is_far`: its 3D distance from the camera, the one
+  the level pick measures, at or past `far_from_m`) takes a phase on entering the far population: the first of the
+  least-held phases, counted per phase (`Table::phase_counts`, fixed at the cap of 16, kept as actors leave, go near,
+  are seen from their own eyes or despawn). It is posed in the pumps whose `Table::schedule` (the pumps made modulo
+  `every`, apart from the public counter, which wraps) is its phase. The share a pump poses is then even whichever
+  slots the crowd stands in (a rule on the slot, `(pump + slot) % every`, poses all of slots 0, 2, 4 at once with
+  `every` 2), every far actor is posed once in any `every` pumps, and one that stays far is never starved by those that
+  cross the distance: its phase is its own until it leaves. Ties break by the lowest phase, so the same on the same
+  build. The phases of every actor that leaves in a pump are freed before any is given, so actors that leave and
+  arrive together do not unbalance the crowd; but the share is even only while arrivals fill what departures empty:
+  selective departures (all of one phase) leave it uneven until replacements arrive, as the persistent actors keep
+  their phases.
+- **Held poses.** A far actor's pose is kept in a second palette, a row a slot (`Table::poses`), sized at freeze like
+  the palette: 2,400 bytes a slot with the base kinds' 50 bones, 650,400 bytes for the 271 slots of a D256 day client
+  (255 crowd and 16 player; 270 at night). A
+  pump that does not pose it copies the row into its place in the pump's palette, a copy of the pose's floats in
+  place of the composer's cycles; placement, level, light and wielded item are the pump's own, so a held actor still
+  moves and is lit as it is. Only the pose is last posed.
+- **A first pose does not wait.** An actor is posed at once, whatever its turn, when it has no held pose: new to the
+  table (`spawn`), or not far in the pump before (a pump it is near or seen from its own eyes in clears the held pose,
+  so one that comes near is posed every pump and one that goes far again, or is let go of by its own eyes, is posed in
+  its first far pump). The actor seen from its own eyes is never far, and a mob seen so has no row.
+- **A row is a function of its actor.** A row's floats past its kind's bones are zeroed each pump, not left as the
+  last tenant's, so a row compares equal by actor whatever row it moved to.
+- **Cost.** A near pump poses every actor as before; a far actor costs a copy, and one pose in `every`.

@@ -13,11 +13,14 @@ use super::glb::Mesh;
 use super::lod::{self, Lods};
 use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
-use crate::content::{ActorLodLevel, within};
+use crate::content::{ActorLodLevel, ActorPoseRate, within};
 
 /// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
 /// most bones (`Rigs::max_bones`).
 pub const MAX_BONES: usize = 64;
+
+/// Every actor posed every pump, at any distance: what rigs pose by until `Rigs::with_far_pose` says otherwise.
+const EVERY_PUMP: ActorPoseRate = ActorPoseRate { far_from_m: u32::MAX, every: 1 };
 
 /// A kind's poser.
 #[allow(clippy::large_enum_variant)] // one per kind in the content block: a few hundred bytes in all
@@ -60,6 +63,8 @@ pub struct Rigs<'a> {
     /// The distance in metres from which an actor is drawn at each level beyond the first, nearest first: one for
     /// each level every kind's `lods` holds.
     lod_from_m: &'a [f64],
+    /// How often an actor far from the eye is posed (`with_far_pose`).
+    far_pose: ActorPoseRate,
 }
 
 impl<'a> Kind<'a> {
@@ -127,9 +132,32 @@ impl Rigs<'_> {
         if self.kinds[kind].lods.mixed_bone_faces {
             return 0;
         }
-        let squared: f64 = offset.iter().map(|&metres| f64::from(metres).powi(2)).sum();
+        let squared = squared_length(offset);
         self.lod_from_m.iter().take_while(|&&from| squared >= from * from).count()
     }
+
+    /// Whether an actor standing `offset` metres from the eye is posed once in `pose_every` pumps, not each: it
+    /// stands at or past the far distance, and the rate is below every pump.
+    pub fn is_far(&self, offset: [f32; 3]) -> bool {
+        let from = f64::from(self.far_pose.far_from_m);
+        self.far_pose.every > 1 && squared_length(offset) >= from * from
+    }
+
+    /// The pumps between the poses of an actor that is far.
+    pub const fn pose_every(&self) -> u32 {
+        self.far_pose.every
+    }
+
+    /// These rigs, posing the actors far from the eye as `rate` says. Every pump poses each actor until it is given.
+    #[must_use]
+    pub const fn with_far_pose(self, rate: ActorPoseRate) -> Self {
+        Self { far_pose: rate, ..self }
+    }
+}
+
+/// The square of the length of `offset`, in f64.
+fn squared_length(offset: [f32; 3]) -> f64 {
+    offset.iter().map(|&metres| f64::from(metres).powi(2)).sum()
 }
 
 impl<'a> Rigs<'a> {
@@ -144,6 +172,7 @@ impl<'a> Rigs<'a> {
             max_bones: kinds.iter().map(|kind| kind.figure.body().bones.len()).max().unwrap_or(0),
             max_extents: kinds.iter().map(|kind| kind.figure.body().extents.len()).max().unwrap_or(0),
             lod_from_m,
+            far_pose: EVERY_PUMP,
         })
     }
 }

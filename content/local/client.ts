@@ -10,6 +10,10 @@ export default {
     // Where an actor's mesh gives way to a coarser one, and the share of triangles that one keeps: about a pixel of
     // error at each start. Provisional, judged in motion.
     actor_lod: [{ from_m: 20, keeps: 0.5 }, { from_m: 35, keeps: 0.25 }],
+    // From where an actor is posed once in `every` frames instead of each, drawn as last posed between: where its
+    // mesh is coarsest (the last `actor_lod` start) and it is small on screen, so a pose at most `every - 1` frames
+    // old is least seen. Provisional, judged in motion. `every: 1` poses every actor every frame.
+    actor_pose: { far_from_m: 35, every: 2 },
     spare_slots: 64,
     // Ordinary play stands no client-only crowd: a player meets only the server's mobs, which the server knows and
     // which hunt. A bench or trial that wants a crowd sets its own count.

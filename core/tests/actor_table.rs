@@ -5,6 +5,7 @@
 mod fixtures;
 
 use mork_core::actors::arena::OwnedBlock;
+use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use mork_core::actors::compose::{Action, CommonInput, DollInput, FigureInput, MobInput, Scratch};
@@ -20,7 +21,7 @@ use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
 use mork_core::build::BuildKind;
-use mork_core::content::{ActorLodLevel, SharedContent};
+use mork_core::content::{ActorLodLevel, ActorPoseRate, SharedContent};
 use mork_core::thread_cpu;
 use mork_test_support::wall::percentile;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -106,6 +107,12 @@ impl Loaded {
         let table = Table::new(&arena, capacity, &rigs, first_generation).expect("the table fits what was measured");
         (rigs, table)
     }
+
+    /// The rigs, posing the actors far from the camera as `pose` says, and an empty table, borrowing the blocks.
+    fn open_posing(&mut self, capacity: u32, pose: ActorPoseRate) -> (Rigs<'_>, Table<'_>) {
+        let (rigs, table) = self.open(capacity);
+        (rigs.with_far_pose(pose), table)
+    }
 }
 
 /// A crowd in every state the table drives: standing, walking, chasing, attacking, flinching, looking.
@@ -114,10 +121,21 @@ fn crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHan
 }
 
 /// The crowd's `n`th actor, of the kind `n % 3`, in the state the crowd gives its `n`th.
-#[allow(clippy::cast_precision_loss)] // small counts
 fn crowd_member(table: &mut Table<'_>, rigs: &Rigs<'_>, n: u32) -> MorkActorHandle {
+    crowd_member_of(table, rigs, n, n % 3)
+}
+
+/// Every loaded kind in turn: the crowd's `n`th actor is of the kind `n` leaves of the kinds there are.
+fn crowd_of_every_kind(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHandle> {
+    let kinds = u32::try_from(rigs.kinds.len()).expect("a kind count");
+    (0..count).map(|n| crowd_member_of(table, rigs, n, n % kinds)).collect()
+}
+
+/// The crowd's `n`th actor, of kind `kind`, in the state the crowd gives its `n`th.
+#[allow(clippy::cast_precision_loss)] // small counts
+fn crowd_member_of(table: &mut Table<'_>, rigs: &Rigs<'_>, n: u32, kind: u32) -> MorkActorHandle {
     let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]).expect("a short move");
-    let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
+    let handle = table.spawn(rigs, kind, 1000 + n, at, n as f32 * 0.4).expect("room");
     let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
     let motion = Motion::walking(speed, n as f32, n.is_multiple_of(5)).expect("valid crowd input");
     table.set_motion(handle, motion).expect("a live actor");
@@ -841,4 +859,411 @@ fn a_mob_of_more_bones_than_a_pose_holds_is_refused() {
     std::fs::write(&files.body, body.to_string()).expect("the body's copy");
     let refused = Rigs::footprint(&[KindFiles::Mob(files)], &[]).expect_err("the mob is refused").to_string();
     assert_eq!(refused, format!("{name}: bones {} is outside 1..={MAX_BONES}", MAX_BONES + 1));
+}
+
+/// Far actors past 35 m posed once in three pumps, which the stagger's tests run on.
+const FAR_POSES: ActorPoseRate = ActorPoseRate { far_from_m: 35, every: 3 };
+
+/// A camera that every actor of `crowd` stands past `FAR_POSES`' distance from.
+fn camera_far_from_the_crowd() -> MorkPosition {
+    FAR.moved([-300.0, 0.0, 0.0]).expect("a short move")
+}
+
+/// The palette row of the actor `handle` in the last pump.
+fn pose_of(table: &Table<'_>, handle: MorkActorHandle) -> Vec<f32> {
+    let row = table.row_handles().iter().position(|&drawn| drawn == handle).expect("the actor is drawn");
+    table.palette_row(row).to_vec()
+}
+
+fn pump(table: &mut Table<'_>, rigs: &Rigs<'_>, camera: MorkPosition, seen: Option<FirstPerson>) {
+    table.pump(rigs, 1.0 / 60.0, camera, seen).expect("pumped");
+}
+
+/// What a handle is keyed by in a map: its slot and generation.
+type Key = (u32, u32);
+
+fn key(handle: MorkActorHandle) -> Key {
+    (handle.slot, handle.generation)
+}
+
+/// The palette each drawn actor is drawn by in the last pump.
+fn drawn(table: &Table<'_>) -> HashMap<Key, Vec<f32>> {
+    (0..table.rows()).map(|row| (key(table.row_handles()[row]), table.palette_row(row).to_vec())).collect()
+}
+
+/// How many far actors hold each of the `every` phases, among `handles`.
+fn phase_counts(table: &Table<'_>, handles: &[MorkActorHandle], every: usize) -> Vec<usize> {
+    let mut counts = vec![0; every];
+    for &handle in handles {
+        if let Some(phase) = table.pose_phase(handle).expect("a live actor") {
+            counts[phase] += 1;
+        }
+    }
+    counts
+}
+
+/// What the far poses owe, held against a table that poses every actor every pump, the same actors moved the same
+/// ways. At each pump, an actor that is near the camera or has no pose held from a pump it was far in is drawn as that
+/// table draws it; one that is far with a held pose is drawn as it was last posed, unless its phase is the pump's,
+/// and no pose is held for `every` pumps or more. Compared by handle, so that a move between levels, which moves
+/// rows, shows nothing.
+struct Stagger {
+    every: usize,
+    /// Each pump's palettes of the table that poses every actor every pump.
+    fresh: Vec<HashMap<Key, Vec<f32>>>,
+    /// The pump each far actor with a held pose last posed it at.
+    held_at: HashMap<Key, usize>,
+    /// The held draws that are not what the pump's own pose would be: the stagger is seen.
+    stale: usize,
+}
+
+impl Stagger {
+    fn new(every: usize) -> Self {
+        Self { every, fresh: Vec::new(), held_at: HashMap::new(), stale: 0 }
+    }
+
+    /// Checks the pump both tables just made, for the actors of `live`, and returns how many were posed afresh.
+    fn check(&mut self, table: &Table<'_>, reference: &Table<'_>, live: &[MorkActorHandle]) -> usize {
+        let pump = self.fresh.len();
+        self.fresh.push(drawn(reference));
+        let shown = drawn(table);
+        let mut posed = 0;
+        for &handle in live {
+            let at = key(handle);
+            let phase = table.pose_phase(handle).expect("a live actor");
+            let Some(pose) = shown.get(&at) else {
+                assert_eq!(phase, None, "{at:?}: an actor seen from its own eyes is not far");
+                self.held_at.remove(&at);
+                continue;
+            };
+            match (phase, self.held_at.get(&at).copied()) {
+                (Some(phase), Some(since)) if phase != pump % self.every => {
+                    assert!(pump - since < self.every, "{at:?}: pump {pump}: a pose held since pump {since}");
+                    assert_eq!(pose, &self.fresh[since][&at], "{at:?}: pump {pump}: drawn as posed at pump {since}");
+                    self.stale += usize::from(pose != &self.fresh[pump][&at]);
+                }
+                (phase, _) => {
+                    assert_eq!(pose, &self.fresh[pump][&at], "{at:?}: pump {pump}: posed in this pump");
+                    posed += 1;
+                    if phase.is_some() {
+                        self.held_at.insert(at, pump);
+                    } else {
+                        self.held_at.remove(&at);
+                    }
+                }
+            }
+        }
+        assert_eq!(table.posed(), posed, "pump {pump}: the table's count of the poses it made");
+        posed
+    }
+}
+
+/// Far actors of every kind are posed once in `every` pumps, each in the pump of its phase, the far population shared
+/// evenly among the phases whichever slots it stands in; the pumps between draw it as last posed; and every pose made
+/// is the one posed every pump makes at that pump, the fixtures' within the f32 palette. The same crowd pumped twice
+/// has the same schedule, and a pump allocates nothing.
+#[test]
+fn far_actors_of_every_kind_are_posed_once_in_k_pumps_an_even_share_a_pump_and_on_the_same_schedule_each_run() {
+    const COUNT: u32 = 48;
+    const PUMPS: usize = 12;
+    let (count, every) = (COUNT as usize, FAR_POSES.every as usize);
+    let camera = camera_far_from_the_crowd();
+    let (mut loaded, mut every_pump, mut twice) = (Loaded::new(64), Loaded::new(64), Loaded::new(64));
+    let (rigs, mut table) = loaded.open_posing(64, FAR_POSES);
+    let (every_rigs, mut reference) = every_pump.open(64);
+    let (twice_rigs, mut again) = twice.open_posing(64, FAR_POSES);
+    let handles = crowd_of_every_kind(&mut table, &rigs, COUNT);
+    crowd_of_every_kind(&mut reference, &every_rigs, COUNT);
+    crowd_of_every_kind(&mut again, &twice_rigs, COUNT);
+    let (mut stagger, mut shares) = (Stagger::new(every), Vec::new());
+    for _ in 0..PUMPS {
+        pump(&mut reference, &every_rigs, camera, None);
+        pump(&mut again, &twice_rigs, camera, None);
+        pump(&mut table, &rigs, camera, None);
+        shares.push(stagger.check(&table, &reference, &handles));
+        assert_eq!(table.rows(), count, "every actor is drawn, held or posed");
+        assert_eq!(drawn(&table), drawn(&again), "the same crowd, the same poses");
+        assert_eq!(table.posed(), again.posed(), "the same schedule");
+    }
+    let kinds = rigs.kinds.len();
+    // `crowd_of_every_kind` stands the n-th actor as kind n % kinds.
+    let mut pairs = vec![vec![0; every]; kinds];
+    for (n, &handle) in handles.iter().enumerate() {
+        let phase = table.pose_phase(handle).expect("live").expect("far");
+        pairs[n % kinds][phase] += 1;
+    }
+    assert!(pairs.iter().flatten().all(|&actors| actors > 0), "every kind in every phase: {pairs:?}");
+    assert!(stagger.stale > 0, "the held poses are not the poses of the pumps they are drawn in: the crowd moves");
+    assert_eq!(phase_counts(&table, &handles, every), vec![count / every; every], "an even share of the phases");
+    assert_eq!(shares[0], count, "no pose is held before one is made");
+    assert!(shares[1..].iter().all(|&share| share == count / every), "an even share a pump: {shares:?}");
+    let allocations = allocations_in(|| pump(&mut table, &rigs, camera, None));
+    assert_eq!(allocations, 0, "a pump that holds poses");
+}
+
+/// The far actors of a table that has holes in it are shared as evenly as those of a full one, and when some leave
+/// the rest keep their pumps, the phases they held being the least held for those that come next.
+#[test]
+fn far_actors_in_every_other_slot_are_shared_evenly_and_the_phases_of_those_that_leave_go_to_those_that_come() {
+    let camera = camera_far_from_the_crowd();
+    let every = 2;
+    let mut loaded = Loaded::new(32);
+    let (rigs, mut table) = loaded.open_posing(32, ActorPoseRate { every: 2, ..FAR_POSES });
+    spread_crowd(&mut table, &rigs, 16, 32);
+    pump(&mut table, &rigs, camera, None);
+    let mut handles: Vec<_> = table.row_handles().to_vec();
+    assert_eq!(handles.len(), 16);
+    assert!(handles.iter().all(|handle| handle.slot % 2 == 0), "a crowd in every other slot");
+    assert_eq!(phase_counts(&table, &handles, every), [8, 8], "slots 0, 2, 4 and so on are not all one phase");
+    let mut shares = vec![table.posed()];
+    for _ in 0..5 {
+        pump(&mut table, &rigs, camera, None);
+        shares.push(table.posed());
+    }
+    assert_eq!(shares, [16, 8, 8, 8, 8, 8], "half of them a pump");
+    // The actors of the phase the next pump poses leave, and eight others come: each of them takes the phase that
+    // is now held by none, the actors that stay keeping theirs, so the next pumps still pose half a pump.
+    let leaving: Vec<_> =
+        handles.iter().copied().filter(|&handle| table.pose_phase(handle).expect("live") == Some(0)).collect();
+    assert_eq!(leaving.len(), 8);
+    for &handle in &leaving {
+        table.despawn(handle).expect("a live actor");
+    }
+    handles.retain(|handle| !leaving.contains(handle));
+    assert_eq!(phase_counts(&table, &handles, every), [0, 8], "those that stay keep their phases");
+    for n in 0..8 {
+        handles.push(crowd_member(&mut table, &rigs, 100 + n));
+    }
+    pump(&mut table, &rigs, camera, None);
+    assert_eq!(phase_counts(&table, &handles, every), [8, 8], "the phase that went empty is filled first");
+    let mut after = vec![table.posed()];
+    for _ in 0..4 {
+        pump(&mut table, &rigs, camera, None);
+        after.push(table.posed());
+    }
+    assert_eq!(&after[1..], [8, 8, 8, 8], "none of the 16 skipped or posed twice in a run of two pumps");
+}
+
+/// The cadence of any rate holds for as many pumps as run: the schedule is a phase kept modulo the rate, and no
+/// function of the count of pumps, whose wrap past 2^64 could break a rate that does not divide it. The count itself
+/// wraps in `Table::pump`, but crossing it is out of reach of a test.
+#[test]
+fn the_cadence_of_any_rate_holds_over_many_pumps() {
+    let camera = camera_far_from_the_crowd();
+    for every in [2, 3, 5, 7, 16] {
+        let mut loaded = Loaded::new(32);
+        let (rigs, mut table) = loaded.open_posing(32, ActorPoseRate { every, ..FAR_POSES });
+        let handles = crowd(&mut table, &rigs, 32);
+        let mut shares = Vec::new();
+        for _ in 0..(10 * every + 3) {
+            pump(&mut table, &rigs, camera, None);
+            shares.push(table.posed());
+        }
+        let counts = phase_counts(&table, &handles, every as usize);
+        let every = every as usize;
+        assert_eq!(shares[0], 32);
+        assert!(
+            shares[1..].windows(every).all(|run| run.iter().sum::<usize>() == 32),
+            "every rate {every}: each far actor once in any {every} pumps: {shares:?} over {counts:?}"
+        );
+        let (most, least) = (counts.iter().max().expect("phases"), counts.iter().min().expect("phases"));
+        assert!(most - least <= 1, "{counts:?}");
+    }
+}
+
+/// An actor near the camera is posed every pump; one that comes near is posed at once, held pose or no, and so is one
+/// that goes far again or is new to the table, none waiting for its turn.
+#[test]
+fn an_actor_that_is_near_or_comes_near_or_is_new_is_posed_without_waiting_for_its_turn() {
+    let pose = ActorPoseRate { every: 4, ..FAR_POSES };
+    let camera = camera_far_from_the_crowd();
+    let by_the_camera = camera.moved([5.0, 0.0, 0.0]).expect("a short move");
+    let (mut loaded, mut every_pump) = (Loaded::new(16), Loaded::new(16));
+    let (rigs, mut table) = loaded.open_posing(16, pose);
+    let (every_rigs, mut reference) = every_pump.open(16);
+    // The same actors in both, so the same handles.
+    let mut handles = crowd_of_every_kind(&mut table, &rigs, 6);
+    crowd_of_every_kind(&mut reference, &every_rigs, 6);
+    let (wanderer, mut stagger) = (handles[0], Stagger::new(4));
+    let mut pump_both = |table: &mut Table<'_>, reference: &mut Table<'_>, handles: &[MorkActorHandle]| {
+        pump(reference, &every_rigs, camera, None);
+        pump(table, &rigs, camera, None);
+        stagger.check(table, reference, handles)
+    };
+    assert_eq!(pump_both(&mut table, &mut reference, &handles), 6, "nothing is held before the first pump");
+
+    // A new actor and the wanderer, come near, are posed whatever their turns.
+    let new = table.spawn(&rigs, 1, 77, FAR, 0.3).expect("room");
+    assert_eq!(new, reference.spawn(&every_rigs, 1, 77, FAR, 0.3).expect("room"));
+    handles.push(new);
+    for table in [&mut table, &mut reference] {
+        table.place(wanderer, by_the_camera).expect("a live actor");
+    }
+    let posed = pump_both(&mut table, &mut reference, &handles);
+    assert!(posed >= 2 && posed < handles.len(), "the new actor, the one near and those whose turn it is: {posed}");
+    assert_eq!(table.pose_phase(wanderer), Ok(None), "near the camera");
+    // It stays near, posed each pump, and the far ones keep to their turns.
+    assert!(pump_both(&mut table, &mut reference, &handles) >= 1);
+
+    // Back far, in a pump that is not its phase's: its held pose was cleared by the pumps it was near in, so it is
+    // posed at once and not drawn as it stood before it came near.
+    for table in [&mut table, &mut reference] {
+        table.place(wanderer, FAR).expect("a live actor");
+    }
+    let posed = pump_both(&mut table, &mut reference, &handles);
+    let phase = table.pose_phase(wanderer).expect("live").expect("far again");
+    assert_ne!(phase, 3, "not its phase's turn: pump 3");
+    assert!(posed >= 1);
+    assert_eq!(pose_of(&table, wanderer), pose_of(&reference, wanderer), "posed at once");
+    // And holds that pose until its turn.
+    let held = pose_of(&table, wanderer);
+    pump_both(&mut table, &mut reference, &handles);
+    assert_ne!(phase, 0, "not its phase's turn: pump 4");
+    assert_eq!(pose_of(&table, wanderer), held);
+    assert_ne!(pose_of(&table, wanderer), pose_of(&reference, wanderer), "which is no longer the pump's own pose");
+    assert!(stagger.stale > 0);
+}
+
+/// An actor that goes far in the pump another goes near in, in a slot before it, takes the phase that one leaves, not
+/// the phase the crowd already holds twice: the phases of those that leave are free before any is given.
+#[test]
+fn an_actor_that_goes_far_as_another_goes_near_takes_the_phase_it_leaves() {
+    let camera = camera_far_from_the_crowd();
+    let by_the_camera = camera.moved([5.0, 0.0, 0.0]).expect("a short move");
+    let mut loaded = Loaded::new(16);
+    let (rigs, mut table) = loaded.open_posing(16, ActorPoseRate { every: 2, ..FAR_POSES });
+    let handles = crowd(&mut table, &rigs, 3);
+    let [coming, staying, leaving] = [handles[0], handles[1], handles[2]];
+    table.place(coming, by_the_camera).expect("a live actor");
+    pump(&mut table, &rigs, camera, None);
+    assert_eq!(table.pose_phase(coming), Ok(None));
+    let kept = table.pose_phase(staying).expect("live");
+    assert_eq!(kept, Some(0));
+    assert_eq!(table.pose_phase(leaving).expect("live"), Some(1));
+    // Slot 0 goes far and slot 2 near in one pump: slot 0 takes the phase slot 2 left.
+    table.place(coming, FAR).expect("a live actor");
+    table.place(leaving, by_the_camera).expect("a live actor");
+    pump(&mut table, &rigs, camera, None);
+    assert_eq!(table.pose_phase(staying).expect("live"), kept, "the one that stays far keeps its phase");
+    assert_eq!(table.pose_phase(coming).expect("live"), Some(1), "the phase the one gone near left");
+    assert_eq!(table.pose_phase(leaving), Ok(None));
+    assert_eq!(phase_counts(&table, &handles, 2), [1, 1]);
+    // Then one far actor a pump, and the one near every pump.
+    for _ in 0..4 {
+        pump(&mut table, &rigs, camera, None);
+        assert_eq!(table.posed(), 2, "the near actor and one of the two far");
+    }
+}
+
+/// A far mob seen from its own eyes has no row, and no pose held: seen again from outside in a pump that is not its
+/// phase's, it is posed at once, not drawn as it was posed before it was seen from, many pumps ago.
+#[test]
+fn a_far_mob_seen_from_its_own_eyes_and_back_is_posed_at_once_not_drawn_as_it_was_before() {
+    let every = FAR_POSES.every as usize;
+    let camera = camera_far_from_the_crowd();
+    let (mut loaded, mut every_pump) = (Loaded::new(16), Loaded::new(16));
+    let (rigs, mut table) = loaded.open_posing(16, FAR_POSES);
+    let (every_rigs, mut reference) = every_pump.open(16);
+    let handles = crowd_of_every_kind(&mut table, &rigs, 12);
+    crowd_of_every_kind(&mut reference, &every_rigs, 12);
+    let (mob_kind, _) = first_mob(&rigs);
+    let mob = handles[mob_kind as usize];
+    let seen = Some(FirstPerson { actor: mob, eye: MorkFirstPersonEye { position: camera, yaw: 0.0, pitch: 0.0 } });
+    let mut stagger = Stagger::new(every);
+    for _ in 0..2 {
+        pump(&mut reference, &every_rigs, camera, None);
+        pump(&mut table, &rigs, camera, None);
+        stagger.check(&table, &reference, &handles);
+    }
+    let phase = table.pose_phase(mob).expect("live").expect("a far mob");
+    let held = pose_of(&table, mob);
+    // Seen for several turns of its phase, and let go in a pump that is none of them.
+    let back = (6..6 + every).find(|pump| pump % every != phase).expect("a pump");
+    for _ in 2..back {
+        pump(&mut reference, &every_rigs, camera, seen);
+        pump(&mut table, &rigs, camera, seen);
+        stagger.check(&table, &reference, &handles);
+        assert!(table.row_handles().iter().all(|&drawn| drawn != mob), "no row of its own");
+    }
+    pump(&mut reference, &every_rigs, camera, None);
+    pump(&mut table, &rigs, camera, None);
+    stagger.check(&table, &reference, &handles);
+    assert_ne!(table.pose_phase(mob).expect("live"), None);
+    assert_eq!(
+        pose_of(&table, mob),
+        pose_of(&reference, mob),
+        "posed at once, in a pump {back} that is not its phase's"
+    );
+    assert_ne!(pose_of(&table, mob), held, "and not the pose it was drawn as before it was seen from");
+}
+
+/// A held pose belongs to its actor, not to its row or its slot's last tenant: it is the same drawn at another level
+/// of its mesh, and a slot stood again as another kind is posed at once as that kind.
+#[test]
+fn a_held_actor_that_changes_level_and_a_slot_stood_again_as_another_kind_are_drawn_by_their_own_poses() {
+    let levels = [ActorLodLevel { from_m: 20, keeps: 0.5 }, ActorLodLevel { from_m: 35, keeps: 0.25 }];
+    let pose = ActorPoseRate { far_from_m: 10, every: 3 };
+    let files = files();
+    let (mut rigs_block, mut every_block) = (
+        OwnedBlock::new(Rigs::footprint(&files, &levels).expect("the kinds load")),
+        OwnedBlock::new(Rigs::footprint(&files, &levels).expect("the kinds load")),
+    );
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &levels).expect("the kinds fit").with_far_pose(pose);
+    let every_rigs = Rigs::load(&every_block.arena(), &files, &levels).expect("the kinds fit");
+    let (mut table_block, mut reference_block) = (
+        OwnedBlock::new(Table::footprint(16, &rigs).expect("measured")),
+        OwnedBlock::new(Table::footprint(16, &every_rigs).expect("measured")),
+    );
+    let mut table = Table::new(&table_block.arena(), 16, &rigs, 1).expect("the table fits");
+    let mut reference = Table::new(&reference_block.arena(), 16, &every_rigs, 1).expect("the table fits");
+    let (kinds, level_count) = (rigs.kinds.len(), rigs.levels());
+    let stand = |table: &mut Table<'_>, rigs: &Rigs<'_>, kind: usize, at: [f32; 3]| {
+        let at = FAR.moved(at).expect("a short move");
+        let handle = table.spawn(rigs, u32::try_from(kind).expect("a kind"), 9, at, 0.5).expect("room");
+        table.set_motion(handle, Motion::walking(1.2, 0.5, false).expect("valid")).expect("live");
+        handle
+    };
+    // One of each kind 25 m from the camera, which is level 1 of the mesh, and farther than the pose's 10 m.
+    let mut handles = Vec::new();
+    for kind in 0..kinds {
+        let at = [25.0, 0.0, 2.0 * f32::from(u8::try_from(kind).expect("a few kinds"))];
+        handles.push(stand(&mut table, &rigs, kind, at));
+        assert_eq!(stand(&mut reference, &every_rigs, kind, at), handles[kind]);
+    }
+    let mut stagger = Stagger::new(3);
+    for _ in 0..2 {
+        pump(&mut reference, &every_rigs, FAR, None);
+        pump(&mut table, &rigs, FAR, None);
+        stagger.check(&table, &reference, &handles);
+    }
+    // Pump 2: a held actor that is not in its turn moves out to 40 m, level 2, and its pose is the one it held.
+    let mover =
+        *handles.iter().find(|&&handle| table.pose_phase(handle).expect("live") != Some(2)).expect("one off its turn");
+    let mover_kind = handles.iter().position(|&handle| handle == mover).expect("a kind");
+    assert_eq!(table.ranges()[mover_kind * level_count + 2].rows, 0);
+    for table in [&mut table, &mut reference] {
+        table.place(mover, FAR.moved([40.0, 0.0, 0.0]).expect("a short move")).expect("live");
+    }
+    pump(&mut reference, &every_rigs, FAR, None);
+    pump(&mut table, &rigs, FAR, None);
+    stagger.check(&table, &reference, &handles);
+    assert_eq!(table.ranges()[mover_kind * level_count + 2].rows, 1, "it is drawn at the farther level");
+    // Pump 3: the slot of another actor is stood again as the next kind, which is posed at once.
+    let leaver = handles[(mover_kind + 1) % kinds];
+    let restood = (mover_kind + 2) % kinds;
+    let mut stood_again = Vec::new();
+    for (table, rigs) in [(&mut table, &rigs), (&mut reference, &every_rigs)] {
+        table.despawn(leaver).expect("live");
+        stood_again.push(stand(table, rigs, restood, [25.0, 0.0, 9.0]));
+    }
+    assert_eq!(stood_again[0], stood_again[1]);
+    assert_eq!(stood_again[0].slot, leaver.slot, "the freed slot is the next one's");
+    handles.retain(|&other| other != leaver);
+    handles.push(stood_again[0]);
+    for _ in 0..4 {
+        pump(&mut reference, &every_rigs, FAR, None);
+        pump(&mut table, &rigs, FAR, None);
+        stagger.check(&table, &reference, &handles);
+    }
+    assert!(stagger.stale > 0);
 }

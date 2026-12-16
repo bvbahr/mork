@@ -25,8 +25,8 @@ use mork_core::actors::table::{ActorError, FirstPerson, MorkActorMesh, MorkActor
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
-    ActorLodLevel, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable,
-    SharedContent, WieldedLights,
+    ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local,
+    MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
@@ -176,13 +176,15 @@ pub struct ContentSource<'a> {
 
 /// The content as read for placing: the shared content and the cache entry it came from, the
 /// client's references in it, the most its block may take, the levels an actor's mesh is drawn at
-/// (`world.actor_lod`), and the kinds' files when an asset folder is given.
+/// (`world.actor_lod`), how often the far ones are posed (`world.actor_pose`), and the kinds' files when an asset
+/// folder is given.
 struct ContentFiles {
     shared: SharedContent,
     origin: ContentOrigin,
     references: ClientReferences,
     budget_bytes: usize,
     lods: Vec<ActorLodLevel>,
+    pose: ActorPoseRate,
     kinds: Option<Vec<KindFiles>>,
 }
 
@@ -204,7 +206,8 @@ impl ContentFiles {
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
-        Ok(Self { shared, origin, references, budget_bytes, lods: client.world.actor_lod, kinds })
+        let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
+        Ok(Self { shared, origin, references, budget_bytes, lods, pose, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -213,7 +216,11 @@ impl ContentFiles {
         let content = arena.place(MorkContent::of(&self.shared, &self.references))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
-        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds, &self.lods)).transpose()?;
+        let rigs = self
+            .kinds
+            .as_deref()
+            .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
+            .transpose()?;
         Ok(Held { content, day, lights, rigs, origin: self.origin })
     }
 
