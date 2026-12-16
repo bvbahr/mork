@@ -104,15 +104,19 @@ stairs, playable on the demo. About eleven working days (STATE.md, Appetite). He
 
 **Then:**
 
-- [ ] 1d. **Hearing, to re-acquire** (DESIGN.md, Hearing).
+- [ ] 1d. **Hearing, to re-acquire and to wake** (DESIGN.md, Hearing). About three and a half days.
   - Content: the player kind's `noise` entry (`step_min_speed_m_per_s`, `step_radius_m`, `land_radius_m`,
     `build_radius_m`), a hunting kind's `hearing` entry (`range_scale`, requires `hunt`), each value validated
     positive and finite; zombie_1 and both test kinds hear.
   - The noise table, one slot per seat, filled by the players' steps and builds, read by `step_mobs`; a hunting mob
     that sees no player takes a noise only from its target, by generational handle, as its remembered place,
-    restarting its count; any other player's noise is ignored; a wandering mob ignores noises.
-  - Counters: noises made, noises heard, targets re-acquired by hearing.
-  - A test kind `mork.test:deaf-navigator`: the navigator with no `hearing` entry, the control below.
+    restarting its count; any other player's noise is ignored; a wandering mob of a hearing kind that sees no player
+    takes the noise nearest it within radius × scale, ties by the lower source actor id, and hunts that player from
+    the noise's place.
+  - Counters: noises made, noises heard, targets re-acquired by hearing, wandering mobs woken by hearing.
+  - A test kind `mork.test:deaf-navigator`: the navigator with no `hearing` entry, the control below. The earlier
+    courses' navigators and steerers hear from 1d, so a course where the player's noise would wake a pursuer before
+    it sees them is checked to still start from sight, as its criterion says.
   - Tests:
     - module (the noise rule): a step at or above the speed makes a noise of `step_radius_m`, below it none; a landing
       and a build make theirs whatever the speed, a player standing still included; one a tick, the loudest; heard at
@@ -128,11 +132,28 @@ stairs, playable on the demo. About eleven working days (STATE.md, Appetite). He
     - identity: a pursuer remembering player A, with a second player B, never seen by it, making a nearer noise in
       earshot: its target and remembered place stay A's and its count runs on; A's noise in the same course moves
       the remembered place and restarts the count;
-    - a wandering mob within earshot of a walking player keeps wandering;
+    - waking, module: a wandering hearing mob 1 cm inside radius × scale of a walking player's step noise is hunting
+      that player on the heard tick, its target the player's handle and its remembered place the noise's place; one
+      1 cm outside it keeps wandering, as does a deaf one inside it; one that sees a player on that tick takes the
+      seen player;
+    - waking, one noise: a wandering hearing mob within earshot of a player standing still out of its sight, who
+      places one block and makes no other noise: it hears exactly one noise, is hunting on that tick with its
+      remembered place the player's position then, and keeps that place until it forgets at `give_up_s` within a
+      tick;
+    - waking, choice: two walking players in earshot, at 4 m and 5 m, the nearer is taken; at equal distances, the
+      lower actor id; the same on two runs;
+    - waking, Arena: a wandering navigator behind the wall course's wall, never in sight of the player, who walks
+      past the doorway within earshot, then walks on out of earshot and stops, silent. It is hunting the player on the
+      first heard tick, its remembered place that tick's noise's place; on each later heard tick its place moves to
+      that tick's noise's place and its count restarts. After the last heard tick it neither sees nor hears the
+      player: on every later tick its place is the last noise's place, never the player's later position; it arrives
+      within `LAST_SEEN_ARRIVAL_M` of that place within 1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n the
+      hand-measured route from where it stood then, laid so the bound falls within `give_up_s`; and it forgets at
+      `give_up_s` after the last heard tick, within a tick;
     - the allocation test's steady ticks with players walking near a pursuer; no noise type in
       `core/src/protocol.rs` or the save.
   - The demo course and manual gain it: walk away behind the wall and the zombie follows the sound; stand still and
-    it gives up.
+    it gives up; walk, land or build near a wandering zombie and it comes to where you made the noise.
   - Evidence: the tests; the owner plays it with 4b's course, or sooner if a play is already due.
 
 - [ ] 2. **Whole-block staircases.** Courses up and down a staircase of whole-block steps that turns away from the

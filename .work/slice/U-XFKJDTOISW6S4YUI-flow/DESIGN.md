@@ -32,7 +32,9 @@ they run in the tick and what they cost.
     columns, which no column centre is and a quarter-voxel offset is.
     The offset is part of the cell: transition sweeps run from anchor to anchor, a goal place is looked up by the
     cell whose anchor it stands nearest, and a pursuer steers to anchors. The offset list is fixed in code, so a
-    graph stays the same on every run (D-276Z5EFVMZJ73CIW).
+    graph stays the same on every run (D-276Z5EFVMZJ73CIW). Fixed corner anchors would keep the real body with 1a's
+    4-a-column bound and no stored offset (Body for doorways, Corner anchors); on the owner's ruling for the real body
+    (STATE.md, Next), they replace this bullet and the next.
   - **Cells per column, with offsets.** Centred boxes share one footprint, so their rests are a support and the box's
     clearance apart (4 levels for 1.8 m, 1a's bound). Offset boxes do not: supports just left of a column at layers 0,
     5 and 10 and just right of it at 1, 6 and 11, the column itself empty, give six clear rests (1, 2, 6, 7, 11, 12)
@@ -166,9 +168,11 @@ mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav
   players are not pushed.
 
 ### Hearing (1d)
-The owner's ruling adds that a pursuer "will listen (and in future: use other senses like smell) to re-acquire".
-This is the least hearing that makes that playable: a player who walks away out of sight is followed by their noise;
-one who stops and hides is lost when the hunt gives up. It is the sim half of B-YWMVIYMZH6UXAEKA (hearing is
+The owner's ruling adds that a pursuer "will listen (and in future: use other senses like smell) to re-acquire",
+and that a wandering zombie that hears a player starts hunting them (drive-calls/2026-12-16-flow-1b, wander-hears =
+yes-now). This is the least hearing that makes both playable: a player who walks away out of sight is followed by
+their noise; one who stops and hides is lost when the hunt gives up; a player who walks, lands or builds near a
+wandering zombie wakes it, so the night is louder. It is the sim half of B-YWMVIYMZH6UXAEKA (hearing is
 perception, which the server judges); nothing is played back yet.
 - **A noise** is a source player, the place it was made (the player's position), a radius in metres and the tick. It
   lives one tick in a fixed table of one slot per seat, filled as players step and build, before the mobs step, and
@@ -183,14 +187,24 @@ perception, which the server judges); nothing is played back yet.
   whose place is within the noise's radius × its `range_scale`, in a straight line: walls do not attenuate yet. Sound
   over the region graph (D-ZCXI4AUT53R6AEKI) replaces that distance rule later without changing who makes noises or
   how a mob takes one.
-- **Taking it: re-acquiring only.** A mob that holds a target, seen or remembered, and sees no player this tick,
-  takes a noise only from its target, matched by the target's generational handle: the noise's place becomes its
-  remembered place, and the hunt's count of ticks without news restarts. It then routes there as to any remembered
-  place. A noise from any other player, nearer or louder, neither changes its target nor refreshes its memory: a mob
-  never acquires by sound a player it has not seen. Sight beats hearing: a mob that sees a player this tick takes its
-  goal from sight, as today. A wandering mob ignores noises. Acquiring by sound, a wandering mob woken or a hunting
-  mob turned to another player, is dread's and the owner's call (STATE.md, Next).
-- **Cost.** One lookup a hunting mob a tick, its target's seat in the noise table, and one distance test, counted. Noises follow from inputs, so
+- **Sight beats hearing.** A mob that sees a player this tick takes its target and goal from sight, as today. Only a
+  mob that sees no player reads the noises.
+- **A hunting mob re-acquires.** A mob that holds a target, seen or remembered, takes a noise only from its target,
+  matched by the target's generational handle: the noise's place becomes its remembered place, and the hunt's count
+  of ticks without news restarts. It then routes there as to any remembered place. A noise from any other player,
+  nearer or louder, neither changes its target nor refreshes its memory. Why it stays so with wandering mobs woken:
+  a pursuer that switches to whoever is loudest is pulled back and forth between two players and reaches neither, and
+  its memory runs at most `give_up_s` before it wanders and hears anyone again.
+- **A wandering mob is woken.** A mob of a hearing kind that holds no target takes, among the tick's noises whose
+  place is within the noise's radius × its `range_scale`, the one whose place is nearest it, ties broken by the lower
+  actor id of the source. It starts hunting that player: its target is the source's generational handle, its
+  remembered place is the noise's place, and its count of ticks without news starts at zero. The noise's place is
+  where the player was on the tick they made it, and the remembered place stays there as the player moves on; it is
+  never the player's position at a later tick (the owner's ruling). From then on it is a hunting mob like any other:
+  sight or its target's noise renews it, and it gives up at `give_up_s`.
+- **Cost.** A hunting mob: one lookup a tick, its target's seat in the noise table, and one distance test. A
+  wandering mob of a hearing kind: one distance test per occupied seat, at most the seats (eight) a tick, so 512 live
+  mobs cost at most 4,096 tests. Both are counted. Noises follow from inputs and the choice from positions and ids, so
   the code joins the determinism guard.
 
 ### Stair blocks
@@ -273,7 +287,7 @@ perception, which the server judges); nothing is played back yet.
   completing over a few ticks. These are estimates; 1b's run measures them.
 - **Counters** in the server's stats: work units spent, graphs built, builds completed and restarted, field slots in
   use, wanted goals, routes adopted from a cohort, routes released by a saturated pool, the oldest route's age, separation candidates read, pursuits without a route, and
-  from 1d noises made, noises heard and targets re-acquired by hearing.
+  from 1d noises made, noises heard, targets re-acquired by hearing and wandering mobs woken by hearing.
 
 ## Alternatives considered
 - One A* search per pursuer: its cost grows with pursuers, where a field shared by the pursuers of one goal does not.
@@ -289,11 +303,14 @@ perception, which the server judges); nothing is played back yet.
 - Following a field for a place another pursuer saw: knowledge the pursuer never perceived (the owner's ruling).
 - Narrowing navigation's box to fit two-voxel doors: invents routes the body cannot take. Widening the generated
   doors, or narrowing zombie_1: fixes one generator and leaves openings players build unrouted, or changes the body
-  everywhere; both are the owner's, and off-centre anchors need neither.
+  everywhere; both are the owner's, and off-centre anchors need neither. A narrower body, as a pill or a box, and
+  navigation's clearance alone are weighed in Body for doorways below.
 - Hearing over the region graph now: D-ZCXI4AUT53R6AEKI's attenuation needs 4a's regions and tuning beyond the rung;
   a straight-line radius is the least that re-acquires, and the rule it is read through is the one later replaced.
-- Noise waking wandering mobs, or turning a hunter to a player it never saw: acquiring by sound changes how every
-  zombie near a player behaves; it is dread's, and the owner's call.
+- A wandering mob ignoring noises: the owner chose that noise wakes it (wander-hears = yes-now).
+- A hunting mob turned to another player by a nearer or louder noise: it would be pulled between two players and
+  reach neither; it hears others again once its memory runs out.
+- A woken mob's remembered place at the player's position, or following them: knowledge it never perceived.
 - Hierarchical field tiles (portal costs, then per-chunk tiles on demand): less work at 256 pursuers, more machinery now; 4a's regions are what it would build on if slice 5's counters ask.
 - Graphs built for every chunk as it is held: pays on every chunk crossing for chunks no route uses.
 - A navmesh of polygons: every voxel edit re-cuts polygons, where cells follow the grid.
@@ -309,6 +326,102 @@ perception, which the server judges); nothing is played back yet.
 - Stairs drawn as models beside the terrain: a second draw path where the terrain is one paged draw (D-ZS43UVPNS5JBWJAV).
 - Opaque stairs: the mesher would hide the neighbour's face behind the stair's open quarter.
 - A new world-placement mechanism for the tracer's demo: generated buildings already give walls and doorways.
+
+### Body for doorways
+The owner asked (drive-calls/2026-12-16-flow-1b, tracer-length): "what if we'd compute collision based on a pill
+that's small enough for 2 voxel wide doorways?" Weighed here against keeping the real body, with variable
+off-centre anchors or fixed corner anchors; the call is STATE.md's Next.
+- **The geometry.** A voxel is 0.5 m, so a generated door (`core/src/world/worldgen.rs#Building`) is 1.0 m wide, its
+  column centres 0.25 m and 0.75 m from a jamb, its middle on the voxel boundary at 0.5 m. zombie_1's box is 0.7 m
+  (`content/packs/mork.bestiary.ts`, radius 0.35) and fits with its centre in 0.35 to 0.65 m, which holds no column
+  centre; the player's is 0.6 m (`content/packs/mork.body.ts`, radius 0.3).
+- **(a) The width.** To stand at a column centre in the door, a body's half-width must be at most the 0.25 m to the
+  nearer jamb (movement ignores a 1 mm contact, `core/src/movement.rs#SKIN`): at most 0.5 m wide. In a straight
+  opening between parallel voxel faces, a vertical pill fits exactly where a box of its width fits; round corners
+  change its clearance on diagonals and how it slides past an outside corner, which does not change a straight door.
+  The 0.25 m to the nearer jamb is the same in a one-voxel gap, so any body
+  that routes a two-voxel door at a column centre also routes every one-voxel gap, which neither zombie_1 nor a player
+  passes today. Steering also needs a margin: at 0.5 m the body fits a one-voxel gap only within 1 mm of its centre, so
+  a sim body would be about 0.4 m (radius 0.2: 5 cm either side in a one-voxel gap, 0.2 to 0.8 m in the door). Only
+  the real 0.7 m box, anchored off column centres, routes the two-voxel door and leaves one-voxel gaps closed.
+- **(b) As the sim's collider.**
+  - Movement: mork collides only boxes. `Collider` is a radius and a height swept one axis at a time, stopping at
+    the first voxel face; `walk` lifts by voxel layers, and `stand`, `overlaps_solid` and `jump_clears_step` read the
+    same footprint. A pill is a new collider: a circle against voxel faces and corners, sliding round corners off-axis,
+    a flat base kept so a step stays step_height (a rounded base climbs edges by geometry, against
+    D-4DJW22T654YXHX4K), tested against 3a's two-box stair blocks and ramps' agreed ground query, and either every
+    actor becomes one (the player's feel and prediction change) or `MorkHabitus` gains a shape across content and
+    the C API. Its doorway effect is the same as a narrower box's, which needs no movement code: only the content's
+    radius.
+  - Crowd separation: unchanged. Actors do not collide (call 9), and zombie_1's separation minimum (0.5 m) already
+    exceeds a 0.4 m body.
+  - What players see and feel: a 0.4 m collider lets the zombie's centre come 0.15 m closer to a wall or jamb than
+    today. The shambler's rig is loaded from its asset, not sized from the habitus (`core/src/actors/manifest.rs`, `core/src/actors/rigs.rs`), so
+    whether and how far its mesh then clips into walls is for a play check, not a figure here. Zombies pass one-voxel
+    gaps a player cannot, so a one-voxel hole a player leaves in a wall is a door for them.
+  - Determinism: a narrower box keeps movement's arithmetic as it is; a pill adds a square root (correctly rounded,
+    so deterministic) and new code under the guard.
+  - 1a's tests: the proof is per class and reruns; `doorways_one_and_two_voxels_wide_have_no_cell_and_three_are_walked_through`
+    and `movement_passes_a_gap_of_two_voxels_that_the_graph_has_no_cell_in` flip, one and two voxels gaining cells;
+    the nav fixtures keep their own zombie habitus, so they change only where they are meant to model zombie_1.
+- **(c) As navigation's clearance only**, the sim keeping the 0.7 m box: rejected, not an option. The graph puts a cell at the door's column
+  centre, where the box overlaps the jamb by 0.1 m: entering, its slide stops at the jamb's face, and steering aimed at
+  the next anchor has no sideways part to free it. A steering rule that shifts toward the opening's free middle when
+  blocked would be an unproven heuristic, and it is off-centre anchors computed late. Worse, every one-voxel gap gets
+  cells the box never passes: the field leads pursuers into them, and they stand there until `give_up_s`, every time,
+  which no steering recovers. It breaks 1a's proof (every admitted edge walked by `movement::step`) and the rule
+  that the graph misses routes but never invents them.
+- **Corner anchors** (the real body, the review's proposal, checked against 1a's `server/src/nav`):
+  - *The lattice.* A cell's anchor is its column's low corner, a voxel corner, instead of its centre. Centred there,
+    the 0.7 m box spans [-0.35, 0.35] m about the corner, which `Collider::layers` reads as two columns per axis: a
+    fixed 2×2-column footprint at every anchor, where a column centre gives 3×3. A class takes the lattice that gives
+    its box the fewer columns (corners for a box over one voxel and at most two wide, as zombie_1's 0.7 m, the
+    player-sized 0.6 m and the 1.0 m gorehorn; centres for one at most a voxel wide, or over two and at most three),
+    decided at load from the box, so a graph is the same on every run.
+  - *Doorways.* A two-voxel opening's middle is a voxel boundary, so a lattice line runs down it in either
+    orientation: the fixture of 1a's `doorways_one_and_two_voxels_wide_have_no_cell_and_three_are_walked_through`
+    (gap z = 14 and 15) gets cells at z = 7.5 m, with the footprint in the gap's two columns. A one-voxel gap has none:
+    each corner's footprint takes a jamb column. A three-voxel gap gets two lanes (z = 7.5 m and 8.0 m), not 1a's one.
+  - *Standing, narrow ledges.* Wherever movement's box stands, its footprint is at least two columns on each axis and
+    holds the column whose top it rests on; some 2×2 window inside it holds that column, and its corner is one of the
+    four corners of the column the box's centre is in. That corner's box reads a subset of the voxels the real box
+    reads, so it is clear and rests at the same height. A one-voxel ledge along a wall or a floor's edge is a case of
+    this. So the lattice misses no place the body stands, and a pursuer's or a goal's cell is looked up among the four
+    corners of its column, nearest first, then in a fixed order: the lookup is total for a standing pursuer. A goal
+    place where no zombie box stands (a player's 0.6 m body fits where the zombie's does not) keeps today's rule: the
+    nearest cell below within the drop limit, else no goal and the pursuer steers.
+  - *Bound and memory.* Every anchor's box has the one fixed footprint, so its rests are a support and the box's
+    clearance apart: 1a's `BodyClass::levels` holds, 4 a column for 1.8 m, with no offset byte; the staggered-support
+    case that forced 16 needs two footprints and cannot arise. The footprint is 1a's about 16 MB a class (about
+    10.5 MB of graphs at 256 × 4 cells of 10 B a place over 1,000 places, 4.1 MB of fields at `F` = 8, the build's
+    1.5 MB), against variable offsets' about 69 MB.
+  - *Stairs.* Whole-block staircases: the 2×2 footprint spans two treads where the centred box spanned three, and
+    each sample lifts at most one layer, within step_height; a staircase two voxels wide gains a lane, which 1a's
+    centred box had none of. Stair blocks' half-layer rests reopen the anchor rule in 3c, whichever lattice.
+  - *Chunk crossings.* A corner on a chunk's low face is that chunk's column 0's anchor, each corner owned by one
+    column of one place. Its box reads one column into the lower neighbour, within the one column 1a's centred box
+    already reached either side (`BodyClass::reach_columns`), so cross-face edges and residency's reach are unchanged.
+  - *The proof.* 1a's sweeps run from anchor to anchor through movement's collider, so every admitted edge stays an
+    edge `movement::step` walks; the change is the anchor function in `scan` and `transition` (`centre`). Fixtures
+    re-baselined in 1b: the two-voxel doorway gains its lane (and
+    `movement_passes_a_gap_of_two_voxels_that_the_graph_has_no_cell_in` becomes the walk through it), the three-voxel
+    doorway's two lanes, the drop fixture's anchor (`a_drop_within_the_limit_is_walked_down_and_one_past_it_is_left_out`
+    centres a box at x = 16), a two-voxel staircase added, and a standing-completeness test: on each fixture, every
+    sampled place where movement's box stands has a cell at one of its column's four corners at that rest. No fixture
+    is known to fail; a route that only a variable offset admits, if the proof finds one, is the case for keeping
+    offsets.
+- **(d) Cost.** Variable off-centre anchors: about two of 1b's six to seven days; 16 cells a column; about 69 MB a
+  class. Corner anchors, the real body: about one day (the lattice choice, the four-corner lookup, the re-baselined
+  fixtures and the completeness test), so 1b about five to six days and the tracer about ten; 4 cells a column; about
+  16 MB a class. A narrower box (0.4 m) as the sim's body: about half a day (content, the two flipped tests, a play
+  check of clipping), so 1b about four and a half to five and a half days and the tracer about nine and a half; with
+  a body at most a voxel wide a centred footprint is one column, so the same 4 cells a column and about 16 MB a class.
+  A pill collider of 0.4 m: the narrower box's game effect and bounds, at about six to eight days more with its
+  review, in movement code slice/ramps also changes.
+- **Conclusion.** A pill buys nothing over a box of its width at a straight voxel doorway; the width decides, and any
+  width that stands at a door's column centre opens every one-voxel gap. Corner anchors keep the real body, one-voxel
+  gaps closed and 1a's bound and memory, for about half a day more than narrowing, so the choice left is a game one:
+  the real body, or a narrower zombie that passes one-voxel gaps.
 
 ## Risks & open questions
 - **The tick is already over budget with hunters.** Told's unchanged-sender baseline was 13,951 µs p99 with 32
@@ -327,13 +440,15 @@ perception, which the server judges); nothing is played back yet.
   The remedy, built only when it shows, is joining: a pursuer whose goal a complete field reaches within a content cost adopts that field and steers the rest.
 - **The memory bounds unseen travel.** `hunt.give_up_s` (5 s for zombie_1) counts from the last sight or noise, so an
   unseen route longer than about 15 m at walk speed is given up mid-way. Today it counts from sight alone; 1d extends
-  it to a heard noise. The courses are laid within it; whether it should count from arrival instead is the owner's
-  (STATE.md, Next).
+  it to a heard noise (the owner, drive-calls/2026-12-16-flow-1b, memory-clock = from-perception: counting from
+  arrival would keep a zombie with no route searching without end). The courses are laid within it, and the value
+  is tuned in play.
 - **Off-centre anchors cost proof work.** Each offset tried is a collider query, and a doorway cell's transitions
   sweep from an off-centre anchor; 1a's fixtures, the slab bound (now 16 a column) and the transition count are
   re-proved in 1b.
 - **Slice/ramps** changes the same two places; the contracts above are agreed first, and the lead orders flow's 3a and
   3b against ramps' tasks 3 and 4.
 - **Footprint.** Sixteen cells a column quadruples 1a's slabs to about 69 MB a class (Sizing), most of it graphs for
-  every resident place. The figure at freeze decides among the remedies, each its own proof: a tighter cell bound
+  every resident place. Corner anchors keep 1a's 4 a column and about 16 MB (Body for doorways). Otherwise the
+  figure at freeze decides among the remedies, each its own proof: a tighter cell bound
   proven across offsets, fewer graph slots than places recycled by use, or a narrower cost type.

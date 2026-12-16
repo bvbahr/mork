@@ -9,7 +9,7 @@ success_criteria:
   - 'Stair blocks: a stair block from content holds two quarter-metre steps in one 0.5 m block, its facing set where it is placed; movement collides with it as two boxes, its mesh shows two steps, and a player walks a staircase of four stair blocks up and down with their own prediction corrected on none of the walk''s ticks (prediction''s module test, the server stepping the same inputs), and does so on the demo; outside test fixtures, content validation refuses a stair until movement, drawing, prediction and navigation are proven over stair blocks together'
   - 'Control: on every course below, a steering-only pursuer is not within its reach of the player by the course''s bound; it stalls at the wall or gives up. It has zombie_1''s habitus, sight and hunt and the same knowledge of the target as the navigator, and differs from it only in lacking the navigation entry'
   - 'Courses: a navigating pursuer with zombie_1''s habitus, sight and hunt, which saw a lit player before the player went out of sight, routes only to where it last saw or heard them and arrives within its reach of the player within 1.5 × L / walk_speed + 2 s of the tick the player left its sight. L is the course''s shortest walkable route, measured by hand in the test and not read from navigation; each course states the player''s last-seen place, where steering stalls, and where the pursuer regains sight before hunt.give_up_s runs out. The courses are: around a wall across a chunk boundary through a generated building''s two-voxel doorway; up a staircase of whole-block steps and down one; up a staircase of stair blocks and down one'
-  - 'Hearing: a player''s walking at or above the content''s speed, landing and building make noises of the radii their kind''s content gives; the speed suppresses footsteps only, so a player standing still makes no footsteps but still makes a landing''s or a build''s noise. A hunting mob that sees no player takes a noise only from its own target, by generational handle, within radius × its range_scale, as its remembered place, restarting its memory; another player''s noise, nearer or not, neither redirects nor refreshes it, and a wandering mob ignores noises. On the hearing course the player stops beyond reach of the last-seen place and out of sight of it and of every route to it; while unseen, the pursuer''s remembered place moves to the heard places and its count restarts, and it reaches the player within 1.5 × L_h / walk_speed + 2 s of the first heard tick, where the same navigator without hearing does not and forgets at give_up_s within a tick, as does a hearing one when the player stops without moving on. Noises are server-only, in no datagram and no save'
+  - 'Hearing: a player''s walking at or above the content''s speed, landing and building make noises of the radii their kind''s content gives; the speed suppresses footsteps only, so a player standing still makes no footsteps but still makes a landing''s or a build''s noise. A hunting mob that sees no player takes a noise only from its own target, by generational handle, within radius × its range_scale, as its remembered place, restarting its memory; another player''s noise, nearer or not, neither redirects nor refreshes it. A wandering mob that sees no player and hears one or more noises within radius × its range_scale starts hunting the nearest noise''s player (ties by the lower actor id), its remembered place that noise''s place, never the player''s later unperceived position, and each later noise of that player it hears renews it as a hunter''s; one beyond radius × range_scale by 1 cm keeps wandering, and a woken navigator arrives at the last heard noise''s place within 1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n measured by hand, and forgets at give_up_s after it within a tick. On the hearing course the player stops beyond reach of the last-seen place and out of sight of it and of every route to it; while unseen, the pursuer''s remembered place moves to the heard places and its count restarts, and it reaches the player within 1.5 × L_h / walk_speed + 2 s of the first heard tick, where the same navigator without hearing does not and forgets at give_up_s within a tick, as does a hearing one when the player stops without moving on. Noises are server-only, in no datagram and no save'
   - 'Replanning: an edit that closes the route a pursuer is on, mid-pursuit, is replanned through the region graph''s portals, and the pursuer arrives within the same bound measured from the edit over the new route'
   - 'Separation: in a pack of eight pursuing one player over the wall course, every member arrives within the course''s bound. Over the window from the course''s start tick to the last arrival, for each pair, over the ticks both pursue, the two centres are closer than the content''s minimum (0.5 m for zombie_1) on at most 10 % of those ticks. This is by soft separation in steering, with no hard collision between actors (call 9)'
   - 'Data: the walkability graph, its regions and portals, and the flow fields, keyed by remembered goal places and shared by the pursuers of one goal from a bounded pool per class, are derived and server-only (in no datagram and no save). They are sized at freeze from one sizing description, which both allocation and accounting use, with the worst case stated for cells, edges, portals, the queue, and all complete slots and the build slab per class. A saturated legal fixture fits that size, and they allocate nothing across steady ticks with a pack pursuing and edits landing, held by the counting-allocator test; an edge carries a kind and a cost, and ground is read through movement''s shapes, so a costed bash edge (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH) are additions, not rework'
@@ -32,8 +32,9 @@ In:
 - the kind's optional `navigation` entry that selects it (D-SAINYWY2CZTTDPCV), zombie_1 taking it;
 - the hunt's knowledge of a player it has lost from sight: where it last saw or heard them, never where an unseen
   player is (the owner, drive-calls/2026-12-16-flow, unseen-pursuit = last-seen), the same for every hunting kind;
-- a minimal hearing to re-acquire (1d): noises from players' walking, landing and building within a straight-line
-  radius, from content, taken by a mob only from the target it holds;
+- a minimal hearing (1d): noises from players' walking, landing and building within a straight-line radius, from
+  content, taken by a hunting mob only from the target it holds, and by a wandering mob from the nearest player it
+  hears, which it then hunts (the owner, drive-calls/2026-12-16-flow-1b, wander-hears = yes-now);
 - stair blocks (B-H2OKIPFGUELPROWL, call 6): content, shape and facing, two-box collision in movement for every
   actor and in prediction, the mesh's two steps, gated in content until all of these and navigation hold;
 - replanning on edits and on residency's reuse of places, whatever made them;
@@ -46,8 +47,8 @@ Out:
 - hard collision between actors (call 9);
 - players placing stair blocks (the owner, drive-calls/2026-12-16-flow, player-stairs = content-only; building work
   later);
-- sound attenuated over the region graph, noises waking wandering mobs, noises from mobs, sound played back to
-  clients (B-YWMVIYMZH6UXAEKA), smell and other senses, smarter enemies (D-T5XZ24HUDQ6WR2KP);
+- sound attenuated over the region graph, a hunting mob turned to another player by sound, noises from mobs, sound
+  played back to clients (B-YWMVIYMZH6UXAEKA), smell and other senses, smarter enemies (D-T5XZ24HUDQ6WR2KP);
 - widening generated doors or narrowing zombie_1's body (the owner's, if ever).
 
 ## Context & constraints
@@ -78,32 +79,49 @@ Out:
 - **Appetite:** the slice, ten tasks (PLAN.md), about four weeks of the frontier slot; its tracer, steps 1a to 1c,
   about eleven working days (1a three and its review's fix round one; 1b six to seven, of which off-centre anchors,
   their proof and the 16-a-column bound about two, and goal-keyed slots with cohorts and placing about one over
-  seat-keyed fields; 1c one). Hearing, 1d, about two and a half, after the tracer's play. Past either, the lead
-  re-scopes rather than extends. Off-centre anchors and the pool's progress rules are the tracer's growth past its
-  first seven days: the lead's call to keep the real doorway and body (Next).
+  seat-keyed fields; 1c one). Hearing, 1d, about three and a half, after the tracer's play: two and a half to
+  re-acquire, one more for a wandering mob woken by noise. Past either, the lead re-scopes rather than extends.
+  Off-centre anchors and the pool's progress rules are the tracer's growth past its first seven days. Corner anchors
+  would make 1b about five to six days and the tracer about ten, a 0.4 m body about nine and a half (DESIGN.md, Body
+  for doorways); which, and whether to accept it, is the owner's open call (Next).
 
 ## Next
 1a's review (fix first) is being fixed by its coder. Then 1b, revised for the owner's rulings
 (drive-calls/2026-12-16-flow; DESIGN.md and PLAN.md): stairs from content only, a player's place of a stair refused;
 fields keyed by a remembered goal place from a bounded pool per class (`capacity.nav_fields`); and first in 1b,
 off-centre anchors, so the generated buildings' two-voxel doors keep zombie_1's real box and have a route (the lead's
-engineering call on the 1a review's doorway finding). Re-acquiring by hearing is 1d, after the tracer's play. The
+engineering call on the 1a review's doorway finding). Hearing, to re-acquire and to wake, is 1d, after the tracer's play. The
 plan's review (r1, fix first) is folded in: the pool's progress rules, cohort adoption, the 16-a-column bound, hearing
-from the target only, and the hearing course. The milestone's criterion is reworded only on the owner's ruling (the
-proposal is in this pass's report); its other per-player field lines are amended with this pass.
+from the target only, and the hearing course. The owner answered drive-calls/2026-12-16-flow-1b: memory counts from the last sight or noise
+(memory-clock = from-perception); the milestone's criterion 2 took the proposed wording (milestone-wording = adopt);
+a wandering zombie that hears a player hunts them, in 1d (wander-hears = yes-now; DESIGN.md, Hearing; PLAN.md, 1d);
+and instead of the tracer's length the owner asked whether a pill small enough for two-voxel doorways could replace
+the anchors (DESIGN.md, Body for doorways). The plan review of that answer proposed fixed corner anchors, which keep
+the real body with 1a's 4 cells a column. 1b's anchors wait for the first call below, the rest of 1b does not: on
+keep-real-body the lead revises DESIGN.md's cells and sizing and PLAN.md's 1b to corner anchors; on narrow-body it
+revises them to a 0.4 m zombie_1 with centred anchors.
 
-Owner questions, on the next sheet (recommendation first):
-1. The tracer grows from about seven working days to about eleven, mostly for off-centre anchors that let zombie_1
-   use the real two-voxel doors and for the field pool's progress rules. Accept it? Recommended: yes. The
-   alternatives to the anchors are the owner's and worse: wider generated doors leave every two-voxel opening a player
-   builds unroutable, and a narrower zombie changes its body everywhere.
-2. Should a zombie acquire a player by sound: a wandering zombie woken, or a hunter turned to a player it never saw?
-   Recommended: not in this slice; 1d hears only its own target, to re-acquire, as the ruling says, and acquiring by
-   sound is weighed with survival-loop's dread.
-3. Should the hunt's memory (`hunt.give_up_s`, 5 s for zombie_1) count from the last sight or noise, or from arriving
-   at the remembered place? Today it counts from sight alone, and 1d extends that to a heard noise. Recommended: from
-   the last sight or noise, its value tuned in play; counting from arrival keeps a zombie that can never arrive (a
-   goal with no route) searching without end.
+Owner calls, on the next sheet (recommendation first):
+1. **body-for-doorways.** zombie_1 follows a player through the generated two-voxel doors either with its real
+   0.7 m body, anchored at voxel corners, or with a body narrow enough to stand at a column centre there: at most one
+   voxel (0.5 m) wide, which also passes every one-voxel gap, where players (0.6 m) cannot. A pill fits a straight
+   door exactly where a box of its width does, so a narrower body stays a box. Each option carries the tracer's
+   appetite (1a to 1c); choosing one accepts it.
+   - **keep-real-body** (recommended): corner anchors; one-voxel gaps stay closed to zombies; 4 cells a column,
+     about 16 MB a class; 1b about five to six days, the tracer about ten working days, the slice about four weeks.
+   - **narrow-body-0.4**: zombie_1's collider narrowed to 0.4 m, a box; one-voxel gaps open to zombies; its centre
+     comes 0.15 m closer to walls, so its mesh may clip (a play check); 4 cells a column, about 16 MB a class; 1b about
+     four and a half to five and a half days, the tracer about nine and a half, the slice about four weeks.
+   - **re-scope**: neither appetite; the lead brings a narrower tracer to the next sheet.
+
+   Rejected, not offered: a capsule collider (the narrower box's effect at six to eight days more), and a narrow
+   clearance for navigation alone while the sim keeps the 0.7 m box (the graph would offer every one-voxel gap, which
+   the body never passes and steering cannot recover).
+2. **wording-woken.** The adopted criterion 2 speaks of "a pursuer that has seen a player", which no longer covers
+   one woken by noise. Replace its second and third sentences (horde STATE.md, criterion 2, after "Scenario tests show
+   pursuers reach a player where a steering-only control fails.", which stays) with: "A pursuer that has seen or heard
+   a player routes to where it last saw or heard them, never to an unperceived player position. It acquires and
+   re-acquires them by sight or by hearing their actions." Recommended: yes; the rest stays as adopted.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -173,3 +191,6 @@ after astra's review round, which fixed the queue ring, the diagonal's lift, siz
 - 2026-12-16 1a review round 1 fixed: queue ring, diagonal lift, sizing overflow, cross-layer movement proof, moving-goal and saturation tests
 - 2026-12-16 the owner answered drive-calls/2026-12-16-flow: player-stairs content-only; unseen-pursuit last-seen, with 'but it will listen (and in future: use other senses like smell) to re-acquire'
 - 2026-12-16 planning pass for the rulings and 1a's review: fields keyed by remembered goal places from a bounded pool per class; off-centre anchors first in 1b (doorway, the lead's call); hearing to re-acquire as step 1d; a player's place of a stair refused; appetite re-estimated
+- 2026-12-16 the owner answered drive-calls/2026-12-16-flow-1b: memory-clock from-perception; milestone-wording adopt; wander-hears yes-now (1d revised, about three and a half days); tracer-length unanswered, asking instead about a pill body for two-voxel doorways (DESIGN.md, Body for doorways; two calls in Next)
+- 2026-12-16 the plan review of the answers (fix first) taken: corner anchors weighed and recommended for the real body, the waking test measured from the last heard tick, the sheet's options carrying the tracer's appetite
+- 2026-12-16 step 1a merged at cfcb0db3; the body sheet is drive-calls/2026-12-16-flow-body (the lead raised it after the fix round's verification approved)
