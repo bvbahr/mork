@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Step 3a's design is on branch design/told-wire for review: DESIGN.md, D-PLHL4VJV6T22U665 (proposed; the lead accepts it at merge) and D-X64KZJS6PXJEYSZI's actor-delta clause amended. The owner's question in DESIGN.md (placement withheld on a lossy link: the window rule or a near flag) does not block 3b; 3c builds the window rule until answered. Then step 3b, the receive path.
+Step 3a's design, revised after astra's review, is on branch design/told-wire: DESIGN.md, D-PLHL4VJV6T22U665 (proposed; the lead accepts it at merge) and D-X64KZJS6PXJEYSZI's actor-delta consequence amended. The class schedule refines step 4a's agreed rule (a phase assigned at admission, not the slot); the lead confirms that with told-send-phase (U-X7L3JGQ4JBOQNILS). Then step 3b, the receive path.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -86,6 +86,7 @@ Step 3a's design is on branch design/told-wire for review: DESIGN.md, D-PLHL4VJV
 -->
 - [ ] learning: once 4a's parts land, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding: a field more on the actor record costs told budget, not one datagram's floor; amend or retire them then
 - [ ] backlog: the per-tick `Tick` datagram (59 B a tick with transport, 14 kbit/s) says nothing part 0 of `Actors` does not, once a client has an actor; drop or fold it if the downlink needs room
+- [ ] backlog: placement's near-actor flag, (b) in DESIGN.md, only with a proved geometric envelope, a conservative fallback and the owner's approval to narrow the criterion; only if the impaired demo shows the window rule withholding too often
 - [ ] decision: D-PLHL4VJV6T22U665 is proposed on the design branch; the lead flips it to accepted at merge, after review
 
 ## Log
@@ -95,4 +96,5 @@ Step 3a's design is on branch design/told-wire for review: DESIGN.md, D-PLHL4VJV
 - 2026-12-15 D-CBCY4M2MH23FPM7A amended to 500 kbit/s steady down (owner, 2026-12-13, link-1m); trials.json's world.steady follows
 - 2026-12-15 1a and 1b: hordes of 32 and 128 and eight full-view clients in scenario-world; baseline run recorded in Evidence
 - 2026-12-16 baseline accepted: the corrected scenario-world run's figures are in Evidence; world.tick breaks at hunt32 and hunt128
-- 2026-12-16 3a designed: DESIGN.md settles parts, classes, departures, the completeness window and flags, values in content, and the budget (1,536 B a tick; worst mandatory tick 1,511 at C = 256; overload past 332 in interest; steady downlink at most 493.2 kbit/s by construction); D-PLHL4VJV6T22U665 proposed; D-X64KZJS6PXJEYSZI's actor-delta clause amended
+- 2026-12-16 3a designed: DESIGN.md settles parts, states and classes, departures, the completeness judgement and flags, values in content, the slot hold, and the budget; D-PLHL4VJV6T22U665 proposed; D-X64KZJS6PXJEYSZI's actor-delta consequence amended
+- 2026-12-16 3a revised after astra's review (adopt with changes; 5 musts, 3 shoulds, 1 nit applied): a per-tick class invariant replaces the balanced average (B 1,536 = reservation 761 + class budget 775, every tick, departures included; no shedding at a physical capacity up to 325; 332 is the stable, departure-free told set); a word an expiry horizon dropped leaves its slot unresolved; 493.2 kbit/s is the modelled datagram envelope, 6.8 kbit/s left, the measured gate the proof; E_t ≤ 255 bounds the tick rates and `expiry_ticks` is a u8; held spawns refused apart and retried; skipped periods excluded from the timing guarantees; placement keeps the window rule (a)

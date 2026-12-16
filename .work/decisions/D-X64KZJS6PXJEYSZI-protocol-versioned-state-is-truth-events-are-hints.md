@@ -23,7 +23,7 @@ State is robust and bounded. Events give clients the causes (who broke the door)
 
 ## Consequences
 - Untouched chunks are generated on the client and checked against the server's hash. Edited chunks travel as a difference from the generated terrain, cached on the client in a bounded cache keyed by version.
-- Actors travel as self-contained records, each the actor's whole state versioned by its tick, at a priority-driven rate per client, and a client expires an actor it has not heard for the expiry horizon; leaving a client's told set travels as state with its own tick (D-PLHL4VJV6T22U665, amended 2026-12-16 from deltas against an acknowledged baseline: a delta makes silence mean "unchanged", which expiry cannot have, and needs acknowledged history per client and actor). Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
+- Actors travel as self-contained versioned records, expired on silence, not as deltas against an acknowledged baseline: a delta makes silence mean "unchanged", which expiry cannot have (D-PLHL4VJV6T22U665; amended 2026-12-16). Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
 - The sim runs at 30 Hz as the starting point.
 - Skylight column heights are the one derived value networked, as versioned state of their own (D-IS7LJOMNXTXGBNBB, under D-DN5S2O3ILYK6OQWP): a client cannot rebuild them from the chunks it holds.
 - An actor's last build, which others see as a strike, travels as state with its age, not as an event (D-N6QU5CUSP5XM562R).
