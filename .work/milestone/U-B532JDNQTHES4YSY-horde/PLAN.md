@@ -130,7 +130,7 @@ Goal: 256 actors of the zombie-only workload, drawn and posed on the reference m
 Done when:
 - **Frame.** D256 holds the actors' GPU share and every frame limit on the bench, by day and at night with a glowstick and a flashlight carried in view, its counts checked as drawn.
 - **Pump.** The pump spikes at 256 are explained or bounded (B-Y2USTBOURUFGQ3NX).
-- **Comparison.** The comparable bogling bench is kept as it is. Moving D-NDLPFZEBKPAENHEZ's reference is the owner's call.
+- **Comparison.** The bogling bench keeps its scenario, population, camera and timing, with its pre-LOD and post-LOD geometry baselines recorded apart (D-SMS3YQGY5HXLLELU). Moving D-NDLPFZEBKPAENHEZ's reference is the owner's call.
 - **Moved gate.** If slice 1 moved its D128 server-told gate here, that frame is rerun on the merged code once both have landed.
 
 Steps:

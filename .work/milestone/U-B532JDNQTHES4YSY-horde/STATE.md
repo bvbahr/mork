@@ -52,7 +52,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - **Already true:**
   - Mobs are actors, stepped by the same `movement::step` after the players.
   - One hunting zombie kind perceives by sight and light, and chases by steering (slice/zombie).
-  - The client draws actors as one instanced draw per kind from a bone palette, composed by the core's composer, which is held to skelly-assets' fixtures.
+  - The client draws actors as one instanced draw per occupied (kind, level) from a bone palette, composed by the core's composer, which is held to skelly-assets' fixtures (D-BRIC4XEFD4VCJ7SO). Each actor is drawn at the mesh level its distance picks, derived at load (D-R37EWRSJYI4E3JIJ).
   - The `actors` trial measures a client-only crowd of one kind (bogling) on the reference machine. 128 actors is the working frame reference, and that single kind's GPU share held at 256 (D-NDLPFZEBKPAENHEZ).
   - DESIGN.md lists what exists, with its code.
 - **Not yet true at the pre-told baseline (plan drafted 2026-12-15), and binding on it; slice/told has since replaced the told-at-most-31 and 16-remotes lines with `Interest::rank`, `Sender::plan`, `Told` and the session-block `Remotes`:**

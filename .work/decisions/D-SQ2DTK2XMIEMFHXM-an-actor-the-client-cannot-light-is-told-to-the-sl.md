@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-10
 read_if:
   - you change how actors' carried light reaches the light slots, or what happens to an actor of an unknown kind or out of the world
