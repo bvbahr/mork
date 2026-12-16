@@ -1,8 +1,9 @@
 //! A chunk's mesh, made from its lit neighbourhood into neutral quads: no GPU types, the client
 //! picks its own formats (D-WAITJHUJJGGWCIPM). A face is kept between a block and a neighbour that
 //! is neither opaque nor the same block, with per-corner sky light, block light and ambient
-//! occlusion; faces whose four corners agree merge greedily, so a merged quad shades exactly like
-//! the faces it replaces.
+//! occlusion. Every face is a quad of its own, never merged with a neighbour's: a long merged edge
+//! would pass the corners of the smaller quads beside it, and where the rasteriser snaps the two
+//! apart a sliver of the clear colour shows between them.
 //!
 //! A corner's light is the brightest of the open voxels in front of the face around that corner,
 //! never their average. Every corner of a face is so at least as bright as the voxel in front of
@@ -92,9 +93,6 @@ impl Quad {
 
 /// What meshing keeps between chunks, made once so that meshing allocates nothing.
 pub struct Mesher {
-    /// One slice's faces that may merge, by `u + EDGE * v`: the block, light and ambient occlusion
-    /// their corners share, and a bit saying a face is there; 0 for none.
-    mask: Vec<u64>,
     /// A coarse mesh's cells: the chunk's own and those around them.
     cells: Vec<Cell>,
 }
@@ -122,7 +120,7 @@ fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
 
 impl Mesher {
     pub fn new() -> Self {
-        Self { mask: vec![0; EDGE * EDGE], cells: Vec::with_capacity(MAX_CELLS) }
+        Self { cells: Vec::with_capacity(MAX_CELLS) }
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
@@ -144,14 +142,13 @@ impl Mesher {
         for (axis, ua, va) in AXES {
             for positive in [false, true] {
                 for layer in 0..EDGE {
-                    self.slice(volume, (axis, ua, va), positive, layer, out);
+                    Self::slice(volume, (axis, ua, va), positive, layer, out);
                 }
             }
         }
     }
 
     fn slice(
-        &mut self,
         volume: &LightVolume,
         (axis, ua, va): (usize, usize, usize),
         positive: bool,
@@ -162,7 +159,6 @@ impl Mesher {
         let normal = if positive { STEP[axis] } else { -STEP[axis] };
         let (du, dv) = (STEP[ua], STEP[va]);
         let at = |v: usize, step: isize| v.wrapping_add_signed(step);
-        self.mask.fill(0);
         for v in 0..EDGE {
             for u in 0..EDGE {
                 let mut c = [CENTRE; 3];
@@ -190,60 +186,8 @@ impl Mesher {
                     Corner { light, ao }
                 };
                 let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
-                let origin = |(u, v): (usize, usize)| {
-                    let mut o = [0; 3];
-                    o[axis] = layer + usize::from(positive);
-                    o[ua] = u;
-                    o[va] = v;
-                    o
-                };
-                if corners.iter().all(|c| *c == corners[0]) {
-                    let Corner { light, ao } = corners[0];
-                    self.mask[u + EDGE * v] = u64::from(block) << 16 | u64::from(light) << 8 | u64::from(ao) | 1 << 40;
-                } else {
-                    out.push(Quad::new(Grid::FINE, origin((u, v)), face, (1, 1), block, corners));
-                }
-            }
-        }
-        self.merge(Grid::FINE, (axis, ua, va), positive, layer, out);
-    }
-
-    /// Merges greedily the faces of one slice of `grid` that the mask holds, whose corners agree.
-    fn merge(
-        &mut self,
-        grid: Grid,
-        (axis, ua, va): (usize, usize, usize),
-        positive: bool,
-        layer: usize,
-        out: &mut Vec<Quad>,
-    ) {
-        let face = 2 * axis + usize::from(positive);
-        for v in 0..grid.cells {
-            let mut u = 0;
-            while u < grid.cells {
-                let key = self.mask[u + EDGE * v];
-                if key == 0 {
-                    u += 1;
-                    continue;
-                }
-                let w = (u..grid.cells).take_while(|&x| self.mask[x + EDGE * v] == key).count();
-                let h = (v..grid.cells)
-                    .take_while(|&y| self.mask[u + EDGE * y..u + w + EDGE * y].iter().all(|&k| k == key))
-                    .count();
-                for y in v..v + h {
-                    self.mask[u + EDGE * y..u + w + EDGE * y].fill(0);
-                }
-                let corner = Corner { light: (key >> 8) as u8, ao: key as u8 & 3 };
-                let size = (w * grid.edge, h * grid.edge);
-                out.push(Quad::new(
-                    grid,
-                    grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v)),
-                    face,
-                    size,
-                    (key >> 16) as MorkBlockId,
-                    [corner; 4],
-                ));
-                u += w;
+                let origin = Grid::FINE.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
+                out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, corners));
             }
         }
     }
@@ -302,7 +246,6 @@ impl Mesher {
         let (du, dv) = (step[ua], step[va]);
         // The cell in front of the chunk's first or last layer is another chunk's.
         let front_is_outside = layer == if positive { grid.cells - 1 } else { 0 };
-        self.mask.fill(0);
         for v in 0..grid.cells {
             for u in 0..grid.cells {
                 let mut c = [1; 3];
@@ -333,17 +276,10 @@ impl Mesher {
                     Corner { light, ao }
                 };
                 let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
-                if corners.iter().all(|c| *c == corners[0]) {
-                    let Corner { light, ao } = corners[0];
-                    self.mask[u + EDGE * v] =
-                        u64::from(own.block) << 16 | u64::from(light) << 8 | u64::from(ao) | 1 << 40;
-                } else {
-                    let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                    out.push(Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners));
-                }
+                let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
+                out.push(Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners));
             }
         }
-        self.merge(grid, (axis, ua, va), positive, layer, out);
     }
 }
 
