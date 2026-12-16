@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -42,8 +43,7 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held for the owner: no anchor can be pinned while the scenarios run fails world.tick, so the owner picks when to merge (sheet drive-calls/2026-12-16-settle-anchor). The code and figures are on task/settle-frame-runs at af27c20e; astra's review is in the scratchpad as settle-anchor-rec.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
