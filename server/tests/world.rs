@@ -2990,9 +2990,9 @@ mod actors_pump {
         let files = Manifest::load(&assets)
             .and_then(|manifest| manifest.kind_files(&assets, &shared).map_err(|error| error.to_string()))
             .expect("every kind is in the release");
-        let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("the kinds load"));
+        let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("the kinds load"));
         let rigs_arena = rigs_block.arena();
-        let rigs = Rigs::load(&rigs_arena, &files).expect("the kinds fit what was measured");
+        let rigs = Rigs::load(&rigs_arena, &files, &[]).expect("the kinds fit what was measured");
         for count in COUNTS {
             let mut table_block = OwnedBlock::new(Table::footprint(count, &rigs).expect("measured"));
             let table_arena = table_block.arena();

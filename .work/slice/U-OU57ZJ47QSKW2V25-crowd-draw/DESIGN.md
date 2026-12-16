@@ -67,7 +67,8 @@ The derivation is defined over a mesh in which every vertex has a finite positio
 position or normal is broken, and its load fails as a broken file does (`LoadError::Broken`): today's GLB reader checks
 bone indices per vertex (`core/src/actors/glb.rs#Mesh::from_glb`), not finiteness.
 - **A face whose corners name more than one bone** belongs to no part. A kind that has one is drawn at full detail at
-  every level, and the load notes it. The full mesh is drawn today as it was.
+  every level, and the kind's `Lods` say so (`mixed_bone_faces`): the load has no log to note it in. The full mesh is
+  drawn today as it was.
 - **A face whose corners carry different colours** is supported. Each output corner keeps the colour of the source
   corner it stands for, so no rule of one colour per face is assumed.
 

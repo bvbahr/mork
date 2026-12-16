@@ -16,6 +16,7 @@ pub mod doll;
 pub mod files;
 pub mod glb;
 pub mod layers;
+pub mod lod;
 pub mod manifest;
 pub mod math;
 pub mod motion;

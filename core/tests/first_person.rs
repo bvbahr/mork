@@ -331,10 +331,10 @@ impl Sight {
 #[test]
 fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_eye() {
     let (files, eye_height) = files();
-    let rigs_bytes = Rigs::footprint(&files).expect("the kinds load");
+    let rigs_bytes = Rigs::footprint(&files, &[]).expect("the kinds load");
     let mut rigs_block = OwnedBlock::new(rigs_bytes);
     let rigs_arena = rigs_block.arena();
-    let rigs = Rigs::load(&rigs_arena, &files).expect("the kinds fit what was measured");
+    let rigs = Rigs::load(&rigs_arena, &files, &[]).expect("the kinds fit what was measured");
     let kind =
         u32::try_from(rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("a doll"))
             .expect("a kind number");

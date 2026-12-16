@@ -8,7 +8,7 @@ Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the
 serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
 (owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** step 2a; step 1 is done and measured. Calls 1 to 3 are answered (sheet
+**Start now:** step 2b; steps 1 and 2a are done and measured. Calls 1 to 3 are answered (sheet
 `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so D128 and D256 are judged as they are measured.
 
 ## Steps
@@ -25,7 +25,7 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   baseline of every later step.
 
 **2. Mesh LOD.**
-- [ ] 2a. **Derivation.** This slice's DESIGN.md settles how LOD meshes are derived from the pinned meshes
+- [x] 2a. **Derivation.** This slice's DESIGN.md settles how LOD meshes are derived from the pinned meshes
   (B-H4A3HQP4RZLBSDJG: 2 to 4 times fewer triangles) and the distances, in content. The derivation is deterministic
   and its meshes live in the content block (DESIGN.md, Mesh LOD). Evidence:
   - the tests DESIGN.md's Algorithm names: the search over counts that are not monotonic, tiny and emptied parts kept

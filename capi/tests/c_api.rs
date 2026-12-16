@@ -2315,6 +2315,78 @@ fn doll_clip_content_is_validated_through_the_content_footprint() {
     assert!(why.contains("placing") && why.contains("no_such_clip") && why.contains("no such clip"), "{why}");
 }
 
+/// The levels `client.json` states for an actor's mesh are placed in the content block by the measure and the
+/// load alike, so the block of the measured size is exactly full and one alignment unit less is not enough;
+/// levels that do not fall are the client's own content failing, no reason to decline a join.
+#[test]
+fn the_actor_levels_of_client_json_are_in_the_content_block_the_measure_sizes() {
+    let with_levels = |levels: &serde_json::Value| {
+        let scratch = Scratch::new("capi-actor-lod");
+        let base = mork_test_support::content::compiled("base");
+        for entry in std::fs::read_dir(&base).expect("the base content folder") {
+            let entry = entry.expect("an entry");
+            if entry.file_type().expect("a file type").is_file() {
+                std::fs::copy(entry.path(), scratch.path().join(entry.file_name())).expect("copies the content");
+            }
+        }
+        let content = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+        let path = scratch.path().join("client.json");
+        let mut client: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("reads client.json")).expect("JSON");
+        client["world"]["actor_lod"] = levels.clone();
+        std::fs::write(&path, client.to_string()).expect("writes client.json");
+        (scratch, content)
+    };
+    let block_bytes = |levels: serde_json::Value| {
+        let (_scratch, content) = with_levels(&levels);
+        let assets = assets_dir();
+        let process_block = Block::new();
+        let (started, core) = process_block.init();
+        assert_eq!(started, MorkResult::Ok);
+        let identity = seed(core, &content).expect("the content is seeded");
+        let (result, measured, _, why) = measure(core, identity, &content, assets.as_ptr());
+        assert_eq!(result, MorkResult::Ok, "{why}");
+        let block = Block::of(&measured);
+        let load = |len: usize| {
+            let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+            // SAFETY: the handle is live; the block is valid for `measured.bytes`, and `len` is no more; the strings
+            // are NUL-terminated.
+            let loaded = unsafe {
+                mork_core_content_load(
+                    core,
+                    block.0.cast(),
+                    len,
+                    identity,
+                    content.as_ptr(),
+                    assets.as_ptr(),
+                    null_mut(),
+                    why.as_mut_ptr(),
+                    why.len(),
+                )
+            };
+            (loaded, text_of(&why))
+        };
+        let (loaded, why) = load(measured.bytes - measured.alignment);
+        assert_ne!(loaded, MorkResult::Ok, "a block one alignment unit short holds the content: {why}");
+        let (loaded, why) = load(measured.bytes);
+        assert_eq!(loaded, MorkResult::Ok, "the block of the measured size holds the content: {why}");
+        assert_eq!(shutdown(core), MorkResult::Ok);
+        measured.bytes
+    };
+    let (none, one, two) = (
+        block_bytes(serde_json::json!([])),
+        block_bytes(serde_json::json!([{"from_m": 20, "keeps": 0.5}])),
+        block_bytes(serde_json::json!([{"from_m": 20, "keeps": 0.5}, {"from_m": 35, "keeps": 0.25}])),
+    );
+    println!("the base content's block: {none} bytes without levels, {one} with one, {two} with two");
+    assert!(none < one && one < two, "each level adds its meshes: {none} {one} {two}");
+    let (_scratch, content) =
+        with_levels(&serde_json::json!([{"from_m": 20, "keeps": 0.25}, {"from_m": 35, "keeps": 0.5}]));
+    let (decline, why) = refused_with(&content, null());
+    assert_eq!(decline, MorkDecline::None);
+    assert!(why.contains("world.actor_lod[1].keeps 0.5 does not fall"), "{why}");
+}
+
 /// Content this client cannot run declines the join at hand: a block past the client's budget for it, or a
 /// reference of the client's own content it lacks.
 #[test]

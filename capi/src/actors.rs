@@ -170,13 +170,14 @@ pub struct ContentSource<'a> {
 }
 
 /// The content as read for placing: the shared content and the cache entry it came from, the
-/// client's references in it, the most its block may take, and the kinds' files when an asset
-/// folder is given.
+/// client's references in it, the most its block may take, the share of its triangles each level of an actor's mesh
+/// keeps (`world.actor_lod`), and the kinds' files when an asset folder is given.
 struct ContentFiles {
     shared: SharedContent,
     origin: ContentOrigin,
     references: ClientReferences,
     budget_bytes: usize,
+    lod_keeps: Vec<f64>,
     kinds: Option<Vec<KindFiles>>,
 }
 
@@ -198,15 +199,16 @@ impl ContentFiles {
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
-        Ok(Self { shared, origin, references, budget_bytes, kinds })
+        Ok(Self { shared, origin, references, budget_bytes, lod_keeps: client.world.actor_lod_keeps(), kinds })
     }
 
-    /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds.
+    /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
+    /// its mesh's derived levels.
     fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
         let content = arena.place(MorkContent::of(&self.shared, &self.references))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
-        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
+        let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds, &self.lod_keeps)).transpose()?;
         Ok(Held { content, day, lights, rigs, origin: self.origin })
     }
 

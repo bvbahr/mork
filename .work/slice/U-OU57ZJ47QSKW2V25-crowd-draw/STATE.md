@@ -70,21 +70,22 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-Step 2a's code, as DESIGN.md's Mesh LOD settles it (D-R37EWRSJYI4E3JIJ):
-- the per-bone clustering in the core, with the bounded candidate search and the fallback to the original part;
-- the valid-input contract;
-- `world.actor_lod` in client content, validated and passed through `ContentFiles::place` to `Rigs::load` in both
-  passes;
-- the tests PLAN 2a names;
-- the block bytes at freeze.
+Step 2b, as DESIGN.md's "Left to step 2b" lists it, from the levels 2a leaves in each `Kind::lods`:
+- the core picks each actor's level by its distance, from `world.actor_lod`'s `from_m` (2a carries only the shares to
+  `Rigs::load`; the distances are still in client content, unread);
+- the rows are ordered by kind and then level, one instanced draw for each occupied pair;
+- the mesh call gains a level.
 
-Then step 2b. It tests the design's geometry-dominated hypothesis of about 1.5 to 1.6 ms for D256, which is not a
-bound.
+It tests the design's geometry-dominated hypothesis of about 1.5 to 1.6 ms for D256, which is not a bound. The owner
+judges the look in motion at both thresholds. The doll's second level keeps 0.2535 of its triangles against 0.25
+asked: the parts kept whole by the fallback add to it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 1a: the crowd's content states a count per kind (client.json world.actor_counts, adding up to world.actors); capi/src/crowd.rs stands it by exact selection sampling, in placement and draws the same for the same counts, allocating nothing. Crowd module tests: each kind's standing count matches its content, the four workload sets (126+1 and 254+1 zombie_1 and doll by day, the zombies alone by night) stand as the milestone counts, standing and scripting a counted crowd allocate nothing; the bogling bench's draw tests (the_draw_is_the_one_the_client_made and the single-kind and uniform-mix forms) pass unchanged. Per-kind drawn counts are reported by the client as 'actors: kind <k> drawn <n>'.
 - 1b: the zombie-only workloads (126 and 254 zombie_1 plus two dolls, drawn 128 and 256, per-kind drawn counts as the content states; by night the seat's glowstick and the client's flashlight in view, 'crowd' viewpoint shot kept), reference machine, build 9adb2f33ab, p99 ms: D128 day gpu 6.39 (actors 2.48, frame cpu 2.85, actors-pump 1.29, max 1.38); D128 night gpu 8.10 (actors 2.46, cpu 2.88, pump 1.38, max 1.61); D256 day gpu 8.96 (actors 4.53, cpu 4.22, pump 2.50, max 2.92); D256 night gpu 10.59 (actors 4.54, cpu 4.22, pump 2.53, max 2.55). The actors GPU share is gpu-actors plus gpu-upload p99 (tools/harness/src/trial/logs.rs): D128 day 2.606 and night 2.585 ms; D256 day 4.708 and night 4.722 ms. D128 holds every limit; D256 is about 0.72 ms over the 4 ms share by day and by night, its total gpu and main CPU within budget. trial-actors (bogling bench, unchanged) beside them: 64 and 128 held in their one run each, 256 in all three of its runs (3.9 ms of the share); 384 broke in all three of its runs and 512 in its one, on the share and system.max.
+
+- 2a: the derivation is `core/src/actors/lod.rs#derive`, run by `Rigs::load` for every kind (a mob's GLB, a doll once assembled) in the measure pass and the fill pass alike; the levels are `Kind::lods`, and `world.actor_lod` (`from_m`, `keeps`) in client content is validated by `ClientWorldContent::validate_actor_lod` (distances grow, shares fall, each above 0 and below 1, at most three levels), read by `ContentFiles::read` and handed to `Rigs::load` by `ContentFiles::place`. Tests: lod.rs's module tests (the best grid taken where the survivor counts are not monotonic and not the first grid past the target; a one-triangle part and a quad kept whole by the fallback; a part every grid empties; zero-area source triangles with no plane and every cell's quadric finite at every grid; equal errors going to the least source vertex, not the first met; a part with no extent; a face across bones keeping its kind whole; differently coloured corners on one representative, each corner its own colour and none shared across colours; collinear representatives discarded and the larger of a repeated triangle kept; a nonfinite position or normal refused as `LoadError::Broken`; a mesh derived twice with identical values); `core/tests/actor_lod.rs` (the four base kinds: filled equals measured, derived twice with identical vertex and index values, every level triangle on one bone and no level larger than the one before); `core/tests/actor_table.rs` (a load with levels leaves the heap as it found it); `capi/tests/c_api.rs` (on the base content the measured block loads and one alignment unit less does not, with the levels of `client.json`, each level adding bytes, levels that do not fall are refused as bad content); `content/client.rs` (the validation's refusals). Footprint at freeze, base content, 2 levels (0.5, 0.25): block 2,989,120 bytes without levels, 4,211,776 with one (0.5), 4,863,744 with both, 1,874,624 more (+62.7 %), 7.25 % of the 64 MiB `content_block_budget_kib`; the c_api test prints these and checks that a block of the measured size loads and one alignment unit (64 bytes) less does not, so the fill is exactly the measure. The four kinds' part of it: 2,980,672 and 4,855,360 (1,874,688 more), from `core/tests/actor_lod.rs`; the record 8,448. Triangles by level: bogling 2,060 / 733 / 383; gorehorn 2,814 / 1,072 / 564; shambler 2,414 / 987 / 420; player 14,914 / 7,297 / 3,780. The doll's second level keeps 0.2535 of its triangles against 0.25: the parts kept whole by the fallback add to it. Not measured here: geometric error and the look, which the owner judges in play at 2b.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -93,7 +94,7 @@ bound.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: add the simplifier's and the validation's symbols to D-R37EWRSJYI4E3JIJ's refs once 2a's code exists
+- [x] decision: the lead adds `core/src/actors/lod.rs#derive` and `core/src/content/client.rs#ClientWorldContent` to D-R37EWRSJYI4E3JIJ's refs on main, at merge
 
 ## Log
 - 2026-12-15 initialized
@@ -114,3 +115,5 @@ bound.
 - 2026-12-16 2a design re-reviewed (adopt with two changes), both applied:
   - degenerate source geometry is defined before the quadrics: zero-area triangles add no plane, and a zero-extent part is kept whole;
   - a mixed-colour corner test is added
+- 2026-12-16 2a: the LOD derivation and `world.actor_lod` built and tested; the kind's `Lods::mixed_bone_faces` stands for the design's "the load notes it", the load having no log
+- 2026-12-16 2a review fixes: ties go to the least source vertex; the block evidence is on base content and checks the exact fill; the quadrics are asserted finite; the decision's refs are left to the lead as a Harvest item

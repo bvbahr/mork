@@ -10,6 +10,7 @@ use super::assemble::assemble;
 use super::doll::Doll;
 use super::files;
 use super::glb::Mesh;
+use super::lod::{self, Lods};
 use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
 use crate::content::within;
@@ -45,6 +46,8 @@ pub struct Kind<'a> {
     pub name: &'a str,
     pub figure: Figure<'a>,
     pub mesh: Mesh<'a>,
+    /// The mesh at each distance level beyond the first, nearest first.
+    pub lods: Lods<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,19 +60,20 @@ pub struct Rigs<'a> {
 }
 
 impl<'a> Kind<'a> {
-    fn load(arena: &Arena<'a>, files: &KindFiles) -> Result<Self, LoadError> {
+    fn load(arena: &Arena<'a>, files: &KindFiles, lod_keeps: &[f64]) -> Result<Self, LoadError> {
         match files {
-            KindFiles::Mob(files) => Self::load_mob(arena, files),
+            KindFiles::Mob(files) => Self::load_mob(arena, files, lod_keeps),
             KindFiles::Doll { kind, files, doll_content, eye_height } => {
                 let doll = Doll::load(arena, files, doll_content)?;
                 doll.validate_eye_height(kind, *eye_height)?;
                 let mesh = assemble(arena, files, &doll.rig)?;
-                Ok(Self { name: doll.name, figure: Figure::Doll(doll), mesh })
+                let lods = lod::derive(arena, &mesh, lod_keeps).map_err(|e| e.prefixed(doll.name))?;
+                Ok(Self { name: doll.name, figure: Figure::Doll(doll), mesh, lods })
             }
         }
     }
 
-    fn load_mob(arena: &Arena<'a>, files: &MobFiles) -> Result<Self, LoadError> {
+    fn load_mob(arena: &Arena<'a>, files: &MobFiles, lod_keeps: &[f64]) -> Result<Self, LoadError> {
         let name = &files.name;
         let humanoid = Humanoid::from_json(arena, &files::text(&files.body)?, &files::text(&files.clips)?)
             .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
@@ -92,25 +96,28 @@ impl<'a> Kind<'a> {
         }
         let stride_metres = positive(format_args!("{name}: the walk's strideMetres"), stride_metres)?;
         let cycles = positive(format_args!("{name}: the walk's cycles"), cycles)?;
+        let lods = lod::derive(arena, &mesh, lod_keeps).map_err(|e| e.prefixed(name))?;
         Ok(Self {
             name: arena.str(name)?,
             figure: Figure::Mob { humanoid, stride_metres, gait_period: TAU * cycles },
             mesh,
+            lods,
         })
     }
 }
 
 impl Rigs<'_> {
-    /// The bytes `load` places for `files`, as they are now.
-    pub fn footprint(files: &[KindFiles]) -> Result<usize, LoadError> {
-        Arena::measure(|arena| Rigs::load(arena, files).map(drop))
+    /// The bytes `load` places for `files` and `lod_keeps`, as they are now.
+    pub fn footprint(files: &[KindFiles], lod_keeps: &[f64]) -> Result<usize, LoadError> {
+        Arena::measure(|arena| Rigs::load(arena, files, lod_keeps).map(drop))
     }
 }
 
 impl<'a> Rigs<'a> {
-    /// Loads every kind of `files`, in order, into `arena`.
-    pub fn load(arena: &Arena<'a>, files: &[KindFiles]) -> Result<Self, LoadError> {
-        let kinds = arena.collect(files.iter(), |files| Kind::load(arena, files))?;
+    /// Loads every kind of `files`, in order, into `arena`, each kind's mesh derived at each of `lod_keeps`, the
+    /// share of its triangles a level keeps (`lod::derive`).
+    pub fn load(arena: &Arena<'a>, files: &[KindFiles], lod_keeps: &[f64]) -> Result<Self, LoadError> {
+        let kinds = arena.collect(files.iter(), |files| Kind::load(arena, files, lod_keeps))?;
         Ok(Self {
             kinds,
             max_bones: kinds.iter().map(|kind| kind.figure.body().bones.len()).max().unwrap_or(0),

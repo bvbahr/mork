@@ -483,10 +483,10 @@ fn kind_files(eye_height: f64) -> KindFiles {
 }
 
 fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T) -> Result<T, String> {
-    let bytes = Rigs::footprint(files).map_err(|error| error.to_string())?;
+    let bytes = Rigs::footprint(files, &[]).map_err(|error| error.to_string())?;
     let mut block = OwnedBlock::new(bytes);
     let arena: Arena<'_> = block.arena();
-    let rigs = Rigs::load(&arena, files).map(check).map_err(|error| error.to_string());
+    let rigs = Rigs::load(&arena, files, &[]).map(check).map_err(|error| error.to_string());
     assert_eq!(arena.used(), bytes, "the kinds fill exactly what was measured");
     rigs
 }
@@ -733,7 +733,7 @@ fn the_base_set_loads() {
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let files = manifest.kind_files(&assets, &shared).expect("every base kind is in the release");
     let started = Stopwatch::start();
-    let bytes = Rigs::footprint(&files).expect("the base kinds load");
+    let bytes = Rigs::footprint(&files, &[]).expect("the base kinds load");
     println!("the base kinds measured in {}: {bytes} bytes", started.wall());
     let player = usize::from(actors.player_kind());
     load_kinds(&files, |rigs| {

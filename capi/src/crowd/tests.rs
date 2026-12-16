@@ -23,8 +23,8 @@ fn with_table(capacity: u32, first_generation: u32, run: impl FnOnce(&Rigs<'_>, 
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let shared = SharedContent::load(&content).expect("the base shared content loads");
     let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, &shared).expect("kind files");
-    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("rig footprint"));
-    let rigs = Rigs::load(&rigs_block.arena(), &files).expect("rigs");
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("rig footprint"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs");
     let mob = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Mob { .. })).expect("a mob kind");
     let footprint =
         Arena::measure(|arena| Actors::lay(arena, capacity, &rigs, first_generation).map(drop)).expect("footprint");

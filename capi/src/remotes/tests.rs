@@ -32,8 +32,8 @@ fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) 
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     let shared = SharedContent::load(&content).expect("the base shared content loads");
     let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, &shared).expect("kind files");
-    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("rig footprint"));
-    let rigs = Rigs::load(&rigs_block.arena(), &files).expect("rigs");
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("rig footprint"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs");
     let kind = u8::try_from(rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("doll"))
         .expect("wire kind");
     let bytes = Table::footprint(2, &rigs).expect("table footprint");

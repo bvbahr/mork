@@ -10,6 +10,8 @@ refs:
   - core/src/actors/rigs.rs#Rigs::load
   - core/src/actors/glb.rs#Mesh
   - capi/src/actors.rs#ContentFiles
+  - core/src/actors/lod.rs#derive
+  - core/src/content/client.rs#ClientWorldContent
   - client/src/actors_render.c#actors_render_draw
   - core/src/content/client.rs#ClientContent
 ---

@@ -82,10 +82,10 @@ struct Loaded {
 impl Loaded {
     fn new(capacity: u32) -> Self {
         let files = files();
-        let rigs_bytes = Rigs::footprint(&files).expect("the kinds load");
+        let rigs_bytes = Rigs::footprint(&files, &[]).expect("the kinds load");
         let mut rigs_block = OwnedBlock::new(rigs_bytes);
         let arena = rigs_block.arena();
-        let rigs = Rigs::load(&arena, &files).expect("the kinds fit what was measured");
+        let rigs = Rigs::load(&arena, &files, &[]).expect("the kinds fit what was measured");
         assert_eq!(arena.used(), rigs_bytes, "the rigs fill exactly what was measured");
         let table_bytes = Table::footprint(capacity, &rigs).expect("measured");
         drop(arena);
@@ -99,7 +99,7 @@ impl Loaded {
 
     /// The rigs and an empty table whose slots start at `first_generation`, borrowing the blocks.
     fn open_after(&mut self, capacity: u32, first_generation: u32) -> (Rigs<'_>, Table<'_>) {
-        let rigs = Rigs::load(&self.rigs_block.arena(), &files()).expect("the kinds load");
+        let rigs = Rigs::load(&self.rigs_block.arena(), &files(), &[]).expect("the kinds load");
         let arena = self.table_block.arena();
         let table = Table::new(&arena, capacity, &rigs, first_generation).expect("the table fits what was measured");
         (rigs, table)
@@ -625,7 +625,7 @@ fn loading_the_kinds_leaves_the_heap_as_it_found_it() {
     let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
     let before = thread_live_bytes();
     let arena = block.arena();
-    Rigs::load(&arena, &files).expect("the kinds load");
+    Rigs::load(&arena, &files, &[0.5, 0.25]).expect("the kinds load");
     drop(arena);
     assert_eq!(thread_live_bytes() - before, 0, "bytes a content load left on the heap");
 }
@@ -698,6 +698,6 @@ fn a_mob_of_more_bones_than_a_pose_holds_is_refused() {
         bones.push(bone);
     }
     std::fs::write(&files.body, body.to_string()).expect("the body's copy");
-    let refused = Rigs::footprint(&[KindFiles::Mob(files)]).expect_err("the mob is refused").to_string();
+    let refused = Rigs::footprint(&[KindFiles::Mob(files)], &[]).expect_err("the mob is refused").to_string();
     assert_eq!(refused, format!("{name}: bones {} is outside 1..={MAX_BONES}", MAX_BONES + 1));
 }

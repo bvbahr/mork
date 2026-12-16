@@ -115,12 +115,29 @@ impl ViewDistanceContent {
     }
 }
 
+/// The most levels an actor's mesh is derived at beside the full one (`ClientWorldContent::actor_lod`).
+pub const MAX_ACTOR_LOD_LEVELS: usize = 3;
+
+/// One level of an actor's mesh derived beside the full one (D-R37EWRSJYI4E3JIJ).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorLodLevel {
+    /// The distance, in metres, from which an actor is drawn at this level.
+    pub from_m: u32,
+    /// The share of the full mesh's triangles this level keeps, above 0 and below 1.
+    pub keeps: f64,
+}
+
 /// What the client holds of the world: its session block is sized from these and the server's
 /// announcement.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientWorldContent {
     pub view_distance: ViewDistanceContent,
+    /// The levels each actor kind's mesh is derived at when its content loads, nearest first, beside the full mesh
+    /// that is drawn up to the first level's distance. Each starts farther out and keeps fewer triangles than the one
+    /// before. Levels are the client's own tuning: they reach no sim, wire or content digest.
+    pub actor_lod: Vec<ActorLodLevel>,
     /// Slots beyond the view distance's chunks, in which a chunk's next version is built while its
     /// current one is still in use.
     pub spare_slots: u32,
@@ -193,6 +210,36 @@ impl ClientWorldContent {
                 self.resident_chunks(),
                 self.columns(),
             ));
+        }
+        Ok(())
+    }
+
+    /// The shares of the full mesh's triangles the derived levels keep, nearest level first.
+    pub fn actor_lod_keeps(&self) -> Vec<f64> {
+        self.actor_lod.iter().map(|level| level.keeps).collect()
+    }
+
+    /// The levels are few, start farther out each, and keep a share of the triangles that falls.
+    fn validate_actor_lod(&self) -> Result<(), String> {
+        between("the levels of world.actor_lod", self.actor_lod.len(), 0, MAX_ACTOR_LOD_LEVELS)?;
+        let mut before = ActorLodLevel { from_m: 0, keeps: 1.0 };
+        for (at, level) in self.actor_lod.iter().enumerate() {
+            if !(level.keeps > 0.0 && level.keeps < 1.0) {
+                return Err(format!("world.actor_lod[{at}].keeps {} is not above 0 and below 1", level.keeps));
+            }
+            if level.from_m <= before.from_m {
+                return Err(format!(
+                    "world.actor_lod[{at}].from_m {} does not grow: each level starts farther out than the last",
+                    level.from_m
+                ));
+            }
+            if level.keeps >= before.keeps {
+                return Err(format!(
+                    "world.actor_lod[{at}].keeps {} does not fall: each level keeps fewer triangles than the last",
+                    level.keeps
+                ));
+            }
+            before = *level;
         }
         Ok(())
     }
@@ -671,7 +718,7 @@ impl DevtoolsContent {
 
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ClientContent {
     /// Threads of the core's async runtime, the client's networking.
@@ -759,6 +806,7 @@ impl Content for ClientContent {
             validate_entry_key("world.actor_kind", kind)?;
         }
         self.world.validate_actor_counts()?;
+        self.world.validate_actor_lod()?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         at_least("visit.ticks", self.visit.ticks, 1)?;
@@ -849,7 +897,7 @@ mod tests {
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
-                           "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
+                           "actor_lod": [], "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
@@ -917,6 +965,33 @@ mod tests {
         let most = MAX_SLOTS - CONE_SLOT_RESERVE - base.world.resident_chunks() - base.world.spare_slots;
         assert_eq!(keeping(most), Ok(most));
         assert_eq!(keeping(most + 1), Err(format!("world.predicted_slots {} is outside 0..={most}", most + 1)));
+    }
+
+    #[test]
+    fn the_actor_levels_start_farther_out_keep_fewer_triangles_and_are_few() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let level = |from_m, keeps| ActorLodLevel { from_m, keeps };
+        let leveled = |levels: &[ActorLodLevel]| {
+            let content = ClientContent {
+                world: ClientWorldContent { actor_lod: levels.to_vec(), ..base.world.clone() },
+                ..base.clone()
+            };
+            content.validate().map(|()| content.world.actor_lod_keeps())
+        };
+        assert_eq!(leveled(&[level(20, 0.5), level(35, 0.25)]), Ok(vec![0.5, 0.25]));
+        assert_eq!(leveled(&[]), Ok(vec![]), "a client may draw every kind whole");
+        let refused = |levels: &[ActorLodLevel]| leveled(levels).expect_err("refused");
+        assert!(refused(&[level(35, 0.5), level(20, 0.25)]).contains("from_m 20 does not grow"));
+        assert!(refused(&[level(20, 0.5), level(20, 0.25)]).contains("from_m 20 does not grow"));
+        assert!(refused(&[level(0, 0.5)]).contains("from_m 0 does not grow"), "level 0 is the full mesh's");
+        assert!(refused(&[level(20, 0.25), level(35, 0.5)]).contains("keeps 0.5 does not fall"));
+        assert!(refused(&[level(20, 0.5), level(35, 0.5)]).contains("keeps 0.5 does not fall"));
+        for keeps in [0.0, 1.0, 1.5, -0.5, f64::NAN] {
+            assert!(refused(&[level(20, keeps)]).contains("is not above 0 and below 1"), "{keeps}");
+        }
+        let four = [level(10, 0.8), level(20, 0.6), level(30, 0.4), level(40, 0.2)];
+        assert!(refused(&four).contains("outside 0..=3"), "at most three derived levels");
+        assert!(leveled(&four[..3]).is_ok());
     }
 
     #[test]

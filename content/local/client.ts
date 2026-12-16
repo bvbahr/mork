@@ -7,6 +7,9 @@ export default {
   visit: { ticks: 20, timeout_ms: 30000, centre: [0, 1, 0] },
   world: {
     view_distance: { horizontal_m: 128, vertical_m: 48, coarse_beyond_m: [48, 96] },
+    // Where an actor's mesh gives way to a coarser one, and the share of triangles that one keeps: about a pixel of
+    // error at each start. Provisional, judged in motion.
+    actor_lod: [{ from_m: 20, keeps: 0.5 }, { from_m: 35, keeps: 0.25 }],
     spare_slots: 64,
     // Ordinary play stands no client-only crowd: a player meets only the server's mobs, which the server knows and
     // which hunt. A bench or trial that wants a crowd sets its own count.
