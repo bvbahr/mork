@@ -606,6 +606,7 @@ impl Sim {
         self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
+        self.announce_tick(shared, tick);
         let seats = self.clients.len();
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
         let order = |turn: usize| (first + turn) % seats;
@@ -615,9 +616,8 @@ impl Sim {
             self.step_player(order(turn), shared, tick);
         }
         self.step_mobs(shared, tick);
-        let told = Datagram::of(&Message::Tick { tick });
         for turn in 0..seats {
-            self.tell(order(turn), shared, tick, &told);
+            self.tell(order(turn), shared, tick);
         }
         self.completed.complete(tick);
     }
@@ -1478,15 +1478,28 @@ impl Sim {
         }
     }
 
-    /// Puts this tick, any active build outcomes, the actors in the client's interest, and its
+    /// Puts this tick's number in each client's outbox and wakes its task, as the tick begins: the tick's work
+    /// stands between it and what `tell` sends after, so that the transport sends the two in packets of their own
+    /// and the link loses them separately. Told together they would share a packet, and the client's clock, which
+    /// either advances, would wait on a tick whose one packet was lost (D-GYSU6IRHWRKW2AAF).
+    fn announce_tick(&mut self, shared: &Shared, tick: u64) {
+        let told = Datagram::of(&Message::Tick { tick });
+        for (client, lane) in self.clients.iter().zip(&shared.lanes) {
+            if client.seat == Seat::Occupied && send(lane, shared, &told) {
+                lane.wake.notify_one();
+            }
+        }
+    }
+
+    /// Puts any active build outcomes, the actors in the client's interest, and its
     /// digests and column digests in its outbox.
-    fn tell(&mut self, seat: usize, shared: &Shared, tick: u64, tick_datagram: &Datagram) {
+    fn tell(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         if client.seat != Seat::Occupied {
             return;
         }
         let lane = &shared.lanes[seat];
-        let mut queued = send(lane, shared, tick_datagram);
+        let mut queued = false;
         let mut outcomes = [BuildOutcome::Unstored { seq: 1 }; BUILD_OUTCOME_RING];
         let count = client.pilot.outcomes_for(tick, &mut outcomes);
         if count > 0 {
@@ -4096,6 +4109,30 @@ mod tests {
         }
         assert!(saw_actors, "seated player receives an Actors datagram each tick");
         builds
+    }
+
+    #[test]
+    fn a_tick_is_announced_alone_as_it_begins_and_told_once_to_each_seated_client() {
+        use mork_core::protocol::Tag;
+
+        let mut builders = Builders::stepping(1);
+        let lane = &builders.shared.lanes[0];
+        while lane.outbox.pop().is_some() {}
+        builders.tick += 1;
+        let tick = builders.tick;
+        builders.sim.announce_tick(&builders.shared, tick);
+        let announced = lane.outbox.pop().expect("the tick is announced");
+        assert_eq!(Message::decode(announced.as_slice()), Some(Message::Tick { tick }));
+        assert!(lane.outbox.pop().is_none(), "nothing but the tick goes out as it begins");
+        assert!(builders.shared.lanes[1].outbox.pop().is_none(), "a vacant seat is not told");
+
+        // The tick's own run announces it once, before everything it tells after its work.
+        builders.sim.run_tick(&builders.shared, tick + 1);
+        let tags: Vec<_> =
+            std::iter::from_fn(|| lane.outbox.pop()).map(|datagram| datagram.as_slice().first().copied()).collect();
+        let ticks = tags.iter().filter(|tag| **tag == Some(Tag::Tick as u8)).count();
+        assert_eq!((ticks, tags.first()), (1, Some(&Some(Tag::Tick as u8))), "{tags:?}");
+        assert!(tags.contains(&Some(Tag::Actors as u8)), "{tags:?}");
     }
 
     #[test]
