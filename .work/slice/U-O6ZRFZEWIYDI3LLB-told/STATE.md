@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Step 5's deploy, once its branch is merged: the `demo-horde` set on the clean and impaired demo servers, each on a fresh data folder (its zombies are placed only when a world is made), their stop counters into Evidence, the owner's play; then the tracer note beside the milestone, the direction review, and step 6.
+Step 5 awaits the owner's play (sheet /opt/coding/share/mork/drive-calls/2026-12-16-horde-play.ask.json): the horde demo of 8ebe72a6 runs on the clean :7777 and impaired :7778 demo servers on fresh data folders; their stop counters go into the milestone's evidence when the owner is done. Then step 6.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
