@@ -273,6 +273,7 @@ impl ScriptedClient {
             player_dir: folder.as_ptr(),
             cache_dir: cache_dir.as_ptr(),
             remote_easing: client.world.remote_easing,
+            input_lead_margin_ticks: client.input_lead_margin_ticks,
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,

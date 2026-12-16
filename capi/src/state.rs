@@ -20,9 +20,9 @@ use mork_core::actors::table::{MorkFirstPersonEye, pump_arguments_valid};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
-    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WINDOW_EDGE,
-    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitusTable, MorkProfiling, MorkPumpLimits, MorkRemoteEasing,
-    SharedContent, between, within,
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_INPUT_LEAD_TICKS, MAX_THREADS,
+    MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitusTable, MorkProfiling, MorkPumpLimits,
+    MorkRemoteEasing, SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -126,6 +126,9 @@ pub struct MorkConfig {
     /// seen from its eyes, and how long a silent one is carried on at its last velocity; from
     /// `MorkSettings::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
+    /// Ticks added to the lead of every input beyond the round trip's, which the server's allowance still cuts; from
+    /// `MorkSettings::input_lead_margin_ticks`.
+    pub input_lead_margin_ticks: u32,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
     /// The frames whose rows the process block holds and the profiles the player's folder keeps;
@@ -153,6 +156,7 @@ impl MorkConfig {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
+        between("input_lead_margin_ticks", self.input_lead_margin_ticks, 0, MAX_INPUT_LEAD_TICKS)?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
         between("check_pixels", self.check_pixels, 0, MAX_WINDOW_EDGE * MAX_WINDOW_EDGE)?;
@@ -969,7 +973,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             own: Own::default(),
-            walking: Walking::new(),
+            walking: Walking::new(config.input_lead_margin_ticks),
             walk_report: WalkReport::new(),
             own_word: None,
             outcome_fenced: false,
@@ -2424,6 +2428,7 @@ mod tests {
             player_dir: player_c.as_ptr(),
             cache_dir: cache_c.as_ptr(),
             remote_easing: client.world.remote_easing,
+            input_lead_margin_ticks: client.input_lead_margin_ticks,
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
@@ -2556,6 +2561,7 @@ mod tests {
                 player_dir: player_c.as_ptr(),
                 cache_dir: cache_c.as_ptr(),
                 remote_easing: client.world.remote_easing,
+                input_lead_margin_ticks: client.input_lead_margin_ticks,
                 pump: client.pump,
                 profiling: client.profiling,
                 content_cache_entries: client.content_cache_entries,
@@ -3439,6 +3445,7 @@ mod tests {
             player_dir: player_c.as_ptr(),
             cache_dir: cache_c.as_ptr(),
             remote_easing: client.world.remote_easing,
+            input_lead_margin_ticks: client.input_lead_margin_ticks,
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,

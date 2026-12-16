@@ -48,6 +48,7 @@ pub fn config() -> MorkConfig {
         player_dir: idle_player().as_ptr(),
         cache_dir: idle_cache().as_ptr(),
         remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
+        input_lead_margin_ticks: client.input_lead_margin_ticks,
         pump: client.pump,
         profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,

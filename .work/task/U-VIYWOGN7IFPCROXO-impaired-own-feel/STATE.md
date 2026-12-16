@@ -123,6 +123,7 @@ The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corr
   with a continuously turning leg, recording actual RTT and lead, late arrivals, correction counts and maxima, replay
   work and fallbacks. Include full pace and the original key changes. The owner's judgement remains the acceptance
   test for feel.
+- [ ] - [ ] decision: when the owner settles a permanent input-lead rule, D-3DHMLFXBHQKGS7FD changes to name the rule and the content's `input_lead_margin_ticks` as its knob (or the margin leaves content for a derived rule); the trial lives in `client.json`, set `horde-lead-trial`
 
 ## Log
 - 2026-12-16 initialized
@@ -130,3 +131,4 @@ The proposal and its review: astra reviewed the diagnosis on 2026-12-16 and corr
 - 2026-12-16 reproduced without a person; two causes named, both needing a settled rule changed: proposals A and B
   for the owner, held for the ruling and the replay
 - 2026-12-16 owner (sheet 2026-12-16-impaired-own-feel): lead-remedy = trial-longer-lead; clock-gaps = now
+- 2026-12-16 trial lead built: client.json input_lead_margin_ticks (default 0), set horde-lead-trial at 4

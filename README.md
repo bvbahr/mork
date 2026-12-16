@@ -47,7 +47,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   only 15 others. The demo servers run it twice, a clean one on port 7777 and an impaired one on 7778 at the owner's
   link (below), which a client joins with the same numbers. The horde is placed only when the server makes a new
   world; a reused `--data` folder brings back the mobs it saved, not the horde anew, so this demo starts each server on
-  a fresh one.
+  a fresh one. The `horde-lead-trial` set is the same horde with a client that stamps its inputs four ticks further
+  ahead (`input_lead_margin_ticks`, `content/local/client.ts`), for judging a longer input lead against `demo-horde`'s;
+  only the client's own file differs, so either set's client joins either server.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

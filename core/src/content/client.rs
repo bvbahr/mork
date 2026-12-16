@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
-    MAX_THREADS, MORK_MAX_ACTOR_KINDS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between,
-    chunks_in_reach, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_INPUT_LEAD_TICKS,
+    MAX_KIT_SLOTS, MAX_THREADS, MORK_MAX_ACTOR_KINDS, MorkHeldKey, ServerWorldContent, SharedContent, at_least,
+    between, chunks_in_reach, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
@@ -723,6 +723,10 @@ pub struct ClientContent {
     pub window: WindowContent,
     pub visit: VisitContent,
     pub world: ClientWorldContent,
+    /// Ticks added to the lead of every input beyond what the round trip asks (`predict::lead_ticks`), which the
+    /// server's allowance still cuts: room for a retransmit of the input stream's lost bytes before the input falls
+    /// due. 0 stamps by the round trip alone.
+    pub input_lead_margin_ticks: u32,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
     pub profiling: MorkProfiling,
@@ -745,6 +749,7 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         within("content_block_budget_kib", self.content_block_budget_kib, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
+        between("input_lead_margin_ticks", self.input_lead_margin_ticks, 0, MAX_INPUT_LEAD_TICKS)?;
         between(
             "content_cache_entries",
             self.content_cache_entries,
@@ -896,6 +901,7 @@ mod tests {
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
+                "input_lead_margin_ticks": 0,
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
                               "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
@@ -945,6 +951,20 @@ mod tests {
         let most = MAX_PREDICTED_BUILDS;
         assert_eq!(keeping(most), Ok(most));
         assert_eq!(keeping(most + 1), Err(format!("world.predicted_builds {} is outside 0..={most}", most + 1)));
+    }
+
+    #[test]
+    fn the_input_lead_margin_is_zero_in_the_base_content_and_no_more_than_the_servers_largest_lead() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert_eq!(base.input_lead_margin_ticks, 0, "no margin unless a set asks for one");
+        let keeping =
+            |input_lead_margin_ticks: u32| ClientContent { input_lead_margin_ticks, ..base.clone() }.validate();
+        assert_eq!(keeping(4), Ok(()));
+        assert_eq!(keeping(MAX_INPUT_LEAD_TICKS), Ok(()));
+        assert_eq!(
+            keeping(MAX_INPUT_LEAD_TICKS + 1),
+            Err(format!("input_lead_margin_ticks {} is outside 0..={MAX_INPUT_LEAD_TICKS}", MAX_INPUT_LEAD_TICKS + 1))
+        );
     }
 
     #[test]
