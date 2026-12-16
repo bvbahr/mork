@@ -5,17 +5,20 @@ Tests follow AGENTS.md's "Adding a test": a module test first; a server only whe
 runs one. The courses are module tests on the sim's `Arena` (`server/src/sim.rs`, its tests), which lays blocks by
 `Sim::edit` and steps ticks with no network; it gains walls and staircases. No new server test is planned.
 
-**Courses.** Each course is laid in the Arena with its route length L measured by hand in the test (a polyline along
-the course, not read from the nav), and states:
+**Courses.** A pursuer routes only to where it last saw or heard the player (the owner, drive-calls/2026-12-16-flow,
+unseen-pursuit = last-seen), so a course puts that place where steering stalls: beyond a wall the pursuer sees over
+and cannot step (two blocks), or up a staircase that turns away. Each course is laid in the Arena with its route
+length L measured by hand in the test (a polyline along the course, not read from the nav), and states:
 - the start tick, the tick the player leaves the pursuer's sight;
-- where the pursuer regains sight, reached before `hunt.give_up_s` runs out at walk speed;
+- the player's last-seen place, and where the pursuer regains sight of them, reached before `hunt.give_up_s` runs out
+  at walk speed;
 - the bound, 1.5 × L / walk_speed + 2 s from the start tick.
 
 It runs twice, with `mork.test:navigator` and with `mork.test:steerer`. Both take zombie_1's habitus, sight and hunt
 and differ only in the `navigation` entry. The existing `mork.test:hunter` keeps its tests.
 
-**Tracer (1a to 1c):** one wall course across a chunk boundary, no stairs, playable on the demo. About seven working
-days.
+**Tracer (1a to 1c):** one wall course across a chunk boundary through a generated building's two-voxel doorway, no
+stairs, playable on the demo. About eleven working days (STATE.md, Appetite). Hearing (1d) follows the tracer's play.
 
 - [ ] 1a. **The nav module, proven against movement.**
   - What it builds: `server/src/nav`, over a `Solids` reader and movement's collider queries. It holds body classes,
@@ -33,11 +36,24 @@ days.
   - Sizing tests: a saturated legal fixture fits its slabs, and a world past a bound is refused at load, never
     grown.
   - Evidence: the tests; the footprint per place, field and queue at the content's defaults.
-- [ ] 1b. **Pursuit in the sim.** Waits on the owner's answer to STATE.md's question 2. 1a does not.
-  - Content: the `navigation` entry (requires `hunt`; its values in content with validation), the two test kinds,
-    and zombie_1 navigating.
-  - The hunt's target knowledge as the owner rules it, for every hunting kind.
-  - Graph slots per residency place and class, and fields per pursued seat.
+- [ ] 1b. **Pursuit in the sim, to remembered places.** After 1a's review fixes merge.
+  - First, off-centre anchors (DESIGN.md, Cells and transitions): a deterministic horizontal offset for an anchor
+    whose box does not fit at the column's centre, stored in the cell and used by transition sweeps, goal lookup and
+    steering. 1a's movement proof is rerun over them, with a two-voxel doorway in a wall and one across a chunk face
+    gaining a cell and walked edges through it. The slab bound becomes one cell per voxel rest layer, 16 a column
+    (DESIGN.md, Cells per column, with offsets), carried through graph, field, queue and cost-overflow sizing: a
+    staggered-support fixture (supports just left of an empty column at layers 0, 5 and 10, just right at 1, 6 and 11)
+    gives its six rests within the slab, the saturated fixture fills 16 a column, and the footprint is restated.
+  - Content: the `navigation` entry (requires `hunt`; its values in content with validation), `capacity.nav_fields`
+    (required where a kind navigates), the two test kinds, and zombie_1 navigating.
+  - The hunt's knowledge, for every hunting kind: a target and a remembered place, set each tick it sees the target,
+    never an unseen player's position; `give_up_s` counts ticks without news.
+  - Graph slots per residency place and class. Field slots per class keyed by goal cell (DESIGN.md, Flow fields per
+    remembered place): a request resolved against complete slots, then the build in progress, then the wanted-goal
+    table; the build's cohort adopting its field on completion while keeping its latest goal as the next request;
+    placing by the four rules (a dirty slot's rebuild replaces it, a free slot, a slot all of whose followers are in
+    the cohort, else the saturated release-and-steer, counted); a slot released when its last follower moves on or
+    gives up.
   - The tick hook before `step_mobs`.
   - Invalidation, all of it:
     - an edit's footprint across corners and layers;
@@ -50,10 +66,24 @@ days.
   - The counters in the stats; `NavSizing` in `Sim::new` and `Sim::heap_bytes`; the tick code under the determinism
     guard.
   - Arena tests:
-    - the wall course across a chunk boundary: the navigator arrives within the bound, and the steerer does not;
+    - the wall course across a chunk boundary, the player last seen beyond a two-block wall and the way round
+      through a two-voxel doorway: the navigator arrives within the bound, and the steerer does not;
     - the same course twice gives the same ticks;
-    - the unseen-target rule and its expiry, apart from routing (the adapted
-      `hunt_walks_to_last_seen_stands_and_forgets_after_give_up`);
+    - a player who moves on while out of sight: the pursuer's goal stays the last-seen place, and it reaches that
+      place, stands, and forgets at `give_up_s` within a tick, its slot released (the adapted
+      `hunt_walks_to_last_seen_stands_and_forgets_after_give_up`, which also runs for the steerer);
+    - two pursuers that see the player on the same tick follow one field; two that lost sight at different cells
+      follow two;
+    - late sharing: a pursuer that perceives a goal whose field is complete follows that slot in the next nav phase,
+      with no build; one whose goal is being built joins its cohort and adopts it on completion;
+    - a continuously moving visible player, with a build budget small enough that the player's cell changes several
+      times during each build: the pursuers adopt each completed build (routes adopted counted, at least one per
+      build's length), and their distance along the route to the player falls between adoptions; with one slot the
+      route moves A to B by replacement, never stuck on A;
+    - with `capacity.nav_fields` = 1, the sole slot made dirty by an edit is rebuilt in the build slab and replaces
+      itself, its follower keeping a route throughout;
+    - with `capacity.nav_fields` = 1 and two pursuers wanting different goals, each completion takes the slot, the
+      other's route is released and counted, and each pursuer is given a route in turn, in the same ticks on two runs;
     - a place reused for another chunk drops its graphs;
     - an edit above a chunk boundary marks stale a standing cell below it;
     - an edit during a build restarts it;
@@ -65,13 +95,45 @@ days.
     beside told's baseline (perf).
 - [ ] 1c. **The tracer's demo.**
   - A demo content set whose spawn and placed zombie_1s sit on either side of a generated building's wall, the route
-    through its doorway (`core/src/world/worldgen.rs#Building`), on a seed where the wall crosses a chunk boundary.
+    through its real two-voxel doorway (`core/src/world/worldgen.rs#Building`), on a seed where the wall crosses a
+    chunk boundary. Neither the doors nor zombie_1's body change.
   - If no seed gives a repeatable course, prepare it with edits through the server's existing edit path
     (`server/src/server.rs#edit`). A new world-placement mechanism comes only if neither works, as a re-scope.
-  - Client manual: the course, and where to stand.
+  - Client manual: the course, where to stand, and that a zombie goes to where it last saw you.
   - Evidence: the owner plays it on the clean and the impaired demo servers (`drive-calls`).
 
 **Then:**
+
+- [ ] 1d. **Hearing, to re-acquire** (DESIGN.md, Hearing).
+  - Content: the player kind's `noise` entry (`step_min_speed_m_per_s`, `step_radius_m`, `land_radius_m`,
+    `build_radius_m`), a hunting kind's `hearing` entry (`range_scale`, requires `hunt`), each value validated
+    positive and finite; zombie_1 and both test kinds hear.
+  - The noise table, one slot per seat, filled by the players' steps and builds, read by `step_mobs`; a hunting mob
+    that sees no player takes a noise only from its target, by generational handle, as its remembered place,
+    restarting its count; any other player's noise is ignored; a wandering mob ignores noises.
+  - Counters: noises made, noises heard, targets re-acquired by hearing.
+  - A test kind `mork.test:deaf-navigator`: the navigator with no `hearing` entry, the control below.
+  - Tests:
+    - module (the noise rule): a step at or above the speed makes a noise of `step_radius_m`, below it none; a landing
+      and a build make theirs whatever the speed, a player standing still included; one a tick, the loudest; heard at
+      radius × scale, not 1 cm past it;
+    - Arena, the hearing course: the wall course with a second wall beyond it. The player leaves sight at the last-seen
+      place P, walks on, and stops at S, beyond the pursuer's reach from P, out of sight from P and from every route
+      to P, and seen only from the route that turns off towards the heard places. While the pursuer sees no player, its
+      remembered place moves to each heard noise's place and its count restarts on each; it re-acquires by sight
+      before `give_up_s` runs out and arrives within reach of S within 1.5 × L_h / walk_speed + 2 s of the first tick
+      it hears, L_h the hand-measured route from where it stands then to S. On the same player trajectory, the deaf
+      navigator reaches P, does not reach S, and forgets at `give_up_s` within a tick; so does the hearing navigator
+      when the player stops out of sight without moving on (no noise);
+    - identity: a pursuer remembering player A, with a second player B, never seen by it, making a nearer noise in
+      earshot: its target and remembered place stay A's and its count runs on; A's noise in the same course moves
+      the remembered place and restarts the count;
+    - a wandering mob within earshot of a walking player keeps wandering;
+    - the allocation test's steady ticks with players walking near a pursuer; no noise type in
+      `core/src/protocol.rs` or the save.
+  - The demo course and manual gain it: walk away behind the wall and the zombie follows the sound; stand still and
+    it gives up.
+  - Evidence: the tests; the owner plays it with 4b's course, or sooner if a play is already due.
 
 - [ ] 2. **Whole-block staircases.** Courses up and down a staircase of whole-block steps that turns away from the
   player, and the drop limit (a pursuer does not route off a drop past it). Tests: Arena courses with navigator and
@@ -85,11 +147,13 @@ days.
     - the four facings expanded at load, and `MorkBlock`'s shape across the C API;
     - `Solids` answering shapes, the collider's boxes, `stand`, `overlaps_solid`, `jump_clears_step`, and every
       `Solids` implementer;
-    - build's aim, and the rule against placing where an actor stands.
+    - build's aim, and the rule against placing where an actor stands;
+    - a player's place naming a stair id refused (content-only, the owner).
   - Tests:
     - movement's module tests: a walk up and down a stair of each facing, a slide stopping at the upper box's face,
       a jump onto one;
     - content's: a stair that is opaque or not solid is refused, and a stair outside fixtures is refused;
+    - build's: a place of a stair id is refused as a block no actor places;
     - prediction's (`core/src/predict.rs`): a replica and the server stepping a staircase's inputs with no
       correction;
     - the capi const assertions.
@@ -135,9 +199,10 @@ task shared with slice/ramps if the lead sequences them so.
 - Control and Courses: the Arena courses of 1b, 2 and 3c, each with navigator and steerer, arrival against the bound
   from the hand-measured L.
 - Replanning: 4a's Arena course.
+- Hearing: 1d's module and Arena tests; the owner's play.
 - Separation: 4b's Arena pack.
-- Data: 1a's sizing tests; the footprint at freeze from `NavSizing`; `server/tests/allocation.rs` in 1b and 4b; no nav
-  type in `core/src/protocol.rs` or the save.
+- Data: 1a's sizing tests; the footprint at freeze from `NavSizing`; `server/tests/allocation.rs` in 1b, 1d and 4b; no
+  nav or noise type in `core/src/protocol.rs` or the save.
 - Cost: 1a's budget tests and 4b's separation bound; the counters and tick p99 of the two scenario-world runs in
   Evidence.
 - Play: the owner's plays after 1c and 4b, recorded in drive-calls.

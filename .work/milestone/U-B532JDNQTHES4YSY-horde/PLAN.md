@@ -173,7 +173,7 @@ Done when:
   - up a staircase of stair blocks, and down one.
 - **Replanning.** An edit that closes the route is replanned through the region graph's portals.
 - **Separation.** Soft separation in steering, with no hard collision between actors (call 9). Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks.
-- **Data.** The walkability graph, its regions and portals, and the flow field per pursued player are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
+- **Data.** The walkability graph, its regions and portals, and the flow fields per remembered goal place and body class, shared by the pursuers of one goal from a bounded pool, are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
 - **Play.** The demo has a walled and stepped course, with stair blocks, for the owner's play.
 
 The scaling gate is slice 5's.

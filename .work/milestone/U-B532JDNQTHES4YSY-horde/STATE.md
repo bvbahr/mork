@@ -28,7 +28,7 @@ In:
 - Navigation (D-ZCXI4AUT53R6AEKI):
   - local steering with separation;
   - a walkability graph per chunk and body class, with regions and portals;
-  - a flow field per pursued player;
+  - bounded, shared flow fields per remembered goal place and body class (a pursuer routes to where it last saw or heard a player; the owner, drive-calls/2026-12-16-flow);
   - stair blocks of two quarter-metre steps in one 0.5 m block, with the non-cube collision they need (B-H2OKIPFGUELPROWL, folded into slice 3 by the owner's call 6);
   - ladders as a block climbed by a body with the climbing ability, a player's, with the movement mode it needs; zombie_1 has none (D-5QXBUJ72AO4XZ4JQ).
 - Content that places hordes in a world (seeded regional hordes at world creation, call 11), and demo hordes for the owner's play, the first in slice 1.

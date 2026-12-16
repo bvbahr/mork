@@ -7,7 +7,7 @@ read_if:
 refs:
 ---
 
-# D-ZCXI4AUT53R6AEKI Navigation is layered: steering, a walkability graph per chunk, and a flow field per pursued player
+# D-ZCXI4AUT53R6AEKI Navigation is layered: steering, a walkability graph per chunk, and flow fields per remembered goal place
 
 ## Context
 Skelly's zombies did no route-finding: they steered toward a goal and bashed an obstacle only when there was no local way past. mork adds verticality, so local steering alone is not enough.
@@ -16,13 +16,17 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 - Navigation has three layers:
   - local steering, collision, separation and bashing;
   - a walkability graph per chunk and body class, with regions and cross-chunk portals for hierarchical search;
-  - one shared flow field per pursued player.
+  - flow fields per remembered goal place and body class, shared by every pursuer of that goal, from a bounded pool
+    of slots per class sized at freeze. A pursuer routes only to where it last saw or heard a player, never to an
+    unseen player's position (the owner, 2026-12-16, drive-calls/2026-12-16-flow, unseen-pursuit = last-seen; amended
+    from one field per pursued player).
 - Bashing blocks until they are destroyed is a costed edge, bounded by depth or search radius (D-3SOHCVQ423MB7P2D).
-- The region graph also carries sound propagation, with portals and closures attenuating noise.
+- The region graph also carries sound propagation, with portals and closures attenuating noise. This is later work: the
+  first hearing (slice/flow, U-XFKJDTOISW6S4YUI) is a straight-line radius read through one rule that this replaces.
 - Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors and never predict them.
 
 ## Why
-- A shared flow field per target costs players × nearby cells rather than one search per zombie, which is what makes hundreds of pursuers affordable.
+- A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, capped by the pool's slots, rather than one search per zombie, which is what makes hundreds of pursuers affordable.
 - Body abilities (climbing, jumping gaps, crawling, opening doors) are content-selected mechanisms. The initial set is small, but nothing rules any of them out later.
 
 ## Consequences
