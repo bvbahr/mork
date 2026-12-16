@@ -8,6 +8,7 @@ read_if:
 refs:
   - core/src/content/server.rs#ServerWorldContent
   - server/src/desk.rs#serve
+  - server/tests/world.rs#desk
 ---
 
 # D-6SOY4R5SXJMLFWWL The desk takes a content-set budget of edits a tick, a spawn weighing several, sized to the costliest edit
@@ -25,7 +26,7 @@ The tick budget holds whatever players do; a budget moves only where tick bounda
 - The owner chose to weight spawns in the cap over lowering the cap, a separate search budget, a cheaper search first, or leaving the shapes unjudged (2026-12-12, desk-spawn-cost). The owner accepted the measured base weight of 23, a spawn taking most of a tick's budget, over pursuing a cheaper search (2026-12-12, spawn-weight).
 
 ## Recalibration
-The weight is measured, not derived: the ratio of a failed spawn's cost to an edit's at the world scenario's search fixture on the reference machine suggests candidates, and the one kept is the one whose admitted stress shapes the scenario judges inside the tick budget. It holds for that fixture only and is no bound on every tick. Recalibrate it when the search, the fixture, the edit cost or the reference machine changes.
+The weight is measured, not derived: the ratio of a failed spawn's cost to an edit's at the world scenario's search fixture on the reference machine suggests candidates, and the one kept is the one whose admitted stress shapes the scenario judges inside the tick budget. It holds for that fixture only and is no bound on every tick: a bound over every tick the desk admits would need every order of spawns, removals and state-dependent edits, so the scenario measures named shapes and says what they leave out. A failed search over the whole window is the dearest spawn the budget can admit many times over, which is why it sizes the weight; naming what is not covered keeps the figures from being read as a bound they are not. A cost outside the shapes needs a shape of its own before it is claimed held. Recalibrate it when the search, the fixture, the edit cost or the reference machine changes.
 
 ## Consequences
 - Laying 4096 voxels takes 5.7 s on rob1 (171 ticks at 30 Hz) rather than 4.3 s at 32.
