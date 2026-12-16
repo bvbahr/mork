@@ -45,16 +45,7 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-This branch merges as is: the content margin, default 0, plus the `horde-lead-trial` set. D-3DHMLFXBHQKGS7FD stays as
-it is, the lead derived. After it, in this order:
-1. Done (Evidence, "Head-of-line blocking"): blocking is demonstrated; in the steady state on the impaired link at
-   margin 0 it holds 71 % of the late inputs. The stream and the longer lead stay as the demonstrated remedy for this
-   link; the permanent lead rule is the owner's. Redundant input datagrams (the study's rank 3, which revisits
-   D-NQZOY45L24TQMRQ7 and D-Y44D3GMEBBFV7MLS) wait unless that lead proves insufficient or too costly.
-2. A playable trial of early Tick plus server-side BBR, compared with Cubic (the branch
-   `task/impaired-own-feel-clock-carriers` holds the early Tick).
-3. The owner's remark that movement looks jagged while walking, which may be the own-pose corrections rather than the
-   camera, is evidence for 1.
+Awaiting the owner's lead rule: sheet drive-calls/2026-12-16-lead-rule.ask.json (reviewed by astra). Then the early Tick plus BBR playable trial (branch task/impaired-own-feel-clock-carriers holds the early Tick).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
