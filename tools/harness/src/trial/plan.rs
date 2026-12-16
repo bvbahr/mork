@@ -92,6 +92,12 @@ impl Part {
         self != Self::World
     }
 
+    /// The leg of its visit its figures are read over, when not the whole visit. A run is compared
+    /// only with runs of the same leg, since the settled leg leaves the join's frames out.
+    pub fn leg(self) -> Option<&'static str> {
+        (self == Self::FrameEyes).then_some("settled")
+    }
+
     pub fn parse(name: &str) -> Result<Self, Exit> {
         Self::ALL.into_iter().find(|part| part.name() == name).ok_or_else(|| {
             let names: Vec<&str> = Self::ALL.iter().map(|part| part.name()).collect();
@@ -472,6 +478,12 @@ mod tests {
     /// The checkout's own trials.json, as the driver reads it.
     pub fn checkout_plan() -> Plan {
         Plan::load(&manifest().join("../..")).expect("trials.json loads")
+    }
+
+    #[test]
+    fn only_frame_eyes_reads_a_leg_of_its_visit() {
+        let legs: Vec<_> = Part::ALL.iter().filter_map(|part| part.leg().map(|leg| (part.name(), leg))).collect();
+        assert_eq!(legs, [("frame-eyes", "settled")]);
     }
 
     #[test]

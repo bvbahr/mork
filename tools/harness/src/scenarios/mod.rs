@@ -263,6 +263,10 @@ pub fn judged(plan: &Plan, parts: &[Part], read: impl Fn(Part) -> Result<String,
     Ok(judged)
 }
 
+/// The key a part's leg is recorded under beside its stamp's parts, which makes it part of the setup
+/// runs are compared across (`Part::leg`).
+const LEG: &str = "leg";
+
 /// The parts of a stamp a run is recorded by.
 const KEPT_PARTS: [&str; 6] = ["commit", "name", "host", "governor", "gpu", "render-path"];
 
@@ -279,11 +283,14 @@ pub fn judge(root: &Path, folder: &Path, run: &str, out: &mut dyn Write) -> Done
             return Err(verdict::void(out, run, &format!("{}'s stamp does not hold: {why}", part.name())));
         }
         let text = stamp::read(&file)?;
-        let kept: serde_json::Map<String, Value> = stamp::parts(&text)
+        let mut kept: serde_json::Map<String, Value> = stamp::parts(&text)
             .into_iter()
             .filter(|(name, _)| KEPT_PARTS.contains(name))
             .map(|(name, value)| (name.to_owned(), value.into()))
             .collect();
+        if let Some(leg) = part.leg() {
+            kept.insert(LEG.to_owned(), leg.into());
+        }
         stamps.insert(part.name().to_owned(), kept.into());
     }
     let plan = Plan::load(root)?;

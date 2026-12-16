@@ -1082,6 +1082,33 @@ mod tests {
         }
     }
 
+    /// A scenarios run whose frame-eyes part read `leg`, none of which is the whole visit.
+    fn eyes_run(id: &str, leg: Option<&str>) -> Entry {
+        let mut stamp = json!({ "host": MACHINE, "governor": "powersave" });
+        if let Some(leg) = leg {
+            stamp["leg"] = leg.into();
+        }
+        Entry { report: Some(json!({ "stamps": { "frame-eyes": stamp } })), ..main_run(id, PASSED, id, &[], "d", true) }
+    }
+
+    #[test]
+    fn a_run_is_compared_only_with_runs_of_its_own_leg() {
+        let whole: Vec<Entry> = (1..=BASELINE_RUNS).map(|n| eyes_run(&format!("2-{n}"), None)).collect();
+        let anchor = eyes_run("3-anchor", Some("settled"));
+        let later = eyes_run("4-later", Some("settled"));
+        let all: Vec<Entry> = whole.iter().cloned().chain([anchor.clone(), later.clone()]).collect();
+        let anchors = Anchors::from([(anchor_key("scenarios", MACHINE), anchor.id.clone())]);
+
+        let references = References::chosen(&later, &all, &anchors);
+        assert_eq!(references.anchor.as_deref(), Some("3-anchor"), "the new anchor stays eligible");
+        assert!(references.baseline.is_empty(), "no whole-visit run enters the settled run's baseline");
+
+        let whole_later = eyes_run("5-whole", None);
+        let references = References::chosen(&whole_later, &all, &anchors);
+        assert_eq!(references.anchor, None, "a settled anchor is no anchor of a whole-visit run");
+        assert_eq!(references.baseline.len(), BASELINE_RUNS);
+    }
+
     fn owed_by(all: &[Entry], today: &str, head: &str, changed: &[&str]) -> Owed {
         let since = |_: &str| {
             Ok(vec![Commit { hash: head.into(), paths: changed.iter().map(|path| (*path).to_owned()).collect() }])
