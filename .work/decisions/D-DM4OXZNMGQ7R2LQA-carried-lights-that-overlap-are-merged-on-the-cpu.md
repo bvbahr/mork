@@ -7,7 +7,7 @@ read_if:
   - you add a light source the client draws as a grid
 refs:
   - core/src/replica/lights.rs#merged_groups
-  - core/src/replica/lights.rs#merge_grid
+  - core/src/replica/lights.rs#merge_cells
   - client/src/carried.c
 ---
 

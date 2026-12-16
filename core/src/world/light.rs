@@ -837,7 +837,8 @@ impl<S: Store> ActorBox<S> {
     pub fn carried_voxels(&mut self, eye: VoxelPos, level: u8, out: &mut [u8]) {
         assert_eq!(out.len(), CARRIED_LIGHT_BYTES, "a carried light's bytes");
         assert!((1..=MAX_LIGHT).contains(&level), "a carried light's level is a light level");
-        out[..CARRIED_LATTICE_POINTS].fill(0);
+        // All of it, the padding past the pooled copies too: the slot is uploaded whole.
+        out.fill(0);
         self.flood.light.fill(0);
         let source = self.index_of(eye).expect("the eye is in its body's box");
         self.sources.clear();
@@ -1211,7 +1212,8 @@ mod tests {
         let table = table();
         let world = World::new(|v| mix(v.x, v.y, v.z).is_multiple_of(53), BODY);
         let mut lit = world.actor_box(&table, BODY);
-        let (mut voxels, mut published) = (vec![0; CARRIED_LIGHT_BYTES], vec![0; CARRIED_LIGHT_BYTES]);
+        // Filled with what no light is, so that a byte left unwritten, the padding among them, shows.
+        let (mut voxels, mut published) = (vec![0xee; CARRIED_LIGHT_BYTES], vec![0xee; CARRIED_LIGHT_BYTES]);
         lit.carried_voxels(EYE, 12, &mut voxels);
         lit.carried(EYE, 12, &mut published);
         // The voxel at `(x, y, z)`, 0 past the grid's edge.
@@ -1236,6 +1238,8 @@ mod tests {
         let mut pooled = voxels.clone();
         pool(carried_corner(EYE), &mut pooled);
         assert_eq!(pooled[CARRIED_LATTICE_POINTS..], published[CARRIED_LATTICE_POINTS..]);
+        let payload = POOLED_OFFSETS[1] + pooled_side(POOLED_EDGES[1]).pow(3);
+        assert!(published[payload..].iter().all(|&byte| byte == 0), "the padding is zero");
     }
 
     #[test]
