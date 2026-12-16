@@ -584,3 +584,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: told 3c+3e merged (bc8b9984) after four astra rounds; crowd-draw 2b or told 4a next
 - 2026-12-16 drive: told 4a+4c merged (883a2e76) after seven astra rounds; 4d teleport snap started
 - 2026-12-16 drive: told 4d merged (1c2d501d) after two astra rounds; step 5 (the tracer demo) next
+- 2026-12-16 review 58 (f85d70e5..969c9675): 0 Must, 5 Should, 3 Nit; report review-overarching-2026-12-16.md beside horde; finding 1: the merges since f85d70e5 were not counted and main's CI runs of them were not recorded (CI runs only on dispatched branches), which the log cannot recover; the count restarts here, merge 0 of 3 since the review at 969c9675; findings 2-8 and the four structural raises go to a records-and-rename unit after told step 5
