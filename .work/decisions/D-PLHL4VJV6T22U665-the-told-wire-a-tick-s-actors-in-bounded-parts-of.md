@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 importance: structural
 date: 2026-12-16
 read_if:
