@@ -71,11 +71,16 @@ drive slot is free, after the game-facing units ahead of it.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Review round 2, then the lead's criterion 3.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- scripts/integrate.sh and mise-tasks/integrate built to Scope steps 1-6; scripts/integrate-test.sh (in mise run test, step integrate) holds the refusals (dirty checkout, empty diff, ambiguous history, no reset line, fourth counted merge, moved tip locally/remotely/between runs, red CI), the three log lines, the 120 s poll, resume without a second record, and the keeps (unproved squash, locked, unclean, demo). A trial run in a clone against the real project log counted 'merge 2 of 3 since the review at 969c9675' (one counted merge since review 58).
+- CI run 49828757334 on the tip before this line: linux, windows, windows-run green on the rerun of linux (first attempt: the drawn steps 109 s of 105, as main's own recent runs 106 and 108; the integrate step takes 2 s); local suite 98 s of 151 (unmeasured).
+- review round 1 fixed (6 musts, 2 shoulds): tree proof by merge-tree, agent-worktree-only removal with tips revalidated, porcelain -z read once, no state before validation and a full-SHA checkpoint, whole log records (scripts/integrate-log.sh, tested by integrate-log-test.sh), resumable log commit and push, fail-closed checkout and remote, recovery tests; local suite 100 s of 151 (unmeasured).
+- review round 2 fixed (6 items): exact one-insertion diff for a pending or completed log commit, whole record forms and a start-anchored reset, direct agent-* worktrees kept as NUL-safe arrays, origin revalidated before pruning and logging, --no-renames -z classification; each with a fixture in integrate-test.sh / integrate-log-test.sh; suite 112 s of 151 (unmeasured).
+- round 3: pending recovery needs a successful extraction, a nonempty checkpoint line and no mode change; the reset is one anchored form (review n: or review n (from..to): ...; the count restarts here, merge 0 of 3 since the review at to); the exact insertion must lie in ## Log, pending and completed; tests for each
+- round 4: a failed git diff --summary refuses the pending change (stubbed git, pending-summary); the prose-only log fixture is restored
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

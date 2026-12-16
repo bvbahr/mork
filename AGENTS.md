@@ -74,7 +74,15 @@ two copies of it that drift apart (owner, 2026-12-08).
   comes back (D-KYQJMLQT7PWN4AUQ); only the lead runs the bare `mise run sizes`, as a line names its commit and not its
   branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
   build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
-  it lists with their sizes
+  it lists with their sizes. Once the squash merge is committed on main with its `Work:` trailers, `mise run integrate
+  <unit> <branch> [--review-fix]` does all of it, in that order, and logs the merge on the project unit (`cadence`
+  below): it refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
+  project log it cannot read whole and a branch whose tip moved, all before it writes or pushes anything; takes the CI
+  run of main's push at the merge commit (polled every 120 s); prunes the branch only when its tip is proved integrated
+  (a squash is no ancestry: the proof is that merging the tip into the merge commit's parent gives exactly the merge
+  commit's tree, else the branch is kept and reported), removing only clean, unlocked `agent-*` worktrees directly under
+  `.claude/worktrees` and never forcing or removing the demo's; and is run again at the same commit after a stop,
+  finishing a log record it wrote but did not commit (`scripts/integrate.sh`)
 - demo: demo servers for the owner's play run from the `.claude/worktrees/demo` worktree (detached; check out the
   commit to play and build there), after `scripts/content.sh` there: a clean server on `:7777` as `mork-server --listen
   0.0.0.0:7777 --content <MORK_OUT>/content/<set> --data <the host's demo data folder>` beside a second, impaired server
@@ -84,9 +92,13 @@ two copies of it that drift apart (owner, 2026-12-08).
   client is built from the same commit; a content change to a structural mechanism needs a fresh data folder, since the
   save's identity check refuses it; the counters the servers print on stop go into the milestone's evidence
 - cadence: every third merge to main an overarching review is performed (below); each merge logs its CI run on the
-  project unit, and a counted merge its count, "drive: <unit> merged, CI <run id>; merge n of 3 since the review at
-  <commit>", so a line missing either reads as incomplete; a merge that only fixes an overarching review's findings
-  does not count toward the three and logs no count, though the next review's range still covers it; nor
+  project unit, and a counted merge its count, "drive: <unit> merged <commit>, CI <run id>; merge n of 3 since the
+  review at <commit>", so a line missing either reads as incomplete, and the run is main's push of that commit, not the
+  branch's dispatch; a performed review is logged as "review <n>: merge 0 of 3 since the review at <commit>" (a record opening "review <n> (<from>..<commit>):" ends
+  "; the count restarts here, merge 0 of 3 since the review at <commit>"), from which
+  `mise run integrate` counts, refusing a log it cannot read and a fourth counted merge before the next review; a
+  merge that only fixes an overarching review's findings does not count toward the three and logs "(review-fix, not
+  counted)", though the next review's range still covers it; nor
   does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11; such a merge also owes
   no CI run and no size line, and its log line says "(records)" (the owner, 2026-12-13): neither reads a records-only
   diff
