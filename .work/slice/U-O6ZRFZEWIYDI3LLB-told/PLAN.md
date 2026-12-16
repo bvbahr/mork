@@ -65,7 +65,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   arrival past the held actor's last tick plus E_t retires it and its light before incarnations are compared.
   Evidence: the counting-allocator test, and the expiry and ordering module tests of the slice's criterion under the
   scripted trace.
-- [ ] 4d. **Teleports snap** (B-NOR756USZ5J22677). A remote that teleports goes there at once, as the own actor's
+- [x] 4d. **Teleports snap** (B-NOR756USZ5J22677). A remote that teleports goes there at once, as the own actor's
   step lag ends. Evidence: a remotes module test.
 
 **5. Demo, before the scale gate.**

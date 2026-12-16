@@ -89,6 +89,21 @@ impl StepLag {
 /// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
 const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
+/// Whether an actor of `habitus`, told at `from` and `seconds` later at `to`, was put there rather than moved: it is
+/// farther across than its kind moves, or higher up from the ground than `steps` of its step, one for each tick it
+/// had to climb in (the own actor's words come each tick, so it is given one). The own actor's step lag ends on
+/// it, and any other actor is drawn there at once, so that the two are told by one rule. How far it moves is its kind's
+/// fastest (`highest_speed`), whatever its mode: a flier that lands coasts at its flight's speed until the air slows
+/// it. The fastest counts the climb speeds too, which only loosens the test: a teleport it lets through is eased, and
+/// none exists yet. The wire carries no mark of a teleport: the words tell where an actor is, not how it came there.
+fn teleported(habitus: &MorkHabitus, from: &ActorState, to: &ActorState, seconds: f32, steps: u64) -> bool {
+    let [x, rise, z] = from.position.to(&to.position);
+    let moved = x.hypot(z) <= habitus.highest_speed() * seconds + MOVE_ROUNDING_METRES;
+    #[allow(clippy::cast_precision_loss)]
+    let climbable = habitus.step_height * steps as f32;
+    !moved || (from.grounded && to.grounded && rise > climbable)
+}
+
 #[derive(Clone, Copy)]
 struct Remote {
     id: u16,
@@ -120,10 +135,8 @@ impl Remote {
     /// Hears the own actor, of `habitus`, move from `from` to `to` `seconds` after it was there, which the step lag
     /// follows: a step up it walked, on the ground at both ends, no higher than its step and no farther across than
     /// it moves, lags by the rise, for `step_seconds`; a move it could not have made, farther across or higher up
-    /// from the ground at once, is a teleport, and ends the lag; any other, a walk, a jump, a flight or a fall,
-    /// leaves it as it is, so the view moves with the actor. How far it moves is its kind's fastest (`highest_speed`),
-    /// whatever its mode: a flier that lands coasts at its flight's speed until the air slows it. The fastest counts
-    /// the climb speeds too, which only loosens the test: a teleport it lets through is eased, and none exists yet.
+    /// from the ground at once, is a teleport (`teleported`), and ends the lag; any other, a walk, a jump, a flight
+    /// or a fall, leaves it as it is, so the view moves with the actor.
     fn hear_step(
         &mut self,
         habitus: &MorkHabitus,
@@ -132,10 +145,9 @@ impl Remote {
         seconds: f32,
         step_seconds: f32,
     ) {
-        let [x, rise, z] = from.position.to(&to.position);
-        let moved = x.hypot(z) <= habitus.highest_speed() * seconds + MOVE_ROUNDING_METRES;
+        let rise = from.position.to(&to.position)[1];
         let grounded = from.grounded && to.grounded;
-        if !moved || (grounded && rise > habitus.step_height) {
+        if teleported(habitus, from, to, seconds, 1) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
             self.step = StepLag { metres: self.step.metres + rise, seconds_left: step_seconds };
@@ -385,17 +397,24 @@ impl<'a> Remotes<'a> {
         let Some(at) = self.entry_for(rigs, table, wire, tick) else { return };
         let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
         let remote = self.entries[at].as_mut().expect("`entry_for` made the entry");
-        match self.habitus.of(wire.kind).filter(|_| own) {
+        // Server ticks between this actor's own last word and this one, not the age of either's arrival: an actor
+        // that is told rarely (every dozens of ticks, by the sender's refresh) moves the whole while.
+        let elapsed = tick.saturating_sub(remote.told_tick);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let seconds = (elapsed as f64 * tick_seconds) as f32;
+        let from = remote.told;
+        match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
-            Some(_) if remote.shown.is_some() => {}
-            Some(habitus) => {
-                // Ticks between two words the client heard, a few at most.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-                let seconds = (tick.saturating_sub(remote.told_tick) as f64 * tick_seconds) as f32;
-                let from = remote.told;
-                remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds);
+            (Some(_), true) if remote.shown.is_some() => {}
+            (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds),
+            (Some(habitus), false) => {
+                remote.step = StepLag::default();
+                if teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
+                    // The handle is the table's own, and the position is the wire's.
+                    let _ = table.place(remote.handle, wire.state.position);
+                }
             }
-            None => remote.step = StepLag::default(),
+            (None, _) => remote.step = StepLag::default(),
         }
         remote.told = wire.state;
         remote.told_tick = tick;
@@ -450,7 +469,7 @@ impl<'a> Remotes<'a> {
             let Some(goal) = goal_from.moved(ahead) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };
             let gap = here.to(&goal);
-            // A gap too long to ease, or to take a step across, is a teleport: the actor goes there.
+            // A gap past the world's numbers cannot be eased: the actor goes there. A teleport was placed when heard.
             let next = here.moved(gap.map(|metres| metres * ease)).unwrap_or(goal);
             let _ = table.place(remote.handle, next);
         }

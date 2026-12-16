@@ -13,3 +13,4 @@ Perf and feel: the step's `approach` works per axis, so a walker or a flier turn
 
 ## Notes
 - From task/devtools-tracer (U-XW575WHSGD76YXHU), its harvest.
+- Since told step 4d (U-O6ZRFZEWIYDI3LLB) it also holds for remotes: `capi/src/remotes.rs#teleported` bounds another actor's move by `fastest * seconds` too, so an overshooting turn may be taken for a teleport and snapped rather than blended.

@@ -504,6 +504,54 @@ fn rises_up_a_step_from_its_eyes<'a>(
     }
 }
 
+/// Another actor put somewhere it could not have moved to in the ticks between two words, by the rule that ends the own
+/// actor's step lag, is drawn there at once, in the pump the word is heard; one that moved there is eased toward it.
+#[test]
+fn a_remote_that_teleports_is_drawn_where_told_at_once_and_one_that_walks_is_eased() {
+    with_tables(|rigs, table, _, kind| {
+        let mut remotes = eased(TICK_HZ);
+        let at = |metres: [f32; 3]| ActorState {
+            position: CAMERA.moved(metres).expect("near"),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let word = |tick, metres| {
+            let other = ActorWire {
+                id: 7,
+                incarnation: 1,
+                kind,
+                state: at(metres),
+                last_build: None,
+                chasing: false,
+                wielded: 0,
+            };
+            snapshot(tick, &[other])
+        };
+        let handle = |remotes: &Remotes| entry(remotes, 7).handle;
+        receive(&mut remotes, rigs, table, &word(1, [0.0; 3]));
+        let walked = at([0.0, 0.0, 0.1]).position;
+        receive(&mut remotes, rigs, table, &word(2, [0.0, 0.0, 0.1]));
+        assert_eq!(table.position_of(handle(&remotes)), Ok(at([0.0; 3]).position), "a walk is not placed when heard");
+        advance(&mut remotes, rigs, table, 1.0 / 60.0);
+        let eased_to = table.position_of(handle(&remotes)).expect("drawn");
+        let [_, _, behind] = eased_to.to(&walked);
+        assert!(behind > 0.0 && behind < 0.1, "a walk is eased toward where told: {behind}");
+
+        let teleported = at([0.0, 0.0, 20.0]).position;
+        receive(&mut remotes, rigs, table, &word(3, [0.0, 0.0, 20.0]));
+        assert_eq!(table.position_of(handle(&remotes)), Ok(teleported), "a teleport is drawn where told when heard");
+
+        // A climb of more than a step, over ticks enough to climb it in, is a walk; one over fewer is not.
+        let step = remotes.habitus.of(kind).expect("the kind's habitus").step_height;
+        let (base, rise) = (20.0, 1.5 * step);
+        receive(&mut remotes, rigs, table, &word(5, [0.0, rise, base + 0.1]));
+        assert_eq!(table.position_of(handle(&remotes)), Ok(teleported), "a climb over two ticks is eased, not placed");
+        receive(&mut remotes, rigs, table, &word(6, [0.0, 4.0 * step, base + 0.2]));
+        let told = entry(&remotes, 7).told.position;
+        assert_eq!(table.position_of(handle(&remotes)), Ok(told), "a rise past the ticks' steps is placed");
+    });
+}
+
 #[test]
 fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
     with_tables(|rigs, table, _, _| {
