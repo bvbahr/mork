@@ -75,9 +75,12 @@ bone indices per vertex (`core/src/actors/glb.rs#Mesh::from_glb`), not finitenes
 For each level, each bone's part is simplified on its own, so no triangle ever spans two bones and every vertex keeps
 its rigid bone. The part's target is the level's share of its triangles, rounded down.
 1. **Weld.** The part's vertices are welded by position.
-2. **Grid.** The grid is cubic. It is fitted to the part's bounding box with r cells along its longest side.
+2. **Grid.** The grid is cubic. It is fitted to the part's bounding box with r cells along its longest side. A part
+   whose bounding box has zero extent along its longest side has no grid, and every level keeps it as it is.
 3. **Representative.** Each cell's vertex is the cell's source vertex with the least quadric error. The quadric is
-   the sum of the area-weighted planes of the triangles touching the cell's vertices. Ties go to the lowest index.
+   the sum of the area-weighted planes of the triangles touching the cell's vertices. A source triangle of zero area
+   has no plane: it adds nothing to any quadric, so no plane is ever normalised from a zero-length normal. It is
+   still a source triangle, and the survivor check below judges it like any other. Ties go to the lowest index.
 4. **Survivors.** A source triangle survives when its corners fall in three different cells and the representatives
    form a triangle of non-zero area, its normal finite. A survivor that repeats the same three cells in the same
    winding is dropped, keeping the larger source triangle, or the lower index on a tie. Zero-area survivors are
@@ -93,7 +96,11 @@ its rigid bone. The part's target is the level's share of its triangles, rounded
 Step 2a's tests for this:
 - a part whose survivor count is not monotonic in r, where the search picks the best candidate;
 - a tiny part, and a part that every candidate empties, both kept whole by the fallback;
+- a part with zero-area source triangles, whose quadrics stay finite;
+- a part whose bounding box has zero extent, kept whole;
 - a mixed-bone face, which keeps its kind at full detail;
+- a mixed-colour case, where differently coloured source corners map to the same representative: each surviving
+  corner keeps its own source corner's colour, and corners of different colours are not shared;
 - collinear representatives, discarded as zero-area;
 - a nonfinite position, refused as broken;
 - a pinned mesh derived twice, with identical values.

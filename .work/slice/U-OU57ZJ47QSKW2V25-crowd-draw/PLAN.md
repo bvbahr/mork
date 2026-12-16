@@ -29,8 +29,10 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   (B-H4A3HQP4RZLBSDJG: 2 to 4 times fewer triangles) and the distances, in content. The derivation is deterministic
   and its meshes live in the content block (DESIGN.md, Mesh LOD). Evidence:
   - the tests DESIGN.md's Algorithm names: the search over counts that are not monotonic, tiny and emptied parts kept
-    by the fallback, mixed-bone faces, zero-area survivors, nonfinite input refused, and a pinned mesh derived twice
-    with identical vertex and index values;
+    by the fallback, zero-area source triangles and a zero-extent part, mixed-bone faces, differently coloured corners
+    mapped to one representative (each surviving corner keeps its own colour, never shared across colours),
+    zero-area survivors, nonfinite input refused, and a pinned mesh derived twice with identical vertex and index
+    values;
   - measured equal to filled block size;
   - the actual block bytes at freeze, the increment and the total.
 - [ ] 2b. **Drawing by distance.** The instanced draw picks each actor's LOD by its distance, one draw per occupied

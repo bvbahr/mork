@@ -111,3 +111,6 @@ bound.
   - the allocation path and an honest footprint;
   - the determinism rationale corrected;
   - the coarse-mesh claim dropped
+- 2026-12-16 2a design re-reviewed (adopt with two changes), both applied:
+  - degenerate source geometry is defined before the quadrics: zero-area triangles add no plane, and a zero-extent part is kept whole;
+  - a mixed-colour corner test is added
