@@ -187,3 +187,4 @@ with the carriers, only with the lead margin.
 - 2026-12-16 owner (sheet 2026-12-16-impaired-own-feel): lead-remedy = trial-longer-lead; clock-gaps = now
 - 2026-12-16 trial lead built: client.json input_lead_margin_ticks (default 0), set horde-lead-trial at 4
 - 2026-12-16 clock carriers measured: one packet, lost together; sent apart (side branch) and with BBR the gaps go; trial lead measured at margin 0 and 4
+- 2026-12-16 side branch: the Tick queued as the tick begins, ahead of the edits

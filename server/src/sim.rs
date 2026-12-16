@@ -4356,9 +4356,9 @@ mod tests {
         assert_eq!(
             tags,
             vec![
+                Some(Tag::Tick),
                 Some(Tag::Edit),
                 Some(Tag::ColumnEdit),
-                Some(Tag::Tick),
                 Some(Tag::Builds),
                 Some(Tag::Actors),
                 Some(Tag::ActorsPart),
