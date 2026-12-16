@@ -93,6 +93,11 @@ static const char *const TERRAIN_VS =
     "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? (shape >> 18 & 15u) + 1u : 0u;\n"
     "  corner[(axis + 2u) % 3u] += k >= 2u ? (shape >> 22 & 15u) + 1u : 0u;\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
+    /* task/white-pixels debug, never merged: MORK_DEBUG_EXPAND grows each quad outward in its plane by
+       that share of its corner's distance, so it overlaps the T-junctions of its neighbours. */
+    "  float grow = EXPAND * length(v_seen);\n"
+    "  v_seen[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? grow : -grow;\n"
+    "  v_seen[(axis + 2u) % 3u] += k >= 2u ? grow : -grow;\n"
     "  uint lit = light >> (8u * k);\n"
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
     "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
@@ -285,8 +290,14 @@ static sg_pipeline make_pipeline(LightCheckShading check)
     if (source == nullptr) {
         return (sg_pipeline){};
     }
+    /* task/white-pixels debug, never merged: the expansion MORK_DEBUG_EXPAND names, 0 without it. */
+    static char vertex[8192];
+    const char *expand = getenv("MORK_DEBUG_EXPAND");
+    const char *version = "#version 430\n";
+    snprintf(vertex, sizeof vertex, "%sconst float EXPAND = float(%s);\n%s", version, expand != nullptr ? expand : "0.0",
+             TERRAIN_VS + strlen(version));
     sg_shader_desc description = {
-        .vertex_func.source = TERRAIN_VS,
+        .vertex_func.source = vertex,
         .fragment_func.source = source,
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
