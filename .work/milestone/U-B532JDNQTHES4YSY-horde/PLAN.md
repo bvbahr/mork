@@ -6,20 +6,35 @@ proves: 1 in view, 2 pathing, 3 tiers and catch-up, 4 priorities and the predict
 is a bare `mise run deploy <unit> <run>` on the reference machine, using the smallest run that answers it. The
 reference machine's lock is one serial queue: slices may be built side by side, but their runs there take turns.
 
-**Order.** The frontier runs one slice at a time: 1 told, 3 flow, 4 ladder, 5 tiers, 6 hordes, 8 horde-night. The
-depth slot runs 2 crowd-draw from the start, then 7 widen once slice 1 has merged. Depth work runs alongside the
-frontier; no two frontier slices run together.
+**Order.** The frontier has one slice active at a time: 1 told, 3 flow, 4 ladder, 5 tiers, 6 hordes, 8
+horde-night; a blocked one may be suspended. The depth slot runs 2 crowd-draw from the start, then 7 widen once
+slice 1 has merged. Depth work runs alongside the frontier.
 
 | # | Slice | Slot | After | Criteria | Absorbs |
 |---|---|---|---|---|---|
 | 1 | told | frontier | shared-world's zombie | 4 at 128 | B-AKJYSKDQR6PKSYQO (replication), B-2A7BOWBMRMBGMAOP (steady budget), B-DB445PHF25GQVI2G, B-YPZKNWQ6F4WOIWVI (remote table half), B-NOR756USZ5J22677 |
 | 2 | crowd-draw | depth | none | 1 on the bench | B-H4A3HQP4RZLBSDJG, B-YQYKVBXID4UQALRM, B-Y2USTBOURUFGQ3NX |
-| 3 | flow | frontier | 1 | 2 (walls, stairs), small pack | B-H2OKIPFGUELPROWL (stair blocks) |
+| 3 | flow | frontier | 1's merged wire and tracer | 2 (walls, stairs), small pack | B-H2OKIPFGUELPROWL (stair blocks) |
 | 4 | ladder | frontier | 3 | 2 (no pursuer up a ladder) | none |
 | 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale | B-AKJYSKDQR6PKSYQO (stepping), B-YHZKS4NJBEIHOW4T |
 | 6 | hordes | frontier | 5 | 3 (abstract, catch-up) | none |
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
+
+**Ladder.** The milestone's player-visible rungs, the critical path to the next playable (AGENTS.md's Drive). The
+frontier takes the first unfinished, approved frontier rung in this order whose dependencies are met, never depth
+work or a gate that only measures, and skips blocked rungs in the same pass. Navigation waits only for told's merged
+wire and tracer, not its scale gate, and told's step 6 does not wait on impaired-own-feel (the owner, 2026-12-16,
+drive-calls/2026-12-16-goal-alignment). The lead updates each rung's state as its units move.
+
+| Rung | Slices | Slot | After | State (2026-12-16) |
+|---|---|---|---|---|
+| 1. Replication: two players follow a horde of more than 31 zombies and see them all | 1 told | frontier | none | open: tracer played and passed (8ebe72a6); wire, expiry, consumers and identity merged (steps 1 to 5); left, step 6's measurement-only gates: R128 (tick, and the 500 kbit/s downlink at 128, which sets `world.steady`'s horde figure) and D128, not started, free to run beside impaired-own-feel (U-VIYWOGN7IFPCROXO) |
+| 2. Drawing: 256 actors drawn within the frame (254 zombies, two dolls) | 2 crowd-draw | depth | none | open: distance LOD and far posing merged (steps 1 to 3b); D256 holds every limit as measured on the phase build, before the final slot scan; left: step 4 (the pump's spikes, measuring the final scan), the announced capacity, the near field and the owner's look at far held poses |
+| 3. Navigation: a pack finds its way around walls and up stairs, and no zombie follows a player up a ladder | 3 flow, then 4 ladder | frontier | 1's merged wire and tracer (met) | not started; next on the frontier |
+| 4. Activity tiers: 512 live, mobs moving beyond the players' ground | 5 tiers | frontier | 3 | not started; carries the R256 downlink gate (500 kbit/s at 256) |
+| 5. Hordes in content: seeded regional hordes that live on unwatched and unfold out of sight | 6 hordes | frontier | 4 | not started (told step 5's 48-zombie `demo-horde` set is a demo, not this rung) |
+| 6. Horde night: two players against a horde at night | 8 horde-night | frontier | all; 7 widen's prediction verdict (depth) | not started; widen not started |
 
 **Workloads.** The owner's call 2 made them zombie-only: every mob is zombie_1, and the players' dolls are counted
 in view.

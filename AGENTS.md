@@ -4,9 +4,12 @@ Work here runs through dev-proc (`.work/`). These rules add to it.
 
 ## Priorities
 
-The owner's top priorities: clean code (maintainability), internal consistency, proper engineering practices and
-overarching coherence. Clean code is the opposite of tech debt, a short cut now that accumulates interest as the
-development proceeds: it is always better to do the proper thing now than to defer it.
+The playable game comes first: a survival game, reached milestone by milestone. Clean code, internal consistency,
+proper engineering practices and overarching coherence serve it: maintainable means cheap to change where and when
+the game will change. Tech debt, a short cut that accrues interest, never reaches main (the tracer rule, under Drive).
+Pursued for its own sake, maintainability breeds nitpicks that breed more (owner, 2026-12-16), so a finding is acted
+on only when it names a concrete cost: a bug, a change it blocks, or a reader it misleads. Anything else is a nit
+(reviews, under Drive).
 
 ## Pillars
 
@@ -34,9 +37,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   output: findings for a review, a verdict per finding for a verify, a verdict per recommendation for a check before the
   owner's sheet. A unit review's brief also carries its dispatched CI run's test times (Adding a test, item 5) and the
   diff of `server/tests/servers.txt`, and asks whether each new entry's reason holds (Adding a test, below). Every
-  review brief also asks the reviewer to check each claim against the files before it calls a finding carried out, to
-  keep the output's stated format, and to propose nothing it was not asked for, as a review model's first pass slips on
-  all three (the lead's verification, or a second round, still follows). A coder's brief has it bound each long run (the
+  review brief asks each finding to state its cost (Priorities), and asks the reviewer to check each claim against the
+  files before it calls a finding carried out, to keep the output's stated format, and to propose nothing it was not
+  asked for, as a review model's first pass slips on all three (the lead's verification still follows). A coder's
+  brief has it bound each long run (the
   suite, a build) in wall-clock time (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing
   until the runner's silence rule fires
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
@@ -67,9 +71,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
-- integrate: merge to main once the branch tip builds and passes and a review is addressed; at the merge commit, before
-  anything else is committed in the main checkout, main is pushed, as CI runs only the tip a push leaves (a records-only
-  `.work/` merge starts no CI run and owes no size line; see `cadence` below), and for every code merge `mise run sizes`
+- integrate: merge to main once the branch tip builds and passes and a review is addressed (`reviews` below); at the
+  merge commit, before anything else is committed in the main checkout, main is pushed, as CI runs only the tip a
+  push leaves (a records-only `.work/` merge starts no CI run and owes no size line; see `cadence` below), and for
+  every code merge `mise run sizes`
   records its bundle's sizes on the shelf, as `mise run sizes results <archive>` does a trial's results archive when one
   comes back (D-KYQJMLQT7PWN4AUQ); only the lead runs the bare `mise run sizes`, as a line names its commit and not its
   branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
@@ -102,25 +107,44 @@ two copies of it that drift apart (owner, 2026-12-08).
   does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11; such a merge also owes
   no CI run and no size line, and its log line says "(records)" (the owner, 2026-12-13): neither reads a records-only
   diff
-- slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot takes the
-  milestone's next unmet criterion whose dependencies are met, in the milestone plan's order, and builds it first as a
-  tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never quality: no
-  shortcuts, duplicate implementations, broken contracts or knowingly wrong behaviour reach main; generic mechanisms
-  with the game's choices in content; the cornerstones kept. Merging a tracer does not close its slice; the slice's own
-  criteria do. The depth slot hardens and measures what the frontier and play have shown to matter, in the drive's
-  usual pick order, limited by the pull rule
-- pull rule: harness, CI, build or records work starts only when a frontier unit needs it, it blocks the current
-  playable, it is a defect on main, or the owner asked for it; otherwise it waits in the backlog. Each increment uses
-  the smallest existing measured run that answers its performance question, under the standing deploy and validity
+- ladder (owner, 2026-12-16): the current milestone's PLAN.md keeps a ladder of its player-visible rungs in order,
+  each with its dependencies and how far it is, as the critical path to the next playable. Each pass's project log
+  line or report names the progress on it, so time spent off it shows
+- slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot has one
+  slice active at a time; it takes the first unfinished, approved frontier rung in the ladder's order whose
+  dependencies are met (never depth work or a gate that only measures; the owner, 2026-12-16,
+  drive-calls/2026-12-16-goal-alignment), so a nearly finished playable is not displaced by new starts, and builds it
+  first as a tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never
+  quality: no shortcuts, duplicate implementations, broken contracts or knowingly wrong behaviour reach main;
+  generic mechanisms with the game's choices in content; the cornerstones kept. Merging a tracer does not close its
+  slice; the slice's own criteria do. When the frontier slice is blocked (play
+  feedback or an owner sheet pending, a depth unit it waits on), it may be suspended, and blocked rungs are skipped
+  that same pass, as a blocked frontier otherwise leaves the drive only side work; unreceived feedback is never
+  approval. The depth slot hardens and measures what the frontier and play have shown to matter, in the drive's usual
+  pick order, limited by the pull rule
+- pull rule (owner, 2026-12-16): at most one slot does harness, CI, build, tooling or records work. It names the game
+  unit it unblocks; otherwise the work waits in the backlog. Work raised by any review or CI failure follows the same
+  rule, as both once let process work hold the drive while the milestone's rungs stayed unopened. There is no
+  standing exception: the owner overrides the cap explicitly when needed. A red run on main is not a defect by
+  itself; a confirmed failure on main that blocks game merges pauses that slot's work until it is fixed there, and
+  never opens another slot (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). Each increment uses the
+  smallest existing measured run that answers its performance question, under the standing deploy and validity
   rules; budget changes stay the owner's
+- reviews (owner, 2026-12-16): each review (unit, design or overarching) gets at most one fix round; its
+  verification checks the fixes and starts no further round. A defect left after it blocks the merge only if the
+  merge would ship knowingly wrong behaviour or break an existing gate, and then stops the change for re-scoping;
+  any other becomes a follow-up unit, pulled like any other work. The review is then addressed, the build, test and
+  tracer-quality gates still applying (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). A correction a
+  review makes directly to a record or a doc is held to the same cost and pull rules as any finding. A finding
+  without a concrete cost (Priorities) is a nit: the lead keeps nits in the project unit's `STATE.md` under "Pending
+  nits", as unit records go at finalize; each overarching review takes the batch into its report, apart from its
+  actionable findings, and clears it. Nits never get units, merges or rounds of their own
 - after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
   this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
   milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any
   more). Changes to scope, budgets, slice criteria or settled decisions go to the owner as proposals; the lead updates
   the plan and records after the ruling. A tracer that changes nothing to see or play owes the note and the direction
-  review only; the demo and the manual change when there is something new to play or read (the owner, 2026-12-13).
-  While play feedback is pending the frontier moves to the next approved, independent criterion; unreceived feedback
-  is never approval
+  review only; the demo and the manual change when there is something new to play or read (the owner, 2026-12-13)
 - one sheet per pass: a pass's owner calls go on one sheet; each direction review lists every open sheet's questions
   together, keeping their ids, gates and unapplied answers
 
@@ -143,6 +167,8 @@ It checks:
    passing CI runs (`scripts/suite-times.sh <junit>`, run by the lead and saved beside the report) and the entries
    `server/tests/servers.txt` gained since the last review, each reason judged against the shared scenarios that could
    have held the test
+6. the drive against the goal: whether it is on the shortest path up the milestone's ladder to the next playable, and
+   what work is off it
 
 Either side can be wrong. A mismatch is not settled by assuming the docs are right: sometimes the code is wrong,
 sometimes the docs rest on an incorrect assumption. Each finding says which side is wrong and why.
@@ -150,8 +176,10 @@ sometimes the docs rest on an incorrect assumption. Each finding says which side
 Not: a bug hunt or re-review of unit diffs, a performance pass, or a redesign. A settled call that no longer fits is
 flagged to the owner, not changed.
 
-Output: a report beside the milestone; each finding a backlog item, plain record or doc errors fixed directly; calls
-for the owner on one sheet. Read-only, nothing built or run.
+Output: a report beside the milestone, each finding with its cost (Priorities): each finding a backlog item, or a
+plain record or doc error fixed directly, either one pulled like any other work (Drive's pull rule and reviews); the
+pending nits taken from the project unit in a section of their own, apart from the findings; calls for the owner
+on one sheet. Read-only, nothing built or run.
 
 ## Adding a test
 

@@ -78,7 +78,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - **Measuring:**
   - The reference machine, through `mise run deploy`, the smallest existing measured run first (`scenario-world` before `scenarios`, AGENTS.md's Adding a test, item 6).
   - Its deploy lock is one serial queue. Slices may be built in parallel, but their runs there take turns, and each slice names its runs up front.
-- **Process:** frontier and depth slots (AGENTS.md's Drive). Each frontier slice is a tracer of full quality, played on the demo servers as soon as it changes what can be seen. The pull rule keeps harness work out unless a horde slice needs it.
+- **Process:** frontier and depth slots (AGENTS.md's Drive), the frontier climbing PLAN.md's ladder. Each frontier slice is a tracer of full quality, played on the demo servers as soon as it changes what can be seen. The pull rule keeps harness work out unless a horde slice needs it.
 - **Resources:** skelly-assets' pinned bestiary (`shambler` for zombie_1); the shared world scenario's hunt phase and the desk's `spawn_mob`; the `actors` trial.
 
 ## Next
@@ -112,3 +112,5 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 - 2026-12-16 owner answered drive-calls/2026-12-16-followups: C3 yes (measure and decide in horde, build later; the owner leans toward predicting computer-controlled actors, so slice 7 measures other actors by controller and its verdict addresses predicting mobs); slice 4 drops the wall-climbing test kind; player corpses solid ground and every corpse on one lifetime (D-5QXBUJ72AO4XZ4JQ, D-HQ4LCC5R2F3YULII)
 - 2026-12-16 told tracer played and passed (drive-calls/2026-12-16-horde-play); tracer note tracer-told.md; B-FPSR2JNWHGAVWK66 and B-UTMPRMXBIGYPCOLT from the play
 - 2026-12-16 direction review after told's tracer: no criterion closes; step 5 accepted; B-FPSR2JNWHGAVWK66 goes before step 6, crowd-draw 2b alongside, B-UTMPRMXBIGYPCOLT after step 6; three scope proposals on drive-calls/2026-12-16-after-told-tracer; backlog narrowing to follow
+- 2026-12-16 PLAN.md gains the ladder of player-visible rungs the frontier climbs (owner, goal alignment: pick by the critical path to the next playable)
+- 2026-12-16 owner (drive-calls/2026-12-16-goal-alignment): flow waits only for told's merged wire and tracer; told's step 6 does not wait on impaired-own-feel
