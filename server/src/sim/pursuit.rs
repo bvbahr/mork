@@ -60,7 +60,7 @@ pub(super) fn boundary_offset(arena: &Arena) -> i32 {
 
 /// A wall two voxels thick and four high across the arena's floor, on either side of the chunk boundary at `at`
 /// voxels from its centre, with a gap of the voxel columns `gap` in z, a doorway.
-fn wall_with_a_gap(arena: &mut Arena, at: i32, gap: std::ops::RangeInclusive<i32>) {
+pub(super) fn wall_with_a_gap(arena: &mut Arena, at: i32, gap: std::ops::RangeInclusive<i32>) {
     let (cx, cz) = arena.centre;
     for dz in -16..=16 {
         if gap.contains(&dz) {

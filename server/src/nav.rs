@@ -14,6 +14,7 @@ mod class;
 mod field;
 mod graph;
 mod routes;
+mod separation;
 mod sizing;
 #[cfg(test)]
 mod tests;

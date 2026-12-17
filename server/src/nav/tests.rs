@@ -5,6 +5,7 @@ mod edits;
 mod fields;
 mod price;
 mod proof;
+mod separation;
 mod sizing;
 
 use mork_core::actors::position::MorkPosition;

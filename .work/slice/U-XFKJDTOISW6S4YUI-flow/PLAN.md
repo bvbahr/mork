@@ -373,9 +373,10 @@ with the figures as its own step (an incremental graph rebuild, not planned here
   text and their open findings (owner, drive-calls/2026-12-17-flow-regions, slice-5), to ship with their first
   consumer there (horde PLAN.md, section 5, "Carried from flow").
 
-- [ ] 4b. **The pack and the course.**
+- [x] 4b. **The pack and the course.**
   - Separation with its grid and candidate cap.
-  - The demo course gains a staircase of whole blocks and a pack of eight zombie_1.
+  - The demo course gains a staircase of whole blocks and a pack of eight zombie_1. Content places mobs and no
+    blocks, so the pack is the `demo-pack` set and the staircase is the player's to build (README).
   - Tests:
     - Arena: eight navigators over the wall course; every member arrives within the bound. Separation is judged over
       the window from the start tick to the last arrival, per pair, over the ticks both pursue;

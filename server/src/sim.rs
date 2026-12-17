@@ -676,6 +676,7 @@ impl Sim {
         if self.mobs.count() == 0 {
             return;
         }
+        self.gather_pack();
         for actor_idx in 0..self.actors.capacity() {
             let id = u16::try_from(actor_idx).expect("actor id fits");
             if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
@@ -684,6 +685,24 @@ impl Sim {
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
+        if let Some(navigation) = &self.navigation {
+            // The pack's reads are made as the mobs step, after navigation's own publishing.
+            shared.stats.publish_nav(navigation.stats());
+        }
+    }
+
+    /// Gathers the pack of this tick: the navigating mobs that hold a target, where they stand as mob stepping
+    /// begins, so that what pushes a mob does not depend on the order the mobs step in.
+    fn gather_pack(&mut self) {
+        let Some(navigation) = self.navigation.as_mut() else { return };
+        navigation.gather_pack();
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            let Some((handle, actor)) = self.actors.occupant(id) else { continue };
+            if self.mobs.get(handle).is_some_and(|mob| mob.target.is_some()) {
+                navigation.join_pack(actor.kind, id, &actor.state.position);
+            }
+        }
     }
 
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
@@ -766,6 +785,9 @@ impl Sim {
         let chasing = mob.target.is_some();
         if chasing {
             shared.stats.mob_hunting();
+            if let Some(routes) = self.navigation.as_mut() {
+                intent = routes.separated(kind, handle.id, &state.position, intent);
+            }
         }
         if chasing
             && intent.forward > 0
@@ -1804,6 +1826,9 @@ mod doorway;
 
 #[cfg(test)]
 mod hearing;
+
+#[cfg(test)]
+mod pack;
 
 #[cfg(test)]
 mod pursuit;

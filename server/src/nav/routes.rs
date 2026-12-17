@@ -18,13 +18,14 @@
 use crate::actors::ActorHandle;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, MorkHabitusTable, ServerConfig};
-use mork_core::movement::Solids;
+use mork_core::movement::{MoveInput, Solids};
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
 use super::class::{BodyClass, BodyClasses, EdgeCosts};
 use super::field::{CellRef, Field, FieldBox, FieldBuild, Progress, UNREACHED};
 use super::graph::{Cell, GraphPool, Places, SlotState, column_cells, columns_near, standing_at};
+use super::separation::{Crowd, Spacing, joined};
 use super::sizing::{NavLimits, NavSizing, SizingError};
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
 use crate::stats::NavStats;
@@ -66,6 +67,9 @@ pub(crate) struct Plan {
     class_of_kind: [Option<u8>; MORK_MAX_ACTOR_KINDS],
     sizing: NavSizing,
     work_per_tick: u32,
+    /// What each navigating kind asks of its pack, and the widest of the distances: the grid's cell.
+    spacing: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
+    cell_m: f32,
 }
 
 impl Plan {
@@ -82,9 +86,11 @@ impl Plan {
         }
         let limits = content.navigation().ok_or(SizingError::Empty)?;
         let mut bodies = Vec::new();
+        let mut spacing = [None; MORK_MAX_ACTOR_KINDS];
         for kind in 0..MORK_MAX_ACTOR_KINDS {
             let kind = u8::try_from(kind).expect("a kind number is a byte");
             if let (Some(navigation), Some(habitus)) = (hunt.navigation(kind), habitus.of(kind)) {
+                spacing[usize::from(kind)] = Some(Spacing::of(&navigation));
                 let costs = EdgeCosts {
                     walk: navigation.walk_cost,
                     diagonal: navigation.diagonal_cost,
@@ -107,7 +113,8 @@ impl Plan {
         if sizing.limits().fields > usize::from(u8::MAX) {
             return Err(SizingError::TooLarge);
         }
-        Ok(Some(Self { classes, class_of_kind, sizing, work_per_tick: limits.work_per_tick }))
+        let cell_m = spacing.iter().flatten().map(Spacing::distance_m).fold(0.0, f32::max);
+        Ok(Some(Self { classes, class_of_kind, sizing, work_per_tick: limits.work_per_tick, spacing, cell_m }))
     }
 
     /// The bytes `Routes::new` allocates for `actors` actor slots: the slabs sizing counts and the tables beside
@@ -118,6 +125,7 @@ impl Plan {
             + self.classes.len()
                 * (size_of::<Pool>() + limits.fields * size_of::<Slot>() + actors * size_of::<Wanted>())
             + actors * size_of::<Pursuer>()
+            + Crowd::bytes(actors)
             + limits.places * size_of::<Option<ChunkPos>>()
     }
 }
@@ -195,6 +203,9 @@ pub(crate) struct Routes {
     class_of_kind: [Option<u8>; MORK_MAX_ACTOR_KINDS],
     work_per_tick: u32,
     pursuers: Box<[Pursuer]>,
+    /// The pack's places this tick, and what each kind asks of its pack.
+    crowd: Crowd,
+    spacing: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
     /// The chunk each place held when routing last looked, to find what was given to another.
     mirror: Box<[Option<ChunkPos>]>,
     /// Counts what changes where goals are found: an edit or a place's chunk changing.
@@ -228,6 +239,8 @@ impl Routes {
             class_of_kind: plan.class_of_kind,
             work_per_tick: plan.work_per_tick,
             pursuers: vec![IDLE; actors].into_boxed_slice(),
+            crowd: Crowd::new(actors, plan.cell_m),
+            spacing: plan.spacing,
             mirror: vec![None; limits.places].into_boxed_slice(),
             epoch: 0,
             now: 0,
@@ -241,7 +254,31 @@ impl Routes {
     }
 
     pub(crate) fn stats(&self) -> NavStats {
-        self.stats
+        NavStats { separation_candidates: self.crowd.reads(), ..self.stats }
+    }
+
+    /// Starts a tick's pack: the pursuers that join it, from where they stand now, are the ones that push and are
+    /// pushed this tick.
+    pub(crate) fn gather_pack(&mut self) {
+        self.crowd.clear();
+    }
+
+    /// Adds mob `id`, of `kind`, standing at `position`, to the pack, if its kind navigates.
+    pub(crate) fn join_pack(&mut self, kind: u8, id: u16, position: &MorkPosition) {
+        if self.navigates(kind) {
+            self.crowd.join(id, *position);
+        }
+    }
+
+    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it.
+    pub(crate) fn separated(&mut self, kind: u8, id: u16, position: &MorkPosition, wish: MoveInput) -> MoveInput {
+        let Some(spacing) =
+            self.spacing.get(usize::from(kind)).copied().flatten().filter(|spacing| spacing.weight() > 0.0)
+        else {
+            return wish;
+        };
+        let push = self.crowd.push(id, position, &spacing);
+        joined(wish, push, spacing.weight())
     }
 
     /// One tick of routing, before the mobs step: sees which places were given to other chunks, then, class by

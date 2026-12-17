@@ -656,6 +656,10 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         before.nav,
         after.nav
     );
+    // The crowd is a pack: its members push one another (separation) inside the same counted window. How many
+    // each may read is `sim::pack`'s bound.
+    let read = after.nav.separation_candidates - before.nav.separation_candidates;
+    assert!(read > 0, "the crowd's pursuers read no candidates over the window of {elapsed} ticks");
     for mob in crowd {
         server.despawn_mob(mob).expect("a crowd mob despawns");
     }

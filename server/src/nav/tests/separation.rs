@@ -1,0 +1,144 @@
+//! Separation (step 4b) as a module: what a pack's grid reads and what a push is, with no sim.
+
+use mork_core::actors::position::MorkPosition;
+use mork_core::content::NavigationContent;
+use mork_core::movement::{FULL_INPUT, MoveInput};
+
+use super::super::separation::{Crowd, Spacing, joined};
+
+/// The minimum a pack keeps, and how far a push is felt: a minimum and a half.
+const MINIMUM_M: f32 = 0.5;
+const DISTANCE_M: f32 = 0.75;
+const CANDIDATES: u64 = 8;
+
+fn spacing() -> Spacing {
+    Spacing::of(&NavigationContent {
+        drop_limit_m: 1.5,
+        walk_cost: 10,
+        diagonal_cost: 14,
+        rise_cost: 6,
+        drop_cost: 2,
+        separation_m: MINIMUM_M,
+        separation_weight: 1.0,
+        separation_candidates: 8, // CANDIDATES
+    })
+}
+
+fn at(x: f32, z: f32) -> MorkPosition {
+    MorkPosition::of_voxel_centre([0, 40, 0]).moved([x, 0.0, z]).expect("in the world")
+}
+
+#[test]
+fn a_pack_in_one_bucket_reads_at_most_its_candidates_each_and_not_the_square_of_the_pack() {
+    const PACK: u16 = 40;
+    let mut crowd = Crowd::new(64, DISTANCE_M);
+    crowd.clear();
+    // All of them on one point: one bucket, every one of them within the distance of every other.
+    for id in 0..PACK {
+        crowd.join(id, at(0.1, 0.1));
+    }
+    let before = crowd.reads();
+    for id in 0..PACK {
+        crowd.push(id, &at(0.1, 0.1), &spacing());
+    }
+    let reads = crowd.reads() - before;
+    let bound = u64::from(PACK) * CANDIDATES;
+    assert_eq!(reads, bound, "each of the pack reads its candidates, no fewer while there are more");
+    assert!(reads < u64::from(PACK) * u64::from(PACK - 1), "and not each of the others");
+}
+
+#[test]
+fn a_pack_smaller_than_its_candidates_reads_each_of_the_others_once() {
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    for id in 0..5 {
+        crowd.join(id, at(0.0, f32::from(id) * 3.0));
+    }
+    // Apart by more than a cell: nothing pushes (a bucket another cell hashes to may be read, and is a read).
+    for id in 0..5 {
+        assert_eq!(crowd.push(id, &at(0.0, f32::from(id) * 3.0), &spacing()), [0.0, 0.0]);
+    }
+    crowd.clear();
+    let before = crowd.reads();
+    for id in 0..5 {
+        crowd.join(id, at(0.0, f32::from(id) * 0.1));
+    }
+    for id in 0..5 {
+        crowd.push(id, &at(0.0, f32::from(id) * 0.1), &spacing());
+    }
+    assert_eq!(crowd.reads() - before, 5 * 4, "each of five reads the other four, the cap of eight not reached");
+}
+
+#[test]
+fn a_push_is_away_by_the_share_of_the_distance_left_and_nothing_from_beyond_it() {
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    crowd.join(0, at(0.0, 0.0));
+    crowd.join(1, at(0.25, 0.0));
+    crowd.join(2, at(0.0, 0.8));
+    let push = crowd.push(0, &at(0.0, 0.0), &spacing());
+    // Two thirds of the distance from 1 is left, to the west; 2 is beyond the distance.
+    let share = 1.0 - 0.25 / DISTANCE_M;
+    assert!((push[0] + share).abs() < 1e-3 && push[1].abs() < 1e-3, "pushed west by {share}: {push:?}");
+    let back = crowd.push(1, &at(0.25, 0.0), &spacing());
+    assert!((back[0] - share).abs() < 1e-3 && back[1].abs() < 1e-3, "and the other east: {back:?}");
+}
+
+#[test]
+fn two_on_one_point_are_pushed_opposite_ways_and_the_same_ways_every_time() {
+    let run = || {
+        let mut crowd = Crowd::new(16, DISTANCE_M);
+        crowd.clear();
+        crowd.join(3, at(1.0, 1.0));
+        crowd.join(9, at(1.0, 1.0));
+        (crowd.push(3, &at(1.0, 1.0), &spacing()), crowd.push(9, &at(1.0, 1.0), &spacing()))
+    };
+    let (low, high) = run();
+    assert!((low[0] + high[0]).abs() < 1e-6 && (low[1] + high[1]).abs() < 1e-6, "{low:?} against {high:?}");
+    assert!(low[0].hypot(low[1]) > 0.99, "a whole push at none apart: {low:?}");
+    assert_eq!(run(), (low, high), "the same on every run");
+}
+
+#[test]
+fn a_push_is_the_same_across_a_chunk_boundary_and_never_past_a_whole_wish() {
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    // 7.9 and 8.1 m: a chunk's edge between them.
+    let (west, east) = (at(-0.3, 0.0), at(-0.1, 0.0));
+    assert_ne!(west.chunk, east.chunk, "one is in the chunk beside the other");
+    crowd.join(0, west);
+    crowd.join(1, east);
+    let push = crowd.push(0, &west, &spacing());
+    assert!(push[0] < 0.0 && push[1].abs() < 1e-3, "pushed away across the chunk's edge: {push:?}");
+    // A crowd of many on all sides is a whole push at most.
+    for id in 2..10 {
+        crowd.join(id, at(0.01 * f32::from(id), 0.0));
+    }
+    let crowded = crowd.push(0, &west, &spacing());
+    assert!(crowded[0].hypot(crowded[1]) <= 1.0 + 1e-6, "{crowded:?}");
+}
+
+#[test]
+fn a_push_is_joined_to_a_wish_in_the_frame_of_the_facing_and_never_turns_it() {
+    let full = f32::from(FULL_INPUT);
+    // Facing south (yaw 0), at full speed ahead.
+    let wish = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
+    let slowed = joined(wish, [0.0, -0.4], 1.0);
+    assert_eq!((slowed.yaw, slowed.strafe), (0, 0), "the yaw is kept");
+    assert!((f32::from(slowed.forward) / full - 0.6).abs() < 0.01, "slowed by what pushes back: {slowed:?}");
+    // A push to the east is a strafe to the left of a facing south.
+    let aside = joined(wish, [0.5, 0.0], 1.0);
+    assert!((f32::from(aside.strafe) / full - 0.5).abs() < 0.01, "{aside:?}");
+    assert_eq!(aside.forward, FULL_INPUT);
+    // A wish ahead is slowed to a stand by a push, and never sent back; a standing wish is pushed back.
+    let stopped = joined(wish, [0.0, -1.0], 4.0);
+    assert_eq!(stopped.forward, 0, "{stopped:?}");
+    let standing = MoveInput { yaw: 0, ..MoveInput::default() };
+    assert!(joined(standing, [0.0, -0.5], 1.0).forward < 0);
+    // No push or no weight changes nothing.
+    assert_eq!(joined(standing, [0.0, 0.0], 1.0), standing);
+    assert_eq!(joined(wish, [0.3, 0.3], 0.0), wish);
+    // Half the weight, half the push.
+    let half = joined(wish, [0.0, -0.4], 0.5);
+    assert!((f32::from(half.forward) / full - 0.8).abs() < 0.01, "{half:?}");
+}

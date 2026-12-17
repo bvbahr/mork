@@ -67,6 +67,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   ground it may stop at a wall and give up. Shut the door with blocks
   and it stands at the wall. The set is for judging the navigation by eye, so the zombie is the only one. Like the
   horde, it is placed only when the server makes a new world.
+- **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
+  spawn with eight zombies in two rows of four, a voxel apart, south of the door. They keep half a metre from one
+  another as they go, so they string out through a doorway one behind another and spread to surround you, instead
+  of arriving as one body. Judge it by eye: stand in the room on the door's line and let them come in. Build a
+  staircase of whole blocks against the wall, wide enough for two, and walk up it: the pack follows up the stair
+  rather than waiting below. Like the horde, it is placed only when the server makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

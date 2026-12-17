@@ -171,7 +171,11 @@ mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav
   from mobs within its separation distance, read from its own and the neighbouring buckets in a fixed order and at
   most the content's number of candidates, so a pack in one bucket costs mobs × candidates, not mobs squared. The push
   is blended with its route direction into the one `MoveInput`. It is soft: actors still pass through each other, and
-  players are not pushed.
+  players are not pushed. The content's `separation_m` is the least distance the pack keeps; the push is felt over half
+  as far again (`PUSH_REACH`, a code constant), falling to nothing there, and `separation_weight` (over one) is what
+  holds a convoy of pursuers all wishing the same way at the minimum: with a weight of one a pair settles well inside
+  it. A pursuer going forward is slowed to a stand by the push and never sent back; sidestepping is free. The grid and
+  its bucket table are sized from `capacity.actors`; the counter is `separation_candidates`, cumulative reads.
 
 ### Hearing (1d)
 The owner's ruling adds that a pursuer "will listen (and in future: use other senses like smell) to re-acquire",
