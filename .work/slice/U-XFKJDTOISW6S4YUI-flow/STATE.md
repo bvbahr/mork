@@ -80,7 +80,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-4b, the pack and the course with whole-block stairs only (coder running); 4a-i merged at 5103a749.
+Held for the owner: 4b's pack jams at PLAN's one-metre door under every push tried (astra review high 1; figures in drive-calls/pack-door). Sheet drive-calls/pack-door decides squeeze, open-ground, no-separation or hold. Review findings 2-5 are fixed whichever way. Branch worktree-agent-a4cb297b66f6239dc at 723d6a79.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -388,3 +388,4 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 owner (drive-calls/2026-12-17-flow-regions): slice-5: regions and portals move to horde's slice 5 with their first consumer
 - 2026-12-17 regions moved: 4a is 4a-i alone; 4a-ii and 4a-iii, with their open findings, carried to horde's PLAN.md section 5; the Replanning, Data and Cost criteria lose their region wording as the review's option (b) gave it; DESIGN.md's region section marked carried; horde's slice 5 row and Done-when gain the regions
 - 2026-12-17 4a-i built: Routes::warm_box, unbuilt_in_box and cost_at (test-only), sim/replan.rs, allocation restaged; PLAN.md 4a step 3 drops the live tick ceiling (review 66 finding 4).
+- 2026-12-18 4b review (astra): fix first, 1 high (door widened to four voxels), 3 medium, 1 low; on the one-metre door no push weight passes both arrival and spacing, so it stops for the owner
