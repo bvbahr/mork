@@ -684,3 +684,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 44c89f06, CI none unfinished; merge 2 of 3 since the review at 5b60413d
 - 2026-12-17 drive: 44c89f06 was the owner's session's direct push (ope_0401 sets the three slowest tests aside), before D-KA5BQEXW4ECSEZCJ; logged by the lead. flow 4a-i measured on it at 138 of 151 s.
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 5103a749, CI 50174676891; merge 3 of 3 since the review at 5b60413d
+- 2026-12-17 drive: flow 4a-i merged 5103a749 (measured 138 of 151 s); review 67 (5b60413d..76eff9ff) launched with its counted suite run; flow 4b coder started (frontier); origin/agent2 held on the owner (sheet agent2-merge: three newly ignored tests)
