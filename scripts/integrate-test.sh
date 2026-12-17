@@ -9,6 +9,9 @@
 #   fix too, one whose finding is past the review's count), a fourth counted merge, a code commit of
 #   main with no record (a run that stopped after its push), a branch whose local and remote tips
 #   differ, a branch that is nowhere, and a commit that only looks like its own log commit;
+# - pushes a code merge only on --local-gate, or on --reuse-ci with a green run of the branch whose
+#   tested commit has the merge's tree (the run and tree are in the log line, through a run again too),
+#   and refuses neither flag, both, another tree, and a missing, red, unfinished or unknown run;
 # - runs every git, the checks' and the commit's, on the checkout's own index, whatever index the
 #   caller's environment names;
 # - pushes main at the merge commit, takes the CI run of main's push, waits 120 s between polls,
@@ -60,6 +63,11 @@ stub() {
 }
 # gh answers one line of $STUB_DIR/gh.lines a call, the last one over again, after $STUB_DIR/gh.hook, if any.
 stub gh 'echo "gh $*" >> "$STUB_DIR/calls"
+if [[ " $* " == *" --event workflow_dispatch "* ]]; then
+    # The runs of the branch are $STUB_DIR/gh.branch, one `<run> <commit> <status> <conclusion>` a line.
+    cat "$STUB_DIR/gh.branch" 2> /dev/null || true
+    exit 0
+fi
 [ ! -x "$STUB_DIR/gh.hook" ] || "$STUB_DIR/gh.hook"
 n=0
 [ ! -f "$STUB_DIR/gh.count" ] || read -r n < "$STUB_DIR/gh.count"
@@ -74,7 +82,8 @@ if [ "$*" = "run sizes" ]; then
 fi'
 stub sleep 'echo "sleep $*" >> "$STUB_DIR/calls"'
 stub dp 'echo "dp $*" >> "$STUB_DIR/calls"
-echo "- 2026-12-16 $4" >> .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md'
+[ ! -x "$STUB_DIR/dp.hook" ] || "$STUB_DIR/dp.hook"
+[ -e "$STUB_DIR/dp.written" ] || echo "- 2026-12-16 $4" >> .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md'
 
 git_in() { local at=$1; shift; git -C "$at" -c user.name=t -c user.email=t@localhost "$@"; }
 
@@ -175,7 +184,9 @@ stopped() {
     copy_case "$work/$template" "$1"
 }
 
-# run <case> <args>...: integrate.sh in the case's clone; its status and output are $status, $output.
+# The flag every run states for the merge's tests, as the lead's runs do; the gate cases change it.
+gate_args=(--local-gate)
+# run <case> <args>...: integrate.sh in the case's clone, then the gate flags; its status and output are $status, $output.
 run() {
     local at=$work/$1
     shift
@@ -183,7 +194,7 @@ run() {
     output=$(
         cd "$at/repo"
         [ -z "${alt_index:-}" ] || export GIT_INDEX_FILE=$alt_index
-        STUB_DIR=$at MORK_OUT=$at/out PATH=$work/bin:$PATH "$integrate" "$@" 2>&1
+        STUB_DIR=$at MORK_OUT=$at/out PATH=$work/bin:$PATH "$integrate" "$@" "${gate_args[@]}" 2>&1
     ) || status=$?
 }
 calls() { grep -c -- "$2" "$work/$1/calls" 2> /dev/null || true; }
@@ -563,6 +574,122 @@ git_in "$work/fake/repo" commit --quiet -a -m "drive: u merged $short"
 refused fake "is named as the log commit" u task/x
 [ ! -e "$work/fake/out/integrate/$merge/checkpoint" ] || fail "fake: it left a checkpoint"
 [ "$(calls fake 'mise run')" = 0 ] || fail "fake: it ran sizes or a prune"
+
+# --- the merge's tests: a code merge says its local gate passed, or a green run of the branch tested
+# its tree; a run of another tree, a red or unfinished one, none, neither flag, or both are refused
+# before anything is written
+tip_of() { git -C "$work/$1/repo" rev-parse task/x; }
+# gate_refused <case> <what the output holds>: refused with no checkpoint, size, prune or push
+gate_refused() {
+    refused "$1" "$2" u task/x
+    [ ! -e "$work/$1/out/integrate" ] || fail "$1: it left a checkpoint"
+    [ "$(calls "$1" 'mise run')" = 0 ] || fail "$1: it ran sizes or a prune"
+}
+fixture reuse code
+merge=$(head_of reuse)
+short=${merge:0:8}
+[ "$(head_of reuse "$merge^{tree}")" = "$(head_of reuse "$(tip_of reuse)^{tree}")" ] || fail "reuse: the fixture's trees differ"
+printf '%s\n' "700 $(head_of reuse HEAD~1) completed success" "600 $(tip_of reuse) completed failure" \
+    "500 $(tip_of reuse) completed success" "400 $(tip_of reuse) completed success" > "$work/reuse/gh.branch"
+gate_args=(--reuse-ci)
+run reuse u task/x
+ends_whole reuse 1
+[[ $output == *"gate: CI run 500 of task/x tested this merge's tree "* ]] || fail "reuse: the output does not name the run and tree: $output"
+[[ $(log_of reuse) == *"drive: u merged $short, CI 321, gate: run 500 of the branch, tree "* ]] || fail "reuse: the log line does not name the run: $(log_of reuse)"
+[[ $(log_of reuse) == *"; merge 2 of 3 since the review at $review"* ]] || fail "reuse: the merge is not counted: $(log_of reuse)"
+[ "$(calls reuse 'sleep 120')" = 2 ] || fail "reuse: main's CI was not polled as for any push"
+grep -q -- "--branch task/x --event workflow_dispatch" "$work/reuse/calls" || fail "reuse: gh was not asked for the branch's dispatched runs"
+tree=$(git -C "$work/reuse/repo" rev-parse "$merge^{tree}")
+[[ $(log_of reuse) == *"tree ${tree:0:12}"* ]] || fail "reuse: the log line does not name the tree"
+
+# the stated gate holds through a run again: the log of the second run still says the reuse
+fixture reuse-again code
+cp "$work/reuse/gh.branch" "$work/reuse-again/gh.branch"
+: > "$work/reuse-again/sizes-fails"
+gate_args=(--reuse-ci)
+run reuse-again u task/x
+[ "$status" != 0 ] || fail "reuse-again: the run was not stopped"
+rm -f "$work/reuse-again/sizes-fails"
+gate_args=()
+run reuse-again u task/x
+ends_whole reuse-again 1
+[[ $(log_of reuse-again) == *", gate: run 500 of the branch, tree "* ]] || fail "reuse-again: the second run lost the reuse: $(log_of reuse-again)"
+
+# another tree: the squash holds a change the branch's tested tree lacks
+fixture other-tree squash-extra
+printf '%s\n' "500 $(tip_of other-tree) completed success" > "$work/other-tree/gh.branch"
+gate_args=(--reuse-ci)
+gate_refused other-tree "the local gate is needed"
+# no run, a red one, an unfinished one, a run of a commit git does not hold
+# (unfinished: no conclusion; running: a conclusion that is success, which only the status refuses)
+for kind in none red unfinished running unknown; do
+    fixture "reuse-$kind" code
+    case $kind in
+        none) : > "$work/reuse-$kind/gh.branch" ;;
+        red) echo "500 $(tip_of "reuse-$kind") completed failure" > "$work/reuse-$kind/gh.branch" ;;
+        unfinished) echo "500 $(tip_of "reuse-$kind") in_progress " > "$work/reuse-$kind/gh.branch" ;;
+        running) echo "500 $(tip_of "reuse-$kind") in_progress success" > "$work/reuse-$kind/gh.branch" ;;
+        unknown) echo "500 $(printf 'd%.0s' {1..40}) completed success" > "$work/reuse-$kind/gh.branch" ;;
+    esac
+    gate_refused "reuse-$kind" "the local gate is needed"
+    [[ $output != *"within the newest"* ]] || fail "reuse-$kind: it blamed the search bound for a short list: $output"
+done
+# a full list of runs, none eligible, says the search was bounded
+fixture reuse-full code
+for i in $(seq 1 100); do echo "$((1000 + i)) $(tip_of reuse-full) completed failure"; done > "$work/reuse-full/gh.branch"
+gate_refused reuse-full "within the newest 100"
+# neither flag, both, and a records merge, which owes no tests
+gate_args=()
+fixture neither code
+echo "500 $(tip_of neither) completed success" > "$work/neither/gh.branch"
+gate_refused neither "--local-gate"
+[ "$(calls neither 'gh ')" = 0 ] || fail "neither: it asked CI"
+gate_args=(--local-gate --reuse-ci)
+fixture both code
+gate_refused both "not both"
+gate_args=()
+# a code commit another process makes while the log is written is not pushed with it: the log commit
+# is the gated merge's own child, or nothing more is pushed
+fixture intruder code
+merge=$(head_of intruder)
+printf '%s\n' "#!$BASH" 'echo intruder > intruder.txt' 'git add intruder.txt' 'git commit --quiet -m intruder' > "$work/intruder/dp.hook"
+chmod +x "$work/intruder/dp.hook"
+gate_args=(--local-gate)
+run intruder u task/x
+[ "$status" != 0 ] || fail "intruder: it did not refuse"
+[[ $output == *"is not the child of ${merge:0:8}"* ]] || fail "intruder: it did not say so: $output"
+[ "$(origin_main intruder)" = "$merge" ] || fail "intruder: origin's main is not the gated merge: $(origin_main intruder)"
+[ "$(head_of intruder HEAD~2)" = "$merge" ] || fail "intruder: the fixture's commits are not the intruder over the merge"
+! git -C "$work/intruder/origin.git" cat-file -e "$(head_of intruder HEAD~1)^{commit}" 2> /dev/null \
+    || fail "intruder: the intruding commit reached origin"
+# the same, as a merge commit that is the gated merge's child inserting the saved record alone, whose
+# second parent is a code commit: the first-parent diff is the log's, the history it brings is not
+fixture intruder-merge code
+merge=$(head_of intruder-merge)
+state_rel=.work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md
+printf '%s\n' "#!$BASH" \
+    'head=$(git rev-parse HEAD)' \
+    'echo intruder > intruder.txt; git add intruder.txt' \
+    'side=$(git commit-tree -p "$head" -m code "$(git write-tree)")' \
+    'git rm -q --cached intruder.txt; rm intruder.txt' \
+    "echo \"- 2026-12-16 \$(< \"\$MORK_OUT/integrate/\$head/log-line\")\" >> $state_rel" \
+    "git add $state_rel" \
+    'git reset -q --soft "$(git commit-tree -p "$head" -p "$side" -m "drive: u merged ${head:0:8}" "$(git write-tree)")"' \
+    > "$work/intruder-merge/dp.hook"
+chmod +x "$work/intruder-merge/dp.hook"
+# (the hook has written the record itself, as the commit's own, so the stand-in writes none)
+: > "$work/intruder-merge/dp.written"
+run intruder-merge u task/x
+[ "$status" != 0 ] || fail "intruder-merge: it did not refuse"
+[[ $output == *"is not the child of ${merge:0:8}"* ]] || fail "intruder-merge: it did not say so: $output"
+[ "$(origin_main intruder-merge)" = "$merge" ] || fail "intruder-merge: origin's main is not the gated merge"
+! git -C "$work/intruder-merge/origin.git" cat-file -e "$(head_of intruder-merge HEAD^2)^{commit}" 2> /dev/null \
+    || fail "intruder-merge: the second parent reached origin"
+gate_args=()
+fixture records-ungated records
+run records-ungated u task/x
+ends_whole records-ungated 1
+gate_args=(--local-gate)
 
 [ "$failed" = 0 ] || exit 1
 echo "integrate-test: ok"

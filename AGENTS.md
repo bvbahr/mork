@@ -49,6 +49,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare, on the measuring host, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
+- test cadence (owner, 2026-12-17, drive-calls/2026-12-17-suite-cost): a unit iterates on its affected tests and runs
+  the full suite once, on the candidate it sends to review, again only when later changes invalidate that evidence,
+  coverage is unclear, or its plan requires it: the suite is dear and a repeat on unchanged inputs finds nothing, while
+  CI, measured runs, the merge gate and the records-only exception stay for what a unit's own runs cannot catch
 - light-test: a change to `.work/` only runs `dev-proc check`, as no check, analysis or test reads it and it starts no CI run (cadence, below)
 - build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)
 - measuring host: a quiet machine the agents do not develop on, named in the build host's `CLAUDE.local.md`, where the suite's measured run is taken and its time judged (D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4); the build host takes it there with `mise run suite-measure [commit]`, so that the run is of a commit, not of a working tree, and its judgement stays the suite's own, with the build host's config pointing `MORK_SUITE_HOST` at it (`scripts/suite-measure.sh`)
@@ -81,8 +85,14 @@ two copies of it that drift apart (owner, 2026-12-08).
   branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
   build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
   it lists with their sizes. Once the squash merge is committed on main with its `Work:` trailers, `mise run integrate
-  <unit> <branch> [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on the project unit (`cadence`
-  below): it refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
+  <unit> <branch> (--local-gate | --reuse-ci) [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on the project unit (`cadence`
+  below). The merged result is tested before main is pushed, one way or the other (owner, 2026-12-17): the lead's
+  local gate (`mise run check && mise run analysis && timeout 10m mise run test`) on the squash commit, stated as
+  `--local-gate`, or a green `ci.yml` run of the branch whose tested commit has the squash's tree, found by `integrate`
+  itself with `--reuse-ci`, which names the run and tree in its output and the log line and refuses when there is none
+  (red, unfinished, another tree) so the lead runs the local gate instead; a code merge with neither, or both, is
+  refused, as the command cannot tell a gate the lead ran, and a records merge owes neither. Main's CI after the push
+  is unchanged. It refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
   project log it cannot read whole, a code commit of main since the last review's with no counted or review-fix
   record (the count is main's history, counted from the reviewed commit, so a run that stopped after its push is
   caught by the next one, whose refusal names the record the lead then logs on main, before it speaks of the review
@@ -107,7 +117,7 @@ two copies of it that drift apart (owner, 2026-12-08).
 - cadence: every third merge to main an overarching review is performed (below); each merge logs its CI run on the
   project unit, and a counted merge its count, "drive: <unit> merged <commit>, CI <run id>; merge n of 3 since the
   review at <commit>", so a line missing either reads as incomplete, and the run is main's push of that commit, not the
-  branch's dispatch; a performed review is logged as "review <n>: merge 0 of 3 since the review at <commit>" (a record opening "review <n> (<from>..<commit>):" ends
+  branch's dispatch (a merge that reused a branch run adds ", gate: run <id> of the branch, tree <tree>" after its CI); a performed review is logged as "review <n>: merge 0 of 3 since the review at <commit>" (a record opening "review <n> (<from>..<commit>):" ends
   "; the count restarts here, merge 0 of 3 since the review at <commit>"), from which
   `mise run integrate` counts, refusing a log it cannot read and a fourth counted merge before the next review; a
   merge that only fixes an overarching review's findings does not count toward the three and logs "(review-fix

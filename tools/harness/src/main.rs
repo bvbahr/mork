@@ -163,10 +163,12 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                and red, its number among the counted and the review; refuses a log
                                that does not read, a counted merge when the review is due and a review
                                fix that names no review of the log), review-due <mode> <n> <review>,
-                               log-line <mode> <unit> <commit> <CI run [outcome]> <n> <review> <fix>,
+                               log-line <mode> <unit> <commit> <CI run [outcome]> <n> <review> <fix>
+                               <gate: run and tree, or empty>, reuse <merge> <branch runs> (the green
+                               run that tested the merge's tree),
                                tree <state> <saved record> (clean, pending or dirty), mode <commit>
                                <fix> (how the merge is logged: <review>:<finding> or empty),
-                               log-commit <state> <saved record> <mode> <unit> <commit>, ci-verdict
+                               log-commit <state> <saved record> <mode> <unit> <commit> <parent> <log commit>, ci-verdict
                                <gh's line> (the run's id; 4 and the run and outcome when it did not
                                end green; 3 to poll again), tip <checkpoint> <commit> <unit> <branch> <mode> (the
                                tip to integrate), checkpoint <file> <unit> <branch> <mode> <tip>,

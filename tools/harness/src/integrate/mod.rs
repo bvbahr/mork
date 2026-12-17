@@ -107,13 +107,17 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             }
             Ok(())
         }
-        ["log-line", mode_word, unit, commit, ci, count, review, fix] => {
+        ["log-line", mode_word, unit, commit, ci, count, review, fix, gate] => {
             let mode = mode(mode_word)?;
             if mode == log::Mode::ReviewFix && log::Fix::parse(fix).is_none() {
                 return Err(fail(NAMELESS_FIX));
             }
-            Ok(writeln!(out, "{}", log::line(mode, unit, commit, ci, count, review, fix))?)
+            Ok(writeln!(out, "{}", log::line(mode, unit, commit, &with_gate(ci, gate)?, count, review, fix))?)
         }
+        ["reuse", merge, runs] => match reuse_in(&git_text, merge, runs) {
+            Ok(found) => Ok(writeln!(out, "{found}")?),
+            Err(why) => Err(fail(why)),
+        },
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
             let tip =
@@ -144,11 +148,16 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             }
             Ok(writeln!(out, "{}", merge_mode(commit, !fix.is_empty())?.word())?)
         }
-        ["log-commit", path, saved, mode_word, unit, short] => {
-            let record = inserted(path, "HEAD~1", Some("HEAD"));
+        ["log-commit", path, saved, mode_word, unit, short, parent, commit] => {
+            // Both are commit ids, never names that move: the commit is the merge's own child, whole,
+            // with that one parent (a second parent would bring history nothing gated).
+            let parents = git_text(&["rev-list", "--parents", "-n1", commit]);
+            if parents.is_none_or(|found| found.trim() != format!("{commit} {parent}")) {
+                return Err(Exit::status(1));
+            }
             let saved = fs::read_to_string(saved).ok();
             let saved = saved.as_deref().map(|text| text.trim_end_matches('\n'));
-            match record {
+            match inserted(path, parent, Some(commit)) {
                 Some(record)
                     if log::completes(&record, mode(mode_word)?, unit, short) && saved == Some(record.as_str()) =>
                 {
@@ -266,6 +275,56 @@ fn merge_mode(commit: &str, review_fix: bool) -> Result<log::Mode, Exit> {
     tree::mode(paths, review_fix).ok_or_else(|| fail(format!("{short} changes nothing against its first parent")))
 }
 
+/// The record's CI text with the gate after it: `gate` is `<run> <tree>` as `reuse` printed it, or nothing
+/// for a merge the lead's local suite gated.
+fn with_gate(ci: &str, gate: &str) -> Result<String, Exit> {
+    match gate.split_whitespace().collect::<Vec<_>>()[..] {
+        [] => Ok(ci.to_owned()),
+        [run, tree] => Ok(format!("{ci}{}", log::gate_clause(run, tree))),
+        _ => Err(Exit::usage()),
+    }
+}
+
+/// The branch's CI run whose result gates a merge in place of the lead's local suite: of `runs`, one
+/// `<run> <tested commit> <status> <conclusion>` a line, newest first, the first that ended green and
+/// tested a commit whose tree is the tree of `merge`, as `<run> <tree>`. The merge's tree is the whole
+/// of the evidence; a run of another tree, red, unfinished, or of a commit git does not hold, is none,
+/// and the reason says which kind there was.
+fn reuse_in(git: &dyn Fn(&[&str]) -> Option<String>, merge: &str, runs: &str) -> Result<String, String> {
+    let tree_of = |commit: &str| git(&["rev-parse", &format!("{commit}^{{tree}}")]).map(|tree| tree.trim().to_owned());
+    let tree = tree_of(merge).ok_or_else(|| format!("git has no tree for {merge}"))?;
+    let (mut listed, mut green, mut held) = (0, 0, 0);
+    for line in runs.lines().filter(|line| !line.trim().is_empty()) {
+        listed += 1;
+        let mut fields = line.split_whitespace();
+        let (Some(run), Some(commit), Some("completed"), Some("success")) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        // What goes to git is a whole hash, never a word that reads as an option.
+        if !run.bytes().all(|byte| byte.is_ascii_digit())
+            || commit.len() != 40
+            || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            continue;
+        }
+        green += 1;
+        match tree_of(commit) {
+            Some(tested) if tested == tree => return Ok(format!("{run} {}", &tree[..tree.len().min(12)])),
+            Some(_) => held += 1,
+            None => {}
+        }
+    }
+    Err(match (listed, green, held) {
+        (0, _, _) => "the branch has no CI run".to_owned(),
+        (_, 0, _) => format!("none of the branch's {listed} CI runs ended green"),
+        _ => format!(
+            "no green CI run of the branch tested the merge's tree {tree} ({held} of {green} green runs held another)"
+        ),
+    })
+}
+
 /// What to do with each worktree that holds the branch out: a record is two NUL-ended fields, `remove` and
 /// the path, or `keep` and what to report.
 fn worktrees(repository: &Path, branch: &str, out: &mut dyn Write) -> Done {
@@ -331,6 +390,40 @@ mod tests {
         assert_eq!(called(&["ci-verdict", ""]), (3, String::new()), "no run yet");
     }
 
+    /// A merge's gate is a green run of the branch that tested the merge's own tree: the newest such run,
+    /// and nothing else (another tree, red, unfinished, a commit git does not hold, a malformed line).
+    #[test]
+    fn a_branch_run_gates_a_merge_only_on_the_same_tree() {
+        let commit = |digit: char| digit.to_string().repeat(40);
+        // The merge and the commits of `a`s have one tree, those of `b`s another, those of `c`s none.
+        let named = |args: &[&str]| -> Option<String> {
+            let spec = args.last().copied()?;
+            match spec.strip_suffix("^{tree}")?.chars().next()? {
+                'm' | 'a' => Some("0123456789abcdef0123\n".to_owned()),
+                'b' => Some("ffffffffffffffffffff\n".to_owned()),
+                _ => None,
+            }
+        };
+        let (a, b, c) = (commit('a'), commit('b'), commit('c'));
+        let same = reuse_in(&named, "merge", &format!("9 {b} completed success\n8 {a} completed success\n"));
+        assert_eq!(same, Ok("8 0123456789ab".to_owned()), "the newest run of the merge's tree");
+        for runs in [
+            String::new(),
+            format!("9 {a} completed failure\n"),
+            format!("9 {a} in_progress\n"),
+            format!("9 {a} completed\n"),
+            format!("9 {b} completed success\n"),
+            format!("9 {c} completed success\n"),
+            "9 -x completed success\n".to_owned(),
+            format!("x {a} completed success\n"),
+        ] {
+            assert!(reuse_in(&named, "merge", &runs).is_err(), "{runs:?}");
+        }
+        assert!(reuse_in(&named, "merge", &format!("9 {b} completed success\n")).unwrap_err().contains("tested"));
+        assert!(reuse_in(&named, "merge", &format!("9 {a} completed failure\n")).unwrap_err().contains("green"));
+        assert!(reuse_in(&named, "merge", "").unwrap_err().contains("no CI run"));
+    }
+
     #[test]
     fn the_logs_commands_take_the_scripts_arguments() {
         let work = crate::stamp::tests::work("integrate-dispatch");
@@ -340,16 +433,29 @@ mod tests {
         assert_eq!(called(&["cadence", file, "records", "a", "01234567", ""]).0, 1, "no reset record");
         assert_eq!(called(&["cadence", file, "bogus", "a", "01234568", ""]).0, 2, "a mode that is none");
         assert_eq!(called(&["unlogged", file, "HEAD"]).0, 2, "the command is merged into cadence");
-        let (status, line) = called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01", ""]);
+        let (status, line) = called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01", "", ""]);
         assert_eq!(
             (status, line.as_str()),
             (0, "drive: u merged deadbeef, CI 321; merge 2 of 3 since the review at abcdef01\n")
         );
         assert_eq!(
-            called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", "9:2"]).1,
+            called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01", "", "77 0123456789ab"]).1,
+            "drive: u merged deadbeef, CI 321, gate: run 77 of the branch, tree 0123456789ab; merge 2 of 3 since the review at abcdef01\n"
+        );
+        assert_eq!(
+            called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01", "", "77"]).0,
+            2,
+            "half a gate"
+        );
+        assert_eq!(
+            called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", "9:2", ""]).1,
             "drive: u merged deadbeef, CI 321 (review-fix 9:2, not counted)\n"
         );
-        assert_eq!(called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", ""]).0, 1, "no name, no line");
+        assert_eq!(
+            called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", "", ""]).0,
+            1,
+            "no name, no line"
+        );
         assert_eq!(called(&["mode", "HEAD", "bogus"]).0, 1, "a name that is none");
         assert_eq!(called(&["review-due", "counted", "2", "abcdef01"]), (0, String::new()));
         let (status, due) = called(&["review-due", "counted", "3", "abcdef01"]);

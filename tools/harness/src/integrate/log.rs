@@ -19,6 +19,8 @@
 //! where `<ci>` is `CI <run>` for a run that ended green, and `CI <run|none> <outcome>` (`failure`,
 //! `cancelled`, `unfinished`, ...) for one that did not: a pushed code revision is a record whatever CI
 //! says of it, red included, and a later repair is a record of its own, so neither erases the other.
+//! A merge pushed without the lead's local suite names the branch's CI run it rests on right after
+//! its `<ci>`: `, gate: run <run> of the branch, tree <tree>` ([`gate_clause`]).
 //!
 //! The writer ([`line`]) makes the last three forms, and [`completed`] holds a record to them whole.
 
@@ -222,7 +224,24 @@ fn ci(text: &str) -> Option<(bool, &str)> {
     let outcome = rest
         .strip_prefix(' ')
         .map_or(0, |word| word.bytes().take_while(|byte| byte.is_ascii_lowercase() || *byte == b'_').count());
-    Some(if outcome > 0 { (true, &rest[1 + outcome..]) } else { (false, rest) })
+    let (red, rest) = if outcome > 0 { (true, &rest[1 + outcome..]) } else { (false, rest) };
+    Some((red, without_gate(rest)))
+}
+
+/// The clause a merge that reused a branch run's result as its gate carries after its CI: the run
+/// and the tree (a hex prefix) both ran.
+pub fn gate_clause(run: &str, tree: &str) -> String {
+    format!(", gate: run {run} of the branch, tree {tree}")
+}
+
+/// The text without the gate clause it starts with, if it does.
+fn without_gate(text: &str) -> &str {
+    let clause = || {
+        let (_, rest) = number(text.strip_prefix(", gate: run ")?)?;
+        let (_, rest) = sha(rest.strip_prefix(" of the branch, tree ")?)?;
+        Some(rest)
+    };
+    clause().unwrap_or(text)
 }
 
 /// What a review-fix record says it repairs: the review and finding, or nothing (the legacy forms).
@@ -879,6 +898,20 @@ mod tests {
             line(Mode::ReviewFix, "u", "deadbeef", "321", "", "", "64:1"),
             "drive: u merged deadbeef, CI 321 (review-fix 64:1, not counted)"
         );
+    }
+
+    #[test]
+    fn a_gate_clause_after_the_ci_leaves_the_record_whole() {
+        let gate = gate_clause("77", "0123456789ab");
+        for (mode, ci_text) in [(Mode::Counted, "321"), (Mode::Counted, "321 failure"), (Mode::ReviewFix, "321")] {
+            let record = line(mode, "u", "deadbeef", &format!("{ci_text}{gate}"), "2", "abcdef01", "9:2");
+            assert!(record.contains(", gate: run 77 of the branch, tree 0123456789ab"), "{record}");
+            assert!(completes(&record, mode, "u", "deadbeef"), "{record}");
+            assert_eq!(whole(&record).map(Whole::commit), Some("deadbeef"), "{record}");
+        }
+        let broken =
+            line(Mode::Counted, "u", "deadbeef", "321, gate: run x of the branch, tree 0123456", "2", "abcdef01", "");
+        assert!(!completes(&broken, Mode::Counted, "u", "deadbeef"), "a gate clause that does not read");
     }
 
     /// A unit may be called anything the writer takes: one that is the word the record is split on too.

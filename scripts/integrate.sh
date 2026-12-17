@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The lead's obligations after the squash merge of a unit's branch is committed on main (`mise run
-# integrate <unit> <branch> [--review-fix <review>:<finding>]`, AGENTS.md's Drive, `integrate` and
+# integrate <unit> <branch> (--local-gate | --reuse-ci) [--review-fix <review>:<finding>]`, AGENTS.md's Drive, `integrate` and
 # `cadence`), run
 # from the main checkout as one command so none depends on memory. The integration commit is HEAD.
 #   1. check: main is checked out, clean (untracked files too, which are never touched), and at the
@@ -8,8 +8,11 @@
 #      parent is not empty (records when it changes only `.work/`, code otherwise); the project log
 #      reads, every code commit of main since the last review's has its record (the count is main's
 #      history, not a checkpoint) and, for a counted merge, the review is not due (`harness integrate
-#      cadence`, one reading of both); the branch's local and remote tips are one and, on a run again, the first run's (`tip`). Nothing
-#      is written until all of that holds;
+#      cadence`, one reading of both); the branch's local and remote tips are one and, on a run again, the first run's (`tip`);
+#      for a code merge about to be pushed, its tests: `--local-gate` says the lead's local gate passed
+#      on it, `--reuse-ci` has this command find a green run of the branch whose tested commit's tree
+#      is the merge's (`reuse`), and none or both is refused, as is a reuse that finds no such run.
+#      Nothing is written until all of that holds;
 #   2. push: main at that commit, before any other commit; for code `mise run sizes`, then the
 #      `ci.yml` run of main's push for that commit, polled every 120 s until it ends;
 #   3. prune the branch (integrate-prune.sh; the harness's `tips`, `integrated` and `worktrees`): only
@@ -18,7 +21,7 @@
 #   4. prune builds: `mise run prune-builds --remove`, on a green run too;
 #   5. log: one record on the project unit (`harness integrate log-line`), committed and that commit
 #      pushed, whatever CI ended as: a pushed code revision counts (or, named by `--review-fix`, is
-#      exempt) with its run and outcome, and the command then fails if the run was not green, its
+#      exempt) with its run and outcome, and the branch run it reused, if it did, and the command then fails if the run was not green, its
 #      repair a merge of its own;
 #   6. review due: after the third counted merge it says so, and a fourth is refused until the
 #      lead has performed the review and logged its reset record.
@@ -43,15 +46,24 @@ unset $(git rev-parse --local-env-vars)
 ci_repository=bvbahr/mork
 ci_poll_seconds=120
 ci_poll_limit=30
+# How many of the branch's newest dispatched runs a reuse looks through.
+branch_run_limit=100
 
-usage="usage: integrate.sh <unit> <branch> [--review-fix <review>:<finding>]"
+usage="usage: integrate.sh <unit> <branch> (--local-gate | --reuse-ci) [--review-fix <review>:<finding>]"
 die() { echo "integrate: $*" >&2; exit 1; }
 
 # review_fix: the overarching review and finding the merge repairs, empty for a merge that is none (the
 # harness judges the name, and the log, which holds that review).
-unit="" branch="" review_fix=""
+# gate: how the merge's own tests are accounted for before main is pushed, said by the lead because
+# only the lead's run of the local gate can be told (`--local-gate`); or checked here (`--reuse-ci`),
+# where a green run of the branch tested the tree this merge has.
+unit="" branch="" review_fix="" gate=""
 while [ $# -gt 0 ]; do
     case $1 in
+        --local-gate | --reuse-ci)
+            [ -z "$gate" ] || die "one of --local-gate and --reuse-ci, not both"
+            gate=${1#--}
+            ;;
         --review-fix)
             [ $# -ge 2 ] && [ -n "$2" ] || die "--review-fix names the review and the finding it repairs: --review-fix <review>:<finding>"
             review_fix=$2
@@ -118,7 +130,7 @@ echo "integrate: $short is a $mode merge"
 # A commit taken for this command's own log commit is that, whole: it inserts, as its only change,
 # the record this command saved, and the record completes this merge.
 if [ -n "$log_commit" ]; then
-    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" \
+    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$integration" "$log_commit" \
         || die "$head is named as the log commit of $short but is not what this command commits: nothing is done"
 fi
 
@@ -141,12 +153,38 @@ fi
 checkpoint=$state/checkpoint
 tip=$(harness integrate tip "$checkpoint" "$short" "$unit" "$branch" "$mode")
 
+# The merge's tests, before main is pushed: a code merge is pushed only when the lead says its local
+# gate ran, or a green run of the branch tested the tree it has (the harness judges the runs, newest
+# first). A merge that says neither, or whose reuse finds no such run, is refused: it never goes out
+# untested. A push already made (a run again) was gated by its first run.
+pushing=no
+{ [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ]; } && pushing=yes
+gate_reuse=""
+if [ "$mode" != records ] && [ "$pushing" = yes ]; then
+    [ -n "$gate" ] || die "a code merge is pushed with --local-gate (its merged result passed \`mise run check && mise run analysis && timeout 10m mise run test\`) or --reuse-ci (a green run of the branch tested its tree): $usage"
+    if [ "$gate" = reuse-ci ]; then
+        runs=$(gh run list -R "$ci_repository" --workflow ci.yml --branch "$branch" --event workflow_dispatch \
+            --limit "$branch_run_limit" --json databaseId,headSha,status,conclusion \
+            --jq '.[] | "\(.databaseId) \(.headSha) \(.status) \(.conclusion)"') \
+            || die "gh could not list the CI runs of $branch"
+        # gh lists the newest runs only: a list that is full may hide an eligible older one, which the
+        # refusal says apart from a branch with no such run at all.
+        listed=$(printf '%s\n' "$runs" | grep -c . || true)
+        searched=""
+        [ "$listed" -lt "$branch_run_limit" ] || searched=" (no eligible run within the newest $branch_run_limit of the branch's runs; an older one is not looked for)"
+        gate_reuse=$(harness integrate reuse "$integration" "$runs") \
+            || die "the local gate is needed$searched: run \`mise run check && mise run analysis && timeout 10m mise run test\` on $short and integrate with --local-gate"
+        echo "integrate: gate: CI run ${gate_reuse%% *} of $branch tested this merge's tree ${gate_reuse##* }; the local suite is not run"
+    fi
+fi
+
 # ---- the checks hold: from here on state is written
 mkdir -p "$state"
 harness integrate checkpoint "$checkpoint" "$unit" "$branch" "$mode" "$tip"
 
 # ---- 2. push, sizes, CI
-if [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ]; then
+if [ "$pushing" = yes ]; then
+    printf '%s\n' "$gate_reuse" > "$state/gate"
     git push --quiet origin "$integration:refs/heads/main"
     echo "integrate: pushed main at $short"
 fi
@@ -216,7 +254,9 @@ assert_checkout "$head"
 assert_origin
 if [ "$logged" = no ]; then
     # Kept before it is written, so that a retry knows the change it finds is this command's.
-    harness integrate log-line "$mode" "$unit" "$short" "$ci" "$count" "$review" "$review_fix" > "$state/log-line"
+    gate_logged=""
+    [ ! -f "$state/gate" ] || gate_logged=$(< "$state/gate")
+    harness integrate log-line "$mode" "$unit" "$short" "$ci" "$count" "$review" "$review_fix" "$gate_logged" > "$state/log-line"
     dp note "$project_id" log "$(< "$state/log-line")"
 fi
 if [ -z "$log_commit" ]; then
@@ -228,6 +268,10 @@ if [ -z "$log_commit" ]; then
 Work: $project_id" -- "$project_state"
     fi
     log_commit=$(git rev-parse HEAD)
+    # What is pushed below is this commit by its id: only the gated merge's own child that inserts the
+    # saved record, so a commit another process made in between is never pushed with it.
+    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$integration" "$log_commit" \
+        || die "the log commit $log_commit is not the child of $short inserting the saved record alone (main moved under this run): nothing more is pushed"
 fi
 read_tree
 [ "$tree" = clean ] || die "the checkout is not clean after the log commit"
