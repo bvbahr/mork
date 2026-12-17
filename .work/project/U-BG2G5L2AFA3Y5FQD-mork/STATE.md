@@ -645,3 +645,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged c6799f23, CI 50060661586 (review-fix, not counted)
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 082ee29b, CI 50069770507 (review-fix, not counted)
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 650759df, CI 50074937222 (review-fix, not counted)
+- 2026-12-17 drive: hold lifted (owner), parallel 2; hearing (flow 1d) merged 650759df, CI 50074937222; harness reads the session actors line 082ee29b, CI 50069770507; started flow step 2 (whole-block staircases, rung 3) and told step 6b (D128 frame, rung 1's last); AGENTS.md trimmed to dev-drive's new rules, light-test named
