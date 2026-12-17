@@ -1,4 +1,4 @@
-use super::{ActorsContent, HuntContent, KindModel, WanderContent};
+use super::{ActorsContent, HuntContent, KindContent, KindModel, NavigationContent, WanderContent};
 use crate::content::MorkHabitus;
 use crate::movement::FULL_INPUT;
 use crate::world::light::MAX_LIGHT;
@@ -9,6 +9,14 @@ pub const MORK_MAX_ACTOR_KINDS: usize = 64;
 /// The farthest any kind may see at full light, in metres: a bound of the mechanism that keeps
 /// line-of-sight walks bounded in voxels around the viewer's chunk.
 pub const MAX_SIGHT_METRES: f32 = 64.0;
+
+/// The farthest any kind's route may drop, in metres: a bound of the mechanism, under a chunk's edge, which
+/// is as far down as a graph's cells reach.
+pub const MAX_DROP_LIMIT_M: f32 = 4.0;
+
+/// The dearest any one part of an edge's cost may be: a bound of the mechanism, which keeps a field's costs
+/// within the integers it adds up in.
+pub const MAX_EDGE_COST: u16 = 1000;
 
 /// The farthest from home any kind may wander, in metres: a bound of the mechanism.
 pub const MAX_WANDER_RADIUS_M: f32 = 64.0;
@@ -146,17 +154,29 @@ impl SightTable {
     }
 }
 
-/// Each hunting kind's `HuntContent`, indexed by kind number; `None` for kinds without `hunt` or
-/// past the loaded kinds.
+/// Each hunting kind's `HuntContent`, and the `NavigationContent` of those that navigate (which requires
+/// `hunt`), indexed by kind number; `None` for kinds without them or past the loaded kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HuntTable {
     entries: [Option<HuntContent>; MORK_MAX_ACTOR_KINDS],
+    navigation: [Option<NavigationContent>; MORK_MAX_ACTOR_KINDS],
 }
 
 impl HuntTable {
     /// The hunt configuration of the kind numbered `kind`; `None` for a non-hunting or unknown kind.
     pub fn of(&self, kind: u8) -> Option<HuntContent> {
         self.entries.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// The navigation of the kind numbered `kind`; `None` for a kind that steers straight at where it
+    /// remembers its target, or an unknown one.
+    pub fn navigation(&self, kind: u8) -> Option<NavigationContent> {
+        self.navigation.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// Whether any kind navigates.
+    pub fn navigates(&self) -> bool {
+        self.navigation.iter().any(Option::is_some)
     }
 }
 
@@ -234,16 +254,26 @@ impl ActorsContent {
     /// The number of the one kind that has both `sight` and `hunt`. A content with none or with
     /// several has no one hunting kind to pick: the keys of the kinds that hunt are the error.
     pub fn hunting_kind(&self) -> Result<u8, Vec<&str>> {
-        let hunters: Vec<(usize, &str)> = self
+        self.the_kind(|kind| kind.sight.is_some() && kind.hunt.is_some())
+    }
+
+    /// The number of the one kind that has `sight`, `hunt` and `navigation`; as `hunting_kind` for a content
+    /// with none or several.
+    pub fn navigating_kind(&self) -> Result<u8, Vec<&str>> {
+        self.the_kind(|kind| kind.sight.is_some() && kind.hunt.is_some() && kind.navigation.is_some())
+    }
+
+    fn the_kind(&self, is: impl Fn(&KindContent) -> bool) -> Result<u8, Vec<&str>> {
+        let found: Vec<(usize, &str)> = self
             .kinds
             .iter()
             .enumerate()
-            .filter(|(_, (_, kind))| kind.sight.is_some() && kind.hunt.is_some())
+            .filter(|(_, (_, kind))| is(kind))
             .map(|(at, (key, _))| (at, key.as_str()))
             .collect();
-        match hunters[..] {
+        match found[..] {
             [(at, _)] => Ok(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS")),
-            _ => Err(hunters.into_iter().map(|(_, key)| key).collect()),
+            _ => Err(found.into_iter().map(|(_, key)| key).collect()),
         }
     }
 
@@ -281,13 +311,20 @@ impl ActorsContent {
         SightTable { seen_from_level: self.seen_from_level, entries }
     }
 
-    /// Each hunting kind's hunt configuration by kind number.
+    /// Each hunting kind's hunt configuration, and each navigating kind's navigation, by kind number.
     pub fn hunt_table(&self) -> HuntTable {
         let mut entries = [None; MORK_MAX_ACTOR_KINDS];
-        for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
+        let mut navigation = [None; MORK_MAX_ACTOR_KINDS];
+        for ((slot, route), kind) in entries.iter_mut().zip(&mut navigation).zip(self.kinds.values()) {
             *slot = kind.hunt;
+            *route = kind.navigation;
         }
-        HuntTable { entries }
+        HuntTable { entries, navigation }
+    }
+
+    /// Whether any kind navigates.
+    pub fn navigates(&self) -> bool {
+        self.kinds.values().any(|kind| kind.navigation.is_some())
     }
 
     /// Each wandering kind's wander configuration by kind number.

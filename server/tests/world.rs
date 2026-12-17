@@ -1723,6 +1723,8 @@ mod scenario {
         change(&mut content);
         mork_server::block_bytes(
             &content.config(),
+            &support::shared().actors().habitus_table(),
+            &support::shared().actors().hunt_table(),
             &support::shared().items().spawn_kit(),
             support::shared().payload().len(),
         )

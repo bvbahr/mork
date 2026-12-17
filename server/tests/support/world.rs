@@ -23,7 +23,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::stats::ServerStats;
+use mork_server::stats::{NavStats, ServerStats};
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
@@ -712,8 +712,9 @@ impl<'a> Crowd<'a> {
 
     /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
     /// hunting mob spawned from the loaded content. Verifies eight seated players at start and end,
-    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks`, no `perception_unavailable`
-    /// growth, and that the hunter closed on the nearest player.
+    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks` where the hunter sees all round (a hunter
+    /// that sees ahead only lights those it faces, up to that), no `perception_unavailable` growth, and that
+    /// the hunter closed on the nearest player.
     pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
         let seated_start = self.server.stats().seats_taken;
         checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
@@ -729,9 +730,15 @@ impl<'a> Crowd<'a> {
         let [centre_x, _, centre_z] = self.midpoint().voxel();
 
         let unavail_before = self.server.stats().perception_unavailable;
+        let hunting_kind = super::hunting_kind();
+        let sees_all_round = super::shared()
+            .actors()
+            .sight_table()
+            .spec(hunting_kind)
+            .is_some_and(|sight| sight.field_of_view_deg >= 360.0);
         let hunter = self
             .server
-            .spawn_mob(super::hunting_kind(), centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
+            .spawn_mob(hunting_kind, centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
             .expect("hunter spawns")
             .handle;
 
@@ -767,6 +774,7 @@ impl<'a> Crowd<'a> {
             self.restore_hands();
         }
 
+        report_navigation("hunt", &before.nav, &after.nav, after.ticks - before.ticks);
         let hunt = after.hunt.since(before.hunt);
         let expected_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks;
         let seated_end = self.server.stats().seats_taken;
@@ -776,9 +784,21 @@ impl<'a> Crowd<'a> {
         checks.check("hunt", u64::from(hunt.hunt_ticks) >= ticks, || {
             format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
         });
-        checks.check("hunt", hunt.perception_lights == expected_lights, || {
-            format!("perception_lights {} != {CROWD} * hunt_ticks ({expected_lights})", hunt.perception_lights)
-        });
+        // A player is lit once a tick for each tick a hunter's sight takes it in (range and field of view, before
+        // any light is looked up): all of them where the hunter sees all round, and at most all, at least its
+        // target, where it sees ahead only and stands among them, its back to some.
+        if sees_all_round {
+            checks.check("hunt", hunt.perception_lights == expected_lights, || {
+                format!("perception_lights {} != {CROWD} * hunt_ticks ({expected_lights})", hunt.perception_lights)
+            });
+        } else {
+            checks.check("hunt", (hunt.hunt_ticks..=expected_lights).contains(&hunt.perception_lights), || {
+                format!(
+                    "perception_lights {} outside hunt_ticks ({}) to {CROWD} * hunt_ticks ({expected_lights})",
+                    hunt.perception_lights, hunt.hunt_ticks
+                )
+            });
+        }
         checks.check("hunt", unavail_after == unavail_before, || {
             format!("perception_unavailable grew ({unavail_before} -> {unavail_after})")
         });
@@ -869,6 +889,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, client_ticks)), "actors");
         let parts = after.actors_parts - before.actors_parts;
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
+        report_navigation(name, &before.nav, &after.nav, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
@@ -1149,6 +1170,34 @@ fn horde_place(n: usize, count: usize) -> ([i32; 2], f32) {
 #[allow(clippy::cast_precision_loss)] // counts of a run
 fn per(total: u64, over: u64) -> f64 {
     total as f64 / over.max(1) as f64
+}
+
+/// What navigation did over a span of `ticks`, reported under `name`: the work units a tick, the fields built,
+/// the routes taken, the routes a full pool released and the ticks a pursuer steered for want of a route, beside
+/// the tick's own figures, as the pursuit's share of them.
+fn report_navigation(name: &str, before: &NavStats, after: &NavStats, ticks: u64) {
+    report(
+        &format!("{name}.nav.work_per_tick"),
+        format!("{:.1}", per(after.work_units - before.work_units, ticks)),
+        "units",
+    );
+    report(&format!("{name}.nav.fields_built"), after.builds_completed - before.builds_completed, "fields");
+    report(
+        &format!("{name}.nav.routes_taken"),
+        after.routes_adopted - before.routes_adopted + after.routes_shared - before.routes_shared,
+        "routes",
+    );
+    report(
+        &format!("{name}.nav.routes_released"),
+        after.routes_released_by_saturation - before.routes_released_by_saturation,
+        "routes",
+    );
+    report(
+        &format!("{name}.nav.steered_without_route"),
+        after.pursuits_without_route - before.pursuits_without_route,
+        "mob-ticks",
+    );
+    report(&format!("{name}.nav.oldest_route"), after.oldest_route_ticks, "ticks");
 }
 
 /// The viewer: one client at the client's own view distance.

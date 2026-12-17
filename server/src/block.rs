@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
-use mork_core::content::{MobSpawn, ServerConfig, ServerWorldConfig, SpawnKit};
+use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -185,7 +185,10 @@ impl Block {
     ) -> std::io::Result<Self> {
         let content = &options.content;
         let shared = Arc::new(Shared::new(options, payload, spawns));
-        let mut sim = Sim::new(content, options.blocks, options.worldgen, options.spawn_kit, store);
+        let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
+        let mut sim =
+            Sim::new(content, options.blocks, options.worldgen, options.spawn_kit, store, navigation.as_ref());
         if let Some(image) = saved {
             sim.restore(&shared, image)?;
         } else {
@@ -196,9 +199,17 @@ impl Block {
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots and a
     /// payload of `payload_bytes`: a function of their capacities and the payload's length alone.
-    pub(crate) fn bytes(content: &ServerConfig, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
+    /// A navigation the content cannot size has no block to count: it is 0 here, and the server refuses it.
+    pub(crate) fn bytes(
+        content: &ServerConfig,
+        habitus: &MorkHabitusTable,
+        hunt: &HuntTable,
+        spawn_kit: &SpawnKit,
+        payload_bytes: usize,
+    ) -> usize {
+        let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
         Shared::bytes(content, payload_bytes)
-            + Sim::heap_bytes(content, spawn_kit.slots())
+            + Sim::heap_bytes(content, spawn_kit.slots(), navigation.as_ref())
             + workshops_bytes(&content.world)
     }
 }
@@ -284,11 +295,16 @@ mod tests {
         usize::try_from(taken).expect("allocating takes bytes")
     }
 
+    /// What `options` declare the block takes.
+    fn declared_by(options: &ServerOptions, payload_bytes: usize) -> usize {
+        Block::bytes(&options.content, &options.habitus_table, &options.hunt_table, &options.spawn_kit, payload_bytes)
+    }
+
     #[test]
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
         let plain = options(|_| {});
         let payload = test_shared().payload();
-        let declared = Block::bytes(&plain.content, &plain.spawn_kit, payload.len());
+        let declared = declared_by(&plain, payload.len());
         assert_eq!(allocated(&plain, &[]), declared);
 
         // Non-empty spawn content with varying key lengths resolves into fixed records in
@@ -318,8 +334,7 @@ mod tests {
         let plain = options(|_| {});
         let payload = test_shared().payload();
         assert_eq!(
-            Block::bytes(&plain.content, &plain.spawn_kit, payload.len())
-                - Block::bytes(&plain.content, &plain.spawn_kit, 0),
+            declared_by(&plain, payload.len()) - declared_by(&plain, 0),
             payload.len(),
             "the block grows by the payload alone"
         );
@@ -359,8 +374,8 @@ mod tests {
         for (name, change) in CAPACITIES {
             let changed = options(change);
             let payload = test_shared().payload().len();
-            let bytes = Block::bytes(&changed.content, &changed.spawn_kit, payload);
-            assert_ne!(bytes, Block::bytes(&plain.content, &plain.spawn_kit, payload), "{name} is not in the bytes");
+            let bytes = declared_by(&changed, payload);
+            assert_ne!(bytes, declared_by(&plain, payload), "{name} is not in the bytes");
             assert_eq!(allocated(&changed, &[]), bytes, "{name} is not as declared");
         }
     }
@@ -376,10 +391,7 @@ mod tests {
         let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain };
         let more = usize::from(more);
         let payload = test_shared().payload().len();
-        let (plain_bytes, other_bytes) = (
-            Block::bytes(&plain.content, &plain.spawn_kit, payload),
-            Block::bytes(&other.content, &other.spawn_kit, payload),
-        );
+        let (plain_bytes, other_bytes) = (declared_by(&plain, payload), declared_by(&other, payload));
         assert_eq!(other_bytes - plain_bytes, more * plain.content.capacity.characters as usize);
         assert_eq!(allocated(&other, &[]), other_bytes);
     }

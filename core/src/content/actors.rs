@@ -42,6 +42,10 @@ pub struct KindContent {
     /// How the kind hunts what it sees; requires `sight`, `None` for a kind that does not hunt.
     #[serde(default)]
     pub hunt: Option<HuntContent>,
+    /// How the kind routes to where it remembers its target; requires `hunt`, `None` for a kind that steers
+    /// straight at it.
+    #[serde(default)]
+    pub navigation: Option<NavigationContent>,
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
     #[serde(default)]
     pub wander: Option<WanderContent>,
@@ -63,6 +67,24 @@ pub struct SightContent {
 pub struct HuntContent {
     /// Seconds to give up on a target lost from sight; at least one server tick.
     pub give_up_s: f32,
+}
+
+/// A kind's navigation: what its graph admits and what a route through it costs, in the integer units a flow
+/// field adds up. Two kinds of one box, step and these values share one graph and its fields.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NavigationContent {
+    /// The farthest a route drops, in metres, in `[0, MAX_DROP_LIMIT_M]`.
+    pub drop_limit_m: f32,
+    /// A straight step over level ground, in `1..=MAX_EDGE_COST`.
+    pub walk_cost: u16,
+    /// A diagonal step over level ground, in `1..=MAX_EDGE_COST`: every step costs something, or a route
+    /// would not end.
+    pub diagonal_cost: u16,
+    /// What a rise adds to a step, in `0..=MAX_EDGE_COST`.
+    pub rise_cost: u16,
+    /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
+    pub drop_cost: u16,
 }
 
 /// A kind's idle wander: its slow pace, the pause range in its slack stance between legs, and how
@@ -107,10 +129,11 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, wander } = kind;
+            let KindContent { model: _, habitus: _, sight, hunt, navigation, wander } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
+            into.u32(u32::from(navigation.is_some()));
             into.u32(u32::from(wander.is_some()));
         }
     }
@@ -123,7 +146,7 @@ impl Identified for ActorsContent {
         into.u32(u32::from(*seen_from_level));
         into.f32(*seen_range_at_threshold);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt, wander } = kind;
+            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt, navigation, wander } = kind;
             into.text(asset_pack);
             into.text(name);
             habitus.feed_tunable(into);
@@ -133,6 +156,13 @@ impl Identified for ActorsContent {
             }
             if let Some(HuntContent { give_up_s }) = hunt {
                 into.f32(*give_up_s);
+            }
+            if let Some(NavigationContent { drop_limit_m, walk_cost, diagonal_cost, rise_cost, drop_cost }) = navigation
+            {
+                into.f32(*drop_limit_m);
+                for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost] {
+                    into.u32(u32::from(*cost));
+                }
             }
             if let Some(WanderContent { pace_m_per_s, pause_min_s, pause_max_s, radius_m }) = wander {
                 into.f32(*pace_m_per_s);

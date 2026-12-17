@@ -29,6 +29,11 @@ export default {
     operator_requests: 32,
     actors: 16,
     characters: 256,
+    // A player in a pack's sight takes one slot, and so does each place a pack loses sight of one at; past the
+    // slots the pool releases routes rather than grow (`server/src/nav`). The box is 5 chunks a side, as far
+    // as the sim's reach holds ground around a player.
+    nav_fields: 8,
+    nav_field_box: [5, 5, 5],
   },
   world: {
     checkpoint_s: 20,
@@ -47,6 +52,8 @@ export default {
     load_ticks: 2,
     interest: { horizontal_m: 96, vertical_m: 48 },
     told: { others_every_tick: 16, bytes_per_tick: 1536, losses_covered: 2, delay_ms: 100 },
+    // About half a millisecond of the tick, to be tuned by the world scenario's navigation counters.
+    nav_work_per_tick: 2000,
     mobs: {} as Record<string, unknown>,
   },
   players: {

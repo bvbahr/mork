@@ -610,6 +610,16 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         after.actors_in_interest - before.actors_in_interest,
         after.actors_told - before.actors_told
     );
+    // The crowd is of the navigating kind: a field was complete before the window, and a route to one is held
+    // and read across it, none of which allocates. (The builds and adoptions in the window are the hunt's, below.)
+    assert!(
+        before.nav.builds_completed > 0
+            && after.nav.slots_in_use > 0
+            && after.nav.oldest_route_ticks > before.nav.oldest_route_ticks,
+        "the crowd held no route across the window: {:?} then {:?}",
+        before.nav,
+        after.nav
+    );
     for mob in crowd {
         server.despawn_mob(mob).expect("a crowd mob despawns");
     }
@@ -641,6 +651,10 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
 
     let stalled = server.stats().mobs_stalled;
     let hunter = server.spawn_mob(hunter_kind, px + 9, pz, 0.0).expect("hunter spawns").handle;
+    // A navigator hunts beside it, round the same wall: fields built, adopted and read inside the window. It
+    // sees ahead only, so it is turned to face the player (towards -x).
+    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
+    let nav_before = server.stats().nav;
 
     // 1. Establish a Seen target.
     let t_seen = wait_perception(
@@ -680,6 +694,14 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     // 4. Prove movement after loss, arrival within LAST_SEEN_ARRIVAL_M before give-up, and standing.
     assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
 
+    let nav = server.stats().nav;
+    assert!(
+        nav.builds_started > nav_before.builds_started
+            && nav.builds_completed > nav_before.builds_completed
+            && nav.routes_adopted > nav_before.routes_adopted,
+        "the navigator's routes were built and adopted inside the window: {nav_before:?} then {nav:?}"
+    );
+    server.despawn_mob(navigator).expect("navigator despawns");
     server.despawn_mob(hunter).expect("hunter despawns");
     assert_eq!(server.stats().mobs_stalled, stalled, "the hunter's pad stayed resident throughout");
 }

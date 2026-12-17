@@ -413,7 +413,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     let shared = test_shared();
     let slots = shared.items().spawn_kit().slots();
     let room = Room { chunks: 2, characters: 2, slots, mobs: 2 };
-    let hunter = shared.actors().hunting_kind().expect("one hunting kind");
+    let hunter = shared.actors().kind_number("mork.test:hunter").expect("the test set's hunter");
     let stone = test_block("stone");
     let structural = MorkContentIdentity::of(shared).structural;
 

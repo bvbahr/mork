@@ -13,14 +13,24 @@
 mod class;
 mod field;
 mod graph;
+mod routes;
 mod sizing;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use class::{BodyClass, BodyClasses, EdgeCosts};
-pub(crate) use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
-pub(crate) use graph::{Cell, GraphPool, Places};
-pub(crate) use sizing::{NavLimits, NavSizing, SizingError};
+#[cfg(test)]
+use class::{BodyClass, BodyClasses, EdgeCosts};
+#[cfg(test)]
+use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
+pub(crate) use graph::Places;
+#[cfg(test)]
+use graph::{Cell, GraphPool};
+#[cfg(test)]
+pub(crate) use routes::edit_region;
+pub(crate) use routes::{Heading, Held, Plan, Routes, Want};
+pub(crate) use sizing::SizingError;
+#[cfg(test)]
+use sizing::{NavLimits, NavSizing};
 
 use mork_core::world::coords::EDGE;
 

@@ -139,7 +139,13 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     .expect("open");
     let Block { shared, mut sim, workshops } =
         Block::from_world(&options, content.payload(), &[], store, None).expect("new");
-    let bytes = crate::block_bytes(&options.content, &options.spawn_kit, content.payload().len()) + file.path_bytes();
+    let bytes = crate::block_bytes(
+        &options.content,
+        &options.habitus_table,
+        &options.hunt_table,
+        &options.spawn_kit,
+        content.payload().len(),
+    ) + file.path_bytes();
     assert_eq!(usize::try_from(thread_live_bytes() - before).expect("live"), bytes);
     drop(workshops);
     std::thread::scope(|scope| {

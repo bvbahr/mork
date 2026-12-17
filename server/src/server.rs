@@ -91,8 +91,14 @@ pub struct ServerOptions {
 /// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
 /// content's payload of `payload_bytes`, which the capacities and the payload's length alone
 /// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
-pub fn block_bytes(content: &ServerConfig, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
-    Block::bytes(content, spawn_kit, payload_bytes) + Room::new(content, spawn_kit.slots()).bytes()
+pub fn block_bytes(
+    content: &ServerConfig,
+    habitus: &MorkHabitusTable,
+    hunt: &HuntTable,
+    spawn_kit: &SpawnKit,
+    payload_bytes: usize,
+) -> usize {
+    Block::bytes(content, habitus, hunt, spawn_kit, payload_bytes) + Room::new(content, spawn_kit.slots()).bytes()
 }
 
 pub struct Server {

@@ -3,7 +3,7 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::MorkHabitus;
-use mork_core::movement::{ActorState, MoveInput, SKIN, step, step_seconds};
+use mork_core::movement::{ActorState, Collider, MoveInput, SKIN, step, step_seconds};
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
@@ -164,35 +164,29 @@ fn a_rise_of_one_block_is_walked_and_two_is_a_wall() {
 }
 
 #[test]
-fn doorways_one_and_two_voxels_wide_have_no_cell_and_three_are_walked_through() {
-    // A wall plane at x = 15, eight layers tall, with a gap `width` voxels wide from z = 14.
+fn doorways_have_cells_on_the_lanes_the_box_fits_and_none_in_one_voxel() {
+    // A wall plane at x = 15, eight layers tall, with a gap `width` voxels wide from z = 14. A cell is anchored
+    // at a voxel's low corner, so the box covers the two columns either side of it: a lane is a corner
+    // with the gap's columns on both sides, which a gap of one has none of, two has one (the corner
+    // z = 15), and three two.
     let doorway = |width: i32| on_floor(&[([15, 4, -64], [15, 11, 13]), ([15, 4, 14 + width], [15, 11, 95])]);
-    for width in [1, 2] {
+    for width in [1, 2, 3] {
         let scene = doorway(width);
         let proof = prove(&format!("a doorway {width} wide"), &scene);
         let grid = Grid::of([2, 1, 2]);
         let pool = built(zombie_class(), &grid, &scene);
-        // The box is wider than the gap at the column's centre: no cell stands on the floor in it, so no
-        // edge crosses.
-        for x in 14..=16 {
-            for z in 14..14 + width {
-                assert!(
-                    !stands_on_floor(&pool, &grid, [x, z]),
-                    "a cell in a doorway {width} voxels wide at ({x}, {z})"
+        for x in 15..=16 {
+            for z in 12..=18 {
+                let lane = (15..14 + width).contains(&z);
+                assert_eq!(
+                    stands_on_floor(&pool, &grid, [x, z]),
+                    lane,
+                    "a doorway {width} voxels wide, the cell at ({x}, {z}) on the floor"
                 );
             }
         }
         assert!(proof.admitted > 0 && proof.refused > 0, "{proof:?}");
     }
-    let scene = doorway(3);
-    let proof = prove("a doorway 3 wide", &scene);
-    let grid = Grid::of([2, 1, 2]);
-    let pool = built(zombie_class(), &grid, &scene);
-    for x in 14..=16 {
-        assert!(stands_on_floor(&pool, &grid, [x, 15]), "a cell in the middle of a doorway of three at x = {x}");
-        assert!(!stands_on_floor(&pool, &grid, [x, 14]) && !stands_on_floor(&pool, &grid, [x, 16]), "none beside it");
-    }
-    assert!(proof.admitted > 0 && proof.refused > 0, "{proof:?}");
 }
 
 /// Whether the column holds a cell on the fixtures' floor.
@@ -203,13 +197,85 @@ fn stands_on_floor(pool: &GraphPool, grid: &Grid, at: [i32; 2]) -> bool {
 }
 
 #[test]
-fn movement_passes_a_gap_of_two_voxels_that_the_graph_has_no_cell_in() {
-    // The loss the anchors cost: an off-centre box fits a doorway of two voxels and walks through it.
+fn the_graph_walks_through_a_doorway_of_two_voxels() {
+    // The zombie's box fits a gap of two voxels, and its corner anchors lie on the lane through the middle.
     let scene = on_floor(&[([15, 4, -64], [15, 11, 13]), ([15, 4, 16], [15, 11, 95])]);
-    let rest = super::GROUND_METRES + SKIN;
-    let from = MorkPosition { chunk: [0, 0, 0], offset: [6.25, rest, 7.5] };
-    let to = MorkPosition { chunk: [1, 0, 0], offset: [1.25, rest, 7.5] };
-    assert!(walks(&scene, &zombie(), from, to), "a zombie walks the middle of a doorway two voxels wide");
+    let grid = Grid::of([2, 1, 2]);
+    let pool = built(zombie_class(), &grid, &scene);
+    let ground = u8::try_from(super::GROUND).expect("a layer");
+    let edge_east = |x: i32| {
+        let (chunk, column) = chunk_column([x, 15], 0);
+        let cells = pool.column(grid.slot(chunk).expect("held"), column);
+        let cell = cells.iter().find(|cell| cell.rest == ground).unwrap_or_else(|| panic!("no cell at x = {x}"));
+        cell.target(0)
+    };
+    for x in 14..=16 {
+        assert_eq!(edge_east(x), Some((0, ground)), "a step east through the doorway from x = {x}");
+    }
+    let from = MorkPosition { chunk: [0, 0, 0], offset: [6.25, super::GROUND_METRES + SKIN, 7.5] };
+    let to = MorkPosition { chunk: [1, 0, 0], offset: [1.25, super::GROUND_METRES + SKIN, 7.5] };
+    assert!(walks(&scene, &zombie(), from, to), "and movement walks it");
+}
+
+/// Samples the places in the window of voxels 8 to 24 on both axes on an eighth of a metre, and at the rests 4
+/// to 12; where movement's box stands (rests on what is under it and overlaps nothing, as the graph's scan
+/// asks), one of the four corners of the voxel column it is over has a cell at that rest. How many places stood.
+fn every_standing_place_has_a_cell(scene: &Scene) -> usize {
+    let habitus = zombie();
+    let class = zombie_class();
+    let grid = Grid::of([2, 1, 2]);
+    let pool = built(class, &grid, scene);
+    let collider = Collider::of(&habitus, [0, 0, 0], scene);
+    let has_cell = |at: [i32; 2], rest: u8| {
+        let (chunk, column) = chunk_column(at, 0);
+        pool.column(grid.slot(chunk).expect("held"), column).iter().any(|cell| cell.rest == rest)
+    };
+    let mut stood = 0;
+    // In eighths of a metre, four to a voxel: the window's voxels 8 to 24 are 32 to 96.
+    for x in 32..96_i32 {
+        for z in 32..96_i32 {
+            for rest in 4..12_u8 {
+                #[allow(clippy::cast_precision_loss, reason = "a small count of eighths")]
+                let at = [x as f32 * 0.125, f32::from(rest) * 0.5 + SKIN, z as f32 * 0.125];
+                let mut below = at;
+                let rests = collider.slide(&mut below, 1, -0.5);
+                if !rests || collider.overlaps(at) {
+                    continue;
+                }
+                stood += 1;
+                let (cx, cz) = (x.div_euclid(4), z.div_euclid(4));
+                assert!(
+                    [[cx, cz], [cx + 1, cz], [cx, cz + 1], [cx + 1, cz + 1]]
+                        .iter()
+                        .any(|&corner| has_cell(corner, rest)),
+                    "the box stands at ({}, {}) m rest {rest} and no corner of its column has a cell",
+                    f64::from(x) * 0.125,
+                    f64::from(z) * 0.125
+                );
+            }
+        }
+    }
+    stood
+}
+
+#[test]
+fn every_place_the_box_stands_has_a_cell_at_a_corner_of_its_column() {
+    let doorway = |width: i32| on_floor(&[([15, 4, -64], [15, 11, 13]), ([15, 4, 14 + width], [15, 11, 95])]);
+    let scenes = [
+        ("a floor", Scene::flat()),
+        ("a rise", on_floor(&[([14, 4, -64], [95, 4, 95])])),
+        ("a pillar", on_floor(&[([15, 4, 15], [15, 11, 15])])),
+        ("an inside corner", on_floor(&[([15, 4, 15], [15, 11, 24]), ([15, 4, 15], [24, 11, 15])])),
+        ("a doorway of one", doorway(1)),
+        ("a doorway of two", doorway(2)),
+        ("a doorway of three", doorway(3)),
+        ("a staircase of two", on_floor(&flight(10, 14, 2, 1, 6, 1))),
+    ];
+    for (label, scene) in scenes {
+        let stood = every_standing_place_has_a_cell(&scene);
+        eprintln!("nav standing, {label}: {stood} places");
+        assert!(stood > 0, "{label}");
+    }
 }
 
 #[test]
@@ -233,8 +299,8 @@ fn flight(at: i32, z: i32, width: i32, treads: i32, count: i32, first: i32) -> V
 
 #[test]
 fn whole_block_staircases_are_walked_up_and_down() {
-    // One tread to a block and two, one voxel wide and three; the walk down is the same graph's other edges.
-    for (width, treads) in [(1, 1), (3, 1), (3, 2)] {
+    // One tread to a block and two, one, two and three voxels wide; the walk down is the same graph's other edges.
+    for (width, treads) in [(1, 1), (2, 1), (2, 2), (3, 1), (3, 2)] {
         let scene = on_floor(&flight(10, 14, width, treads, 6, 1));
         let proof = prove(&format!("a staircase {width} wide, {treads} voxel treads"), &scene);
         assert!(proof.rises > 0 && proof.drops > 0 && proof.refused > 0, "width {width} treads {treads}: {proof:?}");
@@ -258,8 +324,8 @@ fn a_drop_within_the_limit_is_walked_down_and_one_past_it_is_left_out() {
     let low = prove("a drop of two blocks", &on_floor(&[([-64, 4, -64], [15, 5, 95])]));
     let limit = prove("a drop of three blocks, the limit", &on_floor(&[([-64, 4, -64], [15, 6, 95])]));
     assert!(low.drops > 0 && limit.drops > 0 && low.rises == 0 && limit.rises == 0, "{low:?} {limit:?}");
-    // The platform ends at x = 15 and a box centred at x = 16 still rests on it (rest 8): the step down is
-    // from x = 16 to x = 17, at rest 4, four layers.
+    // The platform ends at x = 15 and a box anchored at the corner x = 16 still rests on it (rest 8): the step
+    // down is from x = 16 to x = 17, at rest 4, four layers.
     let scene = on_floor(&[([-64, 4, -64], [15, 7, 95])]);
     let proof = prove("a drop of four blocks", &scene);
     assert_eq!(proof.drops, 0, "no edge of the window drops: {proof:?}");
@@ -278,9 +344,10 @@ fn a_drop_within_the_limit_is_walked_down_and_one_past_it_is_left_out() {
 
 #[test]
 fn a_rise_and_a_drop_are_walked_across_a_chunk_face_and_a_chunk_layer() {
-    // Ground at rest 15 up to x = 16, and a layer higher from x = 17: the box at x = 16 already rests on the
-    // higher ground (rest 16, which is rest 0 of the chunk layer over), and the box at x = 15, the last
-    // column of its chunk, rests at 15. The edges between them leave the chunk and its layer at once.
+    // Ground at rest 15 up to x = 16, and a layer higher from x = 17: the box anchored at the corner x = 17
+    // rests on the higher ground (rest 16, which is rest 0 of the chunk layer over), the one at x = 16 (the first
+    // column of the next chunk) and the one at x = 15 (the last of its chunk) rest at 15. The edges between
+    // them leave the chunk, and then its layer.
     let scene = Scene::solid_layers(&[]).with([-64, -64, -64], [16, 14, 95]).with([17, -64, -64], [95, 15, 95]);
     let proof = prove("a rise of a layer across a chunk face and layer", &scene);
     assert!(proof.rises > 0 && proof.drops > 0, "{proof:?}");
@@ -292,17 +359,19 @@ fn a_rise_and_a_drop_are_walked_across_a_chunk_face_and_a_chunk_layer() {
         let cells = pool.column(grid.slot(chunk).expect("held"), column);
         *cells.iter().find(|cell| cell.rest == rest).unwrap_or_else(|| panic!("no cell at x = {x} rest {rest}"))
     };
-    let (low, high) = (find(0, 0, 15, 15), find(1, 1, 16, 0));
-    assert_eq!(low.target(0), Some((1, 0)), "up and over the face, from rest 15 to rest 0 of the layer above");
+    let (before, low, high) = (find(0, 0, 15, 15), find(1, 0, 16, 15), find(1, 1, 17, 0));
+    assert_eq!(before.target(0), Some((0, 15)), "over the chunk face, level");
+    assert_eq!(low.target(0), Some((1, 0)), "up and over the layer, from rest 15 to rest 0 of the layer above");
     assert_eq!(high.target(1), Some((-1, 15)), "and back down");
 }
 
 #[test]
 fn a_diagonal_does_not_lift_twice_in_one_sample() {
-    // From the cell at (10, 10): a block one over in x at the far side (12, 10) and a stack of two further
-    // along z at (12, 12). Each straight edge lifts one block and is walked; the diagonal between them would
-    // lift the second block's two on top of the first's in a single sample, which is more than the step.
-    let scene = on_floor(&[([12, 4, 10], [12, 4, 10]), ([12, 4, 12], [12, 5, 12])]);
+    // From the cell at the corner (10, 10), whose box covers the columns 9 and 10: a block in the next column
+    // in x (11, 10) and a stack of two diagonally past it (11, 11). The straight edges are walked, the first
+    // lifting the block; the diagonal's box meets both and would lift the stack's two in a single sample,
+    // which is more than the step.
+    let scene = on_floor(&[([11, 4, 10], [11, 4, 10]), ([11, 4, 11], [11, 5, 11])]);
     let grid = Grid::of([2, 1, 2]);
     let pool = built(zombie_class(), &grid, &scene);
     let (chunk, column) = chunk_column([10, 10], 0);

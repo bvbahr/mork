@@ -1,7 +1,8 @@
 //! A place's walkability graph for one body class, built from movement's own box.
 //!
-//! A cell is a voxel column's centre at a rest height: the height at which the class's box, centred there,
-//! rests on the highest support under its whole footprint and overlaps nothing. A column holds one cell per
+//! A cell is a voxel column's anchor (its centre or its low corner, by the class's lattice) at a rest height:
+//! the height at which the class's box, centred there, rests on the highest support under its whole footprint
+//! and overlaps nothing. A column holds one cell per
 //! distinct rest height with clearance. An edge runs from a cell to a cell in one of the eight neighbouring
 //! columns when the box swept between their anchors at quarter-voxel spacing, walked as movement walks it,
 //! rests at every sample and gets there: a rise within the step, a drop within the class's limit. Edges are
@@ -13,11 +14,12 @@
 
 use std::alloc::Layout;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::movement::{Collider, SKIN, Solids};
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::class::BodyClass;
+use super::class::{BodyClass, Lattice};
 use super::{COLUMNS, DIRECTIONS, EDGE_I, ROUNDED, STRAIGHT};
 
 /// Spacing of the samples of a swept edge, in metres: a stair tread's run.
@@ -134,6 +136,12 @@ impl GraphPool {
         self.slots[slot].chunk
     }
 
+    /// The cells a place holds.
+    #[cfg(test)]
+    pub(crate) fn cell_count(&self, slot: usize) -> usize {
+        self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].iter().map(|&count| usize::from(count)).sum()
+    }
+
     /// Whether `slot` holds `chunk`'s finished graph.
     pub(crate) fn is_built(&self, slot: usize, chunk: ChunkPos) -> bool {
         let meta = &self.slots[slot];
@@ -161,11 +169,6 @@ impl GraphPool {
     /// The index of the cell of `column` resting at layer `rest`, among the column's.
     pub(crate) fn level_of(&self, slot: usize, column: usize, rest: u8) -> Option<usize> {
         self.column(slot, column).iter().position(|cell| cell.rest == rest)
-    }
-
-    /// The cells a place holds.
-    pub(crate) fn cell_count(&self, slot: usize) -> usize {
-        self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].iter().map(|&count| usize::from(count)).sum()
     }
 
     /// Builds on `slot`'s graph for at most `budget` more work units: one for finding a column's cells and one
@@ -217,10 +220,74 @@ fn layer_start(layer: i32) -> f32 {
     layer as f32 * VOXEL_METRES
 }
 
-/// The centre of a voxel column of the place, as an offset in metres from the place's low corner.
+/// Where a cell of `column` is anchored: the horizontal point, in metres from the place's low corner, the box
+/// stands at when it rests there, which is the column's centre or its low corner as the class's lattice says.
+/// The graph's sweeps, the goal lookup and the pursuers' steering all place a cell by this one function, so a
+/// change of where cells are anchored is made here.
 #[allow(clippy::cast_precision_loss, reason = "a column within a few chunks")]
-fn centre(column: i32) -> f32 {
-    (column as f32 + 0.5) * VOXEL_METRES
+pub(crate) fn anchor(class: &BodyClass, column: usize) -> [f32; 2] {
+    let (x, z) = column_xz(column);
+    let within = lattice_offset(class);
+    [(x as f32 + within) * VOXEL_METRES, (z as f32 + within) * VOXEL_METRES]
+}
+
+/// How far into a voxel, as a fraction of it, the class's anchors lie.
+fn lattice_offset(class: &BodyClass) -> f32 {
+    match class.lattice() {
+        Lattice::Centre => 0.5,
+        Lattice::Corner => 0.0,
+    }
+}
+
+/// Where a body stands in the cell of `column` resting at layer `rest` of `chunk`.
+pub(crate) fn standing_at(class: &BodyClass, chunk: ChunkPos, column: usize, rest: u8) -> MorkPosition {
+    let [x, z] = anchor(class, column);
+    MorkPosition { chunk: [chunk.x, chunk.y, chunk.z], offset: [x, layer_start(i32::from(rest)) + SKIN, z] }
+}
+
+/// The voxel columns, by their voxel coordinates in the world, whose cells a body standing at `position` may be
+/// in, the one whose anchor is nearest first (ties in a fixed order): with a centre lattice its own column, with
+/// a corner lattice the four corners round its centre, one of which has a cell at any place the box stands.
+/// How many are given is the second.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "a position within a chunk's reach")]
+pub(crate) fn columns_near(class: &BodyClass, position: &MorkPosition) -> ([[i32; 2]; 4], usize) {
+    let own = |axis: usize| position.chunk[axis] * EDGE_I + (position.offset[axis] / VOXEL_METRES).floor() as i32;
+    let (x, z) = (own(0), own(2));
+    let (mut found, count) = match class.lattice() {
+        Lattice::Centre => ([[x, z]; 4], 1),
+        Lattice::Corner => ([[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]], 4),
+    };
+    let within = lattice_offset(class);
+    // How far the anchor of a column is from the position, squared, in metres.
+    let away = |column: [i32; 2]| {
+        let along = |axis: usize, voxel: i32| {
+            ((voxel - position.chunk[axis] * EDGE_I) as f32 + within) * VOXEL_METRES - position.offset[axis]
+        };
+        let (dx, dz) = (along(0, column[0]), along(2, column[1]));
+        dx * dx + dz * dz
+    };
+    // Insertion sort: stable, so that a tie keeps the fixed order above.
+    for at in 1..count {
+        let mut to = at;
+        while to > 0 && away(found[to]) < away(found[to - 1]) {
+            found.swap(to, to - 1);
+            to -= 1;
+        }
+    }
+    (found, count)
+}
+
+/// Finds the cells of `column` of `chunk` as the graph does, into `found` (at least `class.levels()` long),
+/// lowest first; how many.
+pub(crate) fn column_cells<S: Solids>(
+    class: &BodyClass,
+    chunk: ChunkPos,
+    column: usize,
+    solids: &S,
+    found: &mut [Cell],
+) -> usize {
+    let collider = Collider::of(&class.habitus, [chunk.x, chunk.y, chunk.z], solids);
+    usize::from(scan(&collider, class, column, found))
 }
 
 #[allow(clippy::cast_possible_truncation, reason = "a rest height within a few chunks")]
@@ -232,13 +299,13 @@ fn column_xz(column: usize) -> (i32, i32) {
     (i32::try_from(column % EDGE).expect("a column"), i32::try_from(column / EDGE).expect("a column"))
 }
 
-/// Finds a column's cells into `found`, lowest first: the layers where the box, centred there, overlaps
-/// nothing and rests on what is under it. Returns how many.
+/// Finds a column's cells into `found`, lowest first: the layers where the box, at the column's anchor,
+/// overlaps nothing and rests on what is under it. Returns how many.
 fn scan<S: Solids>(collider: &Collider<S>, class: &BodyClass, column: usize, found: &mut [Cell]) -> u8 {
-    let (x, z) = column_xz(column);
+    let [anchor_x, anchor_z] = anchor(class, column);
     let mut count = 0;
     for rest in 0..EDGE_I {
-        let at = [centre(x), layer_start(rest) + SKIN, centre(z)];
+        let at = [anchor_x, layer_start(rest) + SKIN, anchor_z];
         let mut below = at;
         if collider.slide(&mut below, Y, -VOXEL_METRES) && !collider.overlaps(at) {
             let slot = found.get_mut(count).expect("a column holds no more cells than its class's levels");
@@ -261,7 +328,7 @@ fn transition<S: Solids>(
     if direction >= STRAIGHT && ROUNDED[direction - STRAIGHT].iter().any(|&straight| cell.mask >> straight & 1 == 0) {
         return None;
     }
-    let (x, z) = column_xz(column);
+    let [anchor_x, anchor_z] = anchor(class, column);
     let from_layer = i32::from(cell.rest);
     let [dx, dz] = DIRECTIONS[direction];
     let length = if direction < STRAIGHT { VOXEL_METRES } else { VOXEL_METRES * std::f32::consts::SQRT_2 };
@@ -270,7 +337,7 @@ fn transition<S: Solids>(
     #[allow(clippy::cast_precision_loss, reason = "a handful of samples")]
     let per_sample = [dx as f32 * VOXEL_METRES / samples as f32, dz as f32 * VOXEL_METRES / samples as f32];
     let drop_cap = layer_start(class.drop_layers()) + VOXEL_METRES;
-    let mut at = [centre(x), layer_start(from_layer) + SKIN, centre(z)];
+    let mut at = [anchor_x, layer_start(from_layer) + SKIN, anchor_z];
     for _ in 0..samples {
         let before = at[Y];
         for (axis, delta) in [(X, per_sample[0]), (Z, per_sample[1])] {

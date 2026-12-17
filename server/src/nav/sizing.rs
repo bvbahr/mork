@@ -73,6 +73,8 @@ impl ClassSizing {
 #[derive(Debug)]
 pub(crate) struct NavSizing {
     limits: NavLimits,
+    /// What each class's slabs take, for the tests that count them one by one.
+    #[cfg(test)]
     classes: Box<[ClassSizing]>,
     bytes: usize,
 }
@@ -98,6 +100,7 @@ impl NavSizing {
             .filter(|&places| i32::try_from(places).is_ok())
             .ok_or(SizingError::TooLarge)?;
         let edge = i32::try_from(EDGE).expect("a chunk's edge");
+        #[cfg(test)]
         let mut sized = Vec::with_capacity(classes.len());
         let mut bytes = 0usize;
         for class in 0..classes.len() {
@@ -130,9 +133,20 @@ impl NavSizing {
                 build: FieldBuild::bytes(body, box_places).ok_or(SizingError::TooLarge)?,
             };
             bytes = one.total(limits.fields).and_then(|total| bytes.checked_add(total)).ok_or(SizingError::TooLarge)?;
+            #[cfg(test)]
             sized.push(one);
         }
-        Ok(Self { limits, classes: sized.into_boxed_slice(), bytes })
+        Ok(Self {
+            limits,
+            #[cfg(test)]
+            classes: sized.into_boxed_slice(),
+            bytes,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn class(&self, class: usize) -> &ClassSizing {
+        &self.classes[class]
     }
 
     pub(crate) fn limits(&self) -> &NavLimits {
@@ -142,10 +156,6 @@ impl NavSizing {
     /// The places one field covers at most.
     pub(crate) fn box_places(&self) -> usize {
         self.limits.field_box.iter().map(|&side| usize::try_from(side).expect("sizing checked")).product()
-    }
-
-    pub(crate) fn class(&self, class: usize) -> &ClassSizing {
-        &self.classes[class]
     }
 
     /// Every slab navigation makes, in bytes, summed with the overflow checked when sized.

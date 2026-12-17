@@ -18,7 +18,7 @@ It runs twice, with `mork.test:navigator` and with `mork.test:steerer`. Both tak
 and differ only in the `navigation` entry. The existing `mork.test:hunter` keeps its tests.
 
 **Tracer (1a to 1c):** one wall course across a chunk boundary through a generated building's two-voxel doorway, no
-stairs, playable on the demo. About eleven working days (STATE.md, Appetite). Hearing (1d) follows the tracer's play.
+stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearing (1d) follows the tracer's play.
 
 - [x] 1a. **The nav module, proven against movement.**
   - What it builds: `server/src/nav`, over a `Solids` reader and movement's collider queries. It holds body classes,
@@ -37,13 +37,14 @@ stairs, playable on the demo. About eleven working days (STATE.md, Appetite). He
     grown.
   - Evidence: the tests; the footprint per place, field and queue at the content's defaults.
 - [ ] 1b. **Pursuit in the sim, to remembered places.** After 1a's review fixes merge.
-  - First, off-centre anchors (DESIGN.md, Cells and transitions): a deterministic horizontal offset for an anchor
-    whose box does not fit at the column's centre, stored in the cell and used by transition sweeps, goal lookup and
-    steering. 1a's movement proof is rerun over them, with a two-voxel doorway in a wall and one across a chunk face
-    gaining a cell and walked edges through it. The slab bound becomes one cell per voxel rest layer, 16 a column
-    (DESIGN.md, Cells per column, with offsets), carried through graph, field, queue and cost-overflow sizing: a
-    staggered-support fixture (supports just left of an empty column at layers 0, 5 and 10, just right at 1, 6 and 11)
-    gives its six rests within the slab, the saturated fixture fills 16 a column, and the footprint is restated.
+  - Corner anchors (DESIGN.md, Cells and transitions; the owner ruled keep-real-body): a class takes the corner or
+    the centre lattice from its box at load, one anchor function places a cell for `scan`, `transition` and
+    steering, and a goal place or a pursuer's cell is looked up among the four corners of its column, nearest first.
+    1a's 4 cells a column and its sizing stay, with no offset byte. 1a's movement proof is rerun over them, its
+    fixtures re-baselined: the doorway test (a gap of one has no cell, two a lane at z = 7.5 m, three two lanes), the
+    walk through a gap of two (the old test of what the graph lacked, flipped), the drop fixture's anchor, a staircase
+    two voxels wide, and a test that every standing place sampled has a cell at a corner of its column. A route only
+    a variable offset admits, if the proof finds one, stops the work (DESIGN.md, Alternatives).
   - Content: the `navigation` entry (requires `hunt`; its values in content with validation), `capacity.nav_fields`
     (required where a kind navigates), the two test kinds, and zombie_1 navigating.
   - The hunt's knowledge, for every hunting kind: a target and a remembered place, set each tick it sees the target,
@@ -104,7 +105,7 @@ stairs, playable on the demo. About eleven working days (STATE.md, Appetite). He
 
 **Then:**
 
-- [ ] 1d. **Hearing, to re-acquire and to wake** (DESIGN.md, Hearing). About three and a half days.
+- [ ] 1d. **Hearing, to re-acquire and to wake** (DESIGN.md, Hearing). About the size of 1a.
   - Content: the player kind's `noise` entry (`step_min_speed_m_per_s`, `step_radius_m`, `land_radius_m`,
     `build_radius_m`), a hunting kind's `hearing` entry (`range_scale`, requires `hunt`), each value validated
     positive and finite; zombie_1 and both test kinds hear.

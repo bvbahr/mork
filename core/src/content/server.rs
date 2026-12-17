@@ -108,6 +108,16 @@ pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
 /// about a second, past which a player would walk a long way on ground that is not there yet.
 pub const MAX_LOAD_TICKS: u32 = 32;
 
+/// The most complete flow fields a navigating body class keeps: a limit of the mechanism, as each is a slab of
+/// the box's cells.
+pub const MAX_NAV_FIELDS: u32 = 64;
+
+/// The most places a flow field's box reaches along one axis.
+pub const MAX_NAV_FIELD_BOX_SIDE: u32 = 9;
+
+/// The most work units navigation may spend in a tick: a transition tested or a cell relaxed each.
+pub const MAX_NAV_WORK_PER_TICK: u32 = 1 << 20;
+
 /// One mob placed in the world at server start, keyed `<content pack>:<name>` in `world.mobs`
 /// (D-KXNRJ3JUHPPXMNEZ) and spawned in sorted-key order.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -206,6 +216,7 @@ pub struct ServerWorldConfig {
     pub load_ticks: u32,
     pub interest: ExtentContent,
     pub told: ServerToldContent,
+    pub nav_work_per_tick: Option<u32>,
 }
 
 impl ServerWorldConfig {
@@ -302,6 +313,11 @@ pub struct ServerWorldContent {
     pub interest: ExtentContent,
     /// The loss trace the told wire's expiry horizon covers.
     pub told: ServerToldContent,
+    /// The most work navigation does in a tick, in units: a graph's transition tested or a flow field's cell
+    /// relaxed each. The graphs of edited places are rebuilt first, then the field builds take what is left,
+    /// so a build's length in ticks follows from this alone. Required where a kind navigates.
+    #[serde(default)]
+    pub nav_work_per_tick: Option<u32>,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key
     /// order.
     pub mobs: BTreeMap<String, MobSpawnContent>,
@@ -327,6 +343,7 @@ impl ServerWorldContent {
             load_ticks: self.load_ticks,
             interest: self.interest,
             told: self.told,
+            nav_work_per_tick: self.nav_work_per_tick,
         }
     }
 
@@ -423,6 +440,26 @@ pub struct ServerCapacityContent {
     /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is
     /// declined with `Decline::ServerFull` only when every character is kept or played now.
     pub characters: u32,
+    /// The complete flow fields each navigating body class keeps, one for each goal its pursuers follow; a
+    /// build in progress has a slab of its own beside them. Required where a kind navigates, and read
+    /// by nothing else.
+    #[serde(default)]
+    pub nav_fields: Option<u32>,
+    /// The places a flow field covers along each axis, centred on its goal's chunk: a pursuer outside it has no
+    /// route. Required where a kind navigates.
+    #[serde(default)]
+    pub nav_field_box: Option<[u32; 3]>,
+}
+
+/// What navigation is sized and paced by, when the content has a kind that navigates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NavigationLimits {
+    /// `capacity.nav_fields`.
+    pub fields: u32,
+    /// `capacity.nav_field_box`.
+    pub field_box: [u32; 3],
+    /// `world.nav_work_per_tick`.
+    pub work_per_tick: u32,
 }
 
 impl ServerCapacityContent {
@@ -564,6 +601,16 @@ impl ServerConfig {
     pub fn min_outbox(&self) -> u32 {
         min_outbox(&self.told_budget())
     }
+
+    /// What navigation is sized and paced by; `None` where the content states none, which the load
+    /// refuses for content with a kind that navigates (`ServerContent::validate_navigation`).
+    pub fn navigation(&self) -> Option<NavigationLimits> {
+        Some(NavigationLimits {
+            fields: self.capacity.nav_fields?,
+            field_box: self.capacity.nav_field_box?,
+            work_per_tick: self.world.nav_work_per_tick?,
+        })
+    }
 }
 
 /// The fewest datagrams an outbox must hold when a tick of actors takes `told`'s parts.
@@ -609,9 +656,27 @@ impl ServerContent {
     }
 
     /// Fails with the reason when a spawn in `world.mobs` names a kind `actors` does not have or
-    /// one without `hunt`; the first such spawn is named by its key.
+    /// one without `hunt`, the first such spawn named by its key, or when a kind navigates and the
+    /// content does not size navigation.
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
-        self.resolve_mob_spawns(actors).map(drop)
+        self.resolve_mob_spawns(actors).map(drop)?;
+        self.validate_navigation(actors)
+    }
+
+    /// Fails with the reason when a kind of `actors` navigates and `capacity.nav_fields`,
+    /// `capacity.nav_field_box` or `world.nav_work_per_tick` is not stated.
+    pub fn validate_navigation(&self, actors: &ActorsContent) -> Result<(), String> {
+        if !actors.navigates() {
+            return Ok(());
+        }
+        let missing = [
+            ("capacity.nav_fields", self.capacity.nav_fields.is_none()),
+            ("capacity.nav_field_box", self.capacity.nav_field_box.is_none()),
+            ("world.nav_work_per_tick", self.world.nav_work_per_tick.is_none()),
+        ]
+        .into_iter()
+        .find_map(|(name, absent)| absent.then_some(name));
+        missing.map_or(Ok(()), |name| Err(format!("{name} is required where an actor kind navigates")))
     }
 }
 
@@ -654,7 +719,16 @@ impl Content for ServerContent {
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
+        if let Some(fields) = capacity.nav_fields {
+            within("capacity.nav_fields", fields, MAX_NAV_FIELDS)?;
+        }
+        for (axis, side) in capacity.nav_field_box.into_iter().flatten().enumerate() {
+            within(&format!("capacity.nav_field_box[{axis}]"), side, MAX_NAV_FIELD_BOX_SIDE)?;
+        }
         let world = &self.world;
+        if let Some(work) = world.nav_work_per_tick {
+            within("world.nav_work_per_tick", work, MAX_NAV_WORK_PER_TICK)?;
+        }
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
@@ -730,7 +804,7 @@ mod tests {
                 "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest": {{"horizontal_m": 64, "vertical_m": 16}},
-                "told": {TOLD}, "mobs": {{}}}}"#
+                "told": {TOLD}, "nav_work_per_tick": 100, "mobs": {{}}}}"#
         )
     }
 
@@ -740,7 +814,8 @@ mod tests {
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
         "actors": 4, "characters": 4, "control_streams": 1, "input_streams": 1,
         "stream_receive_bytes": 4096, "receive_bytes": 8192, "send_bytes": 8192,
-        "datagram_receive_bytes": 1024, "datagram_send_bytes": 4096, "network_peak_bytes": 1048576}"#;
+        "datagram_receive_bytes": 1024, "datagram_send_bytes": 4096, "network_peak_bytes": 1048576,
+        "nav_fields": 2, "nav_field_box": [3, 3, 3]}"#;
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "keep_character_after_s": 600}"#;
 
@@ -1114,5 +1189,70 @@ mod tests {
             Err(format!("world.mobs.t:a.z {} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}", -past))
         );
         assert_eq!(one("t:a", 0, 0, 400.0), Err("world.mobs.t:a.heading_deg 400 is outside -360..=360".to_string()));
+    }
+
+    #[test]
+    fn navigation_is_sized_where_a_kind_navigates_and_bounded() {
+        let navigating = test_shared().actors();
+        let mut steering = navigating.clone();
+        steering.kinds.values_mut().for_each(|kind| kind.navigation = None);
+        assert!(navigating.navigates() && !steering.navigates());
+
+        let fine = server(20, 5000, &world(8, 64, 4, 1000)).expect("a server that sizes navigation");
+        assert_eq!(fine.validate_navigation(navigating), Ok(()));
+        let limits = fine.config().navigation().expect("sized");
+        assert_eq!((limits.fields, limits.field_box, limits.work_per_tick), (2, [3, 3, 3], 100));
+
+        let without = |stated: &str, unstated: &str| {
+            let capacity = CAPACITY.replace(stated, unstated);
+            server_with(&capacity, 20, 5000, &world(8, 64, 4, 1000)).expect("each is optional where no kind navigates")
+        };
+        let no_fields = without(r#""nav_fields": 2"#, r#""nav_fields": null"#);
+        let no_box = without(r#""nav_field_box": [3, 3, 3]"#, r#""nav_field_box": null"#);
+        let no_work = server(
+            20,
+            5000,
+            &world(8, 64, 4, 1000).replace(r#""nav_work_per_tick": 100"#, r#""nav_work_per_tick": null"#),
+        )
+        .expect("optional where no kind navigates");
+        for (server, name) in [
+            (&no_fields, "capacity.nav_fields"),
+            (&no_box, "capacity.nav_field_box"),
+            (&no_work, "world.nav_work_per_tick"),
+        ] {
+            assert_eq!(server.config().navigation(), None);
+            assert_eq!(server.validate_against_actors(&steering), Ok(()), "no kind navigates");
+            assert!(
+                server.validate_navigation(navigating).is_err_and(|why| why.contains(name)),
+                "{name} is required where a kind navigates"
+            );
+        }
+
+        let sized = |field: &str, value: &str| {
+            let capacity = CAPACITY
+                .replace(
+                    r#""nav_fields": 2"#,
+                    &format!(r#""nav_fields": {}"#, if field == "fields" { value } else { "2" }),
+                )
+                .replace(
+                    r#""nav_field_box": [3, 3, 3]"#,
+                    &format!(r#""nav_field_box": {}"#, if field == "box" { value } else { "[3, 3, 3]" }),
+                );
+            let world = world(8, 64, 4, 1000).replace(
+                r#""nav_work_per_tick": 100"#,
+                &format!(r#""nav_work_per_tick": {}"#, if field == "work" { value } else { "100" }),
+            );
+            server_with(&capacity, 20, 5000, &world).is_ok()
+        };
+        assert!(
+            sized("fields", &MAX_NAV_FIELDS.to_string())
+                && !sized("fields", "0")
+                && !sized("fields", &(MAX_NAV_FIELDS + 1).to_string())
+        );
+        let side = MAX_NAV_FIELD_BOX_SIDE;
+        assert!(sized("box", &format!("[{side}, 1, {side}]")) && !sized("box", &format!("[{}, 1, 1]", side + 1)));
+        assert!(!sized("box", "[1, 0, 1]"), "a box has a place along every axis");
+        assert!(sized("work", &MAX_NAV_WORK_PER_TICK.to_string()) && !sized("work", "0"));
+        assert!(!sized("work", &(MAX_NAV_WORK_PER_TICK + 1).to_string()));
     }
 }

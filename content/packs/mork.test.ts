@@ -38,6 +38,24 @@ const habitus = {
   } | null,
 };
 
+// The body, sight and hunt of the base set's zombie, for the two kinds a course runs twice with: they differ only in
+// that the navigator routes round what the steerer stalls at.
+const pursuer = {
+  habitus: {
+    ...habitus,
+    walk_speed: 3.0,
+    ground_acceleration: 30.0,
+    air_acceleration: 4.0,
+    jump_speed: 6.0,
+    radius: 0.35,
+    reach: 1.5,
+    flight: null,
+    fly_through: null,
+  },
+  sight: { range_m: 12.0, field_of_view_deg: 120.0 },
+  hunt: { give_up_s: 5.0 },
+};
+
 export default {
   // This content pack's actors are mobs, so no dolls.json entry is permitted.
   'dolls.json': { kinds: {} as Record<string, unknown> },
@@ -101,6 +119,12 @@ export default {
         sight: { range_m: 12.0, field_of_view_deg: 360.0 },
         hunt: { give_up_s: 2.0 },
       },
+      navigator: {
+        model: 'skelly.bestiary/shambler',
+        ...pursuer,
+        navigation: { drop_limit_m: 1.5, walk_cost: 10, diagonal_cost: 14, rise_cost: 6, drop_cost: 2 },
+      },
+      steerer: { model: 'skelly.bestiary/shambler', ...pursuer },
       player: { model: 'skelly.bestiary/shambler', habitus },
     }),
     player: test('player'),

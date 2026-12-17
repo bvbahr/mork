@@ -1,6 +1,7 @@
 use super::{
-    ActorsContent, HuntContent, KindContent, KindModel, MAX_SIGHT_METRES, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M,
-    MORK_MAX_ACTOR_KINDS, SightContent, WANDER_ARRIVAL_M, WanderContent,
+    ActorsContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SIGHT_METRES,
+    MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MORK_MAX_ACTOR_KINDS, NavigationContent, SightContent, WANDER_ARRIVAL_M,
+    WanderContent,
 };
 use crate::content::{
     AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
@@ -52,6 +53,18 @@ impl HuntContent {
             return Err(format!("hunt.give_up_s {} is below one tick at {tick_hz} Hz", self.give_up_s));
         }
         Ok(())
+    }
+}
+
+impl NavigationContent {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.drop_limit_m.is_finite() && (0.0..=MAX_DROP_LIMIT_M).contains(&self.drop_limit_m)) {
+            return Err(format!("drop_limit_m {} is outside [0, {MAX_DROP_LIMIT_M}]", self.drop_limit_m));
+        }
+        between("walk_cost", self.walk_cost, 1, MAX_EDGE_COST)?;
+        between("diagonal_cost", self.diagonal_cost, 1, MAX_EDGE_COST)?;
+        between("rise_cost", self.rise_cost, 0, MAX_EDGE_COST)?;
+        between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)
     }
 }
 
@@ -126,6 +139,12 @@ impl KindContent {
         }
         if let Some(hunt) = &self.hunt {
             hunt.validate().map_err(|why| format!("hunt.{why}"))?;
+        }
+        if let Some(navigation) = &self.navigation {
+            if self.hunt.is_none() {
+                return Err("navigation requires hunt".to_owned());
+            }
+            navigation.validate().map_err(|why| format!("navigation.{why}"))?;
         }
         if let Some(wander) = &self.wander {
             wander.validate().map_err(|why| format!("wander.{why}"))?;

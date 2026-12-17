@@ -17,7 +17,9 @@ use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
-use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
+use mork_core::content::{
+    HuntTable, LightContent, LightShape, MAX_PLAYERS, MorkHabitus, MorkHabitusTable, ServerConfig, SpawnKit,
+};
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MoveInput, jump_clears_step, step, step_seconds, stepping_mode,
 };
@@ -56,6 +58,7 @@ use crate::mobs::{
     LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, WanderParams, WanderState,
     WanderStream, steer_towards,
 };
+use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::stats::{ActorsTold, HuntWord};
@@ -422,6 +425,8 @@ pub(crate) struct Sim {
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
+    /// The routes of the mobs whose kinds navigate; `None` where no kind does.
+    navigation: Option<Routes>,
     /// How the actors rank for the client being told, made afresh for each.
     interest: Interest,
     /// The records of the tick being told to a client, laid in its parts.
@@ -441,12 +446,22 @@ fn input_room(content: &ServerConfig) -> usize {
 const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
 
 impl Sim {
+    /// The navigation `content` asks for over the places residency holds, or `None` where no kind navigates.
+    pub(crate) fn nav_plan(
+        content: &ServerConfig,
+        habitus: &MorkHabitusTable,
+        hunt: &HuntTable,
+    ) -> Result<Option<Plan>, SizingError> {
+        Plan::of(content, resident_places(content), habitus, hunt)
+    }
+
     pub(crate) fn new(
         content: &ServerConfig,
         blocks: MorkBlockTable,
         worldgen: MorkWorldgen,
         spawn_kit: SpawnKit,
         store: ChunkStore,
+        navigation: Option<&Plan>,
     ) -> Self {
         let most = Follows::of(content);
         let input_room = input_room(content);
@@ -485,6 +500,7 @@ impl Sim {
                 u64::from(content.world.load_ticks),
                 blocks,
             ),
+            navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
             step_seconds: step_seconds(content.tick_hz),
@@ -493,7 +509,7 @@ impl Sim {
 
     /// The heap a sim made for `content` and kits of `kit_slots` holds, besides the struct itself,
     /// which lives in the block's owner.
-    pub(crate) fn heap_bytes(content: &ServerConfig, kit_slots: usize) -> usize {
+    pub(crate) fn heap_bytes(content: &ServerConfig, kit_slots: usize, navigation: Option<&Plan>) -> usize {
         content.capacity.players as usize * Client::bytes(Follows::of(content), input_room(content))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
@@ -512,6 +528,7 @@ impl Sim {
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
+            + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
@@ -618,12 +635,26 @@ impl Sim {
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
+        self.step_navigation(shared, tick);
         self.step_mobs(shared, tick);
         let told = (!tick_first).then(|| Datagram::of(&Message::Tick { tick }));
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, told.as_ref());
         }
         self.completed.complete(tick);
+    }
+
+    /// Gives the mobs that hold a target the routes they ask for, by the places they remember their targets at,
+    /// and publishes what navigation did, before the mobs step.
+    fn step_navigation(&mut self, shared: &Shared, tick: u64) {
+        let Some(navigation) = self.navigation.as_mut() else { return };
+        let (actors, mobs) = (&self.actors, &self.mobs);
+        navigation.tick(&self.residency, tick, |id| {
+            let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
+            let target = mobs.get(handle)?.target?;
+            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
+        });
+        shared.stats.publish_nav(navigation.stats());
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -662,9 +693,18 @@ impl Sim {
         let best = self.perceive_targets(handle, &state.position, &viewer, shared, tick);
         let tick_hz = shared.options.content.tick_hz;
         let mob = self.mobs.get_mut(handle).expect("mob exists");
-        let mut intent = if let Some((_, target, target_pos)) = best {
+        let mut intent = if let Some((dist_sq, target, target_pos)) = best {
+            // A mob that turns to another target goes by no route until routing has one for it: the route it has
+            // is for the first's places.
+            let turned = mob.target.is_some_and(|held| held.handle != target);
             mob.target = Some(Target { handle: target, last_seen: target_pos, ticks_unseen: 0 });
-            steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw)
+            let straight = steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw);
+            // A target within reach is stood before, whatever route there is.
+            if turned || dist_sq <= habitus.reach * habitus.reach {
+                straight
+            } else {
+                routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
+            }
         } else if let Some(ref mut target) = mob.target {
             if self.actors.get(target.handle).is_none() {
                 mob.target = None;
@@ -682,7 +722,8 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw)
+                    let straight = steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw);
+                    routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
                 }
             }
         } else if let Some(ref mut wander) = mob.wander {
@@ -975,6 +1016,9 @@ impl Sim {
         if let (Ok(Some(event)), Some(before)) = (edit, before) {
             shared.stats.edit_applied();
             self.residency.edited(event.pos, usize::from(event.index), event.block);
+            if let Some(navigation) = self.navigation.as_mut() {
+                navigation.edited(&self.residency, [at.x, at.y, at.z]);
+            }
             self.announce_edit(event, shared);
             if let Some(change) = self.sky.edit(at, before, block, &self.store) {
                 self.residency.tops_edited();
@@ -1676,6 +1720,23 @@ fn compute_body_light_parts(
     available
 }
 
+/// What a mob of a navigating kind steers by this tick: towards the next cell of its route, `None` where it has
+/// none, which a mob steers straight at its target by (and the case is counted), or where it stands in its route's
+/// goal.
+fn routed(
+    navigation: &mut Option<Routes>,
+    residency: &Residency,
+    kind: u8,
+    id: u16,
+    state: &ActorState,
+) -> Option<MoveInput> {
+    let routes = navigation.as_mut().filter(|routes| routes.navigates(kind))?;
+    match routes.heading(usize::from(id), &state.position, residency) {
+        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, false, state.yaw)),
+        Heading::Arrived | Heading::Lost => None,
+    }
+}
+
 /// A distance of content, in metres.
 fn metres(distance: u32) -> f32 {
     f32::from(u16::try_from(distance).expect("content bounds a distance to the world's height"))
@@ -1701,6 +1762,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     }
     sent
 }
+
+#[cfg(test)]
+mod pursuit;
 
 #[cfg(test)]
 mod restart;
@@ -2680,21 +2744,21 @@ mod tests {
 
     /// Flat stone arena around the first player's spawn so mobs and players walk unimpeded on
     /// open noon ground.
-    struct Arena {
-        shared: Arc<Shared>,
-        sim: Sim,
-        floor_y: i32,
-        centre: (i32, i32),
+    pub(super) struct Arena {
+        pub(super) shared: Arc<Shared>,
+        pub(super) sim: Sim,
+        pub(super) floor_y: i32,
+        pub(super) centre: (i32, i32),
         seed: u64,
-        tick: u64,
+        pub(super) tick: u64,
     }
 
     impl Arena {
-        fn open() -> Self {
+        pub(super) fn open() -> Self {
             Self::open_with(|_| {})
         }
 
-        fn open_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
+        pub(super) fn open_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
             let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
             customize(&mut options);
             let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
@@ -2713,7 +2777,7 @@ mod tests {
             Self { shared, sim, floor_y, centre: (cx, cz), seed, tick: 0 }
         }
 
-        fn standing_at(&self, dx: f32, dz: f32) -> ActorState {
+        pub(super) fn standing_at(&self, dx: f32, dz: f32) -> ActorState {
             self.standing_on(dx, dz, self.floor_y)
         }
 
@@ -2724,7 +2788,7 @@ mod tests {
             ActorState { position: pos, grounded: true, ..ActorState::default() }
         }
 
-        fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> ActorHandle {
+        pub(super) fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> ActorHandle {
             let kind = self.shared.options.habitus_table.player_kind();
             let handle = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
             (self.sim.clients[seat].seat, self.sim.clients[seat].actor) = (Seat::Occupied, Some(handle));
@@ -2732,10 +2796,15 @@ mod tests {
         }
 
         fn add_hunter(&mut self, dx: f32, dz: f32) -> ActorHandle {
-            let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
-            let habitus = self.shared.options.habitus_table.of(kind).expect("hunter habitus");
-            let sight = *self.shared.options.sight_table.spec(kind).expect("hunter sight");
-            let hunt = self.shared.options.hunt_table.of(kind).expect("hunter hunt");
+            self.add_mob("mork.test:hunter", dx, dz)
+        }
+
+        /// A mob of the test kind `key`, standing at `dx`, `dz` metres from the arena's centre.
+        pub(super) fn add_mob(&mut self, key: &str, dx: f32, dz: f32) -> ActorHandle {
+            let kind = test_shared().actors().kind_number(key).expect("a test kind");
+            let habitus = self.shared.options.habitus_table.of(kind).expect("the kind's habitus");
+            let sight = *self.shared.options.sight_table.spec(kind).expect("the kind's sight");
+            let hunt = self.shared.options.hunt_table.of(kind).expect("the kind's hunt");
             let state = self.standing_at(dx, dz);
             let handle = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
             let wander = self.shared.options.wander_table.of(kind).map(|w| {
@@ -2754,7 +2823,7 @@ mod tests {
             handle
         }
 
-        fn step_tick(&mut self) {
+        pub(super) fn step_tick(&mut self) {
             self.tick += 1;
             self.sim.run_tick(&self.shared, self.tick);
             for lane in &self.shared.lanes {
@@ -2771,7 +2840,7 @@ mod tests {
             }
         }
 
-        fn settle(&mut self) {
+        pub(super) fn settle(&mut self) {
             let start = self.tick;
             self.step_tick();
             while !self.sim.residency.is_settled() {
@@ -2783,7 +2852,7 @@ mod tests {
             }
         }
 
-        fn stats(&self) -> ServerStats {
+        pub(super) fn stats(&self) -> ServerStats {
             self.shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
         }
 

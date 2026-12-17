@@ -58,6 +58,13 @@ impl FieldBox {
         Some(usize::try_from(flat).expect("inside the box"))
     }
 
+    /// Whether the box holds any place of the box of places from `low` to `high`, both included.
+    pub(crate) fn meets(&self, low: ChunkPos, high: ChunkPos) -> bool {
+        let (origin, low, high) =
+            ([self.origin.x, self.origin.y, self.origin.z], [low.x, low.y, low.z], [high.x, high.y, high.z]);
+        (0..3).all(|axis| low[axis] < origin[axis] + self.extent[axis] && origin[axis] <= high[axis])
+    }
+
     pub(crate) fn chunk_at(&self, index: usize) -> ChunkPos {
         let flat = i32::try_from(index).expect("a box's places fit");
         let x = flat % self.extent[0];
@@ -127,6 +134,17 @@ impl Field {
     /// The goal the field was built for; `None` until a build has completed into it.
     pub(crate) fn goal(&self) -> Option<CellRef> {
         self.goal
+    }
+
+    /// The places the field covers; `None` until a build has completed into it.
+    pub(crate) fn area(&self) -> Option<FieldBox> {
+        self.area
+    }
+
+    /// Takes the field back to what it was before a build completed into it: no goal, no area.
+    pub(crate) fn clear(&mut self) {
+        self.area = None;
+        self.goal = None;
     }
 
     /// The cost from the cell at `level` of `column` in `chunk`; `UNREACHED` when it cannot reach the goal or
@@ -235,8 +253,15 @@ impl FieldBuild {
         (self.cost.len() + self.next.len() + self.prev.len() + self.head.len()) * size_of::<u32>()
     }
 
-    pub(crate) fn is_running(&self) -> bool {
-        matches!(self.phase, Phase::Seeding | Phase::Running)
+    /// The places the build covers; meaningful while it is running or done.
+    pub(crate) fn area(&self) -> FieldBox {
+        self.area
+    }
+
+    /// Drops the build in progress, or a finished one not yet taken.
+    pub(crate) fn cancel(&mut self) {
+        self.phase = Phase::Idle;
+        self.settling = None;
     }
 
     /// Starts building the field of `area` for `goal`, dropping a build in progress.

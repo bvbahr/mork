@@ -6,9 +6,9 @@ mod sizing;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkFlight, MorkHabitus, SharedContent};
-use mork_core::movement::{SKIN, Solids};
+use mork_core::movement::Solids;
 use mork_core::world::ChunkPos;
-use mork_core::world::coords::{EDGE, VOXEL_METRES};
+use mork_core::world::coords::EDGE;
 
 use super::{BodyClass, Cell, CellRef, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
 
@@ -157,13 +157,8 @@ pub(super) fn cost_from(field: &Field, pool: &GraphPool, grid: &Grid, x: i32, z:
     Some(field.cost(at.chunk, usize::from(at.column), level))
 }
 
-/// The anchor of a cell, as a position: where `movement::step` is asked to stand and to arrive.
+/// The anchor of a cell of the zombie's class, as a position: where `movement::step` is asked to stand and to
+/// arrive. The graph's own anchor function places it, so a test reads the lattice the graph is built on.
 pub(super) fn anchor(chunk: ChunkPos, column: usize, cell: &Cell) -> MorkPosition {
-    let edge = EDGE;
-    #[allow(clippy::cast_precision_loss, reason = "a column of a chunk")]
-    let centre = |index: usize| (index as f32 + 0.5) * VOXEL_METRES;
-    MorkPosition {
-        chunk: [chunk.x, chunk.y, chunk.z],
-        offset: [centre(column % edge), f32::from(cell.rest) * VOXEL_METRES + SKIN, centre(column / edge)],
-    }
+    super::graph::standing_at(&zombie_class(), chunk, column, cell.rest)
 }

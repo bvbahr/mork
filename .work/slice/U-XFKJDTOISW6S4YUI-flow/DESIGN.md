@@ -24,23 +24,18 @@ they run in the tick and what they cost.
   - **Anchor.** A cell is a column at a rest height: the height at which the class's box, centred at the cell's
     anchor, rests on the highest support under its whole footprint, the height a walk settles to. Its box at that
     height overlaps nothing. A column holds one cell per distinct rest height with clearance.
-  - **Off-centre anchors** (1b, first). The anchor is the column's centre where the box fits there. Where it does not,
-    the anchor is the first of a fixed list of horizontal offsets, quarter-voxel steps from the centre, nearest first,
-    within half a voxel on each axis, at which the box rests clear. So a box wider than a voxel has a cell in a
-    doorway its body fits. A generated building's door is two voxels wide (`core/src/world/worldgen.rs#Building`), and
-    zombie_1's 0.7 m box fits its 1 m opening only with its centre within 0.15 m of the boundary between the door's
-    columns, which no column centre is and a quarter-voxel offset is.
-    The offset is part of the cell: transition sweeps run from anchor to anchor, a goal place is looked up by the
-    cell whose anchor it stands nearest, and a pursuer steers to anchors. The offset list is fixed in code, so a
-    graph stays the same on every run (D-276Z5EFVMZJ73CIW). Fixed corner anchors would keep the real body with 1a's
-    4-a-column bound and no stored offset (Body for doorways, Corner anchors); on the owner's ruling for the real body
-    (STATE.md, Next), they replace this bullet and the next.
-  - **Cells per column, with offsets.** Centred boxes share one footprint, so their rests are a support and the box's
-    clearance apart (4 levels for 1.8 m, 1a's bound). Offset boxes do not: supports just left of a column at layers 0,
-    5 and 10 and just right of it at 1, 6 and 11, the column itself empty, give six clear rests (1, 2, 6, 7, 11, 12)
-    to a box shifted a quarter voxel either way. So from 1b the bound is one cell per voxel rest layer, 16 a column,
-    held by a staggered-support fixture; a tighter bound proven across offsets may replace it at freeze. Stair blocks'
-    half-layer rests reopen it in 3c.
+  - **Corner anchors** (1b; the owner ruled keep-real-body, drive-calls/2026-12-16-flow-body). A class's anchor is
+    the column's centre or its low corner, by its lattice: a box over one voxel and at most two wide (zombie_1's
+    0.7 m) takes corners, any other takes centres, decided at load from the box (`BodyClass::lattice`). A corner
+    box reads a fixed 2 x 2 columns, so a generated building's two-voxel door (`core/src/world/worldgen.rs#Building`),
+    whose middle is a voxel boundary, has a lane of cells down it, and a one-voxel gap none (Body for doorways).
+    One function places an anchor (`nav::graph::anchor`): transition sweeps run from anchor to anchor, a pursuer
+    steers to anchors, and a goal place or a pursuer's own place is looked up among the four corners of the column
+    its centre is in, nearest first, then in a fixed order (`columns_near`), preferring a cell resting at its feet's
+    layer, else the highest below, so the lookup is total for a box standing anywhere and graphs and lookups are the
+    same on every run (D-276Z5EFVMZJ73CIW).
+  - **Cells per column.** Every anchor's box has the one footprint, so rests are a support and the box's clearance
+    apart (4 levels for 1.8 m, 1a's bound), with no offset stored. Stair blocks' half-layer rests reopen it in 3c.
   - **Transition.** An edge from cell A to a cell B in one of the eight neighbouring columns is legal when the box
     swept from A's anchor to B's at quarter-voxel spacing (a stair tread's run) rests at each sample, each rise between
     samples is within step_height, every sample's box is clear at its rest height and through the lift to it (movement
@@ -48,14 +43,15 @@ they run in the tick and what they cost.
     legal only where both straight transitions round it are. Edges are **directed**: a drop is legal down and not up.
     Each sample's lift is judged from that sample's rest height before the sample, so a diagonal that would lift on
     both axes in one sample cannot add two lifts past step_height.
-  - **What is lost.** A place where the box fits at none of the listed offsets has no cell: the graph misses routes,
-    never invents them.
-- **Proved against movement** (1a, then 1b for the offsets): for zombie-sized fixtures (a floor, one-block rises and
+  - **What is lost.** A route along a lane the corners do not make: the graph misses routes, never invents them.
+    Variable off-centre anchors (Alternatives) are the fallback should a proof find one that matters.
+- **Proved against movement** (1a, then 1b for the corners): for zombie-sized fixtures (a floor, one-block rises and
   two-block walls, doorways one, two and three voxels wide, a two-voxel doorway across a chunk face, corners,
-  staircases of whole blocks in each facing, up and down, straight and turning; stair blocks in 3c), every edge the
-  builder admits is walked by `movement::step` from anchor to anchor, and every refused straight edge is not. 1a's
-  proof showed the two-voxel doorway has no cell at column centres (movement walks it off-centre); 1b's offsets give it
-  one, proved by the same fixtures.
+  staircases of whole blocks in each facing and two voxels wide, up and down, straight and turning; stair blocks in
+  3c), every edge the builder admits is walked by `movement::step` from anchor to anchor, and every refused straight
+  edge is not; and on those fixtures every place sampled where movement's box stands has a cell at one of the four
+  corners of its column at that rest. 1a's proof showed the two-voxel doorway has no cell at column centres; the
+  corners give it one, proved by the same fixtures.
 - An edge has a kind (walk, rise, drop) and an integer cost from content; a ladder edge (slice 4) and a bash edge
   (survival-loop, D-3SOHCVQ423MB7P2D) are further kinds. Corpse ground arrives as solids movement collides with
   (B-RMV4ODXLXYLFTNGH), so cells over corpses appear with no change here.
@@ -64,7 +60,7 @@ they run in the tick and what they cost.
 ### Graph storage, per residency place and class
 - One graph slot per residency place and class (`server/src/residency.rs`'s pool), built on demand when a field build
   reaches the chunk, not on hold: a player crossing a chunk edge holds 25 new chunks, and most are never routed through.
-- A cell stores its rest height, its anchor's offset (from 1b), its eight out-edges as a mask, and for each edge the
+- A cell stores its rest height, its eight out-edges as a mask, and for each edge the
   target's rest layer and chunk-layer offset (-1 to 1), so edges need no pool of their own. Edges across a chunk face
   name a cell in the neighbouring place's graph. In-edges are read as the neighbours' out-edges.
 - Code: a new `server/src/nav` module over a `Solids` reader and movement's collider queries, so its tests need no sim.
@@ -82,9 +78,9 @@ they run in the tick and what they cost.
 The owner ruled (drive-calls/2026-12-16-flow, unseen-pursuit = last-seen) that a pursuer routes to where it last saw
 the player, never to an unseen player's position, and listens to re-acquire them. So a field is keyed by a place a
 mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav::Field` already is).
-- **Goal.** A field's key is a class and a goal cell. The goal cell of a remembered place is the cell of its column,
-  or the nearest below it within the class's drop limit, whose anchor is nearest the place; a place with none has no
-  goal, and its pursuer steers (Pursuit). The lookup reads the remembered position only, never the player.
+- **Goal.** A field's key is a class and a goal cell. The goal cell of a remembered place is found among the corners
+  of its column (Cells and transitions): a cell resting at the place's layer, else the highest below it in its place,
+  else in the place under, whose anchor is nearest; a place with none has no goal, and its pursuer steers (Pursuit). The lookup reads the remembered position only, never the player.
 - **The field.** For every reachable cell of a box of places around the goal's chunk (`NavLimits.field_box`, 5 × 5 × 5
   places by default), the least route cost from that cell to the goal cell.
 - **Built backwards over directed edges**: Dijkstra from the goal cell, relaxing each cell A that has a legal edge
@@ -105,7 +101,9 @@ mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav
   3. else its goal is wanted: a fixed table per class of `capacity.actors` entries, ordered by the tick the goal was
      first wanted, then by the cell. A goal no pursuer wants any more leaves the table.
 - **Cohorts.** A build keeps the pursuers that wanted its goal when it started, and those that joined it, in a fixed
-  cohort table (`capacity.actors` entries). A pursuer leaves its cohort when it gives up or takes another target. On
+  cohort table (`capacity.actors` entries). A pursuer leaves its cohort, and drops its route, when it gives up or takes another target (the want carries the
+  target's generational handle); every cohort ends with its build, whether the build is placed, discarded or finds
+  no goal, whatever goals its members have by then. On
   completion, every member still in the cohort adopts the field, even if its goal has moved on since: the field is for
   a place that member perceived, never one another pursuer saw or heard, and the member's latest goal stays its next
   request. So a running player in sight, whose cell changes before every build finishes, still gives its pursuers a
@@ -251,24 +249,22 @@ perception, which the server judges); nothing is played back yet.
   lost them at where they coincide. Past the slots, the pool releases routes rather than grow (Placing, 4), counted;
   the counter tells whether `F` needs raising or goals need joining (Risks).
 - **Worst cases, per class:**
-  - cells per place: 256 columns × 16, one cell per voxel rest layer (Cells per column, with offsets), held by the
-    staggered-support fixture;
-  - a graph: those cells at a fixed size each (rest height, anchor offset, edge mask, each edge's target layer and
-    chunk-layer offset), edges included;
+  - cells per place: 256 columns × the class's levels (4 for 1.8 m), held by the four-floors fixture;
+  - a graph: those cells at a fixed size each (rest height, edge mask, each edge's target layer and chunk-layer
+    offset), edges included;
   - fields: `F` complete fields over the cells of one field box, and one build slab per class;
   - the build's queue: two links a cell (8 B) over the box's cells, a cell queued at most once at a time, in a ring of
     buckets one more than the class's largest edge cost, every product and sum checked at load, and the longest
-    route's cost bound taken over the 16-a-column cells;
+    route's cost bound taken over the cells of a column;
   - the wanted goals and the build's cohort: `capacity.actors` entries each;
   - the noise table (1d): one slot per seat;
   - region and portal tables (4a): stated by 4a with their bound before they are added;
   - the separation grid: `capacity.actors` entries and a fixed bucket table.
-- The footprint, restated from 1a's figures (zombie_1 as the one class, a 5 × 5 × 5 box, 1,000 places) at four times
-  the cells and a byte more a cell for the offset: about 46 KB a place's graph (46 MB), 2,048,000 B a field (16.4 MB
-  for `F` = 8), and about 6.1 MB for the build, its queue and cohort: about 69 MB a class, against 1a's 16 MB at four
-  cells a column. Measured at freeze (Risks, Footprint).
+- The footprint is 1a's (zombie_1 as the one class, a 5 × 5 × 5 box, 1,000 places): graph 10,520 B a place (10.5 MB),
+  512,000 B a field (4.1 MB for `F` = 8), the build's queue and cursor 1.5 MB: about 16 MB a class. Measured at freeze
+  (Risks, Footprint).
 - Nothing grows: a world past a bound is a mechanism limit refused at load, never a resize. A saturated legal fixture
-  (columns holding 16 cells, the staggered supports among them, every field slot full, the most classes) builds every
+  (columns holding their most cells, every field slot full, the most classes) builds every
   graph and field in the slabs. `server/tests/allocation.rs` holds steady ticks with a pack pursuing and edits landing to zero allocations.
 
 ### Where it runs in the tick, and its cost
@@ -303,8 +299,14 @@ perception, which the server judges); nothing is played back yet.
 - Following a field for a place another pursuer saw: knowledge the pursuer never perceived (the owner's ruling).
 - Narrowing navigation's box to fit two-voxel doors: invents routes the body cannot take. Widening the generated
   doors, or narrowing zombie_1: fixes one generator and leaves openings players build unrouted, or changes the body
-  everywhere; both are the owner's, and off-centre anchors need neither. A narrower body, as a pill or a box, and
+  everywhere; both are the owner's, and corner anchors need neither. A narrower body, as a pill or a box, and
   navigation's clearance alone are weighed in Body for doorways below.
+- Variable off-centre anchors: the anchor is the column's centre where the box fits there, else the first of a fixed
+  list of quarter-voxel offsets that fits. It routes every place the box fits, at the price of 16 cells a column (a
+  staggered-support fixture of supports just left and right of a column gives six clear rests to a shifted box, and
+  an offset byte), about four times the memory of corner anchors (69 MB a class against 16), a collider query a
+  candidate offset, and a lookup by nearest anchor. Not built: the corner lattice reaches every place the box
+  stands (the standing-completeness test), so this is the fallback if a proof finds a route that only an offset admits.
 - Hearing over the region graph now: D-ZCXI4AUT53R6AEKI's attenuation needs 4a's regions and tuning beyond the rung;
   a straight-line radius is the least that re-acquires, and the rule it is read through is the one later replaced.
 - A wandering mob ignoring noises: the owner chose that noise wakes it (wander-hears = yes-now).
@@ -330,7 +332,8 @@ perception, which the server judges); nothing is played back yet.
 ### Body for doorways
 The owner asked (drive-calls/2026-12-16-flow-1b, tracer-length): "what if we'd compute collision based on a pill
 that's small enough for 2 voxel wide doorways?" Weighed here against keeping the real body, with variable
-off-centre anchors or fixed corner anchors; the call is STATE.md's Next.
+off-centre anchors or fixed corner anchors. The owner ruled keep-real-body (drive-calls/2026-12-16-flow-body): the
+real body with corner anchors, built in 1b; the rest is the weighing that led there.
 - **The geometry.** A voxel is 0.5 m, so a generated door (`core/src/world/worldgen.rs#Building`) is 1.0 m wide, its
   column centres 0.25 m and 0.75 m from a jamb, its middle on the voxel boundary at 0.5 m. zombie_1's box is 0.7 m
   (`content/packs/mork.bestiary.ts`, radius 0.35) and fits with its centre in 0.35 to 0.65 m, which holds no column
@@ -410,18 +413,16 @@ off-centre anchors or fixed corner anchors; the call is STATE.md's Next.
     sampled place where movement's box stands has a cell at one of its column's four corners at that rest. No fixture
     is known to fail; a route that only a variable offset admits, if the proof finds one, is the case for keeping
     offsets.
-- **(d) Cost.** Variable off-centre anchors: about two of 1b's six to seven days; 16 cells a column; about 69 MB a
-  class. Corner anchors, the real body: about one day (the lattice choice, the four-corner lookup, the re-baselined
-  fixtures and the completeness test), so 1b about five to six days and the tracer about ten; 4 cells a column; about
-  16 MB a class. A narrower box (0.4 m) as the sim's body: about half a day (content, the two flipped tests, a play
-  check of clipping), so 1b about four and a half to five and a half days and the tracer about nine and a half; with
-  a body at most a voxel wide a centred footprint is one column, so the same 4 cells a column and about 16 MB a class.
-  A pill collider of 0.4 m: the narrower box's game effect and bounds, at about six to eight days more with its
+- **(d) Cost**, by relative effort, the corner anchors as 1. Variable off-centre anchors: about twice that, with 16
+  cells a column and about 69 MB a class. Corner anchors, the real body: the lattice choice, the four-corner lookup,
+  the re-baselined fixtures and the completeness test; 4 cells a column; about 16 MB a class. A narrower box (0.4 m)
+  as the sim's body: about half that (content, the two flipped tests, a play check of clipping); with a body at most
+  a voxel wide a centred footprint is one column, so the same 4 cells a column and about 16 MB a class. A pill
+  collider of 0.4 m: the narrower box's game effect and bounds, at several times the corner anchors' effort with its
   review, in movement code slice/ramps also changes.
 - **Conclusion.** A pill buys nothing over a box of its width at a straight voxel doorway; the width decides, and any
   width that stands at a door's column centre opens every one-voxel gap. Corner anchors keep the real body, one-voxel
-  gaps closed and 1a's bound and memory, for about half a day more than narrowing, so the choice left is a game one:
-  the real body, or a narrower zombie that passes one-voxel gaps.
+  gaps closed and 1a's bound and memory, for a little more than narrowing; the owner chose the real body.
 
 ## Risks & open questions
 - **The tick is already over budget with hunters.** Told's unchanged-sender baseline was 13,951 µs p99 with 32
@@ -443,12 +444,11 @@ off-centre anchors or fixed corner anchors; the call is STATE.md's Next.
   it to a heard noise (the owner, drive-calls/2026-12-16-flow-1b, memory-clock = from-perception: counting from
   arrival would keep a zombie with no route searching without end). The courses are laid within it, and the value
   is tuned in play.
-- **Off-centre anchors cost proof work.** Each offset tried is a collider query, and a doorway cell's transitions
-  sweep from an off-centre anchor; 1a's fixtures, the slab bound (now 16 a column) and the transition count are
-  re-proved in 1b.
+- **A lattice may miss a route.** The corner lattice has a cell at every place the box stands on the fixtures
+  (the standing-completeness test), but a lane it does not make is a route lost. The fallback is variable
+  off-centre anchors (Alternatives), taken up if a proof finds a route only an offset admits.
 - **Slice/ramps** changes the same two places; the contracts above are agreed first, and the lead orders flow's 3a and
   3b against ramps' tasks 3 and 4.
-- **Footprint.** Sixteen cells a column quadruples 1a's slabs to about 69 MB a class (Sizing), most of it graphs for
-  every resident place. Corner anchors keep 1a's 4 a column and about 16 MB (Body for doorways). Otherwise the
-  figure at freeze decides among the remedies, each its own proof: a tighter cell bound
-  proven across offsets, fewer graph slots than places recycled by use, or a narrower cost type.
+- **Footprint.** Corner anchors keep 1a's 4 cells a column and about 16 MB a class (Sizing), most of it graphs for
+  every resident place. The figure at freeze decides among the remedies, each its own proof: fewer graph slots than
+  places recycled by use, or a narrower cost type.

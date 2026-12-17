@@ -669,6 +669,22 @@ impl Residency {
     }
 }
 
+impl crate::nav::Places for Residency {
+    fn slot(&self, chunk: ChunkPos) -> Option<usize> {
+        chunk.in_world().then(|| self.index.get(chunk)).flatten().map(|at| at as usize)
+    }
+}
+
+impl crate::nav::Held for Residency {
+    fn places(&self) -> usize {
+        self.places.len()
+    }
+
+    fn chunk_at(&self, place: usize) -> Option<ChunkPos> {
+        self.places[place].pos
+    }
+}
+
 impl Solids for Residency {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         // The world's edge and what is not held both stop an actor.

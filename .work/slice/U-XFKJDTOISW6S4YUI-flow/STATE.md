@@ -27,7 +27,7 @@ rather than gathers, so it is played as soon as the first pursuer paths.
 ## Scope
 In:
 - navigation's three layers but bashing (D-ZCXI4AUT53R6AEKI): a walkability graph per held chunk and body class with
-  regions and portals and off-centre anchors, a flow field per remembered goal place and body class from a bounded
+  regions and portals and corner anchors, a flow field per remembered goal place and body class from a bounded
   pool, local steering with soft separation;
 - the kind's optional `navigation` entry that selects it (D-SAINYWY2CZTTDPCV), zombie_1 taking it;
 - the hunt's knowledge of a player it has lost from sight: where it last saw or heard them, never where an unseen
@@ -76,52 +76,21 @@ Out:
 - **Runs, named up front** (one serial queue on the reference machine): `mise run deploy U-XFKJDTOISW6S4YUI
   scenario-world` after step 1b and after step 4b. No frame run: stair blocks add a few quads where content places
   them, and the frame budget is not in question unless a run says otherwise.
-- **Appetite:** the slice, ten tasks (PLAN.md), about four weeks of the frontier slot; its tracer, steps 1a to 1c,
-  about eleven working days (1a three and its review's fix round one; 1b six to seven, of which off-centre anchors,
-  their proof and the 16-a-column bound about two, and goal-keyed slots with cohorts and placing about one over
-  seat-keyed fields; 1c one). Hearing, 1d, about three and a half, after the tracer's play: two and a half to
-  re-acquire, one more for a wandering mob woken by noise. Past either, the lead re-scopes rather than extends.
-  Off-centre anchors and the pool's progress rules are the tracer's growth past its first seven days. Corner anchors
-  would make 1b about five to six days and the tracer about ten, a 0.4 m body about nine and a half (DESIGN.md, Body
-  for doorways); which, and whether to accept it, is the owner's open call (Next).
+- **Appetite**, by relative effort and no dates (the owner's preference): the slice is ten tasks (PLAN.md). The
+  tracer, steps 1a to 1c, is about four 1a's: 1a one and its review's fix round a third; 1b about two, of which the
+  corner anchors, their proof and the lookup are about a third, and goal-keyed slots with cohorts and placing about
+  a third over seat-keyed fields; 1c a third. Hearing, 1d, is about one 1a, after the tracer's play, of which waking
+  a wandering mob is a third. Past either, the lead re-scopes rather than extends. The owner chose the real body
+  with corner anchors (body-for-doorways = keep-real-body), the middle option of DESIGN.md's Body for doorways:
+  narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-1a's review (fix first) is being fixed by its coder. Then 1b, revised for the owner's rulings
-(drive-calls/2026-12-16-flow; DESIGN.md and PLAN.md): stairs from content only, a player's place of a stair refused;
-fields keyed by a remembered goal place from a bounded pool per class (`capacity.nav_fields`); and first in 1b,
-off-centre anchors, so the generated buildings' two-voxel doors keep zombie_1's real box and have a route (the lead's
-engineering call on the 1a review's doorway finding). Hearing, to re-acquire and to wake, is 1d, after the tracer's play. The
-plan's review (r1, fix first) is folded in: the pool's progress rules, cohort adoption, the 16-a-column bound, hearing
-from the target only, and the hearing course. The owner answered drive-calls/2026-12-16-flow-1b: memory counts from the last sight or noise
-(memory-clock = from-perception); the milestone's criterion 2 took the proposed wording (milestone-wording = adopt);
-a wandering zombie that hears a player hunts them, in 1d (wander-hears = yes-now; DESIGN.md, Hearing; PLAN.md, 1d);
-and instead of the tracer's length the owner asked whether a pill small enough for two-voxel doorways could replace
-the anchors (DESIGN.md, Body for doorways). The plan review of that answer proposed fixed corner anchors, which keep
-the real body with 1a's 4 cells a column. 1b's anchors wait for the first call below, the rest of 1b does not: on
-keep-real-body the lead revises DESIGN.md's cells and sizing and PLAN.md's 1b to corner anchors; on narrow-body it
-revises them to a 0.4 m zombie_1 with centred anchors.
-
-Owner calls, on the next sheet (recommendation first):
-1. **body-for-doorways.** zombie_1 follows a player through the generated two-voxel doors either with its real
-   0.7 m body, anchored at voxel corners, or with a body narrow enough to stand at a column centre there: at most one
-   voxel (0.5 m) wide, which also passes every one-voxel gap, where players (0.6 m) cannot. A pill fits a straight
-   door exactly where a box of its width does, so a narrower body stays a box. Each option carries the tracer's
-   appetite (1a to 1c); choosing one accepts it.
-   - **keep-real-body** (recommended): corner anchors; one-voxel gaps stay closed to zombies; 4 cells a column,
-     about 16 MB a class; 1b about five to six days, the tracer about ten working days, the slice about four weeks.
-   - **narrow-body-0.4**: zombie_1's collider narrowed to 0.4 m, a box; one-voxel gaps open to zombies; its centre
-     comes 0.15 m closer to walls, so its mesh may clip (a play check); 4 cells a column, about 16 MB a class; 1b about
-     four and a half to five and a half days, the tracer about nine and a half, the slice about four weeks.
-   - **re-scope**: neither appetite; the lead brings a narrower tracer to the next sheet.
-
-   Rejected, not offered: a capsule collider (the narrower box's effect at six to eight days more), and a narrow
-   clearance for navigation alone while the sim keeps the 0.7 m box (the graph would offer every one-voxel gap, which
-   the body never passes and steering cannot recover).
-2. **wording-woken.** The adopted criterion 2 speaks of "a pursuer that has seen a player", which no longer covers
-   one woken by noise. Replace its second and third sentences (horde STATE.md, criterion 2, after "Scenario tests show
-   pursuers reach a player where a steering-only control fails.", which stays) with: "A pursuer that has seen or heard
-   a player routes to where it last saw or heard them, never to an unperceived player position. It acquires and
-   re-acquires them by sight or by hearing their actions." Recommended: yes; the rest stays as adopted.
+1b is built on the owner's ruling of the body (drive-calls/2026-12-16-flow-body, body-for-doorways =
+keep-real-body): zombie_1 keeps its 0.7 m box and the anchors are voxel corners (DESIGN.md and PLAN.md revised; the
+variable off-centre anchors are Alternatives' fallback, taken up only if a proof finds a route that only they admit).
+What 1b still owes: the scenario-world run on the reference machine, the lead's review and the merge. Then 1c, the
+tracer's demo, which the owner plays.
+Hearing, to re-acquire and to wake, is 1d, after the tracer's play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -165,6 +134,36 @@ after astra's review round, which fixed the queue ring, the diagonal's lift, siz
   resident): graph 10,520 B a place (10.5 MB in all); a field 512,000 B (4.1 MB for 8); the build's queue and cursor
   1,536,104 B; 16.2 MB together.
 
+Step 1b, corner anchors (the graph proof's window and fixtures as 1a's; `cargo nextest run -p mork-server --lib
+nav::tests::proof`, 11 tests; this supersedes the centre-anchor figures above wherever they differ):
+- A box of 0.7 m takes the corner lattice (`BodyClass::lattice`), and every admitted edge is walked by `movement::step`
+  from anchor to anchor on every fixture: floor 3200 admitted; doorways 1, 2 and 3 wide 2960, 2948 and 2960 admitted
+  (40, 42, 40 refused); pillar 3152 (8); inside corner 2952 (40); staircases 1 wide 3124, 2 wide 3118 and, with
+  two-voxel treads, 3070, 3 wide 3112 and 3064; the turning staircase 3052; the drop fixtures as before; the chunk
+  face and layer fixture 3200, 60 rises and 60 drops; the corner that would lift twice 3178 (6 refused). Nothing
+  found a route only a variable offset admits.
+- Doorways: a gap of one voxel has no cell on the floor at the wall's two columns, a gap of two one lane (z column 15)
+  and a gap of three two (15 and 16), none beside them; the graph walks east through the gap of two from x = 14 to 16,
+  and movement walks it.
+- Standing completeness: on a floor, a rise, a pillar, an inside corner, doorways of one, two and three and a
+  staircase two wide, every place sampled on an eighth of a metre (voxels 8 to 24, rests 4 to 11) where movement's
+  box stands, 3493 to 4096 places a fixture, has a cell at that rest at one of the four corners of its column.
+- Pursuit on the Arena (`server/src/sim/pursuit.rs`, 20 tests): navigator against steerer on a wall course with a
+  doorway three and two voxels wide, each the same ticks twice with the arrival required; last-seen place and
+  forgetting; shared and distinct fields; cohort adoption; a moving player (each completed build adopted in its tick,
+  the mob closing on the player between adoptions); one slot with two goals (the holder alternates at least four
+  times, each hand-over a counted release); a goal outside the held places; place reuse; an edit above a built cell on
+  the layer under a chunk boundary (its graph and the layer's rebuilt, the field rebuilt); and the review's policy
+  cases: a target switch during a build and with a route held, an edit ending a build while another pursuer's goal
+  has moved and a third waits, goals all changing at once with the wanted table nearly full, and a dirty sole slot
+  rebuilt for its follower before the goal it moved to.
+- Allocation (`server/tests/allocation.rs`): the crowd window asserts a field complete before it and a route held
+  across it (the crowd's slots in use, the oldest route's age growing); the hunt lifecycle window, round the corner
+  wall, holds a navigating hunter beside the non-navigating one and asserts that its fields were started, completed
+  and adopted inside the window. The sim and generation threads allocate nothing across both. The world scenario's
+  hunt and horde phases spawn the navigating kind and report `nav.work_per_tick`, fields built, routes taken and
+  released, mob-ticks steered without a route and the oldest route; the reference run is owed.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -174,7 +173,7 @@ after astra's review round, which fixed the queue ring, the diagonal's lift, siz
 -->
 - [ ] decision: navigation's shape: graphs per held chunk and body class built on demand from movement's own box, directed edges, regions and portals, cell fields per remembered goal place and class, shared by the pursuers of one goal from a bounded pool of slots per class, built backwards from a goal snapshot in a build slab under a per-tick work budget and adopted by the build's cohort (DESIGN.md)
 - [ ] decision: a stair block is four palette ids, one per facing, expanded at load; movement reads voxel shapes, not solidity (DESIGN.md)
-- [ ] decision: the generated buildings' doors are two voxels wide (`core/src/world/worldgen.rs`), and movement walks them off-centre, but the graph's anchors are column centres where the 0.7 m box needs three clear columns, so the graph has no cell in the door and no route through it. 1a's soundness holds (the graph misses routes, never invents them). Proof: `movement_passes_a_gap_of_two_voxels_that_the_graph_has_no_cell_in`. Off-centre anchors are 1b's first piece, as astra recommends, keeping the real collider and the generated doors (a player-built opening of two is as routable as a generated one): a deterministic horizontal offset for a constrained anchor, used in transition sweeps, goal lookup and steering, with the slab bound and the movement fixtures re-proved, and a two-voxel doorway across a chunk face. Widening doors or changing the body is the owner's call
+- [ ] decision: the generated buildings' doors are two voxels wide (`core/src/world/worldgen.rs`), and movement walks them off-centre, but the graph's anchors are column centres where the 0.7 m box needs three clear columns, so 1a's graph had no cell in the door and no route through it (1a's soundness held: the graph misses routes, never invents them). The owner ruled the real body kept (body-for-doorways = keep-real-body), and 1b anchors a 0.7 m class's cells at voxel corners, so a two-voxel gap has a lane of cells, a one-voxel gap none, and every place the box stands has a cell at one of the four corners of its column (a test over eight fixtures): 4 cells a column, no stored offset. Variable off-centre anchors stay the fallback should a proof find a route only they admit
 - [ ] learning: nav names no seat: `NavLimits.fields` sizes the per-class field pool, whose policy 1b sets
 - [ ] learning: the bucket queue is an intrusive doubly linked list per cost bucket (next and prev per cell, 8 B), not the design's 8 entries a cell; a ring of `max_edge_cost + 1` buckets, where the dearest edge is the dearer of a straight and a diagonal step plus the dearer of a rise and a drop (zero steps are refused at load)
 - [ ] learning: an edge stores the target's rest layer and chunk-layer offset (-1..=1), not a level index; a cell hangs over a ledge where its footprint rests on the highest support under the 3 x 3 columns
@@ -191,7 +190,11 @@ after astra's review round, which fixed the queue ring, the diagonal's lift, siz
 - 2026-12-16 1a review round 1 fixed: queue ring, diagonal lift, sizing overflow, cross-layer movement proof, moving-goal and saturation tests
 - 2026-12-16 the owner answered drive-calls/2026-12-16-flow: player-stairs content-only; unseen-pursuit last-seen, with 'but it will listen (and in future: use other senses like smell) to re-acquire'
 - 2026-12-16 planning pass for the rulings and 1a's review: fields keyed by remembered goal places from a bounded pool per class; off-centre anchors first in 1b (doorway, the lead's call); hearing to re-acquire as step 1d; a player's place of a stair refused; appetite re-estimated
-- 2026-12-16 the owner answered drive-calls/2026-12-16-flow-1b: memory-clock from-perception; milestone-wording adopt; wander-hears yes-now (1d revised, about three and a half days); tracer-length unanswered, asking instead about a pill body for two-voxel doorways (DESIGN.md, Body for doorways; two calls in Next)
+- 2026-12-16 the owner answered drive-calls/2026-12-16-flow-1b: memory-clock from-perception; milestone-wording adopt; wander-hears yes-now (1d revised); tracer-length unanswered, asking instead about a pill body for two-voxel doorways (DESIGN.md, Body for doorways; two calls in Next)
 - 2026-12-16 the plan review of the answers (fix first) taken: corner anchors weighed and recommended for the real body, the waking test measured from the last heard tick, the sheet's options carrying the tracer's appetite
 - 2026-12-16 step 1a merged at cfcb0db3; the body sheet is drive-calls/2026-12-16-flow-body (the lead raised it after the fix round's verification approved)
+- 2026-12-17 step 1b begun (all but anchors): the navigation content entry, capacity.nav_fields and nav_field_box, world.nav_work_per_tick, and the navigator and steerer test kinds
+- 2026-12-17 the owner answered body-for-doorways = keep-real-body; corner anchors built in 1b (DESIGN.md and PLAN.md revised, the nav fixtures re-baselined, the standing-completeness test added); the owner prefers no time estimates, so appetite is relative effort
+- 2026-12-17 the horde milestone's criterion 2 already carries the wording wanted for a pursuer that has heard a player (sight or hearing, "where it last saw or heard them"), so that owner call is applied and dropped from Next
+- 2026-12-17 1b review round 1 (fix first) taken: the target's handle carried through the want (a mob that turns to another starts over), a build's cohort ending with the build whatever its members' goals, the wanted table compacted before new goals come in and a full table an invariant failure, a followed dirty slot scheduled by when it went dirty whatever its followers' goals; the allocation window's navigator, the pursuit tests' claims
 - 2026-12-17 the owner answered drive-calls/2026-12-16-flow-body: body-for-doorways keep-real-body (corner anchors, now in 1b's scope); wording-woken as 'sensed a player ... where it last sensed them'; and no time estimates to the owner, relative effort between choices where it helps

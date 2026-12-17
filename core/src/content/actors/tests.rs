@@ -274,7 +274,84 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
     assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
     assert_eq!(hunter.wander, None);
-    assert_eq!(test.actors().hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
+    assert_eq!(
+        test.actors().hunting_kind(),
+        Err(vec!["mork.test:hunter", "mork.test:navigator", "mork.test:steerer"]),
+        "the test set's courses run on a navigator and a steerer beside its hunter"
+    );
+    assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
+}
+
+#[test]
+fn the_test_set_s_two_course_kinds_differ_only_in_that_one_navigates() {
+    let test = test_shared();
+    let (navigator, steerer) = (&test.actors().kinds["mork.test:navigator"], &test.actors().kinds["mork.test:steerer"]);
+    let base_set = base_shared();
+    let (base, zombie) = (base_set.actors(), &base_set.actors().kinds["mork.bestiary:zombie_1"]);
+    assert!(navigator.navigation.is_some() && steerer.navigation.is_none());
+    for kind in [navigator, steerer] {
+        assert_eq!(kind.sight, zombie.sight);
+        assert_eq!(kind.hunt, zombie.hunt);
+        assert_eq!(kind.habitus.walk_speed, zombie.habitus.walk_speed);
+        assert_eq!(kind.habitus.radius, zombie.habitus.radius);
+        assert_eq!(kind.habitus.step_height, zombie.habitus.step_height);
+    }
+    assert_eq!(navigator.navigation, zombie.navigation, "both route by the same values");
+    assert_eq!(base.navigating_kind(), base.kind_number("mork.bestiary:zombie_1").ok_or(vec![]));
+    let navigation = test.actors().hunt_table();
+    assert_eq!(
+        navigation.navigation(test.actors().kind_number("mork.test:navigator").expect("navigator")),
+        navigator.navigation
+    );
+    assert_eq!(navigation.navigation(test.actors().kind_number("mork.test:steerer").expect("steerer")), None);
+}
+
+#[test]
+fn navigation_requires_hunt_and_its_values_are_bounded() {
+    let kind = |navigation: serde_json::Value, hunting: bool| {
+        let mut mob = serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            "navigation": navigation,
+        });
+        if hunting {
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0 });
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": { "model": "p/m", "habitus": habitus(5.0) }, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "drop_limit_m": 1.5, "walk_cost": 10, "diagonal_cost": 14, "rise_cost": 6, "drop_cost": 2 });
+    assert!(kind(fine.clone(), true).is_ok());
+    assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("navigation requires hunt")));
+    let bad = |name: &str, value: serde_json::Value| {
+        let mut changed = fine.clone();
+        changed[name] = value;
+        kind(changed, true)
+    };
+    for (name, value) in [
+        ("drop_limit_m", serde_json::json!(-0.5)),
+        ("drop_limit_m", serde_json::json!(MAX_DROP_LIMIT_M + 0.5)),
+        ("walk_cost", serde_json::json!(0)),
+        ("diagonal_cost", serde_json::json!(0)),
+        ("walk_cost", serde_json::json!(MAX_EDGE_COST + 1)),
+        ("rise_cost", serde_json::json!(MAX_EDGE_COST + 1)),
+        ("drop_cost", serde_json::json!(MAX_EDGE_COST + 1)),
+    ] {
+        assert!(bad(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
+    }
+    assert!(bad("rise_cost", serde_json::json!(0)).is_ok(), "a rise may cost nothing more");
+    assert!(bad("drop_limit_m", serde_json::json!(0.0)).is_ok(), "a body may be kept from dropping at all");
+    let mut unknown = fine;
+    unknown["jump_cost"] = serde_json::json!(3);
+    assert!(kind(unknown, true).is_err(), "an entry states only what a graph reads");
 }
 
 #[test]
@@ -382,19 +459,20 @@ fn wander_bounds_and_player_prohibition_are_validated() {
 
 #[test]
 fn a_content_without_one_hunting_kind_names_the_kinds_that_hunt() {
-    let test = test_shared();
-    let hunter = test.actors().kinds["mork.test:hunter"].clone();
+    let base_set = base_shared();
+    let base = base_set.actors();
+    let zombie = base.kinds["mork.bestiary:zombie_1"].clone();
 
-    let mut none = test.actors().clone();
+    let mut none = base.clone();
     none.kinds.values_mut().for_each(|kind| kind.hunt = None);
     assert_eq!(none.hunting_kind(), Err(vec![]));
 
-    let mut two = test.actors().clone();
-    let other = two.kinds.keys().find(|key| key.as_str() != "mork.test:hunter").expect("another kind").clone();
+    let mut two = base.clone();
+    let other = two.kinds.keys().find(|key| key.as_str() != "mork.bestiary:zombie_1").expect("another kind").clone();
     let other_kind = two.kinds.get_mut(&other).expect("the other kind");
-    other_kind.sight = hunter.sight;
-    other_kind.hunt = hunter.hunt;
-    let mut named = vec!["mork.test:hunter", other.as_str()];
+    other_kind.sight = zombie.sight;
+    other_kind.hunt = zombie.hunt;
+    let mut named = vec!["mork.bestiary:zombie_1", other.as_str()];
     named.sort_unstable();
     assert_eq!(two.hunting_kind(), Err(named));
 }

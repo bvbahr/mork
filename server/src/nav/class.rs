@@ -18,6 +18,17 @@ pub(crate) struct EdgeCosts {
     pub drop: u16,
 }
 
+/// Where in a voxel column a cell of a class is anchored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lattice {
+    /// At the column's centre: a box at most a voxel wide reads one column an axis, one over two and at most
+    /// three reads three.
+    Centre,
+    /// At the column's low corner, a voxel corner: a box over a voxel and at most two wide reads two columns an
+    /// axis there, wherever it stands, so a two-voxel doorway, whose middle is a voxel boundary, has cells in it.
+    Corner,
+}
+
 /// A body a graph is built for: movement's box and step, how far a route may drop, and what its edges cost.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BodyClass {
@@ -37,6 +48,13 @@ impl BodyClass {
             && a.step_height.to_bits() == b.step_height.to_bits()
             && self.drop_limit_m.to_bits() == other.drop_limit_m.to_bits()
             && self.costs == other.costs
+    }
+
+    /// The lattice the class's cells are anchored on, decided from its box alone so that a graph is the same on
+    /// every run (D-276Z5EFVMZJ73CIW): corners for a box over one voxel and at most two wide.
+    pub(crate) fn lattice(&self) -> Lattice {
+        let width = 2.0 * self.habitus.radius;
+        if width > VOXEL_METRES && width <= 2.0 * VOXEL_METRES { Lattice::Corner } else { Lattice::Centre }
     }
 
     /// The voxel layers the box is tall.

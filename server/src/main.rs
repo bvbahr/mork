@@ -228,7 +228,16 @@ fn main() -> ExitCode {
         shared.payload().len()
     );
     println!("devtools grant {}", options.content.devtools.grant.word());
-    println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
+    println!(
+        "block {} bytes",
+        mork_server::block_bytes(
+            &options.content,
+            &options.habitus_table,
+            &options.hunt_table,
+            &options.spawn_kit,
+            shared.payload().len()
+        )
+    );
     let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
         Ok(server) => server,
         Err(error) => {

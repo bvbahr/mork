@@ -53,6 +53,40 @@ impl HuntWord {
     }
 }
 
+/// What navigation has done, summed over its body classes: counts since the server started, and gauges as of the
+/// last tick. All zero where no kind navigates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NavStats {
+    /// Work units spent on graphs and field builds.
+    pub work_units: u64,
+    /// Graphs of places an edit or a neighbour's arrival had made stale, rebuilt.
+    pub graphs_rebuilt: u64,
+    /// Field builds started, finished (taken into a slot), restarted by a change under them, and discarded
+    /// finished with no pursuer left to follow them.
+    pub builds_started: u64,
+    pub builds_completed: u64,
+    pub builds_restarted: u64,
+    pub builds_discarded: u64,
+    /// Builds whose goal was no cell of its place's graph when the build started or was restarted.
+    pub builds_without_goal: u64,
+    /// Routes a pursuer took by adopting a completed build, and by following a slot already complete.
+    pub routes_adopted: u64,
+    pub routes_shared: u64,
+    /// Routes a pursuer lost because a completed build took the slot it followed, with every slot taken.
+    pub routes_released_by_saturation: u64,
+    /// Slots whose last follower moved on, discarding the field.
+    pub slots_released: u64,
+    /// Ticks a pursuer that wanted a route steered straight instead, for want of a route, a cell or an edge.
+    pub pursuits_without_route: u64,
+    /// Of those, the ticks a route's next edge was not in the graph any more.
+    pub pursuits_off_graph: u64,
+    /// Gauges: slots holding a complete field, goals waiting for a build, and the longest a pursuer has
+    /// followed its route, in ticks.
+    pub slots_in_use: u32,
+    pub wanted_goals: u32,
+    pub oldest_route_ticks: u64,
+}
+
 /// What the connections that have ended carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EndedTraffic {
@@ -167,6 +201,8 @@ pub struct ServerStats {
     /// target already had (`HuntWord::perception_lights` counts both).
     pub world_light_floods: u64,
     pub world_light_reuses: u64,
+    /// What navigation did, as of the last tick.
+    pub nav: NavStats,
     /// The actors within a client's interest, and those in its told set, added up over every tick the sim told a
     /// client of its actors, which are `actors_client_ticks`: the datagrams those ticks took are `actors_parts`.
     pub actors_in_interest: u64,
@@ -239,6 +275,29 @@ impl ServerStats {
     /// The mobs' stepping and the actors told, as the stop's lines give them.
     fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "mobs: hunting {} stalled {} mob-ticks", self.mobs_hunting, self.mobs_stalled)?;
+        let nav = &self.nav;
+        writeln!(
+            f,
+            "nav: work {} graphs rebuilt {} builds started {} completed {} restarted {} discarded {} no-goal {}; \
+             routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
+             pursuits without a route {} (edge gone {})",
+            nav.work_units,
+            nav.graphs_rebuilt,
+            nav.builds_started,
+            nav.builds_completed,
+            nav.builds_restarted,
+            nav.builds_discarded,
+            nav.builds_without_goal,
+            nav.routes_adopted,
+            nav.routes_shared,
+            nav.routes_released_by_saturation,
+            nav.slots_in_use,
+            nav.slots_released,
+            nav.wanted_goals,
+            nav.oldest_route_ticks,
+            nav.pursuits_without_route,
+            nav.pursuits_off_graph,
+        )?;
         writeln!(
             f,
             "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {}",
@@ -305,6 +364,7 @@ pub(crate) struct Counters {
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
+    nav: Mutex<NavStats>,
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
@@ -371,6 +431,7 @@ impl Default for Counters {
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
+            nav: Mutex::default(),
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
@@ -494,6 +555,11 @@ impl Counters {
 
     pub(crate) fn publish_hunt(&self, word: HuntWord) {
         self.hunt_word.store(word.pack(), Relaxed);
+    }
+
+    /// Publishes what navigation has done as of this tick's end.
+    pub(crate) fn publish_nav(&self, stats: NavStats) {
+        *self.nav.lock().unwrap_or_else(PoisonError::into_inner) = stats;
     }
 
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
@@ -660,6 +726,7 @@ impl Counters {
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),
+            nav: *self.nav.lock().unwrap_or_else(PoisonError::into_inner),
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,
