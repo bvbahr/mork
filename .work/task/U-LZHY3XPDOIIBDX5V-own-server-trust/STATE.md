@@ -1,0 +1,64 @@
+---
+phase: execute
+parent: U-EX6NCONVBB2LK22F
+owner:
+  - BR
+  - claude (agent2)
+created: 2026-12-17
+success_criteria:
+  - '`mise run run` asks once at most, or never, for the server its own harness started'
+  - A server the player did not start still asks, and a changed key at a pinned address is still refused
+---
+
+# task/own-server-trust
+
+## Purpose
+Whoever starts a server, the harness's play today and the client's single-player launcher later, knows its key and
+vouches for it, so the player is not asked to trust their own server.
+
+## Scope
+In: the client takes the key its launcher vouches for (`--trust-key <fingerprint>`), carried through the C API's
+config to the core's trust judgement; a join to an address with no pin whose server offers that key is trusted for the
+session without asking and without pinning, since a child's loopback port changes each run; `harness run play` passes
+the key its server logs.
+Out: the client starting its own server (single-player, survival-loop); trusting any key at a pinned address.
+
+## Context & constraints
+- D-PGXHPDFUMPM7NPDX: trust on first use, pinned per address; a changed key is refused, never accepted from the prompt.
+  A pin judges before the vouch: a pinned address whose key differs is still refused.
+- D-B55FU43Y54ZJ5EEM: single-player runs the server as a child on loopback; the vouch is what that launcher will pass.
+- window_ui's trust phases (`tools/harness/src/run/window_ui.rs`) keep checking the prompt for a server not vouched for.
+- Suite at budget (151 of 151 s): extend existing tests, no new server or scenario.
+
+### Origin
+Promoted from backlog: B-BBB26RYES4MQHNOY Joining one's own server never asks to trust its key
+
+### Why
+The owner presses "Trust" at every `mise run run`: play starts its server on a random loopback port (`tools/harness/src/run/play.rs`, `listen: "127.0.0.1:0"`) and the client pins a key per address (`core/src/folders.rs`), so each run is a new address. A player's own server, started by their own client or harness, should be trusted without asking; single-player runs the server as a child on loopback (D-B55FU43Y54ZJ5EEM).
+
+### Done-when
+- `mise run run` asks once at most, or never, for the server its own harness started
+- A server the player did not start still asks, and a changed key at a pinned address is still refused
+
+### Notes
+- The owner works on it from the agent2 session (2026-12-17); plan on the shelf, handoff/2026-12-17-agent2-plan.md
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-17 initialized
+- 2026-12-17 phase initialize → execute
