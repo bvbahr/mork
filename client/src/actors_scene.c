@@ -117,6 +117,10 @@ void actors_scene_report(const ActorsScene *scene)
             printf("actors: level %" PRIu32 " drawn %" PRIu64 "\n", level, load.by_level[level]);
         }
     }
+    if (scene->window_frames != 0) {
+        printf("actors: window drawn %" PRIu64 " to %" PRIu64 " over %" PRIu64 " frames\n", scene->window_fewest,
+               scene->window_most, scene->window_frames);
+    }
 }
 
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,
@@ -138,6 +142,21 @@ void actors_scene_upload(ActorsScene *scene)
         actors_render_upload(&scene->renderer, &scene->view);
         scene->composed = false;
     }
+}
+
+void actors_scene_window_frame(ActorsScene *scene)
+{
+    if (!scene->started) {
+        return;
+    }
+    uint64_t drawn = actors_render_load(&scene->renderer).actors;
+    if (scene->window_frames == 0 || drawn < scene->window_fewest) {
+        scene->window_fewest = drawn;
+    }
+    if (scene->window_frames == 0 || drawn > scene->window_most) {
+        scene->window_most = drawn;
+    }
+    scene->window_frames++;
 }
 
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,

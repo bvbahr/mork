@@ -66,6 +66,46 @@ pub fn builds_asked(report: &ClientReport, out: &mut dyn Write) -> Result<(), St
     writeln!(out, "builds: {asked} asked of the server").map_err(|error| error.to_string())
 }
 
+/// What a run of a server's crowd must show: that the client drew all `expected` actors the server told in every frame
+/// of its measured window (the fewest and the most both, `actors: window drawn <fewest> to <most> over <n> frames`) and
+/// in its last upload (`actors: <n> drawn, ...`), where a told actor missed or one too many for part of the window
+/// would pass a frame budget unseen.
+pub fn drawn(report: &ClientReport, expected: u64) -> Result<(), String> {
+    let unreadable = |line: &str| format!("the client's actors line is unreadable: {line}");
+    let line = report
+        .actors
+        .iter()
+        .find(|line| line.starts_with("actors: window drawn "))
+        .ok_or("the client reported no `actors: window drawn` line")?;
+    let (fewest, most) = line
+        .strip_prefix("actors: window drawn ")
+        .and_then(|rest| rest.split_once(" to "))
+        .and_then(|(fewest, rest)| {
+            Some((fewest.parse::<u64>().ok()?, rest.split_once(" over ")?.0.parse::<u64>().ok()?))
+        })
+        .ok_or_else(|| unreadable(line))?;
+    if fewest != expected || most != expected {
+        return Err(format!(
+            "the client drew {fewest} to {most} actors over its measured window, not the {expected} the server told"
+        ));
+    }
+    let line = report
+        .actors
+        .iter()
+        .find(|line| line.contains(" drawn, "))
+        .ok_or("the client reported no `actors: <n> drawn` line")?;
+    let last = line
+        .strip_prefix("actors: ")
+        .and_then(|rest| rest.split_once(" drawn, "))
+        .and_then(|(count, _)| count.parse::<u64>().ok())
+        .ok_or_else(|| unreadable(line))?;
+    if last == expected {
+        Ok(())
+    } else {
+        Err(format!("the client drew {last} actors in its last upload, not the {expected} the server told"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +178,44 @@ mod tests {
             Err("the client had 0 build outcomes land in the visit, fewer than 1".to_owned())
         );
         assert_eq!(build(&built(1, 1, 0)), Err("the client ran 0 overlay jobs in the visit, fewer than 1".to_owned()));
+    }
+
+    #[test]
+    fn the_drawn_gate_wants_every_told_actor_drawn_in_every_frame_of_the_window_and_the_last_upload() {
+        let report = |lines: &[&str]| ClientReport {
+            actors: lines.iter().map(|&line| line.to_owned()).collect(),
+            ..ClientReport::default()
+        };
+        let last = "actors: 128 drawn, 306588 vertices, 114240 triangles, 2 draws, 6400 bones";
+        let few = "actors: 127 drawn, 0 vertices, 0 triangles, 0 draws, 0 bones";
+        let all = report(&[last, "actors: kind 2 drawn 126", "actors: window drawn 128 to 128 over 3316 frames"]);
+        assert_eq!(drawn(&all, 128), Ok(()));
+        assert_eq!(
+            drawn(&all, 129),
+            Err("the client drew 128 to 128 actors over its measured window, not the 129 the server told".to_owned())
+        );
+        // A shortfall in the middle of the window that recovered by its last frame is refused.
+        assert_eq!(
+            drawn(&report(&[last, "actors: window drawn 97 to 128 over 3316 frames"]), 128),
+            Err("the client drew 97 to 128 actors over its measured window, not the 128 the server told".to_owned())
+        );
+        assert_eq!(
+            drawn(&report(&[last, "actors: window drawn 128 to 129 over 3316 frames"]), 128),
+            Err("the client drew 128 to 129 actors over its measured window, not the 128 the server told".to_owned())
+        );
+        assert_eq!(
+            drawn(&report(&[few, "actors: window drawn 128 to 128 over 9 frames"]), 128),
+            Err("the client drew 127 actors in its last upload, not the 128 the server told".to_owned())
+        );
+        assert_eq!(drawn(&report(&[last]), 128), Err("the client reported no `actors: window drawn` line".to_owned()));
+        assert_eq!(
+            drawn(&report(&["actors: window drawn 128 to 128 over 9 frames"]), 128),
+            Err("the client reported no `actors: <n> drawn` line".to_owned())
+        );
+        assert_eq!(
+            drawn(&report(&["actors: window drawn many to 128 over 9 frames"]), 128),
+            Err("the client's actors line is unreadable: actors: window drawn many to 128 over 9 frames".to_owned())
+        );
     }
 
     #[test]

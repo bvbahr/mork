@@ -84,6 +84,8 @@ pub enum RunGates {
     Build,
     /// The client reported the builds it asked of the server, which the run prints.
     BuildsAsked,
+    /// The client drew this many actors in its last upload: all the server told.
+    Drawn(u64),
 }
 
 /// The words a run takes after its name.
@@ -520,6 +522,12 @@ pub const CROWD_D128_NIGHT: FrameRun =
 pub const CROWD_D256_NIGHT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night", seats: &[IDLE], client_args: HAND_1, ..CROWD_D256 };
 
+/// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
+/// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
+/// last upload draws all 128, the counts in the log being the draw's.
+pub const CROWD_D128_TOLD: FrameRun =
+    FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
+
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
@@ -912,6 +920,7 @@ fn run_gates(def: &FrameRun, length: Length, client_log: &Path, out: &mut dyn Wr
         }
         RunGates::Build => frame_gates::build(&report),
         RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
+        RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
     });
     gated.map_err(|why| frames::frames_fail(&why, &text))
 }
@@ -1415,6 +1424,10 @@ mod tests {
             ("crowd-d256", workload("trial-crowd-d256", &[])),
             ("crowd-d128-night", workload("trial-crowd-d128-night", &[""])),
             ("crowd-d256-night", workload("trial-crowd-d256-night", &[""])),
+            (
+                "crowd-d128-told",
+                Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
+            ),
             (
                 "dig",
                 Spelled {

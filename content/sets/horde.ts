@@ -1,0 +1,41 @@
+// A horde of `mork.bestiary:zombie_1` standing about the spawn, every one within the sim's 16 m reach of it, so that
+// whoever joins finds the whole horde hunting and is told every one (the told slice's demo and its D128 frame).
+import { added } from '../lib/overlay.ts';
+import { ids } from '../packs.ts';
+import base from './base.content.ts';
+
+// The sim's reach is held a chunk (8 m) at a time about the chunk a player stands in, and a mob is stepped only
+// while every chunk about its own is held: so at the 16 m reach, a mob is stepped for sure only within the chunks
+// next to the player's. The spawn, in voxels of half a metre, is therefore at a chunk's middle, on open ground of the
+// base terrain where a zombie stands, anywhere within 11 m, in the spawn's chunk or the one above it (the ground
+// about the base spawn falls away 16 m within 14 m of it).
+export const SPAWN_VOXELS = { x: -200, z: 168 };
+// From the spawn: 3 m off, clear of the first player to join, out to 11 m, within the chunks next to the spawn's.
+const NEAREST_VOXELS = 6;
+const FARTHEST_VOXELS = 22;
+// The turn from one zombie to the next, which no count of them lines up, so the horde is spread evenly over the ring.
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+const server = base['server.json'];
+
+// Zombie `n` of `count`, on a spiral evenly over the ring, facing the spawn.
+function zombie(n: number, count: number) {
+  const radius = NEAREST_VOXELS + (FARTHEST_VOXELS - NEAREST_VOXELS) * Math.sqrt((n + 0.5) / count);
+  const turn = n * GOLDEN_ANGLE;
+  const [dx, dz] = [Math.round(radius * Math.sin(turn)), Math.round(radius * Math.cos(turn))];
+  // `+ 0` makes a rounded -0 the 0 JSON can hold.
+  const heading_deg = Math.round((Math.atan2(-dx, -dz) * 180) / Math.PI) + 0;
+  return added({ kind: `${ids.bestiary}:zombie_1`, x: SPAWN_VOXELS.x + dx, z: SPAWN_VOXELS.z + dz, heading_deg });
+}
+
+/** The server's file for a horde of `count`: its mobs, a slot for each beside every seat, and the spawn they stand about. */
+export function hordeServer(count: number) {
+  const mobs = Object.fromEntries(
+    Array.from({ length: count }, (_, n) => [`demo:horde_${String(n + 1).padStart(2, '0')}`, zombie(n, count)]),
+  );
+  return {
+    capacity: { actors: server.capacity.players + count },
+    world: { mobs },
+    players: { spawn_x: SPAWN_VOXELS.x, spawn_z: SPAWN_VOXELS.z },
+  };
+}

@@ -27,6 +27,11 @@ typedef struct ActorsScene {
     /* The crowd grid's side in metres, once stood. */
     float crowd_side;
     ActorsRenderer renderer;
+    /* The actors drawn after each upload of the measured window's frames: how many frames, and the fewest and the
+       most (actors_scene_window_frame). */
+    uint64_t window_frames;
+    uint64_t window_fewest;
+    uint64_t window_most;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
        call, so uploaded in the same frame, and then let go. */
     MorkActorsView view;
@@ -64,6 +69,10 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
    if there is one. */
 void actors_scene_upload(ActorsScene *scene);
 
+/* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, so that
+   the report says the fewest and the most over the window and not only the last frame's. */
+void actors_scene_window_frame(ActorsScene *scene);
+
 /* Inside the world's pass: the actors last uploaded, once there are any, lit by the carried lights
    `seen` lists from `carried` and the beams `beamed` lists from `beams`. */
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
@@ -72,7 +81,8 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
 
 /* Prints the load the last upload drew, as `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws,
    <b> bones`, then `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each
-   level with any drawn, when the scene has started. */
+   level with any drawn, when the scene has started; then `actors: window drawn <fewest> to <most> over <n> frames`
+   when a measured window counted any. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

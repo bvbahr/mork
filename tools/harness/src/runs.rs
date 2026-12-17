@@ -111,6 +111,7 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("crowd-d128-night", &frame_run::CROWD_D128_NIGHT),
     Run::measured_frames("crowd-d256", &frame_run::CROWD_D256),
     Run::measured_frames("crowd-d256-night", &frame_run::CROWD_D256_NIGHT),
+    Run::measured_frames("crowd-d128-told", &frame_run::CROWD_D128_TOLD),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::frames("pitch", &frame_run::PITCH),

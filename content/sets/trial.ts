@@ -6,6 +6,10 @@
 import { added, change, type Changes } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
+import { hordeServer, SPAWN_VOXELS } from './horde.ts';
+
+// The ground at the horde's spawn, in metres: the terrain's height there is -5.5 to 2.5 m within the ring (worldgen).
+const GROUND_M = -2;
 
 const measure = { warmup_ms: 3000, window_ms: 20000, least_frames: 1200, longest_ms: 60000 };
 
@@ -64,6 +68,19 @@ export function workload(zombies: number, columns: number, night: boolean) {
           'server.json': { players: { spawn_x: 24, spawn_z: 24, spawn_spacing_voxels: 8 } },
         }
       : { 'time.json': { day: { start_hour: 12 } } }),
+  });
+}
+
+// The D128 workload told by the server by day (`harness run crowd-d128-told`): the zombies of a horde (horde.ts)
+// standing about the spawn, hunting the two players who join there, a seat and the bench's own player, so the 126
+// zombies and the two dolls are what the server tells and the client draws; the client's crowd is none. The camera
+// stands 52 m off, past the 35 m where the far level starts, as the crowd's does (every actor at level 2), and looks
+// down at where the horde closes on the players.
+export function told(zombies: number) {
+  const [x, z] = [SPAWN_VOXELS.x / 2, SPAWN_VOXELS.z / 2];
+  return trialSet({ name: 'horde', eye_m: [x - 30, GROUND_M + 30, z - 30], target_m: [x, GROUND_M, z] }, {
+    'server.json': hordeServer(zombies),
+    'time.json': { day: { start_hour: 12 } },
   });
 }
 

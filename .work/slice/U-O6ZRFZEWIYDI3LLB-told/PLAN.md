@@ -84,7 +84,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   ground, within vertical interest too; both layouts report active and stalled mobs apart, so a cheap tick cannot
   mean frozen mobs, and the spread layout proves the wire, not full simulation, until tiers (owner,
   drive-calls/2026-12-16-after-told-tracer, r128-reach = yes).
-- [ ] 6b. The frame scenario gains D128 told by the server (126 zombie_1 and two players' dolls, call 2) by day,
+- [x] 6b. The frame scenario gains D128 told by the server (126 zombie_1 and two players' dolls, call 2) by day,
   extending an existing frame run. Evidence: that run holds the frame and the actors' share, with all 128
   verified drawn, not only told (owner, same sheet, d128-drawn = yes).
 - If the tick fails before tiers, or the frame before crowd-draw, the slice closes on the tracer, the wire and the
