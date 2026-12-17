@@ -28,10 +28,10 @@
 #     One that misses any, or whose host was not quiet within the wait, is void, neither pass nor
 #     fail, a failed one too, whose failure is then not judged: it says so on its own line and
 #     exits with status 3, the harness's for a void run, to be run again (`harness judge`).
-# - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
-#   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
-#   minute, and a budget that trips on that blocks merges without saying anything about the suite.
-#   The pinned suite tests are held each to their own target too (.config/test-targets.txt).
+# - On CI (MORK_CI=1, which ci.yml sets), no time budget is held: a shared runner's speed swings the
+#   steps by more than a budget could tell from growth, and one that trips on that blocks merges
+#   without saying anything about the suite. The pinned suite tests are held each to their own
+#   target (.config/test-targets.txt).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -163,9 +163,9 @@ step "client linux" harness run client-test linux
 step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
-drawn_step "window without assets" harness run window-smoke
-drawn_step "window ui" harness run window-ui
-drawn_step "window play" harness run window-play
+step "window without assets" harness run window-smoke
+step "window ui" harness run window-ui
+step "window play" harness run window-play
 step "client asan" harness run client-test asan
 step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
@@ -175,8 +175,6 @@ step "ui asan" scripts/ui-test.sh asan
 
 if [ "${MORK_CI:-0}" = 1 ]; then
     echo "the suite took $budget_spent s of the $whole_budget s it is held to on the measuring host"
-    budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
-        "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
     # The pinned suite tests, each against its target, which is in seconds of CI's runner.
     harness suite-targets .config/test-targets.txt "$junit"
 fi

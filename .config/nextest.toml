@@ -39,6 +39,18 @@ threads-required = 5
 [profile.suite.junit]
 path = "junit.xml"
 
+# The named suite (scripts/suite-named.sh): the tests ignored under ope_0401, run alone and one at a
+# time so that each one's time is its own, beside nothing, with every test named in the run's output.
+# Ended at five minutes, as the shared world's tests are: `crowd` is a whole world's phases. It needs
+# no place in the `world` group below, which only keeps `crowd` from running beside `viewer`, and
+# `viewer` is not in this run.
+[profile.named]
+fail-fast = false
+status-level = "pass"
+final-status-level = "slow"
+test-threads = 1
+slow-timeout = { period = "10s", terminate-after = 30 }
+
 # The shared world's two suite tests (server/tests/support/world.rs), the longest of the run: started
 # first, beside the short tests, so the run does not wait on them alone at its end. One at a time:
 # the viewer's join, meshing its whole view distance, took four times as long on CI's runner beside

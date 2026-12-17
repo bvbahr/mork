@@ -153,6 +153,10 @@ two copies of it that drift apart (owner, 2026-12-08).
 - reviews (owner, 2026-12-16): dev-drive's end of a review holds for unit, design and overarching reviews alike, the build, test and
   tracer-quality gates still applying (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). A correction a
   review makes directly to a record or a doc is held to the same cost and pull rules as any finding
+- named suite (owner, 2026-12-18, suite-coverage): the tests the ordinary suite ignores under ope_0401 carry checks
+  of light, allocation and the crowd's hunt, so the lead runs `mise run suite-named` before each overarching review
+  and on a merge touching light, allocation or the crowd's hunt; a failure blocks the next counted merge until it
+  passes or the owner rules (EXEMPTIONS.md)
 - after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
   this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
   milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any
@@ -180,7 +184,8 @@ It checks:
 5. the suite against the rule for adding a test (below): a fresh suite run's test times held against main's last
    passing CI runs (`scripts/suite-times.sh <junit>`, run by the lead and saved beside the report) and the entries
    `server/tests/servers.txt` gained since the last review, each reason judged against the shared scenarios that could
-   have held the test
+   have held the test; the named suite (Drive, `named suite`) is run by the lead before the review, and its result goes
+   in the brief, as the review itself runs nothing
 6. the drive against the goal: whether it is on the shortest path up the milestone's ladder to the next playable, and
    what work is off it
 

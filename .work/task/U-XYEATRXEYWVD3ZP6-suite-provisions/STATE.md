@@ -31,6 +31,8 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- CI_TEST_BUDGET_SECONDS, its check and the undrawn-step accounting are gone; D-4DCUEZRCVRYPM5K4 names no CI guard (151 s measured budget untouched). mise run suite-named on the build host: night a_watchers_frames_allocate_nothing... PASS 6.5 s, night every_client_sees_the_glowstick... PASS 19.1 s, world crowd PASS 27.9 s (3 passed, 54 s). Triggers in AGENTS.md Drive 'named suite' and EXEMPTIONS.md. timeout 10m mise run test: green, 111 s of 151 s, no test source changed so the ordinary set is unchanged.
+- branch CI 50182955596 green; suite-named on the build host: 3 passed (carrier 6.5 s, glowstick/hunt 19.1 s, crowd 27.9 s); astra review: merge, two low wording findings fixed; no #[ignore] or test source changed, so the ordinary set is unchanged
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,3 +45,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-18 initialized
 - 2026-12-18 phase initialize → execute
+- 2026-12-18 suite-named task added; CI guard dropped

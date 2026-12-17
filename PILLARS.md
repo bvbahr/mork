@@ -161,7 +161,7 @@ on a quiet measuring host, not on the build host, whose load would void it, at e
 review and each milestone measure.
 Only a measured run's time is judged. It waits for a quiet host before it starts, and one whose
 conditions make its time or its failure mean nothing is void and run again. A shared runner's
-speed swings the software-drawn steps most, so CI's budget leaves them out and holds the rest, and
-a slow runner does not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the judgement is
+speed swings the steps too much for CI to hold a budget, so CI holds none and a slow runner does
+not block a merge. The rule is D-4DCUEZRCVRYPM5K4's; the judgement is
 `tools/harness/src/verdict.rs#judge`, the budgets are in `mise.toml`. A budget is raised on purpose, in
 review, with the reason, never by drift.

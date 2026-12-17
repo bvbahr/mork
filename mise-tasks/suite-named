@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="The named suite: the tests ignored under ope_0401, run by name, each reporting pass or fail with its time (EXEMPTIONS.md names when)"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/suite-named.sh "$@"
