@@ -67,7 +67,8 @@ from the existing counters, ruling the open causes in or out. Evidence: `crowd-d
 **6. The moved gate, if slice 1 moved it here.** Once both slices have landed, rerun slice 1's D128 server-told frame
 on the merged code. Evidence: that run, or the gate recorded as moved on to slice 8 when slice 1 has not landed. It
 waits on told's D128 result (step 6b), not on R128, and leaves step 7's windowed footprint and 48-zombie evidence
-to be taken on their own.
+to be taken on their own. Not triggered: told's D128 frame passed (f5190562), so no gate moved here (review 65,
+finding 5).
 
 **7. The announced capacity.** The drawn-actor table holds the client's own crowd and the actors the server
 announces slots for, up to the client's declared most; past that most, what the owner rules (DESIGN.md, Announced

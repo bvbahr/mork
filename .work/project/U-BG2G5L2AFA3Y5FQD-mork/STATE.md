@@ -658,3 +658,9 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 5cae33fb, CI 50089275481; merge 3 of 3 since the review at 660be4d7
 - 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged a37925db, CI 50097642365 (review-fix, not counted)
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged b7295e6d, CI 50103958992 (review-fix, not counted)
+- 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 9d450b1f, CI 50085914210; merge 1 of 3 since the review at 660be4d7
+- 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 5cae33fb, CI 50089275481; merge 2 of 3 since the review at 660be4d7
+- 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged f5190562, CI 50089955164; merge 3 of 3 since the review at 660be4d7
+- 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged b7295e6d, CI 50103958992; merge 4 of 3 since the review at 660be4d7
+- 2026-12-17 drive: reconciliation for review 65 (finding 1): the four records above, in the order the commits reached main, replace the dispositions logged earlier for those commits; b7295e6d repairs a timing flake, not a review 64 finding, so it counts; a37925db stays a review-fix and its CI 50097642365 ended red, repaired by b7295e6d; 5cae33fb, a direct commit, has no size line on the shelf
+- 2026-12-17 review 65 (660be4d7..3b4d9ee0): 6 findings (1 high, 3 medium, 2 low) and 1 inherited nit; report review-overarching-2026-12-17d.md on the shelf. High: the count again (reconciled above; the integrate-counts task waits to merge after this reset). Mediums: the night test's second server duplicates a live-day setup the night binary already has; the allocation test's navigation windows read cumulative counters and snapshots as proof; the night hunt credits movement before loss as after loss. Ladder: D128 and whole-block stairs advanced rungs 1 and 3; half the range's code was review-fix or CI repair; the count restarts here, merge 0 of 3 since the review at 3b4d9ee0
