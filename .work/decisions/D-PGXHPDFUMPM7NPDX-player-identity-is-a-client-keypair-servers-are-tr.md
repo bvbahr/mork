@@ -26,6 +26,7 @@ Characters in a save must be keyed by something, and QUIC requires TLS, so self-
 - A player is its key's fingerprint, taken from the TLS handshake in which each side proves the key it shows; a server keys characters by it.
 - When a player joins while an earlier session of theirs plays, the earlier session is ended and the newest takes the character over (owner, 2026-12-07).
 - A client trusts a server's key on first use and pins it to the address. While the player is asked, no connection is held: a key trusted is pinned and the join begins again.
+- A client also trusts, without asking and without pinning, the key its launcher vouches for at an address with no pin, for the client's life; a pin judges first, so a changed key is refused even when vouched for (owner, 2026-12-17).
 - A changed server key is refused, never accepted from that screen. The known servers screen reached from it can forget the server, with no further confirmation, and the next join asks the player afresh (owner, 2026-12-07).
 
 ## Why
@@ -33,6 +34,7 @@ Characters in a save must be keyed by something, and QUIC requires TLS, so self-
 - A fingerprint from the handshake is one the server has seen proven, never a claim.
 - The player may take as long as they like to answer, so a held connection would be a server's resource spent on a question.
 - The one who joins last is the one at the keyboard; a session left on a dead link must not lock its player out.
+- Whoever starts a server holds its key: the harness, and later the single-player launcher, starts it on a new loopback port each time, where a pin would ask the player to trust their own server at every start.
 - A one-click accept of a changed key teaches the click through the warning the pin exists for: the forget screen is the deliberate step, and the trust question after it the safeguard.
 
 ## Consequences
