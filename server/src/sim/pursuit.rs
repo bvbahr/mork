@@ -180,6 +180,11 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     assert_eq!(target.handle, p0);
     let last_seen = target.last_seen;
 
+    // The loss comes with the mob separated from the last seen place by more than its reach, so that the walk
+    // after it is a walk: the live night hunt, whose pace is the host's, leaves that proof to here.
+    let at_loss = arena.sim.actors.get(mob).expect("mob").state.position;
+    let separation = distance_to(&arena, mob, &last_seen);
+    assert!(separation >= 1.4, "separated from the last seen place at the loss ({separation:.2} m)");
     // 15 m away is inside the 16 m the sim holds and outside the 12 m the mob sees.
     arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
     let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
@@ -193,6 +198,12 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
         }
     }
     let arrived = arrived.expect("arrived at the last seen place before it forgot");
+    let walked = at_loss.to(&arena.sim.actors.get(mob).expect("mob").state.position);
+    let walked = walked[0].hypot(walked[2]);
+    assert!(
+        walked >= separation - LAST_SEEN_ARRIVAL_M - 0.05,
+        "walked {walked:.2} m from the loss to the last seen place, {separation:.2} m away"
+    );
     assert!(arrived + 10 < give_up, "arrived at unseen tick {arrived}, leaving room to stand before {give_up}");
     let mut remaining = (give_up - 1) - arrived;
     while remaining > 0 && arena.sim.actors.get(mob).expect("mob").state.velocity.iter().any(|v| v.abs() > 0.0) {

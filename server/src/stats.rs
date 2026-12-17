@@ -87,6 +87,9 @@ pub struct NavStats {
     pub slots_in_use: u32,
     pub wanted_goals: u32,
     pub oldest_route_ticks: u64,
+    /// The simulation tick number the gauges are as of, which counts the periods a tick missed, as a route's
+    /// age does: two snapshots' ages are compared against it, not against the ticks the server executed.
+    pub tick: u64,
 }
 
 /// What the connections that have ended carried.

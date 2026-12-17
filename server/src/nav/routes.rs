@@ -268,6 +268,7 @@ impl Routes {
     }
 
     fn gauge(&mut self, tick: u64) {
+        self.stats.tick = tick;
         let slots = self.pools.iter().flat_map(|pool| pool.slots.iter());
         self.stats.slots_in_use =
             u32::try_from(slots.filter(|slot| slot.field.goal().is_some()).count()).unwrap_or(u32::MAX);

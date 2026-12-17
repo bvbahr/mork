@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use mork_capi::lights::MORK_CARRIED_GRID_SIDE;
+use mork_capi::lights::{MORK_CARRIED_GRID_SIDE, MorkLightSlots};
 use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
@@ -65,8 +65,8 @@ fn servers_sky(tick: u64) -> MorkSky {
 }
 
 /// Every pump's sky is the server's at the view's clock tick, with no `Tick` heard: the actors frames
-/// alone carry the clock, and the sky moves with them. Runs as a phase of
-/// `every_client_sees_the_glowstick_wielded_and_night_hunt` while night falls on the shared server.
+/// alone carry the clock, and the sky moves with them. Runs as a phase of the dusk watch while night falls on
+/// the watcher's live day.
 fn the_clients_sky_is_the_servers_at_every_tick(client: &mut ScriptedClient, check_sky: &impl Fn(&MorkView)) {
     client.ignore_ticks(true);
     let (heard, from) = (client.view().ticks_received, client.view().clock_tick);
@@ -117,7 +117,7 @@ fn cycle_ticks() -> u64 {
 /// The sky falls to the night's level exactly at the server tick the day says, never rising on the way,
 /// starting with a window where `Tick` datagrams are ignored so actors frames alone carry the clock. This
 /// is the whole of the live dusk: nothing else waits on it, so no host is judged by how much else it does
-/// before the night ends (the hunt runs under a sky that stays dark, `night_hunt_under_a_sky_that_stays_dark`).
+/// before the night ends (the hunt runs under a sky that stays dark, `nightlong_day`).
 fn night_falls_on_the_servers_clock(client: &mut ScriptedClient) {
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
@@ -431,11 +431,14 @@ fn watcher_and_carrier(server: &Server) -> (ScriptedClient, ScriptedClient) {
 /// A second client draws the first player's figure wielding the item it was spawned with, from the server's
 /// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
 /// light around the first player's eye, and its own around its own, as the C client reads them, and each
-/// figure is drawn by the light its own body stands in (task 3).
+/// figure is drawn by the light its own body stands in (task 3). Then the hand, the hostile hand and the night
+/// hunt, on the same server, whose sky stays dark (`nightlong_day`): none reads the clock, and the hunt has no
+/// dusk before it or dawn after it. The dusk is watched on the live day of
+/// `a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release`.
 #[test]
 fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
+    let server = support::start_server_under(TICK_HZ, nightlong_day());
     let (mut watcher, mut carrier) = watcher_and_carrier(&server);
     let mut seen = Vec::new();
     watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
@@ -498,9 +501,8 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     });
     assert_eq!(lit, (Some(open), vec![beside]), "the watcher under open sky, the carrier lit by the lamp too");
 
-    // The dusk, on the server's own clock, and nothing else waits on it: the hunt has a sky of its own.
+    // The lamp goes, so that the hunt's lit voxels are its own.
     server.edit(lamp, AIR).expect("lamp removal allowed");
-    night_falls_on_the_servers_clock(&mut watcher);
 
     // The hand-change, flashlight-beam and hostile-hand checks read neither the sky nor the clock.
     carrier.end_world();
@@ -510,9 +512,15 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     every_client_sees_a_change_of_hand(&mut watcher, &mut carrier);
     carrier.end_world();
     a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log(&server);
-    server.stop();
 
-    night_hunt_under_a_sky_that_stays_dark();
+    // The hunt, with both players back in the world and the carrier standing.
+    carrier.load_actors();
+    carrier.begin_world(&WATCHER);
+    carrier.pump_until("the carrier to stand", |view| {
+        view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
+    });
+    run_night_hunt_phases(&server, &mut watcher, &mut carrier);
+    server.stop();
 }
 
 /// Yaw pointing due east (+X) and due west (-X) in wire units.
@@ -520,7 +528,8 @@ const YAW_EAST: u16 = 16_384;
 const YAW_WEST: u16 = 49_152;
 
 /// The test set's day with every phase its night, so that the sky is dark at every tick: the hunt needs a
-/// dark sky for as long as it takes, which the live night only gives for a stretch of wall time.
+/// dark sky for as long as it takes, which the live night only gives for a stretch of wall time. The glowstick,
+/// hand and hunt scenario runs its server under it.
 fn nightlong_day() -> Day {
     let day = day();
     let night = *day.phases().iter().min_by_key(|phase| phase.sky_level).expect("the day has phases");
@@ -536,20 +545,6 @@ fn nightlong_day() -> Day {
         );
     }
     nightlong
-}
-
-/// The hunt's five phases (`run_night_hunt_phases`) in a world whose sky stays dark, on a server of its own
-/// that keeps `nightlong_day` and so has no dusk before or dawn after it: no phase runs against the night's
-/// end, so how long the host takes to join, walk and observe is no part of what passes. The dusk is
-/// `night_falls_on_the_servers_clock`'s, on the live day.
-fn night_hunt_under_a_sky_that_stays_dark() {
-    let server = support::start_server_under(TICK_HZ, nightlong_day());
-    let (mut watcher, mut carrier) = watcher_and_carrier(&server);
-    carrier.pump_until("the carrier to stand", |view| {
-        view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
-    });
-    run_night_hunt_phases(&server, &mut watcher, &mut carrier);
-    server.stop();
 }
 
 fn actor_handle(server: &Server, client: &mut ScriptedClient, id: u16) -> ActorHandle {
@@ -878,16 +873,13 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     )
     .expect("hunter approached B");
     assert!(approached.chasing, "phase 4: the hunter that turned to B is told chasing");
-    let h_approached = approached.state.position;
     assert_perception_available(server, unavail_before, "phase 4 (swap)");
 
-    // Phase 5: lost before contact — B is still separated from the hunter, empties hand, and walks
-    // away west in the dark; the hunter walks to B's last_seen, arrives within tolerance, stands
-    // still there, and forgets without following B.
+    // Phase 5: lost before contact — B empties hand, the dark is told, and the hunter, told chasing, walks to
+    // B's last_seen, arrives within tolerance, stands still there, and forgets without following B. How far
+    // it walks after the loss is no live check, as how near it is when the dark comes is the host's speed: the
+    // walk from a separated loss to the last seen place is `pursuit`'s fixture's.
     let b_last_seen = b.player().position;
-    let sep_before_loss = h_approached.to(&b_last_seen);
-    let dist_before_loss = sep_before_loss[0].hypot(sep_before_loss[2]);
-    assert!(dist_before_loss >= 1.4, "phase 5: hunter not separated from B before loss (dist={dist_before_loss:.2} m)");
     choose_hand(b, EMPTY);
     let dark_tick = b.player().tick;
     // B has gone dark but the hunter has not given up: it is still told chasing, on its way to where B was.
@@ -915,11 +907,6 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         },
     )
     .expect("hunter arrived at last_seen");
-    let moved_after_loss = h_approached.to(&h_arrived)[0];
-    assert!(
-        moved_after_loss <= -1.0,
-        "phase 5: hunter did not walk toward last_seen after loss (dx={moved_after_loss:.2} m)"
-    );
     // Stand still at last_seen through give_up_s and for 30 ticks beyond it, judged on fresh frames.
     let after_give_up = (dark_tick + give_up_ticks + 15).max(t_arrived + 1);
     let (t_given_up, given_up) = fresh_actor(b, a, hunter.id, after_give_up, "phase 5: hunter frame after give_up");
@@ -952,9 +939,8 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     b.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |b| b.told_actor(hunter.id).is_none());
 }
 
-/// Ticks the carrier walks one way before it turns back, which keeps it within a few metres of where it
-/// stood, and the walks it makes.
-const WALK_TICKS: u64 = 8;
+/// The legs the carrier walks, each to the next eye voxel and back the other way, which keeps it within a few
+/// metres of where it stood.
 const WALKS: u64 = 4;
 /// The most frames of 5 ms a step of the scenario waits for, ten seconds.
 const FRAMES_WITHIN: u32 = 2000;
@@ -963,7 +949,10 @@ const FRAMES_WITHIN: u32 = 2000;
 /// a carrier walks to and fro and the workers relight its grid as it goes, while a chunk in its box is
 /// loaded and let go, and across the session's release: a pump, the actors' frame, and the slots read
 /// and taken, as the C client calls them each frame (night task 3). The carrier's own pumps, on the
-/// same thread, are not counted. What the jobs do on the workers is `world::light`'s test of the box.
+/// same thread, are not counted. What the jobs do on the workers is `world::light`'s test of the box. The
+/// watcher and the carrier live on the test set's own day, so the dusk is watched here too, before the first
+/// counted frame (`night_falls_on_the_servers_clock`); each publication counts when the watcher holds the
+/// carrier's light around the voxel the carrier has been seen to move to.
 #[test]
 fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release() {
     support::choose_content("test-nightfall");
@@ -976,6 +965,11 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
     carrier.pump_until("the carrier to land", |view| view.player.grounded == 1);
     watcher.frames_until(Duration::from_millis(5), 2000, |watcher| watcher.light_frame().live.count_ones() == 2);
 
+    // The live dusk, which the watcher on this server's own day sees whole, before any frame is counted: the
+    // allocation baseline is taken after it, with the carrier standing.
+    night_falls_on_the_servers_clock(&mut watcher);
+
+    let carrier_id = carrier.view().player_actor;
     let mut allocations = 0;
     let mut frame = |watcher: &mut ScriptedClient| {
         let before = thread_allocations();
@@ -984,21 +978,57 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
         std::thread::sleep(Duration::from_millis(5)); // wall: pace
         slots
     };
-    let published = frame(&mut watcher).sequence;
+    let held_at = |slots: &MorkLightSlots, corner| holds_light_at(slots, carrier_id, corner);
+    let mut corner = light_corner_at_rest(&mut carrier);
+    let mut count = 0;
+    let first = loop {
+        assert!(count < FRAMES_WITHIN, "the watcher never held the standing carrier's light around {corner:?}");
+        count += 1;
+        let slots = frame(&mut watcher);
+        if held_at(&slots, corner) {
+            break slots.sequence;
+        }
+    };
+    let mut published = first;
     for walk in 0..WALKS {
         let forward = if walk % 2 == 0 { 127 } else { -127 };
-        let until = carrier.view().clock_tick + WALK_TICKS;
+        // The leg runs until the carrier's eye is in another voxel, whatever the host's pace.
         for count in 0.. {
-            assert!(count < FRAMES_WITHIN, "the carrier's walk {walk} took too long");
-            if carrier.view().clock_tick >= until {
-                break;
-            }
+            assert!(count < FRAMES_WITHIN, "the carrier's walk {walk} took too long to leave its eye's voxel");
             carrier.walk_once_a_tick(MoveInput { forward, ..MoveInput::default() });
             frame(&mut watcher);
+            carrier.view();
+            if light_corner_at_rest(&mut carrier) != corner {
+                break;
+            }
+        }
+        let stopped = carrier.walk(MoveInput::default());
+        for count in 0.. {
+            assert!(count < FRAMES_WITHIN, "the carrier's walk {walk} did not come to rest");
+            let view = carrier.view();
+            if view.player.applied_seq >= stopped && view.player.velocity.iter().all(|speed| speed.abs() < 1e-3) {
+                break;
+            }
+            frame(&mut watcher);
+        }
+        // The carrier moved, to another eye voxel, and the watcher is published the light around it anew.
+        let moved = light_corner_at_rest(&mut carrier);
+        assert_ne!(moved, corner, "the carrier's walk {walk} left its eye's voxel");
+        corner = moved;
+        for count in 0.. {
+            assert!(
+                count < FRAMES_WITHIN,
+                "the watcher never held the carrier's light around {corner:?} after walk {walk}"
+            );
+            let slots = frame(&mut watcher);
+            if held_at(&slots, corner) {
+                assert!(slots.sequence > published, "the light around {corner:?} was published anew: {published}");
+                published = slots.sequence;
+                break;
+            }
         }
     }
-    let walked = frame(&mut watcher).sequence;
-    assert!(walked >= published + WALKS, "the carrier's light relit as it walked: {published} to {walked}");
+    let walked = published;
 
     // The chunk the carrier stands in, loaded into its box and let go.
     let [x, y, z] = carrier.player().position.chunk;
@@ -1027,13 +1057,26 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
     let before = thread_allocations();
     leave(&mut watcher);
     allocations += thread_allocations() - before + streamed;
-    println!("a watcher's frames: {walked} publications after {published}, {allocations} allocations");
+    println!("a watcher's frames: {walked} publications after {first},{allocations} allocations");
     assert_eq!(allocations, 0, "the watcher's frames allocated");
     // The control: one allocation here is counted as one.
     let before = thread_allocations();
     std::hint::black_box(Box::new(0u64));
     assert_eq!(thread_allocations() - before, 1, "the counting allocator counts this thread's allocations");
     server.stop();
+}
+
+/// The world voxel of the lowest corner of the light grid published around a standing `carrier`: its eye's voxel
+/// less the grid's reach.
+fn light_corner_at_rest(carrier: &mut ScriptedClient) -> [i32; 3] {
+    let reach = i32::try_from(MORK_CARRIED_GRID_SIDE / 2).expect("a few voxels");
+    eye_voxel(&carrier.player().position).map(|at| at - reach)
+}
+
+/// Whether `slots` hold a live light of `actor` whose grid's lowest corner is `corner`.
+fn holds_light_at(slots: &MorkLightSlots, actor: u32, corner: [i32; 3]) -> bool {
+    let live = |at: &usize| slots.live & 1 << at != 0;
+    (0..slots.slots.len()).filter(live).any(|at| slots.slots[at].actor == actor && slots.slots[at].corner == corner)
 }
 
 /// The voxel the eye of a player standing at `feet` is in.

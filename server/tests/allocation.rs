@@ -598,6 +598,7 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
     );
     let [mx, _, mz] = clients[0].player().position.voxel();
     let (kind, mut retries, mut crowd) = (support::hunting_kind(), 0, Vec::new());
+    let raised_at = server.stats().nav.tick;
     for place in 0..PLACES {
         let (x, z) = (mx + 3 + place % 8 * 2, mz - 8 + place / 8 * 2);
         let spawned = support::world::spawn_through_the_hold(
@@ -616,7 +617,20 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         }
     }
     assert!(crowd.len() >= CROWD * 3 / 4, "only {} of {CROWD} mobs found ground beside the players", crowd.len());
-    let before = server.stats();
+    // The crowd's own routes are held before the window: the hunters before it are gone, so a route held now
+    // and no older than the crowd, by the navigation's own tick numbers, is a crowd mob's. The snapshot that
+    // says so is the window's start.
+    let before = wait_for(
+        "the crowd to hold a route of its own",
+        || {
+            pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+            server.stats()
+        },
+        |stats| {
+            let nav = stats.nav;
+            nav.slots_in_use > 0 && nav.oldest_route_ticks > 0 && nav.oldest_route_ticks <= nav.tick - raised_at
+        },
+    );
     pump_ticks(clients, SPAN_TICKS, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
     let after = server.stats();
     let (client_ticks, parts) =
@@ -628,13 +642,17 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         after.actors_in_interest - before.actors_in_interest,
         after.actors_told - before.actors_told
     );
-    // The crowd is of the navigating kind: a field was complete before the window, and a route to one is held
-    // and read across it, none of which allocates. (The builds and adoptions in the window are the hunt's, below.)
+    // The crowd is of the navigating kind: a route to a complete field was held before the window and is held
+    // across it, none of which allocates. A route held throughout is as much older as the navigation's tick
+    // numbers have advanced between the two snapshots, missed periods counted as the ages count them; a route
+    // that was replaced is younger than the window, and the oldest then has aged less. (The builds and adoptions
+    // in the window are the hunt's, above.)
+    let elapsed = after.nav.tick - before.nav.tick;
     assert!(
-        before.nav.builds_completed > 0
+        elapsed > 0
             && after.nav.slots_in_use > 0
-            && after.nav.oldest_route_ticks > before.nav.oldest_route_ticks,
-        "the crowd held no route across the window: {:?} then {:?}",
+            && after.nav.oldest_route_ticks >= before.nav.oldest_route_ticks + elapsed,
+        "the crowd's oldest route was not held across the window of {elapsed} ticks: {:?} then {:?}",
         before.nav,
         after.nav
     );
@@ -670,9 +688,10 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let stalled = server.stats().mobs_stalled;
     let hunter = server.spawn_mob(hunter_kind, px + 9, pz, 0.0).expect("hunter spawns").handle;
     // A navigator hunts beside it, round the same wall: fields built, adopted and read inside the window. It
-    // sees ahead only, so it is turned to face the player (towards -x).
-    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
+    // sees ahead only, so it is turned to face the player (towards -x). The counters are read before it exists,
+    // so that no build it starts is missed.
     let nav_before = server.stats().nav;
+    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
 
     // 1. Establish a Seen target.
     let t_seen = wait_perception(
