@@ -29,10 +29,7 @@ measured baseline. Merging is a mesher choice no content can name, so no switch:
 is warranted, and none is, since a switch would keep the defect reachable.
 
 ## Next
-Merged at 3185b51c, CI 49916947796 green. Two things remain: the owner's visual verdict on the demo (fringes, flicker,
-lost openings, whether the specks are gone), and the first criterion. Three interior ridge clears are not merging's,
-so that criterion stays open until they are explained (the coarse-to-fine backlog item) or the owner revises it. The
-owner's look waits on the demo update.
+Merged at 3185b51c, CI 49916947796 green; the owner judged the look clean (drive-calls/2026-12-17-demo-looks, gone-clean). Left: the first criterion, as three interior ridge clears are not merging's; it stays open until they are explained (the coarse-to-fine backlog item) or the owner revises it.
 
 ## Evidence
 Everything below is on the project's dert shelf, `terrain-pinholes/` (tally.txt, the shots, the capture sets and
@@ -122,6 +119,7 @@ drawn steps sit close to their budget, so the 7 % more runs in software may cost
 
 **Not done:** the owner's look in play (fringes, flicker, lost openings against a conforming reference), which comes
 after the merge, on the demo.
+- owner, drive-calls/2026-12-17-demo-looks pinholes-look = gone-clean: on the demo at a28e0e9e the specks are gone and nothing new shows (no fringes, flicker, leaks or lost openings); the look criterion holds
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

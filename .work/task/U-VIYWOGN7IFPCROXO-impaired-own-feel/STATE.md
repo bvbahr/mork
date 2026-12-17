@@ -45,13 +45,7 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-The owner plays the set `horde-tick-bbr` on the impaired server (a fresh data folder, as the horde is placed only in
-a new world) beside `demo-horde`, and judges whether the zombies and other players, and the shown clock, move more
-steadily (Evidence, "The tick first and BBR"). That play waits on the demo's update to main, the owner's to allow.
-The trial does nothing for late inputs and corrections. For those the owner chose to try an adaptive lead
-(drive-calls/2026-12-16-lead-rule, `adaptive`): the server reports how early or late inputs arrive and the client
-adjusts its extra lead gradually within limits, today's default kept until the trial holds on changing links as well
-as steady ones. It is a depth unit of its own under told, planned when a depth slot frees, behind the frontier.
+The owner judged the tick first with BBR steadier on the impaired link (drive-calls/2026-12-17-demo-looks, steadier). Turning both on in the base waits only on BBR measured on a constrained path (bandwidth limit, other traffic, chunk bursts: the Harvest backlog item), as BBR is experimental in quinn; that run needs the conditioner to limit bandwidth. The adaptive lead stays a depth unit under told, behind the frontier.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -337,6 +331,7 @@ rust tests 74, rust doc tests 1, client linux 7, unit linux 1, ui analyze 0, ui 
 window ui 7, window play 4, client asan 7, unit asan 3, ui asan 3. No measured run of main's fixtures step is held, as
 before, so the set's share of the 18 s is not known; the earlier lead run (121 s at 0cd5eafc) had no integrate steps
 (22 s here), which accounts for most of the difference in the total.
+- owner, drive-calls/2026-12-17-demo-looks clock-carriers-look = steadier: on the impaired link, zombies, other players and the shown clock move more steadily on horde-tick-bbr (:7779) than on demo-horde (:7778), at a28e0e9e
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

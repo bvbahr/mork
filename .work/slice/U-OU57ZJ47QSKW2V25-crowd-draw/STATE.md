@@ -72,12 +72,7 @@ perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-acto
 
 
 ## Next
-Step 4 is done (the pump's spikes, bounded, cause unresolved: Evidence). D256 holds every limit on the shipped code, so
-step 5 (cheaper vertices) is not needed and is dropped unless a later run fails. Left: the announced capacity (a
-criterion with no step in PLAN.md yet: the plan needs one before its code) and step 6 (the moved gate). The owner
-judged 2b's look in motion at both thresholds (20 and 35 m) "looks fine" on the demo (sheet
-2026-12-16-lead-trial, lod-look), so no hysteresis is needed; the owner still judges 3b's held poses beyond 35 m. The
-doll's second level keeps 0.2535 of its triangles against 0.25 asked: the parts kept whole by the fallback add to it.
+Step 4 is done (the pump's spikes, bounded on the measured daytime workload, cause unresolved: Evidence). Step 5 (cheaper vertices) is not needed unless a later run fails. The owner judged both the level-of-detail look (20 and 35 m) and 3b's held poses beyond 35 m fine (sheets 2026-12-16-lead-trial and drive-calls/2026-12-17-demo-looks). Left: the announced capacity (a criterion with no step in PLAN.md yet: the plan needs one before its code) and step 6 (the moved gate). The doll's second level keeps 0.2535 of its triangles against 0.25 asked: the parts kept whole by the fallback add to it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -165,6 +160,7 @@ doll's second level keeps 0.2535 of its triangles against 0.25 asked: the parts 
   What the counters show and what they do not. Consistent with stalls, not proof of them: in the near standing's after-idle spikes the instructions equal the normal pump's (within 0.4 %) while the cycles rise 6 to 56 % and the instructions a cycle fall (2.32 to 1.43); the run was set to the floor clock, but whether a spike ran at it the counters cannot tell. The far standing's slow group retires 7 to 8 % more instructions as well, so extra work is not excluded there, and the counters read user space only: they cannot tell a cache or TLB stall from a busy hyperthread, an interrupt handler's eviction of the pump's data, or a clock change the effective GHz (a derived figure) hides. Back to back, the time charged outruns the user cycles (kernel time charged to the thread, or a clock dip, undistinguished). The table's walk over its capacity was not the cause in the sense that matters (L-3BRX7IV4VTFUCQIC: the instructions a pump do not move with it). The cause of the spikes remains open, and so does whether the D256 client runs' spikes share it: they were timed, not counted.
 
   The bound, over what was measured: as shipped the pump's largest frame is 1.37 and 1.40 ms in the two D256 client runs (1.7 times their p50, 1.6 ms under the limit), and 1.91 ms after idle in 20,000 pumps of the isolated far bench (1.6 times its p50, 1.1 ms under). A pump over 3 ms would need 3.7 times the client runs' p50, and the largest ratio seen in any far run is 2.0 (502 against 250, back to back, 0.5 ms). The near standing, which the milestone's crowd never has, is not bounded: its after-idle p50 is 1.98 to 2.06 ms and 4 pumps of 60,000 went over 3 ms (1.55 to 1.6 times it, run 3's three at once, 3.13 to 3.32 ms). No fix follows: D256 as shipped holds the limit, and the near standing's cost is the near field's, left open in Harvest. The frame check's `system.max` judges the worst frame (D-JVNQJB5E4K65TZ52 stands rejected); no count was introduced.
+- owner, drive-calls/2026-12-17-demo-looks far-pose-look = keep-35m: at 35 m and beyond, held poses refreshed every other actor update look fine on the demo at a28e0e9e; the threshold stays at 35 m
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
