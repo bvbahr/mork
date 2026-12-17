@@ -32,7 +32,7 @@ the owner's.
     under a work budget from a goal snapshot, the bucket queue, and `NavSizing`, all in fixed slabs. No regions yet.
   - The proof against movement comes first, before the graph layout is fixed. Zombie-sized fixtures: a floor,
     one-block rises, two-block walls, doorways one and two voxels wide, corners, and whole-block staircases up and
-    down, straight and turning. Stair blocks join in 3c. On each fixture, every admitted edge is walked by
+    down, straight and turning (stair blocks' fixtures went with them to B-M2JZ2DIJE4SPQOWB). On each fixture, every admitted edge is walked by
     `movement::step` anchor to anchor, and every refused straight edge is not.
   - Field tests:
     - an asymmetric drop: followed down, never offered up;
@@ -211,47 +211,169 @@ the owner's.
   player, and the drop limit (a pursuer does not route off a drop past it). Tests: Arena courses with navigator and
   steerer (`sim/staircase.rs`; the graph already admitted these edges, so the step is the courses).
   Evidence: the tests.
-- [ ] 3a. **Stair blocks in content and movement, behind the gate.**
-  - First, the geometry and quad contracts, agreed with slice/ramps before either side implements its part (DESIGN
-    Stair blocks).
-  - Then:
-    - `shape` in block content, refused by validation outside fixtures until 3c;
-    - the four facings expanded at load, and `MorkBlock`'s shape across the C API;
-    - `Solids` answering shapes, the collider's boxes, `stand`, `overlaps_solid`, `jump_clears_step`, and every
-      `Solids` implementer;
-    - build's aim, and the rule against placing where an actor stands;
-    - a player's place naming a stair id refused (content-only, the owner).
-  - Tests:
-    - movement's module tests: a walk up and down a stair of each facing, a slide stopping at the upper box's face,
-      a jump onto one;
-    - content's: a stair that is opaque or not solid is refused, and a stair outside fixtures is refused;
-    - build's: a place of a stair id is refused as a block no actor places;
-    - prediction's (`core/src/predict.rs`): a replica and the server stepping a staircase's inputs with no
-      correction;
-    - the capi const assertions.
-  - Evidence: the tests.
-- [ ] 3b. **Stair blocks' mesh, behind the gate.** The agreed quad encoding. The mesher's stair quads, `MAX_QUADS` and
-  the workers' scratch. `client/src/terrain.c` reading it, with the Agreements row's test extended
-  (`a_quad_keeps_what_it_was_made_of`). Tests: mesh module tests (a stair's quads by facing, a neighbour's face kept
-  behind it, a coarse mesh drawing a cube).
-  Evidence: the tests; a screenshot of a staircase of each facing, drawn from fixtures.
-- [ ] 3c. **Stair blocks, gate opened.**
-  - 1a's movement proof extended to stair-block staircases of each facing, up and down; the anchor rule changes here
-    if they need it.
-  - Arena courses up and down a staircase of stair blocks, with navigator and steerer.
-  - The gate opens in the same change, with movement, mesh, prediction and these tests all green.
-  - Evidence: the tests.
-- [ ] 4a. **Replanning and regions.**
-  - Regions and directed portals, with their bound stated in `NavSizing` and the saturated fixture extended. A build's
-    region prepass is counted in the work budget.
-  - Tests:
-    - Arena: a gap in the wall closed as the navigator nears it, by a player's build and by the desk; the navigator
-      arrives by the other way within the bound from the edit;
-    - nav module tests: a region split and joined, and a one-way link read backwards.
-  - Evidence: the tests.
+- 3a. Stair blocks in content and movement: moved to B-M2JZ2DIJE4SPQOWB (owner, drive-calls/2026-12-17-stair-blocks).
+- 3b. Stair blocks' mesh: moved to B-M2JZ2DIJE4SPQOWB.
+- 3c. Stair blocks' gate and courses: moved to B-M2JZ2DIJE4SPQOWB.
+
+**4a. Replanning.** One step, 4a-i: replanning proved with what 1b already has. Regions and portals, planned here as
+4a-ii and 4a-iii, moved to horde's slice 5 with their first consumer (owner, drive-calls/2026-12-17-flow-regions,
+slice-5); nothing in 4a-i or 4b depends on them. File and line citations are at 399b7b49.
+
+*What 1b already does on an edit* (the base the design stands on, read from the code):
+- An edit, a player's build (`step_player`) or the desk's (`take_operator_requests`), runs `Sim::edit`
+  (`server/src/sim.rs:1034`), which calls `Routes::edited` (`sim.rs:1049`) before `step_navigation` in the same tick
+  (`sim.rs:639-645`), so the invalidation is seen on the edit's own tick.
+- `Routes::edited` marks, for each class, the places `edit_region` names (`nav/routes.rs:477`: two voxels across, six
+  below, five above for zombie_1): a built graph there goes back to building if a field or the build covers it, and
+  is dropped if none does; every slot whose box meets them is dirty from that tick; a running build over them
+  restarts (`routes.rs:559-587`, `626-634`).
+- Stale graphs are rebuilt first, from the tick's budget (`routes.rs:666`); a dirty, followed slot is the next build
+  when it went dirty no later than the oldest wanted goal (`routes.rs:810-835`); its rebuild replaces it in one step
+  (`routes.rs:679-719`). Meanwhile the slot is followed, and a step is taken only along an edge the graph has now
+  (`routes.rs:439-461`); a pursuer whose own place is being rebuilt has no cell and steers straight, counted
+  (`routes.rs:420-424`, `sim.rs:1770-1772`).
+- The scheduler (`routes.rs:252-269`, `616-639`): one budget a tick shared by the classes from a class that turns
+  each tick; in a class, stale graphs first, then placing, then at most one build started and advanced. A build that
+  finishes mid-tick is placed the next tick, and what is left of its budget goes to no other build that tick
+  (`routes.rs:765-778`, `679-719`). A build the world changes under restarts from nothing (`routes.rs:626-634`).
+- A goal in a component the cohort cannot reach still completes and is adopted; the pursuer's heading is then Lost,
+  as its cell's cost is `UNREACHED` (`routes.rs:417-426`). Only a goal with no cell ends a build early, with its
+  cohort and slot (`routes.rs:779-801`).
+
+So replanning exists: what 4a owes is the proof that it lands within the bound at the shipped budget, and a tick bound stated for the conditions it is proved under.
+
+*The tick bound of a replan, and where it holds.* It holds only on an isolated course: one body class, residency
+stable, one followed slot, no build running and no wanted goal at the edit's tick t, every graph the rebuild can
+request built apart from the edited places', and no further edit until adoption.
+
+*Which graphs a rebuild can request.* A build calls `ensure` for the goal's place (`field.rs:330-337`) and, for each
+cell it settles, for the places of that cell's predecessor column in the three chunk layers, only where they are in
+its box and held (`field.rs:382-402`); nothing else builds a graph from the field's budget. So the set depends on
+which cells settle, which is known only by running the build. A warm-up navigator's build of the same goal builds
+the set its own settled cells request, which need not be the rebuild's after the edit. The course therefore warms a
+superset explicitly: every held place of the field's box (the box `start_build` centres on the goal's chunk,
+`routes.rs:839-842`) is built before the course runs, and asserted built at t but for the edited places. Then no
+`ensure` the rebuild makes spends units, except on an edited place, which the graph term below already counts.
+
+There the dirty slot's rebuild starts on t (the edit runs before
+`step_navigation` in the tick, `sim.rs:627-651`), every unit of each tick goes to the stale graphs and then that
+build, and the rebuilt field is adopted on the tick after the build finishes: adoption no later than
+`t + ceil(W_ceiling / nav_work_per_tick)`. W_ceiling is the sum, in work units:
+- of the graphs the edit makes stale: each place `edit_region` marks (`routes.rs:477`; for zombie_1, two voxels
+  across, six below, five above) costs at most `(COLUMNS + c × 8) × GRAPH_UNIT` (`nav/graph.rs:196-244` charges
+  `GRAPH_UNIT` a column scanned and an edge tested), c being the cells the place can hold: `cells_per_place` (1,024
+  for zombie_1, 540,672 units) for a place the course does not lay whole, and the count its laying gives for one it
+  does (a place laid as floor and a wall has at most two cells a column, floor and wall top: 278,528 units);
+- of the rebuild itself: 8 units for each cell it can settle (`nav/field.rs:405-409`), at most
+  `box_places × cells_per_place × 8`.
+
+For the 4a-i course at the shipped content (`content/local/server.ts`: `tick_hz` 30, `nav_field_box` [5, 5, 5],
+`nav_work_per_tick` 12,000):
+- the edited places: the block sits at layer 2 over the floor (y 66); `edit_region` spans y 60 to 71, chunk layers 3
+  and 4, and x two voxels either side, across the chunk face the wall stands on; the course keeps A at least two
+  voxels from a z face, so one chunk in z: 2 × 1 × 2 = 4 places;
+- their graphs: the two of chunk layer 4, laid as floor, pen and air, at most two cells a column, 278,528 units each;
+  the two of chunk layer 3, laid solid stone, no cell, `COLUMNS × GRAPH_UNIT` = 16,384 each; 589,824 in all;
+- the rebuild: 8 × 125 places × 1,024 cells = 1,024,000;
+- W_ceiling = 1,613,824 units; 1,613,824 / 12,000 = 134.5, so adoption by t + 135 ticks, 4.5 s at 30 Hz.
+The arrival bound's slack over the walk is 0.5 × L / walk_speed + 2 s, which on a short detour is less than 4.5 s.
+So adoption within its ceiling does not imply arrival within the bound; each is asserted on its own.
+
+Elsewhere no bound is promised. Other classes take turns of the budget, an older wanted goal or older dirty slot is
+served first (`routes.rs:810-835`), every further edit under a running build restarts it, and a rebuild that reaches a
+place with no graph builds it from the same budget, which is cold-start pursuit (B-4OPG7C7TW2V3CIVT). The scaling
+gate with an edit burst (P256) is slice 5's, and its counters (`builds_restarted` among them) are where load shows.
+The course's actual W and ticks are printed beside its ceiling; the ceiling is not tuned to them. Unmeasured: whether
+adoption within the ceiling leaves the arrival inside 1.5 × L / walk_speed + 2 s; if it does not, the course shows it
+(below), and the remedy, rebuilding only the edited columns of a place rather than all 256, is raised to the lead
+with the figures as its own step (an incremental graph rebuild, not planned here).
+
+- [ ] 4a-i. **Replanning proved at the shipped budget.** No new mechanism unless the course finds one missing: the
+  positive course is a regression proof of 1b as built, expected to pass on it; what it guards against is told apart
+  by the assertions and controls below.
+  - The course (`server/src/sim/replan.rs`, Arena, at the content's budget, with `mork.test:deaf_navigator` so that
+    the target's build noise does not move the goal; sight beats hearing anyway while the player is seen,
+    `DESIGN.md` Hearing):
+    - A pen round the player P: walls two thick and four high, at least two columns inside the Arena's laid floor on
+      every side, one of its walls on a chunk boundary. In that wall, gap A two voxels wide on the pursuer's line to
+      P, and gap B two voxels wide about seven voxels along it; the pen has no other opening. The places the edit's
+      region marks are laid whole by the course (chunk layer 3 solid stone; chunk layer 4 the floor, the pen and air
+      to the place's top), so their cell counts, and W_ceiling, are known before the run.
+    - Warmed graphs, explicitly: before the pursuer is spawned, a test-only `Routes::warm_box(kind, goal position)`
+      builds the graph of every held place of the box a build for that goal would cover, unbudgeted and outside the
+      tick (the superset of what the rebuild can request, above). Asserted at the edit's tick, the bound's
+      conditions: every held place of the box built but the edited ones, no build running, no goal wanted, one slot
+      followed.
+    - Staged by real sight, nothing written to the target: P stands inside the pen beyond A, in the pursuer's view
+      through A, and stays still and in view through A's upper voxels for the whole course until the pursuer goes
+      round; the pursuer adopts its route (asserted: `route_of` set, its goal P's cell) and walks towards A on it.
+    - The edit, when the pursuer is within 2 m of A's lane (a 0.7 m box spans both columns of a two-voxel gap, so one
+      block closes it): one block at body height (layer 2 over the floor) in one of A's columns, leaving the upper
+      voxels open so P stays seen.
+      - Variant 1, a player's build: P places it by its build input (`Build::Place`, driven as `sim/hearing.rs`
+        drives a player), from where it stands, which the course lays within its reach (`core/src/build.rs#reaches`).
+      - Variant 2, the desk's: `Request::Edit` of the same voxel through the desk's queue
+        (`desk.rs#enqueue_batch_for_test`), on the same tick.
+    - W_ceiling and its tick ceiling are computed in the test from constants and the course's laying (the formula
+      above: `COLUMNS`, `GRAPH_UNIT`, the hand count of the edited places and their cells, the box's places and
+      `cells_per_place`, the content's budget), before the course runs; nothing in it is read from a run.
+    - Asserted in both variants, each on its own:
+      - adoption: the rebuilt field adopted (`builds_completed` and `routes_adopted` up by one from the edit's tick)
+        no later than the tick ceiling, and `graphs_rebuilt` up by at least one and at most the hand count;
+      - the stale field gone: at the first tick after adoption, the route's cost at the cell beside A on the
+        pursuer's side (a test-only `Routes::cost_at(id, position)`, reading the pursuer's route's field) is above
+        its value before the edit;
+      - arrival within reach of P within 1.5 × L / walk_speed + 2 s of the edit's tick, L the hand-measured polyline
+        from where the pursuer stands at that tick through B's lane to within reach of P, its points a body's half
+        width (0.7 voxel) clear of each corner (as step 2's courses); it passes B, never A;
+      - the same ticks on two runs.
+    - Printed: the edit-to-adoption ticks beside the tick ceiling, W split into graph and field units beside
+      W_ceiling, and the pursuer's route-less ticks in between.
+    - Controls, on the same staging and edit, each telling one fault apart:
+      - steering only: the steerer (`mork.test:steerer`) is not within reach of P by the bound;
+      - sealed: the same pen with B closed before the course starts. Disconnected by construction: after the edit no
+        opening of the pen is two voxels wide at body height (the corner lattice leaves one-voxel gaps closed, 1b's
+        doorway proofs), its floor is one stone slab, and its walls, four high, stand two columns clear of anything
+        higher, so no edge enters it. Asserted: the rebuild is adopted within the tick ceiling, `cost_at` at the
+        pursuer's cell is `UNREACHED` from then on, every tick it hunts after adoption counts a pursuit without a
+        route (`pursuits_without_route`), and it is never within reach of P by the course's bound nor for give_up_s after it (P stays seen, so the
+        hunt does not end of itself). Not
+        asserted: `route_of == None`, which 1b does not do for a reachable-looking goal (the region prepass carried
+        to slice 5 would add it);
+      - disabled invalidation and stale-field use, which the positive course tells apart from each other: with no
+        invalidation, `graphs_rebuilt` and `builds_completed` stay flat after the edit; with invalidation but the old
+        field kept, they rise and `cost_at` beside A does not.
+  - `server/tests/allocation.rs`'s hunt lifecycle (`allocation.rs:669-742`), edit-specific and inside the counted
+    window, the navigator's route established before the timed steering hunter starts. Why: today both spawn
+    together (`allocation.rs:689-695`), and the hunter closes 1.5 m in about 23 ticks at 30 Hz and 2 m/s, while even
+    two floor graphs cost 294,912 units, more than 24 ticks at 12,000, so no edit placed inside the hunter's staging
+    can follow the navigator's first adoption. The new order, c0 standing still throughout:
+    1. Spawn the navigator alone (as now, facing c0); wait until it sees c0 and its first route is adopted
+       (`routes_adopted` up from the snapshot before it, `nav_before`). This first route is cold-start pursuit
+       (B-4OPG7C7TW2V3CIVT), bounded only by the hang guard (60 s, `test-support/src/wall.rs:15`); the lifecycle
+       already completes it today, but not within one wait, so this wait's length is unmeasured and the guard firing
+       would disprove it.
+    2. Take a `NavStats` snapshot; have the operator's desk change one voxel of the pad's own stone, at least two
+       voxels from any chunk face, to another solid block of the content (laid as the pad is,
+       `allocation.rs:756-766`), acknowledged by the desk's reply as changed. Solid for solid: the edited places'
+       graphs are rebuilt with the same cells and edges, so the rebuild settles the same cells as the first build and
+       requests only graphs that build already built, and the edited places.
+    3. Wait for `graphs_rebuilt`, `builds_completed` and `routes_adopted` up from the snapshot, the navigator's goal
+       unchanged. Its ceiling by the bound above: the edit's region spans one chunk in x and z and at most two chunk
+       layers, 2 places, taken unlaid at 540,672 units each, plus 1,024,000 for the rebuild: 2,105,344 units, 176
+       ticks, 5.9 s at 30 Hz, inside the hang guard. Asserted against that tick ceiling.
+    4. Only then spawn the steering hunter, and run steps 1 to 4 of the lifecycle unchanged; the final check of
+       builds and adoptions against `nav_before` stays.
+    The sim and generation threads allocate nothing through all of it, as the window already asserts.
+  - Evidence: the tests, with the printed replan figures beside their ceilings; the suite time (unmeasured, the build
+    host).
+- 4a-ii. Regions in the graph, and 4a-iii, a build's region prepass: moved to horde's slice 5 (tiers) with their
+  text and their open findings (owner, drive-calls/2026-12-17-flow-regions, slice-5), to ship with their first
+  consumer there (horde PLAN.md, section 5, "Carried from flow").
+
 - [ ] 4b. **The pack and the course.**
   - Separation with its grid and candidate cap.
-  - The demo course gains a staircase of whole blocks and one of stair blocks, and a pack of eight zombie_1.
+  - The demo course gains a staircase of whole blocks and a pack of eight zombie_1.
   - Tests:
     - Arena: eight navigators over the wall course; every member arrives within the bound. Separation is judged over
       the window from the start tick to the last arrival, per pair, over the ticks both pursue;
@@ -262,18 +384,16 @@ the owner's.
     the clean and impaired demo servers.
 
 ## Children
-None planned: the steps are this slice's tasks, taken in order by the frontier slot. The contracts in 3a may become a
-task shared with slice/ramps if the lead sequences them so.
+None planned: the steps are this slice's tasks, taken in order by the frontier slot.
 
 ## Verification
-- Stair blocks: 3a's movement, content and prediction tests; 3b's mesh tests and screenshots; 3c's gate; the owner's
-  walk in 4b.
-- Control and Courses: the Arena courses of 1b, 2 and 3c, each with navigator and steerer, arrival against the bound
+- Control and Courses: the Arena courses of 1b and 2, each with navigator and steerer, arrival against the bound
   from the hand-measured L.
-- Replanning: 4a's Arena course.
+- Replanning: 4a-i's Arena course and its controls, adoption within the course's tick ceiling apart from arrival
+  within the bound.
 - Hearing: 1d's module and Arena tests; the owner's play.
 - Separation: 4b's Arena pack.
-- Data: 1a's sizing tests; the footprint at freeze from `NavSizing`; `server/tests/allocation.rs` in 1b, 1d and 4b; no
+- Data: 1a's sizing tests; the footprint at freeze from `NavSizing`; `server/tests/allocation.rs` in 1b, 1d, 4a and 4b; no
   nav or noise type in `core/src/protocol.rs` or the save.
 - Cost: 1a's budget tests and 4b's separation bound; the counters and tick p99 of the two scenario-world runs in
   Evidence.

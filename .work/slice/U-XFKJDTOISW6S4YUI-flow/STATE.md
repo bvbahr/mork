@@ -6,15 +6,14 @@ owner:
   - claude
 created: 2026-12-16
 success_criteria:
-  - 'Stair blocks: a stair block from content holds two quarter-metre steps in one 0.5 m block, its facing set where it is placed; movement collides with it as two boxes, its mesh shows two steps, and a player walks a staircase of four stair blocks up and down with their own prediction corrected on none of the walk''s ticks (prediction''s module test, the server stepping the same inputs), and does so on the demo; outside test fixtures, content validation refuses a stair until movement, drawing, prediction and navigation are proven over stair blocks together'
   - 'Control: on every course below, a steering-only pursuer is not within its reach of the player by the course''s bound; it stalls at the wall or gives up. It has zombie_1''s habitus, sight and hunt and the same knowledge of the target as the navigator, and differs from it only in lacking the navigation entry'
-  - 'Courses: a navigating pursuer with zombie_1''s habitus, sight and hunt, which saw a lit player before the player went out of sight, routes only to where it last saw or heard them and arrives within its reach of the player within 1.5 × L / walk_speed + 2 s of the tick the player left its sight. L is the course''s shortest walkable route, measured by hand in the test and not read from navigation; each course states the player''s last-seen place, where steering stalls, and where the pursuer regains sight before hunt.give_up_s runs out. The courses are: around a wall across a chunk boundary through a generated building''s two-voxel doorway; up a staircase of whole-block steps and down one; up a staircase of stair blocks and down one'
+  - 'Courses: a navigating pursuer with zombie_1''s habitus, sight and hunt, which saw a lit player before the player went out of sight, routes only to where it last saw or heard them and arrives within its reach of the player within 1.5 × L / walk_speed + 2 s of the tick the player left its sight. L is the course''s shortest walkable route, measured by hand in the test and not read from navigation; each course states the player''s last-seen place, where steering stalls, and where the pursuer regains sight before hunt.give_up_s runs out. The courses are: around a wall across a chunk boundary through a generated building''s two-voxel doorway; up a staircase of whole-block steps and down one'
   - 'Hearing: a player''s walking at or above the content''s speed, landing and building make noises of the radii their kind''s content gives; the speed suppresses footsteps only, so a player standing still makes no footsteps but still makes a landing''s or a build''s noise. A hunting mob that sees no player takes a noise only from its own target, by generational handle, within radius × its range_scale, as its remembered place, restarting its memory; another player''s noise, nearer or not, neither redirects nor refreshes it. A wandering mob that sees no player and hears one or more noises within radius × its range_scale starts hunting the nearest noise''s player (ties by the lower actor id), its remembered place that noise''s place, never the player''s later unperceived position, and each later noise of that player it hears renews it as a hunter''s; one beyond radius × range_scale by 1 cm keeps wandering, and a woken navigator arrives at the last heard noise''s place within 1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n measured by hand, and forgets at give_up_s after it within a tick. On the hearing course the player stops beyond reach of the last-seen place and out of sight of it and of every route to it; while unseen, the pursuer''s remembered place moves to the heard places and its count restarts, and it reaches the player within 1.5 × L_h / walk_speed + 2 s of the first heard tick, where the same navigator without hearing does not and forgets at give_up_s within a tick, as does a hearing one when the player stops without moving on. Noises are server-only, in no datagram and no save'
-  - 'Replanning: an edit that closes the route a pursuer is on, mid-pursuit, is replanned through the region graph''s portals, and the pursuer arrives within the same bound measured from the edit over the new route'
+  - 'Replanning: an edit that closes the route a pursuer is on, mid-pursuit, is replanned, and the pursuer arrives within the same bound measured from the edit over the new route'
   - 'Separation: in a pack of eight pursuing one player over the wall course, every member arrives within the course''s bound. Over the window from the course''s start tick to the last arrival, for each pair, over the ticks both pursue, the two centres are closer than the content''s minimum (0.5 m for zombie_1) on at most 10 % of those ticks. This is by soft separation in steering, with no hard collision between actors (call 9)'
-  - 'Data: the walkability graph, its regions and portals, and the flow fields, keyed by remembered goal places and shared by the pursuers of one goal from a bounded pool per class, are derived and server-only (in no datagram and no save). They are sized at freeze from one sizing description, which both allocation and accounting use, with the worst case stated for cells, edges, portals, the queue, and all complete slots and the build slab per class. A saturated legal fixture fits that size, and they allocate nothing across steady ticks with a pack pursuing and edits landing, held by the counting-allocator test; an edge carries a kind and a cost, and ground is read through movement''s shapes, so a costed bash edge (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH) are additions, not rework'
-  - 'Cost: navigation''s work in a tick never exceeds the content''s budgets (module test). One budget covers graph builds, field relaxation and region traversal; separation has its own bound, mobs × candidates, even when the whole pack shares one bucket. The work is counted in the server''s stats, and the world scenario''s hunt phases on the reference machine report it beside tick CPU p99 with navigating hunters, against told''s steering-only baseline of the same phases'
-  - 'Play: the clean and impaired demo servers run a course with a wall, a staircase of whole-block steps and one of stair blocks, zombie_1 navigating it, and the owner has played it'
+  - 'Data: the walkability graph and the flow fields, keyed by remembered goal places and shared by the pursuers of one goal from a bounded pool per class, are derived and server-only (in no datagram and no save). They are sized at freeze from one sizing description, which both allocation and accounting use, with the worst case stated for cells, edges, the queue, and all complete slots and the build slab per class. A saturated legal fixture fits that size, and they allocate nothing across steady ticks with a pack pursuing and edits landing, held by the counting-allocator test; an edge carries a kind and a cost, and ground is read through movement''s shapes, so a costed bash edge (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH) are additions, not rework'
+  - 'Cost: navigation''s work in a tick never exceeds the content''s budgets (module test). One budget covers graph builds and field relaxation; separation has its own bound, mobs × candidates, even when the whole pack shares one bucket. The work is counted in the server''s stats, and the world scenario''s hunt phases on the reference machine report it beside tick CPU p99 with navigating hunters, against told''s steering-only baseline of the same phases'
+  - 'Play: the clean and impaired demo servers run a course with a wall and a staircase of whole-block steps, zombie_1 navigating it, and the owner has played it'
 ---
 
 # slice/flow
@@ -27,7 +26,7 @@ rather than gathers, so it is played as soon as the first pursuer paths.
 ## Scope
 In:
 - navigation's three layers but bashing (D-ZCXI4AUT53R6AEKI): a walkability graph per held chunk and body class with
-  regions and portals and corner anchors, a flow field per remembered goal place and body class from a bounded
+  corner anchors (its regions and portals are horde slice 5's, drive-calls/2026-12-17-flow-regions), a flow field per remembered goal place and body class from a bounded
   pool, local steering with soft separation;
 - the kind's optional `navigation` entry that selects it (D-SAINYWY2CZTTDPCV), zombie_1 taking it;
 - the hunt's knowledge of a player it has lost from sight: where it last saw or heard them, never where an unseen
@@ -35,8 +34,6 @@ In:
 - a minimal hearing (1d): noises from players' walking, landing and building within a straight-line radius, from
   content, taken by a hunting mob only from the target it holds, and by a wandering mob from the nearest player it
   hears, which it then hunts (the owner, drive-calls/2026-12-16-flow-1b, wander-hears = yes-now);
-- stair blocks (B-H2OKIPFGUELPROWL, call 6): content, shape and facing, two-box collision in movement for every
-  actor and in prediction, the mesh's two steps, gated in content until all of these and navigation hold;
 - replanning on edits and on residency's reuse of places, whatever made them;
 - the demo course from generated buildings, the client manual, the measured runs below.
 
@@ -45,8 +42,8 @@ Out:
 - bashing (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH): survival-loop; the graph only leaves room;
 - the 256-pursuer tick gate with an edit burst (P256), and pursuit beyond the held chunks: slice 5;
 - hard collision between actors (call 9);
-- players placing stair blocks (the owner, drive-calls/2026-12-16-flow, player-stairs = content-only; building work
-  later);
+- stair blocks, with their collision, mesh, prediction and the navigation over them: B-M2JZ2DIJE4SPQOWB, their own
+  slice with ramps (the owner, drive-calls/2026-12-17-stair-blocks, defer);
 - sound attenuated over the region graph, a hunting mob turned to another player by sound, noises from mobs, sound
   played back to clients (B-YWMVIYMZH6UXAEKA), smell and other senses, smarter enemies (D-T5XZ24HUDQ6WR2KP);
 - widening generated doors or narrowing zombie_1's body (the owner's, if ever).
@@ -67,15 +64,13 @@ Out:
   - one movement for every actor (D-BN5TKHGKJBAZO7PI, D-PEN2IMC2LDAPWBO2); one block of rise walked, two a wall
     (D-4DJW22T654YXHX4K); zombie_1 climbs nothing (D-5QXBUJ72AO4XZ4JQ);
   - the determinism guard covers the new tick code (D-F7KKKDRXO7MCKKZR).
-- **Beside it:** slice/ramps (milestone vehicles) changes movement's ground and the mesh's encoding too. The two
-  agree one geometry contract and one quad encoding before either implements its part, and ramps' activation
-  verifies navigation over its ground query (DESIGN.md, Stair blocks).
+- **Beside it:** slice/ramps (milestone vehicles) changes movement's ground. Its activation verifies navigation over
+  its ground query; the geometry contract shared with stair blocks went with them to B-M2JZ2DIJE4SPQOWB.
 - **Budgets** (D-CBCY4M2MH23FPM7A, the reference machine): tick CPU p99 8 ms. Told's unchanged-sender baseline
   already breached it with 32 hunters (p99 13,951 µs, perception's floods, B-YHZKS4NJBEIHOW4T), so this slice
   reports navigation's own share by its counters beside the tick, and the tick gate at scale stays slice 5's.
 - **Runs, named up front** (one serial queue on the reference machine): `mise run deploy U-XFKJDTOISW6S4YUI
-  scenario-world` after step 1b and after step 4b. No frame run: stair blocks add a few quads where content places
-  them, and the frame budget is not in question unless a run says otherwise.
+  scenario-world` after step 1b and after step 4b. No frame run: the slice draws nothing new.
 - **Appetite**, by relative effort and no dates (the owner's preference): the slice is ten tasks (PLAN.md). The
   tracer, steps 1a to 1c, is about four 1a's: 1a one and its review's fix round a third; 1b about two, of which the
   corner anchors, their proof and the lookup are about a third, and goal-keyed slots with cohorts and placing about
@@ -85,7 +80,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-4a (replanning and regions) is being planned; then 4b with whole-block stairs only. Stair blocks (3a–3c) left horde for B-M2JZ2DIJE4SPQOWB (owner, drive-calls/2026-12-17-stair-blocks: defer).
+4a-i (replanning proved), verified and ready to start; then 4b with whole-block stairs only. Regions and portals (4a-ii, 4a-iii) moved to horde's slice 5 (owner, drive-calls/2026-12-17-flow-regions). Stair blocks (3a–3c) left horde for B-M2JZ2DIJE4SPQOWB (owner, drive-calls/2026-12-17-stair-blocks: defer).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -337,8 +332,8 @@ budget, and the course is staged as the README's manual says.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: navigation's shape: graphs per held chunk and body class built on demand from movement's own box, directed edges, regions and portals, cell fields per remembered goal place and class, shared by the pursuers of one goal from a bounded pool of slots per class, built backwards from a goal snapshot in a build slab under a per-tick work budget and adopted by the build's cohort (DESIGN.md)
-- [ ] decision: a stair block is four palette ids, one per facing, expanded at load; movement reads voxel shapes, not solidity (DESIGN.md)
+- [ ] decision: navigation's shape: graphs per held chunk and body class built on demand from movement's own box, directed edges, cell fields per remembered goal place and class, shared by the pursuers of one goal from a bounded pool of slots per class, built backwards from a goal snapshot in a build slab under a per-tick work budget and adopted by the build's cohort (DESIGN.md)
+- [x] decision: a stair block is four palette ids, one per facing: transferred to B-M2JZ2DIJE4SPQOWB with the stair blocks (owner, 2026-12-17)
 - [ ] decision: the generated buildings' doors are two voxels wide (`core/src/world/worldgen.rs`), and movement walks them off-centre, but the graph's anchors are column centres where the 0.7 m box needs three clear columns, so 1a's graph had no cell in the door and no route through it (1a's soundness held: the graph misses routes, never invents them). The owner ruled the real body kept (body-for-doorways = keep-real-body), and 1b anchors a 0.7 m class's cells at voxel corners, so a two-voxel gap has a lane of cells, a one-voxel gap none, and every place the box stands has a cell at one of the four corners of its column (a test over eight fixtures): 4 cells a column, no stored offset. Variable off-centre anchors stay the fallback should a proof find a route only they admit
 - [ ] learning: nav names no seat: `NavLimits.fields` sizes the per-class field pool, whose policy 1b sets
 - [ ] learning: the bucket queue is an intrusive doubly linked list per cost bucket (next and prev per cell, 8 B), not the design's 8 entries a cell; a ring of `max_edge_cost + 1` buckets, where the dearest edge is the dearer of a straight and a diagonal step plus the dearer of a rise and a drop (zero steps are refused at load)
@@ -386,3 +381,8 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 main red fix: the allocation test's one listener (a steerer: idle and targetless until a noise wakes it) woke in an early span and then hunted by sight or stood out of earshot, so whether a noise was heard in the counted spans rode the host's speed; a listener now spawns facing directly away (-90 degrees) at each span's start and stays until that span has seen `noises_heard` rise, so every span hears
 - 2026-12-17 review 65 finding 3 (allocation navigation windows): the lifecycle reads the navigation counters before its navigator exists; the crowd holds a route of its own (no older than the crowd, after the hunters are gone) before its counted observation, which starts at that snapshot, and the oldest route is shown held across it by its age growing by the navigation's own tick numbers between the two snapshots (`NavStats::tick`, published with the gauges under their mutex, so missed periods count as the ages count them and no skew is allowed), not by the cumulative completed builds; the allocation baseline still encloses both. 3 of 3 passes under 24 busy processes (24.3 to 24.8 s, 23.9 to 24.2 s before)
 - 2026-12-17 owner (drive-calls/2026-12-17-stair-blocks): stair blocks leave horde for their own slice with ramps (B-M2JZ2DIJE4SPQOWB, draft on branch draft/stair-blocks); flow does 4a, then 4b with whole-block stairs only
+- 2026-12-17 4a planned (PLAN.md): 4a-i replanning proved at the shipped budget with 1b's mechanism and a stated tick bound, 4a-ii regions in the graph (labels and a boundary list per place, portals read through edges), 4a-iii a build's region prepass ending unreachable builds; owner question R (regions now or with slice 5); 3a–3c marked moved to B-M2JZ2DIJE4SPQOWB, 4b's course whole-block stairs only, horde's slice 3 and rung 3 to match
+- 2026-12-17 4a plan review (astra) taken: the tick bound held to an isolated warm course with a ceiling computed before the run, adoption asserted apart from arrival; a sealed pen control asserting no heading; refusals keyed by the pursuer's own region and lifted when it leaves; the rest band from the transition's contract with a per-cell oracle; labelling timed before it runs atomically, marks reset each start; edit-specific allocation evidence; stair blocks' criteria, scope and design marked transferred to B-M2JZ2DIJE4SPQOWB here and in horde
+- 2026-12-17 4a plan verification taken for 4a-i: every held place of the field's box warmed explicitly (a superset of the graphs a rebuild can request), tick ceilings worked out (135 ticks for the course, 176 for the allocation edit), the allocation navigator's route established before the steering hunter starts, its edit solid for solid; 4a-ii and 4a-iii carry the verification's two open findings and wait on them and on question R
+- 2026-12-17 owner (drive-calls/2026-12-17-flow-regions): slice-5: regions and portals move to horde's slice 5 with their first consumer
+- 2026-12-17 regions moved: 4a is 4a-i alone; 4a-ii and 4a-iii, with their open findings, carried to horde's PLAN.md section 5; the Replanning, Data and Cost criteria lose their region wording as the review's option (b) gave it; DESIGN.md's region section marked carried; horde's slice 5 row and Done-when gain the regions

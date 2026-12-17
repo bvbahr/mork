@@ -35,7 +35,7 @@ they run in the tick and what they cost.
     layer, else the highest below, so the lookup is total for a box standing anywhere and graphs and lookups are the
     same on every run (D-276Z5EFVMZJ73CIW).
   - **Cells per column.** Every anchor's box has the one footprint, so rests are a support and the box's clearance
-    apart (4 levels for 1.8 m, 1a's bound), with no offset stored. Stair blocks' half-layer rests reopen it in 3c.
+    apart (4 levels for 1.8 m, 1a's bound), with no offset stored. Stair blocks' half-layer rests reopen it in B-M2JZ2DIJE4SPQOWB.
   - **Transition.** An edge from cell A to a cell B in one of the eight neighbouring columns is legal when the box
     swept from A's anchor to B's at quarter-voxel spacing (a stair tread's run) rests at each sample, each rise between
     samples is within step_height, every sample's box is clear at its rest height and through the lift to it (movement
@@ -47,8 +47,7 @@ they run in the tick and what they cost.
     Variable off-centre anchors (Alternatives) are the fallback should a proof find one that matters.
 - **Proved against movement** (1a, then 1b for the corners): for zombie-sized fixtures (a floor, one-block rises and
   two-block walls, doorways one, two and three voxels wide, a two-voxel doorway across a chunk face, corners,
-  staircases of whole blocks in each facing and two voxels wide, up and down, straight and turning; stair blocks in
-  3c), every edge the builder admits is walked by `movement::step` from anchor to anchor, and every refused straight
+  staircases of whole blocks in each facing and two voxels wide, up and down, straight and turning), every edge the builder admits is walked by `movement::step` from anchor to anchor, and every refused straight
   edge is not; and on those fixtures every place sampled where movement's box stands has a cell at one of the four
   corners of its column at that rest. 1a's proof showed the two-voxel doorway has no cell at column centres; the
   corners give it one, proved by the same fixtures.
@@ -65,14 +64,20 @@ they run in the tick and what they cost.
   name a cell in the neighbouring place's graph. In-edges are read as the neighbours' out-edges.
 - Code: a new `server/src/nav` module over a `Solids` reader and movement's collider queries, so its tests need no sim.
 
-### Regions and portals (4a)
+### Regions and portals (carried to horde's slice 5)
+Carried to horde's slice 5 with their first consumer (owner, drive-calls/2026-12-17-flow-regions, slice-5); flow
+builds none of it. The section stays as that slice's starting design, beside the plan carried to horde's PLAN.md
+(section 5, "Carried from flow"), where "PLAN.md, 4a-ii/4a-iii" below now points.
 - A region is a set of one chunk's cells joined by edges legal both ways; one-way edges and edges across a chunk face
   are directed links between regions (portals). Reachability over them is directed, read from the goal backwards.
 - They serve replanning and scale: a build first finds the regions that can reach the goal's region, so an unreachable
-  goal is known before cells are expanded, and an edit that splits a region shows as a changed link. Slice 5's
+  goal is known before cells are expanded, and an edit that splits a region shows as a changed link. A build ends
+  unreachable only when every member of its cohort stands, by its own position, in a region not visited; each then
+  holds a refusal that leaving its region, an edit or a new goal lifts (PLAN.md, 4a-iii). Slice 5's
   reduced tier and sound over regions (D-ZCXI4AUT53R6AEKI) build on them.
 - Not in the tracer: direct cell expansion across chunk faces already routes across a chunk boundary. 4a adds them with
-  their bound (Sizing) and the replanning proof.
+  their bound (Sizing) and the replanning proof. The prepass does not prune the relaxation, which a backward search
+  already limits to cells that reach the goal; so the owner moved regions to slice 5's first consumer.
 
 ### Flow fields per remembered place
 The owner ruled (drive-calls/2026-12-16-flow, unseen-pursuit = last-seen) that a pursuer routes to where it last saw
@@ -214,6 +219,9 @@ perception, which the server judges); nothing is played back yet.
   the code joins the determinism guard.
 
 ### Stair blocks
+Transferred to B-M2JZ2DIJE4SPQOWB, stair blocks' own slice with ramps (the owner,
+drive-calls/2026-12-17-stair-blocks, defer). Flow builds none of this; the section stays as that slice's starting
+design, and its "3c" is that slice's last step.
 - **Content.** A block entry gains a required `shape`, cube or stair (PILLARS: no silent default). A stair entry
   expands at load into four palette ids, one per facing, named from its key; the expansion is structural, as block
   names are, since they number the ids (`core/src/content/blocks.rs`). Facing is the id, so a stair content places
@@ -266,7 +274,9 @@ perception, which the server judges); nothing is played back yet.
     route's cost bound taken over the cells of a column;
   - the wanted goals and the build's cohort: `capacity.actors` entries each;
   - the noise table (1d): one slot per seat;
-  - region and portal tables (4a): stated by 4a with their bound before they are added;
+  - regions, carried to horde's slice 5: per place, a label per cell, a region count and a boundary list with each
+    region's start, all bounded by the cells a place holds (6,148 B a place for zombie_1); portals are the cells'
+    own edges, with no table (horde PLAN.md, section 5, "Carried from flow", for the why);
   - the separation grid: `capacity.actors` entries and a fixed bucket table.
 - The footprint is 1a's (zombie_1 as the one class, a 5 × 5 × 5 box, 1,000 places): graph 10,520 B a place (10.5 MB),
   512,000 B a field (4.1 MB for `F` = 8), the build's queue and cursor 1.5 MB: about 16 MB a class. Measured at freeze
@@ -328,13 +338,13 @@ perception, which the server judges); nothing is played back yet.
   an offset byte), about four times the memory of corner anchors (69 MB a class against 16), a collider query a
   candidate offset, and a lookup by nearest anchor. Not built: the corner lattice reaches every place the box
   stands (the standing-completeness test), so this is the fallback if a proof finds a route that only an offset admits.
-- Hearing over the region graph now: D-ZCXI4AUT53R6AEKI's attenuation needs 4a's regions and tuning beyond the rung;
+- Hearing over the region graph now: D-ZCXI4AUT53R6AEKI's attenuation needs regions (slice 5's) and tuning beyond the rung;
   a straight-line radius is the least that re-acquires, and the rule it is read through is the one later replaced.
 - A wandering mob ignoring noises: the owner chose that noise wakes it (wander-hears = yes-now).
 - A hunting mob turned to another player by a nearer or louder noise: it would be pulled between two players and
   reach neither; it hears others again once its memory runs out.
 - A woken mob's remembered place at the player's position, or following them: knowledge it never perceived.
-- Hierarchical field tiles (portal costs, then per-chunk tiles on demand): less work at 256 pursuers, more machinery now; 4a's regions are what it would build on if slice 5's counters ask.
+- Hierarchical field tiles (portal costs, then per-chunk tiles on demand): less work at 256 pursuers, more machinery now; slice 5's regions are what it would build on if slice 5's counters ask.
 - Graphs built for every chunk as it is held: pays on every chunk crossing for chunks no route uses.
 - A navmesh of polygons: every voxel edit re-cuts polygons, where cells follow the grid.
 - Body classes by rounded boxes: a rounded box admits moves the real one cannot.
@@ -373,7 +383,7 @@ real body with corner anchors, built in 1b; the rest is the weighing that led th
     the first voxel face; `walk` lifts by voxel layers, and `stand`, `overlaps_solid` and `jump_clears_step` read the
     same footprint. A pill is a new collider: a circle against voxel faces and corners, sliding round corners off-axis,
     a flat base kept so a step stays step_height (a rounded base climbs edges by geometry, against
-    D-4DJW22T654YXHX4K), tested against 3a's two-box stair blocks and ramps' agreed ground query, and either every
+    D-4DJW22T654YXHX4K), tested against the two-box stair blocks (B-M2JZ2DIJE4SPQOWB) and ramps' agreed ground query, and either every
     actor becomes one (the player's feel and prediction change) or `MorkHabitus` gains a shape across content and
     the C API. Its doorway effect is the same as a narrower box's, which needs no movement code: only the content's
     radius.
@@ -421,7 +431,7 @@ real body with corner anchors, built in 1b; the rest is the weighing that led th
     1.5 MB), against variable offsets' about 69 MB.
   - *Stairs.* Whole-block staircases: the 2×2 footprint spans two treads where the centred box spanned three, and
     each sample lifts at most one layer, within step_height; a staircase two voxels wide gains a lane, which 1a's
-    centred box had none of. Stair blocks' half-layer rests reopen the anchor rule in 3c, whichever lattice.
+    centred box had none of. Stair blocks' half-layer rests reopen the anchor rule in B-M2JZ2DIJE4SPQOWB, whichever lattice.
   - *Chunk crossings.* A corner on a chunk's low face is that chunk's column 0's anchor, each corner owned by one
     column of one place. Its box reads one column into the lower neighbour, within the one column 1a's centred box
     already reached either side (`BodyClass::reach_columns`), so cross-face edges and residency's reach are unchanged.
@@ -468,8 +478,8 @@ real body with corner anchors, built in 1b; the rest is the weighing that led th
 - **A lattice may miss a route.** The corner lattice has a cell at every place the box stands on the fixtures
   (the standing-completeness test), but a lane it does not make is a route lost. The fallback is variable
   off-centre anchors (Alternatives), taken up if a proof finds a route only an offset admits.
-- **Slice/ramps** changes the same two places; the contracts above are agreed first, and the lead orders flow's 3a and
-  3b against ramps' tasks 3 and 4.
+- **Slice/ramps** changes movement's ground; its activation verifies navigation over its ground query. The shared
+  geometry contract and quad encoding went with stair blocks to B-M2JZ2DIJE4SPQOWB.
 - **Footprint.** Corner anchors keep 1a's 4 cells a column and about 16 MB a class (Sizing), most of it graphs for
   every resident place. The figure at freeze decides among the remedies, each its own proof: fewer graph slots than
   places recycled by use, or a narrower cost type.

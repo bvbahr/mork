@@ -14,9 +14,9 @@ slice 1 has merged. Depth work runs alongside the frontier.
 |---|---|---|---|---|---|
 | 1 | told | frontier | shared-world's zombie | 4 at 128 | B-AKJYSKDQR6PKSYQO (replication), B-2A7BOWBMRMBGMAOP (steady budget), B-DB445PHF25GQVI2G, B-YPZKNWQ6F4WOIWVI (remote table half), B-NOR756USZ5J22677 |
 | 2 | crowd-draw | depth | none | 1 on the bench | B-H4A3HQP4RZLBSDJG, B-YQYKVBXID4UQALRM, B-Y2USTBOURUFGQ3NX |
-| 3 | flow | frontier | 1's merged wire and tracer | 2 (walls, stairs), small pack | B-H2OKIPFGUELPROWL (stair blocks) |
+| 3 | flow | frontier | 1's merged wire and tracer | 2 (walls, whole-block stairs), small pack | none (stair blocks moved to B-M2JZ2DIJE4SPQOWB) |
 | 4 | ladder | frontier | 3 | 2 (no pursuer up a ladder) | none |
-| 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale | B-AKJYSKDQR6PKSYQO (stepping), B-YHZKS4NJBEIHOW4T |
+| 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale; 2's regions and portals (carried from flow) | B-AKJYSKDQR6PKSYQO (stepping), B-YHZKS4NJBEIHOW4T |
 | 6 | hordes | frontier | 5 | 3 (abstract, catch-up) | none |
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
@@ -31,7 +31,7 @@ drive-calls/2026-12-16-goal-alignment). The lead updates each rung's state as it
 |---|---|---|---|---|
 | 1. Replication: two players follow a horde of more than 31 zombies and see them all | 1 told | frontier | none | open: tracer played and passed (8ebe72a6); wire, expiry, consumers and identity merged (steps 1 to 5); step 6b merged (f5190562): the D128 server-told frame holds every budget on the reference machine, all 128 drawn through the measured window; step 6a, R128, merged (a4c0d6e7): the downlink held at 295 kbit/s concentrated and 296 spread (of 500, `world.steady`'s horde figures), the spread horde is load-only (owner, 2026-12-17), and the concentrated tick, 18.9 ms p99, moved to slice 5. Those figures are dated evidence from before BBR with the tick sent first became the default and before the final spread placement, so they do not close the gate on the current defaults: it closes at the next due reference-machine `scenario-world` run, which records both R128 downlinks and the sending policy (no investigation of its own); free to run beside impaired-own-feel (U-VIYWOGN7IFPCROXO) |
 | 2. Drawing: 256 actors drawn within the frame (254 zombies, two dolls) | 2 crowd-draw | depth | none | open: distance LOD and far posing merged (steps 1 to 3b), and the owner judged both looks fine; step 4 (the pump's spikes) is done, bounded on the measured daytime workload with the cause unresolved, no fix; the D256 day and night frame criterion and the `trial-actors` comparison are complete at build 7124927f10; the announced capacity (step 7) merged: a server past the client's most is refused at join, and the base client's default draws 256 (owner, a-refuse, defaults that match), its windowed evidence and the decline text the owner's to see; left, the windowed footprint and 48-zombie drawing evidence; step 6's moved gate is not triggered, as told's D128 frame passed (f5190562). The pump's cause and a crowd held near the eye are not prerequisites |
-| 3. Navigation: a pack finds its way around walls and up stairs, and no zombie follows a player up a ladder | 3 flow, then 4 ladder | frontier | 1's merged wire and tracer (met) | in progress: 1a (the module), 1b (pursuit with the real body and corner anchors) and 1c (the tracer's demo: a zombie follows through a real doorway, content set `demo-doorway`) merged, and the owner played 1c credible on the clean and impaired links (drive-calls/2026-12-17-review-63), as staged; 1d (hearing) merged: a hunter that lost sight follows its target's steps, and a wandering zombie on ground already routed wakes on steps, its radii the owner's to tune in play; whole-block stairs (step 2) merged (9d450b1f); left, stair blocks, replanning, the pack and the ladder. Named follow-ups, neither a prerequisite of 1d: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and the horde's tick over budget at 32 and 128 hunters (B-IZCKTFB64LTVZQRD, scale gate slice 5's) |
+| 3. Navigation: a pack finds its way around walls and up stairs, and no zombie follows a player up a ladder | 3 flow, then 4 ladder | frontier | 1's merged wire and tracer (met) | in progress: 1a (the module), 1b (pursuit with the real body and corner anchors) and 1c (the tracer's demo: a zombie follows through a real doorway, content set `demo-doorway`) merged, and the owner played 1c credible on the clean and impaired links (drive-calls/2026-12-17-review-63), as staged; 1d (hearing) merged: a hunter that lost sight follows its target's steps, and a wandering zombie on ground already routed wakes on steps, its radii the owner's to tune in play; whole-block stairs (step 2) merged (9d450b1f); stair blocks left the milestone for B-M2JZ2DIJE4SPQOWB (owner, 2026-12-17, defer); left, replanning (4a, planned), the pack and the ladder. Named follow-ups, neither a prerequisite of 1d: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and the horde's tick over budget at 32 and 128 hunters (B-IZCKTFB64LTVZQRD, scale gate slice 5's) |
 | 4. Activity tiers: 512 live, mobs moving beyond the players' ground | 5 tiers | frontier | 3 | not started; carries the R256 downlink gate (500 kbit/s at 256) |
 | 5. Hordes in content: seeded regional hordes that live on unwatched and unfold out of sight | 6 hordes | frontier | 4 | not started (told step 5's 48-zombie `demo-horde` set is a demo, not this rung) |
 | 6. Horde night: two players against a horde at night | 8 horde-night | frontier | all; 7 widen's prediction verdict (depth) | not started; widen not started |
@@ -162,21 +162,18 @@ off screen costing the share.
 Goal: a small pack of pursuers reaches a player where steering alone stalls. This is a playable tracer.
 
 Done when:
-- **Stair blocks** (call 6, B-H2OKIPFGUELPROWL folded in). Real stairs are specialised blocks, not a taller step (D-4DJW22T654YXHX4K):
-  - a stair block from content holds two quarter-metre steps in one 0.5 m block, its facing set when placed;
-  - its collision is two boxes in movement's solids, which today are whole voxels, and its mesh shows two steps;
-  - a player walks a staircase of them up and down, their own prediction holding.
 - **Control.** A steering-only pursuer fails each course: it stalls at the wall or gives up at the last seen position.
 - **Courses.** A pursuer that acquired a lit player in sight before the player went out of sight arrives within its reach of the player within a bounded time:
   - around a wall, across a chunk boundary;
-  - up a staircase of whole-block steps, and down one;
-  - up a staircase of stair blocks, and down one.
-- **Replanning.** An edit that closes the route is replanned through the region graph's portals.
+  - up a staircase of whole-block steps, and down one.
+- **Replanning.** An edit that closes the route is replanned.
 - **Separation.** Soft separation in steering, with no hard collision between actors (call 9). Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks.
-- **Data.** The walkability graph, its regions and portals, and the flow fields per remembered goal place and body class, shared by the pursuers of one goal from a bounded pool, are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
-- **Play.** The demo has a walled and stepped course, with stair blocks, for the owner's play.
+- **Data.** The walkability graph and the flow fields per remembered goal place and body class, shared by the pursuers of one goal from a bounded pool, are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
+- **Play.** The demo has a walled and stepped course of whole-block steps for the owner's play.
 
-The scaling gate is slice 5's.
+The scaling gate is slice 5's, and so are regions and portals (owner, drive-calls/2026-12-17-flow-regions, slice-5:
+they ship with their first consumer there). Stair blocks (call 6) left this slice and the milestone for B-M2JZ2DIJE4SPQOWB, their
+own slice with ramps (owner, drive-calls/2026-12-17-stair-blocks: defer).
 
 ## 4. ladder: a ladder players climb and zombies cannot [2]
 
@@ -210,6 +207,182 @@ Done when:
   - The run shows that route rebuilds occurred.
 - **Downlink at scale.** With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s (criterion 4's scale).
 - **Moved gate.** If slice 1 moved its R128 tick gate here, R128 is rerun too.
+- **Regions** (carried from flow, owner, drive-calls/2026-12-17-flow-regions, slice-5). The walkability graph has regions and portals, derived and server-only, sized at freeze from the one sizing description with the worst case stated for them, a saturated legal fixture fitting it, and allocation-free in steady ticks; one navigation budget covers graph builds, field relaxation and region traversal. They ship with their first consumer in this slice, the reduced tier or the hierarchical search, which shapes them; a build's region prepass, if it is that consumer, refuses only a cohort placed unambiguously in regions the goal cannot be reached from.
+
+### Carried from flow: regions in the graph and a build's region prepass
+Flow planned these as its steps 4a-ii and 4a-iii; the owner moved them here (drive-calls/2026-12-17-flow-regions,
+slice-5), so that they ship with their first consumer and are designed for its shape. The text below is flow's plan
+as carried, at 2592b966: "4a-i", "the 4a-i course", "this plan" and `flow/PLAN.md` mean flow's
+(`.work/slice/U-XFKJDTOISW6S4YUI-flow/PLAN.md`, step 4a); "for slice 5's counters to ask for" means this slice's.
+It is a starting design, re-planned with the consumer when this slice is planned, and the two open findings are
+resolved before either step starts. Relative effort as flow estimated it, flow's 4a-i as 1: 4a-ii about 1.1, 4a-iii
+about 1.6; 4a-ii does not merge without 4a-iii.
+
+*Open findings before 4a-ii starts* (the plan's verification, word for word; its `flow/PLAN.md` lines are at
+0fa9d128).
+- **High — negative reachability.** `flow/PLAN.md:411–430,470–480`; `routes.rs:502–535,810–845`. The new position
+  and invalidation tests address movement, but `find_cell` can substitute a lower or neighbouring cell when the actual
+  graph is missing. Also, a dirty slot’s cohort can include followers whose current goal differs from the build’s
+  goal. Refuse only unambiguous placements, and never cache a refusal for a different goal. Test both cases.
+- **Medium — budget and footprint.** `flow/PLAN.md:364–383,445–467`. Sizing and reset tests are corrected. Equal
+  time per paid unit does not establish that a prepaid atomic pass fits its execution tick: that tick can also spend
+  nearly its full budget elsewhere. The proposed timing also uses the measuring host rather than the reference
+  machine required by `AGENTS.md`.
+
+- [ ] 4a-ii. **Regions in the graph.**
+  - *What a region is.* The cells of one place joined by edges legal both ways inside that place. Every other edge,
+    a one-way edge inside a place or any edge to another place (across a face or a chunk layer), is a portal: a
+    directed link between regions. Why per place and from the graph's own edges: an edit already rebuilds a place's
+    graph whole (`routes.rs:559-576`), so its labels are rebuilt with it and need no invalidation of their own; and a
+    neighbour's labels never change with this place's, since no label reads across a face.
+  - *Portals are edges, not a table.* A portal's ends are read through the cells' edges and their places' labels when
+    a prepass crosses it. Why: a table of distinct region links has no tight bound (up to 8 edges a cell, 8,192 for
+    a saturated place, about 16 MB a class at 1,000 places), would go stale whenever either side's place rebuilt, and
+    cross-face links would need the neighbour's graph built, which graphs on demand do not promise. Reading them
+    through edges inherits the edges' own invalidation (`edit_region`, a place's reuse), which review 62 proved.
+  - *Per place, beside the cells, in `GraphPool`:*
+    - a label per cell slot (u16, same index as the cell slab), the region numbered 0.. in the order of each region's
+      first cell;
+    - the region count (u16);
+    - the boundary list (u16 cell indices, at most `cells_per_place`): the cells a portal can end in, grouped by
+      region, with each region's start (u16, `cells_per_place + 1` of them). A cell is listed when it is on a column
+      at the place's edge (x or z 0 or 15: an edge from a neighbouring place ends there), or rests where an edge from
+      the chunk layer under or over can end, or receives a one-way edge from another region of its own place.
+    - The rest band comes from the transition's contract (`graph.rs:350-395`), not from the step: an edge drops at
+      most `drop_layers` in all (checked at its end), but its rise is held only per sample, each sample's lift within
+      `step_height`. So its total rise is at most `rise_cap_layers` = ceil(diagonal samples × step_height /
+      VOXEL_METRES), 6 × 0.6 m / 0.5 m rounded up to 8 for zombie_1, and a cell is listed when its rest is below
+      `rise_cap_layers` (an edge up from the layer under) or at least `EDGE - drop_layers` (an edge down from the
+      layer over). The rule is conservative: a listed cell no portal ends in costs a read, never a missed region.
+    - Why a boundary list, and what it is not: the prepass walks a region's cells through it, grouped by region, so
+      it is the iteration order the labels alone do not give. Its saving over listing every cell is an estimate,
+      unmeasured, and may be none: with the band above, 11 of zombie_1's 16 rests are listed (below 8, and 13 to 15 for its 3 drop layers), and every floor cell of
+      the Arena (rest 1) is. The price test prints the listed share of its generated chunks.
+  - *Bounds, in `NavSizing`:* regions per place ≤ cells per place (a region is named by its first cell), so the slabs
+    are `cells_per_place × 2` B of labels, `cells_per_place × 2` B of boundary, `(cells_per_place + 1) × 2` B of
+    starts and 2 B of count a place: 6,148 B for zombie_1 (1,024 cells), against the graph's 10,520 B. `Slot` grows
+    with `paid` widened to u16 (below), by its padding or by two bytes a place; the sizing test takes `size_of::<Slot>`
+    as built, not as planned. At the demo's 1,000 places that is about 6.1 MB a class more, the footprint going from
+    16.2 to about 22.3 MB: an estimate from the slab sizes, which the footprint test measures. Refused at load: a
+    class whose `cells_per_place` passes u16 (a const assertion, since `EDGE` 16 and at most 8 levels give 2,048).
+  - *How labels are made.* After a place's last edge is tested, the slot enters a labelling phase, paid in full
+    before it runs, as a graph step is (`graph.rs:205-216`), at `REGION_UNIT_PER_CELL` = 8 units a cell (a tuning
+    weight like `GRAPH_UNIT`: about a relaxation's work per direction read; priced by hand by extending
+    `nav::tests::price`): union-find in the label slab itself (each root linked to the smaller, in column, level and
+    direction order, the four forward directions only, so each pair is read once), one pass that renumbers to dense
+    labels in first-cell order (a parent's index is never above its child's, so one ordered pass suffices), one that
+    marks the boundary (bit 15 of the label while it runs) and a counting sort into the list. The slot is `Built` only
+    after it, so every built graph has its regions. `Slot::paid` widens to u16 (16,384 units at most).
+  - *Atomic or resumable, measured first.* Prepaying its units keeps a tick's paid work within the budget, but not
+    its time. The first change of 4a-ii is the price test's timing of the saturated fixture's labelling (1,024 cells)
+    beside a graph build's edge tests, as time per paid unit, on the build host and once on the measuring host. The
+    pass runs atomically if its time per unit is no more than the edge tests'; the budget's units then still mean
+    comparable time. If it is more, labelling resumes by a cursor in the slot (column and pass), paid a column at a
+    time, and the plan's figures are revised before the rest is written. Unmeasured until then.
+  - Module tests (`nav/tests/regions.rs`), each named for the fault it tells apart:
+    - two-way edges join: a wall across a place splits its floor into two regions and a two-voxel gap in it joins
+      them (counts 2 and 1, labels either side differing and equal); fails if a two-way in-place edge is not joined;
+    - one-way edges do not: a ledge two blocks up within the drop limit, ledge and floor two regions, the floor's
+      cells under the drop on the boundary list; fails if the drop joins them;
+    - cross-place edges do not: a floor in a U across a face, place A's two arms joined only through place B: A has
+      two regions and B one; fails if a label reads across a face;
+    - pillars over nothing, each its own region: the counts and the starts hold several regions a place;
+    - the rest band holds the contract: over every fixture of `nav/tests/proof.rs`, the chunk-layer fixtures and the
+      generated chunks of `price.rs`, no admitted edge rises more than `rise_cap_layers` or drops more than
+      `drop_layers`, and on a whole-block staircase climbing through a chunk layer's top and a ledge dropping
+      through its bottom, edges cross into the layer over and under (asserted present), each ending in a listed
+      cell; fails if the band is narrower than the contract or the fixtures cross no chunk layer;
+    - boundary completeness, over the same fixtures: every edge whose ends are in different regions or places ends
+      in a listed cell; fails if the band or the edge columns are too narrow;
+    - labels the same on every run and over budget splits of 1, 7, 500 and u32::MAX, and no call spending past its
+      budget;
+    - sizing: the saturated fixture (`nav/tests/sizing.rs`) labels four regions a place and its allocated bytes,
+      regions and the built `Slot` included, equal `NavSizing`'s, class by class and for eight classes; the
+      footprint test prints the new figure.
+  - Evidence: the tests; the labelling timing beside the edge tests'; the footprint at the demo's defaults; the price
+    test's units a labelled cell and listed share.
+- [ ] 4a-iii. **A build's region prepass.**
+  - *What it does.* A build, once its goal's graph is built and the goal cell found, and before it seeds the bucket
+    queue, walks the regions backwards from the goal's region over portals inside its box: for each visited region,
+    each of its boundary cells, each direction, the predecessor column's cells in the three chunk layers whose edge
+    ends in that cell (the read `read_predecessors` makes, `field.rs:382-431`); a predecessor in another region not yet
+    visited is queued. Graphs it needs are built on demand, as the field's are, so a cold build pays for them once.
+  - *What it is for, in 4a.* It answers whether the build's cohort can reach the goal before any cell is relaxed.
+    Routing does not know where a pursuer stands today: `Pursuer.place` is its target's remembered place
+    (`routes.rs:162-176`, `381-402`), and `Want` carries no position of the mob's own (`sim.rs:659-666`). So `Want`
+    gains `at`, the mob's own position, which `step_navigation` passes from its actor, and each cohort member's own
+    cell is found from it as `heading` finds it (`routes.rs:412-424`).
+  - *When a build ends unreachable.* Only when every cohort member is positively placed: its `at` falls in a cell of a
+    built graph inside the box, and that cell's region was not visited. A member with no cell (an unbuilt place, a
+    lookup that finds none, outside the box) is unknown, and an unknown or a visited member keeps the build going: a
+    mixed cohort builds the field as 1b does, and its unreachable members read `UNREACHED` and steer as they do now.
+    An all-refused build ends as a new `Progress::Unreachable`, counted in `builds_unreachable`: the build is
+    cancelled before any cell is relaxed, its slot, if it replaces one, is cleared, and its members' routes and cohort
+    are dropped, as for a goal with no cell (`routes.rs:779-801`), but their goals are kept.
+  - *The refusal, and what lifts it.* Each member then holds a refusal: the goal, the epoch (`routes.rs:201`, raised by
+    every edit and every place reused, `routes.rs:296`, `314`), and its own region, as (chunk, label). While all three
+    hold, `resolve` does not put its goal in the wanted table or a cohort, so a sealed-in pursuer costs nothing a
+    tick. `refresh` looks its own cell up each tick from `at` and drops the refusal when its region differs, when no
+    cell is found, when the epoch moved, or when its goal changed; it then wants the goal again. So a pursuer that
+    walks or falls out of a refused region retries without any edit or target movement. Labels are renumbered only by
+    a rebuild, which raises the epoch, so a stored label is never compared across a rebuild.
+  - So a pursuer shut in a room a player walled, whose goal is outside, costs a prepass of the goal's side once, not a
+    relaxation of the whole box per edit (`DESIGN.md`, Regions: an unreachable goal known before cells are expanded).
+    And an edit that splits a region shows as a link the rebuild's prepass no longer crosses.
+  - *What it does not do.* It does not prune the relaxation: a backward Dijkstra relaxes only cells that reach the
+    goal already (`field.rs:416`), so the visited set adds nothing there. Pruning to the regions that both reach the
+    goal and are reached from the cohort is the hierarchical step `DESIGN.md` defers (Alternatives, hierarchical
+    field tiles), for slice 5's counters to ask for.
+  - *Budget.* One unit per boundary cell and direction read, as a relaxation; `GRAPH_UNIT` for a graph built on
+    demand. Counted in `work_units` and apart in a new `region_units`, so the scenario report splits graph, region
+    and field work (`server/tests/support/world.rs` reports `nav.region_units_per_tick` beside the other two).
+  - *Allocation.* No new slab: the prepass uses the build's `prev` slab as its visited marks and `next` as its FIFO,
+    indexed by a region's number in the box (`place × cells_per_place + region`, inside the cells' index space). Why
+    safe for Dijkstra: the prepass ends before the goal is linked, `link` writes both links of every cell it queues
+    (`field.rs:436-447`) and `head` is reset at start (`field.rs:276`), so Dijkstra reads nothing the prepass left.
+    Safe for the prepass: the visited marks are read before they are written, so `start` resets them, `prev` over the
+    box's index range (`places × cells_per_place`, as it fills `cost`, `field.rs:275`), on every start, whether a new
+    goal, a restart of a build the world changed under (`routes.rs:626-634`) or a start after `cancel`; the FIFO is
+    written before it is read and needs no reset. The build's phases become Seeding, Regions, Running; `seed` finds the
+    goal and links it only after the prepass. The cohort check needs the marks, so it runs when the prepass ends:
+    `advance` returns `Progress::Reached` there, `Routes` asks `build.reaches(cell)` for each placed member, and
+    either calls `advance` again with what is left of the budget or ends the build.
+  - Module tests (`nav/tests/regions.rs`, beside 4a-ii's), each named for the fault it tells apart:
+    - links are read backwards: on the ledge fixture, a prepass from a goal on the floor visits the ledge's region,
+      one from a goal on the ledge does not visit the floor's; fails if links are read forwards or both ways;
+    - the per-cell oracle: over the proof fixtures, the chunk-layer fixtures (edges up and down across a chunk
+      layer), the ledge's one-way edges and the price test's generated chunks, for a goal in each region of each
+      fixture, every cell of a built graph in the box has `cost != UNREACHED` in the build's field exactly when its
+      own region is visited. The field is independent of the marks (its relaxation reads no label or mark, which the
+      next test holds). Cell by cell, not region by region, so that two regions merged in error show as a reached
+      cell beside an unreached one of one label; fails on a missing boundary cell (a route refused), a stray visit or
+      a wrong merge;
+    - the marks leave nothing behind: a field after a prepass equals 1a's field for the same goal;
+    - the marks are reset: one build taken through consecutive different goals, through a cancel mid-prepass and a
+      start, and through a restart, gives the marks and the field of a fresh build of each goal; fails if a mark
+      survives a start;
+    - the same marks over budget splits, and no call past its budget.
+  - Routing tests (`nav/tests/edits.rs`, at `Routes`, positions given as `Want.at`), on a sealed fixture whose
+    disconnection the oracle above shows:
+    - a sealed cohort ends unreachable: `builds_unreachable` up by one, no field unit spent (`work_units -
+      graph_units - region_units` flat across it), the slot it replaced cleared and `route_of` none;
+    - a refused pursuer costs nothing: over many ticks with target, world and position unchanged, `builds_started`
+      flat;
+    - leaving the region lifts it: target and world unchanged, the pursuer's `at` moved from the refused region to
+      one that reaches the goal; a build starts and its route is adopted with a heading;
+    - an edit and a new goal lift it, each on its own;
+    - a mixed cohort builds on: one member in the goal's region and one sealed; the build completes, the first
+      adopts and gets a heading, the second reads Lost, `builds_unreachable` flat;
+    - an unknown member builds on: one member sealed and one with no cell (in a place with no built graph, and
+      outside the box); the build completes.
+  - Arena (`sim/replan.rs`): the 4a-i course asserts `region_units` rising in the dirty slot's rebuild and the
+    pursuer's region visited (the build was not ended); its sealed control now asserts the rebuild ended unreachable
+    (`builds_unreachable` up by one) with no field units spent on it, the slot released and `route_of` none, and the
+    pursuer steering without a route, counted, and not within reach of P.
+  - The allocation window of 4a-i asserts `region_units` up from its snapshot after the edit.
+  - Evidence: the tests; the price test's units a region read; no reference run of its own: 4b's scenario-world run,
+    named up front, reports the region units beside the graph and field units (pull rule: the smallest existing
+    run).
 
 ## 6. hordes: unwatched regions stay alive [3]
 
@@ -301,7 +474,7 @@ rigid bones, which that decision specifies.
    *Why:* a zombie appearing in sight, or inside a wall, breaks the game. A late or displaced one is only counted. Waiting forever is honest where the world gives no place.
 
    *Gates:* slice 6's design.
-6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note is slice 3's stair-block work. *Gates:* slice 3.
+6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note was slice 3's stair-block work; on 2026-12-17 the owner deferred stair blocks out of horde to B-M2JZ2DIJE4SPQOWB (drive-calls/2026-12-17-stair-blocks), so slice 3's staircases are whole-block steps only. *Gates:* B-M2JZ2DIJE4SPQOWB.
 7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Zombie corpses have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; corpses come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. On 2026-12-16 the owner dropped the wall-climbing test kind (horde-ladder-slice = drop-test), made player corpses solid ground too (corpse-collision = same) and put every corpse on one lifetime (corpse-lifetime = same, D-HQ4LCC5R2F3YULII). *Gates:* slice 4.
 8. **Bashing.** *Answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
 9. **Actors against actors.** *Answered:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
