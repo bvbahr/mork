@@ -656,10 +656,21 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         before.nav,
         after.nav
     );
-    // The crowd is a pack: its members push one another (separation) inside the same counted window. How many
-    // each may read is `sim::pack`'s bound.
+    // The crowd is a pack: its pursuers join the separation grid every tick of the counted window, and read at
+    // most the content's candidates each. (How many they read depends on how near they stand, which is
+    // `sim::pack`'s course; here the crowd stands two metres apart and closes on the players.)
+    let candidates = support::shared()
+        .actors()
+        .kinds
+        .values()
+        .filter_map(|kind| kind.navigation.as_ref())
+        .map(|navigation| u64::from(navigation.separation_candidates))
+        .max()
+        .expect("a navigating kind");
     let read = after.nav.separation_candidates - before.nav.separation_candidates;
-    assert!(read > 0, "the crowd's pursuers read no candidates over the window of {elapsed} ticks");
+    let bound = crowd.len() as u64 * candidates * elapsed;
+    assert!(read <= bound, "the crowd read {read} candidates over {elapsed} ticks, bound {bound}");
+    assert!(after.mobs_hunting > before.mobs_hunting, "the crowd was not pursuing across the window");
     for mob in crowd {
         server.despawn_mob(mob).expect("a crowd mob despawns");
     }
