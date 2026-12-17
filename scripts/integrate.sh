@@ -4,7 +4,9 @@
 # `cadence`), run
 # from the main checkout as one command so none depends on memory. The integration commit is HEAD.
 #   1. check: main is checked out, clean (untracked files too, which are never touched), and at the
-#      integration commit; origin's main is not ahead of it, and what a first push would carry is one
+#      integration commit; origin's main is the merge, its log commit, behind it, or past it by commits
+#      of records alone (the other session's, `origin`; anything else past it is refused, naming the
+#      commit), and what a first push would carry is one
 #      commit on one parent over commits of records alone (`ancestry`); the merge's diff against its first
 #      parent is not empty (records when it changes only `.work/`, code otherwise); the project log
 #      reads, every code commit of main since the last review's has its record (the count is main's
@@ -23,7 +25,8 @@
 #   5. log: one record on the project unit (`harness integrate log-line`), committed and that commit
 #      pushed, whatever CI ended as: a pushed code revision counts (or, named by `--review-fix`, is
 #      exempt) with its run and outcome, and the branch run it reused, if it did, and the command then fails if the run was not green, its
-#      repair a merge of its own;
+#      repair a merge of its own. When the other session's records came on top meanwhile, main moves to
+#      origin's and the record is committed on top of them, that one commit pushed, never theirs as its own;
 #   6. review due: after the third counted merge it says so, and a fourth is refused until the
 #      lead has performed the review and logged its reset record.
 # It never forces: the pushes are plain, the remote branch is deleted only against its expected
@@ -97,14 +100,11 @@ project_state=${projects[0]}
 project_folder=$(basename "$(dirname "$project_state")")
 project_id=${project_folder:0:18}
 
-# The integration commit is HEAD, or, as a run is run again after its own log commit, the commit
-# under that one; that candidate is verified below, once the merge's mode is known.
+# The integration commit is HEAD, or, as a run is run again after its own log commit, the commit that
+# one names (the harness reads it); that candidate is verified below, once the merge's mode is known.
 head=$(git rev-parse HEAD)
-integration=$head log_commit=""
-if git rev-parse -q --verify HEAD~1 > /dev/null \
-    && [ "$(git log -1 --format=%s HEAD)" = "drive: $unit merged $(git rev-parse --short=8 HEAD~1)" ]; then
-    integration=$(git rev-parse HEAD~1) log_commit=$head
-fi
+read -r integration log_commit <<< "$(harness integrate commits "$unit")"
+[ "$log_commit" != - ] || log_commit=""
 short=${integration:0:8}
 state=$out/integrate/$integration
 
@@ -131,7 +131,7 @@ echo "integrate: $short is a $mode merge"
 # A commit taken for this command's own log commit is that, whole: it inserts, as its only change,
 # the record this command saved, and the record completes this merge.
 if [ -n "$log_commit" ]; then
-    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$integration" "$log_commit" \
+    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$(git rev-parse "$log_commit^")" "$log_commit" \
         || die "$head is named as the log commit of $short but is not what this command commits: nothing is done"
 fi
 
@@ -142,18 +142,26 @@ fi
 cadence=$(harness integrate cadence "$project_state" "$mode" "$unit" "$integration" "$review_fix")
 read -r logged count review <<< "$cadence"
 
-remote_main=$(git ls-remote --heads origin refs/heads/main | cut -f1)
-[ -n "$remote_main" ] || die "origin has no main"
-if [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ] \
-    && ! { git cat-file -e "$remote_main^{commit}" 2> /dev/null && git merge-base --is-ancestor "$remote_main" "$integration"; }; then
-    die "origin's main $remote_main is not $short, nor behind it, nor its log commit"
-fi
+# read_origin: sets remote_main and origin_state, where origin's main stands against this run (the
+# harness judges): behind the merge, at it, at the run's log commit, or past either by commits of records
+# alone, which the other session pushed meanwhile. Anything else is refused, naming the commit.
+# Main where it was and the same log commit is the same answer.
+origin_read=""
+read_origin() {
+    remote_main=$(git ls-remote --heads origin refs/heads/main | cut -f1)
+    [ -n "$remote_main" ] || die "origin has no main"
+    [ "$remote_main:$log_commit" != "$origin_read" ] || return 0
+    git cat-file -e "$remote_main^{commit}" 2> /dev/null || git fetch --quiet origin refs/heads/main 2> /dev/null || true
+    origin_state=$(harness integrate origin "$integration" "$log_commit" "$remote_main")
+    origin_read=$remote_main:$log_commit
+}
+read_origin
 
 # Whether main is pushed at the merge now (a run again finds it there, gated by its first run). What goes
 # out then is the merge's whole ancestry, not the diff that was classified: the merge is one commit on one
 # parent, and what origin lacks below it is commits of records alone.
 pushing=no
-{ [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ]; } && pushing=yes
+[ "$origin_state" != behind ] || pushing=yes
 if [ "$pushing" = yes ]; then
     harness integrate ancestry "$integration" "$remote_main" || die "$short is not pushed: nothing is done"
 fi
@@ -196,13 +204,24 @@ if [ "$pushing" = yes ]; then
     git push --quiet origin "$integration:refs/heads/main"
     echo "integrate: pushed main at $short"
 fi
-# What origin's main is for the rest of the run; anything else is somebody's push in between.
-expected_main=$integration
-[ "$remote_main" != "$log_commit" ] || expected_main=$log_commit
+# Origin's main for the rest of the run is read again at each step: the other session's records on top
+# of it are taken in, anything else is refused, and so is a main that went back.
 assert_origin() {
-    local actual
-    actual=$(git ls-remote --heads origin refs/heads/main | cut -f1)
-    [ "$actual" = "$expected_main" ] || die "origin's main is ${actual:-gone}, not the $expected_main this run left: nothing more is done"
+    read_origin
+    [ "$origin_state" != behind ] || die "origin's main is $remote_main, behind the $short this run pushed: nothing more is done"
+}
+# adopt_origin: records came on top of the merge. Main moves to origin's, and the log record, if this run
+# wrote it already (a log commit of its own, which is only that record, or the uncommitted record), is
+# written again from the saved line, so the log commit goes on top of what origin has and pushes nothing else.
+adopt_origin() {
+    local rewrite=no
+    read_tree
+    [ -z "$log_commit" ] && [ "$tree" != pending ] || rewrite=yes
+    [ "$tree" != pending ] || git restore --source=HEAD --staged --worktree -- "$project_state"
+    git reset --quiet --keep "$remote_main"
+    head=$(git rev-parse HEAD)
+    log_commit=""
+    if [ "$rewrite" = yes ]; then dp note "$project_id" log "$(< "$state/log-line")"; fi
 }
 
 # ci_run: what the ci.yml run main's push left for the integration commit ended as, once it ended: its
@@ -260,6 +279,9 @@ fi
 # ---- 5. log
 assert_checkout "$head"
 assert_origin
+if [ "$origin_state" = ahead ]; then
+    adopt_origin
+fi
 if [ "$logged" = no ]; then
     # Kept before it is written, so that a retry knows the change it finds is this command's.
     gate_logged=""
@@ -276,17 +298,19 @@ if [ -z "$log_commit" ]; then
 Work: $project_id" -- "$project_state"
     fi
     log_commit=$(git rev-parse HEAD)
-    # What is pushed below is this commit by its id: only the gated merge's own child that inserts the
-    # saved record, so a commit another process made in between is never pushed with it.
-    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$integration" "$log_commit" \
+    # What is pushed below is this commit by its id: only the child, of the main this run checked, that
+    # inserts the saved record, so a commit another process made in between is never pushed with it.
+    harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$head" "$log_commit" \
         || die "the log commit $log_commit is not the child of $short inserting the saved record alone (main moved under this run): nothing more is pushed"
 fi
 read_tree
 [ "$tree" = clean ] || die "the checkout is not clean after the log commit"
 assert_origin
-if [ "$expected_main" != "$log_commit" ]; then
-    git push --quiet origin "$log_commit:refs/heads/main"
-fi
+# Pushed plain, by its id: origin's main moving since is a refusal, and the next run goes on top of it.
+case $origin_state in
+    log | ahead-of-log) ;;
+    *) git push --quiet origin "$log_commit:refs/heads/main" ;;
+esac
 
 for item in "${kept[@]}"; do echo "integrate: KEPT $item"; done
 harness integrate review-due "$mode" "$count" "$review"

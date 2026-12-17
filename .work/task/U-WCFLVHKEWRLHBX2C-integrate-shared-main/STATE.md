@@ -42,6 +42,7 @@ TODO: the need or problem, and who has it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- origin's main past the merge by single-parent commits of records is accepted and the log commit goes on top of them alone (harness integrate origin, tools/harness/src/integrate/origin.rs: Rust cases for every standing, a code commit, a merge commit and a rewrite refused naming the commit). integrate-test: code (records pushed during CI; then more past the log), hook (records before the committed-but-unpushed run, again before the third: the record rewritten from the saved line on each) cover the resume; ahead and ahead-ci (code commit past the merge, before the run and during CI) cover the refusal, naming the commit; the ancestry, intruder and gate cases pass unchanged. Gate: check, analysis, integrate-test, 10m test all green (suite 126 s of 151 locally; integrate step 22 s here). integrate-test wall, three alternating runs, unmeasured build host: before 20.4 20.3 20.1 s, after 21.6 20.4 21.3 s (about +0.8 s, +4%); no new fixtures, no new full runs
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,7 +51,9 @@ TODO: the need or problem, and who has it.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: integrate reads the cadence (count, review) once, before it takes in the other session's records; a review reset they push meanwhile is not re-read for this merge's count
 
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 phase initialize → execute
+- 2026-12-17 coded harness integrate origin and commits, integrate.sh adopts origin's records before the log commit; tests folded into code and hook, ahead/ahead-ci made code commits

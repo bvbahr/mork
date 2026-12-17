@@ -7,6 +7,7 @@
 //! variables).
 
 mod log;
+mod origin;
 mod prune;
 mod tips;
 mod tree;
@@ -119,6 +120,11 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             Err(why) => Err(fail(why)),
         },
         ["ancestry", integration, published] => ancestry_in(&git_out, integration, published).map_err(fail),
+        ["origin", integration, log_commit, remote] => {
+            let stands = origin::origin_in(&git_out, integration, log_commit, remote).map_err(fail)?;
+            Ok(writeln!(out, "{}", stands.word())?)
+        }
+        ["commits", unit] => Ok(writeln!(out, "{}", origin::commits_in(&git_out, unit).map_err(fail)?)?),
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
             let tip =
@@ -150,22 +156,7 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             Ok(writeln!(out, "{}", merge_mode(commit, !fix.is_empty())?.word())?)
         }
         ["log-commit", path, saved, mode_word, unit, short, parent, commit] => {
-            // Both are commit ids, never names that move: the commit is the merge's own child, whole,
-            // with that one parent (a second parent would bring history nothing gated).
-            let parents = git_text(&["rev-list", "--parents", "-n1", commit]);
-            if parents.is_none_or(|found| found.trim() != format!("{commit} {parent}")) {
-                return Err(Exit::status(1));
-            }
-            let saved = fs::read_to_string(saved).ok();
-            let saved = saved.as_deref().map(|text| text.trim_end_matches('\n'));
-            match inserted(path, parent, Some(commit)) {
-                Some(record)
-                    if log::completes(&record, mode(mode_word)?, unit, short) && saved == Some(record.as_str()) =>
-                {
-                    Ok(())
-                }
-                _ => Err(Exit::status(1)),
-            }
+            log_commit(path, saved, mode(mode_word)?, (unit, short), (parent, commit))
         }
         ["ci-verdict", line] => {
             let mut fields = line.split_whitespace();
@@ -195,6 +186,23 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         }
         ["worktrees", repository, branch] => worktrees(Path::new(repository), branch, out),
         _ => Err(Exit::usage()),
+    }
+}
+
+/// Whether `commit` is the command's own log commit on `parent`: both are commit ids, never names that
+/// move, and the commit is a child with that one parent (a second parent would bring history nothing
+/// gated), whole, inserting as its only change the record the command saved, which completes the merge.
+fn log_commit(path: &str, saved: &str, mode: log::Mode, merge: (&str, &str), commit: (&str, &str)) -> Done {
+    let ((unit, short), (parent, commit)) = (merge, commit);
+    let parents = git_text(&["rev-list", "--parents", "-n1", commit]);
+    if parents.is_none_or(|found| found.trim() != format!("{commit} {parent}")) {
+        return Err(Exit::status(1));
+    }
+    let saved = fs::read_to_string(saved).ok();
+    let saved = saved.as_deref().map(|text| text.trim_end_matches('\n'));
+    match inserted(path, parent, Some(commit)) {
+        Some(record) if log::completes(&record, mode, unit, short) && saved == Some(record.as_str()) => Ok(()),
+        _ => Err(Exit::status(1)),
     }
 }
 
@@ -246,7 +254,7 @@ fn cadence_in(
 /// by this run). The first commit that is neither is named. Git that cannot say refuses.
 fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, published: &str) -> Result<(), String> {
     let text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let short = |commit: &str| commit[..commit.len().min(8)].to_owned();
+    let short = |commit: &str| origin::short(commit).to_owned();
     let parents = text(&["rev-list", "--parents", "-n1", integration])
         .ok_or_else(|| format!("git cannot list the parents of {}", short(integration)))?;
     let parents = parents.split_whitespace().count().saturating_sub(1);
@@ -257,33 +265,18 @@ fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, publ
             short(integration)
         ));
     }
-    let between = text(&["rev-list", "--parents", "--reverse", &format!("{published}..{integration}^")])
-        .ok_or_else(|| format!("git cannot list the commits between origin's main and {}", short(integration)))?;
-    for line in between.lines() {
-        let mut fields = line.split_whitespace();
-        let Some(commit) = fields.next() else { continue };
-        let extra = fields.count();
-        if extra != 1 {
-            return Err(format!(
-                "unpublished commit {} has {extra} parents: only single-parent commits of records go out below a merge",
-                short(commit)
-            ));
-        }
-        let changed = git(&["diff", "--no-renames", "--name-only", "-z", &format!("{commit}^"), commit])
-            .ok_or_else(|| format!("git's diff of {} failed: it cannot be told whether it is code", short(commit)))?;
-        let code = changed
-            .split(|byte| *byte == 0)
-            .find(|path| !path.is_empty() && !path.starts_with(b".work/"))
-            .map(|path| String::from_utf8_lossy(path).into_owned());
-        if let Some(path) = code {
-            return Err(format!(
-                "unpublished commit {} changes {path}: code goes out only as the gated merge, so only commits of \
-                 records may be unpublished below it",
-                short(commit)
-            ));
-        }
+    match origin::unrecorded(git, &format!("{published}..{integration}^"))? {
+        None => Ok(()),
+        Some((commit, origin::Unrecorded::Parents(extra))) => Err(format!(
+            "unpublished commit {} has {extra} parents: only single-parent commits of records go out below a merge",
+            short(&commit)
+        )),
+        Some((commit, origin::Unrecorded::Code(path))) => Err(format!(
+            "unpublished commit {} changes {path}: code goes out only as the gated merge, so only commits of \
+             records may be unpublished below it",
+            short(&commit)
+        )),
     }
-    Ok(())
 }
 
 /// The code commits (they change something outside `.work/`) of main's first-parent `chain`, newest first,

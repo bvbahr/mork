@@ -15,6 +15,9 @@
 # - pushes only the ancestry it classified: a merge with a second parent, or a code commit unpublished
 #   beneath it, is refused by name (a records-only prefix, and a retry of a push made, pass), and a
 #   recovery record that is an unnamed review-fix exemption answers for no code commit;
+# - finishes when the other session pushed commits of records on top of main meanwhile (during CI, or
+#   between runs, once or again): the log commit goes on top of them, alone, and is the only commit it
+#   pushes; a code commit on top is refused by name, whenever it comes;
 # - runs every git, the checks' and the commit's, on the checkout's own index, whatever index the
 #   caller's environment names;
 # - pushes main at the merge commit, takes the CI run of main's push, waits 120 s between polls,
@@ -87,6 +90,26 @@ stub sleep 'echo "sleep $*" >> "$STUB_DIR/calls"'
 stub dp 'echo "dp $*" >> "$STUB_DIR/calls"
 [ ! -x "$STUB_DIR/dp.hook" ] || "$STUB_DIR/dp.hook"
 [ -e "$STUB_DIR/dp.written" ] || echo "- 2026-12-16 $4" >> .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md'
+
+# The other session: `other-session <case folder> <path>` pushes a commit that adds <path> to the case's
+# origin's main, from a clone of its own (a commit under .work/ is records, any other is code).
+stub other-session 'dir=$1/other-session
+git clone --quiet --branch main "$1/origin.git" "$dir"
+mkdir -p "$dir/$(dirname "$2")"
+echo other > "$dir/$2"
+git -C "$dir" add --all
+git -C "$dir" commit --quiet -m "the other session: $2"
+git -C "$dir" push --quiet origin HEAD:refs/heads/main
+rm -rf "$dir"'
+# other_session <case> <path> [-in-run]: the push, or with -in-run a gh.hook that makes it on CI's first poll.
+other_session() {
+    if [ "${3:-}" = -in-run ]; then
+        printf '%s\n' '#!/usr/bin/env bash' "$work/bin/other-session $work/$1 $2" "rm $work/$1/gh.hook" > "$work/$1/gh.hook"
+        chmod +x "$work/$1/gh.hook"
+    else
+        "$work/bin/other-session" "$work/$1" "$2"
+    fi
+}
 
 git_in() { local at=$1; shift; git -C "$at" -c user.name=t -c user.email=t@localhost "$@"; }
 
@@ -251,9 +274,14 @@ git_in "$work/code/repo" worktree add --quiet "$work/code/repo/.claude/worktrees
 git_in "$work/code/repo" worktree add --quiet --detach "$work/code/repo/.claude/worktrees/demo"
 merge=$(head_of code)
 short=${merge:0:8}
+# The other session pushes records on top of the merge while CI runs: the log goes on top of them, and
+# they are not pushed as the run's own (origin has them, as it had them before the log).
+other_session code .work/other.md -in-run
 run code u task/x
 ends_whole code 1
-[ "$(head_of code HEAD~1)" = "$merge" ] || fail "code: the log is not committed on the merge"
+[ "$(head_of code HEAD~2)" = "$merge" ] || fail "code: the log is not committed on the other session's records on the merge"
+[ "$(git -C "$work/code/repo" log -1 --format=%s HEAD~1)" = "the other session: .work/other.md" ] || fail "code: the other session's commit is not under the log"
+[ "$(git -C "$work/code/repo" rev-list --count "$merge..HEAD")" = 2 ] || fail "code: the log commit is not the run's one commit"
 [[ $(log_of code) == *"drive: u merged $short, CI 321; merge 2 of 3 since the review at $review"* ]] || fail "code: log line wrong: $(log_of code)"
 [ "$(calls code 'sizes recorded')" = 1 ] || fail "code: sizes ran $(calls code 'sizes recorded') times"
 [ "$(calls code 'mise run prune-builds --remove')" = 1 ] || fail "code: builds were not pruned"
@@ -267,9 +295,13 @@ done
 [ ! -e "$work/code/repo/.claude/worktrees/agent-x" ] || fail "code: the agent worktree is kept"
 [ -d "$work/code/repo/.claude/worktrees/demo" ] || fail "code: the demo worktree was removed"
 [[ $output != *KEPT* ]] || fail "code: it kept something: $output"
-# Again at the same commit: nothing is written twice.
+# Again at the same commit, with more records on origin's main past the log: nothing is written twice,
+# and nothing is committed or pushed.
+other_session code .work/more.md
 head=$(head_of code)
+pushed=$(origin_main code)
 run code u task/x
+[ "$(origin_main code)" = "$pushed" ] || fail "code again: it pushed"
 [ "$status" = 0 ] || fail "code again: failed ($status): $output"
 [ "$(head_of code)" = "$head" ] || fail "code again: it committed"
 [ "$(grep -c "drive: u merged $short" "$(state_file code)")" = 1 ] || fail "code again: the log line is written twice"
@@ -377,10 +409,13 @@ git -C "$work/nowhere/origin.git" update-ref -d refs/heads/task/x
 refused_early nowhere "neither this checkout nor origin" u task/x
 fixture ahead code
 git_in "$work/ahead/repo" push --quiet origin HEAD:refs/heads/main
-git_in "$work/ahead/repo" commit --quiet --allow-empty -m "later"
+echo later > "$work/ahead/repo/later.txt"
+git_in "$work/ahead/repo" add later.txt
+git_in "$work/ahead/repo" commit --quiet -m "later"
+later=$(head_of ahead)
 git_in "$work/ahead/repo" push --quiet origin HEAD:refs/heads/main
 git_in "$work/ahead/repo" reset --quiet --hard HEAD~1
-refused_early ahead "origin's main" u task/x
+refused_early ahead "by commit ${later:0:8}, which changes later.txt" u task/x
 
 # --- recovery: a failed sizes, then a red CI run, then the run again with the tip unmoved
 stopped retry code sizes-fails
@@ -497,14 +532,11 @@ run during u task/x
 branch_in during repo || fail "during: the local branch was deleted"
 git -C "$work/during/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/null || fail "during: the remote branch was deleted"
 [ "$(calls during 'dp ')" = 0 ] || fail "during: it logged"
-# Origin's main advancing during CI stops it before it prunes or logs.
+# Origin's main advancing by code during CI stops it before it prunes or logs.
 fixture ahead-ci code
-printf '%s\n' '#!/usr/bin/env bash' \
-    "git -C $work/ahead-ci/origin.git update-ref refs/heads/main \$(git -C $work/ahead-ci/origin.git commit-tree -p main -m other \$(git -C $work/ahead-ci/origin.git rev-parse main^{tree}))" \
-    "rm $work/ahead-ci/gh.hook" > "$work/ahead-ci/gh.hook"
-chmod +x "$work/ahead-ci/gh.hook"
+other_session ahead-ci other.txt -in-run
 run ahead-ci u task/x
-[[ $status != 0 && $output == *"origin's main is"* ]] || fail "ahead-ci: it did not stop on origin's moved main: $output"
+[[ $status != 0 && $output == *"which changes other.txt"* ]] || fail "ahead-ci: it did not stop on origin's moved main: $output"
 branch_in ahead-ci repo || fail "ahead-ci: the local branch was deleted"
 git -C "$work/ahead-ci/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/null || fail "ahead-ci: the remote branch was deleted"
 [ "$(calls ahead-ci 'dp ')" = 0 ] || fail "ahead-ci: it logged"
@@ -515,15 +547,21 @@ stopped hook code commit-fails
 echo stray > "$work/hook/repo/stray.txt"
 refused hook "not clean" u task/x
 rm -f "$work/hook/repo/stray.txt"
-# The run again commits the record, and then its push is refused: a third run pushes it.
+# The other session's records come on top while the record waits: the run again commits it on top of them,
+# and then its push is refused. More records come, and a third run commits it on top of those, once, and
+# pushes it. Each time the record is the saved one written again, and the log has the one.
+other_session hook .work/first.md
 : > "$work/hook/push-fails"
 run hook u task/x
 [ "$status" != 0 ] || fail "hook: a refused push did not stop it"
 [ "$(origin_main hook)" != "$(head_of hook)" ] || fail "hook: origin took the log commit"
+[ "$(head_of hook HEAD~1)" = "$(origin_main hook)" ] || fail "hook: the log commit is not on the other session's records"
 rm -f "$work/hook/push-fails"
+other_session hook .work/second.md
 run hook u task/x
 ends_whole hook 1
-[ "$(calls hook 'dp ')" = 1 ] || fail "hook: the retries wrote the log again"
+[ "$(git -C "$work/hook/repo" log -2 --format=%s | tail -1)" = "the other session: .work/second.md" ] || fail "hook: the log commit is not on the latest records"
+[ "$(calls hook 'dp ')" = 3 ] || fail "hook: the record was written $(calls hook 'dp ') times, not the first and once for each rebase"
 
 # --- what it cannot prove is kept and reported, the merge logged
 fixture extra squash-extra

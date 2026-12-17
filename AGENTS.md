@@ -100,7 +100,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   reset record counts (the unnamed "(review-fix, not counted)" forms of older records answer for no code commit since
   the last review), a first push whose merge has a second parent or sits over an unpublished commit that changes
   code (only single-parent commits of records may go out below it, as the push carries the whole ancestry, not the
-  diff that was classified), and a branch whose tip moved, all before it writes or pushes anything; takes the CI
+  diff that was classified), an origin main past the merge by anything but single-parent commits of records (the other
+  session's, which the log commit goes on top of, alone, whenever they come: it never pushes them as its own),
+  and a branch whose tip moved, all before it writes or pushes anything; takes the CI
   run of main's push at the merge commit (polled every 120 s) and logs the merge whatever the run ended as, as a
   pushed revision is a merge whether or not CI passes it, so that a red integration and its later repair are two
   records and neither hides the other from the count (a red run keeps its branch and fails the command);
