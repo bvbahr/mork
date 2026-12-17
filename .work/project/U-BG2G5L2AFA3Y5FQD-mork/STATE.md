@@ -49,10 +49,6 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, hashed whole, so any edit to the pin, a label (a line's tag), a comment or a space, remakes them; merged c4c57fa5. It had no perf surface: a cache key, off the game and the suite's timed steps, whose one cost is a fixtures rebuild (about 200 s on CI) at each edit to the pin (its Harvest lacked the `perf:` line; review 30, findings 6 and 11).
 - milestone/shared-world (U-BGHIMD6A7ESFRYR4) delivered: two players on a LAN share a generated, editable, persistent cubic-chunk world served by an authoritative server, with predicted walking and building, the handshake and content cache, night with a glowstick and flashlight from content, characters that persist by the player's key, and one zombie that hunts by sight and light; every value from content, proven by headless scenario tests and measured on the reference machine. Towards criterion 1, the survival loop is still to come; towards criterion 2, content loads through the declarative pipeline and a new block or light item needs no code change.
 
-## Pending nits
-<!-- Review findings with no concrete cost, kept by the lead until the next overarching review takes them into its report and clears them (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment, nit-place). -->
-- low (astra, 2026-12-17): `tools/harness/src/frame_gates.rs` `drawn` ignores what follows `over` in the client's `actors: window drawn` line, so a report over fewer frames than the measured window would pass; read the frame count and match it to the window.
-
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
 

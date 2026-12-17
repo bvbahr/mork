@@ -133,10 +133,7 @@ two copies of it that drift apart (owner, 2026-12-08).
   merge would ship knowingly wrong behaviour or break an existing gate, and then stops the change for re-scoping;
   any other becomes a follow-up unit, pulled like any other work. The review is then addressed, the build, test and
   tracer-quality gates still applying (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). A correction a
-  review makes directly to a record or a doc is held to the same cost and pull rules as any finding. A finding
-  without a concrete cost (Priorities) is a nit: the lead keeps nits in the project unit's `STATE.md` under "Pending
-  nits", as unit records go at finalize; each overarching review takes the batch into its report, apart from its
-  actionable findings, and clears it. Nits never get units, merges or rounds of their own
+  review makes directly to a record or a doc is held to the same cost and pull rules as any finding
 - after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
   this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
   milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any
@@ -175,9 +172,8 @@ Not: a bug hunt or re-review of unit diffs, a performance pass, or a redesign. A
 flagged to the owner, not changed.
 
 Output: a report beside the milestone, each finding with its cost (Priorities): each finding a backlog item, or a
-plain record or doc error fixed directly, either one pulled like any other work (Drive's pull rule and reviews); the
-pending nits taken from the project unit in a section of their own, apart from the findings; calls for the owner
-on one sheet. Read-only, nothing built or run.
+plain record or doc error fixed directly, either one pulled like any other work (Drive's pull rule and reviews); calls
+for the owner on one sheet. Read-only, nothing built or run.
 
 ## Adding a test
 
