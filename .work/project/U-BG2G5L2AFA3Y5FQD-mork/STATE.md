@@ -681,3 +681,5 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: integrate-shared-main re-scoped once, still 1 high 2 medium; to the owner (sheet). skelly region-map report delivered (astra verified). incremental-trial plan fix round started.
 - 2026-12-17 drive: U-LZHY3XPDOIIBDX5V merged 361b0984, CI none unfinished; merge 1 of 3 since the review at 5b60413d
 - 2026-12-17 drive: own-server-trust's merge 361b0984 had no CI run of its own on bvbahr/mork, its push reaching the mirror under bf0d0313 (run 50167535153); its local gate passed (suite 107 s); the owner rules that review 67 is not run
+- 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 44c89f06, CI none unfinished; merge 2 of 3 since the review at 5b60413d
+- 2026-12-17 drive: 44c89f06 was the owner's session's direct push (ope_0401 sets the three slowest tests aside), before D-KA5BQEXW4ECSEZCJ; logged by the lead. flow 4a-i measured on it at 138 of 151 s.
