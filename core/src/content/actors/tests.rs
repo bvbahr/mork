@@ -276,8 +276,8 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.wander, None);
     assert_eq!(
         test.actors().hunting_kind(),
-        Err(vec!["mork.test:hunter", "mork.test:navigator", "mork.test:steerer"]),
-        "the test set's courses run on a navigator and a steerer beside its hunter"
+        Err(vec!["mork.test:deaf_navigator", "mork.test:hunter", "mork.test:navigator", "mork.test:steerer"]),
+        "the test set's courses run on a navigator, a deaf one and a steerer beside its hunter"
     );
     assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
     assert_eq!(test.actors().all_round_hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
@@ -305,6 +305,96 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_navigates() {
         navigator.navigation
     );
     assert_eq!(navigation.navigation(test.actors().kind_number("mork.test:steerer").expect("steerer")), None);
+}
+
+#[test]
+fn the_deaf_navigator_is_the_navigator_with_no_hearing_and_the_players_make_noises() {
+    let test = test_shared();
+    let kinds = &test.actors().kinds;
+    let (deaf, navigator) = (&kinds["mork.test:deaf_navigator"], &kinds["mork.test:navigator"]);
+    assert!(deaf.hearing.is_none() && navigator.hearing.is_some());
+    assert_eq!(KindContent { hearing: None, ..navigator.clone() }, *deaf, "the same kind but for its hearing");
+    assert!(kinds["mork.test:steerer"].hearing.is_some(), "both the test kinds hear");
+    let table = test.actors().hearing_table();
+    let number = |key| test.actors().kind_number(key).expect(key);
+    assert_eq!(table.of(number("mork.test:navigator")), navigator.hearing);
+    assert_eq!(table.of(number("mork.test:deaf_navigator")), None);
+    assert_eq!(table.of(test.actors().player_kind()), None);
+    assert_eq!(table.noise(), kinds["mork.test:player"].noise);
+    assert!(table.noise().is_some());
+
+    let base_set = base_shared();
+    let (zombie, player) = (&base_set.actors().kinds["mork.bestiary:zombie_1"], base_set.actors().player_kind());
+    assert!(zombie.hearing.is_some(), "zombie_1 hears");
+    assert!(base_set.actors().hearing_table().noise().is_some(), "and the base set's players make noises");
+    assert_eq!(base_set.actors().hearing_table().of(player), None);
+}
+
+#[test]
+fn hearing_and_noise_values_are_positive_hearing_requires_hunt_and_only_the_player_makes_noises() {
+    let noise = serde_json::json!({
+        "step_min_speed_m_per_s": 2.0, "step_radius_m": 6.0, "land_radius_m": 10.0, "build_radius_m": 14.0,
+    });
+    let parse = |mob: serde_json::Value, player_noise: &serde_json::Value| {
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": {
+                    "t:player": { "model": "p/m", "habitus": habitus(5.0), "noise": player_noise },
+                    "t:mob": mob,
+                },
+            })
+            .to_string(),
+        )
+    };
+    let hunter = |hearing: serde_json::Value| {
+        serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            "hunt": { "give_up_s": 5.0 },
+            "hearing": hearing,
+        })
+    };
+    assert!(parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &noise).is_ok());
+    assert!(parse(hunter(serde_json::json!({ "range_scale": 0.25 })), &noise).is_ok(), "a short ear is a scale");
+    for bad in [0.0, -1.0] {
+        assert!(
+            parse(hunter(serde_json::json!({ "range_scale": bad })), &noise)
+                .is_err_and(|why| why.contains("range_scale")),
+            "range_scale {bad}"
+        );
+    }
+    assert!(parse(hunter(serde_json::json!({})), &noise).is_err(), "a hearing states its scale");
+    assert!(parse(hunter(serde_json::json!({ "range_scale": 1.0, "range": 3.0 })), &noise).is_err());
+
+    // Hearing is a hunter's.
+    let mut deaf_to_all = hunter(serde_json::json!({ "range_scale": 1.0 }));
+    deaf_to_all.as_object_mut().expect("an object").remove("hunt");
+    assert!(parse(deaf_to_all, &noise).is_err_and(|why| why.contains("hearing requires hunt")));
+
+    for name in ["step_min_speed_m_per_s", "step_radius_m", "land_radius_m", "build_radius_m"] {
+        for bad in [0.0, -2.0] {
+            let mut changed = noise.clone();
+            changed[name] = serde_json::json!(bad);
+            assert!(
+                parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &changed).is_err_and(|why| why.contains(name)),
+                "{name} {bad}"
+            );
+        }
+        let mut missing = noise.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &missing).is_err(), "{name} stated");
+    }
+
+    // Noises are the players': a mob with one is refused, and a player without is silent.
+    let mut loud = hunter(serde_json::json!({ "range_scale": 1.0 }));
+    loud["noise"] = noise.clone();
+    assert!(parse(loud, &noise).is_err_and(|why| why.contains("a hunter makes no noises")));
+    let silent = parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &serde_json::Value::Null).expect("silent");
+    assert_eq!(silent.hearing_table().noise(), None);
 }
 
 #[test]

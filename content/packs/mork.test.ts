@@ -38,8 +38,8 @@ const habitus = {
   } | null,
 };
 
-// The body, sight and hunt of the base set's zombie, for the two kinds a course runs twice with: they differ only in
-// that the navigator routes round what the steerer stalls at.
+// The body, sight and hunt of the base set's zombie, for the kinds a course runs with: they differ only in that the
+// navigator routes round what the steerer stalls at, and that the deaf navigator does not hear.
 const pursuer = {
   habitus: {
     ...habitus,
@@ -55,6 +55,9 @@ const pursuer = {
   sight: { range_m: 12.0, field_of_view_deg: 120.0 },
   hunt: { give_up_s: 5.0 },
 };
+
+const navigation = { drop_limit_m: 1.5, walk_cost: 10, diagonal_cost: 14, rise_cost: 6, drop_cost: 2 };
+const hearing = { range_scale: 1.0 };
 
 export default {
   // This content pack's actors are mobs, so no dolls.json entry is permitted.
@@ -119,13 +122,15 @@ export default {
         sight: { range_m: 12.0, field_of_view_deg: 360.0 },
         hunt: { give_up_s: 2.0 },
       },
-      navigator: {
+      // The navigator with no hearing, the control of the courses that hear.
+      deaf_navigator: { model: 'skelly.bestiary/shambler', ...pursuer, navigation },
+      navigator: { model: 'skelly.bestiary/shambler', ...pursuer, navigation, hearing },
+      steerer: { model: 'skelly.bestiary/shambler', ...pursuer, hearing },
+      player: {
         model: 'skelly.bestiary/shambler',
-        ...pursuer,
-        navigation: { drop_limit_m: 1.5, walk_cost: 10, diagonal_cost: 14, rise_cost: 6, drop_cost: 2 },
+        habitus,
+        noise: { step_min_speed_m_per_s: 2.0, step_radius_m: 6.0, land_radius_m: 10.0, build_radius_m: 14.0 },
       },
-      steerer: { model: 'skelly.bestiary/shambler', ...pursuer },
-      player: { model: 'skelly.bestiary/shambler', habitus },
     }),
     player: test('player'),
     seen_from_level: 4,

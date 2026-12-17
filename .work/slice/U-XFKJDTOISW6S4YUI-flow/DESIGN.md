@@ -203,9 +203,14 @@ perception, which the server judges); nothing is played back yet.
   where the player was on the tick they made it, and the remembered place stays there as the player moves on; it is
   never the player's position at a later tick (the owner's ruling). From then on it is a hunting mob like any other:
   sight or its target's noise renews it, and it gives up at `give_up_s`.
-- **Cost.** A hunting mob: one lookup a tick, its target's seat in the noise table, and one distance test. A
-  wandering mob of a hearing kind: one distance test per occupied seat, at most the seats (eight) a tick, so 512 live
-  mobs cost at most 4,096 tests. Both are counted. Noises follow from inputs and the choice from positions and ids, so
+- **A heard place is not a route.** Hearing moves the remembered place and restarts the count; it does not shorten
+  a first route over graphs not built yet, which outlasts the memory (1c). So hearing is proven where a route can
+  exist, staged or over built graphs, and pursuit from cold terrain stays a follow-up (B-4OPG7C7TW2V3CIVT) whose
+  levers, memory and budget, are the owner's.
+- **Cost.** A hunting mob: one scan of the noise table (at most the seats, eight) for its target's handle, and one
+  distance test if that player made a noise. A wandering mob of a hearing kind: one distance test per noise of the
+  tick, at most the seats (eight), so 512 live mobs cost at most 4,096 tests. The counters count noises made and
+  heard (successful hearings), not tests. Noises follow from inputs and the choice from positions and ids, so
   the code joins the determinism guard.
 
 ### Stair blocks

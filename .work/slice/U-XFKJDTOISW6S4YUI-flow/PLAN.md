@@ -20,6 +20,12 @@ and differ only in the `navigation` entry. The existing `mork.test:hunter` keeps
 **Tracer (1a to 1c):** one wall course across a chunk boundary through a generated building's two-voxel doorway, no
 stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearing (1d) follows the tracer's play.
 
+**Route readiness.** A first route over graphs not yet built outlasts what a zombie remembers (1c: about 390 ticks
+against 150), so a course that loses its player, by sight or sound, before a route exists tests that latency, not the
+sense. From 1d, a course at the shipped budget first has a route, staged by real sight, or built graphs over every field
+box its goals centre, the same for the navigator and every control; pursuit from cold terrain is its own follow-up (B-4OPG7C7TW2V3CIVT), and the memory and the budget stay
+the owner's.
+
 - [x] 1a. **The nav module, proven against movement.**
   - What it builds: `server/src/nav`, over a `Solids` reader and movement's collider queries. It holds body classes,
     a chunk's graph for a class (anchors, directed transitions, cross-face edges), the flow field built backwards
@@ -98,7 +104,9 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
     counters.
   - Evidence: the tests; one `mise run deploy U-XFKJDTOISW6S4YUI scenario-world`, with the counters and tick p99
     beside told's baseline (perf).
-- [ ] 1c. **The tracer's demo.**
+- [x] 1c. **The tracer's demo.** Played: credible on the clean and impaired links (drive-calls/2026-12-17-review-63,
+  doorway-play = credible), as staged; it does not show pursuit that loses sight before a first route
+  (B-4OPG7C7TW2V3CIVT).
   - A demo content set whose spawn and placed zombie_1s sit on either side of a generated building's wall, the route
     through its real two-voxel doorway (`core/src/world/worldgen.rs#Building`), on a seed where the wall crosses a
     chunk boundary. Neither the doors nor zombie_1's body change.
@@ -113,7 +121,8 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
 
 **Then:**
 
-- [ ] 1d. **Hearing, to re-acquire and to wake** (DESIGN.md, Hearing). About the size of 1a.
+- [x] 1d. **Hearing, to re-acquire and to wake** (DESIGN.md, Hearing). About one 1a and a fifth: the staging
+  reuses the shipped-budget wall course's, and the waking course's warmed graphs are their own setup.
   - Content: the player kind's `noise` entry (`step_min_speed_m_per_s`, `step_radius_m`, `land_radius_m`,
     `build_radius_m`), a hunting kind's `hearing` entry (`range_scale`, requires `hunt`), each value validated
     positive and finite; zombie_1 and both test kinds hear.
@@ -123,21 +132,36 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
     takes the noise nearest it within radius × scale, ties by the lower source actor id, and hunts that player from
     the noise's place.
   - Counters: noises made, noises heard, targets re-acquired by hearing, wandering mobs woken by hearing.
-  - A test kind `mork.test:deaf-navigator`: the navigator with no `hearing` entry, the control below. The earlier
+  - A test kind `mork.test:deaf_navigator` (kind keys allow no dash): the navigator with no `hearing` entry, the control below. The earlier
     courses' navigators and steerers hear from 1d, so a course where the player's noise would wake a pursuer before
     it sees them is checked to still start from sight, as its criterion says.
   - Tests:
     - module (the noise rule): a step at or above the speed makes a noise of `step_radius_m`, below it none; a landing
       and a build make theirs whatever the speed, a player standing still included; one a tick, the loudest; heard at
       radius × scale, not 1 cm past it;
-    - Arena, the hearing course: the wall course with a second wall beyond it. The player leaves sight at the last-seen
-      place P, walks on, and stops at S, beyond the pursuer's reach from P, out of sight from P and from every route
-      to P, and seen only from the route that turns off towards the heard places. While the pursuer sees no player, its
-      remembered place moves to each heard noise's place and its count restarts on each; it re-acquires by sight
-      before `give_up_s` runs out and arrives within reach of S within 1.5 × L_h / walk_speed + 2 s of the first tick
-      it hears, L_h the hand-measured route from where it stands then to S. On the same player trajectory, the deaf
-      navigator reaches P, does not reach S, and forgets at `give_up_s` within a tick; so does the hearing navigator
-      when the player stops out of sight without moving on (no noise);
+    - Arena, the hearing course, at the content's budget: the wall course with a second wall beyond it.
+      - Staged by sight, as `sim::doorway`'s course is: the player stands in the pursuer's view and perception keeps
+        its target and remembered place until its first route is adopted; then the player leaves sight at the
+        last-seen place P. Nothing writes the mob's target in the run (`sim::pursuit#wall_course` does, so it is not
+        the pattern); the test asserts the turn to unseen as perception made it: on the first unseen tick the target
+        is still the player, its remembered place P, and its count of unseen ticks starts. The staging is the same,
+        tick for tick, for the hearing navigator and both controls below.
+      - Reroutes are field work only. Each new goal centres its own field box on the goal's chunk
+        (`nav/routes.rs`, a build's start), and a box's expansion builds any graph it reaches, so graphs along the
+        path are not enough. The course lays the staging place, P, every heard place and S in one chunk, so every
+        goal's box is the staged route's; where it cannot, a warm-up before the window completes a field for each
+        other goal chunk the course uses. Asserted: the chunks of the routes have built graphs (`cells_of`) when the
+        player leaves sight, and `stats.nav.graph_units` does not increase from then until the arrival at S.
+      - The player walks on and stops at S, beyond the pursuer's reach from P, out of sight from P and from every
+        route to P, and seen only from the route that turns off towards the heard places.
+      - While the pursuer sees no player, its remembered place moves to each heard noise's place and its count
+        restarts on each; it re-acquires by sight before `give_up_s` runs out and arrives within reach of S within
+        1.5 × L_h / walk_speed + 2 s of the first tick it hears, L_h the hand-measured route from where it stands then
+        to S. The bound includes the reroutes and is not widened for them: if they alone break it, the coder reports
+        their ticks to the lead.
+      - Controls, on the same player trajectory: the deaf navigator reaches P, does not reach S, and forgets at
+        `give_up_s` within a tick; so does the hearing navigator when the player stops out of sight without moving on
+        (no noise);
     - identity: a pursuer remembering player A, with a second player B, never seen by it, making a nearer noise in
       earshot: its target and remembered place stay A's and its count runs on; A's noise in the same course moves
       the remembered place and restarts the count;
@@ -151,18 +175,35 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
       tick;
     - waking, choice: two walking players in earshot, at 4 m and 5 m, the nearer is taken; at equal distances, the
       lower actor id; the same on two runs;
-    - waking, Arena: a wandering navigator behind the wall course's wall, never in sight of the player, who walks
-      past the doorway within earshot, then walks on out of earshot and stops, silent. It is hunting the player on the
-      first heard tick, its remembered place that tick's noise's place; on each later heard tick its place moves to
-      that tick's noise's place and its count restarts. After the last heard tick it neither sees nor hears the
-      player: on every later tick its place is the last noise's place, never the player's later position; it arrives
-      within `LAST_SEEN_ARRIVAL_M` of that place within 1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n the
-      hand-measured route from where it stood then, laid so the bound falls within `give_up_s`; and it forgets at
-      `give_up_s` after the last heard tick, within a tick;
+    - waking, Arena, at the content's budget, on a warmed graph:
+      - Warmed: a `mork.test:deaf_navigator` is first staged by sight, as the hearing course stages its pursuer, with
+        the player in the chunk the heard places will lie in, then forgets, its field released; deaf, it is not
+        woken later. Every heard place lies in that chunk (or a warm-up completes a field for each other goal chunk,
+        as in the hearing course), so each goal's box is one already built. Asserted: the chunks of the woken
+        navigator's routes have built graphs (`cells_of`) before the first heard tick; the wandering navigator holds
+        no route on that tick (`route_of`); and `stats.nav.graph_units` does not increase from the first heard tick
+        to its arrival. So what is tested is waking and routing to heard places, not a cold first route.
+      - If warming needs more than the Arena already gives, the course takes the other condition instead: the player
+        keeps walking within earshot until the woken navigator has adopted a route (asserted) before the last noise.
+        The manual's waking line then follows that course (below).
+      - A wandering navigator behind the wall course's wall, never in sight of the player, who walks past the doorway
+        within earshot, then walks on out of earshot and stops, silent. It is hunting the player on the first heard
+        tick, its remembered place that tick's noise's place; on each later heard tick its place moves to that tick's
+        noise's place and its count restarts.
+      - After the last heard tick it neither sees nor hears the player: on every later tick its place is the last
+        noise's place, never the player's later position; it arrives within `LAST_SEEN_ARRIVAL_M` of that place within
+        1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n the hand-measured route from where it stood then,
+        laid so the bound falls within `give_up_s`; and it forgets at `give_up_s` after the last heard tick, within a
+        tick. The memory clock is unchanged;
     - the allocation test's steady ticks with players walking near a pursuer; no noise type in
       `core/src/protocol.rs` or the save.
-  - The demo course and manual gain it: walk away behind the wall and the zombie follows the sound; stand still and
-    it gives up; walk, land or build near a wandering zombie and it comes to where you made the noise.
+  - The demo course and manual gain it, in the conditions the courses demonstrate: once a zombie has a route to you
+    (it has followed you through the door), walk away behind the wall and it follows the sound; stand still and it
+    gives up. Waking is described by whichever waking course passed: with the warmed graphs, on ground zombies have
+    already routed over, walk, land or build near a wandering zombie and it comes to where you last made a noise;
+    with the sustained approach, keep walking near a wandering zombie and it follows you to where you last made a
+    noise (a single noise is not promised). The manual does not promise more: a zombie that loses you on fresh ground
+    may stop at a wall and give up (B-4OPG7C7TW2V3CIVT).
   - Evidence: the tests; the owner plays it with 4b's course, or sooner if a play is already due.
 
 - [ ] 2. **Whole-block staircases.** Courses up and down a staircase of whole-block steps that turns away from the

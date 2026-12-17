@@ -268,6 +268,7 @@ pub(crate) fn options_of(shared: &mork_core::content::SharedContent, content: Se
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
+        hearing_table: shared.actors().hearing_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),

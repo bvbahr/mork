@@ -737,6 +737,9 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let [mx, _, mz] = clients[0].player().position.voxel();
     let hunter_kind = support::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
     let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
+    // And one that hears, which the walking players' steps are made within earshot of.
+    let listener_kind = support::shared().actors().kind_number("mork.test:steerer").expect("steerer kind");
+    let listener = server.spawn_mob(listener_kind, mx - 4, mz, 180.0).expect("listener spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
     pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
@@ -752,6 +755,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
         .map(|x| play_span(&server, &mut clients, &mut steps, x))
         .collect();
     server.despawn_mob(hunter).expect("warm-up hunter despawns");
+    server.despawn_mob(listener).expect("listener despawns");
     // The capacity sum assumes the aim ring overlaps neither the walk nor spawn; only a disjoint ring proves it.
     let aim = hold_aim(&mut clients[0], [-4, 0, -6]);
     assert_eq!(aim.len(), 3);
@@ -777,6 +781,10 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     );
     assert!(ticks > 0, "the server did not tick");
     assert!(hunt.hunt_ticks > 0 && hunt.perception_lights > 0, "the hunting mob ran perception in the counted spans");
+    assert!(
+        stats.noises_made > stats_before.noises_made && stats.noises_heard > stats_before.noises_heard,
+        "the walking players made noises a mob heard in the counted spans"
+    );
     let (breaks, placings) =
         (stats.breaks_applied - stats_before.breaks_applied, stats.placings_applied - stats_before.placings_applied);
     let ignored = stats.builds_ignored() - stats_before.builds_ignored();

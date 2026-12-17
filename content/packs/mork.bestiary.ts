@@ -54,6 +54,8 @@ export default {
       // Routes round what steering stalls at: a drop of up to three voxels is walked off, a rise or a drop
       // costs a little more than level ground, and a diagonal what a straight step's diagonal is.
       navigation: { drop_limit_m: 1.5, walk_cost: 10, diagonal_cost: 14, rise_cost: 6, drop_cost: 2 },
+      // It takes a noise within the noise's own radius: a scale of one leaves the players' radii the whole of it.
+      hearing: { range_scale: 1.0 },
       // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):
       // 0.9 m/s stays well above the 0.3 m/s walk clip threshold while clearly below chase speed,
       // and 2.5–5.5 s pauses hold the slack idle stance long enough to read as idle.

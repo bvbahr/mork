@@ -46,9 +46,39 @@ pub struct KindContent {
     /// straight at it.
     #[serde(default)]
     pub navigation: Option<NavigationContent>,
+    /// How far the kind hears the noises players make; requires `hunt`, `None` for a kind that hears nothing.
+    #[serde(default)]
+    pub hearing: Option<HearingContent>,
+    /// What the noises of an actor of the kind are; the player's kind has them and a hunter's has none, `None` for a kind that is silent.
+    #[serde(default)]
+    pub noise: Option<NoiseContent>,
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
     #[serde(default)]
     pub wander: Option<WanderContent>,
+}
+
+/// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HearingContent {
+    /// The share of a noise's radius the hearer takes it within, positive and finite.
+    pub range_scale: f32,
+}
+
+/// The noises an actor of a kind makes, each by its radius in metres: what a hearer within it, scaled by its own
+/// `range_scale`, takes the actor to have done.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoiseContent {
+    /// The ground speed in metres a second from which walking is heard, so that creeping is silent; positive and
+    /// finite.
+    pub step_min_speed_m_per_s: f32,
+    /// How far a step is heard, positive and finite.
+    pub step_radius_m: f32,
+    /// How far a landing from the air is heard, positive and finite.
+    pub land_radius_m: f32,
+    /// How far a place or a break is heard, positive and finite.
+    pub build_radius_m: f32,
 }
 
 /// A kind's sight: how far it sees at full light and how wide its field of view is.
@@ -129,11 +159,13 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, navigation, wander } = kind;
+            let KindContent { model: _, habitus: _, sight, hunt, navigation, hearing, noise, wander } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
             into.u32(u32::from(navigation.is_some()));
+            into.u32(u32::from(hearing.is_some()));
+            into.u32(u32::from(noise.is_some()));
             into.u32(u32::from(wander.is_some()));
         }
     }
@@ -146,7 +178,16 @@ impl Identified for ActorsContent {
         into.u32(u32::from(*seen_from_level));
         into.f32(*seen_range_at_threshold);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt, navigation, wander } = kind;
+            let KindContent {
+                model: KindModel { asset_pack, name },
+                habitus,
+                sight,
+                hunt,
+                navigation,
+                hearing,
+                noise,
+                wander,
+            } = kind;
             into.text(asset_pack);
             into.text(name);
             habitus.feed_tunable(into);
@@ -162,6 +203,14 @@ impl Identified for ActorsContent {
                 into.f32(*drop_limit_m);
                 for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost] {
                     into.u32(u32::from(*cost));
+                }
+            }
+            if let Some(HearingContent { range_scale }) = hearing {
+                into.f32(*range_scale);
+            }
+            if let Some(NoiseContent { step_min_speed_m_per_s, step_radius_m, land_radius_m, build_radius_m }) = noise {
+                for value in [step_min_speed_m_per_s, step_radius_m, land_radius_m, build_radius_m] {
+                    into.f32(*value);
                 }
             }
             if let Some(WanderContent { pace_m_per_s, pause_min_s, pause_max_s, radius_m }) = wander {

@@ -66,6 +66,9 @@ export default {
         // around; feel is the owner's to judge in play.
         fly_through: { speed: 20.0, climb_speed: 12.0, acceleration: 60.0 },
       },
+      // What a zombie hears of a player: a walk, a landing and a build, each from as far as a hearing zombie
+      // takes it. Starting values, tuned in play; the walk is heard from a pace a creeping player stays under.
+      noise: { step_min_speed_m_per_s: 2.0, step_radius_m: 6.0, land_radius_m: 10.0, build_radius_m: 14.0 },
     },
   },
 };

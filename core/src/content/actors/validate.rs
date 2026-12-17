@@ -1,7 +1,7 @@
 use super::{
-    ActorsContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SIGHT_METRES,
-    MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MORK_MAX_ACTOR_KINDS, NavigationContent, SightContent, WANDER_ARRIVAL_M,
-    WanderContent,
+    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST,
+    MAX_SIGHT_METRES, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
+    SightContent, WANDER_ARRIVAL_M, WanderContent,
 };
 use crate::content::{
     AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
@@ -65,6 +65,26 @@ impl NavigationContent {
         between("diagonal_cost", self.diagonal_cost, 1, MAX_EDGE_COST)?;
         between("rise_cost", self.rise_cost, 0, MAX_EDGE_COST)?;
         between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)
+    }
+}
+
+/// Fails unless `value` is positive and finite.
+fn positive(name: &str, value: f32) -> Result<(), String> {
+    if value.is_finite() && value > 0.0 { Ok(()) } else { Err(format!("{name} {value} is not positive")) }
+}
+
+impl HearingContent {
+    pub fn validate(&self) -> Result<(), String> {
+        positive("range_scale", self.range_scale)
+    }
+}
+
+impl NoiseContent {
+    pub fn validate(&self) -> Result<(), String> {
+        positive("step_min_speed_m_per_s", self.step_min_speed_m_per_s)?;
+        positive("step_radius_m", self.step_radius_m)?;
+        positive("land_radius_m", self.land_radius_m)?;
+        positive("build_radius_m", self.build_radius_m)
     }
 }
 
@@ -145,6 +165,15 @@ impl KindContent {
                 return Err("navigation requires hunt".to_owned());
             }
             navigation.validate().map_err(|why| format!("navigation.{why}"))?;
+        }
+        if let Some(hearing) = &self.hearing {
+            if self.hunt.is_none() {
+                return Err("hearing requires hunt".to_owned());
+            }
+            hearing.validate().map_err(|why| format!("hearing.{why}"))?;
+        }
+        if let Some(noise) = &self.noise {
+            noise.validate().map_err(|why| format!("noise.{why}"))?;
         }
         if let Some(wander) = &self.wander {
             wander.validate().map_err(|why| format!("wander.{why}"))?;
@@ -227,6 +256,9 @@ impl Content for ActorsContent {
         };
         if player.sight.is_some() || player.hunt.is_some() || player.wander.is_some() {
             return Err(format!("player kind {} may have none of sight, hunt or wander", self.player));
+        }
+        if let Some((key, _)) = self.kinds.iter().find(|(_, kind)| kind.hunt.is_some() && kind.noise.is_some()) {
+            return Err(format!("actor kind {key}: a hunter makes no noises, the player's kind does"));
         }
         Ok(())
     }

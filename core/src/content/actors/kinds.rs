@@ -1,4 +1,6 @@
-use super::{ActorsContent, HuntContent, KindContent, KindModel, NavigationContent, WanderContent};
+use super::{
+    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent, WanderContent,
+};
 use crate::content::MorkHabitus;
 use crate::movement::FULL_INPUT;
 use crate::world::light::MAX_LIGHT;
@@ -180,6 +182,27 @@ impl HuntTable {
     }
 }
 
+/// What the kinds hear and what the players' kind makes of noise: each hearing kind's `HearingContent` by kind
+/// number, `None` for kinds that hear nothing or are past the loaded kinds, and the noises players make, `None`
+/// where they are silent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HearingTable {
+    hearing: [Option<HearingContent>; MORK_MAX_ACTOR_KINDS],
+    noise: Option<NoiseContent>,
+}
+
+impl HearingTable {
+    /// The hearing of the kind numbered `kind`; `None` for a kind that hears nothing, or an unknown one.
+    pub fn of(&self, kind: u8) -> Option<HearingContent> {
+        self.hearing.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// The noises the players make; `None` where they are silent.
+    pub fn noise(&self) -> Option<NoiseContent> {
+        self.noise
+    }
+}
+
 /// Each wandering kind's `WanderContent`, indexed by kind number; `None` for kinds without
 /// `wander` or past the loaded kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,10 +280,13 @@ impl ActorsContent {
         self.the_kind(|kind| kind.sight.is_some() && kind.hunt.is_some())
     }
 
-    /// The number of the one kind that has `sight`, `hunt` and `navigation`; as `hunting_kind` for a content
-    /// with none or several.
+    /// The number of the one kind that has `sight`, `hunt`, `navigation` and `hearing`, the scenarios' hunter; as
+    /// `hunting_kind` for a content with none or several. A navigator that does not hear is a control, not a hunter
+    /// the scenarios run on.
     pub fn navigating_kind(&self) -> Result<u8, Vec<&str>> {
-        self.the_kind(|kind| kind.sight.is_some() && kind.hunt.is_some() && kind.navigation.is_some())
+        self.the_kind(|kind| {
+            kind.sight.is_some() && kind.hunt.is_some() && kind.navigation.is_some() && kind.hearing.is_some()
+        })
     }
 
     /// The number of the one kind that has `sight` over the whole circle and `hunt` but no `navigation`: the control
@@ -331,6 +357,15 @@ impl ActorsContent {
             *route = kind.navigation;
         }
         HuntTable { entries, navigation }
+    }
+
+    /// Each hearing kind's hearing by kind number, and the noises of the players' kind.
+    pub fn hearing_table(&self) -> HearingTable {
+        let mut hearing = [None; MORK_MAX_ACTOR_KINDS];
+        for (slot, kind) in hearing.iter_mut().zip(self.kinds.values()) {
+            *slot = kind.hearing;
+        }
+        HearingTable { hearing, noise: self.kinds[&self.player].noise }
     }
 
     /// Whether any kind navigates.

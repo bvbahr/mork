@@ -79,13 +79,13 @@ Out:
 - **Appetite**, by relative effort and no dates (the owner's preference): the slice is ten tasks (PLAN.md). The
   tracer, steps 1a to 1c, is about four 1a's: 1a one and its review's fix round a third; 1b about two, of which the
   corner anchors, their proof and the lookup are about a third, and goal-keyed slots with cohorts and placing about
-  a third over seat-keyed fields; 1c a third. Hearing, 1d, is about one 1a, after the tracer's play, of which waking
-  a wandering mob is a third. Past either, the lead re-scopes rather than extends. The owner chose the real body
+  a third over seat-keyed fields; 1c a third. Hearing, 1d, is about one 1a and a fifth, after the tracer's play, of which
+  waking a wandering mob is a third and staging its courses' routes (PLAN.md, Route readiness) the fifth. Past either, the lead re-scopes rather than extends. The owner chose the real body
   with corner anchors (body-for-doorways = keep-real-body), the middle option of DESIGN.md's Body for doorways:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-1c passed: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). The post-tracer direction review (astra, horde/direction-flow.md) says start 1d with two changes: stage route readiness for re-acquisition and for waking (PLAN 1d's courses), keep the perception clocks and controls, and keep cold-start pursuit and scale as named follow-ups; its record corrections (tracer-flow.md, the ladder, this STATE) go with 1d's planning pass. Next: an Opus pass revises 1d's plan and records, then a coder builds 1d.
+The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built (Evidence): review it, then the owner plays hearing on the demo-doorway set (its step and radius values are starting values). Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -267,11 +267,40 @@ adopted; the other pursuit tests keep a `QUICK` budget, which isolates the sched
 more than the sim's reach from every player is stalled (not stepped), which sets how far the spawn may lie from it.
 The first-route latency was left alone (no cheap cut within the work bound); the owner's call is the memory or the
 budget, and the course is staged as the README's manual says.
-- 1c on the demo: build 1d34cd6aa1, set demo-doorway, port 7780, fresh world /scratch data; owner's play pending
+- 1c on the demo: build 1d34cd6aa1, set demo-doorway, port 7780 clean and 7781 impaired (50 ms, 2 % loss), fresh
+  world /scratch data. The owner played both: credible (drive-calls/2026-12-17-review-63, doorway-play = credible),
+  as staged; it does not show pursuit that loses sight before a first route (B-4OPG7C7TW2V3CIVT)
 - The shared hunt's exact proof of perception work is back (review 63, finding 2): the crowd test runs the all-round
   control (`hunt_all_round`) in the same shared world after the navigating hunt, and asserts `perception_lights == 8 *
   hunt_ticks` over its window with the tick minimum and the enclosing `perception_unavailable` readings; the
   navigating hunt keeps its counters and its range check, which bounds the work and proves no more.
+- Step 1d, hearing (`server/src/hearing.rs`, `server/src/sim/hearing.rs`; gate: check, analysis and test pass, 1595
+  tests, nextest 57.7 s, `mise run test` 161 s wall against 151 s before, on the loaded build host):
+  - Content: the player's `noise` (2.0 m/s, 6 / 10 / 14 m for steps, landings, builds) and a kind's `hearing`
+    (zombie_1, navigator, steerer); `mork.test:deaf_navigator` is the control (the key has no dash, so PLAN's
+    `deaf-navigator` is renamed). A hunter carries no noise.
+  - Noises: one slot a seat, one tick, server-only (the test `no_noise_is_in_the_protocol_the_told_part_or_the_stores`);
+    the allocation test's steady ticks run a hearing mob beside walking players and assert noises made and heard, with
+    zero allocations on the sim and generation threads.
+  - Re-acquiring, `a_hunter_that_lost_sight_follows_the_steps_of_its_target_round_the_wall_to_where_it_stops`: staged
+    by real sight through glass until the first route is adopted (104 ticks), the player then moved out of sight as
+    `sim::doorway` does; first heard 17 ticks after, 30 noises, seen again at 71, arrived at 99 against 188.7 allowed
+    (L_h 8.58 m); `graph_units` flat at 1,205,248; the deaf and silent controls forget exactly at give_up and the deaf
+    one never reaches the stop; staging identical tick for tick across all three.
+  - Waking, `a_wandering_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_already_built_and_forgets`:
+    the warmed graphs (a deaf navigator routed over the chunk by sight, forgot, its field released, `cells_of` built
+    for the waker's, last noise's and stop's chunks), the waker with no target and no route until the first noise; on
+    it hunts from the noise's place with no route; the player walks in (first heard at tick 21) and back out on foot,
+    the place following each heard step until the last at tick 50, then 12 more walked ticks out of earshot (checked
+    every tick: the place stays and the count runs on); it arrives at the last noise's place 69 ticks after (L_n
+    6.33 m: the 6 m radius makes the bound 155 ticks, past give_up's 150, so arrival is asserted before the forget,
+    which is the stricter) and forgets at give_up after it; never in sight; `graph_units` flat. The player is then put
+    out of its sight by a state write, as `sim::doorway` does, for the open floor east gives the mob sight of a player
+    who keeps walking once it comes round the baffle.
+    The warmed-graphs course passed; the sustained approach was not needed. One chunk holds every goal, so the
+    per-goal warm-up was not needed either.
+  - Beside them: the radius at +/- 1 cm, sight over hearing, a hunter ignoring a nearer stranger's noise, ties by the
+    lower actor id, and the same each run; the manual (README, the doorway) describes the warmed-ground wake.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -290,7 +319,7 @@ budget, and the course is staged as the README's manual says.
 - [ ] learning: `movement::Collider` is now public (and `SKIN`), so that whatever plans a move asks the box the step collides with
 - [ ] perf: 1a done: graph builds and field relaxation are counted in work units (one per column scanned, per transition tested, per direction's predecessors read) and resume under any budget; the footprint at the demo defaults is measured above; nothing is timed. Not done: time per unit, the budget's setting from content, the allocation test (1b), regions.
 
-- [ ] backlog: horde scale gate: hunt32 and hunt128 tick p99 stay over the 8 ms budget (17663/24319 us in the pricing run, 16895/20735 in 1b's, 13951/15871 at told's baseline); find where the tick time goes (the fix round's run has the nav stage's own p99 at 13 ms in hunt128, and its mean CPU per charged unit at about 490 ns there against about 120 ns in the graph-heavy one-hunter phase, so the weights may be off; a per-tick split of the stages is not taken yet), a first-route tick figure, which positions lose residency (hunt128 stalled 2674 mob-ticks, against 0 in 1b's run) and keep `mob_stalled` apart from route-less steering; a performance follow-up under the horde milestone's scale gate
+- [x] backlog: recorded as B-IZCKTFB64LTVZQRD, with first-route latency, route-less steering and residency stalls told apart; cold-start pursuit as B-4OPG7C7TW2V3CIVT (the direction review, 2026-12-17). Horde scale gate: hunt32 and hunt128 tick p99 stay over the 8 ms budget (17663/24319 us in the pricing run, 16895/20735 in 1b's, 13951/15871 at told's baseline); find where the tick time goes (the fix round's run has the nav stage's own p99 at 13 ms in hunt128, and its mean CPU per charged unit at about 490 ns there against about 120 ns in the graph-heavy one-hunter phase, so the weights may be off; a per-tick split of the stages is not taken yet), a first-route tick figure, which positions lose residency (hunt128 stalled 2674 mob-ticks, against 0 in 1b's run) and keep `mob_stalled` apart from route-less steering; a performance follow-up under the horde milestone's scale gate
 
 ## Log
 - 2026-12-16 initialized
@@ -316,4 +345,8 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 the owner answered drive-calls/2026-12-16-flow-body: body-for-doorways keep-real-body (corner anchors, now in 1b's scope); wording-woken as 'sensed a player ... where it last sensed them'; and no time estimates to the owner, relative effort between choices where it helps
 - 2026-12-17 1c fix round (review 63): a graph step paid in full before it runs, the doorway course proved at the shipped budget against a steerer, price evidence over held chunks, the nav stage timed and graph and field work split in the scenario-world report, horde regression not claimed fixed (Harvest)
 - 2026-12-17 1c fix round's scenario-world run taken (6b24830d): hunt back under budget, hunt32 and hunt128 over it; nav stage 13 ms of hunt128's 23 ms p99, a field unit about four times the price test's; Harvest names the follow-up
-- 2026-12-17 2026-12-17 owner: doorway-play = credible; direction review run (horde/direction-flow.md): start 1d with staged route readiness
+- 2026-12-17 owner: doorway-play = credible; direction review run (horde/direction-flow.md): start 1d with staged route readiness
+- 2026-12-17 1c closed; 1d's plan revised for the direction review (hearing staged to a route, waking over warmed graphs, the manual to what they show); follow-ups B-4OPG7C7TW2V3CIVT (cold-start pursuit) and B-IZCKTFB64LTVZQRD (scale) recorded
+- 2026-12-17 the plan review of 1d (astra) taken: staging by real sight with the turn to unseen asserted, reroutes held to field work (`graph_units` flat, goals in staged boxes), the manual's waking line following the course that passes, residency stalls given per phase and run
+- 2026-12-17 step 1d built: hearing (noises, re-acquire, wake), its courses and the manual; gate passes
+- 2026-12-17 1d review (astra) taken: the waking course walks out of earshot on foot, the tie run reverses the seats, the manual claims no arrival after a build, the cost reads as built; gate passes

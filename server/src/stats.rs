@@ -207,6 +207,12 @@ pub struct ServerStats {
     pub world_light_reuses: u64,
     /// What navigation did, as of the last tick.
     pub nav: NavStats,
+    /// Noises players made, and what the mobs that heard them did.
+    pub noises_made: u64,
+    pub noises_heard: u64,
+    /// Of those heard, the noises a hunter took of its target to re-acquire it, and those that woke a wandering mob.
+    pub targets_reacquired_by_hearing: u64,
+    pub mobs_woken_by_hearing: u64,
     /// The actors within a client's interest, and those in its told set, added up over every tick the sim told a
     /// client of its actors, which are `actors_client_ticks`: the datagrams those ticks took are `actors_parts`.
     pub actors_in_interest: u64,
@@ -279,6 +285,11 @@ impl ServerStats {
     /// The mobs' stepping and the actors told, as the stop's lines give them.
     fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "mobs: hunting {} stalled {} mob-ticks", self.mobs_hunting, self.mobs_stalled)?;
+        writeln!(
+            f,
+            "hearing: noises made {} heard {} (targets re-acquired {}, mobs woken {})",
+            self.noises_made, self.noises_heard, self.targets_reacquired_by_hearing, self.mobs_woken_by_hearing,
+        )?;
         let nav = &self.nav;
         writeln!(
             f,
@@ -369,6 +380,10 @@ pub(crate) struct Counters {
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
+    noises_made: AtomicU64,
+    noises_heard: AtomicU64,
+    targets_reacquired_by_hearing: AtomicU64,
+    mobs_woken_by_hearing: AtomicU64,
     nav: Mutex<NavStats>,
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
@@ -437,6 +452,10 @@ impl Default for Counters {
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
+            noises_made: AtomicU64::default(),
+            noises_heard: AtomicU64::default(),
+            targets_reacquired_by_hearing: AtomicU64::default(),
+            mobs_woken_by_hearing: AtomicU64::default(),
             nav: Mutex::default(),
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
@@ -565,6 +584,22 @@ impl Counters {
 
     pub(crate) fn mob_hunting(&self) {
         self.mobs_hunting.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn noise_made(&self) {
+        self.noises_made.fetch_add(1, Relaxed);
+    }
+
+    /// Counts a noise a hunter took of its target, to find it again.
+    pub(crate) fn target_reacquired_by_hearing(&self) {
+        self.noises_heard.fetch_add(1, Relaxed);
+        self.targets_reacquired_by_hearing.fetch_add(1, Relaxed);
+    }
+
+    /// Counts a noise that woke a wandering mob.
+    pub(crate) fn mob_woken_by_hearing(&self) {
+        self.noises_heard.fetch_add(1, Relaxed);
+        self.mobs_woken_by_hearing.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn publish_hunt(&self, word: HuntWord) {
@@ -741,6 +776,10 @@ impl Counters {
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),
+            noises_made: self.noises_made.load(Relaxed),
+            noises_heard: self.noises_heard.load(Relaxed),
+            targets_reacquired_by_hearing: self.targets_reacquired_by_hearing.load(Relaxed),
+            mobs_woken_by_hearing: self.mobs_woken_by_hearing.load(Relaxed),
             nav: *self.nav.lock().unwrap_or_else(PoisonError::into_inner),
             actors_in_interest: told.in_interest,
             actors_told: told.told,

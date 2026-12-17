@@ -1,0 +1,17 @@
+---
+created: 2026-12-17
+---
+
+# B-IZCKTFB64LTVZQRD Horde scale: navigating hunters' tick over budget at 32 and 128, with first-route latency, route-less steering and residency stalls told apart
+
+## Why
+With navigating hunters, the world scenario's hunt32 and hunt128 tick CPU p99 stays over the 8 ms budget (18,175 and 23,039 us in slice/flow's fix-round run, against 13,951 and 15,871 at told's steering-only baseline), so the horde cannot yet be claimed playable at scale. Three things are unexplained and easy to confuse: the latency to a first route at scale (not measured: no first-route tick is reported), route-less steering (18 to 23 % of hunter-ticks steer without a route, a proxy that is not a latency), and residency stalls (`mobs.stalled`, mobs not stepped because their position lost residency, which vary run to run: hunt32 881 mob-ticks in the fix round's run and 0 in 1b's; hunt128 0, 2674 and 0 in the fix round's, the pricing and 1b's runs; and are not a navigation cost). Navigation's stage is about 490 ns a charged unit at hunt128 against about 120 ns in the graph-heavy one-hunter phase, so the unit weights may be off.
+
+## Done-when
+- The scenario's report splits the tick by stage per tick, gives a first-route tick figure per hunter at 32 and 128, and keeps `mob_stalled` apart from route-less hunter-ticks.
+- Which positions lose residency is found, and the tick at hunt32 and hunt128 is either within budget on the reference machine or its remaining cost is attributed and handed to slice 5's scale gate (P256).
+
+## Notes
+- Filed from slice/flow's Harvest and kept by the post-tracer direction review (horde/direction-flow.md, 2026-12-17), finding 2; under the horde milestone's scale gate, slice 5 (tiers). Not a prerequisite of flow's 1d.
+- Navigation stage p99 7 and 13 ms (hunt32, hunt128), maxima about 8.1 and 15.0 ms; figures in flow's STATE.md Evidence (runs `20261217T020035Z`, `20261217T032302Z`, `20261217T041713Z`).
+- The budget (12000 units a tick) and the weights are the owner's to re-tune.

@@ -53,6 +53,7 @@ use crate::desk::{
 use crate::devtools::admission;
 use crate::gate::{Full, Gate};
 use crate::generation::Job;
+use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
     LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, WanderParams, WanderState,
@@ -419,6 +420,8 @@ pub(crate) struct Sim {
     light_cache: LightCache,
     verdicts: Verdicts,
     perception: PerceptionScratch,
+    /// What the players made noise of this tick, which the mobs that hear read.
+    noises: Noises,
     hunt_ticks: u32,
     perception_lights: u32,
     completed: TickHistory,
@@ -481,6 +484,7 @@ impl Sim {
             light_cache: LightCache::new(content.capacity.actors as usize),
             verdicts: Verdicts::new(content.capacity.actors as usize),
             perception: PerceptionScratch::new(content.capacity.actors as usize),
+            noises: Noises::new(content.capacity.players as usize),
             hunt_ticks: 0,
             perception_lights: 0,
             completed: TickHistory::new(),
@@ -521,6 +525,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
+            + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
             + Residency::bytes(
                 resident_places(content),
@@ -632,6 +637,7 @@ impl Sim {
         let order = |turn: usize| (first + turn) % seats;
         self.take_all_asks(shared, tick, order);
         self.keep_residency(tick, shared);
+        self.noises.clear();
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
@@ -698,6 +704,7 @@ impl Sim {
         };
         let best = self.perceive_targets(handle, &state.position, &viewer, shared, tick);
         let tick_hz = shared.options.content.tick_hz;
+        let hearing = shared.options.hearing_table.of(kind);
         let mob = self.mobs.get_mut(handle).expect("mob exists");
         let mut intent = if let Some((dist_sq, target, target_pos)) = best {
             // A mob that turns to another target goes by no route until routing has one for it: the route it has
@@ -719,7 +726,16 @@ impl Sim {
                 }
                 MoveInput { yaw: state.yaw, ..MoveInput::default() }
             } else {
-                target.ticks_unseen += 1;
+                // Only its own target's noise renews what it remembers: another player's neither turns it nor
+                // keeps it.
+                let heard =
+                    hearing.and_then(|ear| self.noises.heard_of(target.handle, &state.position, ear.range_scale));
+                if let Some(noise) = heard {
+                    (target.last_seen, target.ticks_unseen) = (noise.place, 0);
+                    shared.stats.target_reacquired_by_hearing();
+                } else {
+                    target.ticks_unseen += 1;
+                }
                 if target.ticks_unseen >= mob.give_up_ticks {
                     mob.target = None;
                     if let Some(ref mut wander) = mob.wander {
@@ -732,6 +748,14 @@ impl Sim {
                     routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
                 }
             }
+        } else if let Some(noise) =
+            hearing.and_then(|ear| self.noises.nearest(&state.position, ear.range_scale)).copied()
+        {
+            // Woken: it hunts the player who made the noise, from where they made it.
+            mob.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
+            shared.stats.mob_woken_by_hearing();
+            let straight = steer_towards(&state.position, &noise.place, LAST_SEEN_ARRIVAL_M, false, state.yaw);
+            routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
         } else if let Some(ref mut wander) = mob.wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
         } else {
@@ -1312,6 +1336,12 @@ impl Sim {
                 actor.last_build = Some(Built { kind: build.kind(), tick });
             }
         }
+        if let Some(noise) = shared.options.hearing_table.noise()
+            && let Some(radius_m) = loudest(&noise, &state, &stepped, built.is_some())
+        {
+            self.noises.make(seat, Noise { source: id, place: stepped.position, radius_m });
+            shared.stats.noise_made();
+        }
     }
 
     /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
@@ -1771,6 +1801,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 
 #[cfg(test)]
 mod doorway;
+
+#[cfg(test)]
+mod hearing;
 
 #[cfg(test)]
 mod pursuit;

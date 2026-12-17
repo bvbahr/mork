@@ -57,7 +57,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   build, longer than the five seconds it remembers, so it must keep you in sight until then: walk in through the door
   and stand in the room on the door's line, a few voxels in. It sees you and bumps the doorframe, which a straight
   walk on that line does not clear, for some seconds; then it takes its route through the door. Step out of its sight
-  and it goes to where it last saw you and gives up after the five seconds it remembers. Shut the door with blocks
+  and it goes to where it last saw you and gives up after the five seconds it remembers, unless it hears you: once it
+  has a route to you, walk away behind the wall and it follows the sound of your steps, landings and building (each
+  within its own radius of it, set in the content); stand still and it gives up. On ground zombies have already
+  routed over, walk near a wandering zombie and it comes to where you last made a noise; landing and building wake
+  it and set where it looks, but a build changes the ground under its route, so it is not promised to arrive; on fresh
+  ground it may stop at a wall and give up. Shut the door with blocks
   and it stands at the wall. The set is for judging the navigation by eye, so the zombie is the only one. Like the
   horde, it is placed only when the server makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
