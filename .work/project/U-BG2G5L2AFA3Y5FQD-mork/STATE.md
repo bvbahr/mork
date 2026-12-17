@@ -667,3 +667,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 162acd6c, CI 50110825362; merge 1 of 3 since the review at 3b4d9ee0
 - 2026-12-17 drive: U-V3HP3FSXXFS7P3AP merged d3d2f70f, CI 50114742812; merge 2 of 3 since the review at 3b4d9ee0
 - 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged 03458f5e, CI 50118468505 (review-fix 65:2, not counted)
+- 2026-12-17 drive: started flow 4a's plan (replanning and regions), independent of the stair-blocks call; sheets with the owner: stair-blocks, suite-cost, vehicles-brief
