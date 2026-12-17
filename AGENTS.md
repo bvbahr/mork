@@ -9,7 +9,7 @@ proper engineering practices and overarching coherence serve it: maintainable me
 the game will change. Tech debt, a short cut that accrues interest, never reaches main (the tracer rule, under Drive).
 Pursued for its own sake, maintainability breeds nitpicks that breed more (owner, 2026-12-16), so a finding is acted
 on only when it names a concrete cost: a bug, a change it blocks, or a reader it misleads. Anything else is a nit
-(reviews, under Drive).
+(dev-drive's end of a review).
 
 ## Pillars
 
@@ -129,9 +129,7 @@ two copies of it that drift apart (owner, 2026-12-08).
   never opens another slot (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). Each increment uses the
   smallest existing measured run that answers its performance question, under the standing deploy and validity
   rules; budget changes stay the owner's
-- reviews (owner, 2026-12-16): dev-drive's end of a review holds for unit, design and overarching reviews alike. A defect left after it blocks the merge only if the
-  merge would ship knowingly wrong behaviour or break an existing gate, and then stops the change for re-scoping;
-  any other becomes a follow-up unit, pulled like any other work. The review is then addressed, the build, test and
+- reviews (owner, 2026-12-16): dev-drive's end of a review holds for unit, design and overarching reviews alike, the build, test and
   tracer-quality gates still applying (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). A correction a
   review makes directly to a record or a doc is held to the same cost and pull rules as any finding
 - after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
