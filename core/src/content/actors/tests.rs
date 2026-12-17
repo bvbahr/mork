@@ -389,10 +389,14 @@ fn hearing_and_noise_values_are_positive_hearing_requires_hunt_and_only_the_play
         assert!(parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &missing).is_err(), "{name} stated");
     }
 
-    // Noises are the players': a mob with one is refused, and a player without is silent.
+    // Noises are the player kind's alone: any other kind with one is refused, a hunter or not, naming its key, and a
+    // player without is silent.
     let mut loud = hunter(serde_json::json!({ "range_scale": 1.0 }));
     loud["noise"] = noise.clone();
-    assert!(parse(loud, &noise).is_err_and(|why| why.contains("a hunter makes no noises")));
+    let refused = |why: String| why.contains("t:mob") && why.contains("noise is the player kind's alone");
+    assert!(parse(loud, &noise).is_err_and(refused));
+    let idle = serde_json::json!({ "model": "p/m", "habitus": habitus(3.0), "noise": noise.clone() });
+    assert!(parse(idle, &noise).is_err_and(refused), "a mob that hunts nothing is refused as well");
     let silent = parse(hunter(serde_json::json!({ "range_scale": 1.0 })), &serde_json::Value::Null).expect("silent");
     assert_eq!(silent.hearing_table().noise(), None);
 }

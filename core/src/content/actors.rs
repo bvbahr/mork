@@ -49,7 +49,7 @@ pub struct KindContent {
     /// How far the kind hears the noises players make; requires `hunt`, `None` for a kind that hears nothing.
     #[serde(default)]
     pub hearing: Option<HearingContent>,
-    /// What the noises of an actor of the kind are; the player's kind has them and a hunter's has none, `None` for a kind that is silent.
+    /// What the noises of an actor of the kind are; the player kind's alone, `None` for a kind that is silent.
     #[serde(default)]
     pub noise: Option<NoiseContent>,
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.

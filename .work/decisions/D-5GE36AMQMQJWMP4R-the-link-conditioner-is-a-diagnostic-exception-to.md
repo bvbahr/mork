@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-17
 read_if:
   - changing the link conditioner or its memory

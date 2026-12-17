@@ -8,6 +8,7 @@ read_if:
 refs:
   - server/src/block.rs
   - server/tests/allocation.rs
+  - core/src/net/conditioner.rs#ConditionedSocket
 ---
 
 # D-PSG42SGCEEZ762OS Static allocation: pools sized from declared capacities, frozen per block
@@ -26,3 +27,4 @@ Strict no-allocation everywhere would mean writing our own transport and physics
 - A full pool is something the player can see, never a resize: the spawner rejects, or the view distance shrinks.
 - Tests assert zero allocations across steady-state ticks, using a counting allocator in the Rust core and server (the server's assertions are D-NQZOY45L24TQMRQ7's) and arenas and pools in the C client.
 - The client's budget is D-CBCY4M2MH23FPM7A's, checked against the sum of its blocks and arenas at each footprint.
+- The link conditioner's slots are a diagnostic exception outside the declared blocks (D-5GE36AMQMQJWMP4R); no other allocation is excused by it.

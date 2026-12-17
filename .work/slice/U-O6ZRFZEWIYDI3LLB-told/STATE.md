@@ -70,7 +70,7 @@ The zombie tracer steps and replicates mobs. The horde still needs activity tier
 
 
 ## Next
-Step 6b is done on the branch (Evidence): the D128 frame told by the server holds, all 128 drawn; the plan's steps are all done, so the slice's closing is next (the lead's). Step 6a is done, load-only for the spread horde as the owner chose: R128's downlink holds, and its tick moves to slice 5 by the plan's rule (see Evidence). Its figures were measured before the spread proof was dropped; `mise run deploy U-O6ZRFZEWIYDI3LLB scenario-world` retakes them on the final tip if the owner wants them there. A later transport change may call for fresh figures.
+Step 6b is merged (f5190562; Evidence): the D128 frame told by the server holds, all 128 drawn. Step 6a's R128 downlink is not closed on the current defaults: its figures (Evidence) predate BBR with the tick sent first and the final spread placement, so the gate closes at the next due reference-machine `scenario-world` run, which records both R128 downlinks and the sending policy (horde PLAN, rung 1; review 64). The spread horde stays load-only (owner) and the tick moves to slice 5 by the plan's rule. The slice closes once that run is in (the lead's).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

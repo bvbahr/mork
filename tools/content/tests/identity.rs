@@ -27,7 +27,6 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
     let tuned = [
         ("walk_speed", "{ 'actors.json': { kinds: { 'mork.test:player': { habitus: { walk_speed: 6.0 } } } } }"),
         ("eye_height", "{ 'actors.json': { kinds: { 'mork.test:crawler': { habitus: { eye_height: 0.7 } } } } }"),
-        ("player", "{ 'actors.json': { player: 'mork.test:crawler' } }"),
         // A kind's model is tuning (D-4LRBHAGACUTIZZP6).
         ("model", "{ 'actors.json': { kinds: { 'mork.test:player': { model: 'skelly.bestiary/bogling' } } } }"),
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
@@ -87,7 +86,14 @@ fn a_structural_change_moves_the_structural_identity() {
         // A kind first by name renumbers every kind after it.
         (
             "added kind",
-            "{ 'actors.json': { kinds: { 'mork.a:first': overlay.added(test['actors.json'].kinds['mork.test:player']) } } }",
+            "{ 'actors.json': { kinds: { 'mork.a:first': overlay.added(test['actors.json'].kinds['mork.test:crawler']) } } }",
+        ),
+        // The noise is the player kind's alone, so a change of player is a change of which kind has the mechanism.
+        (
+            "player",
+            "{ 'actors.json': { player: 'mork.test:crawler', kinds: { \
+             'mork.test:crawler': { noise: overlay.added(test['actors.json'].kinds['mork.test:player'].noise) }, \
+             'mork.test:player': { noise: null } } } }",
         ),
         // An item first by name renumbers every item after it, which a kept kit holds by number.
         ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.added({ light: null }) } } }"),

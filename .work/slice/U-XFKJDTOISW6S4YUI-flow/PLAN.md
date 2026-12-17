@@ -180,13 +180,14 @@ the owner's.
         the player in the chunk the heard places will lie in, then forgets, its field released; deaf, it is not
         woken later. Every heard place lies in that chunk (or a warm-up completes a field for each other goal chunk,
         as in the hearing course), so each goal's box is one already built. Asserted: the chunks of the woken
-        navigator's routes have built graphs (`cells_of`) before the first heard tick; the wandering navigator holds
+        navigator's routes have built graphs (`cells_of`) before the first heard tick; the idle navigator holds
         no route on that tick (`route_of`); and `stats.nav.graph_units` does not increase from the first heard tick
         to its arrival. So what is tested is waking and routing to heard places, not a cold first route.
       - If warming needs more than the Arena already gives, the course takes the other condition instead: the player
         keeps walking within earshot until the woken navigator has adopted a route (asserted) before the last noise.
         The manual's waking line then follows that course (below).
-      - A wandering navigator behind the wall course's wall, never in sight of the player, who walks past the doorway
+      - An idle navigator (no wander, so the hand-measured routes hold; real wander is proven in the open-ground
+        fixtures, `wandering_arena`) behind the wall course's wall, never in sight of the player, who walks past the doorway
         within earshot, then walks on out of earshot and stops, silent. It is hunting the player on the first heard
         tick, its remembered place that tick's noise's place; on each later heard tick its place moves to that tick's
         noise's place and its count restarts.

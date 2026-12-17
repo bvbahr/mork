@@ -85,7 +85,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built (Evidence): review it, then the owner plays hearing on the demo-doorway set (its step and radius values are starting values). Step 2 (whole-block staircases) is built: its courses are in Evidence; stair blocks (3a to 3c) are next. Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
+The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built, reviewed and merged (Evidence), its review 64 findings fixed on this branch; the owner's hearing-play judgement waits for a play opportunity, with the step and radius values as starting values. Step 2 (whole-block staircases) is built and reviewed, and being merged: its courses are in Evidence; stair blocks (3a to 3c) are next. Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -287,7 +287,7 @@ budget, and the course is staged as the README's manual says.
     `sim::doorway` does; first heard 17 ticks after, 30 noises, seen again at 71, arrived at 99 against 188.7 allowed
     (L_h 8.58 m); `graph_units` flat at 1,205,248; the deaf and silent controls forget exactly at give_up and the deaf
     one never reaches the stop; staging identical tick for tick across all three.
-  - Waking, `a_wandering_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_already_built_and_forgets`:
+  - Waking (an idle navigator; real wander is `wandering_arena`'s, review 64), `an_idle_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_already_built_and_forgets`:
     the warmed graphs (a deaf navigator routed over the chunk by sight, forgot, its field released, `cells_of` built
     for the waker's, last noise's and stop's chunks), the waker with no target and no route until the first noise; on
     it hunts from the noise's place with no route; the player walks in (first heard at tick 21) and back out on foot,
@@ -381,3 +381,5 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 1d review (astra) taken: the waking course walks out of earshot on foot, the tie run reverses the seats, the manual claims no arrival after a build, the cost reads as built; gate passes
 - 2026-12-17 step 2 built: Arena courses up and down a turning whole-block staircase and the drop limit, navigator against steerer and controls (`sim/staircase.rs`); the graph needed no change
 - 2026-12-17 step 2 review (astra) taken: sight staged by glass made stone with the first unseen tick asserted and regained sight recorded, refusal shown by the lowest height and a field built and adopted, descent through the staircase's footprint, hand routes kept a body's half width from each corner, the proof's coverage gap in Harvest; gate passes, suite 105 s of 151 s (unmeasured)
+- 2026-12-17 review 64 fixes (findings 1, 4): a returning character is placed grounded where its box rests on a solid voxel (`movement::rests_on_solid`) and falls and lands, heard, where the ground was dug away; the waking and one-noise courses run with wandering hearing kinds (an actual leg before the noise, the noise over it, wandering resumed after forgetting), the controls wandering on; the idle waker of the waking course is named idle; the Next cursor advanced to stair blocks
+- 2026-12-17 review 64 finding 7: `noise` is refused on every kind but the player's, naming the kind; the identity test's added kind copies the crawler and its player change moves the noise with it, now a structural change

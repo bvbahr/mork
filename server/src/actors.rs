@@ -6,7 +6,7 @@ use std::iter;
 
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, Solids, heading_sin_cos, overlaps_solid, reach_columns, stand};
+use mork_core::movement::{ActorState, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on_solid, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild};
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
@@ -346,14 +346,18 @@ impl Solids for WorldSolids<'_> {
 /// walking would hold it fast (D-O6BDOCIVQ4Z5N5CU). It then stands on the highest place of its
 /// column with room for its box, however far down, as ground dug out below the terrain seed's is
 /// ground, facing as it did, whatever it was granted; and as it left, held, where its column has none.
+/// Where it enters the world it stands or it does not, as the world has it now: one that stands there
+/// enters grounded, so that its first step is no landing, and one whose ground was taken away while it
+/// was gone enters falling, and lands.
 pub(crate) fn rejoin_state(
     left: ActorState,
     habitus: &MorkHabitus,
     world: &ChunkStore,
     table: &MorkBlockTable,
 ) -> ActorState {
-    if !overlaps_solid(habitus, &left.position, &WorldSolids { world, table }) {
-        return left;
+    let solids = WorldSolids { world, table };
+    if !overlaps_solid(habitus, &left.position, &solids) {
+        return ActorState { grounded: rests_on_solid(habitus, &left.position, &solids), ..left };
     }
     let [x, _, z] = left.position.voxel();
     spawn_state_at(x, z, 0, Ground::Whole, habitus, world, table).0.map_or(left, |stood| ActorState {
@@ -906,6 +910,18 @@ mod tests {
         let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         let left = ActorState { yaw: 1234, mode: MorkMovementMode::FlyThrough, ..ground };
         assert_eq!(rejoin_state(left, habitus, &unbuilt, &table), left, "outside blocks, as it left");
+        // Saved as a character is, with no grounding, it comes back standing where there is ground to stand
+        // on, so that its first step lands nothing, and falling where the ground was dug away while it was gone.
+        let saved = ActorState { grounded: false, ..left };
+        assert!(rejoin_state(saved, habitus, &unbuilt, &table).grounded, "standing on the ground it left");
+        let [x, feet, z] = ground.position.voxel();
+        let (_, dug) = edited(covered(habitus, x, z).map(|(x, z)| (VoxelPos::new(x, feet - 1, z), AIR)));
+        let fallen = rejoin_state(saved, habitus, &dug, &table);
+        assert_eq!(
+            (fallen.grounded, fallen.position),
+            (false, saved.position),
+            "over ground dug away, held where it is"
+        );
 
         // A slab twice the player's height, from the ground up, over the columns its box covers.
         let [x, feet, z] = ground.position.voxel();

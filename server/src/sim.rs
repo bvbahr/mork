@@ -3834,7 +3834,7 @@ mod tests {
         assert_eq!(held_count(), hold + 1, "an accepted spawn is not counted");
     }
 
-    fn dark_day() -> mork_core::world::day::Day {
+    pub(super) fn dark_day() -> mork_core::world::day::Day {
         let dark = mork_core::world::day::Phase {
             at_ms: 0,
             sky_level: 0,
@@ -3846,8 +3846,19 @@ mod tests {
     }
 
     fn customize_hunter(options: &mut crate::ServerOptions, edit: impl FnOnce(&mut mork_core::content::KindContent)) {
+        customize_kinds(options, [("mork.test:hunter", edit)]);
+    }
+
+    /// The test set's kinds as `options` has them with each of the kinds named edited, as `customize_hunter` does
+    /// the hunter.
+    pub(super) fn customize_kinds<E: FnOnce(&mut mork_core::content::KindContent)>(
+        options: &mut crate::ServerOptions,
+        edits: impl IntoIterator<Item = (&'static str, E)>,
+    ) {
         let mut actors = test_shared().actors().clone();
-        edit(actors.kinds.get_mut("mork.test:hunter").expect("hunter kind"));
+        for (key, edit) in edits {
+            edit(actors.kinds.get_mut(key).expect("a test kind"));
+        }
         options.habitus_table = actors.habitus_table();
         options.wander_table = actors.wander_table();
     }

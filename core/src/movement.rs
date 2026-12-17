@@ -453,6 +453,14 @@ pub fn overlaps_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition,
     Collider::of(habitus, position.chunk, solids).overlaps(position.offset)
 }
 
+/// Whether an actor of `habitus` at `position` stands on something: the box's lowest face rests on a solid voxel,
+/// as a step's fall would find it, so that an actor placed there needs no tick to land. The probe falls a few
+/// skins, enough to cross the layer boundary a box standing on a face is a skin above.
+pub fn rests_on_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition, solids: &S) -> bool {
+    let mut offset = position.offset;
+    Collider::of(habitus, position.chunk, solids).slide(&mut offset, Y, -3.0 * SKIN)
+}
+
 /// The lowest and highest offset in the chunk at height `chunk_y` an actor of `height` may stand at
 /// and keep its box within the world's heights, in metres.
 #[allow(clippy::cast_possible_truncation)] // an offset within a few chunks of its frame, or the world's edge
@@ -1036,6 +1044,18 @@ mod tests {
         assert!(reference < 0.6, "the reference apex is well under the cap ({reference})");
         let rise = f64::from(apex_y - start);
         assert!((rise - reference).abs() < 1e-4, "tail rise {rise} against the summed ticks {reference}");
+    }
+
+    #[test]
+    fn an_actor_rests_on_a_solid_voxel_only_where_the_step_would_find_it_standing() {
+        let (habitus, scene) = (habitus(), floor());
+        assert!(rests_on_solid(&habitus, &standing_at(4.0, 4.0).position, &scene), "on the floor");
+        let hovering = standing_at(4.0, 4.0).position.moved([0.0, 0.25, 0.0]).expect("a place");
+        assert!(!rests_on_solid(&habitus, &hovering, &scene), "a quarter metre over it");
+        let over_the_edge = standing_at(80.0, 4.0).position;
+        assert!(!rests_on_solid(&habitus, &over_the_edge, &scene), "past the floor's edge");
+        let landed = run(&scene, ActorState { position: hovering, ..ActorState::default() }, MoveInput::default(), 30);
+        assert!(landed.grounded && rests_on_solid(&habitus, &landed.position, &scene), "where a step lands it");
     }
 
     #[test]

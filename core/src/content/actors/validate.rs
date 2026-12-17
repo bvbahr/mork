@@ -257,8 +257,9 @@ impl Content for ActorsContent {
         if player.sight.is_some() || player.hunt.is_some() || player.wander.is_some() {
             return Err(format!("player kind {} may have none of sight, hunt or wander", self.player));
         }
-        if let Some((key, _)) = self.kinds.iter().find(|(_, kind)| kind.hunt.is_some() && kind.noise.is_some()) {
-            return Err(format!("actor kind {key}: a hunter makes no noises, the player's kind does"));
+        // No one but the player is a source of noises, so a `noise` anywhere else would be read by nothing.
+        if let Some((key, _)) = self.kinds.iter().find(|(key, kind)| **key != self.player && kind.noise.is_some()) {
+            return Err(format!("actor kind {key}: noise is the player kind's alone, as no other kind makes noises"));
         }
         Ok(())
     }

@@ -3,6 +3,7 @@
 //! as the sim steps them, so a course drives its players by their inputs, as a client does; and a hunt is staged
 //! by what the mob sees, never by writing what it remembers.
 use mork_core::build::{Look, eyes};
+use mork_core::content::{KindContent, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput};
 use mork_core::net::server::Input;
 use mork_core::world::coords::VOXEL_METRES;
@@ -10,6 +11,7 @@ use mork_core::world::coords::VOXEL_METRES;
 use super::tests::*;
 use super::*;
 use crate::block::test_block as block;
+use crate::mobs::WanderPhase;
 
 const NAVIGATOR: &str = "mork.test:navigator";
 const DEAF: &str = "mork.test:deaf_navigator";
@@ -91,10 +93,54 @@ fn noises_made(arena: &Arena) -> u64 {
     arena.stats().noises_made
 }
 
-/// How a mob that hunts nothing, standing at the arena's centre facing +z, fares with a player that walks along z
-/// towards it from behind, from `gap` metres short of where the first step lands, which leaves the player's step
-/// noise `gap` metres from the mob. The ticks it takes before the mob hunts, if it does, and the target then.
-fn wakes(kind: &str, gap: f32) -> Option<Target> {
+/// What the hearing kinds wander by in the courses that wake a wanderer: short legs, so that the arena's floor
+/// holds the mob and the players beside it.
+const WANDER: WanderContent = WanderContent { pace_m_per_s: 0.8, pause_min_s: 0.5, pause_max_s: 1.0, radius_m: 1.5 };
+
+/// An arena whose navigator and deaf navigator wander, under a dark sky in which an empty-handed player is not seen,
+/// so that only what a mob hears can wake it.
+fn wandering_arena() -> Arena {
+    Arena::open_with(|options| {
+        options.day = dark_day();
+        let wander = |kind: &mut KindContent| kind.wander = Some(WANDER);
+        customize_kinds(options, [(NAVIGATOR, wander), (DEAF, wander)]);
+    })
+}
+
+fn wander_phase(arena: &Arena, mob: ActorHandle) -> WanderPhase {
+    arena.sim.mobs.get(mob).expect("mob").wander.expect("it wanders").phase
+}
+
+/// Steps the arena, its players standing, until `mob` is on a wander leg with some way yet to go, which it is
+/// taking at its pace; the leg.
+fn on_a_wander_leg(arena: &mut Arena, mob: ActorHandle) -> WanderPhase {
+    for _ in 0..600 {
+        arena.step_tick();
+        let actor = arena.sim.actors.get(mob).expect("mob");
+        let phase = wander_phase(arena, mob);
+        if let WanderPhase::Walking { goal, .. } = phase {
+            let [dx, _, dz] = actor.state.position.to(&goal);
+            if dx.hypot(dz) > WANDER_ARRIVAL_M + 0.4 && actor.state.velocity[0].hypot(actor.state.velocity[2]) > 0.3 {
+                assert!(!actor.chasing && hunted(arena, mob).is_none(), "a wanderer hunts nothing");
+                return phase;
+            }
+        }
+    }
+    panic!("the mob never took a wander leg");
+}
+
+/// How a mob that wanders and hunts nothing fares with a player that walks along z from behind it, from `gap`
+/// metres short of where the first step lands, which leaves the player's step noise `gap` metres from the mob, on
+/// the tick after the mob took a wander leg. The target the mob holds then, if it does, and the leg it was on and
+/// is on.
+struct Wakes {
+    target: Option<Target>,
+    chasing: bool,
+    before: WanderPhase,
+    after: WanderPhase,
+}
+
+fn wakes(kind: &str, gap: f32) -> Wakes {
     let step = {
         // How far a tick of walking at the kind's speed takes the player.
         let mut probe = Arena::open();
@@ -105,28 +151,90 @@ fn wakes(kind: &str, gap: f32) -> Option<Target> {
         walk(&mut probe, 0, FACING_Z);
         before.to(&position_of(&probe, player))[2]
     };
-    let mut arena = Arena::open();
-    let player = arena.add_player(0, 0.0, -gap - step);
+    let mut arena = wandering_arena();
+    let player = arena.add_player(0, 0.0, -3.0);
     arena.settle();
     let mob = arena.add_mob(kind, 0.0, 0.0);
+    let before = on_a_wander_leg(&mut arena, mob);
+    // Behind the mob, wherever its leg has taken it.
+    let at = position_of(&arena, mob);
+    arena.sim.actors.get_mut(player).expect("player").state.position = at.moved([0.0, 0.0, -gap - step]).expect("near");
     walking_already(&mut arena, player, FACING_Z);
+    let noises = noises_made(&arena);
     walk(&mut arena, 0, FACING_Z);
-    assert_eq!(noises_made(&arena), 1, "a step at the walk's speed is a noise");
+    assert_eq!(noises_made(&arena), noises + 1, "a step at the walk's speed is a noise");
     let target = hunted(&arena, mob);
     if let Some(target) = target {
         assert_eq!(target.handle, player, "it hunts who made the noise");
         assert_eq!(target.last_seen, position_of(&arena, player), "from where they made it");
         assert_eq!(target.ticks_unseen, 0);
     }
-    target
+    Wakes { target, chasing: arena.sim.actors.get(mob).expect("mob").chasing, before, after: wander_phase(&arena, mob) }
 }
 
 #[test]
-fn a_mob_that_hunts_nothing_wakes_to_a_step_a_centimetre_inside_its_range_and_not_a_centimetre_outside_it() {
+fn a_wandering_mob_wakes_to_a_step_a_centimetre_inside_its_range_and_not_a_centimetre_outside_it() {
     let radius = 6.0;
-    assert!(wakes(NAVIGATOR, radius - 0.01).is_some(), "woken a centimetre inside");
-    assert!(wakes(NAVIGATOR, radius + 0.01).is_none(), "not woken a centimetre outside");
-    assert!(wakes(DEAF, 1.0).is_none(), "a deaf one is not woken at any range");
+    // The noise takes the mob off its leg, which it neither takes up nor spends while it hunts.
+    let woken = wakes(NAVIGATOR, radius - 0.01);
+    assert!(woken.target.is_some() && woken.chasing, "woken a centimetre inside");
+    assert_eq!(woken.after, woken.before, "the noise has it over the wander, which stands as it was");
+
+    // What does not hear it goes on along its leg, towards the same goal and a tick nearer its end.
+    let goes_on = |woken: &Wakes| {
+        let (WanderPhase::Walking { goal, ticks_left, .. }, WanderPhase::Walking { goal: now, ticks_left: left, .. }) =
+            (woken.before, woken.after)
+        else {
+            return false;
+        };
+        woken.target.is_none() && !woken.chasing && now == goal && left < ticks_left
+    };
+    assert!(goes_on(&wakes(NAVIGATOR, radius + 0.01)), "not woken a centimetre outside it, it wanders on");
+    assert!(goes_on(&wakes(DEAF, 1.0)), "a deaf one is not woken at any range, and wanders on");
+}
+
+#[test]
+fn a_character_rejoining_makes_no_landing_noise_standing_and_one_on_landing_where_its_ground_was_dug_away() {
+    for dug in [false, true] {
+        let mut arena = Arena::open();
+        let player = arena.add_player(0, 0.0, 0.0);
+        arena.settle();
+        // As the character table keeps it: where it stood, at rest and not grounded, the ground a thing to find.
+        let saved = ActorState { grounded: false, ..arena.sim.actors.get(player).expect("player").state };
+        if dug {
+            let (cx, cz) = arena.centre;
+            for (dx, dz) in (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))) {
+                let at = VoxelPos::new(cx + dx, arena.floor_y, cz + dz);
+                assert!(arena.sim.edit(at, mork_core::world::block::AIR, &arena.shared).is_ok(), "an edit at {at:?}");
+            }
+        }
+        let habitus = arena.shared.options.habitus_table.player();
+        let rejoined = rejoin_state(saved, habitus, &arena.sim.store, &arena.shared.options.blocks);
+        assert_eq!(rejoined.grounded, !dug, "grounded where there is ground under it");
+        arena.sim.actors.get_mut(player).expect("player").state = rejoined;
+
+        let grounded = |arena: &Arena| arena.sim.actors.get(player).expect("player").state.grounded;
+        let mut ticks = 0;
+        loop {
+            stand(&mut arena, &[(0, None)]);
+            ticks += 1;
+            if grounded(&arena) {
+                break;
+            }
+            assert_eq!(noises_made(&arena), 0, "no noise while it falls (tick {ticks})");
+            assert!(ticks < 200, "it lands");
+        }
+        if dug {
+            assert!(ticks > 1, "it fell for some ticks before it landed");
+            assert_eq!(noises_made(&arena), 1, "and the landing is the one noise");
+        } else {
+            assert_eq!(
+                (ticks, noises_made(&arena)),
+                (1, 0),
+                "standing where it was left, its first step is no landing"
+            );
+        }
+    }
 }
 
 #[test]
@@ -146,9 +254,9 @@ fn a_mob_that_sees_a_player_hunts_the_one_it_sees_and_not_the_one_it_hears() {
 
 #[test]
 fn one_noise_wakes_a_mob_which_hunts_from_where_it_was_made_remembers_it_and_forgets_after_give_up() {
-    let mut arena = Arena::open();
-    // 7 m behind the mob, and behind a wall across the arena, out of its view when it turns, in earshot of a build
-    // (14 m) and not of a step (6 m).
+    let mut arena = wandering_arena();
+    // 7 m behind the mob, which wanders and sees nothing in the dark, in earshot of a build (14 m) and not of a step
+    // (6 m), and a wall across the arena behind the builder.
     let builder = arena.add_player(0, 0.0, -7.0);
     arena.settle();
     let (cx, cz) = arena.centre;
@@ -160,12 +268,16 @@ fn one_noise_wakes_a_mob_which_hunts_from_where_it_was_made_remembers_it_and_for
     let mob = arena.add_mob(NAVIGATOR, 0.0, 0.0);
     let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
     assert!(hunted(&arena, mob).is_none());
-    stand(&mut arena, &[(0, None)]);
-    assert!(hunted(&arena, mob).is_none(), "standing still is silent");
+    let leg = on_a_wander_leg(&mut arena, mob);
+    assert_eq!(noises_made(&arena), 0, "standing still is silent");
 
     let placing = placing(&arena, builder);
     let place = position_of(&arena, builder);
     stand(&mut arena, &[(0, Some(placing))]);
+    assert!(
+        arena.sim.actors.get(mob).expect("mob").chasing && wander_phase(&arena, mob) == leg,
+        "the noise has it hunting over the leg it was on, which stands as it was"
+    );
     let denials: Vec<_> = arena.stats().denials().collect();
     assert_eq!(arena.stats().placings_applied, 1, "{denials:?} {}", arena.stats().builds_stalled);
     assert_eq!(noises_made(&arena), 1, "one placing, one noise");
@@ -183,6 +295,8 @@ fn one_noise_wakes_a_mob_which_hunts_from_where_it_was_made_remembers_it_and_for
     stand(&mut arena, &[(0, None)]);
     assert!(hunted(&arena, mob).is_none(), "forgets at give_up_s, within a tick");
     assert_eq!(arena.stats().noises_heard, 1);
+    assert!(!arena.sim.actors.get(mob).expect("mob").chasing, "no longer chasing");
+    on_a_wander_leg(&mut arena, mob);
 }
 
 #[test]
@@ -743,7 +857,7 @@ fn walk_in_and_out(arena: &mut Arena, ground: &Ground, player: ActorHandle, wake
 }
 
 #[test]
-fn a_wandering_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_already_built_and_forgets() {
+fn an_idle_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_already_built_and_forgets() {
     let mut hall = Hall::built(DEAF, true);
     let waker = hall.waker.expect("a waker");
     warm_the_graphs(&mut hall, waker);
@@ -774,9 +888,10 @@ fn a_wandering_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs
     );
     assert_eq!(walked - last_heard - 1, UNHEARD_STEPS, "for as many ticks as it is meant to");
 
-    // Before the first noise it wanders without a target or a route, and woken by it hunts from where the noise was.
+    // Before the first noise it stands idle, as this course keeps its routes' length known (the wandering is the
+    // arena courses'), without a target or a route, and woken by it hunts from where the noise was.
     for tick in &ticks[..first_heard] {
-        assert!(tick.held.is_none() && !tick.route, "the waker wanders until it hears the player");
+        assert!(tick.held.is_none() && !tick.route, "the waker holds nothing until it hears the player");
     }
     let woken = &ticks[first_heard];
     let held = woken.held.expect("it hunts on the tick it hears the first noise");
