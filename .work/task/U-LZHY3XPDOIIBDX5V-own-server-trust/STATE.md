@@ -64,7 +64,7 @@ The owner presses "Trust" at every `mise run run`: play starts its server on a r
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Built and tested; waiting for review, then the owner's `mise run run` (the first criterion) and the merge.
+Reviewed, fixed and merged at 361b0984 (local squash gate, 107 s unmeasured; shelf own-server-trust). Open: review 67 finding 3 (Forget keeps a launcher's vouch, so Retry joins without asking; the decision, the C API docs and the player text promise a fresh question; extend the vouched-key test through Forget and Retry), then the owner's `mise run run` (the first criterion), then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

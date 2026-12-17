@@ -80,7 +80,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-4b with whole-block stairs only, the pack and the course. 4a-i is built and awaiting review.
+4b, the pack and the course with whole-block stairs only (coder running); 4a-i merged at 5103a749.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
