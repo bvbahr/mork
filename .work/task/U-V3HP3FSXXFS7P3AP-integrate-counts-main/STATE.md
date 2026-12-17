@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -28,12 +28,14 @@ Review, then merge.
 ## Evidence
 - `cargo test -p mork-harness integrate`: 38 passed, including the project's own log read and `64:8` accepted, `64:999` refused.
 - `scripts/integrate-test.sh`: ok, with the crash-after-push case ("crashed") and the findings past the count.
+- Merged d3d2f70f, CI 50114742812 green; integrate-test ok; against main's log the cadence read review 65 as 6 findings, 0 counted since 3b4d9ee0, no missing records; 65:6 accepted and 65:7 refused
 
 ## Harvest
-- [ ] process: main holds one unlogged code commit after review 64's reset, 5cae33fb (AGENTS.md only); the lead logs it before the next integrate
+- [x] process: main holds one unlogged code commit after review 64's reset, 5cae33fb (AGENTS.md only); the lead logs it before the next integrate
 
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 review round: a failed historical diff refuses; only a counted or a valid review-fix record answers for code, wherever in the log; the reset commit must lie on main's first-parent chain; the refusal's recovery sequence (set the merge aside, record below, merge again) is printed and run by the test
 - 2026-12-17 the count read from main's history (`harness integrate unlogged`) and the exemption held to the reset record's finding count; tests and AGENTS.md updated
 - 2026-12-17 one git-authoritative history in `cadence` (the latest reset by text, the reviewed commit's first-parent code commits, each answered by a counted or valid review-fix record, duplicates and out-of-range records counting nothing, no positional reading); `unlogged` removed; a supplied exemption held to its review in every mode and retry; a missing record named before the limit is enforced
+- 2026-12-17 phase execute → finalize
