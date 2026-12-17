@@ -1043,7 +1043,8 @@ fn viewer() {
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
 /// for. The shared world's last phases are the eight players' own: standing, the hunt of one
 /// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
-/// and standing again at the client's own view distance (`full8`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
+/// and standing again at the client's own view distance (`full8`), where R128 follows with the
+/// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
 /// of the shared world is, followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
@@ -1112,11 +1113,11 @@ mod scenario {
         let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8"));
         let hunted = measured(&server, "hunt", || hunters.hunt(world::MEASURED.hunt, &mut checks));
         let mut counted = vec![("stand8".to_owned(), stood8), ("hunt".to_owned(), hunted)];
-        // Each horde is spawned through the desk, held while the crowd paces among it, and
+        // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
             let name = format!("hunt{count}");
-            let mut horde = hunters.raise_horde(count);
+            let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
             let held =
                 measured(&server, &name, || hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks));
             hunters.disperse_horde(horde);
@@ -1133,6 +1134,16 @@ mod scenario {
         full.empty_hands();
         let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8"));
         counted.push(("full8".to_owned(), stood_full));
+        // R128, the replication workload of the horde: 120 mobs and the eight at the full view, once
+        // spread through the interest, while the crowd still stands where it gathered, and then
+        // concentrated within the sim's reach, where the crowd paces, each raised through the desk,
+        // held and dispersed as the hordes above are.
+        for (name, layout) in [("r128.spread", world::Layout::Spread), ("r128.concentrated", world::Layout::Reached)] {
+            let mut horde = full.raise_horde(world::R128_MOBS, layout);
+            let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
+            full.disperse_horde(horde);
+            counted.push((name.to_owned(), held));
+        }
         full.leave();
         drop(full);
         for (phase, ticks) in counted {
