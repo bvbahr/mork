@@ -11,6 +11,10 @@ refs:
   - core/src/net/trust.rs#Fingerprint
   - core/src/net/trust.rs#Pins
   - core/src/net/client.rs#session
+  - core/src/net/client.rs#join
+  - core/src/net/client.rs#Link
+  - capi/src/state.rs#MorkConfig
+  - tools/harness/src/run/play.rs#client_args
   - server/src/characters.rs
   - server/src/sim.rs#admit
   - core/src/folders.rs#player_folder

@@ -679,3 +679,5 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-JMIR6L53FTFJBZD4 merged 54333a4c, CI 50142164774 (review-fix 66:1, not counted)
 - 2026-12-17 drive: integrate stopped after 54333a4c's push because the owner's session pushed f50925b7 on top; the first CI run failed on the 125 s CI time guard alone (128 s), the rerun passed at 122 s; record, prune and log finished by hand with the harness's own log-line
 - 2026-12-17 drive: integrate-shared-main re-scoped once, still 1 high 2 medium; to the owner (sheet). skelly region-map report delivered (astra verified). incremental-trial plan fix round started.
+- 2026-12-17 drive: U-LZHY3XPDOIIBDX5V merged 361b0984, CI none unfinished; merge 1 of 3 since the review at 5b60413d
+- 2026-12-17 drive: own-server-trust's merge 361b0984 had no CI run of its own on bvbahr/mork, its push reaching the mirror under bf0d0313 (run 50167535153); its local gate passed (suite 107 s); the owner rules that review 67 is not run

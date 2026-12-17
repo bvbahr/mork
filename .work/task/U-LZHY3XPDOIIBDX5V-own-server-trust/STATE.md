@@ -85,7 +85,7 @@ Built and tested; waiting for review, then the owner's `mise run run` (the first
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-PGXHPDFUMPM7NPDX refs gain `core/src/net/client.rs#join` (the vouched judgement), `core/src/net/client.rs#Link`, `capi/src/state.rs#MorkConfig` (`trust_key`), `tools/harness/src/run/play.rs#client_args`
+- [x] decision: D-PGXHPDFUMPM7NPDX refs gain `core/src/net/client.rs#join` (the vouched judgement), `core/src/net/client.rs#Link`, `capi/src/state.rs#MorkConfig` (`trust_key`), `tools/harness/src/run/play.rs#client_args`
 - perf: no performance surface: one key comparison on a join's trust judgement, and a parse at init; no per-frame or per-tick path touched.
 
 ## Log
