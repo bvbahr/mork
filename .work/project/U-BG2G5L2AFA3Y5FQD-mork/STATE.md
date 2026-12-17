@@ -51,7 +51,7 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 
 ## Pending nits
 <!-- Review findings with no concrete cost, kept by the lead until the next overarching review takes them into its report and clears them (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment, nit-place). -->
-- low (astra, 2026-12-17): `tools/harness/src/report.rs` `parse_session_actors` accepts slot counts past u32 and a leading `+`, which `client/src/report.c` never prints; parse slots as u32, digits only.
+- low (astra, 2026-12-17): `tools/harness/src/frame_gates.rs` `drawn` ignores what follows `over` in the client's `actors: window drawn` line, so a report over fewer frames than the measured window would pass; read the frame count and match it to the window.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -647,3 +647,12 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 650759df, CI 50074937222 (review-fix, not counted)
 - 2026-12-17 drive: hold lifted (owner), parallel 2; hearing (flow 1d) on main as 650759df and the harness's session actors line as 082ee29b, both green; started flow step 2 (whole-block staircases, rung 3) and told step 6b (D128 frame, rung 1's last); AGENTS.md trimmed to dev-drive's new rules, light-test named
 - 2026-12-17 review 63 count correction: the lead passed --review-fix to integrate by mistake for c6799f23 (the night test's half-day), 082ee29b (the harness's session actors line) and 650759df (hearing): none fixes an overarching review's finding, so each is a counted merge, as are 4f51bbcb (the owner's answers: BBR default, CI hold), a4c0d6e7 (told 6a), de07f696 (the night test's next dusk) and 1992384a (crowd-draw step 7), whose integrates stopped on red CI before logging; seven counted merges since a8d7bdb2, past the three, so review 64 runs before the next merge
+- 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged 4f51bbcb, CI 50048162104; merge 1 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged a4c0d6e7, CI 50049850122; merge 2 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged de07f696, CI 50056792184; merge 3 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged c6799f23, CI 50060661586; merge 4 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 1992384a, CI 50064633716; merge 5 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 082ee29b, CI 50069770507; merge 6 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 650759df, CI 50074937222; merge 7 of 3 since the review at a8d7bdb2
+- 2026-12-17 drive: reconciliation for review 64: the seven records above replace the dispositions logged earlier for those commits; CI went red at a4c0d6e7 (night join), de07f696 (time hold 140 of 125 s) and 1992384a (Scenarios refused the session actors line), each repaired by the next of them; 4f51bbcb has no size line on the shelf
+- 2026-12-17 review 64 (a8d7bdb2..660be4d7): 2 must, 6 should, 1 nit; report review-overarching-2026-12-17c.md on the shelf. Musts: a rejoining character's first step is heard as a landing; the integrate record lets red integrations and a wrong review-fix drop out of the count. Ladder: three increments, no whole rung; stairs and D128 stay on the frontier; the count restarts here, merge 0 of 3 since the review at 660be4d7
