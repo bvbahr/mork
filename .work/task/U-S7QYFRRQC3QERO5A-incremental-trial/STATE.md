@@ -88,8 +88,9 @@ runtime question is whether its binaries break a test on the host where it is us
 Written 2026-12-17, before any measuring; revised the same day after astra's review of c11e932c, still before any
 measuring. The project has no budget for build time, a single step's slowdown or build disk: the suite's 1.15 ×
 (D-4DCUEZRCVRYPM5K4) is the suite's aggregate headroom and excludes builds. So the tolerances below are proposed
-for this trial alone and go to the owner for approval before anything is measured: T (the payoff and regression
-tolerance, proposed 15 %), S (a release-binary step's slowdown, proposed 1.15 ×), W (retained disk growth, proposed
+for this trial alone and go to the owner for approval before anything is measured: P (the payoff threshold, the
+least the mode's cycle must save, proposed 15 %), G (the regression limit, the most any edit kind's targeted loop may
+lose, proposed 15 %), S (a release-binary step's slowdown, proposed 1.15 ×), W (retained disk growth, proposed
 5 %) and R (the free-space reserve, proposed 25 % of MORK_BUILD's filesystem). Times are wall clock, medians over
 the cycle's repeats.
 
@@ -99,21 +100,24 @@ own cold build and then the canonical cold build its candidate needs; the canoni
 edit that wins cannot carry it: only the whole cycle's net counts.
 
 The mode is rejected if any of these holds:
-1. Payoff: the mode's cycle is not at least T shorter than the canonical cycle, or the break-even edit count (the
+1. Payoff: the mode's cycle is not at least P shorter than the canonical cycle, or the break-even edit count (the
    edits after which the mode arm's running total, its extra canonical cold build included, falls below the
    canonical arm's) is more than eight, the cycle's length.
-2. Regression: for any edit kind (E1 to E6), the mode's targeted loop is more than T longer than canonical's.
+2. Regression: for any edit kind (E1 to E6), the mode's targeted loop is more than G longer than canonical's.
 3. Runtime, correctness: any release-binary step (client linux, ui linux, window without assets, window ui, window
    play, client asan, ui asan) fails in the mode more often than canonical over the same repeats, unless the failure
    is traced to a cause the mode does not touch. One unexplained mode-only failure rejects.
 4. Runtime, speed: any release-binary step's median time in the mode is more than S × canonical's: a slower binary
    narrows the hang guards' margins and spends the build's saving in the run.
-5. Disk, retained growth: after the warm-up (the mode's first five builds), the mode's folders after any later build
-   are more than W above their size after the tenth build: growth that warm-up does not explain needs a pruning the
-   project does not have.
-6. Disk, headroom: the projected peak (the largest size the mode's folders reach in one checkout, times the checkouts
-   that build at once: the drive's parallel slots, the lead's main checkout and the demo worktree) would leave less
-   than R free on MORK_BUILD's filesystem, taken from its free space at the trial's start.
+5. Disk, retained growth: in the disk series (Measurement plan), after the warm-up of its first ten builds, the mode's
+   cargo folder, its linux variant folder or its asan variant folder is, after any of builds 11 to 30, more than W
+   above its own size after build 10: growth that warm-up does not explain needs a pruning the project does not
+   have.
+6. Disk, headroom: the projected additional occupancy, the mode's own folders alone (its cargo folder and its two
+   variant folders, at the largest size each reaches in the series; the canonical outputs already exist and are not
+   counted again), times the checkouts that build at once (the drive's parallel slots, the lead's main checkout and
+   the demo worktree), would leave less than R free, judged against the space `df` reports free on MORK_BUILD's
+   filesystem when the series ends.
 7. Disk, reclaim: prune-builds does not remove the mode's folders with their checkout's, or lists any of them as
    unknown.
 8. Suite cost: adopting it adds time to the suite's measured steps or to integrate-test with no equal cut, as the
@@ -136,8 +140,14 @@ Controls:
 - Lockstep: both arms take each step of the cycle in turn, and which arm goes first alternates step by step and is
   swapped between repeats, so load drift falls on both.
 - Successive real edits: every edit writes text neither worktree held before (never a revert), the same text in both
-  arms. Each build's cargo output is kept, and a build that did not compile the crates the edit touches (or, for E5
-  and E6, compiled one it does not) is void and is taken again.
+  arms. Each build's cargo output is kept and checked against the edit's expected rebuild set, and a build that
+  compiled less (the edit not taken up) or more (a dependency, the harness, a crate outside the set) is void and is
+  taken again. The expected set has two parts. Identity-driven: every edit, E5 and E6 included, changes the
+  checkout's identity, whose name build.sh exports as MORK_BUILD_ID (tools/harness/src/identity.rs#identity), which
+  core/build.rs reruns on; so every release or mode build after an edit compiles mork-core's build script output,
+  mork-core, and the crates above it that build.sh builds, mork-capi and mork-server. Edit-driven: the edited crate
+  and its dependents within that build (E1 to E4 fall inside the identity-driven set). The dev-profile builds (the
+  harness, the Rust tests) are not stamped, so there only the edit-driven set is expected.
 - Load: each timed run carries a stamp of its own (`harness stamp begin` and `stamp-end`), which records other
   processes' share of the CPU over the run itself (D-4DCUEZRCVRYPM5K4), not a load average.
 
@@ -163,25 +173,34 @@ Break-even is read from the step times: the mode arm's extra cold build against 
 cycle's order.
 
 Stages, each with its stopping rule:
-- Stage 0, isolation and refusals, before any timing. In one worktree: seed every canonical output, a bundle build
-  included (`build.sh linux --bundle`, so the world-test identity exists), then `build.sh asan` and a canonical suite;
-  hash every file under `$cargo_dir/release`'s top level, the canonical variant folders, their identities and
-  `$MORK_OUT/run`; then a mode build of both variants and a mode suite; the hashes must be equal, and a canonical
-  `build.sh linux` after it must compile no crate. Then, with the canonical binaries moved aside, a mode suite must
+- Stage 0, isolation and refusals, before any timing. In one worktree: seed every canonical output: `build.sh asan`
+  and a canonical suite first, then the bundle build last (`build.sh linux --bundle`), as every build clears the
+  world-test identity when it starts (build.sh's `rm -f` of the identities), so the asan build and the suite's would
+  delete it; check the world-test identity exists, then hash every file under
+  `$cargo_dir/release`'s top level, the canonical variant folders, their identities, the world-test identity
+  included, and `$MORK_OUT/run`; then a mode build of both variants and a mode suite; the hashes must be equal and the
+  world-test identity still there. Only then a canonical `build.sh linux`, which must compile no crate (it clears the
+  world-test identity as every build does, so it comes after the hashes). Then, with the canonical binaries moved aside, a mode suite must
   pass, and with the mode's moved aside, a mode run must fail naming its missing binary. Each refusal (Must stay
   true) is a command that must fail: `--bundle`, `--measured`, deploy, bundle and suite-measure under the mode, and
   the mode with `CI=true` and with `GITHUB_ACTIONS=true` set. Any failure here is a defect, fixed before stage 1.
 - Stage 1: one cycle per arm in lockstep, a mode suite after the mode arm's cycle (every step must pass), and the
   seven release-binary steps run alone three times per arm, alternating. If criterion 1 already fails by a wide
   margin (the mode's cycle no shorter at all) or criterion 3 holds, the trial stops here with a rejection: the
-  disk listing and the prune check (stage 2's last item) are still taken, so every criterion is covered.
+  disk series and the prune check are still taken, so every criterion is covered.
 - Stage 2: two more cycles per arm, the order swapped, for three in all; the release-binary steps to ten runs per
-  arm; the mode's disk series across all its builds (`du` of its folders after every build, about 27, so warm-up and
-  retained growth read apart), `df` of MORK_BUILD's filesystem at the start and the largest size seen, for the
-  projected peak; then a worktree that used the mode is removed, and `mise run prune-builds` must list its folder
-  as dead, not unknown, and `--remove` take it whole.
-- Not run: the whole suite in the mode as a payoff measure. The cycle's candidate is canonical by rule, and a suite
-  in the mode is no candidate's evidence, so its turnaround is no use the mode can be put to.
+  arm.
+- Disk series, apart from the timed cycles (their fresh worktrees never grow far): one continuing worktree in the
+  mode, 30 successive builds of both variants (`build.sh linux` then `build.sh asan` in the mode), each after a new
+  edit taken in turn from E1 to E6 so every kind recurs five times. After each build, `du` of the mode's cargo
+  folder, its linux variant folder and its asan variant folder, each apart; `df` of MORK_BUILD's filesystem at the
+  start and when the series ends. Then the worktree is removed, and `mise run prune-builds` must list its folder as
+  dead, not unknown, and `--remove` take it whole.
+- Whole-suite turnaround, recorded, not judged: success criterion 3 names it, but it is no adoption payoff, as a
+  candidate's suite is canonical by rule. In the two arms' worktrees after a cycle, three pairs for each of E1, E4
+  and E5: the edit, then `timeout 10m mise run test`, canonical in one arm and in the mode in the other, which arm
+  goes first alternating pair by pair; edit to exit, with test.sh's prepare and step lines kept so the build share
+  reads apart. Its medians go in Evidence beside the payoff.
 
 Judged against the criteria above as written; a criterion that turns out unmeasurable as planned is reported as
 such, not rewritten after the fact.
@@ -189,7 +208,7 @@ such, not rewritten after the fact.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner: the tolerances T, S, W and R, the payoff's definition and the cold start's judgement go on a
+Held for the owner: the tolerances P, G, S, W and R, the payoff's definition and the cold start's judgement go on a
 sheet before anything is measured, as the project has no budget they come from. Then the mode's design in build.sh,
 test.sh, the harness's layout and stamp, and the refusals, coded by the coder model; then stage 0.
 
@@ -213,3 +232,6 @@ test.sh, the harness's layout and stamp, and the refusals, coded by the coder mo
 - 2026-12-17 astra's review of c11e932c (4 high, 4 medium) answered: payoff over a fixed edit cycle with the
   candidate's canonical build, independent arms in lockstep, evidence isolation, tolerances proposed to the owner,
   content in E6's loop, hashed isolation and CI-wide refusal, staged stopping, a disk series and a free-space reserve
+- 2026-12-17 re-scoped round after the verification (drive-calls/incremental-trial/review.md): the identity-driven
+  rebuild set, the bundle seeded last in stage 0, a separate 30-build disk series with per-folder footprints and
+  additional occupancy against free space, the whole-suite pairs restored as a recorded figure, T split into P and G
