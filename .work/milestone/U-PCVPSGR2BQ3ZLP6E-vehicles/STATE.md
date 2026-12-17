@@ -52,3 +52,4 @@ Out:
 ## Log
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
+- 2026-12-17 darg-meta-lead-1's vehicles brief (Rapier, cast wheels, predicting nearby cars, a two-car impaired-link test) reviewed by astra: Rapier as first candidate probed before the engine decision, cast wheels as the first model, remote easing kept pending a separate decision, the two-car test accepted; owner's calls on drive-calls/2026-12-17-vehicles-brief
