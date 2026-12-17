@@ -6,8 +6,9 @@
 # are the Rust tests of tools/harness/src/integrate. Here:
 # - it refuses, before it writes a checkpoint, pushes, sizes, prunes or logs anything, a dirty
 #   checkout (an untracked file is left as it is), an empty diff, a log that does not read (a review
-#   fix too), a fourth counted merge, a branch whose local and remote tips differ, a branch that is
-#   nowhere, and a commit that only looks like its own log commit;
+#   fix too, one whose finding is past the review's count), a fourth counted merge, a code commit of
+#   main with no record (a run that stopped after its push), a branch whose local and remote tips
+#   differ, a branch that is nowhere, and a commit that only looks like its own log commit;
 # - runs every git, the checks' and the commit's, on the checkout's own index, whatever index the
 #   caller's environment names;
 # - pushes main at the merge commit, takes the CI run of main's push, waits 120 s between polls,
@@ -79,7 +80,8 @@ git_in() { local at=$1; shift; git -C "$at" -c user.name=t -c user.email=t@local
 
 # build_fixture <kind> <folder>: a clone with main one merge ahead of origin's, the branch task/x
 # pushed, and the project log, in <folder>. Kinds: code, records, rename (a code file moved into
-# .work), squash-extra, squash-whitespace, empty, dirty and three (three counted merges).
+# .work), squash-extra, squash-whitespace, empty, dirty, two and three (two and three counted merges
+# since the review, one in the others).
 build_fixture() {
     local kind=$1 at=$2 repo=$2/repo state
     state=$repo/.work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md
@@ -99,10 +101,25 @@ build_fixture() {
     printf '%s\n' '/.claude/worktrees/' > "$repo/.gitignore"
     echo base > "$repo/src.txt"
     echo code > "$repo/code.txt"
+    # The review's commit, the same one in every fixture (fixed dates), which the log's reset names: main's
+    # history runs from it.
+    git_in "$repo" add --all
+    GIT_AUTHOR_DATE="2026-12-01T00:00:00Z" GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git_in "$repo" commit --quiet -m review
+    review=$(git -C "$repo" rev-parse --short=8 HEAD)
+    # The counted merges since the review are real commits of main (the count is main's history), as many as
+    # the kind says, each logged by the records-only commit after them.
+    local prior=1 i prior_short
+    case $kind in two) prior=2 ;; three) prior=3 ;; esac
     {
         printf '%s\n' '# test project' '' '## Log' '- 2026-11-30 drive: old merged deadbeef, CI 1; merge 3 of 3 since the review at 11111111' '- 2026-11-30 drive: older merged, no count at all'
-        printf '%s\n' '- 2026-12-01 review 9: merge 0 of 3 since the review at abcdef01' '- 2026-12-02 drive: a merged 01234567, CI 5; merge 1 of 3 since the review at abcdef01'
-        [ "$kind" != three ] || printf '%s\n' '- 2026-12-03 drive: b merged 02345678, CI 6; merge 2 of 3 since the review at abcdef01' '- 2026-12-04 drive: c merged 03456789, CI 7; merge 3 of 3 since the review at abcdef01'
+        printf '%s\n' "- 2026-12-01 review 9: 1 must, 2 should; the count restarts here, merge 0 of 3 since the review at $review"
+        for i in $(seq 1 "$prior"); do
+            echo "p$i" > "$repo/p$i.txt"
+            git_in "$repo" add "p$i.txt"
+            git_in "$repo" commit --quiet -m "prior merge $i"
+            prior_short=$(git -C "$repo" rev-parse --short=8 HEAD)
+            printf '%s\n' "- 2026-12-0$((i + 1)) drive: p$i merged $prior_short, CI $((i + 4)); merge $i of 3 since the review at $review"
+        done
         printf '%s\n' '- 2026-12-05 drive: d merged 04567890 (review-fix merge, not counted)'
     } > "$state"
     git_in "$repo" add --all
@@ -223,7 +240,7 @@ short=${merge:0:8}
 run code u task/x
 ends_whole code 1
 [ "$(head_of code HEAD~1)" = "$merge" ] || fail "code: the log is not committed on the merge"
-[[ $(log_of code) == *"drive: u merged $short, CI 321; merge 2 of 3 since the review at abcdef01"* ]] || fail "code: log line wrong: $(log_of code)"
+[[ $(log_of code) == *"drive: u merged $short, CI 321; merge 2 of 3 since the review at $review"* ]] || fail "code: log line wrong: $(log_of code)"
 [ "$(calls code 'sizes recorded')" = 1 ] || fail "code: sizes ran $(calls code 'sizes recorded') times"
 [ "$(calls code 'mise run prune-builds --remove')" = 1 ] || fail "code: builds were not pruned"
 [ "$(calls code 'sleep 120')" = 2 ] || fail "code: it did not wait 120 s between the polls"
@@ -245,7 +262,7 @@ run code u task/x
 [ "$(calls code 'sizes recorded')" = 1 ] || fail "code again: sizes ran again"
 # Another branch or mode for the same commit is no retry.
 refused code "was integrated before" u task/y
-refused code "is named as the log commit" u task/x --review-fix
+refused code "is named as the log commit" u task/x --review-fix 9:1
 
 # --- clean agent worktrees go with their branch: the one that sorts last, with no demo beside it, and
 # one whose path holds a newline; the merge is a code file moved into .work/, which is code, not records
@@ -274,28 +291,58 @@ ends_whole records 1
 [ "$(calls records 'mise run sizes')" = 0 ] || fail "records: sizes ran"
 [ "$(calls records 'gh ')" = 0 ] || fail "records: CI was asked for"
 
-# --- a review fix: CI named, not counted, and allowed when the review is due
+# --- a review fix: CI and the review and finding it repairs named, not counted, and allowed when the
+# review is due
 fixture fix three
-run fix u task/x --review-fix
+run fix u task/x --review-fix 9:1
 ends_whole fix 1
-[[ $(log_of fix) == *", CI 321 (review-fix, not counted)"* ]] || fail "fix: log line wrong: $(log_of fix)"
+[[ $(log_of fix) == *", CI 321 (review-fix 9:1, not counted)"* ]] || fail "fix: log line wrong: $(log_of fix)"
 [[ $output != *"REVIEW DUE"* ]] || fail "fix: it said the review is due"
+# An exemption that names no review and finding, or a review the log has no record of, is refused before
+# anything is written: it would otherwise let a counted merge drop out of the review's count.
+fixture unnamed three
+refused_early unnamed "names the review and the finding it repairs" u task/x --review-fix
+refused_early unnamed "names the review and the finding it repairs" u task/x --review-fix ""
+refused_early unnamed "names the review and the finding it repairs" u task/x --review-fix fix
+refused_early unnamed "names the review and the finding it repairs" u task/x --review-fix 9:0
+refused_early unnamed "has no reset record" u task/x --review-fix 77:1
+# A finding past the review's own count (the reset record's '1 must, 2 should') is no repair either.
+refused_early unnamed "review 9 has 3 findings, not 4" u task/x --review-fix 9:4
+refused_early unnamed "review 9 has 3 findings, not 999" u task/x --review-fix 9:999
 
 # --- the third counted merge says the review is due; a fourth is refused
-fixture due code
-sed -i 's/merge 1 of 3 since the review at abcdef01/merge 1 of 3 since the review at abcdef01\n- 2026-12-03 drive: b merged 02345678, CI 6; merge 2 of 3 since the review at abcdef01/' "$(state_file due)"
-git_in "$work/due/repo" commit --quiet --amend -a -m merge
+fixture due two
 run due u task/x
 ends_whole due 1
 [[ $output == *"REVIEW DUE"* ]] || fail "due: it did not say the review is due: $output"
 fixture three three
 refused_early three "perform the overarching review" u task/x
+# The history is said before the limit is: three counted merges and then a direct commit no record
+# answers for is refused by naming that commit, not by the review.
+fixture direct three
+git_in "$work/direct/repo" reset --quiet --hard HEAD~1
+echo direct > "$work/direct/repo/direct.txt"
+git_in "$work/direct/repo" add --all
+git_in "$work/direct/repo" commit --quiet -m "a direct commit"
+direct_short=$(head_of direct | cut -c1-8)
+git_in "$work/direct/repo" merge --squash task/x > /dev/null
+git_in "$work/direct/repo" commit --quiet -am "merge"
+refused_early direct "$direct_short: drive: <unit> merged $direct_short, CI none unfinished; merge 4 of 3" u task/x
+[[ $output != *"perform the overarching review"* ]] || fail "direct: the review hid the unlogged commit: $output"
+# A supplied exemption is held to its review in every path: a retry of a review fix logged already, and a
+# records merge.
+fixture again three
+run again u task/x --review-fix 9:1
+ends_whole again 1
+refused again "review 9 has 3 findings, not 99" u task/x --review-fix 9:99
+fixture notes records
+refused_early notes "review 9 has 3 findings, not 99" u task/x --review-fix 9:99
 # A log that does not read is refused, a review fix too, before anything is written.
 fixture unreadable code
-sed -i '/review 9: merge 0 of 3/d' "$(state_file unreadable)"
+sed -i '/review 9: 1 must/d' "$(state_file unreadable)"
 git_in "$work/unreadable/repo" commit --quiet --amend -a -m merge
 refused_early unreadable "not readable" u task/x
-refused_early unreadable "not readable" u task/x --review-fix
+refused_early unreadable "not readable" u task/x --review-fix 9:1
 
 # --- the refusals, each before anything is written
 fixture dirty dirty
@@ -325,19 +372,85 @@ refused_early ahead "origin's main" u task/x
 stopped retry code sizes-fails
 [ "$(origin_main retry)" = "$(head_of retry)" ] || fail "retry: main was not pushed before sizes"
 [ "$(calls retry 'dp ')" = 0 ] || fail "retry: it logged before sizes"
+# A red run is a counted merge all the same: pushed, so logged with its run and outcome, its log commit
+# pushed, its branch kept for the repair and the command failed; run again it writes nothing twice.
+red_short=$(head_of retry | cut -c1-8)
 printf '%s\n' '321 completed failure' > "$work/retry/gh.lines"
 rm -f "$work/retry/gh.count"
 run retry u task/x
-[[ $status != 0 && $output == *"ended failure"* ]] || fail "retry: it did not stop on a red run: $output"
-[ "$(calls retry 'dp ')" = 0 ] || fail "retry: it logged on a red run"
-branch_in retry repo || fail "retry: it pruned the branch on a red run"
-printf '%s\n' '321 completed success' > "$work/retry/gh.lines"
-rm -f "$work/retry/gh.count"
+[[ $status != 0 && $output == *"did not end green (321 failure)"* ]] || fail "retry: it did not fail on a red run: $output"
+[[ $(log_of retry) == *"drive: u merged $red_short, CI 321 failure; merge 2 of 3 since the review at $review"* ]] || fail "retry: the red run is not a counted record: $(log_of retry)"
+[ "$(origin_main retry)" = "$(head_of retry)" ] || fail "retry: the red run's log commit is not pushed"
+[ "$(git -C "$work/retry/repo" status --porcelain --untracked-files=all | wc -l)" = 0 ] || fail "retry: the checkout is not clean after the red run"
+branch_in retry repo || fail "retry: it pruned the branch of a red run"
+[ "$(calls retry 'mise run prune-builds')" = 0 ] || fail "retry: it pruned builds after a red run"
 run retry u task/x
-ends_whole retry 1
+[[ $status != 0 && $output == *"did not end green"* ]] || fail "retry: run again, the red merge passed: $output"
+[ "$(calls retry 'dp ')" = 1 ] || fail "retry: the red run's log was written $(calls retry 'dp ') times"
 [ "$(calls retry 'sizes recorded')" = 1 ] || fail "retry: sizes recorded $(calls retry 'sizes recorded') times"
-[ "$(calls retry 'dp ')" = 1 ] || fail "retry: the log was written $(calls retry 'dp ') times"
-! branch_in retry repo || fail "retry: the branch is kept after the run that finished"
+# Its repair is a merge of its own, the third counted one, beside the red one; a green run finishes it.
+git_in "$work/retry/repo" switch --quiet -c task/y
+echo repair > "$work/retry/repo/src.txt"
+git_in "$work/retry/repo" commit --quiet -am "the repair"
+git_in "$work/retry/repo" push --quiet origin task/y
+git_in "$work/retry/repo" switch --quiet main
+git_in "$work/retry/repo" merge --squash task/y > /dev/null
+git_in "$work/retry/repo" commit --quiet -am "merge the repair"
+repair_short=$(head_of retry | cut -c1-8)
+printf '%s\n' '322 completed success' > "$work/retry/gh.lines"
+rm -f "$work/retry/gh.count"
+run retry u task/y
+ends_whole retry 2
+[[ $(log_of retry) == *"drive: u merged $red_short, CI 321 failure; merge 2 of 3 since the review at $review"* ]] || fail "retry: the repair erased the red record: $(log_of retry)"
+[[ $(log_of retry) == *"drive: u merged $repair_short, CI 322; merge 3 of 3 since the review at $review"* ]] || fail "retry: the repair is not the third counted merge: $(log_of retry)"
+[[ $output == *"REVIEW DUE"* ]] || fail "retry: the third counted merge did not say the review is due: $output"
+! git -C "$work/retry/repo" rev-parse -q --verify refs/heads/task/y > /dev/null || fail "retry: the repair's branch is kept after the run that finished"
+
+# --- a run that stopped after its push (sizes failed) left a code commit on main with no record. The next
+# merge is refused before anything is written, whatever either run's checkpoint says, naming that commit
+# and the record that logs it; once the record is committed below the merge, the merge goes through.
+stopped crashed code sizes-fails
+crashed=$(head_of crashed)
+crashed_short=${crashed:0:8}
+git_in "$work/crashed/repo" switch --quiet -c task/y
+echo next > "$work/crashed/repo/src.txt"
+git_in "$work/crashed/repo" commit --quiet -am "the next branch"
+git_in "$work/crashed/repo" push --quiet origin task/y
+git_in "$work/crashed/repo" switch --quiet main
+git_in "$work/crashed/repo" merge --squash task/y > /dev/null
+git_in "$work/crashed/repo" commit --quiet -am "merge the next"
+refused crashed "$crashed_short: drive: <unit> merged $crashed_short, CI none unfinished; merge 2 of 3 since the review at $review" u task/y
+[ ! -e "$work/crashed/out/integrate/$(head_of crashed)" ] || fail "crashed: it left a checkpoint"
+[ "$(calls crashed 'sizes recorded')" = 0 ] || fail "crashed: it ran sizes"
+[[ $output != *"git reset"* ]] || fail "crashed: the refusal advises a repair: $output"
+# The lead's repair, a fixture step: the pending merge set aside, the record committed on main, the merge
+# made again.
+git_in "$work/crashed/repo" reset --quiet --hard HEAD~1
+echo "- 2026-12-16 drive: u merged $crashed_short, CI 321; merge 2 of 3 since the review at $review" >> "$(state_file crashed)"
+git_in "$work/crashed/repo" commit --quiet -am "the missing record"
+git_in "$work/crashed/repo" merge --squash task/y > /dev/null
+git_in "$work/crashed/repo" commit --quiet -am "merge the next"
+next_short=$(head_of crashed | cut -c1-8)
+run crashed u task/y
+ends_whole crashed 2
+[[ $(log_of crashed) == *"drive: u merged $next_short, CI 321; merge 3 of 3 since the review at $review"* ]] || fail "crashed: the next merge is not the third: $(log_of crashed)"
+
+# --- a reset record whose commit is only a second parent's lies off main's first-parent history: refused,
+# since the walk would otherwise run back to wherever the two met
+fixture side code
+git_in "$work/side/repo" reset --quiet --hard HEAD~1
+git_in "$work/side/repo" switch --quiet -c side "$review"
+echo side > "$work/side/repo/side.txt"
+git_in "$work/side/repo" add side.txt
+git_in "$work/side/repo" commit --quiet -m "the side"
+side_short=$(head_of side | cut -c1-8)
+git_in "$work/side/repo" switch --quiet main
+git_in "$work/side/repo" merge --quiet --no-ff -m "merge side" side
+sed -i "s/since the review at $review/since the review at $side_short/" "$(state_file side)"
+git_in "$work/side/repo" commit --quiet -am "the reset names the side's commit"
+git_in "$work/side/repo" merge --squash task/x > /dev/null
+git_in "$work/side/repo" commit --quiet -am "merge"
+refused_early side "not on main's first-parent history" u task/x
 
 # --- a branch whose tip moves between runs, or during CI, is not pruned and nothing is logged
 stopped moved code sizes-fails
@@ -441,7 +554,7 @@ git -C "$work/blocked/origin.git" rev-parse -q --verify refs/heads/task/x > /dev
 fixture fake code
 merge=$(head_of fake)
 short=${merge:0:8}
-record="drive: u merged $short, CI 321; merge 2 of 3 since the review at abcdef01"
+record="drive: u merged $short, CI 321; merge 2 of 3 since the review at $review"
 mkdir -p "$work/fake/out/integrate/$merge"
 printf '%s\n' "$record" > "$work/fake/out/integrate/$merge/log-line"
 printf '%s\n' "- 2026-12-16 $record" >> "$(state_file fake)"

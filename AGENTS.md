@@ -81,10 +81,17 @@ two copies of it that drift apart (owner, 2026-12-08).
   branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
   build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
   it lists with their sizes. Once the squash merge is committed on main with its `Work:` trailers, `mise run integrate
-  <unit> <branch> [--review-fix]` does all of it, in that order, and logs the merge on the project unit (`cadence`
+  <unit> <branch> [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on the project unit (`cadence`
   below): it refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
-  project log it cannot read whole and a branch whose tip moved, all before it writes or pushes anything; takes the CI
-  run of main's push at the merge commit (polled every 120 s); prunes the branch only when its tip is proved integrated
+  project log it cannot read whole, a code commit of main since the last review's with no counted or review-fix
+  record (the count is main's history, counted from the reviewed commit, so a run that stopped after its push is
+  caught by the next one, whose refusal names the record the lead then logs on main, before it speaks of the review
+  being due), an exemption, in any mode or retry, that does not name an overarching review of the log and a finding within the `<n> findings` its
+  reset record counts, and a branch whose tip moved, all before it writes or pushes anything; takes the CI
+  run of main's push at the merge commit (polled every 120 s) and logs the merge whatever the run ended as, as a
+  pushed revision is a merge whether or not CI passes it, so that a red integration and its later repair are two
+  records and neither hides the other from the count (a red run keeps its branch and fails the command);
+  prunes the branch only when its tip is proved integrated
   (a squash is no ancestry: the proof is that merging the tip into the merge commit's parent gives exactly the merge
   commit's tree, else the branch is kept and reported), removing only clean, unlocked `agent-*` worktrees directly under
   `.claude/worktrees` and never forcing or removing the demo's; and is run again at the same commit after a stop,
@@ -103,8 +110,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   branch's dispatch; a performed review is logged as "review <n>: merge 0 of 3 since the review at <commit>" (a record opening "review <n> (<from>..<commit>):" ends
   "; the count restarts here, merge 0 of 3 since the review at <commit>"), from which
   `mise run integrate` counts, refusing a log it cannot read and a fourth counted merge before the next review; a
-  merge that only fixes an overarching review's findings does not count toward the three and logs "(review-fix, not
-  counted)", though the next review's range still covers it; nor
+  merge that only fixes an overarching review's findings does not count toward the three and logs "(review-fix
+  <review>:<finding>, not counted)", naming what it repairs so that an exemption is a claim a reader can check, though
+  the next review's range still covers it; a run that did not end green logs "CI <run> <outcome>" in its place; nor
   does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11; such a merge also owes
   no CI run and no size line, and its log line says "(records)" (the owner, 2026-12-13): neither reads a records-only
   diff

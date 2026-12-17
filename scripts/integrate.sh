@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 # The lead's obligations after the squash merge of a unit's branch is committed on main (`mise run
-# integrate <unit> <branch> [--review-fix]`, AGENTS.md's Drive, `integrate` and `cadence`), run
+# integrate <unit> <branch> [--review-fix <review>:<finding>]`, AGENTS.md's Drive, `integrate` and
+# `cadence`), run
 # from the main checkout as one command so none depends on memory. The integration commit is HEAD.
 #   1. check: main is checked out, clean (untracked files too, which are never touched), and at the
 #      integration commit; origin's main is not ahead of it; the merge's diff against its first
 #      parent is not empty (records when it changes only `.work/`, code otherwise); the project log
-#      reads and, for a counted merge, the review is not due (`harness integrate cadence`); the
-#      branch's local and remote tips are one and, on a run again, the first run's (`tip`). Nothing
+#      reads, every code commit of main since the last review's has its record (the count is main's
+#      history, not a checkpoint) and, for a counted merge, the review is not due (`harness integrate
+#      cadence`, one reading of both); the branch's local and remote tips are one and, on a run again, the first run's (`tip`). Nothing
 #      is written until all of that holds;
 #   2. push: main at that commit, before any other commit; for code `mise run sizes`, then the
-#      `ci.yml` run of main's push for that commit, polled every 120 s until it is green;
+#      `ci.yml` run of main's push for that commit, polled every 120 s until it ends;
 #   3. prune the branch (integrate-prune.sh; the harness's `tips`, `integrated` and `worktrees`): only
-#      when its tip is unmoved since the first run and its changes are exactly the integration
-#      commit's, with its agent worktrees first; what is kept is reported;
-#   4. prune builds: `mise run prune-builds --remove`;
+#      when CI ended green, its tip is unmoved since the first run and its changes are exactly the
+#      integration commit's, with its agent worktrees first; what is kept is reported;
+#   4. prune builds: `mise run prune-builds --remove`, on a green run too;
 #   5. log: one record on the project unit (`harness integrate log-line`), committed and that commit
-#      pushed;
+#      pushed, whatever CI ended as: a pushed code revision counts (or, named by `--review-fix`, is
+#      exempt) with its run and outcome, and the command then fails if the run was not green, its
+#      repair a merge of its own;
 #   6. review due: after the third counted merge it says so, and a fourth is refused until the
 #      lead has performed the review and logged its reset record.
 # It never forces: the pushes are plain, the remote branch is deleted only against its expected
@@ -40,21 +44,28 @@ ci_repository=bvbahr/mork
 ci_poll_seconds=120
 ci_poll_limit=30
 
-usage="usage: integrate.sh <unit> <branch> [--review-fix]"
+usage="usage: integrate.sh <unit> <branch> [--review-fix <review>:<finding>]"
 die() { echo "integrate: $*" >&2; exit 1; }
 
-unit="" branch="" review_fix=no
-for argument in "$@"; do
-    case $argument in
-        --review-fix) review_fix=yes ;;
+# review_fix: the overarching review and finding the merge repairs, empty for a merge that is none (the
+# harness judges the name, and the log, which holds that review).
+unit="" branch="" review_fix=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        --review-fix)
+            [ $# -ge 2 ] && [ -n "$2" ] || die "--review-fix names the review and the finding it repairs: --review-fix <review>:<finding>"
+            review_fix=$2
+            shift
+            ;;
         -*) die "$usage" ;;
         *)
-            if [ -z "$unit" ]; then unit=$argument
-            elif [ -z "$branch" ]; then branch=$argument
+            if [ -z "$unit" ]; then unit=$1
+            elif [ -z "$branch" ]; then branch=$1
             else die "$usage"
             fi
             ;;
     esac
+    shift
 done
 { [ -n "$unit" ] && [ -n "$branch" ]; } || die "$usage"
 case $unit in *[[:space:]]*) die "the unit's name has whitespace: $unit" ;; esac
@@ -111,9 +122,11 @@ if [ -n "$log_commit" ]; then
         || die "$head is named as the log commit of $short but is not what this command commits: nothing is done"
 fi
 
-# Whether the merge is logged already, which merge it is, the review its count runs from; the harness
-# refuses a log that does not read and a counted merge when the review is due.
-cadence=$(harness integrate cadence "$project_state" "$mode" "$unit" "$short")
+# Whether the merge is logged already, which merge it is, the review its count runs from. The count is
+# main's history, read once by the harness: it refuses a log or history that does not read, a code commit
+# before this one that lacks its record (a run that stopped after its push left one), an exemption that
+# names no finding of its review, and only then a counted merge when the review is due.
+cadence=$(harness integrate cadence "$project_state" "$mode" "$unit" "$integration" "$review_fix")
 read -r logged count review <<< "$cadence"
 
 remote_main=$(git ls-remote --heads origin refs/heads/main | cut -f1)
@@ -146,50 +159,64 @@ assert_origin() {
     [ "$actual" = "$expected_main" ] || die "origin's main is ${actual:-gone}, not the $expected_main this run left: nothing more is done"
 }
 
-# ci_run: the id of the ci.yml run main's push left for the integration commit, once it is green.
+# ci_run: what the ci.yml run main's push left for the integration commit ended as, once it ended: its
+# id on stdout and status 0 when it is green; its id and outcome and status 4 when it is not, and, after
+# the polls ran out, the last id seen (none when none) as unfinished. The merge is logged either way: a
+# pushed code revision does not drop out of the count with its CI.
 ci_run() {
-    local attempt line verdict
+    local attempt line verdict seen=none
     for ((attempt = 0; attempt < ci_poll_limit; attempt++)); do
         line=$(gh run list -R "$ci_repository" --workflow ci.yml --commit "$integration" \
             --branch main --event push --limit 1 --json databaseId,status,conclusion \
             --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"') || line=""
-        # The harness judges the line: the run's id when it is green, a failure when it ended any other
-        # way, and 3 while it is not finished.
+        [ -z "$line" ] || seen=${line%% *}
+        # The harness judges the line: the run's id when it is green, 4 and the run with its outcome
+        # when it ended any other way, and 3 while it is not finished.
         verdict=0
-        harness integrate ci-verdict "$short" "$line" || verdict=$?
+        harness integrate ci-verdict "$line" || verdict=$?
         case $verdict in
-            0) return 0 ;;
+            0 | 4) return "$verdict" ;;
             3) ;;
             *) exit "$verdict" ;;
         esac
         sleep "$ci_poll_seconds"
     done
-    die "no finished ci.yml run of main's push at $short after $ci_poll_limit polls ${ci_poll_seconds} s apart"
+    echo "$seen unfinished"
+    return 4
 }
 
-ci=""
+ci="" red=no
 if [ "$mode" != records ] && [ "$logged" = no ]; then
     assert_checkout "$head"
     if [ ! -f "$state/sizes" ]; then
         mise run sizes
         : > "$state/sizes"
     fi
-    ci=$(ci_run)
-    echo "integrate: CI run $ci of main at $short is green"
+    ci_status=0
+    ci=$(ci_run) || ci_status=$?
+    case $ci_status in
+        0) echo "integrate: CI run $ci of main at $short is green" ;;
+        4) red=yes ;;
+        *) exit "$ci_status" ;;
+    esac
+elif [ "$logged" = red ]; then
+    red=yes
 fi
 
-# ---- 3. prune the branch, 4. prune builds
+# ---- 3. prune the branch, 4. prune builds: not after a red run, whose branch the repair may start from
 assert_checkout "$head"
 assert_origin
-prune_branch
-mise run prune-builds --remove
+if [ "$red" = no ]; then
+    prune_branch
+    mise run prune-builds --remove
+fi
 
 # ---- 5. log
 assert_checkout "$head"
 assert_origin
 if [ "$logged" = no ]; then
     # Kept before it is written, so that a retry knows the change it finds is this command's.
-    harness integrate log-line "$mode" "$unit" "$short" "$ci" "$count" "$review" > "$state/log-line"
+    harness integrate log-line "$mode" "$unit" "$short" "$ci" "$count" "$review" "$review_fix" > "$state/log-line"
     dp note "$project_id" log "$(< "$state/log-line")"
 fi
 if [ -z "$log_commit" ]; then
@@ -211,3 +238,7 @@ fi
 
 for item in "${kept[@]}"; do echo "integrate: KEPT $item"; done
 harness integrate review-due "$mode" "$count" "$review"
+if [ "$red" = yes ]; then
+    echo "integrate: KEPT branch $branch: CI of main at $short did not end green${ci:+ ($ci)}; the merge is logged as it stands, and its repair is a merge of its own" >&2
+    exit 1
+fi

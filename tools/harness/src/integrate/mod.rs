@@ -20,6 +20,13 @@ use std::process::Stdio;
 use crate::identity::git;
 use crate::{Done, Exit};
 
+/// What `ci-verdict` exits with while the run has not finished, and once it finished without success (it
+/// prints `<run> <outcome>` then, which the log record carries).
+const CI_PENDING: u8 = 3;
+const CI_RED: u8 = 4;
+
+const NAMELESS_FIX: &str = "a review fix names the review and the finding it repairs: --review-fix <review>:<finding>";
+
 /// A command used wrongly is the usage; one that fails says why, in the script's words.
 fn fail(said: impl Into<String>) -> Exit {
     Exit::fail(format!("integrate: {}", said.into()))
@@ -83,9 +90,14 @@ fn read_tips(branch: &str) -> Result<tips::Tips, Exit> {
 /// `integrate <command> ...`.
 pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
     match words {
-        ["cadence", file, mode_word, unit, commit] => {
-            let state = log::cadence(&fs::read_to_string(file)?, mode(mode_word)?, unit, commit).map_err(fail)?;
-            let logged = if state.logged { "yes" } else { "no" };
+        ["cadence", file, mode_word, unit, commit, fix] => {
+            let text = fs::read_to_string(file)?;
+            let state = cadence_in(&git_out, &text, mode(mode_word)?, unit, commit, fix).map_err(fail)?;
+            let logged = match (state.logged, state.red) {
+                (false, _) => "no",
+                (true, false) => "yes",
+                (true, true) => "red",
+            };
             Ok(writeln!(out, "{logged} {} {}", state.count, state.review)?)
         }
         ["review-due", mode_word, count, review] => {
@@ -95,8 +107,12 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             }
             Ok(())
         }
-        ["log-line", mode_word, unit, commit, ci, count, review] => {
-            Ok(writeln!(out, "{}", log::line(mode(mode_word)?, unit, commit, ci, count, review))?)
+        ["log-line", mode_word, unit, commit, ci, count, review, fix] => {
+            let mode = mode(mode_word)?;
+            if mode == log::Mode::ReviewFix && log::Fix::parse(fix).is_none() {
+                return Err(fail(NAMELESS_FIX));
+            }
+            Ok(writeln!(out, "{}", log::line(mode, unit, commit, ci, count, review, fix))?)
         }
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
@@ -122,7 +138,12 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             let tree = tree::tree(&status, path, saved.as_deref(), || inserted(path, "HEAD", None));
             Ok(writeln!(out, "{}", tree.word())?)
         }
-        ["mode", commit, review_fix] => Ok(writeln!(out, "{}", merge_mode(commit, *review_fix == "yes")?.word())?),
+        ["mode", commit, fix] => {
+            if !fix.is_empty() && log::Fix::parse(fix).is_none() {
+                return Err(fail(NAMELESS_FIX));
+            }
+            Ok(writeln!(out, "{}", merge_mode(commit, !fix.is_empty())?.word())?)
+        }
         ["log-commit", path, saved, mode_word, unit, short] => {
             let record = inserted(path, "HEAD~1", Some("HEAD"));
             let saved = fs::read_to_string(saved).ok();
@@ -136,15 +157,19 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
                 _ => Err(Exit::status(1)),
             }
         }
-        ["ci-verdict", short, line] => {
+        ["ci-verdict", line] => {
             let mut fields = line.split_whitespace();
             let (run, status, conclusion) = (fields.next(), fields.next(), fields.next().unwrap_or(""));
             match (run, status) {
                 (Some(run), Some("completed")) if conclusion == "success" => Ok(writeln!(out, "{run}")?),
                 (Some(run), Some("completed")) => {
-                    Err(fail(format!("CI run {run} of main at {short} ended {conclusion}")))
+                    // The record's outcome word: gh's own conclusion, or `unknown` when it has none.
+                    let known = !conclusion.is_empty()
+                        && conclusion.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+                    writeln!(out, "{run} {}", if known { conclusion } else { "unknown" })?;
+                    Err(Exit::status(CI_RED))
                 }
-                _ => Err(Exit::status(3)),
+                _ => Err(Exit::status(CI_PENDING)),
             }
         }
         ["integrated", integration, tip] => {
@@ -161,6 +186,73 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         ["worktrees", repository, branch] => worktrees(Path::new(repository), branch, out),
         _ => Err(Exit::usage()),
     }
+}
+
+/// A merge judged against the log and main's history, which git answers for: the log's last reset names
+/// the reviewed commit, the first-parent commits after it up to the merge's parent are the history, and
+/// the ones that change something outside `.work/` are what the log's records have to answer for (log.rs).
+/// Git that cannot establish it, or a log that gives no reset, refuses: there is no other reading.
+fn cadence_in(
+    git: &dyn Fn(&[&str]) -> Option<Vec<u8>>,
+    text: &str,
+    mode: log::Mode,
+    unit: &str,
+    commit: &str,
+    fix: &str,
+) -> Result<log::Cadence, String> {
+    let reset =
+        log::reset(text).map_err(|why| format!("the project log is not readable; fix it, then run again: {why}"))?;
+    let git_text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned());
+    let review = &reset.review;
+    // A hex run that a branch or tag of that name resolves elsewhere names no commit: what git resolves has
+    // to start with the hex the log or the caller gave.
+    let placed = |hex: &str, what: &str| {
+        let full = git_text(&["rev-parse", "-q", "--verify", &format!("{hex}^{{commit}}")])
+            .ok_or_else(|| format!("{what} {hex} is no commit of this repository: nothing is counted from it"))?;
+        if full.starts_with(hex) {
+            Ok(full)
+        } else {
+            Err(format!("{what} {hex} resolves to {full}, which does not start with it: a branch or tag of that name?"))
+        }
+    };
+    let full = placed(review, "the review at")?;
+    let merge = placed(commit, "the merge")?;
+    let chain = git_text(&["rev-list", "--first-parent", &format!("{merge}^")])
+        .ok_or_else(|| "git's history of main cannot be read".to_owned())?;
+    let chain: Vec<&str> = chain.lines().collect();
+    let paths_of = |commit: &str| git(&["diff", "--no-renames", "--name-only", "-z", &format!("{commit}^"), commit]);
+    let unit_of = |commit: &str| {
+        let trailers = git_text(&["log", "-1", "--format=%(trailers:key=Work,valueonly)", commit]).unwrap_or_default();
+        trailers.lines().map(str::trim).find(|unit| !unit.is_empty()).unwrap_or("<unit>").to_owned()
+    };
+    let code = code_since(&chain, &full, &paths_of, &unit_of)?;
+    log::cadence(text, mode, unit, commit, fix, &code)
+}
+
+/// The code commits (they change something outside `.work/`) of main's first-parent `chain`, newest first,
+/// after the review's commit, oldest first, each with its unit. The review has to be on that chain: a reset
+/// that is only a second parent's commit would make the walk run back to wherever the two met. A diff that
+/// cannot be read is a failure, not a commit that is no code.
+fn code_since(
+    chain: &[&str],
+    review: &str,
+    paths_of: &dyn Fn(&str) -> Option<Vec<u8>>,
+    unit_of: &dyn Fn(&str) -> String,
+) -> Result<Vec<log::Code>, String> {
+    let at = chain.iter().position(|commit| *commit == review).ok_or_else(|| {
+        format!("the review's commit {review} is not on main's first-parent history before the merge: nothing is counted from it")
+    })?;
+    let mut code = Vec::new();
+    for commit in chain[..at].iter().rev() {
+        let changed = paths_of(commit).ok_or_else(|| {
+            format!("git's diff of {} failed: it cannot be told whether it is code", &commit[..8.min(commit.len())])
+        })?;
+        let paths = changed.split(|byte| *byte == 0).filter(|path| !path.is_empty());
+        if tree::mode(paths, false) == Some(log::Mode::Counted) {
+            code.push(log::Code { commit: (*commit).to_owned(), unit: unit_of(commit) });
+        }
+    }
+    Ok(code)
 }
 
 /// How the merge at `commit` is logged, by what it changed against its first parent.
@@ -224,49 +316,254 @@ mod tests {
     }
 
     /// The script reads CI's state off a line of `gh run list`, once a poll, and acts on its status:
-    /// the run's id when it is green, a failure when it ended any other way, and 3, which says to poll
-    /// again, while it has not finished or the list is empty.
+    /// the run's id when it is green, 4 and the run with its outcome when it ended any other way (what the
+    /// merge's record says of it), and 3, which says to poll again, while it has not finished or the list
+    /// is empty.
     #[test]
     fn a_ci_run_is_green_failed_or_not_yet_finished() {
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 completed success"]), (0, "321\n".to_owned()));
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 completed failure"]).0, 1);
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 completed cancelled"]).0, 1);
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 completed"]).0, 1, "a finished run with no conclusion");
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 in_progress "]).0, 3);
-        assert_eq!(called(&["ci-verdict", "deadbeef", "321 queued"]).0, 3);
-        assert_eq!(called(&["ci-verdict", "deadbeef", ""]).0, 3, "no run yet");
-        let mut out = Vec::new();
-        let said = dispatch(&["ci-verdict", "deadbeef", "321 completed failure"], &mut out).unwrap_err().said;
-        assert_eq!(said.as_deref(), Some("integrate: CI run 321 of main at deadbeef ended failure"));
+        assert_eq!(called(&["ci-verdict", "321 completed success"]), (0, "321\n".to_owned()));
+        assert_eq!(called(&["ci-verdict", "321 completed failure"]), (4, "321 failure\n".to_owned()));
+        assert_eq!(called(&["ci-verdict", "321 completed timed_out"]), (4, "321 timed_out\n".to_owned()));
+        assert_eq!(called(&["ci-verdict", "321 completed"]), (4, "321 unknown\n".to_owned()), "no conclusion");
+        assert_eq!(called(&["ci-verdict", "321 completed Odd-One"]), (4, "321 unknown\n".to_owned()), "no word");
+        assert_eq!(called(&["ci-verdict", "321 in_progress "]), (3, String::new()));
+        assert_eq!(called(&["ci-verdict", "321 queued"]), (3, String::new()));
+        assert_eq!(called(&["ci-verdict", ""]), (3, String::new()), "no run yet");
     }
 
     #[test]
     fn the_logs_commands_take_the_scripts_arguments() {
         let work = crate::stamp::tests::work("integrate-dispatch");
         let file = work.join("STATE.md");
-        fs::write(
-            &file,
-            "## Log\n- 2026-12-01 review 9: merge 0 of 3 since the review at abcdef01\n\
-             - 2026-12-02 drive: a merged 01234567, CI 5; merge 1 of 3 since the review at abcdef01\n",
-        )
-        .unwrap();
+        fs::write(&file, "## Log\n- 2026-12-02 drive: a merged 01234567 (records)\n").unwrap();
         let file = file.to_str().unwrap();
-        assert_eq!(called(&["cadence", file, "counted", "a", "01234567"]), (0, "yes 1 abcdef01\n".to_owned()));
-        assert_eq!(called(&["cadence", file, "counted", "a", "01234568"]), (0, "no 2 abcdef01\n".to_owned()));
-        assert_eq!(called(&["cadence", file, "bogus", "a", "01234568"]).0, 2, "a mode that is none");
-        let (status, line) = called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01"]);
+        assert_eq!(called(&["cadence", file, "records", "a", "01234567", ""]).0, 1, "no reset record");
+        assert_eq!(called(&["cadence", file, "bogus", "a", "01234568", ""]).0, 2, "a mode that is none");
+        assert_eq!(called(&["unlogged", file, "HEAD"]).0, 2, "the command is merged into cadence");
+        let (status, line) = called(&["log-line", "counted", "u", "deadbeef", "321", "2", "abcdef01", ""]);
         assert_eq!(
             (status, line.as_str()),
             (0, "drive: u merged deadbeef, CI 321; merge 2 of 3 since the review at abcdef01\n")
         );
+        assert_eq!(
+            called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", "9:2"]).1,
+            "drive: u merged deadbeef, CI 321 (review-fix 9:2, not counted)\n"
+        );
+        assert_eq!(called(&["log-line", "review-fix", "u", "deadbeef", "321", "", "", ""]).0, 1, "no name, no line");
+        assert_eq!(called(&["mode", "HEAD", "bogus"]).0, 1, "a name that is none");
         assert_eq!(called(&["review-due", "counted", "2", "abcdef01"]), (0, String::new()));
         let (status, due) = called(&["review-due", "counted", "3", "abcdef01"]);
         assert_eq!((status, due.starts_with("integrate: REVIEW DUE: 3 merges")), (0, true));
         assert_eq!(called(&["review-due", "counted", "x", "abcdef01"]).0, 2, "a count that is none");
-        fs::write(file, "## Log\n- 2026-12-01 review 9: merge 0 of 3 since the review at abcdef01\n").unwrap();
-        assert_eq!(called(&["cadence", file, "records", "a", "01234567"]), (0, "no 1 abcdef01\n".to_owned()));
-        fs::write(file, "## Log\n- 2026-12-02 drive: a merged 01234567 (records)\n").unwrap();
-        assert_eq!(called(&["cadence", file, "records", "a", "01234567"]).0, 1, "no reset record");
+    }
+
+    const RESET: &str =
+        "review 9: 1 must, 2 should; the count restarts here, merge 0 of 3 since the review at abcdef01";
+
+    fn counted(commit: &str, n: u64) -> String {
+        format!("drive: a merged {commit}, CI 5; merge {n} of 3 since the review at abcdef01")
+    }
+
+    fn state(records: &[&str]) -> String {
+        records.iter().fold(String::from("## Log\n"), |text, record| format!("{text}- 2026-12-02 {record}\n"))
+    }
+
+    /// A repository for `cadence_in` to ask: its first-parent history oldest first (a short name, what the
+    /// commit changes, none for a diff that cannot be read), and commits that lie off that history.
+    fn repository(chain: &[(&str, Option<&str>)], off: &[&str]) -> impl Fn(&[&str]) -> Option<Vec<u8>> + use<> {
+        let whole = |short: &str| format!("{short}{}", "0".repeat(40 - short.len()));
+        let chain: Vec<(String, Option<String>)> =
+            chain.iter().map(|(short, paths)| (whole(short), paths.map(str::to_owned))).collect();
+        let known: Vec<String> =
+            chain.iter().map(|(commit, _)| commit.clone()).chain(off.iter().map(|s| whole(s))).collect();
+        move |args: &[&str]| match args {
+            ["rev-parse", "-q", "--verify", spec] => {
+                let spec = spec.strip_suffix("^{commit}")?;
+                known.iter().find(|commit| commit.starts_with(spec)).map(|commit| format!("{commit}\n").into_bytes())
+            }
+            ["rev-list", "--first-parent", spec] => {
+                let at = chain.iter().position(|(commit, _)| Some(commit.as_str()) == spec.strip_suffix('^'))?;
+                let lines: Vec<&str> = chain[..at].iter().rev().map(|(commit, _)| commit.as_str()).collect();
+                Some(lines.iter().map(|commit| [commit, "\n"].concat()).collect::<Vec<_>>().concat().into_bytes())
+            }
+            ["diff", .., _, commit] => {
+                let (_, paths) = chain.iter().find(|(known, _)| known == commit)?;
+                paths.as_ref().map(|paths| paths.replace(' ', "\0").into_bytes())
+            }
+            ["log", "-1", _, _] => Some(b"U-X\n".to_vec()),
+            _ => None,
+        }
+    }
+
+    fn at(
+        git: &dyn Fn(&[&str]) -> Option<Vec<u8>>,
+        records: &[&str],
+        mode: log::Mode,
+        merge: &str,
+        fix: &str,
+    ) -> Result<String, String> {
+        let state = cadence_in(git, &state(records), mode, "a", merge, fix)?;
+        Ok(format!("{} {} {}", state.logged, state.count, state.review))
+    }
+
+    const CODE: Option<&str> = Some("src.txt");
+
+    /// The history is git's: a log that by position is not a count (a merge numbered above the reset record
+    /// and another below it) is read, on the first run and the retry; a duplicate record, within a side of
+    /// the reset or across it, and a record of a commit outside the range, count nothing more.
+    #[test]
+    fn the_count_is_main_history_whatever_the_positions_of_the_records() {
+        let git = repository(
+            &[("abcdef01", CODE), ("31234567", CODE), ("51234567", CODE), ("99999999", CODE)],
+            &["61234567"],
+        );
+        let (a, b) = (counted("31234567", 2), counted("51234567", 2));
+        let log = [a.as_str(), RESET, b.as_str()];
+        assert_eq!(at(&git, &log, log::Mode::Counted, "99999999", ""), Ok("false 3 abcdef01".to_owned()));
+        let own = counted("99999999", 3);
+        let logged = [a.as_str(), RESET, b.as_str(), own.as_str()];
+        assert_eq!(
+            at(&git, &logged, log::Mode::Counted, "99999999", ""),
+            Ok("true 3 abcdef01".to_owned()),
+            "the retry"
+        );
+        let duplicated = [a.as_str(), a.as_str(), RESET, a.as_str(), b.as_str(), b.as_str()];
+        assert_eq!(at(&git, &duplicated, log::Mode::Counted, "99999999", ""), Ok("false 3 abcdef01".to_owned()));
+        let outside = counted("61234567", 1);
+        let other = [RESET, a.as_str(), b.as_str(), outside.as_str()];
+        assert_eq!(at(&git, &other, log::Mode::Counted, "99999999", ""), Ok("false 3 abcdef01".to_owned()));
+    }
+
+    /// Three counted merges above the reset record are three, and git failing to place anything refuses:
+    /// there is no reading by position to fall back on.
+    #[test]
+    fn three_merges_carried_above_the_reset_are_due_and_nothing_is_read_by_position() {
+        let chain =
+            [("abcdef01", CODE), ("11234567", CODE), ("21234567", CODE), ("31234567", CODE), ("99999999", CODE)];
+        let git = repository(&chain, &[]);
+        let (one, two, three) = (counted("11234567", 1), counted("21234567", 2), counted("31234567", 3));
+        let log = [one.as_str(), two.as_str(), three.as_str(), RESET];
+        let said = at(&git, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(
+            said.starts_with("3 of 3 merges since the review at abcdef01: perform the overarching review"),
+            "{said}"
+        );
+        assert!(at(&git, &log, log::Mode::ReviewFix, "99999999", "9:1").is_ok(), "a fix is no counted merge");
+        // The merge's own hash that git cannot resolve, a review it cannot place, a history it cannot read.
+        let said = at(&git, &log, log::Mode::Counted, "98765432", "").unwrap_err();
+        assert!(said.contains("is no commit of this repository"), "{said}");
+        let no_review = repository(&[("11234567", CODE), ("99999999", CODE)], &[]);
+        let said = at(&no_review, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(said.contains("the review at abcdef01 is no commit"), "{said}");
+        let nothing = |_: &[&str]| None;
+        assert!(at(&nothing, &log, log::Mode::Counted, "99999999", "").is_err());
+        let side = repository(&[("11234567", CODE), ("99999999", CODE)], &["abcdef01"]);
+        let said = at(&side, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(said.contains("not on main's first-parent history"), "a reset that is a second parent's: {said}");
+    }
+
+    /// An unlogged direct commit is named, with its record, though the review is already due; a failed diff
+    /// is a refusal.
+    #[test]
+    fn what_is_wrong_with_the_history_is_said_before_the_limit_is_enforced() {
+        let chain = [
+            ("abcdef01", CODE),
+            ("11234567", CODE),
+            ("21234567", CODE),
+            ("31234567", CODE),
+            ("41234567", Some("AGENTS.md")),
+            ("99999999", CODE),
+        ];
+        let git = repository(&chain, &[]);
+        let (one, two, three) = (counted("11234567", 1), counted("21234567", 2), counted("31234567", 3));
+        let log = [RESET, one.as_str(), two.as_str(), three.as_str()];
+        let said = at(&git, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(
+            said.contains(
+                "41234567: drive: U-X merged 41234567, CI none unfinished; merge 4 of 3 since the review at abcdef01"
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("perform the overarching review"), "{said}");
+        assert!(!said.contains("git reset"), "the refusal advises no repair: {said}");
+        let unreadable =
+            repository(&[("abcdef01", CODE), ("11234567", CODE), ("21234567", None), ("99999999", CODE)], &[]);
+        let said = at(&unreadable, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(said.contains("diff of 21234567 failed"), "{said}");
+    }
+
+    /// What git resolves has to start with the hex given: a branch or tag named like the review's short hash,
+    /// or like the merge's, that points elsewhere is refused, and the whole hash passes.
+    #[test]
+    fn a_ref_named_like_a_short_hash_is_no_commit() {
+        let git = repository(&[("abcdef01", CODE), ("99999999", CODE)], &["77777777"]);
+        let whole = |short: &str| format!("{short}{}", "0".repeat(40 - short.len()));
+        let named = |name: &'static str, target: String| {
+            let git = &git;
+            move |args: &[&str]| match args {
+                ["rev-parse", "-q", "--verify", spec] if *spec == format!("{name}^{{commit}}") => {
+                    Some(format!("{target}\n").into_bytes())
+                }
+                _ => git(args),
+            }
+        };
+        let log = [RESET];
+        assert!(at(&git, &log, log::Mode::Counted, &whole("99999999"), "").is_ok(), "the whole hash passes");
+        assert!(at(&git, &log, log::Mode::Counted, "99999999", "").is_ok(), "a short hash that is one");
+        let elsewhere = named("abcdef01", whole("77777777"));
+        let said = at(&elsewhere, &log, log::Mode::Counted, &whole("99999999"), "").unwrap_err();
+        assert!(said.contains("the review at abcdef01 resolves to 77777777"), "{said}");
+        let elsewhere = named("99999999", whole("77777777"));
+        let said = at(&elsewhere, &log, log::Mode::Counted, "99999999", "").unwrap_err();
+        assert!(said.contains("the merge 99999999 resolves to 77777777"), "{said}");
+        assert!(
+            at(&elsewhere, &log, log::Mode::Counted, &whole("99999999"), "").is_ok(),
+            "the whole hash is no ref's name"
+        );
+    }
+
+    /// A supplied exemption is held to its review before any mode, and before a retry of a merge logged.
+    #[test]
+    fn a_supplied_exemption_is_held_to_its_review_in_every_mode() {
+        let git = repository(&[("abcdef01", CODE), ("99999999", CODE)], &[]);
+        let fixed = "drive: a merged 99999999, CI 5 (review-fix 9:1, not counted)";
+        let records = "drive: a merged 99999999 (records)";
+        for (mode, log) in [
+            (log::Mode::ReviewFix, vec![RESET]),
+            (log::Mode::ReviewFix, vec![RESET, fixed]),
+            (log::Mode::Records, vec![RESET]),
+            (log::Mode::Records, vec![RESET, records]),
+            (log::Mode::Counted, vec![RESET]),
+        ] {
+            for fix in ["9:999", "9:4", "7:1", "x"] {
+                assert!(at(&git, &log, mode, "99999999", fix).is_err(), "{mode:?} {log:?} {fix}");
+            }
+            assert!(at(&git, &log, mode, "99999999", "9:3").is_ok(), "{mode:?} {log:?}");
+        }
+    }
+
+    /// What main's history since the review asks of the log: code only (no `.work/`-only or empty commit), the
+    /// review on the first-parent chain, and a diff that cannot be read is a refusal, not a skipped commit.
+    #[test]
+    fn main_history_since_the_review_is_read_whole_or_refused() {
+        let chain = ["dddddddd", "cccccccc", "bbbbbbbb", "aaaaaaaa"];
+        let diff = |commit: &str| match commit {
+            "cccccccc" => Some(b".work/x.md\0".to_vec()),
+            "bbbbbbbb" => Some(b"src.txt\0.work/y\0".to_vec()),
+            "dddddddd" => Some(Vec::new()),
+            _ => None,
+        };
+        let unit = |commit: &str| format!("U-{commit}");
+        assert_eq!(
+            code_since(&chain, "aaaaaaaa", &diff, &unit),
+            Ok(vec![log::Code { commit: "bbbbbbbb".to_owned(), unit: "U-bbbbbbbb".to_owned() }]),
+            "records and empty commits are no code"
+        );
+        let failing = |commit: &str| if commit == "bbbbbbbb" { None } else { diff(commit) };
+        let said = code_since(&chain, "aaaaaaaa", &failing, &unit).unwrap_err();
+        assert!(said.contains("diff of bbbbbbbb failed"), "{said}");
+        let side = code_since(&chain, "eeeeeeee", &diff, &unit).unwrap_err();
+        assert!(side.contains("not on main's first-parent history"), "a second parent's commit: {side}");
     }
 
     #[test]

@@ -159,14 +159,16 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile
   integrate <command> ...      what scripts/integrate.sh reads and judges, in the repository it runs in:
-                               cadence <state> <mode> <unit> <commit> (whether the merge is logged, its
-                               number among the counted and the review; refuses a log that does not
-                               read and a counted merge when the review is due), review-due <mode> <n>
-                               <review>, log-line <mode> <unit> <commit> <CI run> <n> <review>,
+                               cadence <state> <mode> <unit> <commit> <fix> (whether the merge is logged,
+                               and red, its number among the counted and the review; refuses a log
+                               that does not read, a counted merge when the review is due and a review
+                               fix that names no review of the log), review-due <mode> <n> <review>,
+                               log-line <mode> <unit> <commit> <CI run [outcome]> <n> <review> <fix>,
                                tree <state> <saved record> (clean, pending or dirty), mode <commit>
-                               <yes|no> (how the merge is logged), log-commit <state> <saved record>
-                               <mode> <unit> <commit>, ci-verdict <commit> <gh's line> (the run's id; 3
-                               to poll again), tip <checkpoint> <commit> <unit> <branch> <mode> (the
+                               <fix> (how the merge is logged: <review>:<finding> or empty),
+                               log-commit <state> <saved record> <mode> <unit> <commit>, ci-verdict
+                               <gh's line> (the run's id; 4 and the run and outcome when it did not
+                               end green; 3 to poll again), tip <checkpoint> <commit> <unit> <branch> <mode> (the
                                tip to integrate), checkpoint <file> <unit> <branch> <mode> <tip>,
                                tips <branch> <tip> (the refs to prune), integrated <commit> <tip> (a
                                squash of the tip), worktrees <repository> <branch> (what is removed or

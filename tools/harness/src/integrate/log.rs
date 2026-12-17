@@ -1,20 +1,26 @@
-//! The project unit's log, read as records. A record is one `- <date> <text>` line of the `## Log`
-//! section. The merge count (AGENTS.md, Drive, `cadence`) runs from the last reset record; every
-//! record after it that is about a merge (it says "merged" or "merge n of 3") must be a whole record
-//! of one of the forms below, or the history is ambiguous and nothing is guessed.
+//! The project unit's log, read as records, and main's history judged against it. A record is one
+//! `- <date> <text>` line of the `## Log` section. The count of merges toward the next review
+//! (AGENTS.md, Drive, `cadence`) is main's: the code commits on its first-parent history after the last
+//! reset record's reviewed commit, each answered by a record that names it, so that neither a record's
+//! place in the log, a duplicate, nor a record of some other commit moves it. A record answers for a
+//! commit only when it is whole, one of the forms below.
 //!
 //! - reset: `review <n>: merge 0 of 3 since the review at <commit>`; or, as a review's report logs
 //!   it, `review <n> (<commit>..<commit>): ...; the count restarts here, merge 0 of 3 since the
-//!   review at <commit>`, the review at the range's end
-//! - counted: `drive: <unit> merged <commit>, CI <run>; merge n of 3 since the review at <commit>`,
-//!   n one more than the record before, the review the reset's
+//!   review at <commit>`, the review at the range's end. It carries the review's findings as
+//!   `<n> findings`, or in the older resets `<n> must, <m> should` (any case), which an exemption's finding is held to
+//! - counted: `drive: <unit> merged <commit>, <ci>; merge n of 3 since the review at <commit>`
 //! - records: `drive: <unit> merged <commit> (records)`; legacy `drive: <unit> ... merged (records,
-//!   <commit>)`
-//! - review fix: `drive: <unit> merged <commit>, CI <run> (review-fix, not counted)`; legacy
-//!   `drive: <unit> merged <commit> (review-fix merge, not counted)`
+//!   <commit>)`; it answers for no code
+//! - review fix: `drive: <unit> merged <commit>, <ci> (review-fix <review>:<finding>, not counted)`,
+//!   the overarching review and the finding it repairs; legacy `, CI <run> (review-fix, not
+//!   counted)` and `drive: <unit> merged <commit> (review-fix merge, not counted)`
 //!
-//! The writer ([`line`]) makes the second, third and fourth forms, and [`completed`] holds a record
-//! to them whole.
+//! where `<ci>` is `CI <run>` for a run that ended green, and `CI <run|none> <outcome>` (`failure`,
+//! `cancelled`, `unfinished`, ...) for one that did not: a pushed code revision is a record whatever CI
+//! says of it, red included, and a later repair is a record of its own, so neither erases the other.
+//!
+//! The writer ([`line`]) makes the last three forms, and [`completed`] holds a record to them whole.
 
 /// Counted merges between two reviews; the next counted one is refused after this many.
 pub const REVIEW_EVERY: u64 = 3;
@@ -46,11 +52,29 @@ impl Mode {
     }
 }
 
-/// The count since the last reset and the review that reset names.
+/// An overarching review's reset record: its number and how many findings it counts (none when the
+/// record does not say).
 #[derive(Debug, PartialEq, Eq)]
-pub struct History {
-    pub counted: u64,
-    pub review: String,
+pub struct Reviewed {
+    pub number: u64,
+    pub findings: Option<u64>,
+}
+
+/// The overarching review and the finding of it that a review-fix merge repairs, written
+/// `<review>:<finding>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub review: u64,
+    pub finding: u64,
+}
+
+impl Fix {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (review, rest) = number(text)?;
+        let (finding, rest) = number(rest.strip_prefix(':')?)?;
+        let (review, finding) = (review.parse().ok()?, finding.parse().ok()?);
+        (rest.is_empty() && finding > 0).then_some(Self { review, finding })
+    }
 }
 
 /// The text of each record in the Log section, after its date.
@@ -114,6 +138,11 @@ fn number(text: &str) -> Option<(&str, &str)> {
     (length > 0).then(|| text.split_at(length))
 }
 
+/// Whether two commits, each a whole hash or a hex prefix of one, are the same.
+fn same_commit(one: &str, other: &str) -> bool {
+    one.starts_with(other) || other.starts_with(one)
+}
+
 /// The offsets of ` merged ` that a `drive: .+ merged ` has room for: the unit takes one character at
 /// least. The search starts after `drive: `, so that a unit that is itself `merged` does not hide the
 /// delimiter behind its own.
@@ -154,83 +183,212 @@ fn reset_tail(text: &str) -> Option<&str> {
     sha(after).map(|(commit, _)| commit)
 }
 
-/// `drive: <unit> merged <commit>, CI <run>; merge <n> of 3 since the review at <commit>`: the number
-/// and the review.
-fn counted_form(record: &str) -> Option<(u64, &str)> {
-    merged_at(record).into_iter().rev().find_map(|at| {
-        let (_, rest) = sha(&record[at + " merged ".len()..])?;
-        let (_, rest) = number(rest.strip_prefix(", CI ")?)?;
-        let (count, rest) = number(rest.strip_prefix("; merge ")?)?;
-        let (review, _) = sha(rest.strip_prefix(&format!(" of {REVIEW_EVERY} since the review at "))?)?;
-        Some((count.parse().ok()?, review))
+/// The findings a reset record counts: its `<n> findings` (a review rates them high, medium and low), or
+/// for the older reviews `<n> must, <m> should` in any case; the findings a review numbers (its nits are
+/// listed and not numbered).
+fn finding_count(record: &str) -> Option<u64> {
+    let lower = record.to_ascii_lowercase();
+    let plain = lower.match_indices(" findings").find_map(|(at, _)| {
+        let digits = lower[..at].bytes().rev().take_while(u8::is_ascii_digit).count();
+        let alone = !lower[..at - digits].ends_with(|c: char| c.is_ascii_alphanumeric());
+        if digits == 0 || !alone {
+            return None;
+        }
+        lower[at - digits..at].parse().ok()
+    });
+    plain.or_else(|| must_should(&lower))
+}
+
+/// The `<n> must, <m> should` of a lower-cased record, as their sum.
+fn must_should(lower: &str) -> Option<u64> {
+    const MUST: &str = " must, ";
+    lower.match_indices(MUST).find_map(|(at, _)| {
+        let digits = lower[..at].bytes().rev().take_while(u8::is_ascii_digit).count();
+        let must: u64 = lower[at - digits..at].parse().ok()?;
+        let (should, after) = number(&lower[at + MUST.len()..])?;
+        after.starts_with(" should").then_some(())?;
+        Some(must + should.parse::<u64>().ok()?)
     })
 }
 
-/// Whether a record is a whole records or review-fix record, the forms that are no count.
-fn exception_form(record: &str) -> bool {
-    merged_at(record).into_iter().any(|at| {
+/// `CI <run|none>[ <outcome>]` at the start of the text: whether the run did not end green (an outcome
+/// follows the run: lower-case words, `failure`, `timed_out`, `unfinished`), and what follows.
+fn ci(text: &str) -> Option<(bool, &str)> {
+    let rest = text.strip_prefix("CI ")?;
+    let rest = match number(rest) {
+        Some((_, rest)) => rest,
+        None => rest.strip_prefix("none")?,
+    };
+    let outcome = rest
+        .strip_prefix(' ')
+        .map_or(0, |word| word.bytes().take_while(|byte| byte.is_ascii_lowercase() || *byte == b'_').count());
+    Some(if outcome > 0 { (true, &rest[1 + outcome..]) } else { (false, rest) })
+}
+
+/// What a review-fix record says it repairs: the review and finding, or nothing (the legacy forms).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exemption {
+    Legacy,
+    Named(Fix),
+}
+
+/// The exemption of ` (review-fix <review>:<finding>, not counted)`, or the legacy
+/// ` (review-fix, not counted)`, which the text is, whole.
+fn fix_suffix(text: &str) -> Option<Exemption> {
+    if text == " (review-fix, not counted)" {
+        return Some(Exemption::Legacy);
+    }
+    let named = text.strip_prefix(" (review-fix ")?.strip_suffix(", not counted)")?;
+    Fix::parse(named).map(Exemption::Named)
+}
+
+/// A whole merge record, by what it says of the commit it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Whole<'a> {
+    Counted(&'a str),
+    Records(&'a str),
+    ReviewFix(&'a str, Exemption),
+}
+
+impl<'a> Whole<'a> {
+    fn commit(self) -> &'a str {
+        match self {
+            Self::Counted(commit) | Self::Records(commit) | Self::ReviewFix(commit, _) => commit,
+        }
+    }
+}
+
+/// The form a record is, whole, or none.
+fn whole(record: &str) -> Option<Whole<'_>> {
+    merged_at(record).into_iter().find_map(|at| {
         let rest = &record[at + " merged ".len()..];
         if let Some(legacy) = rest.strip_prefix("(records, ") {
-            return sha(legacy).is_some_and(|(_, after)| after.starts_with(')'));
+            let (commit, after) = sha(legacy)?;
+            return after.starts_with(')').then_some(Whole::Records(commit));
         }
-        let Some((_, tail)) = sha(rest) else { return false };
+        let (commit, tail) = sha(rest)?;
         if tail == " (records)" {
-            return true;
+            return Some(Whole::Records(commit));
         }
-        if let Some(fix) = tail.strip_prefix(", CI ") {
-            return number(fix).is_some_and(|(_, after)| after == " (review-fix, not counted)");
+        if let Some(fix) = tail.strip_prefix(", ") {
+            let (_, after) = ci(fix)?;
+            if let Some(exemption) = fix_suffix(after) {
+                return Some(Whole::ReviewFix(commit, exemption));
+            }
+            let (_, after) = number(after.strip_prefix("; merge ")?)?;
+            sha(after.strip_prefix(&format!(" of {REVIEW_EVERY} since the review at "))?)?;
+            return Some(Whole::Counted(commit));
         }
         tail.strip_prefix(" (review-fix merge, not counted)")
             .is_some_and(|after| !after.bytes().next().is_some_and(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+            .then_some(Whole::ReviewFix(commit, Exemption::Legacy))
     })
 }
 
-/// Whether a record says "merge <n> of 3".
-fn says_a_count(record: &str) -> bool {
-    let marker = format!(" of {REVIEW_EVERY}");
-    record
-        .match_indices("merge ")
-        .any(|(at, _)| number(&record[at + "merge ".len()..]).is_some_and(|(_, after)| after.starts_with(&marker)))
+/// The last reset record the log holds, and the overarching reviews it holds a reset record for.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reset {
+    /// The reviewed commit the last reset names, as the log wrote it.
+    pub review: String,
+    pub reviews: Vec<Reviewed>,
 }
 
-/// The count of merges since the last reset, and that reset's review; says why it cannot when the
-/// history is not readable.
-pub fn history(text: &str) -> Result<History, String> {
+/// The reset the count runs from, by the log's text alone; says why it cannot when the log has none.
+pub fn reset(text: &str) -> Result<Reset, String> {
     let mut review = None;
-    let mut since: Vec<&str> = Vec::new();
+    let mut reviews = Vec::new();
     for record in records(text) {
         if let Some(reset) = reset_review(record) {
             review = Some(reset);
-            since.clear();
-        } else {
-            since.push(record);
+            let digits = record.strip_prefix("review ").and_then(number).and_then(|(n, _)| n.parse::<u64>().ok());
+            reviews.extend(digits.map(|number| Reviewed { number, findings: finding_count(record) }));
         }
     }
     let review = review.ok_or_else(|| {
         format!("the log has no 'review <n> ... merge 0 of {REVIEW_EVERY} since the review at <commit>' reset record")
     })?;
-    let mut counted = 0;
-    for record in since {
-        if let Some((count, named)) = counted_form(record) {
-            if !(named.starts_with(review) || review.starts_with(named)) {
-                return Err(format!("a count record names another review than {review}: {record}"));
-            }
-            if count != counted + 1 {
-                return Err(format!("merge {count} follows {counted} counted: {record}"));
-            }
-            counted = count;
-        } else if (record.contains("merged") || says_a_count(record)) && !exception_form(record) {
-            return Err(format!("a merge record is no whole counted, records or review-fix record: {record}"));
-        }
-    }
-    Ok(History { counted, review: review.to_owned() })
+    Ok(Reset { review: review.to_owned(), reviews })
 }
 
-/// The record a merge of that mode is logged as.
-pub fn line(mode: Mode, unit: &str, commit: &str, ci: &str, count: &str, review: &str) -> String {
+impl Reset {
+    /// Whether an exemption names a finding its review has: the review needs a reset record in the log that
+    /// counts its findings.
+    pub fn holds(&self, fix: Fix) -> Result<(), String> {
+        let reviewed = self.reviews.iter().rev().find(|reviewed| reviewed.number == fix.review).ok_or_else(|| {
+            format!("review {} has no reset record in the log: the fix repairs no review of it", fix.review)
+        })?;
+        let findings = reviewed.findings.ok_or_else(|| {
+            format!(
+                "review {}'s reset record counts no '<n> findings' (or '<n> must, <m> should'): its findings are not known, so a fix \
+                 cannot name one",
+                fix.review
+            )
+        })?;
+        if fix.finding > findings {
+            return Err(format!("review {} has {findings} findings, not {}", fix.review, fix.finding));
+        }
+        Ok(())
+    }
+}
+
+/// A code commit of main's first-parent history after the reviewed commit, with its unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Code {
+    pub commit: String,
+    pub unit: String,
+}
+
+/// Where the code commits stand against the log: how many a counted record answers for, and each that
+/// neither a counted record nor a valid review fix answers for, with the counted record that would log it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct History {
+    pub review: String,
+    pub counted: u64,
+    pub missing: Vec<(String, String)>,
+}
+
+/// Judges each of `code`, the code commits of main since the reviewed commit and before the merge being
+/// integrated, oldest first, by the whole records that name it, wherever they stand in the log: a counted
+/// record counts it once however many say so; a review fix that repairs a finding its review has, or a
+/// legacy one that names none, is exempt; a records record, a fix of a finding its review lacks, and no
+/// record at all leave it missing. A record that names no commit of `code` is none of its business.
+pub fn history(text: &str, reset: &Reset, code: &[Code]) -> History {
+    let whole_records: Vec<Whole> = records(text).into_iter().filter_map(whole).collect();
+    let mut counted = 0;
+    let mut unanswered = Vec::new();
+    for entry in code {
+        let named: Vec<Whole> =
+            whole_records.iter().copied().filter(|record| same_commit(&entry.commit, record.commit())).collect();
+        let exempt = |record: &Whole| match record {
+            Whole::ReviewFix(_, Exemption::Legacy) => true,
+            Whole::ReviewFix(_, Exemption::Named(fix)) => reset.holds(*fix).is_ok(),
+            Whole::Counted(_) | Whole::Records(_) => false,
+        };
+        if named.iter().any(|record| matches!(record, Whole::Counted(_))) {
+            counted += 1;
+        } else if !named.iter().any(exempt) {
+            unanswered.push(entry);
+        }
+    }
+    let missing = unanswered
+        .into_iter()
+        .zip(counted + 1..)
+        .map(|(entry, count)| {
+            let short = &entry.commit[..entry.commit.len().min(8)];
+            let record =
+                line(Mode::Counted, &entry.unit, short, "none unfinished", &count.to_string(), &reset.review, "");
+            (short.to_owned(), record)
+        })
+        .collect();
+    History { review: reset.review.clone(), counted, missing }
+}
+
+/// The record a merge of that mode is logged as. `ci` is `<run>` for a green run, `<run|none> <outcome>`
+/// for any other; `fix` is the `<review>:<finding>` of a review fix.
+pub fn line(mode: Mode, unit: &str, commit: &str, ci: &str, count: &str, review: &str, fix: &str) -> String {
     match mode {
         Mode::Records => format!("drive: {unit} merged {commit} (records)"),
-        Mode::ReviewFix => format!("drive: {unit} merged {commit}, CI {ci} (review-fix, not counted)"),
+        Mode::ReviewFix => format!("drive: {unit} merged {commit}, CI {ci} (review-fix {fix}, not counted)"),
         Mode::Counted => {
             format!(
                 "drive: {unit} merged {commit}, CI {ci}; merge {count} of {REVIEW_EVERY} since the review at {review}"
@@ -239,31 +397,43 @@ pub fn line(mode: Mode, unit: &str, commit: &str, ci: &str, count: &str, review:
     }
 }
 
-/// Whether the record is, whole, what a merge of that mode logs.
-pub fn completes(record: &str, mode: Mode, unit: &str, commit: &str) -> bool {
+/// Whether the record is, whole, what a merge of that mode logs; when it is, whether its CI run was not
+/// green.
+fn completion_of(record: &str, mode: Mode, unit: &str, commit: &str) -> Option<bool> {
     let prefix = format!("drive: {unit} merged {commit}");
+    let after = record.strip_prefix(&prefix)?;
     match mode {
-        Mode::Records => record == format!("{prefix} (records)"),
-        Mode::ReviewFix => record
-            .strip_prefix(&format!("{prefix}, CI "))
-            .and_then(number)
-            .is_some_and(|(_, after)| after == " (review-fix, not counted)"),
-        Mode::Counted => record
-            .strip_prefix(&format!("{prefix}, CI "))
-            .and_then(number)
-            .and_then(|(_, after)| after.strip_prefix("; merge "))
-            .and_then(|after| {
-                let mut digits = after.chars();
-                let first = digits.next().filter(|digit| ('1'..='9').contains(digit))?;
-                after[first.len_utf8()..].strip_prefix(&format!(" of {REVIEW_EVERY} since the review at "))
-            })
-            .is_some_and(|review| sha(review).is_some_and(|(_, after)| after.is_empty())),
+        Mode::Records => (after == " (records)").then_some(false),
+        Mode::ReviewFix => {
+            let (red, after) = ci(after.strip_prefix(", ")?)?;
+            fix_suffix(after).is_some().then_some(red)
+        }
+        Mode::Counted => {
+            let (red, after) = ci(after.strip_prefix(", ")?)?;
+            let after = after.strip_prefix("; merge ")?;
+            let mut digits = after.chars();
+            let first = digits.next().filter(|digit| ('1'..='9').contains(digit))?;
+            let review = after[first.len_utf8()..].strip_prefix(&format!(" of {REVIEW_EVERY} since the review at "))?;
+            sha(review).is_some_and(|(_, after)| after.is_empty()).then_some(red)
+        }
     }
 }
 
+/// Whether the record is, whole, what a merge of that mode logs.
+pub fn completes(record: &str, mode: Mode, unit: &str, commit: &str) -> bool {
+    completion_of(record, mode, unit, commit).is_some()
+}
+
+/// Whether the file's Log holds a record that completes the merge, and whether that record's CI run was
+/// not green.
+pub fn completion(text: &str, mode: Mode, unit: &str, commit: &str) -> Option<bool> {
+    records(text).into_iter().find_map(|record| completion_of(record, mode, unit, commit))
+}
+
 /// Whether a record in the file's Log completes the merge.
-pub fn completed(text: &str, mode: Mode, unit: &str, commit: &str) -> bool {
-    records(text).into_iter().any(|record| completes(record, mode, unit, commit))
+#[cfg(test)]
+fn completed(text: &str, mode: Mode, unit: &str, commit: &str) -> bool {
+    completion(text, mode, unit, commit).is_some()
 }
 
 /// Where a merge stands against the log and the review's cadence.
@@ -271,18 +441,43 @@ pub fn completed(text: &str, mode: Mode, unit: &str, commit: &str) -> bool {
 pub struct Cadence {
     /// The merge's own record is in the log already.
     pub logged: bool,
-    /// The merge's number among the counted ones since the review: the log's count, plus this merge's
-    /// own when it is not logged yet.
+    /// The record says CI did not end green: the merge stays counted, and its repair is a merge of its own.
+    pub red: bool,
+    /// The merge's number among the counted ones since the review: the counted merges before it, plus it.
     pub count: u64,
     pub review: String,
 }
 
-/// Reads the log for a merge of that mode. Refuses a log that does not read, and a counted merge that
-/// is not logged yet when the review is due.
-pub fn cadence(text: &str, mode: Mode, unit: &str, commit: &str) -> Result<Cadence, String> {
-    let history =
-        history(text).map_err(|why| format!("the project log is not readable; fix it, then run again: {why}"))?;
-    let logged = completed(text, mode, unit, commit);
+/// Judges a merge of that mode against the log and main's history (`code`, the code commits since the
+/// reviewed commit and before the merge). In this order, each refused before the next is looked at: a log
+/// with no reset; an exemption (`fix`, `<review>:<finding>`) that is supplied, whatever the mode or a
+/// retry, or that the mode needs, and does not name a finding of a review the log holds; a code commit no
+/// record answers for, named with the record that logs it; a counted merge that is not logged yet when the
+/// review is due.
+pub fn cadence(text: &str, mode: Mode, unit: &str, commit: &str, fix: &str, code: &[Code]) -> Result<Cadence, String> {
+    let reset = reset(text).map_err(|why| format!("the project log is not readable; fix it, then run again: {why}"))?;
+    if mode == Mode::ReviewFix || !fix.is_empty() {
+        let named = Fix::parse(fix).ok_or_else(|| {
+            format!("a review fix names the review and the finding it repairs as <review>:<finding>, not '{fix}'")
+        })?;
+        reset.holds(named)?;
+    }
+    let history = history(text, &reset, code);
+    if !history.missing.is_empty() {
+        let records: Vec<String> =
+            history.missing.iter().map(|(short, record)| format!("\n  {short}: {record}")).collect();
+        return Err(format!(
+            "main holds code commits after the review at {} that the project log has no counted or review-fix \
+             record of (a run that stopped after its push leaves one). The lead logs each on main, below the \
+             pending merge, as the record below, with its CI run in place of 'none unfinished' if there was \
+             one:{}",
+            history.review,
+            records.concat()
+        ));
+    }
+    // The merge is given whole and logged by its first eight digits.
+    let completion = completion(text, mode, unit, &commit[..commit.len().min(8)]);
+    let (logged, red) = (completion.is_some(), completion == Some(true));
     if !logged && mode == Mode::Counted && history.counted >= REVIEW_EVERY {
         return Err(format!(
             "{} of {REVIEW_EVERY} merges since the review at {}: perform the overarching review and log its \
@@ -290,8 +485,7 @@ pub fn cadence(text: &str, mode: Mode, unit: &str, commit: &str) -> Result<Caden
             history.counted, history.review
         ));
     }
-    let count = if logged { history.counted } else { history.counted + 1 };
-    Ok(Cadence { logged, count, review: history.review })
+    Ok(Cadence { logged, red, count: history.counted + 1, review: history.review })
 }
 
 /// What a counted merge says when it is the last before the review.
@@ -309,8 +503,10 @@ mod tests {
     use super::*;
     use std::fmt::Write;
 
-    const RESET: &str = "review 9: merge 0 of 3 since the review at abcdef01";
-    const COUNTED_ONE: &str = "drive: a merged 01234567, CI 5; merge 1 of 3 since the review at abcdef01";
+    const RESET: &str =
+        "review 9: 0 must, 3 should; the count restarts here, merge 0 of 3 since the review at abcdef01";
+    const OLD_RESET: &str =
+        "review 8: 1 must, 1 should; the count restarts here, merge 0 of 3 since the review at 11111111";
 
     /// A project file whose Log holds the records, each dated, after a Notes section that holds one too.
     fn log_of(records: &[&str]) -> String {
@@ -322,173 +518,51 @@ mod tests {
         text
     }
 
-    fn read(records: &[&str]) -> Result<(u64, String), String> {
-        history(&log_of(records)).map(|history| (history.counted, history.review))
+    /// The commit a short name stands for, as a whole hash.
+    fn full(short: &str) -> String {
+        format!("{short}{}", "0".repeat(40 - short.len()))
     }
 
-    /// What `read` gives for a log that reads, so that the cases compare it whole with a failure's.
-    #[allow(clippy::unnecessary_wraps)]
-    fn says(counted: u64, review: &str) -> Result<(u64, String), String> {
-        Ok((counted, review.to_owned()))
+    fn code(shorts: &[&str]) -> Vec<Code> {
+        shorts.iter().map(|short| Code { commit: full(short), unit: "U-X".to_owned() }).collect()
     }
 
-    #[test]
-    fn the_count_runs_from_the_last_reset() {
-        assert_eq!(read(&[RESET]), says(0, "abcdef01"));
-        assert_eq!(
-            read(&[
-                "drive: old merged 11111111, CI 1; merge 3 of 3 since the review at 11111111",
-                "old merged, no count",
-                RESET,
-                COUNTED_ONE
-            ]),
-            says(1, "abcdef01"),
-            "what is before the reset is history"
-        );
+    fn counted(short: &str, n: u64) -> String {
+        format!("drive: a merged {short}, CI 5; merge {n} of 3 since the review at abcdef01")
     }
 
-    #[test]
-    fn the_exception_forms_are_no_count() {
-        assert_eq!(
-            read(&[
-                RESET,
-                COUNTED_ONE,
-                "drive: f merged ab9bc5bb (review-fix merge, not counted) and closed",
-                "drive: g diagnosed and merged (records, c40d15f4); held",
-                "drive: h merged 12345678, CI 7 (review-fix, not counted)",
-                "drive: i merged 22345678 (records)",
-                "a note that names no merge",
-            ]),
-            says(1, "abcdef01")
-        );
+    /// What the log says of the code commits: how many are counted, and which are missing.
+    fn judged(records: &[&str], shorts: &[&str]) -> (u64, Vec<String>) {
+        let text = log_of(records);
+        let history = history(&text, &reset(&text).unwrap(), &code(shorts));
+        (history.counted, history.missing.into_iter().map(|(short, _)| short).collect())
+    }
+
+    fn judge(records: &[&str], mode: Mode, commit: &str, fix: &str, shorts: &[&str]) -> Result<Cadence, String> {
+        cadence(&log_of(records), mode, "u", commit, fix, &code(shorts))
     }
 
     #[test]
-    fn real_records_and_a_reviews_report_read() {
+    fn the_last_reset_in_the_text_is_the_one() {
+        let text = log_of(&[OLD_RESET, "drive: a merged 01234567 (records)", RESET]);
+        let found = reset(&text).unwrap();
+        assert_eq!(found.review, "abcdef01");
         assert_eq!(
-            read(&[
-                "review 58: merge 0 of 3 since the review at 969c9675",
-                "drive: told step 5 (demo horde) merged 8ebe72a6, CI 49805574773; merge 1 of 3 since the review at 969c9675; demo servers",
-                "drive: crowd 2b merged 9ebe72a6, CI 49805574774; merge 2 of 3 since the review at 969c9675",
-            ]),
-            says(2, "969c9675")
+            found.reviews,
+            vec![Reviewed { number: 8, findings: Some(2) }, Reviewed { number: 9, findings: Some(3) }]
         );
-        assert_eq!(
-            read(&[
-                RESET,
-                COUNTED_ONE,
-                "review 59 (11111111..22222222): 0 Must, 1 Should; finding 1: lapsed; the count restarts here, merge 0 of 3 since the review at 22222222; findings 2-8 follow",
-                "drive: z merged 05678901, CI 8; merge 1 of 3 since the review at 22222222",
-            ]),
-            says(1, "22222222"),
-            "the review at the range's end"
-        );
-    }
-
-    #[test]
-    fn a_reset_whose_range_ends_elsewhere_is_no_reset() {
-        let reset =
+        assert!(reset(&log_of(&[counted("01234567", 1).as_str()])).unwrap_err().contains("no 'review <n>"));
+        assert!(reset(&log_of(&["some prose with merge 0 of 3 since the review at abcdef01"])).is_err());
+        let range =
             "review 59 (11111111..22222222): none; the count restarts here, merge 0 of 3 since the review at 33333333";
-        assert!(read(&[reset]).unwrap_err().contains("no 'review <n>"), "alone it resets nothing");
-        assert!(
-            read(&[RESET, reset]).unwrap_err().contains("no whole counted"),
-            "after a reset it is a record of no form"
-        );
-        let short = read(&[RESET, "review 59: merge 0 of 3 since the review at 444444"]).unwrap_err();
-        assert!(
-            short.contains("no whole counted"),
-            "six digits is no commit, so it is a merge record of no form: {short}"
-        );
-    }
-
-    #[test]
-    fn an_unreadable_history_says_why() {
-        for (name, records, why) in [
-            ("no reset", vec![COUNTED_ONE], "no 'review <n>"),
-            (
-                "no CI run",
-                vec![RESET, "drive: a merged 01234567; merge 1 of 3 since the review at abcdef01"],
-                "no whole counted",
-            ),
-            (
-                "no number",
-                vec![RESET, "drive: a merged 01234567, CI 5; merge of 3 since the review at abcdef01"],
-                "no whole counted",
-            ),
-            (
-                "no review",
-                vec![RESET, "drive: a merged 01234567, CI 5; merge 1 of 3 since the review"],
-                "no whole counted",
-            ),
-            (
-                "out of order",
-                vec![RESET, "drive: a merged 01234567, CI 5; merge 2 of 3 since the review at abcdef01"],
-                "merge 2 follows 0 counted",
-            ),
-            (
-                "another review",
-                vec![RESET, "drive: a merged 01234567, CI 5; merge 1 of 3 since the review at 99999999"],
-                "names another review than abcdef01",
-            ),
-            ("a merge with no form", vec![RESET, "drive: a merged 01234567 somehow"], "no whole counted"),
-            ("a count with no merge", vec![RESET, "drive: a is done; merge 1 of 3"], "no whole counted"),
-            ("a short commit", vec![RESET, "drive: a merged 012345 (records)"], "no whole counted"),
-            (
-                "a long commit",
-                vec![RESET, &format!("drive: a merged {} (records)", "a".repeat(41))],
-                "no whole counted",
-            ),
-            ("a repeated count", vec![RESET, COUNTED_ONE, COUNTED_ONE], "merge 1 follows 1 counted"),
-            (
-                "no commit",
-                vec![RESET, "drive: a merged, CI 5; merge 1 of 3 since the review at abcdef01"],
-                "no whole counted",
-            ),
-            ("no merge", vec![RESET, "drive: a, CI 5; merge 1 of 3 since the review at abcdef01"], "no whole counted"),
-            ("a count with no review", vec![RESET, "drive: a merged 01234567, CI 5; merge 1 of 3"], "no whole counted"),
-            ("a merge with no count", vec![RESET, "drive: a merged 01234567, CI 5"], "no whole counted"),
-            ("no reset at all", vec!["nothing"], "no 'review <n>"),
-            (
-                "a note's reset",
-                vec![RESET, COUNTED_ONE, "note: remember merge 0 of 3 since the review at 99999999"],
-                "no whole counted",
-            ),
-            (
-                "a review that is deferred",
-                vec![RESET, COUNTED_ONE, "review 59 deferred; remember merge 0 of 3 since the review at 99999999"],
-                "no whole counted",
-            ),
-            (
-                "a reset whose range is not hers",
-                vec![
-                    RESET,
-                    COUNTED_ONE,
-                    "review 59 (11111111..22222222): none; merge 0 of 3 since the review at 33333333",
-                ],
-                "no whole counted",
-            ),
-            ("prose alone", vec!["some prose with merge 0 of 3 since the review at abcdef01"], "no 'review <n>"),
-            ("a fix with no commit", vec![RESET, "drive: x merged (review-fix, not counted)"], "no whole counted"),
-            (
-                "a fix with no CI run",
-                vec![RESET, "drive: x merged 01234567 (review-fix, not counted)"],
-                "no whole counted",
-            ),
-            ("records with no commit", vec![RESET, "drive: x merged (records)"], "no whole counted"),
-            ("records and more", vec![RESET, "drive: x merged 01234567 (records) and then more"], "no whole counted"),
-        ] {
-            let said = read(&records).expect_err(name);
-            assert!(said.contains(why), "{name}: {said}");
-        }
-    }
-
-    #[test]
-    fn only_the_log_section_holds_records() {
+        assert!(reset(&log_of(&[range])).is_err(), "a reset whose range ends elsewhere is none");
+        let report = "review 59 (11111111..22222222): 0 Must, 1 Should; finding 1: lapsed; the count restarts here, merge 0 of 3 since the review at 22222222; findings 2-8 follow";
+        assert_eq!(reset(&log_of(&[RESET, report])).unwrap().review, "22222222", "the review at the range's end");
         let text = format!(
             "{}\n## Notes\n- 2026-12-06 review 10: merge 0 of 3 since the review at 55555555\n",
             log_of(&[RESET])
         );
-        assert_eq!(history(&text).map(|history| history.review), Ok("abcdef01".to_owned()));
+        assert_eq!(reset(&text).unwrap().review, "abcdef01", "only the Log holds records");
         assert_eq!(
             records("- 2026-12-02 outside\n## Log\n- 2026-12-02 in\n- 12-02 not dated\n## Next\n- 2026-12-03 out"),
             ["in"]
@@ -496,19 +570,197 @@ mod tests {
     }
 
     #[test]
-    fn the_writer_makes_the_records_the_reader_completes() {
-        for (mode, record) in [
-            (Mode::Records, line(Mode::Records, "u", "deadbeef", "", "", "")),
-            (Mode::ReviewFix, line(Mode::ReviewFix, "u", "deadbeef", "321", "", "")),
-            (Mode::Counted, line(Mode::Counted, "u", "deadbeef", "321", "2", "abcdef01")),
+    fn findings_are_the_number_a_reset_counts_in_either_form() {
+        for (record, findings) in [
+            ("review 65 (a..b): 6 findings (1 high, 3 medium, 2 low) and 1 inherited nit", Some(6)),
+            ("review 65: 12 Findings; the count restarts here", Some(12)),
+            ("review 65: 0 findings", Some(0)),
+            ("review 65: a few findings", None),
+            ("review 65: x6 findings", None),
+            ("review 65: 6 finding", None),
+            ("review 3: 1 must, 6 should and 4 findings", Some(4)),
         ] {
-            assert!(completes(&record, mode, "u", "deadbeef"), "{record}");
-            assert!(completed(&log_of(&[RESET, &record]), mode, "u", "deadbeef"), "{record}");
+            assert_eq!(finding_count(record), findings, "{record}");
         }
+    }
+
+    #[test]
+    fn findings_are_the_must_and_should_an_older_reset_counts() {
+        for (record, findings) in [
+            ("review 3: 0 Must, 5 Should, 4 Nit", Some(5)),
+            ("review 3: 1 must, 6 should, no nits", Some(7)),
+            ("review 3: 12 MUST, 3 SHOULD", Some(15)),
+            ("review 3: 0 must 5 should", None),
+            ("review 3: must, 5 should", None),
+            ("review 3: 2 must, should", None),
+        ] {
+            assert_eq!(finding_count(record), findings, "{record}");
+        }
+    }
+
+    /// Each commit is answered by the whole records that name it, wherever they stand in the log.
+    #[test]
+    fn a_commit_is_answered_by_a_counted_or_a_valid_review_fix_record() {
+        let at = |records: &[&str]| judged(records, &["01234567"]);
+        let none = (0, vec![]);
+        assert_eq!(at(&[RESET]), (0, vec!["01234567".to_owned()]));
+        assert_eq!(at(&[RESET, &counted("01234567", 1)]), (1, vec![]));
         assert_eq!(
-            line(Mode::Counted, "u", "deadbeef", "321", "2", "abcdef01"),
-            "drive: u merged deadbeef, CI 321; merge 2 of 3 since the review at abcdef01"
+            at(&[RESET, "drive: a merged 01234567, CI 5 failure; merge 1 of 3 since the review at abcdef01"]),
+            (1, vec![])
         );
+        for fixed in [
+            "drive: a merged 01234567, CI 5 (review-fix 9:3, not counted)",
+            "drive: a merged 01234567, CI 5 (review-fix, not counted)",
+            "drive: a merged 01234567 (review-fix merge, not counted) ok",
+        ] {
+            assert_eq!(at(&[RESET, fixed]), none, "{fixed}");
+        }
+        for unanswered in [
+            "drive: a merged 01234567 (records)",
+            "drive: g merged (records, 01234567); held",
+            "drive: a merged 01234567, CI 5 (review-fix 9:999, not counted)",
+            "drive: a merged 01234567, CI 5 (review-fix 7:1, not counted)",
+            "drive: a merged 01234567 somehow",
+            "drive: a merged 01234567, CI 5; merge of 3 since the review at abcdef01",
+        ] {
+            assert_eq!(at(&[RESET, unanswered]).1, vec!["01234567".to_owned()], "{unanswered}");
+        }
+    }
+
+    /// The count is of commits: a record's place above or below the reset, a second record of the same
+    /// commit, and a record of a commit outside the range, do not move it.
+    #[test]
+    fn the_count_is_of_distinct_commits_of_the_range() {
+        let (a, b, c) = (counted("31234567", 2), counted("41234567", 2), counted("51234567", 3));
+        let outside = counted("61234567", 1);
+        // Two merges after the reviewed commit, one logged above the reset record, one below it.
+        assert_eq!(judged(&[&a, OLD_RESET, &c], &["31234567", "51234567"]), (2, vec![]));
+        // The same commit logged twice, within a side of the reset and across it, is one.
+        assert_eq!(judged(&[&a, &a, RESET, &c], &["31234567", "51234567"]), (2, vec![]));
+        assert_eq!(judged(&[&a, RESET, &a, &b], &["31234567", "41234567"]), (2, vec![]));
+        assert_eq!(judged(&[RESET, &c, &c], &["51234567"]), (1, vec![]));
+        // A record of a commit outside the range answers for none of it.
+        assert_eq!(judged(&[RESET, &outside, &c], &["51234567"]), (1, vec![]));
+        assert_eq!(judged(&[RESET, &outside], &["51234567"]), (0, vec!["51234567".to_owned()]));
+        // A red record counts, and so does a merge whose CI never finished.
+        let red = "drive: a merged 31234567, CI 4 failure; merge 1 of 3 since the review at abcdef01";
+        let open = "drive: a merged 51234567, CI none unfinished; merge 2 of 3 since the review at abcdef01";
+        assert_eq!(judged(&[RESET, red, open], &["31234567", "51234567"]), (2, vec![]));
+        // What no record answers for is named with the counted record that logs it, the next numbers on.
+        let text = log_of(&[RESET, &a]);
+        let found = history(&text, &reset(&text).unwrap(), &code(&["31234567", "41234567", "51234567"]));
+        assert_eq!(
+            found.missing,
+            vec![
+                (
+                    "41234567".to_owned(),
+                    "drive: U-X merged 41234567, CI none unfinished; merge 2 of 3 since the review at abcdef01"
+                        .to_owned()
+                ),
+                (
+                    "51234567".to_owned(),
+                    "drive: U-X merged 51234567, CI none unfinished; merge 3 of 3 since the review at abcdef01"
+                        .to_owned()
+                ),
+            ]
+        );
+        assert_eq!(found.counted, 1);
+    }
+
+    #[test]
+    fn a_review_fix_names_what_it_repairs() {
+        let reviews = [
+            RESET,
+            "review 10 (11111111..22222222): 2 Must, 6 Should, 1 Nit; the count restarts here, merge 0 of 3 since the review at 22222222",
+        ];
+        let at = |fix: &str| judge(&reviews, Mode::ReviewFix, "deadbeef", fix, &[]);
+        assert_eq!(at("10:1").map(|state| state.count), Ok(1), "a fix of a review the log has");
+        assert_eq!(at("10:8").map(|state| state.count), Ok(1), "its last numbered finding");
+        assert_eq!(at("9:3").map(|state| state.count), Ok(1), "an earlier review's, too");
+        for (fix, why) in [
+            ("10:9", "review 10 has 8 findings, not 9"),
+            ("10:999", "review 10 has 8 findings, not 999"),
+            ("9:4", "review 9 has 3 findings, not 4"),
+            ("", "names the review and the finding"),
+            ("10", "names the review and the finding"),
+            ("10:", "names the review and the finding"),
+            ("10:0", "names the review and the finding"),
+            ("x:1", "names the review and the finding"),
+            ("10:1 ", "names the review and the finding"),
+            ("11:1", "review 11 has no reset record"),
+        ] {
+            let said = at(fix).unwrap_err();
+            assert!(said.contains(why), "'{fix}': {said}");
+        }
+        let bare = ["review 9: merge 0 of 3 since the review at abcdef01"];
+        let said = judge(&bare, Mode::ReviewFix, "deadbeef", "9:1", &[]).unwrap_err();
+        assert!(said.contains("counts no '<n> findings'"), "{said}");
+    }
+
+    /// A supplied exemption is held to its review whatever the mode, and a retry of a merge logged already.
+    #[test]
+    fn a_supplied_exemption_is_checked_before_any_mode_or_retry() {
+        let logged = line(Mode::ReviewFix, "u", "deadbeef", "5", "", "", "9:1");
+        let records = line(Mode::Records, "u", "deadbeef", "", "", "", "");
+        let done = line(Mode::Counted, "u", "deadbeef", "5", "1", "abcdef01", "");
+        for (name, mode, record) in [
+            ("a retry of a fix", Mode::ReviewFix, logged.as_str()),
+            ("a records merge", Mode::Records, records.as_str()),
+            ("a counted merge", Mode::Counted, done.as_str()),
+            ("a counted merge not logged", Mode::Counted, "nothing"),
+        ] {
+            let said = judge(&[RESET, record], mode, "deadbeef", "9:999", &[]).unwrap_err();
+            assert!(said.contains("review 9 has 3 findings, not 999"), "{name}: {said}");
+            let said = judge(&[RESET, record], mode, "deadbeef", "x", &[]).unwrap_err();
+            assert!(said.contains("names the review and the finding"), "{name}: {said}");
+            assert!(judge(&[RESET, record], mode, "deadbeef", "9:3", &[]).is_ok(), "{name}: a good one");
+        }
+        let state = judge(&[RESET, &logged], Mode::ReviewFix, "deadbeef", "9:1", &[]).unwrap();
+        assert!(state.logged, "a fix logged is finished");
+        assert!(judge(&[RESET, &records], Mode::Records, "deadbeef", "", &[]).is_ok(), "no exemption, none checked");
+    }
+
+    /// What is wrong with the history is said before the review's limit is enforced, so that a due review
+    /// does not hide the commit that has no record.
+    #[test]
+    fn a_missing_record_is_named_before_the_limit_is_enforced() {
+        let (one, two, three) = (counted("11234567", 1), counted("21234567", 2), counted("31234567", 3));
+        let due = [RESET, &one, &two, &three];
+        let shorts = ["11234567", "21234567", "31234567"];
+        let refused = judge(&due, Mode::Counted, "deadbeef", "", &shorts).unwrap_err();
+        assert!(refused.starts_with("3 of 3 merges since the review at abcdef01: perform the overarching review"));
+        let direct = ["11234567", "41234567", "21234567", "31234567"];
+        let said = judge(&due, Mode::Counted, "deadbeef", "", &direct).unwrap_err();
+        assert!(said.contains("41234567: drive: U-X merged 41234567, CI none unfinished; merge 4 of 3"), "{said}");
+        assert!(!said.contains("perform the overarching review"), "{said}");
+        let no_reset = judge(&[&one], Mode::Counted, "deadbeef", "", &[]).unwrap_err();
+        assert!(no_reset.starts_with("the project log is not readable; fix it, then run again: "), "{no_reset}");
+        assert!(judge(&[&one], Mode::ReviewFix, "deadbeef", "9:1", &[]).is_err(), "a fix needs a readable log too");
+    }
+
+    #[test]
+    fn a_merge_not_logged_counts_one_more_and_a_logged_one_is_finished() {
+        let (one, two) = (counted("11234567", 1), counted("21234567", 2));
+        let two_merges = ["11234567", "21234567"];
+        let counted_one = |records: &[&str], mode| judge(records, mode, "deadbeef", "9:1", &["11234567"]);
+        assert_eq!(
+            counted_one(&[RESET, &one], Mode::Counted),
+            Ok(Cadence { logged: false, red: false, count: 2, review: "abcdef01".to_owned() })
+        );
+        let due = [RESET, &one, &two, &counted("31234567", 3)];
+        let three = ["11234567", "21234567", "31234567"];
+        assert_eq!(judge(&due, Mode::ReviewFix, "deadbeef", "9:1", &three).map(|state| state.count), Ok(4));
+        assert_eq!(judge(&due, Mode::Records, "deadbeef", "", &three).map(|state| state.logged), Ok(false));
+        let done = line(Mode::Counted, "u", "deadbeef", "5", "3", "abcdef01", "");
+        assert_eq!(
+            judge(&[RESET, &one, &two, &done], Mode::Counted, "deadbeef", "", &two_merges),
+            Ok(Cadence { logged: true, red: false, count: 3, review: "abcdef01".to_owned() }),
+            "a merge logged is finished, not refused"
+        );
+        let red = "drive: u merged deadbeef, CI 5 failure; merge 3 of 3 since the review at abcdef01";
+        let state = judge(&[RESET, &one, &two, red], Mode::Counted, "deadbeef", "", &two_merges).unwrap();
+        assert_eq!((state.logged, state.red), (true, true), "red, and logged");
     }
 
     #[test]
@@ -585,44 +837,60 @@ mod tests {
         assert!(!completed(&notes_only, Mode::Counted, "u", "01234567"), "a record outside the Log");
     }
 
+    #[test]
+    fn the_writer_makes_the_records_the_reader_completes_and_judges() {
+        for (mode, record, whole_form) in [
+            (Mode::Records, line(Mode::Records, "u", "deadbeef", "", "", "", ""), Whole::Records("deadbeef")),
+            (
+                Mode::ReviewFix,
+                line(Mode::ReviewFix, "u", "deadbeef", "321", "", "", "9:2"),
+                Whole::ReviewFix("deadbeef", Exemption::Named(Fix { review: 9, finding: 2 })),
+            ),
+            (
+                Mode::ReviewFix,
+                line(Mode::ReviewFix, "u", "deadbeef", "321 failure", "", "", "9:2"),
+                Whole::ReviewFix("deadbeef", Exemption::Named(Fix { review: 9, finding: 2 })),
+            ),
+            (
+                Mode::Counted,
+                line(Mode::Counted, "u", "deadbeef", "321", "2", "abcdef01", ""),
+                Whole::Counted("deadbeef"),
+            ),
+            (
+                Mode::Counted,
+                line(Mode::Counted, "u", "deadbeef", "321 failure", "2", "abcdef01", ""),
+                Whole::Counted("deadbeef"),
+            ),
+            (
+                Mode::Counted,
+                line(Mode::Counted, "u", "deadbeef", "none unfinished", "2", "abcdef01", ""),
+                Whole::Counted("deadbeef"),
+            ),
+        ] {
+            assert!(completes(&record, mode, "u", "deadbeef"), "{record}");
+            assert!(completed(&log_of(&[RESET, &record]), mode, "u", "deadbeef"), "{record}");
+            assert_eq!(whole(&record), Some(whole_form), "{record}");
+        }
+        assert_eq!(
+            line(Mode::Counted, "u", "deadbeef", "321", "2", "abcdef01", ""),
+            "drive: u merged deadbeef, CI 321; merge 2 of 3 since the review at abcdef01"
+        );
+        assert_eq!(
+            line(Mode::ReviewFix, "u", "deadbeef", "321", "", "", "64:1"),
+            "drive: u merged deadbeef, CI 321 (review-fix 64:1, not counted)"
+        );
+    }
+
     /// A unit may be called anything the writer takes: one that is the word the record is split on too.
     #[test]
     fn a_unit_named_as_a_delimiter_round_trips() {
         for unit in ["merged", "drive:"] {
             for (mode, count) in [(Mode::Records, 0), (Mode::ReviewFix, 0), (Mode::Counted, 1)] {
-                let record = line(mode, unit, "deadbeef", "321", &count.to_string(), "abcdef01");
-                let text = log_of(&[RESET, &record]);
-                assert_eq!(history(&text).map(|history| history.counted), Ok(count), "{unit} {mode:?} reads: {record}");
-                assert!(completed(&text, mode, unit, "deadbeef"), "{unit} {mode:?} completes: {record}");
+                let record = line(mode, unit, "deadbeef", "321", &count.to_string(), "abcdef01", "9:1");
+                assert!(completed(&log_of(&[RESET, &record]), mode, unit, "deadbeef"), "{unit} {mode:?}: {record}");
+                assert_eq!(whole(&record).map(Whole::commit), Some("deadbeef"), "{unit} {mode:?}: {record}");
             }
         }
-    }
-
-    #[test]
-    fn a_merge_that_is_not_logged_counts_one_more_and_is_refused_when_the_review_is_due() {
-        let counted = |count: u64| {
-            format!("drive: a merged 0123456{count}, CI 5; merge {count} of 3 since the review at abcdef01")
-        };
-        let (one, two, three) = (counted(1), counted(2), counted(3));
-        let done = line(Mode::Counted, "u", "deadbeef", "5", "3", "abcdef01");
-        let judged = |records: &[&str], mode| cadence(&log_of(records), mode, "u", "deadbeef");
-        assert_eq!(
-            judged(&[RESET, &one], Mode::Counted),
-            Ok(Cadence { logged: false, count: 2, review: "abcdef01".to_owned() })
-        );
-        let due = [RESET, &one, &two, &three];
-        let refused = judged(&due, Mode::Counted).unwrap_err();
-        assert!(refused.starts_with("3 of 3 merges since the review at abcdef01: perform the overarching review"));
-        assert_eq!(judged(&due, Mode::ReviewFix).map(|state| state.count), Ok(4), "a fix is no counted merge");
-        assert_eq!(judged(&due, Mode::Records).map(|state| state.logged), Ok(false));
-        assert_eq!(
-            judged(&[RESET, &one, &two, &done], Mode::Counted),
-            Ok(Cadence { logged: true, count: 3, review: "abcdef01".to_owned() }),
-            "a merge logged is finished, not refused"
-        );
-        let unreadable = judged(&[COUNTED_ONE], Mode::Counted).unwrap_err();
-        assert!(unreadable.starts_with("the project log is not readable; fix it, then run again: "), "{unreadable}");
-        assert!(judged(&[COUNTED_ONE], Mode::ReviewFix).is_err(), "a fix needs a readable log too");
     }
 
     #[test]
