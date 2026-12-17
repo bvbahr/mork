@@ -631,3 +631,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged bb2c2b38, CI 49975149640; merge 2 of 3 since the review at 05883d86
 - 2026-12-17 drive: flow 1c's CI rerun green (99 s of 105 drawn); doorway demo up; R128 spread sheet to the owner; review 62 fix round at astra
 - 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged c89bdba3 (records)
+- 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged d759c58b (records)
