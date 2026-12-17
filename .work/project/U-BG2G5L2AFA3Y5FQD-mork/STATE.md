@@ -621,3 +621,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-16 drive: U-BG2G5L2AFA3Y5FQD merged 8eb8745a, CI 49923882874 (review-fix, not counted)
 - 2026-12-16 drive: U-XFKJDTOISW6S4YUI merged 8b08620e (records)
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged f3b36838, CI 49939439510; merge 3 of 3 since the review at 5ab57e65
+- 2026-12-17 review 62 (5ab57e65..05883d86): 0 must, 6 should, no nits; report review-overarching-2026-12-17a.md on the shelf. Ladder: one navigation module merged (1a), 1b reviewed and next to merge, no new playable rung; daytime drawing headroom confirmed on the final scan; D-ZCXI4AUT53R6AEKI raised to structural; the count restarts here, merge 0 of 3 since the review at 05883d86
