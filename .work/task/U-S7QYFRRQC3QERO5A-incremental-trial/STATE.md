@@ -25,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Held on the owner: incremental-trial sheet (drive-calls/incremental-trial); plan at a47ea5a2+ on worktree-agent-a68a5e9ef1c2136d3, reviewed, verified, re-scoped once and reviewed again.
+Tolerances approved (see Log). The plan at a47ea5a2+ on worktree-agent-a68a5e9ef1c2136d3 merges as records, then the trial runs when the support slot frees (suite-provisions holds it).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,3 +41,4 @@ Held on the owner: incremental-trial sheet (drive-calls/incremental-trial); plan
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 phase initialize → execute
+- 2026-12-18 owner (drive-calls/incremental-trial, 2026-12-18): payoff net-cycle, timing fifteen (payoff 15 %, regression 15 %), disk reserve (25 % free, growth 5 %), cold-start in-cycle
