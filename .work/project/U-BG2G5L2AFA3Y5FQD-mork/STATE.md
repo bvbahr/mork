@@ -635,3 +635,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: main CI 49980582252 green on rerun (92 s of 105 drawn; the first, 120 s, runner noise); crowd-draw step 7 planned (d759c58b), its bound asked on drive-calls/2026-12-17-drawn-capacity; crowd-draw's final frame runs started
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 8a323114 (records)
 - 2026-12-17 drive: U-VIYWOGN7IFPCROXO merged 4ef42c6f, CI 50018170258; merge 3 of 3 since the review at 05883d86
+- 2026-12-17 drive: impaired-own-feel's bandwidth conditioner and BBR study on main (4ef42c6f, CI green on rerun 98 s of 105 drawn, the first run over at 119 s); review 63 launched at astra
