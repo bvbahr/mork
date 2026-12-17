@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -53,3 +53,5 @@ Held on the owner: integrate-shared-main sheet (drive-calls/integrate-shared-mai
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 phase initialize → execute
+- 2026-12-17 owner (sheet integrate-shared-main): agent2 works on branches and agent1 controls all merging; scrapped, D-KA5BQEXW4ECSEZCJ. Branch worktree-agent-a635b7eb655ea6e48 (9159e6c1) stays on origin, unmerged.
+- 2026-12-17 phase execute → finalize
