@@ -25,8 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held on the owner: incremental-trial sheet (drive-calls/incremental-trial); plan at a47ea5a2+ on worktree-agent-a68a5e9ef1c2136d3, reviewed, verified, re-scoped once and reviewed again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
