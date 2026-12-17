@@ -51,6 +51,7 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 
 ## Pending nits
 <!-- Review findings with no concrete cost, kept by the lead until the next overarching review takes them into its report and clears them (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment, nit-place). -->
+- low (astra, 2026-12-17): `tools/harness/src/report.rs` `parse_session_actors` accepts slot counts past u32 and a leading `+`, which `client/src/report.c` never prints; parse slots as u32, digits only.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle

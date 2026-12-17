@@ -76,6 +76,14 @@ pub struct FrozenMemory {
     pub resident_bytes: Option<u64>,
 }
 
+/// What the frozen session block holds for the drawn actors (`memory session actors:`,
+/// `client/src/report.c`): the table's slots and the bytes over a session of the same spec drawing none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionActors {
+    pub slots: u64,
+    pub bytes: u64,
+}
+
 /// `untimed gpu frames: <untimed> of <frames>` (`client/src/window_main.c`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UntimedGpu {
@@ -223,6 +231,7 @@ pub struct ClientReport {
     pub marks: BTreeMap<String, Option<u64>>,
     pub frozen_memory: BTreeMap<String, FrozenMemory>,
     pub memory: Option<Memory>,
+    pub session_actors: Option<SessionActors>,
     pub untimed_gpu: Option<UntimedGpu>,
     pub window: Option<WindowReport>,
     pub window_line: Option<String>,
@@ -426,6 +435,14 @@ pub fn parse_frozen_memory(line: &str) -> Option<(&str, FrozenMemory)> {
             resident_bytes: parse_bytes_or_unknown(resident_str).ok()?,
         },
     ))
+}
+
+/// Parses `memory session actors: <slots> slots, <bytes> bytes over a session of none`.
+pub fn parse_session_actors(line: &str) -> Option<SessionActors> {
+    let rest = line.strip_prefix("memory session actors: ")?;
+    let (slots, rest) = rest.split_once(" slots, ")?;
+    let bytes = rest.strip_suffix(" bytes over a session of none")?;
+    Some(SessionActors { slots: slots.parse().ok()?, bytes: bytes.parse().ok()? })
 }
 
 fn parse_bytes_or_unknown(said: &str) -> Result<Option<u64>, ()> {
@@ -644,6 +661,8 @@ impl ClientReport {
                 report.marks.insert(name.to_owned(), span);
             } else if line.starts_with("memory at exit: ") {
                 report.memory = Some(parse_memory_at_exit(line).ok_or_else(|| broken(line))?);
+            } else if line.starts_with("memory session actors: ") {
+                report.session_actors = Some(parse_session_actors(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("memory ") {
                 let (block, frozen) = parse_frozen_memory(line).ok_or_else(|| broken(line))?;
                 report.frozen_memory.insert(block.to_owned(), frozen);
@@ -716,6 +735,7 @@ mark launch-to-main: 4.500 ms
 mark launch-to-init: unknown, the system does not say when the process started
 memory process frozen: block 1024 bytes, footprints 1024 bytes, resident 4096 bytes
 memory ui frozen: block 512 bytes, footprints 1536 bytes, resident unknown
+memory session actors: 16 slots, 103296 bytes over a session of none
 shot: viewpoint near, 10 runs of 64 quads drawn, session held
 shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before, session ended
 shot: ui main
@@ -748,6 +768,7 @@ memory at exit: resident 123 bytes; gpu memory unknown
             report.frozen_memory["ui"],
             FrozenMemory { block_bytes: 512, footprints_bytes: 1536, resident_bytes: None }
         );
+        assert_eq!(report.session_actors, Some(SessionActors { slots: 16, bytes: 103_296 }));
         assert_eq!(
             report.shots,
             vec![
@@ -929,6 +950,9 @@ memory at exit: resident 123 bytes; gpu memory unknown
         for bad in [
             "memory process frozen: block 10 bytes",
             "memory bogus: 123",
+            "memory session actors: 16 slots",
+            "memory session actors: many slots, 10 bytes over a session of none",
+            "memory session actors: 16 slots, 10 bytes",
             "untimed gpu frames: 2",
             "shot: viewpoint near, session held",
             "shot: eyes, bad",
