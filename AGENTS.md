@@ -49,6 +49,7 @@ two copies of it that drift apart (owner, 2026-12-08).
   (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare, on the measuring host, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
+- light-test: a change to `.work/` only runs `dev-proc check`, as no check, analysis or test reads it and it starts no CI run (cadence, below)
 - build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)
 - measuring host: a quiet machine the agents do not develop on, named in the build host's `CLAUDE.local.md`, where the suite's measured run is taken and its time judged (D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4); the build host takes it there with `mise run suite-measure [commit]`, so that the run is of a commit, not of a working tree, and its judgement stays the suite's own, with the build host's config pointing `MORK_SUITE_HOST` at it (`scripts/suite-measure.sh`)
 - reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision; a dated measurement may keep the name of the machine it ran on. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it. A deploy runs alone in its checkout: no commit or local test there until its logs are back, as it builds in the checkout's build folder and stamps its commit (L-7AXGZLQWRJYLKZRV)
@@ -122,16 +123,13 @@ two copies of it that drift apart (owner, 2026-12-08).
   that same pass, as a blocked frontier otherwise leaves the drive only side work; unreceived feedback is never
   approval. The depth slot hardens and measures what the frontier and play have shown to matter, in the drive's usual
   pick order, limited by the pull rule
-- pull rule (owner, 2026-12-16): at most one slot does harness, CI, build, tooling or records work. It names the game
-  unit it unblocks; otherwise the work waits in the backlog. Work raised by any review or CI failure follows the same
-  rule, as both once let process work hold the drive while the milestone's rungs stayed unopened. There is no
-  standing exception: the owner overrides the cap explicitly when needed. A red run on main is not a defect by
+- pull rule (owner, 2026-12-16): dev-drive's cap on support work holds, as both review and CI work once held the
+  drive while the milestone's rungs stayed unopened. A red run on main is not a defect by
   itself; a confirmed failure on main that blocks game merges pauses that slot's work until it is fixed there, and
   never opens another slot (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). Each increment uses the
   smallest existing measured run that answers its performance question, under the standing deploy and validity
   rules; budget changes stay the owner's
-- reviews (owner, 2026-12-16): each review (unit, design or overarching) gets at most one fix round; its
-  verification checks the fixes and starts no further round. A defect left after it blocks the merge only if the
+- reviews (owner, 2026-12-16): dev-drive's end of a review holds for unit, design and overarching reviews alike. A defect left after it blocks the merge only if the
   merge would ship knowingly wrong behaviour or break an existing gate, and then stops the change for re-scoping;
   any other becomes a follow-up unit, pulled like any other work. The review is then addressed, the build, test and
   tracer-quality gates still applying (the owner, 2026-12-16, drive-calls/2026-12-16-goal-alignment). A correction a
