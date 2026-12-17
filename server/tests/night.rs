@@ -97,9 +97,20 @@ fn the_clients_sky_is_the_servers_at_every_tick(client: &mut ScriptedClient, che
 /// window and a few more, which only chooses which dusk is watched, so no host is judged by it.
 const DUSK_SPARE_TICKS: u64 = 10;
 
-/// Ticks in a game day of the test set.
-fn day_ticks() -> u64 {
-    u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day().game_time_factor()) * 1000)
+/// The dusks in a game day of the test set: its day is two halves alike, so that a dusk missed is a half
+/// day from the next.
+const DUSKS_PER_DAY: u64 = 2;
+
+/// Ticks from one dusk of the test set to the next, which the sky repeats at.
+fn cycle_ticks() -> u64 {
+    let day_ticks = u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day().game_time_factor()) * 1000);
+    let cycle = day_ticks / DUSKS_PER_DAY;
+    let looks = |tick| {
+        let sky = servers_sky(tick);
+        (sky.level_thousandths, sky.floor_thousandths, sky.sky_colour, sky.light_colour)
+    };
+    assert!((0..cycle).all(|tick| looks(tick) == looks(tick + cycle)), "the day's halves are alike");
+    cycle
 }
 
 /// The sky falls to the night's level exactly at the server tick the day says, never rising on the way,
@@ -113,19 +124,20 @@ fn night_falls_on_the_servers_clock(
 ) -> u64 {
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
-    // The first tick of a game day whose game time is the night phase's.
-    let day_ticks = day_ticks();
-    let night_in_day =
-        (0..day_ticks).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
-    // The world starts at the day's noon, where the sky begins to fall, and the server's clock repeats the
-    // day: the dusk watched is the next one the client can see whole from its start, which is today's
-    // when the client is set up in time and tomorrow's, waited for, when it is not, so that no join is too slow.
+    // The first tick of a cycle whose game time is the night phase's.
+    let cycle = cycle_ticks();
+    let night_in_cycle =
+        (0..cycle).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
+    // The world starts at noon, where the sky begins to fall, and the server's clock repeats the cycle: the
+    // dusk watched is the next one the client can see whole from its start, which is the current cycle's
+    // when the client is set up in time and the next's, waited for, when it is not, so that no join is too slow.
     assert!(servers_sky(0).level_thousandths > night_thousandths, "the day starts before night");
     let now = client.view().clock_tick;
-    let today = now / day_ticks * day_ticks;
-    let dusk = if now + WATCHED_TICKS + DUSK_SPARE_TICKS <= today + night_in_day { today } else { today + day_ticks };
+    let this = now / cycle * cycle;
+    let dusk = if now + WATCHED_TICKS + DUSK_SPARE_TICKS <= this + night_in_cycle { this } else { this + cycle };
+    println!("the client is set up at tick {now}: it watches the dusk of tick {dusk}, a cycle of {cycle} ticks");
     client.pump_until("the next dusk", |view| view.clock_tick >= dusk);
-    let nightfall = dusk + night_in_day;
+    let nightfall = dusk + night_in_cycle;
     let last = Cell::new(client.view().sky.level_thousandths);
     let check_sky = |view: &MorkView| {
         let (tick, level) = (view.clock_tick, view.sky.level_thousandths);
@@ -514,14 +526,14 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
 const YAW_EAST: u16 = 16_384;
 const YAW_WEST: u16 = 49_152;
 
-/// The ticks the sky is dark in the game day that starts at tick `day_start`, first and last.
+/// The ticks the sky is dark in the cycle that starts at tick `day_start`, first and last.
 fn dark_window(day_start: u64) -> (u64, u64) {
     let day = day();
     let seen_from = shared().actors().seen_from_level;
-    let day_ticks = day_ticks();
+    let cycle = cycle_ticks();
     let is_dark = |t| day.sky_at(u64::from(day.start_ms()), TICK_HZ, t).sim_levels().level < seen_from;
-    let first = (0..day_ticks).find(|&t| is_dark(t)).expect("dark window starts");
-    let last = (first..day_ticks).take_while(|&t| is_dark(t)).last().expect("dark window ends");
+    let first = (0..cycle).find(|&t| is_dark(t)).expect("dark window starts");
+    let last = (first..cycle).take_while(|&t| is_dark(t)).last().expect("dark window ends");
     (day_start + first, day_start + last)
 }
 
