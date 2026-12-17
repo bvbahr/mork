@@ -899,7 +899,6 @@ impl<'a> Crowd<'a> {
             .fold(0.0_f32, |far, offset| far.max(offset.abs()));
         let mut horde = Horde {
             hunters: Vec::with_capacity(count),
-            at: Vec::with_capacity(count),
             margin: stand + SPREAD_SLACK_M,
             cells: Vec::new(),
             barren: Vec::new(),
@@ -1026,7 +1025,6 @@ impl<'a> Crowd<'a> {
             return Err(refusal);
         }
         horde.hunters.push(spawned.handle);
-        horde.at.push(offset);
         Ok(())
     }
 
@@ -1050,6 +1048,17 @@ impl<'a> Crowd<'a> {
             }
         });
         let after = self.server.stats();
+        // Where each hunter stood at the hold's end, as the first client was last told, in metres from the centre.
+        let (_, told) = self.players[0].told_actors();
+        let ends: Vec<Option<[f32; 3]>> = horde
+            .hunters
+            .iter()
+            .map(|hunter| {
+                let word =
+                    told.iter().find(|(_, wire)| (wire.id, wire.incarnation) == (hunter.id, hunter.incarnation()));
+                word.map(|(_, wire)| horde.centre.to(&wire.state.position))
+            })
+            .collect();
         // The steady downlink is the busiest connection's once the horde is settled, not while it
         // arrives.
         match settled {
@@ -1074,7 +1083,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
-        horde.check_layout(name, (hunting, stalled, counted), checks);
+        horde.check_layout(name, (hunting, stalled, counted), &ends, checks);
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= client_ticks * (hunters + players), || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
@@ -1281,8 +1290,6 @@ struct HuntWindow {
 /// players keep among them.
 pub struct Horde {
     hunters: Vec<ActorHandle>,
-    /// Where each hunter stood when it was placed, in metres from `centre`.
-    at: Vec<[f32; 3]>,
     /// How far the farthest player stood from `centre` on any axis, and `SPREAD_SLACK_M`: what a
     /// spread horde keeps inside every client's interest.
     margin: f32,
@@ -1310,7 +1317,13 @@ impl Horde {
     /// figures, not its checks; what it must show is that each cell of the interest
     /// (`spread_cells`) either holds its hunter or is proven to have no ground to stand on, and that
     /// none that holds one is called barren.
-    fn check_layout(&self, name: &str, (hunting, stalled, counted): (u64, u64, u64), checks: &mut Checks) {
+    fn check_layout(
+        &self,
+        name: &str,
+        (hunting, stalled, counted): (u64, u64, u64),
+        ends: &[Option<[f32; 3]>],
+        checks: &mut Checks,
+    ) {
         let hunters = self.hunters.len() as u64;
         match self.layout {
             Layout::Concentrated => {
@@ -1325,7 +1338,11 @@ impl Horde {
                 });
             }
             Layout::Spread => {
-                let holds = |cell: &Cell| self.at.iter().any(|at| cell.holds(*at));
+                // Where the hunters stand at the hold's end, not where they were placed.
+                let holds = |cell: &Cell| ends.iter().flatten().any(|end| cell.holds(*end));
+                let unlocated = ends.iter().filter(|end| end.is_none()).count();
+                checks
+                    .check(name, unlocated == 0, || format!("{unlocated} hunters were not in the told set at the end"));
                 let uncovered = self.cells.iter().filter(|cell| !holds(cell)).count();
                 let squatted = self.barren.iter().filter(|barren| holds(&barren.cell)).count();
                 let accounted = self.cells.len() + self.barren.len() + self.failed.len();
@@ -1458,6 +1475,9 @@ struct Cell {
     /// The corner nearest the negative axes.
     min: [f32; 2],
     side: f32,
+    /// The columns the cell holds, x then z, as voxels from the midpoint's: first and one past the
+    /// last. Cut from edges the neighbouring cells share, so that the cells tile the square.
+    columns: [[i32; 2]; 2],
 }
 
 impl Cell {
@@ -1484,14 +1504,33 @@ impl Cell {
 fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
     let half = super::server_content().world.interest.horizontal_m as f32 - margin;
     let side_cells = (count as f32).sqrt().ceil() as usize;
-    let side = 2.0 * half / side_cells as f32;
-    let mut cells: Vec<Cell> = (0..side_cells * side_cells)
-        .map(|n| Cell { min: [-half + side * (n % side_cells) as f32, -half + side * (n / side_cells) as f32], side })
-        .collect();
-    let from_middle = |cell: &Cell| (cell.min[0] + side / 2.0).hypot(cell.min[1] + side / 2.0);
+    let mut cells = grid(half, side_cells);
+    let from_middle = |cell: &Cell| (cell.min[0] + cell.side / 2.0).hypot(cell.min[1] + cell.side / 2.0);
     cells.sort_by(|a, b| from_middle(b).total_cmp(&from_middle(a)));
     cells.truncate(count);
     cells
+}
+
+/// The columns of each cell of `grid(half, side_cells)`, for the test that they tile the square.
+pub fn grid_columns(half: f32, side_cells: usize) -> Vec<[[i32; 2]; 2]> {
+    grid(half, side_cells).iter().map(|cell| cell.columns).collect()
+}
+
+/// The `side_cells` squared cells that tile the square of `half` metres either way from the
+/// midpoint, row by row. A cell's columns lie between the rounded voxel edges of the grid lines it
+/// lies between, the same for the cell either side of a line, so that no column falls between
+/// two cells or into two.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few cells, voxels of a few hundred
+fn grid(half: f32, side_cells: usize) -> Vec<Cell> {
+    let side = 2.0 * half / side_cells as f32;
+    let line = |n: usize| -half + side * n as f32;
+    let edges: Vec<i32> = (0..=side_cells).map(|n| (line(n) / VOXEL_METRES).round() as i32).collect();
+    (0..side_cells * side_cells)
+        .map(|n| {
+            let (x, z) = (n % side_cells, n / side_cells);
+            Cell { min: [line(x), line(z)], side, columns: [[edges[x], edges[x + 1]], [edges[z], edges[z + 1]]] }
+        })
+        .collect()
 }
 
 /// A cell of a spread horde proven to have no ground to stand on, and the proof.
@@ -1520,15 +1559,13 @@ fn scan_ground(cell: Cell, centre: MorkPosition, vertical_m: f32, kind: u8) -> R
     let [centre_x, centre_y, centre_z] = centre.voxel();
     let reach = (vertical_m / VOXEL_METRES) as i32;
     let (low, high) = (centre_y - reach, centre_y + reach);
-    let voxels = |metres: f32| (metres / VOXEL_METRES).round() as i32;
-    let (first_x, first_z) = (centre_x + voxels(cell.min[0]), centre_z + voxels(cell.min[1]));
-    let width = voxels(cell.side);
+    let [[first_x, end_x], [first_z, end_z]] = cell.columns;
+    let (first_x, end_x, first_z, end_z) = (centre_x + first_x, centre_x + end_x, centre_z + first_z, centre_z + end_z);
     // The highest spot of each column, over the cell and the columns a box at its edge covers.
     let spread = reach_columns(&habitus);
-    let side = width + 2 * spread;
-    let mut tops = Vec::with_capacity(usize::try_from(side * side).expect("a cell has columns"));
-    for x in first_x - spread..first_x + width + spread {
-        for z in first_z - spread..first_z + width + spread {
+    let mut tops = Vec::new();
+    for x in first_x - spread..end_x + spread {
+        for z in first_z - spread..end_z + spread {
             let top = high.max(surface_height(seed, x, z) + SCAN_ABOVE_SURFACE);
             let solid: Vec<bool> = (low - 1..=top + room)
                 .map(|y| table.solid(block_at(&worldgen, seed, VoxelPos::new(x, y, z))))
@@ -1541,14 +1578,15 @@ fn scan_ground(cell: Cell, centre: MorkPosition, vertical_m: f32, kind: u8) -> R
     }
     let (mut spots, mut above, mut none, mut columns) = (Vec::new(), 0_usize, 0_usize, 0_usize);
     let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
-    for (x, z) in (first_x..first_x + width).flat_map(|x| (first_z..first_z + width).map(move |z| (x, z))) {
+    let row_length = end_z - first_z + 2 * spread;
+    for (x, z) in (first_x..end_x).flat_map(|x| (first_z..end_z).map(move |z| (x, z))) {
         columns += 1;
         // A mob is stood on the highest of the columns its box covers: the footprint about (x, z).
         let footprint = (-spread..=spread).flat_map(|dx| (-spread..=spread).map(move |dz| (dx, dz)));
         let feet = footprint
             .filter_map(|(dx, dz)| {
                 let (column, row) = (x - first_x + spread + dx, z - first_z + spread + dz);
-                tops[usize::try_from(column * side + row).expect("a column of the scan")]
+                tops[usize::try_from(column * row_length + row).expect("a column of the scan")]
             })
             .max();
         let Some(feet) = feet else {
