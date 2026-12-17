@@ -206,9 +206,9 @@ the owner's.
     may stop at a wall and give up (B-4OPG7C7TW2V3CIVT).
   - Evidence: the tests; the owner plays it with 4b's course, or sooner if a play is already due.
 
-- [ ] 2. **Whole-block staircases.** Courses up and down a staircase of whole-block steps that turns away from the
+- [x] 2. **Whole-block staircases.** Courses up and down a staircase of whole-block steps that turns away from the
   player, and the drop limit (a pursuer does not route off a drop past it). Tests: Arena courses with navigator and
-  steerer.
+  steerer (`sim/staircase.rs`; the graph already admitted these edges, so the step is the courses).
   Evidence: the tests.
 - [ ] 3a. **Stair blocks in content and movement, behind the gate.**
   - First, the geometry and quad contracts, agreed with slice/ramps before either side implements its part (DESIGN

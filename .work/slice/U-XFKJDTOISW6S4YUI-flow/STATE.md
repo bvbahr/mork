@@ -85,7 +85,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built (Evidence): review it, then the owner plays hearing on the demo-doorway set (its step and radius values are starting values). Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
+The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built (Evidence): review it, then the owner plays hearing on the demo-doorway set (its step and radius values are starting values). Step 2 (whole-block staircases) is built: its courses are in Evidence; stair blocks (3a to 3c) are next. Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -302,6 +302,34 @@ budget, and the course is staged as the README's manual says.
   - Beside them: the radius at +/- 1 cm, sight over hearing, a hunter ignoring a nearer stranger's noise, ties by the
     lower actor id, and the same each run; the manual (README, the doorway) describes the warmed-ground wake.
 
+- Step 2, whole-block staircases (`server/src/sim/staircase.rs`, three Arena tests at the pursuit tests' `QUICK`
+  budget, which isolates routing from the first route's latency; no code but the courses was needed). The layout is
+  in the module's doc: a tower of four columns by four, a parapet two blocks above its west column, a staircase two
+  voxels wide climbing north on its east face and turning west onto it, a strip, a wall two thick and four high with
+  a four-wide gap, the ground place beyond. Sight is staged for real (review of step 2): the parapet's upper blocks
+  and a window in the wall are glass, the pursuer sees the player and holds them until its first route is adopted
+  (12 ticks, the same for each control), the glass is made stone, and the first unseen tick is asserted (target the
+  player, place where it saw them, count 1); nothing writes what it remembers. Each course is timed from that tick.
+  Each course's route length L is a hand polyline in the test from where the pursuer stands then, its points a body's
+  half width (0.7 voxel) clear of each corner (not read from navigation); the bound is 1.5 L / 3.0 m/s + 2 s and the
+  course runs for `give_up_s` (150 ticks), so arrival is asserted within both, with sight regained before the memory
+  expires. Ticks from the first unseen tick, at 30 Hz:
+  - up (tower four blocks, L 6.45 m, bound 156.7): navigator regains sight at 14 at the tower's south-west corner
+    (-2.3, 2.2) and arrives at 50, by the staircase to 2.0 m; steerer stalls at the tower's wall on the ground,
+    never regains sight; control, the same course with no staircase and its field built and adopted: navigator never
+    leaves the ground, never arrives; the same ticks twice;
+  - down (tower four blocks, L 10.24 m, bound 213.6): navigator leaves the tower into the staircase's footprint at
+    (2.5, 2.7) (a step two blocks down is within the drop limit, so the top step is not the only way on), regains
+    sight at 66 at the gap (-4.5, 3.5), arrives at 85; steerer stays on the tower at the parapet, never regains
+    sight; the same ticks twice;
+  - the drop limit: a tower of three blocks (1.5 m, no staircase, L 6.81 m, bound 162.2): navigator leaves the tower
+    by its south edge at (0.5, 2.6), regains sight at 46 at the gap (-4.4, 3.5), arrives at 66, steerer stalls at the
+    parapet; the control, four blocks (2.0 m, past the limit) with no staircase: its field was built and adopted, and
+    over the 148 ticks it never goes below the tower's top (lowest 2.0 m), never regains sight, never arrives.
+  The parapet is there because steering straight west would walk a pursuer off the tower, and a navigator with no
+  route would then be routed from the ground: a drop is only measured where nothing else takes the pursuer off.
+  Gate: check, analysis and test pass; the suite time is in the log; the three tests run in 0.3 s together.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -319,6 +347,7 @@ budget, and the course is staged as the README's manual says.
 - [ ] learning: `movement::Collider` is now public (and `SKIN`), so that whatever plans a move asks the box the step collides with
 - [ ] perf: 1a done: graph builds and field relaxation are counted in work units (one per column scanned, per transition tested, per direction's predecessors read) and resume under any budget; the footprint at the demo defaults is measured above; nothing is timed. Not done: time per unit, the budget's setting from content, the allocation test (1b), regions.
 
+- [ ] backlog: nav's movement proof (`nav/tests/proof.rs`, the staircase fixtures) climbs straight flights only towards +x, and its turning staircase is three voxels wide; the other three facings of a straight flight, up and down, and a turning one two voxels wide are not walked by `movement::step` edge by edge (step 2's Arena courses climb north and turn west, two wide, but prove arrival, not each edge)
 - [x] backlog: recorded as B-IZCKTFB64LTVZQRD, with first-route latency, route-less steering and residency stalls told apart; cold-start pursuit as B-4OPG7C7TW2V3CIVT (the direction review, 2026-12-17). Horde scale gate: hunt32 and hunt128 tick p99 stay over the 8 ms budget (17663/24319 us in the pricing run, 16895/20735 in 1b's, 13951/15871 at told's baseline); find where the tick time goes (the fix round's run has the nav stage's own p99 at 13 ms in hunt128, and its mean CPU per charged unit at about 490 ns there against about 120 ns in the graph-heavy one-hunter phase, so the weights may be off; a per-tick split of the stages is not taken yet), a first-route tick figure, which positions lose residency (hunt128 stalled 2674 mob-ticks, against 0 in 1b's run) and keep `mob_stalled` apart from route-less steering; a performance follow-up under the horde milestone's scale gate
 
 ## Log
@@ -350,3 +379,5 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 the plan review of 1d (astra) taken: staging by real sight with the turn to unseen asserted, reroutes held to field work (`graph_units` flat, goals in staged boxes), the manual's waking line following the course that passes, residency stalls given per phase and run
 - 2026-12-17 step 1d built: hearing (noises, re-acquire, wake), its courses and the manual; gate passes
 - 2026-12-17 1d review (astra) taken: the waking course walks out of earshot on foot, the tie run reverses the seats, the manual claims no arrival after a build, the cost reads as built; gate passes
+- 2026-12-17 step 2 built: Arena courses up and down a turning whole-block staircase and the drop limit, navigator against steerer and controls (`sim/staircase.rs`); the graph needed no change
+- 2026-12-17 step 2 review (astra) taken: sight staged by glass made stone with the first unseen tick asserted and regained sight recorded, refusal shown by the lowest height and a field built and adopted, descent through the staircase's footprint, hand routes kept a body's half width from each corner, the proof's coverage gap in Harvest; gate passes, suite 105 s of 151 s (unmeasured)

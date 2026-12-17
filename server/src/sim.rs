@@ -1812,6 +1812,9 @@ mod pursuit;
 mod restart;
 
 #[cfg(test)]
+mod staircase;
+
+#[cfg(test)]
 mod tests {
     use std::pin::pin;
     use std::task::{Context, Poll, Waker};

@@ -7,8 +7,8 @@ use super::*;
 use crate::block::test_block as block;
 use crate::nav::{GRAPH_UNIT, edit_region};
 
-const NAVIGATOR: &str = "mork.test:navigator";
-const STEERER: &str = "mork.test:steerer";
+pub(super) const NAVIGATOR: &str = "mork.test:navigator";
+pub(super) const STEERER: &str = "mork.test:steerer";
 
 /// Budgets, in work units a tick, that make a build last some ticks: a graph's edge test costs `GRAPH_UNIT`, so
 /// each is the edge tests a tick it allows (about 300, 1500 and 150) times that.
@@ -16,7 +16,7 @@ const SLOW: u32 = 300 * GRAPH_UNIT;
 const MEDIUM: u32 = 1500 * GRAPH_UNIT;
 const SLOWER: u32 = 150 * GRAPH_UNIT;
 /// A budget that builds a course's graphs well within what a mob remembers, which the content's does not.
-const QUICK: u32 = 2000 * GRAPH_UNIT;
+pub(super) const QUICK: u32 = 2000 * GRAPH_UNIT;
 /// The ticks a course at the content's budget waits for its first route, which takes some hundreds.
 const SHIPPED_ROUTE_TICKS: u64 = 700;
 
@@ -38,14 +38,14 @@ fn remember(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 
 }
 
 /// The place standing on the floor of the voxel `at` from the arena's centre, `at[1]` over its floor.
-fn standing_voxel(arena: &Arena, at: [i32; 3]) -> MorkPosition {
+pub(super) fn standing_voxel(arena: &Arena, at: [i32; 3]) -> MorkPosition {
     MorkPosition::of_voxel_centre([arena.centre.0 + at[0], arena.floor_y + at[1], arena.centre.1 + at[2]])
         .moved([0.0, 1e-3 - VOXEL_METRES / 2.0, 0.0])
         .expect("in world")
 }
 
 /// Makes `mob` remember `player` at the voxel `at` (from the arena's centre, `at[1]` over its floor).
-fn remember_at(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 3]) -> MorkPosition {
+pub(super) fn remember_at(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 3]) -> MorkPosition {
     let place = standing_voxel(arena, at);
     arena.sim.mobs.get_mut(mob).expect("mob").target =
         Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
@@ -76,7 +76,7 @@ fn wall_with_a_gap(arena: &mut Arena, at: i32, gap: std::ops::RangeInclusive<i32
 }
 
 /// Turns `mob` to face `place`, as sight needs of a kind that sees ahead only.
-fn face(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition) {
+pub(super) fn face(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition) {
     let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
     state.yaw = steer_towards(&state.position, place, 0.0, false, state.yaw).yaw;
 }
