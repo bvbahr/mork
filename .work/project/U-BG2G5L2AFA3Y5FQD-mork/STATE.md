@@ -644,3 +644,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: four sheets answered; BBR with the tick first now the default, CI hold 125 s, conditioner exception D-5GE36AMQMQJWMP4R (4f51bbcb); flow's direction review run, 1d next; coders on crowd-draw step 7 (a-refuse) and told 6a (load-only)
 - 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged c6799f23, CI 50060661586 (review-fix, not counted)
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 082ee29b, CI 50069770507 (review-fix, not counted)
+- 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 650759df, CI 50074937222 (review-fix, not counted)
