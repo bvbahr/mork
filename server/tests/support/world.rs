@@ -73,9 +73,12 @@ const HORDE_VERTICAL_M: f32 = 16.0;
 const HORDE_PLACES_PER_HUNTER: usize = 4;
 const HORDE_STRIDE: usize = 7;
 /// A spread horde stands out to the server's interest less `SPREAD_MARGIN_M`, horizontally and
-/// vertically: the paced crowd's few metres, and the spread of the crowd, to spare. The ground it
-/// stands on is steep, so more of the places it tries are sent away again.
-const SPREAD_MARGIN_M: f32 = 8.0;
+/// vertically. Each player is up to a pace's leg (about 5 m) from where the crowd gathered, and the
+/// midpoint the horde is placed about is the middle of the extent they stand over, so a client's
+/// interest reaches the horde's far side by two legs less than the ring says, and by more up or down
+/// a slope; the margin holds every hunter inside every client's interest through the pace. The
+/// ground is steep, so more of the places a spread horde tries are sent away again.
+const SPREAD_MARGIN_M: f32 = 16.0;
 const SPREAD_PLACES_PER_HUNTER: usize = 8;
 /// The hunters the horde phases raise, in order: the hunt of thirty-two, then of a horde.
 pub const HORDES: [usize; 2] = [32, 128];
