@@ -654,3 +654,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 review 64 (a8d7bdb2..660be4d7): 2 must, 6 should, 1 nit; report review-overarching-2026-12-17c.md on the shelf. Musts: a rejoining character's first step is heard as a landing; the integrate record lets red integrations and a wrong review-fix drop out of the count. Ladder: three increments, no whole rung; stairs and D128 stay on the frontier; the count restarts here, merge 0 of 3 since the review at 660be4d7
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged 9d450b1f, CI 50085914210; merge 1 of 3 since the review at 660be4d7
 - 2026-12-17 drive: U-O6ZRFZEWIYDI3LLB merged f5190562, CI 50089955164; merge 2 of 3 since the review at 660be4d7
+- 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged b5e14807, CI 50094078626 (review-fix, not counted)
