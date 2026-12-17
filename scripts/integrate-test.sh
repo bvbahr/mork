@@ -340,15 +340,20 @@ ends_whole records 1
 # --- a review fix: CI and the review and finding it repairs named, not counted, and allowed when the
 # review is due
 fixture fix three
-# The other session logged the merge itself, on top of it, while CI ran: the run takes that in, finds the
-# merge logged by what it has now, writes no second record and commits and pushes nothing of its own.
+# The other session logged the merge itself, red, on top of it, while CI ran: the run takes that in before it
+# prunes anything, keeps the branch, writes no second record, commits and pushes nothing of its own, and fails.
 other_session fix .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md -in-run \
-    "- 2026-12-16 drive: u merged $(head_of fix | cut -c1-8), CI 321 (review-fix 9:1, not counted)"
+    "- 2026-12-16 drive: u merged $(head_of fix | cut -c1-8), CI 321 failure (review-fix 9:1, not counted)"
 run fix u task/x --review-fix 9:1
-ends_whole fix 1
+[[ $status != 0 && $output == *"did not end green"* ]] || fail "fix: a red record of the other session did not stop it: $output"
+[ "$(origin_main fix)" = "$(head_of fix)" ] || fail "fix: main is not origin's"
+[ "$(git -C "$work/fix/repo" status --porcelain --untracked-files=all | wc -l)" = 0 ] || fail "fix: the checkout is not clean"
 [ "$(calls fix 'dp ')" = 0 ] || fail "fix: it wrote a record beside the one origin has"
 [ "$(git -C "$work/fix/repo" log -1 --format=%s)" = "the other session: .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md" ] || fail "fix: main is not the other session's commit"
-[[ $(log_of fix) == *", CI 321 (review-fix 9:1, not counted)"* ]] || fail "fix: log line wrong: $(log_of fix)"
+branch_in fix repo || fail "fix: the branch of a red merge was pruned"
+git -C "$work/fix/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/null || fail "fix: the remote branch of a red merge was pruned"
+[ "$(calls fix 'mise run prune-builds')" = 0 ] || fail "fix: it pruned builds after a red record"
+[[ $(log_of fix) == *", CI 321 failure (review-fix 9:1, not counted)"* ]] || fail "fix: log line wrong: $(log_of fix)"
 [[ $output != *"REVIEW DUE"* ]] || fail "fix: it said the review is due"
 # An exemption that names no review and finding, or a review the log has no record of, is refused before
 # anything is written: it would otherwise let a counted merge drop out of the review's count.
@@ -364,8 +369,13 @@ refused_early unnamed "review 9 has 3 findings, not 999" u task/x --review-fix 9
 
 # --- the third counted merge says the review is due; a fourth is refused
 fixture due two
+# The other session logged the merge itself, green, while CI ran: it is taken in, not logged twice.
+other_session due .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md -in-run \
+    "- 2026-12-16 drive: u merged $(head_of due | cut -c1-8), CI 321; merge 3 of 3 since the review at $review"
 run due u task/x
 ends_whole due 1
+[ "$(calls due 'dp ')" = 0 ] || fail "due: it wrote a record beside the one origin has"
+! branch_in due repo || fail "due: the branch of a green merge is kept"
 [[ $output == *"REVIEW DUE"* ]] || fail "due: it did not say the review is due: $output"
 fixture three three
 refused_early three "perform the overarching review" u task/x
@@ -421,6 +431,10 @@ git_in "$work/ahead/repo" commit --quiet -m "later"
 later=$(head_of ahead)
 git_in "$work/ahead/repo" push --quiet origin HEAD:refs/heads/main
 git_in "$work/ahead/repo" reset --quiet --hard HEAD~1
+# A replacement ref in the checkout that makes that code commit look like a commit that changes nothing is
+# not looked at: it is refused all the same.
+git_in "$work/ahead/repo" replace "$later" "$(git -C "$work/ahead/repo" commit-tree -p HEAD -m later 'HEAD^{tree}')"
+[ "$(git -C "$work/ahead/repo" diff --name-only "$later^" "$later")" = "" ] || fail "ahead: the replacement does not hide the change"
 refused_early ahead "by commit ${later:0:8}, which changes later.txt" u task/x
 
 # --- recovery: a failed sizes, then a red CI run, then the run again with the tip unmoved

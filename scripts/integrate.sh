@@ -45,6 +45,9 @@ shopt -s inherit_errexit
 # the commit wrote.
 # shellcheck disable=SC2046 # the variables' names are words
 unset $(git rev-parse --local-env-vars)
+# And no replacement ref (refs/replace) of this repository: it would change the parents and the changes
+# every ancestry and records read here is made of.
+export GIT_NO_REPLACE_OBJECTS=1
 
 # The repository whose Actions run ci.yml (AGENTS.md, Drive, ci).
 ci_repository=bvbahr/mork
@@ -219,25 +222,35 @@ assert_origin() {
     read_origin
     [ "$origin_state" != behind ] || die "origin's main is $remote_main, behind the $short this run pushed: nothing more is done"
 }
-# adopt_origin: records came on top of the merge. Main moves to origin's, only if it is still where this
-# run left it and its checkout has no change of another's (the ref is swapped against the expected one),
-# and the log, as origin's has it now, is read again: a completion of the merge in it is the other
-# session's (elsewhere), else the record this run wrote already (its own log commit, which is only that
-# record, or the uncommitted record) is written again from the saved line, so that the log commit goes on
-# top of what origin has and pushes nothing else. The run's integration commit is noted against the new
-# HEAD, as a run that stops now is run again at a HEAD that names none.
-elsewhere=no
+# adopt_origin: records came on top of the merge. Main moves to origin's by one git operation, which moves
+# the ref, the index and the tree together and refuses a checkout that has changes of another's, after
+# the checkout is asserted to be as this run left it: a fast-forward, or, for this run's own log commit
+# (which is only the record, the harness has proved) that origin's main does not hold, a `reset --keep`,
+# the one place a commit is dropped. Main is then origin's, or is as it was, so a run again finds one of
+# the two (the note below tells the run again which merge it is of in the new one). The log, as origin's has
+# it now, is read again: a completion of the merge in it is the other session's (elsewhere, and red when its
+# CI was), else the record this run wrote already (its own log commit, or the uncommitted record) is
+# written again from the saved line, so that the log commit goes on top of what origin has and pushes
+# nothing else. Once for each main origin has had.
+elsewhere=no adopted_at=""
 adopt_origin() {
     local rewrite=no fresh
+    [ "$adopted_at" != "$remote_main" ] || return 0
     assert_checkout "$head"
     read_tree
     [ -z "$log_commit" ] && [ "$tree" != pending ] || rewrite=yes
     mkdir -p "$out/integrate/adopted"
     printf '%s\n' "$integration" > "$out/integrate/adopted/$remote_main"
     [ "$tree" != pending ] || git restore --source=HEAD --staged --worktree -- "$project_state"
-    git update-ref -m "integrate: take in origin's records" refs/heads/main "$remote_main" "$head"
-    git read-tree -m -u "$head" "$remote_main"
-    head=$remote_main log_commit=""
+    if [ "$remote_main" != "$head" ]; then
+        if [ -n "$log_commit" ]; then
+            git reset --quiet --keep "$remote_main"
+        else
+            git merge --quiet --ff-only "$remote_main"
+        fi
+        [ "$(git rev-parse HEAD)" = "$remote_main" ] || die "main is not origin's $remote_main after taking in its records: nothing more is done"
+    fi
+    head=$remote_main log_commit="" adopted_at=$remote_main
     fresh=$(harness integrate cadence "$project_state" "$mode" "$unit" "$integration" "$review_fix")
     read -r logged count review <<< "$fresh"
     case $logged in
@@ -294,6 +307,11 @@ fi
 # ---- 3. prune the branch, 4. prune builds: not after a red run, whose branch the repair may start from
 assert_checkout "$head"
 assert_origin
+# The other session's records are taken in before the branch is pruned: a completion of the merge among them
+# may be red, whose branch the repair starts from.
+if [ "$origin_state" = ahead ]; then
+    adopt_origin
+fi
 if [ "$red" = no ]; then
     prune_branch
     mise run prune-builds --remove

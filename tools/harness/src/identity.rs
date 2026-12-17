@@ -20,6 +20,9 @@ pub fn git(root: &Path) -> Command {
     for name in local_env_vars() {
         command.env_remove(name);
     }
+    // A replacement ref of the checkout's own repository (`refs/replace`) would change what a commit's
+    // parents and tree are to every read here, so none is looked at.
+    command.env("GIT_NO_REPLACE_OBJECTS", "1");
     command
 }
 
