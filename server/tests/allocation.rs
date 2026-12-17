@@ -211,10 +211,26 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], steps: &mut [u64],
         }
     }
     let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    pump_ticks(clients, SPAN_TICKS, |player, client| {
+    // A mob that hears, standing idle with no target and facing directly away (towards -x, behind them) from
+    // the walkers when their steps begin, so sight cannot take it before hearing does: one kept from an earlier
+    // span would have woken once and then hunted by sight or given up out of earshot, and whether a later span
+    // heard anything would ride the host's speed. It stays until this span has heard a noise, whatever the speed.
+    let [mx, _, mz] = from[0].voxel();
+    let listener_kind = support::shared().actors().kind_number("mork.test:steerer").expect("steerer kind");
+    let listener = server.spawn_mob(listener_kind, mx - 4, mz, -90.0).expect("listener spawns").handle;
+    let heard_before = server.stats().noises_heard;
+    let mut walk = |player: usize, client: &mut ScriptedClient| {
         steps[player] += u64::from(keep_walking(client, steps[player]));
         floor = floor.min(group_live_bytes(Group::Network));
-    });
+    };
+    pump_ticks(clients, SPAN_TICKS, &mut walk);
+    // The span's ticks may pass before its steps do; the walk goes on until the listener has heard one.
+    let guard = HangGuard::start();
+    while server.stats().noises_heard == heard_before {
+        guard.check("the listener to hear the walkers' steps");
+        pump_ticks(clients, 1, &mut walk);
+    }
+    server.despawn_mob(listener).expect("listener despawns");
     let walked = clients
         .iter_mut()
         .zip(&from)
@@ -737,9 +753,6 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let [mx, _, mz] = clients[0].player().position.voxel();
     let hunter_kind = support::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
     let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
-    // And one that hears, which the walking players' steps are made within earshot of.
-    let listener_kind = support::shared().actors().kind_number("mork.test:steerer").expect("steerer kind");
-    let listener = server.spawn_mob(listener_kind, mx - 4, mz, 180.0).expect("listener spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
     pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
@@ -755,7 +768,6 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
         .map(|x| play_span(&server, &mut clients, &mut steps, x))
         .collect();
     server.despawn_mob(hunter).expect("warm-up hunter despawns");
-    server.despawn_mob(listener).expect("listener despawns");
     // The capacity sum assumes the aim ring overlaps neither the walk nor spawn; only a disjoint ring proves it.
     let aim = hold_aim(&mut clients[0], [-4, 0, -6]);
     assert_eq!(aim.len(), 3);
