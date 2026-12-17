@@ -88,6 +88,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - told tracer (step 5, 8ebe72a6) passed the owner's play on the clean and impaired demo servers; the stop counters are in told's Evidence; tracer note tracer-told.md.
+- demo at bc4c1f70, stopped 2026-12-17 after 7.5 h for the update to main: the clean :7777 had no sessions; the impaired :7778 (demo-horde, 50 ms, 20 permille) had 3 sessions, all ended clean: actors in interest 3585428, told 3585395, untold 33, shed 0; inputs late 749, refused 0; want pushbacks 307; steps stalled 6; link dropped 1819 of 89155 datagrams sent; peak send 370 kbit/s
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
