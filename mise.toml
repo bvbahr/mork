@@ -61,5 +61,6 @@ TEST_OTHERS_PERCENT = "7"
 # once the host is quiet (tools/harness/src/wait.rs).
 TEST_QUIET_WAIT_SECONDS = "3600"
 # The suite's on CI, which runs the software-drawn steps but leaves them out of this, as a runner's
-# speed swings them most (test.sh).
-CI_TEST_BUDGET_SECONDS = "105"
+# speed swings them most (test.sh). Above the slowest runner run seen (119 s, a time-only overrun that passed at 98 s on
+# rerun), so runner noise alone does not fail CI; the measured 151 s run catches smaller growth (owner, 2026-12-17).
+CI_TEST_BUDGET_SECONDS = "125"

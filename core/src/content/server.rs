@@ -186,7 +186,7 @@ pub enum CongestionControl {
     Bbr,
 }
 
-/// How the server sends what it tells each tick, for trials of the link's feel (task impaired-own-feel).
+/// How the server sends what it tells each tick.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerSendingContent {
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn the_server_sends_by_cubic_with_the_tick_with_the_rest_unless_content_trials_otherwise() {
+    fn the_server_sends_by_bbr_with_the_tick_first_unless_content_says_otherwise() {
         let fine = world(8, 64, 4, 1000);
         let sending = |sending: &str| {
             let json = format!(
@@ -863,7 +863,7 @@ mod tests {
         assert!(sending(r#""sending": {"congestion": "reno", "tick_first": false}"#).is_err(), "no controller unnamed");
         assert!(sending(r#""sending": {"congestion": "bbr"}"#).is_err(), "both are named");
         let base = ServerContent::load(&base()).expect("the base server content loads");
-        assert_eq!((base.sending.congestion, base.sending.tick_first), (CongestionControl::Cubic, false));
+        assert_eq!((base.sending.congestion, base.sending.tick_first), (CongestionControl::Bbr, true));
     }
 
     #[test]

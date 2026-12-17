@@ -85,15 +85,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-1b is built on the owner's ruling of the body (drive-calls/2026-12-16-flow-body, body-for-doorways =
-keep-real-body): zombie_1 keeps its 0.7 m box and the anchors are voxel corners (DESIGN.md and PLAN.md revised; the
-variable off-centre anchors are Alternatives' fallback, taken up only if a proof finds a route that only they admit).
-1b is merged and its scenario-world run is in Evidence: it breaks `world.tick` as told's baseline did, by more at
-hunt32 and hunt128 and newly at the one-hunter phase's p99; pricing a graph step cut the one-hunter p99 back
-under the budget, hunt32 and hunt128 stay over it (Evidence). 1c, the tracer's demo, is built on a seed that has a
-door to walk to (`demo-doorway`, Evidence): what is left of it is the owner's play on the clean and the impaired
-demo servers. The hunt32 and hunt128 scale prerequisite lives in the scale follow-up (Harvest), not here.
-Hearing, to re-acquire and to wake, is 1d, after the tracer's play.
+1c passed: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). The post-tracer direction review (astra, horde/direction-flow.md) says start 1d with two changes: stage route readiness for re-acquisition and for waking (PLAN 1d's courses), keep the perception clocks and controls, and keep cold-start pursuit and scale as named follow-ups; its record corrections (tracer-flow.md, the ladder, this STATE) go with 1d's planning pass. Next: an Opus pass revises 1d's plan and records, then a coder builds 1d.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -324,3 +316,4 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 the owner answered drive-calls/2026-12-16-flow-body: body-for-doorways keep-real-body (corner anchors, now in 1b's scope); wording-woken as 'sensed a player ... where it last sensed them'; and no time estimates to the owner, relative effort between choices where it helps
 - 2026-12-17 1c fix round (review 63): a graph step paid in full before it runs, the doorway course proved at the shipped budget against a steerer, price evidence over held chunks, the nav stage timed and graph and field work split in the scenario-world report, horde regression not claimed fixed (Harvest)
 - 2026-12-17 1c fix round's scenario-world run taken (6b24830d): hunt back under budget, hunt32 and hunt128 over it; nav stage 13 ms of hunt128's 23 ms p99, a field unit about four times the price test's; Harvest names the follow-up
+- 2026-12-17 2026-12-17 owner: doorway-play = credible; direction review run (horde/direction-flow.md): start 1d with staged route readiness

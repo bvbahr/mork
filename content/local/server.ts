@@ -66,11 +66,12 @@ export default {
     spawn_spacing_voxels: 32,
     keep_character_after_s: 600,
   },
-  // How the server sends: a trial of the link's feel sets the controller to 'bbr' (experimental in quinn) and sends the
-  // tick's number first (`horde-tick-bbr.content.ts`).
+  // How the server sends: BBR (experimental in quinn) with the tick's number first. In the impaired-link trials it
+  // updated the game clock more smoothly and joined a slow link within the timeout where cubic did not, at the cost of
+  // rarer, longer gaps on a shared link (owner, 2026-12-17, bbr-default = bbr-now).
   sending: {
-    congestion: 'cubic',
-    tick_first: false,
+    congestion: 'bbr',
+    tick_first: true,
   },
   // A server is built on before a game is played on it: whoever joins may fly.
   devtools: {
