@@ -1573,8 +1573,7 @@ fn scan_ground(cell: Cell, centre: MorkPosition, vertical_m: f32, kind: u8) -> R
     };
     Err(format!(
         "of its {columns} columns, {above} have their highest standing spot above the interest's {vertical_m:.0} m and {none} \
-         have none at or over {:.0} m below the crowd; the spots found lie {found}",
-        vertical_m
+         have none at or over {vertical_m:.0} m below the crowd; the spots found lie {found}"
     ))
 }
 
