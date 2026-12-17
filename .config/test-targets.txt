@@ -7,7 +7,7 @@
 
 # 1.5 × their times in the prototype's CI run (48662373495, 2026-12-10), crowd 28.0 s and viewer 13.2 s,
 # run one at a time.
-mork-server::world crowd 42.0
+# mork-server::world crowd 42.0  (ignored: see ope_0401)
 mork-server::world viewer 19.8
 
 # The impaired walk scenario grew when two-player predicted building accreted onto it; pinned at

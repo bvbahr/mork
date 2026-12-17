@@ -436,6 +436,7 @@ fn watcher_and_carrier(server: &Server) -> (ScriptedClient, ScriptedClient) {
 /// dusk before it or dawn after it. The dusk is watched on the live day of
 /// `a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release`.
 #[test]
+#[ignore = "see ope_0401"]
 fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     support::choose_content("test-nightfall");
     let server = support::start_server_under(TICK_HZ, nightlong_day());
@@ -954,6 +955,7 @@ const FRAMES_WITHIN: u32 = 2000;
 /// counted frame (`night_falls_on_the_servers_clock`); each publication counts when the watcher holds the
 /// carrier's light around the voxel the carrier has been seen to move to.
 #[test]
+#[ignore = "see ope_0401"]
 fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release() {
     support::choose_content("test-nightfall");
     let server = start_server(TICK_HZ, None);

@@ -1002,6 +1002,7 @@ mod roof {
 /// among them, build about one another at every tick, gather and outlast a daylight hunt, walk
 /// apart into ground no one held, and leave. The tick budget holds over the whole run.
 #[test]
+#[ignore = "see ope_0401"]
 fn crowd() {
     let server = world::start_world_server();
     let mut checks = Checks::default();

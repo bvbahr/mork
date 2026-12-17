@@ -44,12 +44,13 @@ path = "junit.xml"
 # the viewer's join, meshing its whole view distance, took four times as long on CI's runner beside
 # the crowd's eight clients meshing theirs, which made the pair longer than the two in a row. Each is
 # a whole world's phases, so it is ended at five minutes, not two. Their output is kept in the junit,
-# passed too, for the phases' seconds `harness suite-times` shows.
+# passed too, for the phases' seconds `harness suite-times` shows. `crowd` is out of the group while
+# it is ignored (see ope_0401), as the group names the pinned world tests.
 [test-groups]
 world = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "binary_id(mork-server::world) & (test(=crowd) | test(=viewer))"
+filter = "binary_id(mork-server::world) & test(=viewer)"
 priority = 20
 test-group = "world"
 slow-timeout = { period = "10s", terminate-after = 30 }
