@@ -8,7 +8,7 @@ Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the
 serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
 (owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** the announced capacity (no step yet: add one), then step 6; step 5 is not needed while D256 holds; steps 1, 2a, 2b, 3a, 3b and 4 are done and measured (2b's look in motion the owner judged fine; 3b's is the owner's). Calls 1 to 3 are answered (sheet
+**Start now:** step 7 (the announced capacity, once the owner has chosen its bound: DESIGN.md), then step 6; step 5 is not needed while D256 holds; steps 1, 2a, 2b, 3a, 3b and 4 are done and measured (2b's look in motion the owner judged fine; 3b's is the owner's). Calls 1 to 3 are answered (sheet
 `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so D128 and D256 are judged as they are measured.
 
 ## Steps
@@ -66,6 +66,64 @@ from the existing counters, ruling the open causes in or out. Evidence: `crowd-d
 
 **6. The moved gate, if slice 1 moved it here.** Once both slices have landed, rerun slice 1's D128 server-told frame
 on the merged code. Evidence: that run, or the gate recorded as moved on to slice 8 when slice 1 has not landed.
+
+**7. The announced capacity.** The drawn-actor table holds the client's own crowd and the actors the server
+announces slots for, up to the client's declared most; past that most, what the owner rules (DESIGN.md, Announced
+capacity). Written for option A; B or C replans the step. About 1a's size with A-hide, a little more with A-refuse:
+smaller than 2a, 2b or 3b, as the session block already takes the announcement.
+- **The spec splits the populations.** `MorkSessionSpec::actors` is the crowd alone, and a new `remote_actors` is
+  the most of the server's actors the client draws, 0 for a client that draws none (headless, no kinds). A C API
+  change; no save change; no protocol change under A-hide (the announcement already carries `actors`).
+- **The core sizes the table at join.** `capi/src/actors.rs#Actors::session_layout` and `begin_session` lay the
+  `Table` at the crowd plus `min(announcement.actors, spec.remote_actors)`, their sum checked (no overflow) and
+  refused past `MAX_DRAWN_ACTORS` as today; a table is laid when either population is drawn. `Crowd::new` takes the
+  crowd's count, not the table's; `Remotes` spawns at most its allowance, so neither population takes the other's
+  rows.
+- **Past the most (owner's call, placeholder until answered).**
+  - A-refuse: at the content stage (`client/src/visit.c`, where the announcement is judged), a client that draws the
+    server's actors (`remote_actors` > 0) declines a server announcing more slots than `remote_actors`, before the
+    session, with a reason the player reads (its text in content) and a new decline reason on the wire (a protocol
+    change: the digest moves). A client that draws none (headless, no assets: allowance 0) is never declined for it.
+    The decline writes its own detail, the announced slots and the client's most, not the last failed content load's
+    (`capi/src/state.rs`), so both peers log what differed (`core/src/protocol.rs`'s decline contract).
+  - A-hide: the session is held; the actors past the table's rows go undrawn while the table is full
+    (`Remotes::follow`, as today), and are drawn as rows free.
+- **The window gates follow either population.** `client/src/window_main.c#update_actors` and `#stays_for_path`
+  test one predicate, a table drawn for the crowd or the players (`session.actors` or `session.remote_actors`
+  non-zero after init's no-assets cut), not `session.actors > 0`: a base window client (crowd 0) still pumps, draws
+  and keeps its session for remote-only viewpoint shots. `init` sets the spec's crowd and `remote_actors` from what it
+  kept (0 for both with no assets; the headless client sets both 0), not `app.actors.capacity`; `actors_scene_init`
+  keeps the crowd alone, and the crowd and allowance sum is checked once `--actors` has replaced the crowd
+  (`client/src/launch.c#settings_load`).
+- **The renderer follows the table.** It is made at the session's start (`actors_scene.c#start`, as now) from the
+  table's slots, which `MorkActorsView` gains as `capacity`, not from `ActorsScene::capacity`: the palette image's
+  height, the placements, the lights and their CPU staging together. A table taller than the GPU's largest image
+  fails the actors' start with the reason.
+- **Content.** Client `world.remote_actors` is the most the client draws, the player's own actor among them; base's
+  is the owner's bound (provisionally 256, the milestone's target); demo-horde no longer overrides it.
+- **Docs that change with it.** `capi/src/actors.rs#stand_crowd` and `#stand_crowd_counts` (the crowd's room is its
+  own count, not the table's), `capi/src/crowd.rs#Crowd::new`, `capi/src/settings.rs#MorkSettings::remote_actors`
+  (the core adds it, not the caller).
+- **Static allocation holds.** The table is laid in the session block at join, after the announcement and before the
+  block freezes (`client/src/visit.c#open_session`), from two declared bounds, never resized.
+- **Footprint at freeze.** The client prints the table's slots and bytes beside `memory session frozen`. Evidence: the
+  table's bytes and the session block's for a base-set client on a base server and on a demo-horde server, and the
+  increment between them.
+- **Tests.**
+  - capi, the split: zero crowd with remotes; a crowd with no remote allowance; both disabled (no table, no
+    renderer); a mixed table where the crowd plus one is refused with remote rows free, and remotes never take the
+    crowd's rows; the announcement under the most (the table follows it) and past it; each footprint measured equal
+    to its fill; the sum's bounds and its overflow.
+  - Past the most, the owner's behaviour: A-refuse, the join declined with its reason and no session block taken,
+    the reason both peers log naming the announced slots and the client's most, and a headless client and a
+    no-assets client (allowance 0) joining the same server; A-hide, a table filled, a further actor undrawn, then
+    drawn once one leaves.
+  - `client/src/launch.c`: `--actors` replacing the crowd, the sum checked.
+  - `server/tests/horde.rs`: its assertion that the set's client draws the server's capacity goes; one of its two
+    players loads the kinds with the base set's `remote_actors` and draws all 48 zombies (the actors view's rows of
+    the zombie kind). The `c_api.rs` footprint tests move to the split spec.
+- **On the demo.** A base-set window client joining a demo-horde server draws all 48: its report's
+  `actors: kind <k> drawn 48`, required, and the owner's eyes.
 
 Per-actor culling is built only if the frame scenario or play shows actors off screen costing the share.
 
