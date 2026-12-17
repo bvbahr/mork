@@ -24,7 +24,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 
 - **The server's key.** On the first join you are asked to trust the server's key, which is then pinned in the
   `--player` folder. A server whose key changed is untrusted and leads to Known server, where you can forget it; the
-  next join asks again.
+  next join asks again. A launcher that started the server itself, `harness run play`, vouches for its key with
+  `--trust-key`: a server offering that key at an address you have no pin for is joined without asking, and is
+  not pinned.
 - **Keeping a saved world.** Reuse your `--player` folder to return to your saved character (where you stood, your
   kit and what you held), if the server still has it: that folder holds your player key, and an empty folder creates
   a new key and so a new character. To keep a world across restarts, run the server with the same `--data` folder: it keeps

@@ -54,5 +54,6 @@ pub fn config() -> MorkConfig {
         content_cache_entries: client.content_cache_entries,
         check_pixels: CHECK_PIXELS,
         check_light_exponent: 1.5,
+        trust_key: null(),
     }
 }

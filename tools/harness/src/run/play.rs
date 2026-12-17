@@ -47,6 +47,11 @@ impl Plan {
     }
 }
 
+/// What the client is given: the server to join, and the key the harness, which started it, vouches for.
+fn client_args<'a>(address: &'a str, key: &'a str) -> [&'a str; 3] {
+    [address, "--trust-key", key]
+}
+
 /// Plays, refusing a session with no display of the person's own, or with words, before anything is
 /// made.
 pub fn run(words: &[&str], out: &mut dyn Write) -> Done {
@@ -87,7 +92,13 @@ fn play(display: String, out: &mut dyn Write) -> Done {
         plan.client_log.display()
     )?;
 
-    let args = [server.address()];
+    // The session's server is the harness's own, so its key is vouched for: a fresh loopback port
+    // each session would otherwise ask to trust it every time.
+    let Some(key) = server.logged_key() else {
+        server.stop();
+        return Err(Exit::fail("the server logged no key to vouch for"));
+    };
+    let args = client_args(server.address(), &key);
     let client = WindowClient::start(
         &layout,
         &WindowOptions {
@@ -133,6 +144,9 @@ mod tests {
             "the server's world is kept in the run's folder"
         );
         assert_eq!(plan.player(), PlayerFolder::Kept(run_dir.join("play-player")));
+
+        // The client joins the server it was started beside, vouching for the key that server logged.
+        assert_eq!(client_args("127.0.0.1:1", "ab"), ["127.0.0.1:1", "--trust-key", "ab"]);
 
         // The display is the shell's own, not the measuring display.
         assert_eq!(window::inherited_display(Some(":1".into())).unwrap(), ":1");

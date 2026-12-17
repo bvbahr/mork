@@ -62,6 +62,9 @@ pub struct Link {
     pub player: Arc<Credential>,
     /// The servers the player trusts.
     pub pins: Arc<Pins>,
+    /// The key the client's launcher vouches for: a server offering it at an address no pin names
+    /// is trusted for the client's life, unasked and unpinned (D-PGXHPDFUMPM7NPDX).
+    pub vouched: Option<Fingerprint>,
     /// The content cache, which the join's content stage reads and places servers' content in.
     pub cache: ContentCache,
 }
@@ -109,6 +112,7 @@ pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Res
             conditions: None,
             player: Arc::new(Credential::generate()),
             pins: Arc::new(Pins::at(std::path::PathBuf::new())),
+            vouched: None,
             cache: ContentCache::new(std::path::Path::new(""), 1),
         },
         address,
@@ -201,8 +205,8 @@ enum Joining {
         pinned: Fingerprint,
         endpoint: Endpoint,
     },
-    /// The server proved a key no pin names; the client left before saying anything, and the
-    /// player is to be asked.
+    /// The server proved a key no pin names and the launcher does not vouch for; the client left
+    /// before saying anything, and the player is to be asked.
     Unknown(Fingerprint, Endpoint),
 }
 
@@ -413,6 +417,8 @@ async fn join(
     let offered = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
     match link.pins.judge(address, offered).map_err(|_| Failure(MorkFailure::Pins))? {
         Judgement::Pinned => {}
+        // The launcher's word stands for the player's answer, for this client's life only.
+        Judgement::Unknown if link.vouched == Some(offered) => {}
         Judgement::Unknown => {
             close(&connection, CloseCode::Done);
             return Ok(Joining::Unknown(offered, endpoint));
@@ -1444,6 +1450,7 @@ mod tests {
             conditions: None,
             player: Arc::new(Credential::generate()),
             pins: Arc::new(Pins::at(folder.path().join("pins"))),
+            vouched: None,
             cache,
         }
     }
@@ -1621,6 +1628,58 @@ mod tests {
             assert!(matches!(next_event(shared).await, Event::Connected { .. }));
             assert!(shared.send_command(Command::Disconnect));
             assert!(matches!(next_event(shared).await, Event::Closed));
+
+            driver.abort();
+            server_task.abort();
+        });
+    }
+
+    /// A key the launcher vouches for is trusted at an address no pin names, unasked and unpinned;
+    /// a pin judges before the vouch, so another key pinned there still refuses it.
+    #[test]
+    fn a_vouched_key_joins_unasked_and_unpinned_unless_another_is_pinned() {
+        use super::super::server::{Listener, SessionEnd};
+
+        let shared_content = SharedContent::load(&compiled("test")).expect("test shared content");
+        let announcement = test_announcement(&shared_content);
+        let config = test_server_config();
+        let server_key = Credential::generate();
+        let folder = Scratch::new("vouched-key");
+        let link = Link { vouched: Some(server_key.fingerprint()), ..test_link(&folder, &shared_content) };
+        let pins = link.pins.clone();
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
+
+        runtime.block_on(async {
+            let listener = Listener::bind(([127, 0, 0, 1], 0).into(), &server_key, None, &config).expect("bind");
+            let addr = listener.local_addr();
+            let server_task = tokio::spawn(async move {
+                while let Some(pending) = listener.accept().await {
+                    tokio::spawn(async move {
+                        // A probe the client leaves at once ends here.
+                        let Ok(mut session) = pending.establish().await else { return };
+                        session.receive_hello().await.expect("hello");
+                        session.announce(&announcement).await.expect("ann");
+                        assert!(matches!(session.next_message().await, Ok(Message::Bye)), "the client leaves");
+                        session.end(SessionEnd::Clean);
+                    });
+                }
+            });
+            let driver = tokio::spawn(drive(shared, link));
+
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::AwaitingContent), "the vouched key is not asked about");
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert_eq!(pins.judge(addr, server_key.fingerprint()).expect("pins"), Judgement::Unknown, "nothing pinned");
+
+            let pinned = Credential::generate().fingerprint();
+            pins.pin(addr, pinned).expect("pin other key");
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Changed)), "a pin judges first");
+            assert_eq!(shared.offered(), Offer { offered: server_key.fingerprint(), pinned: Some(pinned) });
 
             driver.abort();
             server_task.abort();

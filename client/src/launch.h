@@ -32,6 +32,9 @@ typedef struct Options {
     /* The user's cache folder, where the content cache keeps the content the client plays: the
        user's own unless --cache names another. */
     const char *cache_dir;
+    /* --trust-key: the key, as text, that whoever launched the client vouches for; the core trusts a
+       server offering it at an address the player has no pin for without asking. Nullptr for none. */
+    const char *trust_key;
     char default_cache_dir[CACHE_FOLDER_BYTES];
     /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;

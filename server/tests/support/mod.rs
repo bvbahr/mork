@@ -282,6 +282,7 @@ impl ScriptedClient {
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,
             check_light_exponent: 0.0,
+            trust_key: std::ptr::null(),
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);

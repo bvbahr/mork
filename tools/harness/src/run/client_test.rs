@@ -446,7 +446,8 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         )));
     }
 
-    // 8. Changed server key on the trusted address is refused with both keys shown.
+    // 8. Changed server key on the trusted address is refused with both keys shown, though the
+    //    launcher vouches for the key it offers: a pin judges before the vouch.
     let changed_set = ctx.content("test")?;
     let changed_client_set = ctx.content("test-short-view-distance")?;
     let changed_client_guard = client_guard(
@@ -463,7 +464,7 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         &ctx.layout.client_binary(variant),
         &changed_client_set.path,
         &ctx.player("clean"),
-        &["--ticks", &visit_ticks_arg],
+        &["--ticks", &visit_ticks_arg, "--trust-key", &changed_key],
         &changed_addr,
         &changed_client_log,
         changed_client_guard,

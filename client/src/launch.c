@@ -192,6 +192,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->cache_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--trust-key") == 0) {
+            if ((options->trust_key = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--assets") == 0) {
             if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -295,7 +299,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == nullptr) {
-        fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+        fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--trust-key KEY] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
@@ -419,6 +423,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .content_cache_entries = settings->content_cache_entries,
         .check_pixels = options->check_light ? settings->view.render_width * settings->view.render_height : 0,
         .check_light_exponent = settings->view.light_exponent,
+        .trust_key = options->trust_key,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

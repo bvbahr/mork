@@ -147,6 +147,11 @@ pub struct MorkConfig {
     /// a client passing a steeper curve than it draws by could hide a darker picture. Read only with
     /// `check_pixels`.
     pub check_light_exponent: f32,
+    /// The text form of the key the client's launcher vouches for, as the player reads it; null for
+    /// none. A server offering it at an address the player has no pin for is trusted without
+    /// asking, for as long as this core lives, and is not pinned. Read once, by init, which refuses
+    /// text that is no key.
+    pub trust_key: *const c_char,
 }
 
 impl MorkConfig {
@@ -890,6 +895,19 @@ unsafe fn folder_arg(text: *const c_char) -> Option<PathBuf> {
     unsafe { CStr::from_ptr(text) }.to_str().ok().map(PathBuf::from)
 }
 
+/// The key a config vouches for: none for null, and `BadArgument` for text that is no key.
+///
+/// # Safety
+/// `text` must be null or a NUL-terminated string.
+unsafe fn vouched_arg(text: *const c_char) -> Result<Option<Fingerprint>, MorkResult> {
+    if text.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    let text = unsafe { CStr::from_ptr(text) }.to_str().map_err(|_| MorkResult::BadArgument)?;
+    Fingerprint::parse(text).map(Some).ok_or(MorkResult::BadArgument)
+}
+
 /// The player's key and pins, from the player's folder. A key that cannot be used is an error with
 /// the reason, which names the file and says what the player can do about it.
 fn player_key(folder: &Path) -> Result<(Credential, Pins), CallError> {
@@ -904,10 +922,12 @@ fn player_key(folder: &Path) -> Result<(Credential, Pins), CallError> {
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
 /// returned core is shut down; `config.player_dir` and `config.cache_dir` must be null or
-/// NUL-terminated strings.
+/// NUL-terminated strings, and so must `config.trust_key` or be null.
 pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, CallError> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
+    // SAFETY: the caller guarantees the config's string.
+    let vouched = unsafe { vouched_arg(config.trust_key) }?;
     let core = NonNull::new(block).ok_or(MorkResult::BadBlock)?.cast::<MorkCore>();
     if len < needed || !(block as usize).is_multiple_of(BLOCK_ALIGNMENT) {
         return Err(MorkResult::BadBlock.into());
@@ -998,7 +1018,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
             shared,
-            Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins, cache },
+            Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins, vouched, cache },
         ));
     }
     Ok(core)
@@ -2453,6 +2473,7 @@ mod tests {
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,
             check_light_exponent: 0.0,
+            trust_key: null(),
         };
         let core_fp = footprint(&config).expect("valid config");
         let (core_mem, core_layout) = alloc(&core_fp);
@@ -2587,6 +2608,7 @@ mod tests {
                 content_cache_entries: client.content_cache_entries,
                 check_pixels: 0,
                 check_light_exponent: 0.0,
+                trust_key: null(),
             };
             let core_fp = footprint(&config).expect("valid config");
             let (core_mem, core_layout) = alloc(&core_fp);
@@ -3472,6 +3494,7 @@ mod tests {
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,
             check_light_exponent: 0.0,
+            trust_key: null(),
         };
         let core_fp = footprint(&config).expect("valid config");
         let core_layout = Layout::from_size_align(core_fp.bytes, core_fp.alignment).expect("valid layout");

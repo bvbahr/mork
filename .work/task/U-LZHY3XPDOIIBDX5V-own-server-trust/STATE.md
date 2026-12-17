@@ -51,7 +51,7 @@ Promoted from backlog: B-BBB26RYES4MQHNOY Joining one's own server never asks to
 The owner presses "Trust" at every `mise run run`: play starts its server on a random loopback port (`tools/harness/src/run/play.rs`, `listen: "127.0.0.1:0"`) and the client pins a key per address (`core/src/net/trust.rs` `Pins`), so each run is a new address. A player's own server, started by their own client or harness, should be trusted without asking; single-player runs the server as a child on loopback (D-B55FU43Y54ZJ5EEM).
 
 ### Done-when
-- `mise run run` asks once at most, or never, for the server its own harness started
+- `mise run run` never asks to trust the server its harness started
 - A server the player did not start still asks, and a changed key at a pinned address is still refused
 
 ### Notes
@@ -64,10 +64,19 @@ The owner presses "Trust" at every `mise run run`: play starts its server on a r
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Coder on branch task/own-server-trust: the vouch through the client, the C API and the core, play's key, the tests above.
+Built and tested; waiting for review, then the owner's `mise run run` (the first criterion) and the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Code in 5325dc3d. Full gate on it (`mise run check && mise run analysis && timeout 10m mise run test`): green;
+  check 14 s, analysis 8 s, suite 124 s of its 151 s budget (unmeasured run).
+- Core `a_vouched_key_joins_unasked_and_unpinned_unless_another_is_pinned` (`core/src/net/client.rs`): a vouched key
+  joins with no `Event::Trust` and writes no pin; with another key then pinned, the same key is `Verdict::Changed`.
+- `an_unusable_player_folder_is_an_error_at_init` (`capi/tests/c_api.rs`): a `trust_key` that is empty, words or
+  uppercase is `BadArgument`; the key's text form starts the core.
+- `client_test` step 8 passes `--trust-key` with the changed key and still expects the refusal (client asan run in the
+  gate: "changed key refused").
+- `play_keeps_its_world_its_player_and_the_persons_display` (`tools/harness/src/run/play.rs`) checks the client's args.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -76,6 +85,8 @@ Coder on branch task/own-server-trust: the vouch through the client, the C API a
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-PGXHPDFUMPM7NPDX refs gain `core/src/net/client.rs#join` (the vouched judgement), `core/src/net/client.rs#Link`, `capi/src/state.rs#MorkConfig` (`trust_key`), `tools/harness/src/run/play.rs#client_args`
+- perf: no performance surface: one key comparison on a join's trust judgement, and a parse at init; no per-frame or per-tick path touched.
 
 ## Log
 - 2026-12-17 initialized

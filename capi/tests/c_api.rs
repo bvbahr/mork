@@ -1707,6 +1707,18 @@ fn an_unusable_player_folder_is_an_error_at_init() {
     let player = Player::new();
     let none = MorkConfig { player_dir: null(), ..config() };
     assert_eq!(init(process_block.0, process_block.1.size(), &raw const none).0, MorkResult::BadArgument);
+    // A vouched key that is no key is refused before anything is made; one in its text form starts.
+    let key = Fingerprint([0xab; 32]).to_string();
+    for text in ["", "not a key", &key.to_uppercase()] {
+        let text = CString::new(text).expect("no NUL");
+        let vouched = MorkConfig { player_dir: player.dir.as_ptr(), trust_key: text.as_ptr(), ..config() };
+        assert_eq!(init(process_block.0, process_block.1.size(), &raw const vouched).0, MorkResult::BadArgument);
+    }
+    let text = CString::new(key).expect("no NUL");
+    let vouched = MorkConfig { player_dir: player.dir.as_ptr(), trust_key: text.as_ptr(), ..config() };
+    let (result, core) = init(process_block.0, process_block.1.size(), &raw const vouched);
+    assert_eq!(result, MorkResult::Ok, "a key in its text form is vouched for");
+    assert_eq!(shutdown(core), MorkResult::Ok);
     let folder = std::path::Path::new(player.dir.to_str().expect("text"));
     let key = folder.join(PLAYER_KEY);
     std::fs::create_dir_all(folder).expect("the folder is made");

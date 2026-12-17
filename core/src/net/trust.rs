@@ -337,7 +337,8 @@ impl Drop for Draft<'_> {
 pub enum Judgement {
     /// The key is the one pinned to the address.
     Pinned,
-    /// No key is pinned to the address: the player is asked.
+    /// No key is pinned to the address: the player is asked, unless the client's launcher vouches
+    /// for the key.
     Unknown,
     /// Another key is pinned to the address: the server is refused.
     Changed { pinned: Fingerprint },
