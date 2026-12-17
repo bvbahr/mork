@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -46,3 +46,4 @@ TODO: what is already true, what must stay true, resources available.
 - 2026-12-18 initialized
 - 2026-12-18 phase initialize → execute
 - 2026-12-18 suite-named task added; CI guard dropped
+- 2026-12-18 phase execute → finalize
