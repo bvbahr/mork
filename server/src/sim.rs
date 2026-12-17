@@ -646,14 +646,20 @@ impl Sim {
 
     /// Gives the mobs that hold a target the routes they ask for, by the places they remember their targets at,
     /// and publishes what navigation did, before the mobs step.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the stage's CPU is read for the stats alone: nothing the sim does depends on it"
+    )]
     fn step_navigation(&mut self, shared: &Shared, tick: u64) {
         let Some(navigation) = self.navigation.as_mut() else { return };
         let (actors, mobs) = (&self.actors, &self.mobs);
+        let cpu_started = thread_cpu::used();
         navigation.tick(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
             let target = mobs.get(handle)?.target?;
             Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
         });
+        shared.stats.record_nav_cpu(thread_cpu::since(cpu_started));
         shared.stats.publish_nav(navigation.stats());
     }
 
@@ -1764,6 +1770,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 }
 
 #[cfg(test)]
+mod doorway;
+
+#[cfg(test)]
 mod pursuit;
 
 #[cfg(test)]
@@ -2777,6 +2786,39 @@ mod tests {
             Self { shared, sim, floor_y, centre: (cx, cz), seed, tick: 0 }
         }
 
+        /// The world of the content set `set`, its own terrain and buildings as they generate and its mobs placed,
+        /// no floor laid and no player yet.
+        pub(super) fn generated(set: &str) -> Self {
+            use mork_core::content::{ServerLocal, SharedContent};
+            let folder = mork_test_support::content::compiled(set);
+            let shared = SharedContent::load(&folder).expect("the set's shared content loads");
+            let ServerLocal { server, mob_spawns } = ServerLocal::load(&folder, &shared).expect("the set loads");
+            let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
+            let _ = mob_spawns;
+            let options = crate::block::options_of(&shared, server.config());
+            let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
+            let seed = options.content.world.terrain_seed;
+            let centre = (options.content.players.spawn_x, options.content.players.spawn_z);
+            Self { shared, sim, floor_y: 0, centre, seed, tick: 0 }
+        }
+
+        /// A player in seat `seat`, standing where a joining player does.
+        pub(super) fn join(&mut self, seat: usize) -> ActorHandle {
+            let options = &self.shared.options;
+            let state = crate::actors::spawn_state(
+                &options.content.players,
+                options.habitus_table.player(),
+                seat,
+                &self.sim.store,
+                &options.blocks,
+            )
+            .expect("room to stand");
+            let kind = options.habitus_table.player_kind();
+            let handle = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
+            (self.sim.clients[seat].seat, self.sim.clients[seat].actor) = (Seat::Occupied, Some(handle));
+            handle
+        }
+
         pub(super) fn standing_at(&self, dx: f32, dz: f32) -> ActorState {
             self.standing_on(dx, dz, self.floor_y)
         }
@@ -2833,7 +2875,7 @@ mod tests {
                 self.shared.loads.build(
                     slot as usize,
                     &mut Generator::new(),
-                    test_worldgen(),
+                    &self.shared.options.worldgen,
                     self.seed,
                     &self.shared.options.blocks,
                 );

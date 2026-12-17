@@ -130,8 +130,11 @@ mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav
 ### Invalidation
 - **Edits.** Every edit reaches the held chunks through `Sim::edit` → `Residency::edited`, whoever made it. An edited
   voxel can change any cell whose box, support or lift reads it: columns within the largest class's radius plus one
-  voxel horizontally, corners included, and floors from the class's height plus one voxel below it to one above. Every
-  place that box touches has its graphs marked stale, across faces, edges and corners and across chunk layers.
+  voxel horizontally, corners included, and floors from the class's height plus its step plus one voxel below it, to
+  its drop limit plus two above it: a drop's source rests up to the limit plus one above the support it lands on, in
+  the chunk layer over the support's own, so the edit's own layer is never the whole of what reads it
+  (`nav/routes.rs#edit_region`; review 62, finding 3). Every place that box touches has its graphs marked stale,
+  across faces, edges and corners and across chunk layers.
 - **Places.** Residency reuses a place for another chunk (`Residency::hold`): the place's graphs are emptied, and its
   neighbours' graphs are marked stale, since their cross-face edges named the old chunk.
 - **Fields.** A stale graph is rebuilt at the start of the next nav phase, before field work. Every field whose box
@@ -278,9 +281,20 @@ perception, which the server judges); nothing is played back yet.
 - **Budgets.** One count of work units a tick covers graph builds (a transition tested), field relaxations and, from
   4a, region traversal; stale rebuilds come first and defer the build. Separation has its own bound, mobs × the
   content's candidates. A pursuer's read is a cell lookup and eight comparisons and needs no budget.
-- **Cost.** The tick has 8 ms p99. A held box holds about 10,000 surface cells; a relaxation is a few tens of
-  nanoseconds and a transition test a few hundred, so the default budgets aim at half a millisecond a tick, a field
-  completing over a few ticks. These are estimates; 1b's run measures them.
+- **Cost.** The tick has 8 ms p99. A relaxation of a field is a unit; a graph's column scan or edge test (the
+  quarter-voxel sweep of a 0.7 m box) is dearer by a ratio measured at about 36 over held chunks, in the test
+  profile, by `nav::tests::price` (it measured about a hundred over terrain generated on each query, which production
+  does not do), so it is priced at `GRAPH_UNIT` = 64 units: a tuning weight, set above the measured ratio, that aims
+  a tick's budget at the time it is meant to take and is no bound on either kind of step. 1b's first run priced every
+  step a unit and one hunter's ticks ran from 5 to 13 ms, in stages whose timing (in a throwaway local build) put
+  them in graph stepping; the scenario-world run now reports the navigation stage's CPU a tick and the work units
+  of graphs and fields apart. A step is paid for in full before it runs, across ticks where the budget is short of
+  one, so a tick never spends more than `nav_work_per_tick`. The default `nav_work_per_tick` is a target of about a
+  millisecond and a half, not a guarantee: at three the horde phases' p99 rose past what they had. A first field
+  over ungenerated graphs takes some hundreds of ticks (about 430 for one hunter's box, 390 to the first route on the
+  demo-doorway course), longer than a zombie remembers (150), the pursuer steering straight meanwhile as it does
+  without a route; the course that shows navigation therefore keeps the player in sight until the route is adopted.
+  The lever for that latency is the cost of an edge test, not the budget or the memory.
 - **Counters** in the server's stats: work units spent, graphs built, builds completed and restarted, field slots in
   use, wanted goals, routes adopted from a cohort, routes released by a saturated pool, the oldest route's age, separation candidates read, pursuits without a route, and
   from 1d noises made, noises heard, targets re-acquired by hearing and wandering mobs woken by hearing.

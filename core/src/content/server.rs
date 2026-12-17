@@ -115,7 +115,7 @@ pub const MAX_NAV_FIELDS: u32 = 64;
 /// The most places a flow field's box reaches along one axis.
 pub const MAX_NAV_FIELD_BOX_SIDE: u32 = 9;
 
-/// The most work units navigation may spend in a tick: a transition tested or a cell relaxed each.
+/// The most work units navigation may spend in a tick: a cell relaxed is one, and a graph's column scan or edge test is sixty-four.
 pub const MAX_NAV_WORK_PER_TICK: u32 = 1 << 20;
 
 /// One mob placed in the world at server start, keyed `<content pack>:<name>` in `world.mobs`

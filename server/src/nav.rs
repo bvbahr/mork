@@ -22,6 +22,8 @@ mod tests;
 use class::{BodyClass, BodyClasses, EdgeCosts};
 #[cfg(test)]
 use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
+#[cfg(test)]
+pub(crate) use graph::GRAPH_UNIT;
 pub(crate) use graph::Places;
 #[cfg(test)]
 use graph::{Cell, GraphPool};

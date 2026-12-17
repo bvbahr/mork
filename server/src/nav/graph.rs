@@ -22,6 +22,13 @@ use mork_core::world::coords::{EDGE, VOXEL_METRES};
 use super::class::{BodyClass, Lattice};
 use super::{COLUMNS, DIRECTIONS, EDGE_I, ROUNDED, STRAIGHT};
 
+/// The work units a graph's column scan or edge test costs, where a relaxation of a field costs one: a test
+/// sweeps the box at quarter-voxel spacing, and over held chunks a step took about 4.7 us where a relaxation took
+/// 130 ns (the zombie's class, in the test profile, measured by `nav::tests::price`), a ratio of about 36 where
+/// one unit each made it one. It is a tuning weight that aims a tick's budget at the time it is meant to take,
+/// set above the measured ratio, not a bound on either.
+pub(crate) const GRAPH_UNIT: u32 = 64;
+
 /// Spacing of the samples of a swept edge, in metres: a stair tread's run.
 const SAMPLE_METRES: f32 = VOXEL_METRES / 4.0;
 
@@ -76,10 +83,14 @@ struct Slot {
     scanned: bool,
     cell: u8,
     direction: u8,
+    /// Work units already paid toward the scan or edge test next, of the `GRAPH_UNIT` it costs.
+    paid: u8,
 }
 
+const _: () = assert!(GRAPH_UNIT <= u8::MAX as u32, "a part-paid step's units fit a byte");
+
 const EMPTY_SLOT: Slot =
-    Slot { chunk: None, state: SlotState::Empty, column: 0, scanned: false, cell: 0, direction: 0 };
+    Slot { chunk: None, state: SlotState::Empty, column: 0, scanned: false, cell: 0, direction: 0, paid: 0 };
 
 /// One body class's graph slots, one per residency place.
 pub(crate) struct GraphPool {
@@ -88,6 +99,8 @@ pub(crate) struct GraphPool {
     cells: Box<[Cell]>,
     counts: Box<[u8]>,
     slots: Box<[Slot]>,
+    /// The work units every step of this pool has been paid in all.
+    paid_units: u64,
 }
 
 impl GraphPool {
@@ -99,7 +112,13 @@ impl GraphPool {
             cells: vec![Cell::default(); places * COLUMNS * levels].into_boxed_slice(),
             counts: vec![0; places * COLUMNS].into_boxed_slice(),
             slots: vec![EMPTY_SLOT; places].into_boxed_slice(),
+            paid_units: 0,
         }
+    }
+
+    /// The work units steps of this pool have been paid in all.
+    pub(crate) fn paid_units(&self) -> u64 {
+        self.paid_units
     }
 
     /// The bytes a pool of `places` slots of `class` allocates; `None` where a count overflows or a slab
@@ -171,22 +190,34 @@ impl GraphPool {
         self.column(slot, column).iter().position(|cell| cell.rest == rest)
     }
 
-    /// Builds on `slot`'s graph for at most `budget` more work units: one for finding a column's cells and one
-    /// for each edge tested. Returns where the slot stands.
+    /// Builds on `slot`'s graph while `budget` lasts: `GRAPH_UNIT` work units for finding a column's cells and
+    /// for each edge tested, paid before the work is done and across calls where a budget is short of one, so
+    /// no call spends more than it is given. Returns where the slot stands.
     pub(crate) fn step<S: Solids>(&mut self, slot: usize, solids: &S, budget: &mut u32) -> SlotState {
         let mut meta = self.slots[slot];
         let Some(chunk) = meta.chunk.filter(|_| meta.state == SlotState::Building) else { return meta.state };
         let class = self.class;
         let collider = Collider::of(&class.habitus, [chunk.x, chunk.y, chunk.z], solids);
-        while *budget > 0 && usize::from(meta.column) < COLUMNS {
+        while usize::from(meta.column) < COLUMNS {
             let column = usize::from(meta.column);
             let at = slot * COLUMNS + column;
             let base = at * self.levels;
+            // A scan or an edge test is paid for before it is run, over as many ticks as the budget takes.
+            let costs = !meta.scanned || (usize::from(meta.cell) < usize::from(self.counts[at]) && meta.direction < 8);
+            if costs {
+                let pay = (GRAPH_UNIT - u32::from(meta.paid)).min(*budget);
+                *budget -= pay;
+                self.paid_units += u64::from(pay);
+                meta.paid += u8::try_from(pay).expect("a payment is within a graph unit");
+                if u32::from(meta.paid) < GRAPH_UNIT {
+                    break;
+                }
+                meta.paid = 0;
+            }
             if !meta.scanned {
                 let found = &mut self.cells[base..base + self.levels];
                 self.counts[at] = scan(&collider, &class, column, found);
                 meta.scanned = true;
-                *budget -= 1;
             } else if usize::from(meta.cell) >= usize::from(self.counts[at]) {
                 meta.column += 1;
                 meta.scanned = false;
@@ -203,7 +234,6 @@ impl GraphPool {
                     cell.to[direction] = to;
                 }
                 meta.direction += 1;
-                *budget -= 1;
             }
         }
         if usize::from(meta.column) == COLUMNS {

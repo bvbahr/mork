@@ -87,6 +87,10 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
       other's route is released and counted, and each pursuer is given a route in turn, in the same ticks on two runs;
     - a place reused for another chunk drops its graphs;
     - an edit above a chunk boundary marks stale a standing cell below it;
+    - an edit under a chunk boundary marks stale the source of a maximum drop that lands on it, in the layer over:
+      the landing of a drop of the limit removed and restored, the source's edge and the field rebuilt both ways
+      (module test `nav/tests/edits.rs`, which holds `edit_region` to every graph an edit can change, and the
+      Arena course `removing_and_restoring_the_landing_of_a_maximum_drop…`);
     - an edit during a build restarts it;
     - a player outside the held box gives no route and no stall.
   - `server/tests/allocation.rs`'s steady ticks gain a navigator pursuing round a wall, still allocating nothing.
@@ -98,8 +102,12 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
   - A demo content set whose spawn and placed zombie_1s sit on either side of a generated building's wall, the route
     through its real two-voxel doorway (`core/src/world/worldgen.rs#Building`), on a seed where the wall crosses a
     chunk boundary. Neither the doors nor zombie_1's body change.
-  - If no seed gives a repeatable course, prepare it with edits through the server's existing edit path
-    (`server/src/server.rs#edit`). A new world-placement mechanism comes only if neither works, as a re-scope.
+  - The course needs no actor inside: the owner walks in through the door and a zombie placed outside follows. A seed
+    is searched for (`nav/tests/doorway.rs`); the test may prepare its course with `Server::edit`. A new world-placement
+    mechanism comes only if no seed has a door the graph walks through, as a re-scope.
+  - The first route over a building outlasts what a zombie remembers, so the course is staged: the zombie stands on the
+    door's line facing in and the player stays in its sight until its route is adopted, as `sim::doorway` runs it at the
+    shipped budget against a steerer. Graph steps weigh `GRAPH_UNIT` (a tuning weight) and are paid before they run.
   - Client manual: the course, where to stand, and that a zombie goes to where it last saw you.
   - Evidence: the owner plays it on the clean and the impaired demo servers (`drive-calls`).
 

@@ -5,10 +5,20 @@ use mork_core::world::coords::VOXEL_METRES;
 use super::tests::*;
 use super::*;
 use crate::block::test_block as block;
-use crate::nav::edit_region;
+use crate::nav::{GRAPH_UNIT, edit_region};
 
 const NAVIGATOR: &str = "mork.test:navigator";
 const STEERER: &str = "mork.test:steerer";
+
+/// Budgets, in work units a tick, that make a build last some ticks: a graph's edge test costs `GRAPH_UNIT`, so
+/// each is the edge tests a tick it allows (about 300, 1500 and 150) times that.
+const SLOW: u32 = 300 * GRAPH_UNIT;
+const MEDIUM: u32 = 1500 * GRAPH_UNIT;
+const SLOWER: u32 = 150 * GRAPH_UNIT;
+/// A budget that builds a course's graphs well within what a mob remembers, which the content's does not.
+const QUICK: u32 = 2000 * GRAPH_UNIT;
+/// The ticks a course at the content's budget waits for its first route, which takes some hundreds.
+const SHIPPED_ROUTE_TICKS: u64 = 700;
 
 /// The navigator's id in the routes' tables.
 fn route_of(arena: &Arena, mob: ActorHandle) -> Option<u8> {
@@ -24,9 +34,19 @@ fn distance_to(arena: &Arena, mob: ActorHandle, place: &MorkPosition) -> f32 {
 /// Makes `mob` remember `player` at the voxel `at` (offsets from the arena's centre, on the floor), as if it had
 /// seen it there and lost sight.
 fn remember(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 2]) -> MorkPosition {
-    let place = MorkPosition::of_voxel_centre([arena.centre.0 + at[0], arena.floor_y + 1, arena.centre.1 + at[1]])
+    remember_at(arena, mob, player, [at[0], 1, at[1]])
+}
+
+/// The place standing on the floor of the voxel `at` from the arena's centre, `at[1]` over its floor.
+fn standing_voxel(arena: &Arena, at: [i32; 3]) -> MorkPosition {
+    MorkPosition::of_voxel_centre([arena.centre.0 + at[0], arena.floor_y + at[1], arena.centre.1 + at[2]])
         .moved([0.0, 1e-3 - VOXEL_METRES / 2.0, 0.0])
-        .expect("in world");
+        .expect("in world")
+}
+
+/// Makes `mob` remember `player` at the voxel `at` (from the arena's centre, `at[1]` over its floor).
+fn remember_at(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 3]) -> MorkPosition {
+    let place = standing_voxel(arena, at);
     arena.sim.mobs.get_mut(mob).expect("mob").target =
         Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
     place
@@ -80,9 +100,14 @@ fn arrives(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition, within: f3
 }
 
 /// A course: the player stands beyond a wall from the mob, which last saw it there. The mob's tick of arrival,
-/// within the ticks it remembers for.
-fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>) -> Option<u64> {
-    let mut arena = Arena::open();
+/// within the ticks it remembers for. With a `budget` of work a tick that is not the content's, the graphs are
+/// built within what the mob remembers; at the content's, the first route takes longer than that, so the mob keeps
+/// sensing the player until it has one, as `sim::doorway` has it see them.
+fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>, budget: Option<u32>) -> Option<u64> {
+    let mut arena = match budget {
+        Some(units) => Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(units)),
+        None => Arena::open(),
+    };
     let at = boundary_offset(&arena);
     // Five voxels each side of the wall, in metres from the centre.
     let metres = |voxels: i32| f32::from(i16::try_from(voxels).expect("a few voxels")) * VOXEL_METRES;
@@ -93,6 +118,15 @@ fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>) -> Option<u64> {
     let place = remember(&mut arena, mob, player, [at + 5, 0]);
     let here = arena.sim.actors.get(mob).expect("mob").state.position;
     assert_ne!(here.chunk, place.chunk, "the course crosses a chunk boundary");
+    if budget.is_none() {
+        for _ in 0..SHIPPED_ROUTE_TICKS {
+            if arena.stats().nav.routes_adopted > 0 {
+                break;
+            }
+            remember(&mut arena, mob, player, [at + 5, 0]);
+            arena.step_tick();
+        }
+    }
     let remembered = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
     // Within reach it sees the player past the wall and stands before it.
     let reach =
@@ -102,25 +136,32 @@ fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>) -> Option<u64> {
 
 #[test]
 fn a_navigator_goes_round_a_wall_to_the_place_it_last_saw_its_target_and_a_steerer_does_not() {
-    let navigator = wall_course(NAVIGATOR, 3..=5);
+    let navigator = wall_course(NAVIGATOR, 3..=5, Some(QUICK));
     assert!(navigator.is_some(), "the navigator arrives within what it remembers for");
-    assert_eq!(wall_course(STEERER, 3..=5), None, "the steerer stalls at the wall");
+    assert_eq!(wall_course(STEERER, 3..=5, Some(QUICK)), None, "the steerer stalls at the wall");
 }
 
 #[test]
 fn a_navigator_goes_through_a_doorway_two_voxels_wide_and_a_steerer_does_not() {
     // The generated buildings' doors are two voxels wide, which zombie_1's 0.7 m box passes only on the lane
     // down the middle that its corner anchors make.
-    assert!(wall_course(NAVIGATOR, 4..=5).is_some(), "the navigator arrives within what it remembers for");
-    assert_eq!(wall_course(STEERER, 4..=5), None, "the steerer stalls at the wall");
+    assert!(wall_course(NAVIGATOR, 4..=5, Some(QUICK)).is_some(), "the navigator arrives within what it remembers");
+    assert_eq!(wall_course(STEERER, 4..=5, Some(QUICK)), None, "the steerer stalls at the wall");
+}
+
+#[test]
+fn a_navigator_goes_through_a_doorway_at_the_shipped_budget_and_a_steerer_does_not() {
+    // The shipped budget, which builds the graphs over a course in some hundreds of ticks.
+    assert!(wall_course(NAVIGATOR, 4..=5, None).is_some(), "the navigator arrives within what it remembers");
+    assert_eq!(wall_course(STEERER, 4..=5, None), None, "the steerer stalls at the wall");
 }
 
 #[test]
 fn the_same_course_takes_the_same_ticks() {
     for gap in [3..=5, 4..=5] {
-        let first = wall_course(NAVIGATOR, gap.clone());
+        let first = wall_course(NAVIGATOR, gap.clone(), Some(QUICK));
         assert!(first.is_some(), "the navigator arrives through a gap of {gap:?}");
-        assert_eq!(first, wall_course(NAVIGATOR, gap.clone()), "the same ticks through {gap:?}");
+        assert_eq!(first, wall_course(NAVIGATOR, gap.clone(), Some(QUICK)), "the same ticks through {gap:?}");
     }
 }
 
@@ -224,7 +265,7 @@ fn pursuers_that_lost_sight_at_the_same_cell_follow_one_field_and_at_different_c
 #[test]
 fn a_pursuer_that_perceives_a_built_goal_follows_its_slot_with_no_build_and_one_in_a_build_joins_its_cohort() {
     // A budget that makes a build last ticks, so a second pursuer can come while one runs.
-    let (mut arena, player) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(300));
+    let (mut arena, player) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(SLOW));
     let first = arena.add_mob(NAVIGATOR, -4.0, 0.0);
     remember(&mut arena, first, player, [-12, 6]);
     arena.step_tick();
@@ -256,7 +297,7 @@ fn a_pursuer_that_perceives_a_built_goal_follows_its_slot_with_no_build_and_one_
 fn a_moving_player_is_followed_by_adopting_each_completed_build_and_with_one_slot_by_replacement() {
     for fields in [None, Some(1)] {
         let (mut arena, player) = out_of_sight(|options| {
-            options.content.world.nav_work_per_tick = Some(1500);
+            options.content.world.nav_work_per_tick = Some(MEDIUM);
             if let Some(fields) = fields {
                 options.content.capacity.nav_fields = Some(fields);
             }
@@ -339,7 +380,7 @@ fn a_slot_made_dirty_by_an_edit_is_rebuilt_in_the_build_slab_and_its_follower_ke
 
 #[test]
 fn an_edit_during_a_build_restarts_it() {
-    let (mut arena, player) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(300));
+    let (mut arena, player) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(SLOW));
     let mob = arena.add_mob(NAVIGATOR, -4.0, 0.0);
     remember(&mut arena, mob, player, [-12, 6]);
     for _ in 0..3 {
@@ -495,6 +536,69 @@ fn an_edit_above_a_built_cell_on_the_layer_under_a_chunk_boundary_rebuilds_its_g
     assert_eq!(nav.builds_completed - before.builds_completed, 1, "{nav:?}");
 }
 
+#[test]
+fn removing_and_restoring_the_landing_of_a_maximum_drop_rebuilds_its_source_s_graph_across_a_chunk_layer() {
+    let (mut arena, player) = out_of_sight(|_| {});
+    // A pillar to layer 81 and another beside it to layer 78, three blocks lower and the last under the chunk
+    // layer's boundary (layer 80): the source of the drop stands on the one, in the chunk layer over the landing's.
+    let (cx, cz) = arena.centre;
+    let (mid_x, mid_z) = (mid_chunk_offset(cx), mid_chunk_offset(cz));
+    let columns = |from: i32, to: i32| (from..=to).flat_map(move |x| (mid_z - 1..=mid_z + 1).map(move |z| (x, z)));
+    let set = |arena: &mut Arena, x: i32, y: i32, z: i32, with: &str| {
+        let block = if with.is_empty() { mork_core::world::block::AIR } else { block(with) };
+        let _ = arena.sim.edit(VoxelPos::new(cx + x, y, cz + z), block, &arena.shared);
+    };
+    for (x, z) in columns(mid_x - 7, mid_x + 2) {
+        for y in 82..=87 {
+            set(&mut arena, x, y, z, "");
+        }
+        for y in 65..=if x < mid_x { 81 } else { 78 } {
+            set(&mut arena, x, y, z, "stone");
+        }
+    }
+    let mob = arena.add_mob(NAVIGATOR, 0.0, 0.0);
+    arena.sim.actors.get_mut(mob).expect("mob").state.position = standing_voxel(&arena, [mid_x - 7, 18, mid_z]);
+    remember_at(&mut arena, mob, player, [mid_x + 1, 15, mid_z]);
+    step_until(&mut arena, 200, "a route is given", |arena| route_of(arena, mob).is_some());
+
+    // The source of the drop: the overhanging cell of the high pillar's last column, resting on layer 82, the
+    // third of its chunk layer, with an edge to the landing's cell, on layer 79, the last of the one under.
+    let source_chunk = ChunkPos::new((cx + mid_x) >> 4, 82 >> 4, (cz + mid_z) >> 4);
+    let source_column = usize::try_from(((cz + mid_z) & 15) * 16 + ((cx + mid_x) & 15)).expect("a column");
+    let drops_to_the_landing = |arena: &Arena| {
+        let routes = arena.sim.navigation.as_ref().expect("navigation");
+        let cells = routes.cells_of(&arena.sim.residency, 0, source_chunk, source_column).expect("a graph");
+        cells.iter().any(|cell| cell.rest == 2 && (0..8).any(|direction| cell.target(direction) == Some((-1, 15))))
+    };
+    assert!(drops_to_the_landing(&arena), "the box steps off the high pillar down its full limit");
+
+    // Taking the landing's top layer away leaves a drop of four, past the limit; putting it back restores the
+    // three. Each rebuilds the graph of the source's chunk layer as well as the landing's.
+    for (with, edge) in [("", false), ("stone", true)] {
+        let before = arena.stats().nav;
+        for (x, z) in columns(mid_x, mid_x + 2) {
+            set(&mut arena, x, 78, z, with);
+        }
+        let rebuilt = |arena: &Arena| arena.stats().nav.graphs_rebuilt - before.graphs_rebuilt;
+        step_until(&mut arena, 20, "the graphs are rebuilt", |arena| rebuilt(arena) >= 2);
+        for _ in 0..10 {
+            arena.step_tick();
+        }
+        let nav = arena.stats().nav;
+        assert_eq!(rebuilt(&arena), 2, "the landing's chunk layer and the source's, no more: {nav:?}");
+        assert_eq!(drops_to_the_landing(&arena), edge, "the source's edge follows the landing");
+        step_until(&mut arena, 200, "a field is built over the new graphs", |arena| {
+            builds_finished(&arena.stats().nav) > builds_finished(&before)
+        });
+    }
+    assert!(route_of(&arena, mob).is_some(), "the pursuer has a route over the restored landing");
+}
+
+/// The builds a snapshot of the counters has seen end, whether they found a goal or not.
+fn builds_finished(nav: &crate::stats::NavStats) -> u64 {
+    nav.builds_completed + nav.builds_without_goal
+}
+
 /// A mob that hunts `player` and wants a route to the voxel at `at`, with the build slowed to take several ticks.
 fn pursuing(arena: &mut Arena, player: ActorHandle, kind: &str, at: [i32; 2], dz: f32) -> ActorHandle {
     let mob = arena.add_mob(kind, -4.0, dz);
@@ -504,7 +608,7 @@ fn pursuing(arena: &mut Arena, player: ActorHandle, kind: &str, at: [i32; 2], dz
 
 #[test]
 fn a_mob_that_turns_to_another_target_leaves_the_build_for_the_first_and_is_given_the_second_s() {
-    let (mut arena, first) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(300));
+    let (mut arena, first) = out_of_sight(|options| options.content.world.nav_work_per_tick = Some(SLOW));
     let second = arena.add_player(1, 15.0, 4.0);
     let mob = pursuing(&mut arena, first, NAVIGATOR, [-12, 6], 0.0);
     for _ in 0..3 {
@@ -538,7 +642,7 @@ fn a_mob_that_turns_to_another_target_drops_the_route_it_had() {
 #[test]
 fn an_edit_that_ends_a_build_ends_its_cohort_and_no_member_takes_the_field_of_another() {
     let (mut arena, player) = out_of_sight(|options| {
-        options.content.world.nav_work_per_tick = Some(300);
+        options.content.world.nav_work_per_tick = Some(SLOW);
         options.content.capacity.nav_fields = Some(2);
     });
     let a = pursuing(&mut arena, player, NAVIGATOR, [-12, 6], 0.0);
@@ -579,7 +683,7 @@ fn goals_that_all_change_at_once_near_the_table_s_capacity_are_all_wanted_and_al
         options.content.capacity.actors = 8;
         options.content.capacity.players = 2;
         options.content.capacity.nav_fields = Some(5);
-        options.content.world.nav_work_per_tick = Some(150);
+        options.content.world.nav_work_per_tick = Some(SLOWER);
     });
     let places = [[-12, 6], [-12, -6], [-10, 10], [-8, -10], [-6, 8]];
     let moved = [[-11, 8], [-11, -8], [-9, 12], [-7, -12], [-5, 10]];

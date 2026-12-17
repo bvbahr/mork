@@ -263,6 +263,7 @@ impl Routes {
             step_class(pool, &mut self.pursuers, class, world, tick, &mut budget, &mut self.stats);
         }
         self.stats.work_units += u64::from(start - budget);
+        self.stats.graph_units = self.pools.iter().map(|pool| pool.graphs.paid_units()).sum();
         self.gauge(tick);
     }
 
@@ -314,6 +315,20 @@ impl Routes {
             let (low, high) = edit_region(pool.graphs.class(), voxel);
             pool.invalidate(world, low, high, self.now);
         }
+    }
+
+    /// The cells of the graph of class `class` in `column` of `chunk`, if it is built.
+    #[cfg(test)]
+    pub(crate) fn cells_of<W: Held>(
+        &self,
+        world: &W,
+        class: usize,
+        chunk: ChunkPos,
+        column: usize,
+    ) -> Option<Vec<Cell>> {
+        let graphs = &self.pools[class].graphs;
+        let place = world.slot(chunk).filter(|&place| graphs.is_built(place, chunk))?;
+        Some(graphs.column(place, column).to_vec())
     }
 
     /// The route mob `id` follows: the slot's number.
@@ -454,7 +469,10 @@ impl Routes {
 }
 
 /// The places an edit of `voxel` can change a cell of `class` in, from the lowest to the highest: as far across
-/// as the body reaches round a corner, from the layers the body stands over to the layers it can drop through.
+/// as the body reaches round a corner, and in height from the layers whose cells the box's clearance and lift read
+/// it from, to the layers of the cells whose edges' drops end on it as their support. A source of a maximum drop
+/// rests `drop_layers() + 1` over the landing's support, so an edit of that support is read from there, in the chunk
+/// layer over its own.
 pub(crate) fn edit_region(class: &BodyClass, voxel: [i32; 3]) -> (ChunkPos, ChunkPos) {
     let across = class.reach_columns() + 1;
     let (below, above) = (class.tall() + class.step_layers() + 1, class.drop_layers() + 2);

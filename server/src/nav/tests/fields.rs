@@ -2,7 +2,7 @@
 
 use super::{COSTS, Grid, Scene, built, cell_at, cost_from, field_for, zombie_class};
 use crate::nav::field::UNREACHED;
-use crate::nav::{BodyClass, EDGE_I, EdgeCosts, Field, FieldBuild, GraphPool, Places, Progress};
+use crate::nav::{BodyClass, EDGE_I, EdgeCosts, Field, FieldBuild, GRAPH_UNIT, GraphPool, Places, Progress};
 
 const EXTENT: [i32; 3] = [2, 1, 2];
 
@@ -124,7 +124,7 @@ fn a_goal_that_moves_every_tick_still_completes_every_build_at_a_budget_of_one()
     let mut snapshot = goal_of(0);
     build.start(Grid::field_box(ONE), goal_at(snapshot)).expect("starts");
     let (mut started, mut completed) = (0, Vec::new());
-    for tick in 0..60_000 {
+    for tick in 0..400_000 {
         let mut budget = 1;
         let progress = build.advance(&mut pool, &grid, &scene, &mut budget);
         if progress == Progress::Done {
@@ -151,26 +151,28 @@ fn a_goal_that_moves_every_tick_still_completes_every_build_at_a_budget_of_one()
     assert!(completed[1..].iter().all(|&ticks| ticks < completed[0]), "later builds skip the graph: {completed:?}");
 }
 
-/// Builds the field of `goal` handing the build `split` units a call, in a pool of its own.
-fn built_in_splits(class: BodyClass, scene: &Scene, goal: At, split: u32) -> Field {
+/// Builds the field of `goal` handing the build `split` units a call, in a pool of its own: the field, and the
+/// units the calls spent in all, which no call may take past what it was given.
+fn built_in_splits(class: BodyClass, scene: &Scene, goal: At, split: u32) -> (Field, u64) {
     let grid = Grid::of(EXTENT);
     let mut pool = GraphPool::new(class, grid.chunks().len());
     let places = usize::try_from(EXTENT.iter().product::<i32>()).expect("places");
     let mut build = FieldBuild::new(&class, places);
     let mut field = Field::new(&class, places);
     build.start(Grid::field_box(EXTENT), goal_at(goal)).expect("starts");
+    let mut spent = 0;
     loop {
         let mut left = split;
         let progress = build.advance(&mut pool, &grid, scene, &mut left);
-        assert!(left <= split, "a call spends no more than it is given");
+        spent += u64::from(split - left);
         if progress == Progress::Done {
             break;
         }
         assert_eq!(progress, Progress::Pending);
-        assert_eq!(left, 0, "a build that is not done has spent what it was given");
+        assert_eq!(left, 0, "a build that is not done has spent what it was given, to the unit");
     }
     build.finish_into(&mut field);
-    field
+    (field, spent)
 }
 
 #[test]
@@ -178,10 +180,13 @@ fn the_field_is_the_same_over_two_builds_and_over_budget_splits() {
     let scene = ridge().with([20, 4, 20], [21, 5, 24]);
     let goal = (20, 6, 4);
     let class = zombie_class();
-    let whole = built_in_splits(class, &scene, goal, u32::MAX);
-    assert_eq!(whole.costs(), built_in_splits(class, &scene, goal, u32::MAX).costs(), "two builds");
-    for split in [1, 7, 500] {
-        assert_eq!(whole.costs(), built_in_splits(class, &scene, goal, split).costs(), "{split} units a call");
+    let (whole, work) = built_in_splits(class, &scene, goal, u32::MAX);
+    assert_eq!(whole.costs(), built_in_splits(class, &scene, goal, u32::MAX).0.costs(), "two builds");
+    // Splits that are no multiple of a graph step's price, one short of it, and past it.
+    for split in [1, 7, GRAPH_UNIT - 1, GRAPH_UNIT, GRAPH_UNIT + 1, 500] {
+        let (field, spent) = built_in_splits(class, &scene, goal, split);
+        assert_eq!(whole.costs(), field.costs(), "{split} units a call");
+        assert_eq!(spent, work, "{split} units a call do the work of the whole build, no more and no less");
     }
     assert!(whole.costs().iter().any(|&cost| cost != 0 && cost != UNREACHED));
 }
@@ -208,7 +213,7 @@ fn a_straight_step_dearer_than_a_diagonal_one_is_settled_in_order() {
         assert_eq!(cost(&whole, &pool, &grid, (x, z, 4)), Some(cost_by_hand), "from ({x}, {z})");
     }
     for split in [1, 7, 500] {
-        let split_field = built_in_splits(class, &scene, goal, split);
+        let (split_field, _) = built_in_splits(class, &scene, goal, split);
         assert_eq!(whole.costs(), split_field.costs(), "{split} units a call");
     }
 }

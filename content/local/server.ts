@@ -52,8 +52,9 @@ export default {
     load_ticks: 2,
     interest: { horizontal_m: 96, vertical_m: 48 },
     told: { others_every_tick: 16, bytes_per_tick: 1536, losses_covered: 2, delay_ms: 100 },
-    // About half a millisecond of the tick, to be tuned by the world scenario's navigation counters.
-    nav_work_per_tick: 2000,
+    // About a millisecond and a half of the tick, where a field's relaxation is a unit and a graph's edge test
+    // sixty-four.
+    nav_work_per_tick: 12000,
     mobs: {} as Record<string, unknown>,
   },
   players: {

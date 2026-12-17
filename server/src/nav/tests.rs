@@ -1,6 +1,9 @@
 //! Navigation's module tests: no sim, a `Solids` laid out by hand and `movement::step` as the judge.
 
+mod doorway;
+mod edits;
 mod fields;
+mod price;
 mod proof;
 mod sizing;
 
@@ -22,18 +25,27 @@ pub(super) const GROUND_METRES: f32 = 2.0;
 /// scene is laid out with a floor wide enough for the chunks a test builds.
 pub(super) struct Scene {
     boxes: Vec<([i32; 3], [i32; 3])>,
+    /// Voxels taken out of the boxes, as an edit does.
+    holes: Vec<[i32; 3]>,
 }
 
 impl Solids for Scene {
     fn solid(&self, voxel: [i32; 3]) -> bool {
-        self.boxes.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
+        !self.holes.contains(&voxel)
+            && self.boxes.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
     }
 }
 
 impl Scene {
     /// A floor, solid below `GROUND`, over every place a test builds.
     pub(super) fn flat() -> Self {
-        Self { boxes: vec![([-64, -64, -64], [95, GROUND - 1, 95])] }
+        Self { boxes: vec![([-64, -64, -64], [95, GROUND - 1, 95])], holes: Vec::new() }
+    }
+
+    /// The scene with the voxel `voxel` air.
+    pub(super) fn without(mut self, voxel: [i32; 3]) -> Self {
+        self.holes.push(voxel);
+        self
     }
 
     /// Solid voxels from `low` to `high`, both included.
@@ -44,7 +56,7 @@ impl Scene {
 
     /// A scene of floors at the given layers only, each one voxel thick.
     pub(super) fn solid_layers(layers: &[i32]) -> Self {
-        Self { boxes: layers.iter().map(|&y| ([-64, y, -64], [95, y, 95])).collect() }
+        Self { boxes: layers.iter().map(|&y| ([-64, y, -64], [95, y, 95])).collect(), holes: Vec::new() }
     }
 }
 

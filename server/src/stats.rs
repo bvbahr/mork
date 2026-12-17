@@ -59,6 +59,8 @@ impl HuntWord {
 pub struct NavStats {
     /// Work units spent on graphs and field builds.
     pub work_units: u64,
+    /// Of those, the units paid for graph column scans and edge tests, which the rest are not.
+    pub graph_units: u64,
     /// Graphs of places an edit or a neighbour's arrival had made stale, rebuilt.
     pub graphs_rebuilt: u64,
     /// Field builds started, finished (taken into a slot), restarted by a change under them, and discarded
@@ -114,6 +116,8 @@ pub struct ServerStats {
     /// Each tick's work by the wall clock: its CPU, its waits for one, and the sim's own waits for a
     /// chunk load not yet done or the generation queue's lock; the host's health beside `busy_cpu`.
     pub busy_wall: Distribution,
+    /// The sim thread's CPU on each tick's navigation, which is in `busy_cpu`, on the ticks that have any.
+    pub nav_cpu: Distribution,
     /// Jobs the generation threads built: answers for clients and chunks loaded for the sim.
     pub generation_jobs: u64,
     /// A generation thread's CPU on each job it built (`thread_cpu::CLOCK`). A job whose CPU the
@@ -345,6 +349,7 @@ pub(crate) struct Counters {
     lateness: Histogram,
     busy_cpu: Histogram,
     busy_wall: Histogram,
+    nav_cpu: Histogram,
     jobs: AtomicU64,
     work: Histogram,
     checkpoint_capture_cpu: Histogram,
@@ -412,6 +417,7 @@ impl Default for Counters {
             lateness: Histogram::default(),
             busy_cpu: Histogram::default(),
             busy_wall: Histogram::default(),
+            nav_cpu: Histogram::default(),
             jobs: AtomicU64::default(),
             work: Histogram::default(),
             checkpoint_capture_cpu: Histogram::default(),
@@ -518,6 +524,14 @@ impl Counters {
             self.busy_cpu.record(busy_cpu);
         }
         self.busy_wall.record(busy_wall);
+    }
+
+    /// Counts a tick's navigation: `cpu` is `None` when the system would not tell the sim thread's CPU, or its
+    /// clock ran back.
+    pub(crate) fn record_nav_cpu(&self, cpu: Option<Duration>) {
+        if let Some(cpu) = cpu {
+            self.nav_cpu.record(cpu);
+        }
     }
 
     /// Counts a job a generation thread built: `work` is `None` when the system would not tell the
@@ -707,6 +721,7 @@ impl Counters {
             lateness: self.lateness.snapshot(),
             busy_cpu: self.busy_cpu.snapshot(),
             busy_wall: self.busy_wall.snapshot(),
+            nav_cpu: self.nav_cpu.snapshot(),
             generation_jobs: self.jobs.load(Relaxed),
             generation_work: self.work.snapshot(),
             checkpoint_capture_cpu: self.checkpoint_capture_cpu.snapshot(),
@@ -784,6 +799,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(f, "tick lateness [{}]: {}", clock::WALL, self.lateness)?;
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
         writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
+        writeln!(f, "tick navigation [{}]: {}", thread_cpu::CLOCK, self.nav_cpu)?;
         writeln!(f, "generation work [{}]: jobs {} {}", thread_cpu::CLOCK, self.generation_jobs, self.generation_work)?;
         writeln!(
             f,

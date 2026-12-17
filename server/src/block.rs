@@ -244,7 +244,6 @@ pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
 /// Options of the test content, as `change` leaves it.
 #[cfg(test)]
 pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
-    use mork_core::announcement::MorkAnnouncement;
     use mork_core::content::ServerLocal;
 
     let folder = mork_test_support::content::compiled("test");
@@ -252,11 +251,19 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
     let ServerLocal { server, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
     let mut content = server.config();
     change(&mut content);
+    options_of(shared, content)
+}
+
+/// Options for `content`, a server config of the set whose shared content is `shared`.
+#[cfg(test)]
+pub(crate) fn options_of(shared: &mork_core::content::SharedContent, content: ServerConfig) -> ServerOptions {
+    use mork_core::announcement::MorkAnnouncement;
+
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
         blocks: shared.table(),
-        worldgen: *test_worldgen(),
+        worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),

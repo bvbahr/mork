@@ -50,6 +50,16 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   a fresh one. The `horde-lead-trial` set is the same horde with a client that stamps its inputs up to four ticks further
   ahead, within the server's allowance (`input_lead_margin_ticks`, `content/local/client.ts`), for judging a longer input lead against `demo-horde`'s;
   only the client's own file differs, so either set's client joins either server.
+- **The doorway.** A server of the `demo-doorway` set (`content/sets/demo-doorway.content.ts`) puts you on open ground
+  west of a generated building, whose door is a two-voxel opening in its south wall, with one zombie standing on the
+  door's line six voxels south of it, facing in. The seed is one on which the zombies' navigation walks from the open
+  ground through that door to the room inside. The first route over a building takes the zombie a dozen seconds to
+  build, longer than the five seconds it remembers, so it must keep you in sight until then: walk in through the door
+  and stand in the room on the door's line, a few voxels in. It sees you and bumps the doorframe, which a straight
+  walk on that line does not clear, for some seconds; then it takes its route through the door. Step out of its sight
+  and it goes to where it last saw you and gives up after the five seconds it remembers. Shut the door with blocks
+  and it stands at the wall. The set is for judging the navigation by eye, so the zombie is the only one. Like the
+  horde, it is placed only when the server makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

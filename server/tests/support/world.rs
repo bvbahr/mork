@@ -23,7 +23,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::stats::{NavStats, ServerStats};
+use mork_server::stats::ServerStats;
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
@@ -774,7 +774,7 @@ impl<'a> Crowd<'a> {
             self.restore_hands();
         }
 
-        report_navigation("hunt", &before.nav, &after.nav, after.ticks - before.ticks);
+        report_navigation("hunt", &before, &after, after.ticks - before.ticks);
         let hunt = after.hunt.since(before.hunt);
         let expected_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks;
         let seated_end = self.server.stats().seats_taken;
@@ -889,7 +889,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, client_ticks)), "actors");
         let parts = after.actors_parts - before.actors_parts;
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
-        report_navigation(name, &before.nav, &after.nav, counted);
+        report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
@@ -1175,11 +1175,31 @@ fn per(total: u64, over: u64) -> f64 {
 /// What navigation did over a span of `ticks`, reported under `name`: the work units a tick, the fields built,
 /// the routes taken, the routes a full pool released and the ticks a pursuer steered for want of a route, beside
 /// the tick's own figures, as the pursuit's share of them.
-fn report_navigation(name: &str, before: &NavStats, after: &NavStats, ticks: u64) {
+fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
+    let (before, after) = (&before_all.nav, &after_all.nav);
     report(
         &format!("{name}.nav.work_per_tick"),
         format!("{:.1}", per(after.work_units - before.work_units, ticks)),
         "units",
+    );
+    // The graphs' share of those units, which are dearer than a field's, and what the stage cost the sim thread.
+    report(
+        &format!("{name}.nav.graph_units_per_tick"),
+        format!("{:.1}", per(after.graph_units - before.graph_units, ticks)),
+        "units",
+    );
+    report(
+        &format!("{name}.nav.field_units_per_tick"),
+        format!("{:.1}", per((after.work_units - after.graph_units) - (before.work_units - before.graph_units), ticks)),
+        "units",
+    );
+    let cpu = after_all.nav_cpu.since(&before_all.nav_cpu);
+    report(&format!("{name}.nav.cpu_p99"), cpu.percentile(0.99).as_micros(), "us");
+    report(&format!("{name}.nav.cpu_max"), cpu.max().as_micros(), "us");
+    report(
+        &format!("{name}.nav.cpu_mean"),
+        format!("{:.1}", per(u64::try_from(cpu.total().as_micros()).unwrap_or(u64::MAX), cpu.count())),
+        "us",
     );
     report(&format!("{name}.nav.fields_built"), after.builds_completed - before.builds_completed, "fields");
     report(

@@ -88,8 +88,11 @@ Out:
 1b is built on the owner's ruling of the body (drive-calls/2026-12-16-flow-body, body-for-doorways =
 keep-real-body): zombie_1 keeps its 0.7 m box and the anchors are voxel corners (DESIGN.md and PLAN.md revised; the
 variable off-centre anchors are Alternatives' fallback, taken up only if a proof finds a route that only they admit).
-What 1b still owes: the scenario-world run on the reference machine, the lead's review and the merge. Then 1c, the
-tracer's demo, which the owner plays.
+1b is merged and its scenario-world run is in Evidence: it breaks `world.tick` as told's baseline did, by more at
+hunt32 and hunt128 and newly at the one-hunter phase's p99; pricing a graph step cut the one-hunter p99 back
+under the budget, hunt32 and hunt128 stay over it (Evidence). 1c, the tracer's demo, is built on a seed that has a
+door to walk to (`demo-doorway`, Evidence): what is left of it is the owner's play on the clean and the impaired
+demo servers, and the lead's ruling on hunt32 and hunt128.
 Hearing, to re-acquire and to wake, is 1d, after the tracer's play.
 
 ## Evidence
@@ -164,6 +167,115 @@ nav::tests::proof`, 11 tests; this supersedes the centre-anchor figures above wh
   hunt and horde phases spawn the navigating kind and report `nav.work_per_tick`, fields built, routes taken and
   released, mob-ticks steered without a route and the oldest route; the reference run is owed.
 
+Step 1b's scenario-world run on the reference machine (`mise run deploy U-XFKJDTOISW6S4YUI scenario-world` at ef17cd6d,
+main as 1b merged it; rob1, powersave, the host quiet at 0.1 %; stored as `20261217T020035Z-scenario-world`, no anchor
+pinned so none compared; the harness judged it: failed on `world.tick` only, every other budget held; the logs are
+`/scratch/agent1/mork/955ba7ee1f3a/deploy/U-XFKJDTOISW6S4YUI-ef17cd6da5/scenario-world`). Tick CPU p99/p95 us, beside
+told's steering-only baseline (59b113c9, its Evidence): stand8 447/435 (335/303), hunt (1 hunter) 13055/3775 (391/363),
+hunt32 16895/13695 (13951/12671), hunt128 20735/17663 (15871/14335), full8 1199/1135 (1167/1087); the run's worst p99
+22015 (17407). Navigation's counters (mean work units a tick against the 1939 that hunt32 and hunt128 show; fields
+built, routes taken, released, mob-ticks steered without a route, the oldest route's age in ticks): hunt 171.2, 1, 1,
+0, 26, 913; hunt32 1939.1, 31, 178, 0, 6758, 2; hunt128 1931.3, 35, 965, 0, 34395, 14. Hunters active 28.4 and 117.1
+(27.0 and 103.2 at the baseline), mobs stalled 0 at both, light floods 5582 and 5554 (5572 and 5638). Breaches:
+`world.tick` at hunt p99 13055, hunt32 p99 16895 and p95 13695, hunt128 p99 20735 and p95 17663, run p99 22015 and p95
+14847 (8000 budget); the baseline already broke it at hunt32 and hunt128. Read as it stands, not tuned: against the
+baseline navigation adds about 2.9 ms (hunt32) and 4.9 ms (hunt128) at p99, and the one-hunter `hunt` phase, which was
+far under the budget, now breaks it at p99 only (p95 3775): a spike in about a tick in a hundred, which the counters do
+not attribute (a graph build's cost has no counter of its own); and about a quarter of the many-hunter phases'
+mob-ticks steer without a route (6758 of about 28,000, 34,395 of about 117,000). Nothing was changed for it.
+
+Review 62, finding 3 (an edit's reach to the source of a downward edge): 1b's `edit_region` already reached
+`drop_layers() + 2` above an edit, so the code held and the planned contract's "one above" was the wrong side
+(DESIGN.md, Invalidation, now says it). Proved by `nav/tests/edits.rs`, which builds the graphs of a maximum drop
+(slab at layer 16, a pad at layer 13: rest 17 to rest 14, across a chunk layer, with the pad on a chunk face in x and
+in z too) before and after the last voxel of the landing is taken out, and holds every graph that changed to the
+places `edit_region` names for that edit, and by the Arena course `removing_and_restoring_the_landing_of_a_maximum_drop_rebuilds_its_source_s_graph_across_a_chunk_layer`:
+the source's cell has its edge, the landing's top layer is removed (two graphs rebuilt, the edge gone, a field built
+over them) and restored (two rebuilt, the edge back, the pursuer holding a route). Both fail with the region's
+height cut to one above the edit.
+
+The one-hunter hunt phase's p99 (391 us at told's baseline, 13055 us in 1b's run): every unit of a tick's work was
+priced one, and they are not alike. Measured by hand over a 5 x 4 x 5 box of chunks generated beforehand (held, as
+production hands a graph its chunks; `nav::tests::price`, test profile, build host): a graph's column scan or edge test
+about 4.7 us (83648 of them in 395 ms), a field's relaxation about 132 ns (31024 in 4.1 ms), a ratio of about 36. A
+first measurement that generated terrain on each query read 8138 ns against 82 ns, a ratio near a hundred, and is not
+what production pays. At a unit each, 2000 units of graph steps ran a tick 5 to 13 ms (a throwaway local build with a
+stage timing on any nav tick over 4 ms: all of them held a build whose graphs were being stepped, 28 ms the slowest).
+The graph step now costs `GRAPH_UNIT` = 64 units, a tuning weight above the measured ratio, and a step is paid in
+full before it runs (the remainder carried in the graph's slot across ticks), so a tick never spends more than the
+content's budget, 12000 (a target of about a millisecond and a half, not a guarantee). Locally (build host, loaded, not measured): hunt p99 3167 us before
+and 839 after, the route taken from tick 426 rather than 89; hunt32 p99 5759 and 4991; hunt128 6527 and 6719.
+
+The fix's scenario-world run on rob1 (`mise run deploy U-XFKJDTOISW6S4YUI scenario-world`, stored as
+`20261217T032302Z-scenario-world`, failed on `world.tick` only; no anchor, nothing compared), tick CPU p99/p95 in us,
+beside 1b's run and told's baseline (59b113c9):
+
+| phase | this run | 1b's run | told baseline |
+|---|---|---|---|
+| hunt (1 hunter) | 2559/1999 | 13055/3775 | 391/363 |
+| hunt32 | 17663/15487 | 16895/13695 | 13951/12671 |
+| hunt128 | 24319/18943 | 20735/17663 | 15871/14335 |
+| run worst | 22783/15103 | 22015/14847 | 17407/12543 |
+
+The one-hunter phase is back under the 8 ms budget (route from tick 426, `oldest_route` 574 of 1002 ticks, `work_per_tick`
+5097). hunt32 and hunt128 are not fixed: still over, a little more than 1b's run and by more than told's baseline
+(+3.7 ms and +8.4 ms at p99). Not claimed fixed, and the cause is not established: the run did not time the stage or
+split graph from field work. hunt128's `mobs.stalled` was 2674 mob-ticks (0 in 1b's run), 112 hunters active of 128
+(117.1); a stalled mob (a position that lost residency) is not a route-less one, and which positions lose it is the
+follow-up's first question (Harvest). The fix round's run, below, reports the split.
+
+The fix round's scenario-world run (`mise run deploy U-XFKJDTOISW6S4YUI scenario-world` at 6b24830d, stored as
+`20261217T041713Z-scenario-world`, failed on `world.tick` only, nothing compared), tick CPU p99/p95 in us beside the
+two earlier runs:
+
+| phase | this run | pricing run | 1b's run | told baseline |
+|---|---|---|---|---|
+| hunt (1 hunter) | 2783/2015 | 2559/1999 | 13055/3775 | 391/363 |
+| hunt32 | 18175/15231 | 17663/15487 | 16895/13695 | 13951/12671 |
+| hunt128 | 23039/17663 | 24319/18943 | 20735/17663 | 15871/14335 |
+| run worst | 24063/15103 | 22783/15103 | 22015/14847 | 17407/12543 |
+
+What the new figures show (navigation's own stage, thread CPU a tick, graph and field work apart):
+
+| phase | graph / field units a tick | nav stage mean / p99 / max (us) | hunters active | `mobs.stalled` | route-less hunter-ticks | routes taken / fields built |
+|---|---|---|---|---|---|---|
+| hunt | 4997 / 94 | 605 / 2239 / 6340 | 1 | - | 26 | 1 / 1 |
+| hunt32 | 6680 / 4904 | 2889 / 7167 / 8098 | 28.2 | 881 | 6452 | 643 / 108 |
+| hunt128 | 0 / 11167 | 5423 / 13055 / 14975 | 118.6 | 0 | 21929 | 6743 / 277 |
+
+- The navigation stage's mean CPU per charged unit is about 120 ns in hunt (605 us over 5091 units, mostly graph)
+  and about 490 ns in hunt128 (5423 us over 11167 units, no graph stepped). These are whole-stage figures that include
+  scheduling, refresh and routing, not isolated operation prices; at the hunt128 rate 12000 units would be about
+  5.5 ms, not the 1.5 ms target. Nothing re-tuned: the budget is the owner's.
+- The navigation stage's p99 (13 ms in hunt128, 7 ms in hunt32) and the tick's p99 (23 and 18 ms) need not describe
+  the same ticks, so the rest of the tick is not their difference; where the tick goes per tick is not split out yet.
+- Route latency is not measured on this host: no first-route tick is reported. Its proxy is the share of hunter-ticks
+  steered without a route, 23% in hunt32 and 18% in hunt128 (the one-hunter phase, by a local run, took its route from
+  tick 426).
+- hunt32's 881 stalled mob-ticks and none in hunt128 (2674 in the pricing run, 0 in 1b's) say residency stalls vary
+  run to run and are not a navigation cost; which positions lose residency is the follow-up's (Harvest).
+
+1c's door, found with no new mechanism: `nav/tests/doorway.rs` (ignored; `search_a_door_the_graph_walks_through`)
+builds zombie_1's graph and a player's over the chunks about a generated building's door and asks for a route from open
+ground at least ten voxels out to the room inside. Over 400 seeds from 1618033988749 (six plots each, level ground
+three columns out from the door as a prefilter) it tried 55 doors and three walked for both classes, at the same cost:
+seed 1618033988947 plot (1,0) (one storey, x 153 to 178, door in the south wall at x 164 and 165 on z 14, two voxels
+short of the chunk row's edge at z 16, so a route to the room crosses a chunk boundary), 1618033988969 plot (-1,0)
+(three storeys), 1618033989017 plot (0,0) (four storeys). The demo set `demo-doorway` is on the first. The course's
+test, `sim::doorway`, runs the compiled set in the sim's arena at the shipped budget (12000), with no rewriting of
+the remembered target. The zombie stands on the door's line and sees the player in the room (4 voxels in, on x 165,
+a line a 0.7 m box cannot walk straight through the two-voxel door on); the first route over the building's chunks
+takes about 390 ticks, longer than the 150 the zombie remembers, so the player stays in its sight until the route is
+adopted and then steps out of it. Navigator: route adopted at tick 390, the doorway crossed at 396, within reach of
+the last-seen place at 399 (bound: 30 ticks after adoption, from a 2.5 m path at 3 m/s with 1.5 m reach, by hand
+about 10). Steerer (navigation off, same sight for the same ticks): bumps the frame, never crosses, never arrives;
+what it saw is the same place, so the difference is the route. The wall course at the shipped budget
+(`sim::pursuit`, the doorway two voxels wide) holds as well, its target re-remembered each tick until a route is
+adopted; the other pursuit tests keep a `QUICK` budget, which isolates the scheduler and not the latency. A zombie
+more than the sim's reach from every player is stalled (not stepped), which sets how far the spawn may lie from it.
+The first-route latency was left alone (no cheap cut within the work bound); the owner's call is the memory or the
+budget, and the course is staged as the README's manual says.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -181,6 +293,8 @@ nav::tests::proof`, 11 tests; this supersedes the centre-anchor figures above wh
 - [ ] learning: `movement::Collider` is now public (and `SKIN`), so that whatever plans a move asks the box the step collides with
 - [ ] perf: 1a done: graph builds and field relaxation are counted in work units (one per column scanned, per transition tested, per direction's predecessors read) and resume under any budget; the footprint at the demo defaults is measured above; nothing is timed. Not done: time per unit, the budget's setting from content, the allocation test (1b), regions.
 
+- [ ] backlog: horde scale gate: hunt32 and hunt128 tick p99 stay over the 8 ms budget (17663/24319 us in the pricing run, 16895/20735 in 1b's, 13951/15871 at told's baseline); find where the tick time goes (the fix round's run has the nav stage's own p99 at 13 ms in hunt128, and its mean CPU per charged unit at about 490 ns there against about 120 ns in the graph-heavy one-hunter phase, so the weights may be off; a per-tick split of the stages is not taken yet), a first-route tick figure, which positions lose residency (hunt128 stalled 2674 mob-ticks, against 0 in 1b's run) and keep `mob_stalled` apart from route-less steering; a performance follow-up under the horde milestone's scale gate
+
 ## Log
 - 2026-12-16 initialized
 - 2026-12-16 purpose, scope, criteria, design and plan drafted for review
@@ -197,4 +311,11 @@ nav::tests::proof`, 11 tests; this supersedes the centre-anchor figures above wh
 - 2026-12-17 the owner answered body-for-doorways = keep-real-body; corner anchors built in 1b (DESIGN.md and PLAN.md revised, the nav fixtures re-baselined, the standing-completeness test added); the owner prefers no time estimates, so appetite is relative effort
 - 2026-12-17 the horde milestone's criterion 2 already carries the wording wanted for a pursuer that has heard a player (sight or hearing, "where it last saw or heard them"), so that owner call is applied and dropped from Next
 - 2026-12-17 1b review round 1 (fix first) taken: the target's handle carried through the want (a mob that turns to another starts over), a build's cohort ending with the build whatever its members' goals, the wanted table compacted before new goals come in and a full table an invariant failure, a followed dirty slot scheduled by when it went dirty whatever its followers' goals; the allocation window's navigator, the pursuit tests' claims
+- 2026-12-17 1b's scenario-world run taken (1c's branch, at ef17cd6d): world.tick breached as at told's baseline, more so; recorded in Evidence, nothing tuned
+- 2026-12-17 review 62 finding 3 proved (1c's branch): edit_region's drop reach held; tests added, DESIGN.md's contract corrected
+- 2026-12-17 1c's course found to need a world-placement mechanism (no content placement stands an actor inside a building; no seed has a flat approach to a door): reported to the lead, not built
+- 2026-12-17 the one-hunter hunt p99 traced to unpriced graph steps (8 us an edge test against 82 ns a relaxation): graph steps cost 64 units, the budget 12000
+- 2026-12-17 1c's door found by search (no placement mechanism needed): demo-doorway on seed 1618033988947, its course's test and manual entry built; the owner's play remains
 - 2026-12-17 the owner answered drive-calls/2026-12-16-flow-body: body-for-doorways keep-real-body (corner anchors, now in 1b's scope); wording-woken as 'sensed a player ... where it last sensed them'; and no time estimates to the owner, relative effort between choices where it helps
+- 2026-12-17 1c fix round (review 63): a graph step paid in full before it runs, the doorway course proved at the shipped budget against a steerer, price evidence over held chunks, the nav stage timed and graph and field work split in the scenario-world report, horde regression not claimed fixed (Harvest)
+- 2026-12-17 1c fix round's scenario-world run taken (6b24830d): hunt back under budget, hunt32 and hunt128 over it; nav stage 13 ms of hunt128's 23 ms p99, a field unit about four times the price test's; Harvest names the follow-up
