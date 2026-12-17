@@ -275,6 +275,7 @@ adopted; the other pursuit tests keep a `QUICK` budget, which isolates the sched
 more than the sim's reach from every player is stalled (not stepped), which sets how far the spawn may lie from it.
 The first-route latency was left alone (no cheap cut within the work bound); the owner's call is the memory or the
 budget, and the course is staged as the README's manual says.
+- 1c on the demo: build 1d34cd6aa1, set demo-doorway, port 7780, fresh world /scratch data; owner's play pending
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
