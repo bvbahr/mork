@@ -62,6 +62,7 @@ Out:
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] process: review 62 finding 4 (review-overarching-2026-12-17a.md on the shelf): the activation plan must carry the navigation gate it agreed to; joint geometry and quad contracts go into the ramps tasks before implementation, and task 6 waits on navigation's cells and transitions verified over the same surfaces
 
 ## Log
 - 2026-12-15 initialized
