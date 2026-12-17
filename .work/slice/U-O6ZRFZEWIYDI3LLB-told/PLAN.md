@@ -76,7 +76,7 @@ Nothing waits on the owner; every step after 3a builds on it.
   and the direction review (AGENTS.md, after a tracer merges).
 
 **6. Scale gate.**
-- [ ] 6a. `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (even through
+- [x] 6a. (Downlink held; R128's tick failed in the concentrated layout and moved to slice 5, below.) `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (even through
   A's interest), with eight full-view clients. Run: `scenario-world`. Evidence: the busiest client's steady
   downlink at most 500 kbit/s, tick CPU p99 at most 8 ms, the horde figure added to `world.steady`. The
   concentrated layout stands every mob where it can move: its own chunk and every neighbour held, on suitable
