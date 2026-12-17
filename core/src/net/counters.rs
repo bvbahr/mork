@@ -22,6 +22,8 @@ pub struct MorkLinkStats {
     pub bytes_received: u64,
     /// Datagrams the link conditioner discarded before they reached the wire.
     pub datagrams_dropped: u64,
+    /// Of those, the datagrams a full bandwidth queue refused (`LinkConditions::rate_kbit`).
+    pub datagrams_tail_dropped: u64,
 }
 
 #[derive(Debug, Default)]
@@ -31,6 +33,7 @@ pub struct LinkCounters {
     datagrams_received: AtomicU64,
     bytes_received: AtomicU64,
     datagrams_dropped: AtomicU64,
+    datagrams_tail_dropped: AtomicU64,
 }
 
 impl LinkCounters {
@@ -41,11 +44,18 @@ impl LinkCounters {
             datagrams_received: self.datagrams_received.load(Relaxed),
             bytes_received: self.bytes_received.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
+            datagrams_tail_dropped: self.datagrams_tail_dropped.load(Relaxed),
         }
     }
 
     pub(super) fn count_dropped(&self) {
         self.datagrams_dropped.fetch_add(1, Relaxed);
+    }
+
+    /// A datagram the bandwidth queue refused: also one of the dropped.
+    pub(super) fn count_tail_dropped(&self) {
+        self.count_dropped();
+        self.datagrams_tail_dropped.fetch_add(1, Relaxed);
     }
 
     fn count_sent(&self, datagrams: u64, bytes: u64) {

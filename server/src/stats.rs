@@ -881,12 +881,13 @@ impl std::fmt::Display for ServerStats {
         )?;
         write!(
             f,
-            "link: sent {} datagrams {} bytes, received {} datagrams {} bytes, dropped {}, over {} ms",
+            "link: sent {} datagrams {} bytes, received {} datagrams {} bytes, dropped {} ({} by the rate limit), over {} ms",
             self.link.datagrams_sent,
             self.link.bytes_sent,
             self.link.datagrams_received,
             self.link.bytes_received,
             self.link.datagrams_dropped,
+            self.link.datagrams_tail_dropped,
             self.uptime.as_millis()
         )
     }

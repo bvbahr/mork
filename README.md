@@ -67,7 +67,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   denies a predicted break or placing, the client rolls the block back; where the client cannot be sure of your walk
   (the chunks around you are not yet verified, or an input was lost) it shows the server's pose until it can: you are
   not held, you are shown where the server last placed you. To feel a slow link on a single machine, impair both ends,
-  each adding what it sends: the server with `--link-latency-ms` and `--link-loss-permille` (`mork-server`), the client
+  each adding what it sends: the server with `--link-latency-ms` and `--link-loss-permille` (`mork-server`; `--link-rate-kbit` also limits its sending bandwidth, with `--link-queue-ms` the depth of the queue behind the limit), the client
   with `--latency-ms` and `--loss-permille`, with the same numbers at each end. The setting the owner plays: 50 ms and
   20 permille at each end (a 100 ms round trip). F3's state lines say the round trip, how far ahead inputs are stamped
   and how often the client had to show the server's pose instead (`walk`), alongside predicted builds sent, judged,

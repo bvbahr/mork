@@ -1,7 +1,7 @@
 //! The server binary.
 //!
 //! `mork-server [--content DIR] [--data DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
-//!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
+//!  [--link-loss-permille N] [--link-rate-kbit N [--link-queue-ms N]] [--link-seed N] [--secret-seed N]`
 //!
 //! `mork-server characters list|remove "FINGERPRINT" [--content DIR] [--data DIR]` lists, or removes
 //! by whole fingerprint (quoted: its text has spaces), the characters of a stopped server's world,
@@ -40,13 +40,15 @@ const DEFAULT_CONTENT: &str = "content";
 const DEFAULT_DATA: &str = "data";
 /// The server's key, in its data folder.
 const SERVER_KEY: &str = "server.key";
-const FLAGS: [&str; 8] = [
+const FLAGS: [&str; 10] = [
     "--content",
     "--data",
     "--listen",
     "--sessions",
     "--link-latency-ms",
     "--link-loss-permille",
+    "--link-rate-kbit",
+    "--link-queue-ms",
     "--link-seed",
     "--secret-seed",
 ];
@@ -108,7 +110,12 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
     let loss = f64::from(option::<u32>(args, "--link-loss-permille")?.unwrap_or(0)) / 1000.0;
     let seed = option(args, "--link-seed")?.unwrap_or(0);
-    let link = LinkConditions::new(latency, loss, seed).ok_or("the link conditions are out of range")?;
+    let rate_kbit = option(args, "--link-rate-kbit")?.unwrap_or(0);
+    let queue_ms = option(args, "--link-queue-ms")?.unwrap_or(0);
+    let link = LinkConditions::new(latency, loss, seed)
+        .ok_or("the link conditions are out of range")?
+        .with_rate_kbit(rate_kbit)
+        .with_queue_ms(queue_ms);
     let secret_seed = match option(args, "--secret-seed")? {
         Some(seed) => seed,
         None => environment_seed()?.unwrap_or_else(random_seed),
@@ -293,7 +300,13 @@ mod tests {
 
     #[test]
     fn a_misspelt_flag_is_an_error() {
-        assert!(reject_unknown(&args(&["--sessions", "1", "--link-seed", "3"]), &FLAGS).is_ok());
+        assert!(
+            reject_unknown(
+                &args(&["--sessions", "1", "--link-seed", "3", "--link-rate-kbit", "500", "--link-queue-ms", "250"]),
+                &FLAGS
+            )
+            .is_ok()
+        );
         assert!(reject_unknown(&args(&["--session", "1"]), &FLAGS).is_err());
     }
 }

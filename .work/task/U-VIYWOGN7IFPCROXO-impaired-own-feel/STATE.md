@@ -45,7 +45,7 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-The owner judged the tick first with BBR steadier on the impaired link (drive-calls/2026-12-17-demo-looks, steadier). Turning both on in the base waits only on BBR measured on a constrained path (bandwidth limit, other traffic, chunk bursts: the Harvest backlog item), as BBR is experimental in quinn; that run needs the conditioner to limit bandwidth. The adaptive lead stays a depth unit under told, behind the frontier.
+The owner judged the tick first with BBR steadier on the impaired link (drive-calls/2026-12-17-demo-looks, steadier), and BBR is now measured on a constrained path (Evidence, "BBR on a constrained path"). The owner compared BBR with the tick first against the default (Cubic without the tick first); both baselines are in the table. BBR with the tick first cut the median gaps over 100 ms in all four constrained cells against both baselines, and far fewer corrections, yet it overshoots the rate (35-65 % of what it offers is tail-dropped at the 100 ms queue, 44-59 % at 250 ms), declares 1.1 to 4 times the lost packets, and where two clients saturate the limit its worst gaps are long: the medians of the runs' longest gap are 454 ms and 1233 ms (500 and 300 kbit/s, 100 ms queue) against 156-175 ms and 259-260 ms for Cubic, and the observed extremes are 1472 ms for BBR and 562 ms (tick-first Cubic) and 508 ms (default Cubic) for Cubic, with Cubic's clock instead near 10 Hz. A queue of 250 ms does not remove the long gaps (medians 778 and 323 ms, extreme 1357 ms) or the waste. The experiment does not show how two clients share the link (Evidence). Turning both on is the owner's call; the queue depth of the conditioner is a fixed choice the figures depend on, and the measured run on the reference machine is still owed. The adaptive lead stays a depth unit under told, behind the frontier.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -333,6 +333,115 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
 (22 s here), which accounts for most of the difference in the total.
 - owner, drive-calls/2026-12-17-demo-looks clock-carriers-look = steadier: on the impaired link, zombies, other players and the shown clock move more steadily on horde-tick-bbr (:7779) than on demo-horde (:7778), at a28e0e9e
 
+**BBR on a constrained path** (2026-12-17; diagnostic, not a measured result: on the measuring host, one run at a
+time, each under the host's measurement lock, but not under the reference-machine deploy and validity protocol
+(D-P3OJF4OCK3VFPXCE), with the temporary trace of the runs above rebuilt from 4518aee7 (not committed), and its
+one-minute load at each start 0.1 to 1.3, the runs' own tail among it).
+*The limit.* `mork-server --link-rate-kbit N` (`LinkConditions::with_rate_kbit`): a serialized transmitter sending N
+kbit/s with a bounded backlog of 100 ms of that rate, at least 6000 bytes (6250 bytes, 100 ms, at 500; 6000 bytes, 160
+ms, at 300), or `--link-queue-ms` of it; a datagram the full queue
+refuses is dropped and counted (`datagrams_tail_dropped`, in the stop line's "dropped N (M by the rate limit)"). The
+limit is on the server's whole sending path, so a second client shares it: two clients at 500 kbit/s split it, which
+is a stricter case than one other flow on a client's own link. The 2 % loss and 50 ms stay on, as on the impaired link.
+*The runs.* Client A is the gap tables' workload (a circle at pace 0.3, 1800 ticks after settling, the owner's link
+50 ms and 2 % at each end, seeds 1-5 by round, rounds interleaved over the cells). "Alone": A only. "With B": a second
+headless client joins when A has settled and walks straight ahead at full pace, so its join and the terrain it walks
+into stream on the same limited link (the harness runs two clients as plain processes; no new harness). The client's
+visit timeout was raised from 30 to 240 s for these runs, as Cubic's join at 300 kbit/s takes about 40 s: under the
+normal 30 s timeout those joins fail, so they are not successful joins by the product's own rule (BBR's 25 s at 300
+passes it). Three server sets: default (`demo-horde`, Cubic), the tick first with Cubic (`demo-horde` with
+`sending.tick_first` true, temporary, not committed) and `horde-tick-bbr` (the tick first and BBR). Default Cubic and
+BBR were interleaved round by round in one batch; tick-first Cubic ran later as a separate batch (the same host and
+scripts), so its comparison with the others carries any change of the host between them. Five cells per
+arm (no limit; 500 and 300 kbit/s, each alone and with B), five runs per cell: 75 runs. Commands, per run, rate N and round r (omit `--link-rate-kbit` for no limit):
+`mork-server --listen 127.0.0.1:P --content SET --data D --secret-seed 7 --link-latency-ms 50 --link-loss-permille 20
+--link-seed r1 --link-rate-kbit N`, then `client --content SET --player D/a --cache D/ac --ticks 1800 --latency-ms 50
+--loss-permille 20 --seed r2 --hold forward,turn-left --pace 0.3 --settle 127.0.0.1:P` and, for "with B", when A prints
+its settle, `client ... --player D/b --ticks 3000 --seed r3 --hold forward --pace 1.0 --settle 127.0.0.1:P` (killed
+when A ends). Columns as the gap tables: the heard clock's gaps over 50 and 100 ms and the longest, ticks lost on both
+carriers, corrections over 1 cm, over A's settled leg; late inputs are the server's stop counter, for both clients in
+"with B"; "tail" is tail-dropped over tail-dropped plus sent (the datagrams that reached the queue, so excluding the
+2 % random drops made before it), over the whole run and both clients when B is present; "lost" is an absolute count
+of the packets the server's quinn declared lost on A's connection over A's settled leg. These are different
+populations and periods: the packet count is not a loss rate, and a ratio of two arms' counts is not a ratio of
+loss rates (the arms send different numbers of packets). "join" is A's connect-to-playable. Median (range) of five:
+
+| limit, A | arm | gaps > 50 | > 100 | longest ms | both lost | corr. > 1 cm | late | tail % | lost | join s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| none, alone | default Cubic | 51 (41-58) | 4 (3-10) | 103 (103-234) | 39 (30-42) | 71 (68-75) | 153 | 0 | 60 | 6.9 |
+| none, alone | tick first, Cubic | 70 (52-79) | 2 (0-6) | 104 (98-131) | 3 (2-5) | 73 (68-89) | 177 | 0 | 88 | 6.9 |
+| none, alone | tick first, BBR | 1 (0-2) | 0 | 67 (41-67) | 1 (0-2) | 74 (68-93) | 183 | 0 | 94 | 4.5 |
+| 500, alone | default Cubic | 99 (95-102) | 3 (1-5) | 119 (100-120) | 38 (33-42) | 95 (79-135) | 509 | 0.8 | 44 | 17.5 |
+| 500, alone | tick first, Cubic | 108 (87-141) | 2 (1-6) | 119 (118-120) | 4 (1-8) | 83 (67-113) | 461 | 0.5 | 82 | 17.8 |
+| 500, alone | tick first, BBR | 63 (21-82) | 0 (0-2) | 94 (67-119) | 3 (0-4) | 69 (45-82) | 188 | 35 | 94 | 14.2 |
+| 300, alone | default Cubic | 87 (71-118) | 1 (0-5) | 128 (96-129) | 33 (29-36) | 362 (304-412) | 1851 | 1.2 | 49 | 40.3 |
+| 300, alone | tick first, Cubic | 148 (114-189) | 2 (1-4) | 128 (103-130) | 2 (1-7) | 332 (315-338) | 1340 | 1 | 80 | 40.5 |
+| 300, alone | tick first, BBR | 88 (47-108) | 0 | 94 (67-97) | 1 (1-4) | 75 (66-87) | 419 | 42 | 99 | 26.6 |
+| 500, with B | default Cubic | 319 (282-345) | 93 (65-116) | 156 (153-178) | 49 (36-50) | 628 (545-818) | 2601 | 3.4 | 101 | 18.1 |
+| 500, with B | tick first, Cubic | 348 (305-379) | 82 (57-146) | 175 (160-178) | 22 (15-25) | 779 (488-872) | 2421 | 3 | 127 | 18.2 |
+| 500, with B | tick first, BBR | 190 (158-230) | 37 (4-44) | 454 (150-492) | 75 (7-114) | 150 (102-169) | 861 | 49 | 222 | 13.4 |
+| 300, with B | default Cubic | 338 (304-353) | 273 (201-325) | 260 (255-508) | 397 (287-594) | 1578 (1450-1671) | 3040 | 7 | 167 | 40.7 |
+| 300, with B | tick first, Cubic | 344 (338-375) | 311 (246-316) | 259 (254-562) | 482 (390-525) | 1539 (1510-1565) | 3087 | 7.2 | 179 | 41.0 |
+| 300, with B | tick first, BBR | 429 (363-460) | 80 (57-112) | 1233 (624-1472) | 120 (41-202) | 323 (306-340) | 1267 | 65 | 380 | 24.6 |
+
+Queue of 250 ms (`--link-queue-ms 250`; 15 625 bytes at 500, 9375 at 300), with B only, five rounds per arm (30 runs;
+the three arms interleaved in one batch, the host as above):
+
+| limit, A | arm | gaps > 50 | > 100 | longest ms | both lost | corr. > 1 cm | late | tail % | lost | join s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 500, with B, 250 ms | default Cubic | 235 (215-264) | 109 (102-173) | 252 (226-272) | 27 (21-47) | 1185 (825-1425) | 2872 | 1.3 | 55 | 16.0 |
+| 500, with B, 250 ms | tick first, Cubic | 263 (230-299) | 131 (125-155) | 266 (220-276) | 18 (7-68) | 1160 (1105-1410) | 2826 | 0.9 | 66 | 15.7 |
+| 500, with B, 250 ms | tick first, BBR | 192 (127-206) | 33 (5-45) | 778 (284-1357) | 45 (25-151) | 245 (114-348) | 1025 | 43.6 | 209 | 14.8 |
+| 300, with B, 250 ms | default Cubic | 269 (259-295) | 239 (223-257) | 297 (265-342) | 499 (421-677) | 1584 (1553-1603) | 3051 | 4.4 | 108 | 38.5 |
+| 300, with B, 250 ms | tick first, Cubic | 281 (251-340) | 226 (216-292) | 293 (290-689) | 474 (392-903) | 1585 (1522-1613) | 3096 | 4.1 | 106 | 39.7 |
+| 300, with B, 250 ms | tick first, BBR | 366 (343-442) | 94 (59-99) | 323 (196-875) | 49 (24-139) | 359 (330-433) | 1124 | 58.9 | 212 | 24.8 |
+
+With the deeper queue BBR still has fewer gaps over 100 ms (33 against 109-131 at 500, 94 against 226-239 at 300) and
+far fewer corrections, and its longest gap is shorter at 300 (median 323 ms, against 1233) and longer at 500 (778 ms,
+extreme 1357 ms, against 454); the tail-drop share stays 44-59 % (Cubic 1-4 %), and its lost packets 2 to 4 times
+those of Cubic at 500 and twice at 300. So the waste does not depend on the shallow queue, and the long freezes shift
+rather than go away: they are not a 100 ms artefact. The Cubic arms' extreme gaps are 689 ms (tick first, 300).
+
+Late inputs rise with a limit for every arm and fall under BBR (the upstream path is not limited; the server's late
+count follows the downlink that stamps the lead). Largest correction: 500 mm in most runs at every cell, 0.6 to 1.2 m in
+the Cubic arms at 300 and with B; BBR's largest 500 to 1176 mm. No replay stall in any run. Average sent rate over a
+run (server link counters, whole run, limit 500 / 300): alone 250-270 / 244-253 kbit/s in every arm, with B 450 / 283
+kbit/s; the limit is held (never above it), and with B it is 90 and 94 % used by all three arms. The unlimited rows
+also reproduce the earlier unconstrained figures (default 41-58 gaps over 50 ms against 36-50; the tick
+first and BBR 0-2), with the tick first under Cubic lower than before (52-79 against 71-98).
+What was observed of the second client, not a measure of sharing: B starts when A has settled and is killed when A's
+leg ends, so the two overlap only partly, and the server's rate over a run includes A's solo join. B became playable at
+500 kbit/s after about 44 s under Cubic (42-45) and 25 s (18-30) under BBR (100 ms queue; 250 ms queue: 41 s for both
+Cubic arms, 28 s (17-36) for BBR). At 300 kbit/s B never became playable in A's leg in any of the five runs of any
+arm (with the 250 ms queue, in all but one of the Cubic runs, which joined at 87 s). A's received rate over the whole
+run is not B's share either. The earlier statement that no arm starves the other client is withdrawn: it would need
+both clients' bytes and playable state sampled over the same interval, which the runs do not hold.
+
+**Verdict.** The owner's play compared BBR with the tick first against the default (Cubic without the tick first);
+the table also has Cubic with the tick first, and the verdict reads both baselines (default / tick-first Cubic):
+- *Fewer gaps over 100 ms in all four constrained cells.* Medians 0 against 3 / 2 (500, alone), 0 against 1 / 2 (300,
+  alone), 37 against 93 / 82 (500, with B), 80 against 273 / 311 (300, with B); corrections over 1 cm 69 against 95 /
+  83, 75 against 362 / 332, 150 against 628 / 779, 323 against 1578 / 1539. Gaps over 50 ms are fewer in two cells
+  (63 against 99 / 108, 190 against 319 / 348), level with the default at 300 alone (88 against 87 / 148) and more at
+  300 with B (429 against 338 / 344). Joins finish sooner (14 against 18 s at 500, 27 against 40 s at 300, alone).
+- *Longer worst gaps when the link saturates.* With B the median of the runs' longest gap is 454 ms at 500 (Cubic 156 /
+  175) and 1233 ms at 300 (Cubic 260 / 259), and the observed extremes are 1472 ms for BBR (300) against 508 ms
+  (default Cubic) and 562 ms (tick-first Cubic); BBR's 500 ms range is 150-492. Cubic's clock instead advances at
+  about 10 Hz at 300 (gaps over 100 ms for 273 / 311 of the leg's intervals). Alone it is not worse (94 against 119 /
+  119 and 128 / 128). With the 250 ms queue the same shape holds (778 ms median, 1357 ms extreme at 500; 323 ms median,
+  875 ms at 300). So BBR has fewer bad gaps and a few much longer ones where two clients saturate the limit.
+- *It overshoots the rate.* 35 % (500, alone), 42 % (300, alone), 49 % and 65 % (with B) of the datagrams BBR offers
+  are dropped by the queue, against 0.5 to 7 % for Cubic; it holds the same delivered rate (the limit), so the offer
+  above it is waste, and its congestion window's median ranges from 12 kB to 1.8 MB between runs (Cubic 6 kB), far
+  above the 7 kB a 500 kbit/s path of 110 ms holds. A 250 ms queue does not cure it (44 % and 59 % tail-dropped, with B).
+- *More packets declared lost.* Over A's leg: 94 against 82 (500, alone), 99 against 80, 222 against 127, 380 against
+  179 under BBR against tick-first Cubic (1.1 to 2.1 times), 94 against 88 with no limit; 209 against 55 / 66 and 212
+  against 108 / 106 at 250 ms. These are packet counts of arms that send different numbers of packets, not loss rates.
+  Ticks lost on both carriers are 75 and 120 with B against 22 and 482 for tick-first Cubic (49 and 397 default; at 300
+  the clock starving rather than losing).
+- *The second client's share is not established* (above), and the queue's depth is a choice: 100 ms and 250 ms were
+  run, with the long gaps and the waste at both; no per-client limit and no joint sampling of both clients.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -374,9 +483,19 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
   The early wake offers separate packets, which the transport need not make. Cue: impaired-own-feel, the tick first
   and BBR
 - [ ] decision: the server's `sending` content (`congestion`, `tick_first`) is default off; whether the base turns both
-  on waits for the owner's play of `horde-tick-bbr` and for BBR on a constrained path
-- [ ] backlog: measure BBR against Cubic on a path with a bandwidth limit and other traffic, with chunk bursts (the
-  conditioner has no bandwidth limit); BBR is experimental in quinn
+  on waits for the owner's play of `horde-tick-bbr` (steadier) and for BBR on a constrained path (measured: steadier in
+  the typical gap, longer worst gaps when two clients saturate the limit, more loss; the owner decides)
+- [x] backlog: measure BBR against Cubic on a path with a bandwidth limit and other traffic, with chunk bursts: done
+  (Evidence, "BBR on a constrained path")
+- [x] backlog: a deeper queue (250 ms): run with B at 500 and 300 kbit/s, 30 runs; BBR's long gaps and waste remain
+  (Evidence)
+- [ ] backlog: two clients' progress over the same interval (bytes and playable state of each, sampled together) is
+  unmeasured; and, if the owner wants it, one limit per client rather than one on the server's whole sending path
+- [ ] backlog: late inputs at the server rise 3 to 12 times under a downlink limit with Cubic (153 unlimited, 509 at
+  500, 1851 at 300 alone) and much less under BBR (188, 419); the lead follows a stale heard clock, so the adaptive
+  lead depth unit should be run on a limited link too
+- [ ] learning: the link conditioner's rate limit applies to the server's whole send path, so a second client shares
+  it; one client's own link with other flows is not what it models. Cue: impaired-own-feel, BBR on a constrained path
 - [ ] backlog: study rank 6 (an `ActorsPart` advancing the heard clock) is not trialled; the tick first already leaves
   0-2 gaps
 - [ ] backlog: median late inputs per run were higher in the three trial variants than under Cubic, 198 / 176 / 194
@@ -387,8 +506,9 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
   quinn path statistics every 100 ms) found the clock gaps and the congestion figures; the headless client prints no
   heard-clock gap or correction size itself, so a repeat rebuilds the trace
 - perf: compared (diagnostically, not a measured result) the downlink cost of the tick first (about 41 % more packets under Cubic, 1.5 to 3 % more bytes) and
-  BBR's effect on the join's chunk streaming (faster); not done: a constrained or shared path, a loaded server, many
-  clients (an 8-seat server raises its packets to each); the gaps are backlog above
+  BBR's effect on the join's chunk streaming (faster); then BBR on a constrained path (500 and 300 kbit/s, alone and
+  sharing it with a second client, 75 diagnostic runs, and a 250 ms queue with the second client, 30 runs); not done: a limit per client, a loaded server,
+  many clients (an 8-seat server raises its packets to each); the gaps are backlog above
 
 ## Log
 - 2026-12-16 initialized
@@ -426,3 +546,7 @@ before, so the set's share of the 18 s is not known; the earlier lead run (121 s
   queue order only), the announcement comment says the carriers may share a packet, the 40 runs are labelled
   diagnostic, and the 146 s suite figure is the branch commit 64d078a7's
 - 2026-12-16 the owner answered drive-calls/2026-12-16-lead-rule: adaptive (try adapting the extra lead to the link; today's default kept until it holds)
+- 2026-12-17 the link conditioner can limit bandwidth: `--link-rate-kbit N` on the server (`LinkConditions::with_rate_kbit`), a transmitter of N kbit/s in front of a queue of 100 ms of the rate (at least 6000 bytes) that drops a datagram the full queue refuses and counts it (`datagrams_tail_dropped`)
+- 2026-12-17 BBR measured on the constrained path (500 and 300 kbit/s, alone and with a second client, 75 diagnostic runs on the measuring host): fewer gaps over 100 ms in all four constrained cells against default Cubic and against Cubic with the tick first, far fewer corrections, longer worst gaps (median 1.2 s, observed 1.47 s, against 0.26 s median and 0.56 s observed for Cubic) when two clients saturate the limit, 35-65 % of its offer tail-dropped, 1.1-2.1 times the lost packets; the owner decides whether the base turns both on (Evidence)
+- 2026-12-17 review fixes: the conditioner's delayed datagrams sit in payload slots made at start and returned after sending (no allocation per datagram), the rate arithmetic is u128 and rounds up, `--link-queue-ms` sets the queue depth; 30 more diagnostic runs with a 250 ms queue (with B, 500 and 300 kbit/s, three arms) show BBR's long gaps and its waste do not depend on the 100 ms queue; the sharing claim is withdrawn
+- 2026-12-17 a dropped conditioned socket ends its delivery task once the wire drains, freeing the inner socket and the slots (a retry opens a fresh endpoint each time; before, each kept 6 MiB and a socket until the runtime ended); tested over 50 sockets by weak references
