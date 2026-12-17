@@ -280,6 +280,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
         "the test set's courses run on a navigator and a steerer beside its hunter"
     );
     assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
+    assert_eq!(test.actors().all_round_hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
 }
 
 #[test]

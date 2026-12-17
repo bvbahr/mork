@@ -710,16 +710,10 @@ impl<'a> Crowd<'a> {
         MorkPosition::of_voxel_centre([middle(0), voxels[0][1], middle(2)])
     }
 
-    /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
-    /// hunting mob spawned from the loaded content. Verifies eight seated players at start and end,
-    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks` where the hunter sees all round (a hunter
-    /// that sees ahead only lights those it faces, up to that), no `perception_unavailable` growth, and that
-    /// the hunter closed on the nearest player.
-    pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
-        let seated_start = self.server.stats().seats_taken;
-        checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
-            format!("expected {CROWD} seated players at start, got {} ({seated_start} seats)", self.players.len())
-        });
+    /// One hunter of `kind`, spawned from the loaded content within sight of the empty-handed crowd and removed
+    /// after `ticks` ticks and one more: the figures of its window, and its distance to the nearest player at its
+    /// start and its end.
+    fn hunt_window(&mut self, kind: u8, ticks: u64) -> HuntWindow {
         let need_hands = self.players.iter_mut().any(|p| p.player().wielded != 0);
         if need_hands {
             self.empty_hands();
@@ -730,15 +724,9 @@ impl<'a> Crowd<'a> {
         let [centre_x, _, centre_z] = self.midpoint().voxel();
 
         let unavail_before = self.server.stats().perception_unavailable;
-        let hunting_kind = super::hunting_kind();
-        let sees_all_round = super::shared()
-            .actors()
-            .sight_table()
-            .spec(hunting_kind)
-            .is_some_and(|sight| sight.field_of_view_deg >= 360.0);
         let hunter = self
             .server
-            .spawn_mob(hunting_kind, centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
+            .spawn_mob(kind, centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
             .expect("hunter spawns")
             .handle;
 
@@ -774,7 +762,23 @@ impl<'a> Crowd<'a> {
             self.restore_hands();
         }
 
-        report_navigation("hunt", &before, &after, after.ticks - before.ticks);
+        HuntWindow { before, after, unavail_before, unavail_after, dist_before, dist_after }
+    }
+
+    /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
+    /// hunting mob spawned from the loaded content. Verifies eight seated players at start and end,
+    /// `hunt_ticks >= ticks`, `perception_lights` from `hunt_ticks` (a hunter that sees ahead only lights
+    /// those it faces, at least its target) to `8 * hunt_ticks`, no `perception_unavailable` growth, and that
+    /// the hunter closed on the nearest player. The exact proof that every player is lit is the all-round
+    /// control's (`hunt_all_round`).
+    pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
+        let seated_start = self.server.stats().seats_taken;
+        checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
+            format!("expected {CROWD} seated players at start, got {} ({seated_start} seats)", self.players.len())
+        });
+        let window = self.hunt_window(super::hunting_kind(), ticks);
+        let (before, after) = (&window.before, &window.after);
+        report_navigation("hunt", before, after, after.ticks - before.ticks);
         let hunt = after.hunt.since(before.hunt);
         let expected_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks;
         let seated_end = self.server.stats().seats_taken;
@@ -785,25 +789,44 @@ impl<'a> Crowd<'a> {
             format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
         });
         // A player is lit once a tick for each tick a hunter's sight takes it in (range and field of view, before
-        // any light is looked up): all of them where the hunter sees all round, and at most all, at least its
-        // target, where it sees ahead only and stands among them, its back to some.
-        if sees_all_round {
-            checks.check("hunt", hunt.perception_lights == expected_lights, || {
-                format!("perception_lights {} != {CROWD} * hunt_ticks ({expected_lights})", hunt.perception_lights)
-            });
-        } else {
-            checks.check("hunt", (hunt.hunt_ticks..=expected_lights).contains(&hunt.perception_lights), || {
-                format!(
-                    "perception_lights {} outside hunt_ticks ({}) to {CROWD} * hunt_ticks ({expected_lights})",
-                    hunt.perception_lights, hunt.hunt_ticks
-                )
-            });
-        }
-        checks.check("hunt", unavail_after == unavail_before, || {
-            format!("perception_unavailable grew ({unavail_before} -> {unavail_after})")
+        // any light is looked up): at most all, at least its target, where the hunter sees ahead only and stands
+        // among them, its back to some. That bounds the work and proves no more than it says.
+        checks.check("hunt", (hunt.hunt_ticks..=expected_lights).contains(&hunt.perception_lights), || {
+            format!(
+                "perception_lights {} outside hunt_ticks ({}) to {CROWD} * hunt_ticks ({expected_lights})",
+                hunt.perception_lights, hunt.hunt_ticks
+            )
         });
-        checks.check("hunt", dist_after < dist_before - 0.5, || {
-            format!("hunter did not close on nearest player ({dist_before:.2} m -> {dist_after:.2} m)")
+        checks.check("hunt", window.unavail_after == window.unavail_before, || {
+            format!("perception_unavailable grew ({} -> {})", window.unavail_before, window.unavail_after)
+        });
+        checks.check("hunt", window.dist_after < window.dist_before - 0.5, || {
+            format!(
+                "hunter did not close on nearest player ({:.2} m -> {:.2} m)",
+                window.dist_before, window.dist_after
+            )
+        });
+    }
+
+    /// The hunt's control (D-3YO6ARPK7A6DEFIM): the same crowd under a hunter that sees all round, so that each
+    /// player is lit every tick of its window, which no hunter that sees ahead only proves. Verifies
+    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks` and no `perception_unavailable` growth over
+    /// the whole window. A content without one such kind has no control, and this does nothing.
+    pub fn hunt_all_round(&mut self, ticks: u64, checks: &mut Checks) {
+        let Ok(control) = super::shared().actors().all_round_hunting_kind() else {
+            return;
+        };
+        let window = self.hunt_window(control, ticks);
+        let hunt = window.after.hunt.since(window.before.hunt);
+        let expected_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks;
+        checks.check("hunt.control", u64::from(hunt.hunt_ticks) >= ticks, || {
+            format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
+        });
+        checks.check("hunt.control", hunt.perception_lights == expected_lights, || {
+            format!("perception_lights {} != {CROWD} * hunt_ticks ({expected_lights})", hunt.perception_lights)
+        });
+        checks.check("hunt.control", window.unavail_after == window.unavail_before, || {
+            format!("perception_unavailable grew ({} -> {})", window.unavail_before, window.unavail_after)
         });
     }
 
@@ -1076,6 +1099,18 @@ pub fn spawn_through_the_hold<T>(
             answer => return answer,
         }
     }
+}
+
+/// What one hunter's window (`Crowd::hunt_window`) saw: the server's figures before and after it, the
+/// `perception_unavailable` counts that enclose the hunter's whole life, and its distance to the nearest player at
+/// its start and its end.
+struct HuntWindow {
+    before: ServerStats,
+    after: ServerStats,
+    unavail_before: u64,
+    unavail_after: u64,
+    dist_before: f32,
+    dist_after: f32,
 }
 
 /// The hunters of a horde phase, which the desk spawned (`Crowd::raise_horde`), and the pace the

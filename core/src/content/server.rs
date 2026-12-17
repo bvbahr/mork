@@ -115,7 +115,8 @@ pub const MAX_NAV_FIELDS: u32 = 64;
 /// The most places a flow field's box reaches along one axis.
 pub const MAX_NAV_FIELD_BOX_SIDE: u32 = 9;
 
-/// The most work units navigation may spend in a tick: a cell relaxed is one, and a graph's column scan or edge test is sixty-four.
+/// The most work units navigation may spend in a tick: each predecessor direction examined while settling a field
+/// cell is one, and a graph's column scan or edge test is sixty-four.
 pub const MAX_NAV_WORK_PER_TICK: u32 = 1 << 20;
 
 /// One mob placed in the world at server start, keyed `<content pack>:<name>` in `world.mobs`
@@ -313,9 +314,11 @@ pub struct ServerWorldContent {
     pub interest: ExtentContent,
     /// The loss trace the told wire's expiry horizon covers.
     pub told: ServerToldContent,
-    /// The most work navigation does in a tick, in units: a graph's transition tested or a flow field's cell
-    /// relaxed each. The graphs of edited places are rebuilt first, then the field builds take what is left,
-    /// so a build's length in ticks follows from this alone. Required where a kind navigates.
+    /// The most work navigation does in a tick, in units: one for each predecessor direction examined while a
+    /// flow field settles a cell, sixty-four for each graph column scan or edge test. A step is paid for in
+    /// full before it runs, across ticks where this is short of one. The graphs of edited places are rebuilt
+    /// first, then the field builds take what is left, so a build's length in ticks follows from this alone.
+    /// Required where a kind navigates.
     #[serde(default)]
     pub nav_work_per_tick: Option<u32>,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key

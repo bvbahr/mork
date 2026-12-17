@@ -92,7 +92,7 @@ variable off-centre anchors are Alternatives' fallback, taken up only if a proof
 hunt32 and hunt128 and newly at the one-hunter phase's p99; pricing a graph step cut the one-hunter p99 back
 under the budget, hunt32 and hunt128 stay over it (Evidence). 1c, the tracer's demo, is built on a seed that has a
 door to walk to (`demo-doorway`, Evidence): what is left of it is the owner's play on the clean and the impaired
-demo servers, and the lead's ruling on hunt32 and hunt128.
+demo servers. The hunt32 and hunt128 scale prerequisite lives in the scale follow-up (Harvest), not here.
 Hearing, to re-acquire and to wake, is 1d, after the tracer's play.
 
 ## Evidence
@@ -276,6 +276,10 @@ more than the sim's reach from every player is stalled (not stepped), which sets
 The first-route latency was left alone (no cheap cut within the work bound); the owner's call is the memory or the
 budget, and the course is staged as the README's manual says.
 - 1c on the demo: build 1d34cd6aa1, set demo-doorway, port 7780, fresh world /scratch data; owner's play pending
+- The shared hunt's exact proof of perception work is back (review 63, finding 2): the crowd test runs the all-round
+  control (`hunt_all_round`) in the same shared world after the navigating hunt, and asserts `perception_lights == 8 *
+  hunt_ticks` over its window with the tick minimum and the enclosing `perception_unavailable` readings; the
+  navigating hunt keeps its counters and its range check, which bounds the work and proves no more.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

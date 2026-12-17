@@ -263,6 +263,17 @@ impl ActorsContent {
         self.the_kind(|kind| kind.sight.is_some() && kind.hunt.is_some() && kind.navigation.is_some())
     }
 
+    /// The number of the one kind that has `sight` over the whole circle and `hunt` but no `navigation`: the control
+    /// whose every tick takes every player in range into its sight, as `hunting_kind` for a content with none or
+    /// several.
+    pub fn all_round_hunting_kind(&self) -> Result<u8, Vec<&str>> {
+        self.the_kind(|kind| {
+            kind.hunt.is_some()
+                && kind.navigation.is_none()
+                && kind.sight.is_some_and(|sight| sight.field_of_view_deg >= 360.0)
+        })
+    }
+
     fn the_kind(&self, is: impl Fn(&KindContent) -> bool) -> Result<u8, Vec<&str>> {
         let found: Vec<(usize, &str)> = self
             .kinds

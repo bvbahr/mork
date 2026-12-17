@@ -629,11 +629,12 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: the demo runs main a28e0e9e on fresh worlds (:7777 clean, :7778 impaired, :7779 tick+BBR impaired): flow 1b changed the protocol digest, so a client built from main was declined by the 89271804 servers
 - 2026-12-17 drive: owner sheet drive-calls/2026-12-17-demo-looks applied: pinholes look clean, the tick first with BBR steadier, held poses beyond 35 m fine
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged bb2c2b38, CI 49975149640; merge 2 of 3 since the review at 05883d86
-- 2026-12-17 drive: flow 1c's CI rerun green (99 s of 105 drawn); doorway demo up; R128 spread sheet to the owner; review 62 fix round at astra
+- 2026-12-17 drive: flow 1c's CI rerun green (99 s of 105, the suite's non-drawn steps); doorway demo up; R128 spread sheet to the owner; review 62 fix round at astra
 - 2026-12-17 drive: U-BG2G5L2AFA3Y5FQD merged c89bdba3 (records)
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged d759c58b (records)
-- 2026-12-17 drive: main CI 49980582252 green on rerun (92 s of 105 drawn; the first, 120 s, runner noise); crowd-draw step 7 planned (d759c58b), its bound asked on drive-calls/2026-12-17-drawn-capacity; crowd-draw's final frame runs started
+- 2026-12-17 drive: main CI 49980582252 green on rerun (92 s of 105, the suite's non-drawn steps; the first, 120 s, runner noise); crowd-draw step 7 planned (d759c58b), its bound asked on drive-calls/2026-12-17-drawn-capacity; crowd-draw's final frame runs started
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 8a323114 (records)
 - 2026-12-17 drive: U-VIYWOGN7IFPCROXO merged 4ef42c6f, CI 50018170258; merge 3 of 3 since the review at 05883d86
-- 2026-12-17 drive: impaired-own-feel's bandwidth conditioner and BBR study on main (4ef42c6f, CI green on rerun 98 s of 105 drawn, the first run over at 119 s); review 63 launched at astra
+- 2026-12-17 drive: impaired-own-feel's bandwidth conditioner and BBR study on main (4ef42c6f, CI green on rerun 98 s of 105, the suite's non-drawn steps, the first run over at 119 s); review 63 launched at astra
 - 2026-12-17 review 63 (05883d86..a8d7bdb2): 1 must, 6 should, no nits; report review-overarching-2026-12-17b.md on the shelf, suite times beside it (no growth, 1580 tests). Ladder: the doorway tracer playable, D256 day/night closed, no whole rung; the conditioner's pool outside the footprint and the CI timing enforcement to the owner; the count restarts here, merge 0 of 3 since the review at a8d7bdb2
+- 2026-12-17 review 63 correction: 20e6e53a was the code-bearing review-62 fix (the horde test and the shared test support), its main CI run 49980582252 green on rerun, a review-fix, not counted; c89bdba3, the pass-line correction after it, was a records correction, and the line above it for c89bdba3 is that, not the review fix's. Its size evidence was never written against 20e6e53a and is not attributed to today's sizes. The count stands

@@ -278,14 +278,16 @@ perception, which the server judges); nothing is played back yet.
   separation grid made from the positions as mob stepping begins. A goal set in a tick is wanted from the next, so
   nothing in navigation waits on mob stepping. Players before mobs keeps D-BN5TKHGKJBAZO7PI; the new tick code joins
   the determinism guard (D-F7KKKDRXO7MCKKZR).
-- **Budgets.** One count of work units a tick covers graph builds (a transition tested), field relaxations and, from
-  4a, region traversal; stale rebuilds come first and defer the build. Separation has its own bound, mobs × the
+- **Budgets.** One count of work units a tick covers graph builds (a column scan or edge test), field builds (a
+  predecessor direction examined) and, from 4a, region traversal; stale rebuilds come first and defer the build. Separation has its own bound, mobs × the
   content's candidates. A pursuer's read is a cell lookup and eight comparisons and needs no budget.
-- **Cost.** The tick has 8 ms p99. A relaxation of a field is a unit; a graph's column scan or edge test (the
-  quarter-voxel sweep of a 0.7 m box) is dearer by a ratio measured at about 36 over held chunks, in the test
-  profile, by `nav::tests::price` (it measured about a hundred over terrain generated on each query, which production
-  does not do), so it is priced at `GRAPH_UNIT` = 64 units: a tuning weight, set above the measured ratio, that aims
-  a tick's budget at the time it is meant to take and is no bound on either kind of step. 1b's first run priced every
+- **Cost.** The tick has 8 ms p99. A predecessor direction examined while a field settles a cell is a unit;
+  a graph's column scan or edge test (the quarter-voxel sweep of a 0.7 m box) is dearer by a ratio measured at about
+  36 over held chunks, in the test profile, by `nav::tests::price` (it measured about a hundred over terrain
+  generated on each query, which production does not do), so it is priced at `GRAPH_UNIT` = 64 units: a tuning
+  weight, set above the measured ratio, that aims a tick's budget at the time it is meant to take and is no bound on
+  either kind of step. The hunt128 diagnostic shows the whole stage costing about 490 ns a unit, so 12000 units are
+  about 5.5 ms there, not 1.5. 1b's first run priced every
   step a unit and one hunter's ticks ran from 5 to 13 ms, in stages whose timing (in a throwaway local build) put
   them in graph stepping; the scenario-world run now reports the navigation stage's CPU a tick and the work units
   of graphs and fields apart. A step is paid for in full before it runs, across ticks where the budget is short of

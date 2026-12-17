@@ -52,8 +52,9 @@ export default {
     load_ticks: 2,
     interest: { horizontal_m: 96, vertical_m: 48 },
     told: { others_every_tick: 16, bytes_per_tick: 1536, losses_covered: 2, delay_ms: 100 },
-    // About a millisecond and a half of the tick, where a field's relaxation is a unit and a graph's edge test
-    // sixty-four.
+    // A tuning target of about a millisecond and a half of the tick, not a bound on it: a predecessor direction
+    // examined while a field settles a cell costs one unit, a graph column scan or edge test sixty-four, each paid
+    // for in full across ticks before it runs.
     nav_work_per_tick: 12000,
     mobs: {} as Record<string, unknown>,
   },

@@ -1011,6 +1011,7 @@ fn crowd() {
     // avoiding a second 8-player join and view opening.
     crowd.gather();
     phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
+    phase("hunt_all_round", || crowd.hunt_all_round(world::SUITE.hunt, &mut checks));
     phase("walk", || {
         let _ = crowd.walk(world::SUITE.walk, &mut checks);
     });
