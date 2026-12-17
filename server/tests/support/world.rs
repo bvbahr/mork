@@ -76,9 +76,10 @@ const HORDE_STRIDE: usize = 7;
 /// tests each axis apart), less on every side and vertically the margin the eight clients need: how
 /// far the farthest gathered player stands from the midpoint the horde is placed about, on any axis,
 /// and `SPREAD_SLACK_M` more. The square is cut into as many equal cells as the horde has hunters
-/// (the cells nearest the crowd left empty when there are more), each holding one hunter, and a
-/// hunter sent away (too high or low, or stood outside its cell) is replaced by another candidate
-/// of its own cell, at most `SPREAD_CANDIDATES` of them.
+/// (the cells nearest the crowd left empty when there are more); each cell is tried for a hunter,
+/// a hunter sent away (too high or low, or stood outside its cell) is replaced by another candidate
+/// of its own cell, at most `SPREAD_CANDIDATES` of them, and a cell that takes none leaves its
+/// hunter to the other cells, so the spread is only approximately even.
 const SPREAD_SLACK_M: f32 = 1.0;
 const SPREAD_CANDIDATES: usize = 24;
 /// Ticks a concentrated hunter is stepped for before it counts as placed on ground the sim holds:
@@ -96,9 +97,9 @@ pub enum Layout {
     /// Within the sim's reach of the crowd, each hunter placed on ground the sim holds; the hunters
     /// range as they hunt, so a stall later is reported, not judged.
     Concentrated,
-    /// As `Concentrated`, and no mob-tick of the hold may stall: R128's workload, in which every mob moves.
+    /// As `Concentrated`, and no mob-tick of the hold may stall: R128's workload, in which every mob is stepped.
     Reached,
-    /// Evenly through the crowd's interest, mostly past the sim's reach, where nothing steps a mob:
+    /// Through the crowd's interest cell by cell, mostly past the sim's reach, where nothing steps a mob:
     /// the told wire's load at that spread, not the simulation's.
     Spread,
 }
@@ -908,7 +909,7 @@ impl<'a> Crowd<'a> {
             Layout::Concentrated | Layout::Reached => {
                 let places = count * HORDE_PLACES_PER_HUNTER;
                 for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
-                    let _ = self.place_hunter(&mut horde, horde_place(place, places), None); // a place not fit is the next's to replace
+                    self.place_hunter(&mut horde, horde_place(place, places), None); // a place not fit is the next's to replace
                     if horde.hunters.len() == count {
                         return horde;
                     }
@@ -920,7 +921,7 @@ impl<'a> Crowd<'a> {
                 let mut cells = Vec::new();
                 for cell in spread_cells(count, horde.margin) {
                     let placed = (0..SPREAD_CANDIDATES)
-                        .any(|candidate| self.place_hunter(&mut horde, cell.candidate(candidate), Some(cell)).is_ok());
+                        .any(|candidate| self.place_hunter(&mut horde, cell.candidate(candidate), Some(cell)));
                     if placed {
                         cells.push(cell);
                     }
@@ -935,7 +936,7 @@ impl<'a> Crowd<'a> {
                         break;
                     }
                     let (cell, round) = (cells[turn % cells.len()], turn / cells.len());
-                    let _ = self.place_hunter(&mut horde, cell.candidate(SPREAD_CANDIDATES + round), Some(cell));
+                    self.place_hunter(&mut horde, cell.candidate(SPREAD_CANDIDATES + round), Some(cell));
                 }
                 assert!(
                     horde.hunters.len() == count,
@@ -956,9 +957,9 @@ impl<'a> Crowd<'a> {
     /// Spawns one hunter `[dx, dz]` metres from the crowd's midpoint, facing it, and keeps it in
     /// the horde if it stands at a fit height, inside `cell` where there is one and, with none,
     /// where the sim steps it (the counter of stalled mobs does not move for `REACH_TICKS` ticks
-    /// after it is spawned); else sends it away, and says why.
+    /// after it is spawned); else sends it away. Whether it was kept.
     #[allow(clippy::cast_possible_truncation)] // metres to voxels
-    fn place_hunter(&mut self, horde: &mut Horde, [dx, dz]: [f32; 2], cell: Option<Cell>) -> Result<(), String> {
+    fn place_hunter(&mut self, horde: &mut Horde, [dx, dz]: [f32; 2], cell: Option<Cell>) -> bool {
         let [centre_x, _, centre_z] = horde.centre.voxel();
         let heading = (-dx).atan2(-dz).to_degrees().rem_euclid(360.0);
         let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;
@@ -978,7 +979,7 @@ impl<'a> Crowd<'a> {
         );
         let spawned = match spawned {
             Ok(spawned) => spawned,
-            Err(SpawnMobError::NoPlace(_)) => return Err(format!("no place at {dx:.0}, {dz:.0} m")),
+            Err(SpawnMobError::NoPlace(_)) => return false,
             Err(refused) => panic!("a hunter was refused: {refused:?}"),
         };
         let stalled = self.server.stats().mobs_stalled;
@@ -988,19 +989,14 @@ impl<'a> Crowd<'a> {
             std::thread::sleep(Duration::from_millis(1)); // wall: pace
         }
         let offset = horde.centre.to(&spawned.position);
-        let refusal = if offset[1].abs() > horde.layout.vertical_m(horde.margin) {
-            Some(format!("{:.0} m above the crowd", offset[1]))
-        } else if cell.map_or_else(|| self.server.stats().mobs_stalled != stalled, |cell| !cell.holds(offset)) {
-            Some(format!("stalled or outside its cell, at {:.0}, {:.0} m", offset[0], offset[2]))
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
+        let unfit = offset[1].abs() > horde.layout.vertical_m(horde.margin)
+            || cell.map_or_else(|| self.server.stats().mobs_stalled != stalled, |cell| !cell.holds(offset));
+        if unfit {
             self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
-            return Err(refusal);
+            return false;
         }
         horde.hunters.push(spawned.handle);
-        Ok(())
+        true
     }
 
     /// The players pace among the horde (or stand among a spread one) for `ticks`, and the figures of the hunt over them are
