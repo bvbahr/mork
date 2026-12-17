@@ -93,6 +93,15 @@ fn the_clients_sky_is_the_servers_at_every_tick(client: &mut ScriptedClient, che
     assert!(same(view) && view.clock_tick >= view.last_server_tick);
 }
 
+/// Ticks of dusk a client set up at the day's start still has to be handed today's dusk: the watched
+/// window and a few more, which only chooses which dusk is watched, so no host is judged by it.
+const DUSK_SPARE_TICKS: u64 = 10;
+
+/// Ticks in a game day of the test set.
+fn day_ticks() -> u64 {
+    u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day().game_time_factor()) * 1000)
+}
+
 /// The sky falls to the night's level exactly at the server tick the day says, never rising on the way,
 /// starting with a window where `Tick` datagrams are ignored so actors frames alone carry the clock.
 /// `setup_during_dusk` runs after the `ignore_ticks` window finishes (while dusk is still falling) and calls
@@ -101,14 +110,22 @@ fn night_falls_on_the_servers_clock(
     client: &mut ScriptedClient,
     during_no_ticks: impl FnOnce() + Send,
     after_no_ticks: impl FnOnce(&mut ScriptedClient, &dyn Fn(&MorkView)),
-) {
+) -> u64 {
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
-    // The first tick of the world's first game day whose game time is the night phase's.
-    let day_ticks = u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day().game_time_factor()) * 1000);
-    let nightfall =
+    // The first tick of a game day whose game time is the night phase's.
+    let day_ticks = day_ticks();
+    let night_in_day =
         (0..day_ticks).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
-    assert!(client.view().clock_tick < nightfall, "the client joined before night, at tick {nightfall}");
+    // The world starts at the day's noon, where the sky begins to fall, and the server's clock repeats the
+    // day: the dusk watched is the next one the client can see whole from its start, which is today's
+    // when the client is set up in time and tomorrow's, waited for, when it is not, so that no join is too slow.
+    assert!(servers_sky(0).level_thousandths > night_thousandths, "the day starts before night");
+    let now = client.view().clock_tick;
+    let today = now / day_ticks * day_ticks;
+    let dusk = if now + WATCHED_TICKS + DUSK_SPARE_TICKS <= today + night_in_day { today } else { today + day_ticks };
+    client.pump_until("the next dusk", |view| view.clock_tick >= dusk);
+    let nightfall = dusk + night_in_day;
     let last = Cell::new(client.view().sky.level_thousandths);
     let check_sky = |view: &MorkView| {
         let (tick, level) = (view.clock_tick, view.sky.level_thousandths);
@@ -135,6 +152,7 @@ fn night_falls_on_the_servers_clock(
         check_sky(view);
         view.sky.level_thousandths == night_thousandths
     });
+    dusk
 }
 
 /// The item a new character wields: the spawn kit's first, which gives light (the test set's glowstick).
@@ -496,14 +514,15 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
 const YAW_EAST: u16 = 16_384;
 const YAW_WEST: u16 = 49_152;
 
-fn dark_window() -> (u64, u64) {
+/// The ticks the sky is dark in the game day that starts at tick `day_start`, first and last.
+fn dark_window(day_start: u64) -> (u64, u64) {
     let day = day();
     let seen_from = shared().actors().seen_from_level;
-    let day_ticks = u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day.game_time_factor()) * 1000);
+    let day_ticks = day_ticks();
     let is_dark = |t| day.sky_at(u64::from(day.start_ms()), TICK_HZ, t).sim_levels().level < seen_from;
     let first = (0..day_ticks).find(|&t| is_dark(t)).expect("dark window starts");
     let last = (first..day_ticks).take_while(|&t| is_dark(t)).last().expect("dark window ends");
-    (first, last)
+    (day_start + first, day_start + last)
 }
 
 fn actor_handle(server: &Server, client: &mut ScriptedClient, id: u16) -> ActorHandle {
@@ -678,9 +697,9 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         })
         .collect();
     // Lay the walkway and headroom concurrently with watching the actors-frame-only sky phase, then
-    // position B and A on the walkway while continuing to verify the sky fall to nightfall (tick 150).
+    // position B and A on the walkway while continuing to verify the sky fall to nightfall.
     let a_origin = a.player().position;
-    night_falls_on_the_servers_clock(
+    let dusk = night_falls_on_the_servers_clock(
         b,
         || {
             support::fill(server, &walkway, support::rock());
@@ -733,7 +752,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     );
     let lamp_barrier = server.perception(ActorHandle::NONE, ActorHandle::NONE).tick;
 
-    let (first_dark, last_dark) = dark_window();
+    let (first_dark, last_dark) = dark_window(dusk);
     let b_id = u16::try_from(b.view().player_actor).expect("id");
     let a_id = u16::try_from(a.view().player_actor).expect("id");
     let b_handle = actor_handle(server, b, b_id);
