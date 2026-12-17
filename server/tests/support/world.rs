@@ -16,13 +16,14 @@ use super::Server;
 use mork_capi::state::MorkConnState;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MoveInput, reach_columns};
 use mork_core::net::server::Traffic;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::worldgen::{block_at, surface_height};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stats::ServerStats;
 use mork_server::{ActorHandle, SpawnMobError};
@@ -73,13 +74,13 @@ const HORDE_VERTICAL_M: f32 = 16.0;
 const HORDE_PLACES_PER_HUNTER: usize = 16;
 const HORDE_STRIDE: usize = 7;
 /// A spread horde stands over the square the server's interest holds horizontally (`Interest::rank`
-/// tests each axis apart), less `SPREAD_MARGIN_M` on every side and vertically, which the eight
-/// clients need: the gathered players stand a few metres apart, and the midpoint the horde is placed
-/// about is the middle of the extent they stand over. The square is cut into as many equal cells as
-/// the horde has hunters (the cells nearest the crowd left empty when there are more), each holding
-/// one hunter, and a hunter sent away (too high or low, or stood outside its cell) is replaced by
-/// another candidate of its own cell, at most `SPREAD_CANDIDATES` of them.
-const SPREAD_MARGIN_M: f32 = 8.0;
+/// tests each axis apart), less on every side and vertically the margin the eight clients need: how
+/// far the farthest gathered player stands from the midpoint the horde is placed about, on any axis,
+/// and `SPREAD_SLACK_M` more. The square is cut into as many equal cells as the horde has hunters
+/// (the cells nearest the crowd left empty when there are more), each holding one hunter, and a
+/// hunter sent away (too high or low, or stood outside its cell) is replaced by another candidate
+/// of its own cell, at most `SPREAD_CANDIDATES` of them.
+const SPREAD_SLACK_M: f32 = 1.0;
 const SPREAD_CANDIDATES: usize = 24;
 /// Ticks a concentrated hunter is stepped for before it counts as placed on ground the sim holds:
 /// the desk's spawn and the mob's first step.
@@ -104,12 +105,13 @@ pub enum Layout {
 }
 
 impl Layout {
-    /// How far above or below the crowd a hunter may stand, in metres.
+    /// How far above or below the crowd a hunter may stand, in metres, the clients standing `margin`
+    /// metres from the midpoint at most.
     #[allow(clippy::cast_precision_loss)] // metres of a content value
-    fn vertical_m(self) -> f32 {
+    fn vertical_m(self, margin: f32) -> f32 {
         match self {
             Self::Concentrated | Self::Reached => HORDE_VERTICAL_M,
-            Self::Spread => super::server_content().world.interest.vertical_m as f32 - SPREAD_MARGIN_M,
+            Self::Spread => super::server_content().world.interest.vertical_m as f32 - margin,
         }
     }
 
@@ -890,11 +892,18 @@ impl<'a> Crowd<'a> {
     pub fn raise_horde(&mut self, count: usize, layout: Layout) -> Horde {
         self.settle();
         let centre = self.midpoint();
+        let stand = self
+            .players
+            .iter_mut()
+            .flat_map(|player| centre.to(&player.player().position))
+            .fold(0.0_f32, |far, offset| far.max(offset.abs()));
         let mut horde = Horde {
             hunters: Vec::with_capacity(count),
             at: Vec::with_capacity(count),
+            margin: stand + SPREAD_SLACK_M,
             cells: Vec::new(),
-            barren: 0,
+            barren: Vec::new(),
+            failed: Vec::new(),
             layout,
             centre,
             pace: Pace::new(self.players.len(), layout.stands_still()),
@@ -911,22 +920,41 @@ impl<'a> Crowd<'a> {
                 }
             }
             Layout::Spread => {
-                // A cell with no ground within the interest's height (a mountain side, a pit) is
-                // barren: it is no part of the interest a client is told, and is counted. Its hunter
-                // stands in another cell, which takes one more in turn.
-                for cell in spread_cells(count) {
+                // A cell whose candidates all fall to the ground's height is scanned, every column of it
+                // over the interest's whole height (`scan_ground`): where it has a spot to stand, the
+                // spots are tried too, and a cell that still gets no hunter has failed; where it has
+                // none it is proven barren, and its hunter stands in another cell, which takes one more
+                // in turn.
+                let kind = super::hunting_kind();
+                for cell in spread_cells(count, horde.margin) {
                     let placed = (0..SPREAD_CANDIDATES)
                         .any(|candidate| self.place_hunter(&mut horde, cell.candidate(candidate), Some(cell)).is_ok());
                     if placed {
                         horde.cells.push(cell);
-                    } else {
-                        horde.barren += 1;
+                        continue;
+                    }
+                    match scan_ground(cell, centre, layout.vertical_m(horde.margin), kind) {
+                        Ok(spots) => {
+                            let tries = spots.len().min(SPREAD_CANDIDATES);
+                            let mut refusals = Vec::new();
+                            let placed = (0..tries).any(|n| {
+                                let at = spots[n * spots.len() / tries];
+                                self.place_hunter(&mut horde, at, Some(cell)).map_err(|why| refusals.push(why)).is_ok()
+                            });
+                            if placed {
+                                horde.cells.push(cell);
+                            } else {
+                                let why = format!("{} spots to stand on; refused: {refusals:?}", spots.len());
+                                horde.failed.push(Barren { cell, why });
+                            }
+                        }
+                        Err(why) => horde.barren.push(Barren { cell, why }),
                     }
                 }
                 assert!(
                     !horde.cells.is_empty(),
                     "no cell of the interest holds ground within {} m of the crowd",
-                    layout.vertical_m()
+                    layout.vertical_m(horde.margin)
                 );
                 for turn in 0..horde.cells.len() * SPREAD_CANDIDATES {
                     if horde.hunters.len() == count {
@@ -947,7 +975,7 @@ impl<'a> Crowd<'a> {
         panic!(
             "only {} of {count} hunters found ground within {} m of the crowd",
             horde.hunters.len(),
-            layout.vertical_m()
+            layout.vertical_m(horde.margin)
         );
     }
 
@@ -986,7 +1014,7 @@ impl<'a> Crowd<'a> {
             std::thread::sleep(Duration::from_millis(1)); // wall: pace
         }
         let offset = horde.centre.to(&spawned.position);
-        let refusal = if offset[1].abs() > horde.layout.vertical_m() {
+        let refusal = if offset[1].abs() > horde.layout.vertical_m(horde.margin) {
             Some(format!("{:.0} m above the crowd", offset[1]))
         } else if cell.map_or_else(|| self.server.stats().mobs_stalled != stalled, |cell| !cell.holds(offset)) {
             Some(format!("stalled or outside its cell, at {:.0}, {:.0} m", offset[0], offset[2]))
@@ -1046,31 +1074,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
-        // A reached horde stands where the sim steps it, so a cheap tick is no frozen horde: no
-        // mob-tick stalled for want of held ground over the span. How many held a target is
-        // reported (`hunters.active`), not judged; nor are the stalls of a concentrated horde, whose
-        // hunters range as they hunt and are reported (`mobs.stalled`). A spread one stands mostly past the sim's reach,
-        // where no mob is stepped, and says so in its figures, not its checks; what it must show is
-        // that each cell of the interest (`spread_cells`) holds its hunter.
-        match horde.layout {
-            Layout::Concentrated => {}
-            Layout::Reached => {
-                checks.check(name, stalled == 0, || {
-                    format!(
-                        "{stalled} of {} mob-ticks stalled, where every hunter was placed on held ground",
-                        hunters * counted
-                    )
-                });
-            }
-            Layout::Spread => {
-                let uncovered = horde.cells.iter().filter(|cell| !horde.at.iter().any(|at| cell.holds(*at))).count();
-                report(&format!("{name}.cells.covered"), horde.cells.len(), "cells");
-                report(&format!("{name}.cells.barren"), horde.barren, "cells");
-                checks.check(name, uncovered == 0, || {
-                    format!("{uncovered} of {} cells of the interest hold no hunter", horde.cells.len())
-                });
-            }
-        }
+        horde.check_layout(name, (hunting, stalled, counted), checks);
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= client_ticks * (hunters + players), || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
@@ -1279,15 +1283,78 @@ pub struct Horde {
     hunters: Vec<ActorHandle>,
     /// Where each hunter stood when it was placed, in metres from `centre`.
     at: Vec<[f32; 3]>,
-    /// The cells of a spread horde that hold ground, and how many held none (`Layout::Spread`).
+    /// How far the farthest player stood from `centre` on any axis, and `SPREAD_SLACK_M`: what a
+    /// spread horde keeps inside every client's interest.
+    margin: f32,
+    /// The cells of a spread horde (`Layout::Spread`) that hold a hunter, those proven to have no
+    /// ground to stand on, and those that have it and got no hunter.
     cells: Vec<Cell>,
-    barren: usize,
+    barren: Vec<Barren>,
+    failed: Vec<Barren>,
     layout: Layout,
     /// Where the crowd's midpoint was when the horde was raised about it.
     centre: MorkPosition,
     pace: Pace,
     /// The ticks a spawn waited for a held slot to be free, summed over the hunters.
     held_retries: u64,
+}
+
+impl Horde {
+    /// What the layout owes, of the hold's `(hunting, stalled, counted)` mob-ticks and ticks.
+    ///
+    /// A reached horde stands where the sim steps it, so a cheap tick is no frozen horde: no
+    /// mob-tick stalled for want of held ground over the span. How many held a target is reported
+    /// (`hunters.active`), not judged; nor are the stalls of a concentrated horde, whose hunters
+    /// range as they hunt and are reported (`mobs.stalled`), though some hunter must hold a target.
+    /// A spread one stands mostly past the sim's reach, where no mob is stepped, and says so in its
+    /// figures, not its checks; what it must show is that each cell of the interest
+    /// (`spread_cells`) either holds its hunter or is proven to have no ground to stand on, and that
+    /// none that holds one is called barren.
+    fn check_layout(&self, name: &str, (hunting, stalled, counted): (u64, u64, u64), checks: &mut Checks) {
+        let hunters = self.hunters.len() as u64;
+        match self.layout {
+            Layout::Concentrated => {
+                checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
+            }
+            Layout::Reached => {
+                checks.check(name, stalled == 0, || {
+                    format!(
+                        "{stalled} of {} mob-ticks stalled, where every hunter was placed on held ground",
+                        hunters * counted
+                    )
+                });
+            }
+            Layout::Spread => {
+                let holds = |cell: &Cell| self.at.iter().any(|at| cell.holds(*at));
+                let uncovered = self.cells.iter().filter(|cell| !holds(cell)).count();
+                let squatted = self.barren.iter().filter(|barren| holds(&barren.cell)).count();
+                let accounted = self.cells.len() + self.barren.len() + self.failed.len();
+                let total = spread_cells(self.hunters.len(), self.margin).len();
+                report(&format!("{name}.cells.margin"), format!("{:.1}", self.margin), "m");
+                report(&format!("{name}.cells.covered"), self.cells.len(), "cells");
+                report(&format!("{name}.cells.barren_proven"), self.barren.len(), "cells");
+                report(&format!("{name}.cells.failed"), self.failed.len(), "cells");
+                for barren in &self.barren {
+                    println!("{name}: cell at {:?} m is barren: {}", barren.cell.min, barren.why);
+                }
+                for failed in &self.failed {
+                    println!("{name}: cell at {:?} m failed: {}", failed.cell.min, failed.why);
+                }
+                checks.check(name, self.failed.is_empty(), || {
+                    format!(
+                        "{} cells of the interest have ground to stand on and no hunter stood there",
+                        self.failed.len()
+                    )
+                });
+                checks.check(name, accounted == total, || {
+                    format!("{accounted} cells of {total} are covered, proven barren or failed")
+                });
+                checks.check(name, uncovered == 0 && squatted == 0, || {
+                    format!("{uncovered} covered cells hold no hunter, and {squatted} barren cells hold one")
+                });
+            }
+        }
+    }
 }
 
 /// What a client's told set held over the samples of a window.
@@ -1410,12 +1477,12 @@ impl Cell {
 }
 
 /// The cells of the square a spread horde of `count` stands over, one a hunter: the server's
-/// horizontal interest (`Interest::rank` tests each axis apart) less `SPREAD_MARGIN_M` on every
+/// horizontal interest (`Interest::rank` tests each axis apart) less `margin` on every
 /// side, cut into the fewest equal cells a side that number `count`, less the ones nearest the
 /// middle, where the crowd stands, when the grid holds more.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few cells
-fn spread_cells(count: usize) -> Vec<Cell> {
-    let half = super::server_content().world.interest.horizontal_m as f32 - SPREAD_MARGIN_M;
+fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
+    let half = super::server_content().world.interest.horizontal_m as f32 - margin;
     let side_cells = (count as f32).sqrt().ceil() as usize;
     let side = 2.0 * half / side_cells as f32;
     let mut cells: Vec<Cell> = (0..side_cells * side_cells)
@@ -1425,6 +1492,90 @@ fn spread_cells(count: usize) -> Vec<Cell> {
     cells.sort_by(|a, b| from_middle(b).total_cmp(&from_middle(a)));
     cells.truncate(count);
     cells
+}
+
+/// A cell of a spread horde proven to have no ground to stand on, and the proof.
+struct Barren {
+    cell: Cell,
+    why: String,
+}
+
+/// The voxels over the terrain's surface that `scan_ground` looks for a standing spot in, for an
+/// overhang or a building above it.
+const SCAN_ABOVE_SURFACE: i32 = 128;
+
+/// Every column of `cell` scanned in the generated world for the spot a hunter of `kind` is stood
+/// on, as the desk stands a mob: the highest solid voxel of the column with room for the habitus'
+/// box above it. The columns whose spot lies within `vertical_m` of the crowd's midpoint are given
+/// in metres from it. Where there is none, the cell is barren, and the error says why: how many of
+/// its columns have their highest spot above the interest's height, how many none at or over its
+/// floor, and the heights of the spots found over the cell. Unedited terrain, buildings included:
+/// the cells lie past what the scenario builds on.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // metres and voxels of a few hundred
+fn scan_ground(cell: Cell, centre: MorkPosition, vertical_m: f32, kind: u8) -> Result<Vec<[f32; 2]>, String> {
+    let (shared, seed) = (super::shared(), super::server_content().world.terrain_seed);
+    let (worldgen, table) = (shared.worldgen(), shared.table());
+    let habitus = *shared.actors().habitus_table().of(kind).expect("the hunting kind has a habitus");
+    let room = (habitus.height / VOXEL_METRES).ceil() as i32;
+    let [centre_x, centre_y, centre_z] = centre.voxel();
+    let reach = (vertical_m / VOXEL_METRES) as i32;
+    let (low, high) = (centre_y - reach, centre_y + reach);
+    let voxels = |metres: f32| (metres / VOXEL_METRES).round() as i32;
+    let (first_x, first_z) = (centre_x + voxels(cell.min[0]), centre_z + voxels(cell.min[1]));
+    let width = voxels(cell.side);
+    // The highest spot of each column, over the cell and the columns a box at its edge covers.
+    let spread = reach_columns(&habitus);
+    let side = width + 2 * spread;
+    let mut tops = Vec::with_capacity(usize::try_from(side * side).expect("a cell has columns"));
+    for x in first_x - spread..first_x + width + spread {
+        for z in first_z - spread..first_z + width + spread {
+            let top = high.max(surface_height(seed, x, z) + SCAN_ABOVE_SURFACE);
+            let solid: Vec<bool> = (low - 1..=top + room)
+                .map(|y| table.solid(block_at(&worldgen, seed, VoxelPos::new(x, y, z))))
+                .collect();
+            // The voxel at height `y` is `solid[y - (low - 1)]`.
+            let at = |y: i32| usize::try_from(y - (low - 1)).expect("a height in the scan");
+            let room_above = |feet: i32| !solid[at(feet)..at(feet + room)].iter().any(|solid| *solid);
+            tops.push((low..=top).rev().find(|&feet| solid[at(feet - 1)] && room_above(feet)));
+        }
+    }
+    let (mut spots, mut above, mut none, mut columns) = (Vec::new(), 0_usize, 0_usize, 0_usize);
+    let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
+    for (x, z) in (first_x..first_x + width).flat_map(|x| (first_z..first_z + width).map(move |z| (x, z))) {
+        columns += 1;
+        // A mob is stood on the highest of the columns its box covers: the footprint about (x, z).
+        let footprint = (-spread..=spread).flat_map(|dx| (-spread..=spread).map(move |dz| (dx, dz)));
+        let feet = footprint
+            .filter_map(|(dx, dz)| {
+                let (column, row) = (x - first_x + spread + dx, z - first_z + spread + dz);
+                tops[usize::try_from(column * side + row).expect("a column of the scan")]
+            })
+            .max();
+        let Some(feet) = feet else {
+            none += 1;
+            continue;
+        };
+        (lowest, highest) = (lowest.min(feet), highest.max(feet));
+        if feet > high {
+            above += 1;
+        } else {
+            spots.push([(x - centre_x) as f32 * VOXEL_METRES, (z - centre_z) as f32 * VOXEL_METRES]);
+        }
+    }
+    if !spots.is_empty() {
+        return Ok(spots);
+    }
+    let metres = |voxels: i32| (voxels - centre_y) as f32 * VOXEL_METRES;
+    let found = if lowest > highest {
+        "none found".to_owned()
+    } else {
+        format!("{:.0} to {:.0} m above the crowd", metres(lowest), metres(highest))
+    };
+    Err(format!(
+        "of its {columns} columns, {above} have their highest standing spot above the interest's {vertical_m:.0} m and {none} \
+         have none at or over {:.0} m below the crowd; the spots found lie {found}",
+        vertical_m
+    ))
 }
 
 /// `total` of each of `over`, as a mean; none over a span of none.
