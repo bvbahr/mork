@@ -85,7 +85,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-The tracer (1a to 1c) is done: the owner judged the doorway demo credible on the clean and impaired links (drive-calls/2026-12-17-review-63, doorway-play = credible). 1d's plan is revised for the direction review (horde/direction-flow.md): its hearing course is staged until the first route is adopted at the content's budget, the same for both controls, with the arrival clock at the first heard tick and the reroutes to S inside the bound; its waking course runs over warmed graphs with no route held by the woken mob. 1d is built, reviewed and merged (Evidence), its review 64 findings fixed on this branch; the owner's hearing-play judgement waits for a play opportunity, with the step and radius values as starting values. Step 2 (whole-block staircases) is built and reviewed, and being merged: its courses are in Evidence; stair blocks (3a to 3c) are next. Named follow-ups, neither a prerequisite: cold-start pursuit (B-4OPG7C7TW2V3CIVT) and horde scale (B-IZCKTFB64LTVZQRD, slice 5's).
+Waits on the owner: drive-calls/2026-12-17-stair-blocks asks whether stair blocks (3a–3c) leave horde for their own slice with ramps, so 4a then 4b (whole-block stairs only) come first; the contracts draft stopped on verification (a crack where a stair meets coarser terrain), kept on the sheet and branch worktree-agent-a5013126eabdd1219.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

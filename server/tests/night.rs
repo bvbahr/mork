@@ -25,7 +25,7 @@ use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
 use mork_core::world::cone::{Beam, beam_box_origin};
-use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
+use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY, Phase};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::perception::Verdict;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -115,14 +115,10 @@ fn cycle_ticks() -> u64 {
 }
 
 /// The sky falls to the night's level exactly at the server tick the day says, never rising on the way,
-/// starting with a window where `Tick` datagrams are ignored so actors frames alone carry the clock.
-/// `setup_during_dusk` runs after the `ignore_ticks` window finishes (while dusk is still falling) and calls
-/// `check_sky` on `client`'s views as it works, so walkway positioning overlaps with waiting for nightfall.
-fn night_falls_on_the_servers_clock(
-    client: &mut ScriptedClient,
-    during_no_ticks: impl FnOnce() + Send,
-    after_no_ticks: impl FnOnce(&mut ScriptedClient, &dyn Fn(&MorkView)),
-) -> u64 {
+/// starting with a window where `Tick` datagrams are ignored so actors frames alone carry the clock. This
+/// is the whole of the live dusk: nothing else waits on it, so no host is judged by how much else it does
+/// before the night ends (the hunt runs under a sky that stays dark, `night_hunt_under_a_sky_that_stays_dark`).
+fn night_falls_on_the_servers_clock(client: &mut ScriptedClient) {
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
     // The first tick of a cycle whose game time is the night phase's.
@@ -147,25 +143,11 @@ fn night_falls_on_the_servers_clock(
         assert_eq!(view.sky, servers_sky(tick), "the sky at tick {tick} is the server's");
         last.set(level);
     };
-    std::thread::scope(|scope| {
-        let setup = scope.spawn(during_no_ticks);
-        the_clients_sky_is_the_servers_at_every_tick(client, &check_sky);
-        wait_for(
-            "concurrent dusk setup",
-            || {
-                check_sky(client.view());
-                setup.is_finished()
-            },
-            |&finished| finished,
-        );
-        setup.join().expect("concurrent dusk setup did not panic");
-    });
-    after_no_ticks(client, &check_sky);
+    the_clients_sky_is_the_servers_at_every_tick(client, &check_sky);
     client.pump_until("night to fall", |view| {
         check_sky(view);
         view.sky.level_thousandths == night_thousandths
     });
-    dusk
 }
 
 /// The item a new character wields: the spawn kit's first, which gives light (the test set's glowstick).
@@ -429,14 +411,9 @@ fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, 
     }
 }
 
-/// A second client draws the first player's figure wielding the item it was spawned with, from the server's
-/// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
-/// light around the first player's eye, and its own around its own, as the C client reads them, and each
-/// figure is drawn by the light its own body stands in (task 3).
-#[test]
-fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
-    support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
+/// A watcher, which draws the others, and a carrier, a new player the watcher watches, both in `server`'s
+/// world, and the carrier told what it wields.
+fn watcher_and_carrier(server: &Server) -> (ScriptedClient, ScriptedClient) {
     let mut watcher = ScriptedClient::start(None);
     watcher.enter(server.local_addr());
     watcher.load_actors();
@@ -448,6 +425,18 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     carrier.begin_world(&WATCHER);
     carrier.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
     assert_eq!(carrier.player().wielded, spawn_wielded(), "the server tells the player what it wields");
+    (watcher, carrier)
+}
+
+/// A second client draws the first player's figure wielding the item it was spawned with, from the server's
+/// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
+/// light around the first player's eye, and its own around its own, as the C client reads them, and each
+/// figure is drawn by the light its own body stands in (task 3).
+#[test]
+fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let (mut watcher, mut carrier) = watcher_and_carrier(&server);
     let mut seen = Vec::new();
     watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
         seen = watcher.others_wielded();
@@ -509,10 +498,11 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     });
     assert_eq!(lit, (Some(open), vec![beside]), "the watcher under open sky, the carrier lit by the lamp too");
 
-    run_night_hunt_phases(&server, &mut watcher, &mut carrier, lamp);
+    // The dusk, on the server's own clock, and nothing else waits on it: the hunt has a sky of its own.
+    server.edit(lamp, AIR).expect("lamp removal allowed");
+    night_falls_on_the_servers_clock(&mut watcher);
 
-    // Run hand-change, flashlight-beam, and hostile-hand checks after the timed dusk/night-hunt phases so
-    // neither the 5.0 s nightfall deadline nor last_dark applies to them.
+    // The hand-change, flashlight-beam and hostile-hand checks read neither the sky nor the clock.
     carrier.end_world();
     choose_hand(&mut carrier, 0);
     carrier.load_actors();
@@ -521,21 +511,45 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     carrier.end_world();
     a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log(&server);
     server.stop();
+
+    night_hunt_under_a_sky_that_stays_dark();
 }
 
 /// Yaw pointing due east (+X) and due west (-X) in wire units.
 const YAW_EAST: u16 = 16_384;
 const YAW_WEST: u16 = 49_152;
 
-/// The ticks the sky is dark in the cycle that starts at tick `day_start`, first and last.
-fn dark_window(day_start: u64) -> (u64, u64) {
+/// The test set's day with every phase its night, so that the sky is dark at every tick: the hunt needs a
+/// dark sky for as long as it takes, which the live night only gives for a stretch of wall time.
+fn nightlong_day() -> Day {
     let day = day();
+    let night = *day.phases().iter().min_by_key(|phase| phase.sky_level).expect("the day has phases");
+    let phases = [Phase { at_ms: 0, ..night }, Phase { at_ms: MS_PER_DAY / 2, ..night }];
+    let nightlong = Day::new(day.game_time_factor(), day.start_ms(), &phases);
     let seen_from = shared().actors().seen_from_level;
-    let cycle = cycle_ticks();
-    let is_dark = |t| day.sky_at(u64::from(day.start_ms()), TICK_HZ, t).sim_levels().level < seen_from;
-    let first = (0..cycle).find(|&t| is_dark(t)).expect("dark window starts");
-    let last = (first..cycle).take_while(|&t| is_dark(t)).last().expect("dark window ends");
-    (day_start + first, day_start + last)
+    let start = u64::from(nightlong.start_ms());
+    for tick in [0, 1, cycle_ticks(), 100 * cycle_ticks()] {
+        let level = nightlong.sky_at(start, TICK_HZ, tick).sim_levels().level;
+        assert!(
+            level < seen_from,
+            "the sky at tick {tick} is dark to the hunter: level {level}, seen from {seen_from}"
+        );
+    }
+    nightlong
+}
+
+/// The hunt's five phases (`run_night_hunt_phases`) in a world whose sky stays dark, on a server of its own
+/// that keeps `nightlong_day` and so has no dusk before or dawn after it: no phase runs against the night's
+/// end, so how long the host takes to join, walk and observe is no part of what passes. The dusk is
+/// `night_falls_on_the_servers_clock`'s, on the live day.
+fn night_hunt_under_a_sky_that_stays_dark() {
+    let server = support::start_server_under(TICK_HZ, nightlong_day());
+    let (mut watcher, mut carrier) = watcher_and_carrier(&server);
+    carrier.pump_until("the carrier to stand", |view| {
+        view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
+    });
+    run_night_hunt_phases(&server, &mut watcher, &mut carrier);
+    server.stop();
 }
 
 fn actor_handle(server: &Server, client: &mut ScriptedClient, id: u16) -> ActorHandle {
@@ -678,13 +692,8 @@ fn hold_dark_interval(
     assert!(moved[0].hypot(moved[2]) < 0.05, "{phase}: hunter moved during dark hold: {moved:?}");
 }
 
-fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, phase: &str) {
+fn assert_perception_available(server: &Server, unavail_before: u64, phase: &str) {
     let stats = server.stats();
-    assert!(
-        stats.last_tick() <= last_dark,
-        "{phase}: ran past dark window (tick {} > last_dark {last_dark})",
-        stats.last_tick()
-    );
     assert_eq!(
         stats.perception_unavailable, unavail_before,
         "{phase}: perception_unavailable grew ({unavail_before} -> {})",
@@ -693,12 +702,10 @@ fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, pha
 }
 
 #[allow(clippy::too_many_lines)] // five sequential night-hunt phases sharing one server and two players
-fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut ScriptedClient, lamp: VoxelPos) {
+fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut ScriptedClient) {
     const LAST_SEEN_TOL_M: f32 = 0.25;
-    // Remove the lamp from the glowstick check and lay a level stone walkway at A's ground height
-    // with headroom cleared above it so B, the hunter and A stand at one elevation with clear
-    // sightlines and no ledges.
-    server.edit(lamp, AIR).expect("lamp removal allowed");
+    // Lay a level stone walkway at A's ground height with headroom cleared above it so B, the hunter and A
+    // stand at one elevation with clear sightlines and no ledges.
     let [base_x, floor_y, base_z] = a.player().position.voxel();
     let walkway: Vec<VoxelPos> = ((base_x - 22)..=(base_x + 26))
         .flat_map(|x| ((base_z - 1)..=(base_z + 1)).map(move |z| VoxelPos::new(x, floor_y - 1, z)))
@@ -709,68 +716,50 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
                 .flat_map(move |z| (floor_y..=(floor_y + 3)).map(move |y| VoxelPos::new(x, y, z)))
         })
         .collect();
-    // Lay the walkway and headroom concurrently with watching the actors-frame-only sky phase, then
-    // position B and A on the walkway while continuing to verify the sky fall to nightfall.
     let a_origin = a.player().position;
-    let dusk = night_falls_on_the_servers_clock(
-        b,
+    support::fill(server, &walkway, support::rock());
+    support::fill(server, &headroom, AIR);
+    // Position B and A on the walkway.
+    let seq = b.choose_hand(EMPTY);
+    b.pump_until("B's hand to empty", |v| v.player.applied_seq >= seq);
+    let walk_east = MoveInput { yaw: YAW_EAST, forward: 127, ..MoveInput::default() };
+    let stop = MoveInput { yaw: YAW_EAST, forward: 0, ..MoveInput::default() };
+    wait_for(
+        "setup: B walks onto walkway",
         || {
-            support::fill(server, &walkway, support::rock());
-            support::fill(server, &headroom, AIR);
+            b.walk_once_a_tick(walk_east);
+            let _ = a.view();
+            b.player().position
         },
-        |b, check_sky| {
-            let seq = b.choose_hand(EMPTY);
-            b.pump_until("B's hand to empty", |v| {
-                check_sky(v);
-                v.player.applied_seq >= seq
-            });
-            let walk_east = MoveInput { yaw: YAW_EAST, forward: 127, ..MoveInput::default() };
-            let stop = MoveInput { yaw: YAW_EAST, forward: 0, ..MoveInput::default() };
-            wait_for(
-                "setup: B walks onto walkway",
-                || {
-                    b.walk_once_a_tick(walk_east);
-                    check_sky(b.view());
-                    let _ = a.view();
-                    b.player().position
-                },
-                |pos| a_origin.to(pos)[0] >= -5.0,
-            );
-            let seq = b.walk(stop);
-            b.pump_until("B to stop", |v| {
-                check_sky(v);
-                v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
-            });
-            wait_for(
-                "setup: A walks east out of sight",
-                || {
-                    a.walk_once_a_tick(walk_east);
-                    check_sky(b.view());
-                    a.player().position
-                },
-                |pos| a_origin.to(pos)[0] >= 11.0,
-            );
-            let seq = a.walk(stop);
-            wait_for(
-                "A to stop",
-                || {
-                    check_sky(b.view());
-                    let v = a.view();
-                    v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
-                },
-                |&stopped| stopped,
-            );
-            check_sky(b.view());
-        },
+        |pos| a_origin.to(pos)[0] >= -5.0,
     );
-    let lamp_barrier = server.perception(ActorHandle::NONE, ActorHandle::NONE).tick;
+    let seq = b.walk(stop);
+    b.pump_until("B to stop", |v| v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3));
+    wait_for(
+        "setup: A walks east out of sight",
+        || {
+            a.walk_once_a_tick(walk_east);
+            let _ = b.view();
+            a.player().position
+        },
+        |pos| a_origin.to(pos)[0] >= 11.0,
+    );
+    let seq = a.walk(stop);
+    wait_for(
+        "A to stop",
+        || {
+            let _ = b.view();
+            let v = a.view();
+            v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
+        },
+        |&stopped| stopped,
+    );
+    let setup_barrier = server.perception(ActorHandle::NONE, ActorHandle::NONE).tick;
 
-    let (first_dark, last_dark) = dark_window(dusk);
     let b_id = u16::try_from(b.view().player_actor).expect("id");
     let a_id = u16::try_from(a.view().player_actor).expect("id");
     let b_handle = actor_handle(server, b, b_id);
     let a_handle = actor_handle(server, a, a_id);
-    assert!(b.view().clock_tick >= first_dark, "nightfall lies inside the dark window");
     let unavail_before = server.stats().perception_unavailable;
 
     let hunter_kind = shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
@@ -786,7 +775,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let glowstick_level = shared().items().wielded_light(spawn_wielded()).expect("glowstick").level;
     let target_a_dist = f32::midpoint(ranges.range_m(candle_level), ranges.range_m(glowstick_level));
     let give_up_ticks = u64::from(TICK_HZ) * 2;
-    let barrier = b.player().tick.max(lamp_barrier);
+    let barrier = b.player().tick.max(setup_barrier);
 
     // Phase 1: dark only — B empty-handed within full range, A far away (> 12 m).
     let b_dark: fn(PerceptionState) -> bool =
@@ -804,7 +793,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         &[(b_handle, "B", b_dark), (a_handle, "A", a_out)],
         "phase 1 (dark only)",
     );
-    assert_phase_window(server, last_dark, unavail_before, "phase 1 (dark only)");
+    assert_perception_available(server, unavail_before, "phase 1 (dark only)");
 
     // Phase 2: too far for a candle — A wields candle and walks to midpoint between candle and glowstick ranges.
     choose_hand(a, OTHER_LIGHT);
@@ -824,7 +813,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         &[(a_handle, "A (candle)", a_candle_dark), (b_handle, "B", b_dark)],
         "phase 2 (too far for candle)",
     );
-    assert_phase_window(server, last_dark, unavail_before, "phase 2 (too far for candle)");
+    assert_perception_available(server, unavail_before, "phase 2 (too far for candle)");
 
     // Phase 3: a brighter light — A takes up glowstick; hunter chases A, never toward B.
     choose_hand(a, 0);
@@ -854,7 +843,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     )
     .expect("hunter chased A");
     assert!(chasing_a.chasing, "phase 3: the hunter that walked to A is told chasing");
-    assert_phase_window(server, last_dark, unavail_before, "phase 3 (brighter light)");
+    assert_perception_available(server, unavail_before, "phase 3 (brighter light)");
 
     // Phase 4: swap — A empties hand, B takes up glowstick; hunter turns toward B.
     choose_hand(a, EMPTY);
@@ -890,7 +879,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     .expect("hunter approached B");
     assert!(approached.chasing, "phase 4: the hunter that turned to B is told chasing");
     let h_approached = approached.state.position;
-    assert_phase_window(server, last_dark, unavail_before, "phase 4 (swap)");
+    assert_perception_available(server, unavail_before, "phase 4 (swap)");
 
     // Phase 5: lost before contact — B is still separated from the hunter, empties hand, and walks
     // away west in the dark; the hunter walks to B's last_seen, arrives within tolerance, stands
@@ -957,7 +946,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         dist_from_b[0].hypot(dist_from_b[2]) >= 4.0,
         "phase 5: hunter followed B into the dark (dist={dist_from_b:?})"
     );
-    assert_phase_window(server, last_dark, unavail_before, "phase 5 (lost before contact)");
+    assert_perception_available(server, unavail_before, "phase 5 (lost before contact)");
 
     server.despawn_mob(hunter).expect("despawn hunter");
     b.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |b| b.told_actor(hunter.id).is_none());

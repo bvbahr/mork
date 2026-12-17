@@ -57,6 +57,18 @@ impl ServerTiming {
     }
 }
 
+/// The slots of the drawn-actors table a client of `client_dir`'s content holds against a server of
+/// `server_dir`'s: its own crowd (`world.actors`) and as many of the server's actors (`capacity.actors`) as
+/// its `world.remote_actors` allows, as capi's `Drawn` takes them. A client that draws none holds none.
+pub fn session_slots(client_dir: &Path, server_dir: &Path) -> Result<u64, String> {
+    let (client_path, server_path) = (client_dir.join("client.json"), server_dir.join("server.json"));
+    let (client, server) = (read_json(&client_path)?, read_json(&server_path)?);
+    let crowd = require_u64(&client, &["world", "actors"], &client_path)?;
+    let remotes = require_u64(&client, &["world", "remote_actors"], &client_path)?;
+    let announced = require_u64(&server, &["capacity", "actors"], &server_path)?;
+    Ok(crowd + remotes.min(announced))
+}
+
 /// Wall span of `ticks` at `tick_hz`, rounded up to whole milliseconds.
 pub const fn ticks_span(ticks: u64, tick_hz: u32) -> Duration {
     Duration::from_millis(ticks.saturating_mul(1000).div_ceil(tick_hz as u64))
@@ -220,6 +232,23 @@ mod tests {
         // Not at the slowest frame a check run allows (a second): 1200 of those would hold the default
         // run's guard for twenty minutes.
         assert!(held.client < SLOWEST_DRAWN_FRAME * 1200);
+    }
+
+    #[test]
+    fn a_session_holds_its_crowd_and_the_servers_actors_up_to_the_most_it_draws() {
+        let (client, server) = (Work::new("slots-client"), Work::new("slots-server"));
+        let (client, server) = (client.path(), server.path());
+        let slots = |crowd: u32, most: u32, announced: u32| {
+            let world = format!(r#"{{"world":{{"actors":{crowd},"remote_actors":{most}}}}}"#);
+            fs::write(client.join("client.json"), world).unwrap();
+            fs::write(server.join("server.json"), format!(r#"{{"capacity":{{"actors":{announced}}}}}"#)).unwrap();
+            session_slots(client, server)
+        };
+        assert_eq!(slots(0, 256, 16), Ok(16), "the server's actors, all drawn");
+        assert_eq!(slots(4, 8, 16), Ok(12), "the crowd, and the most of the server's");
+        assert_eq!(slots(0, 0, 16), Ok(0), "a client that draws none");
+        fs::write(client.join("client.json"), r#"{"world":{"actors":0}}"#).unwrap();
+        assert!(session_slots(client, server).unwrap_err().contains("world.remote_actors"));
     }
 
     #[test]

@@ -13,9 +13,10 @@ use std::time::Duration;
 use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{Supervisor, WaitOutcome, read_log};
+use crate::report::ClientReport;
 use crate::run::guards::{
-    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, ticks_span, visit_attempts,
-    visit_span,
+    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, session_slots, ticks_span,
+    visit_attempts, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions, Sessions};
 use crate::window::{Assets, DisplayTarget, PlayerFolder, WindowClient, WindowOptions};
@@ -130,6 +131,22 @@ fn fail(why: impl std::fmt::Display, log: &str) -> Exit {
     Exit::fail(format!("FAIL: {why}:\n{log}"))
 }
 
+/// Holds the visit's whole log to the shared report reader (`report.rs`, PILLARS.md Agreements), so that a line
+/// `client/src` prints for drawing and the reader cannot disagree unseen, and requires the frozen session's
+/// actors record with the table `slots` that the visit's server and crowd give: the visit has assets, so it
+/// draws.
+fn check_report(log: &str, slots: u64) -> Result<(), String> {
+    let report = ClientReport::read(log).map_err(|why| format!("the visit's log did not parse ({why})"))?;
+    match report.session_actors {
+        Some(actors) if actors.slots == slots && actors.bytes > 0 => Ok(()),
+        Some(actors) => Err(format!(
+            "the session's actors table holds {} slots over {} bytes, not {slots} slots over some bytes",
+            actors.slots, actors.bytes
+        )),
+        None => Err(format!("the log has no memory session actors record, for {slots} slots")),
+    }
+}
+
 fn require_shot(path: &Path, description: &str, log: &str) -> Done {
     if fs::metadata(path).is_ok_and(|meta| meta.len() > 0) { Ok(()) } else { Err(fail(description, log)) }
 }
@@ -167,6 +184,8 @@ struct Context<'a> {
     playtest: PathBuf,
     visit_ticks_arg: String,
     guards: Guards,
+    /// The slots the trusted visit's drawn-actors table holds (`session_slots`).
+    trusted_slots: u64,
     out: &'a mut dyn Write,
 }
 
@@ -293,6 +312,7 @@ impl Context<'_> {
         if !log.lines().any(|line| line.starts_with("joined")) {
             return Err(fail("the client did not join once it trusted the server", &log));
         }
+        check_report(&log, self.trusted_slots).map_err(|why| fail(why, &log))?;
         if !log.lines().any(|line| line.starts_with("ui: devtools panel opened")) {
             return Err(fail("the devtools key did not open the panel", &log));
         }
@@ -641,6 +661,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let playtest_server = ServerTiming::read(&playtest).map_err(Exit::fail)?;
 
     let guards = Guards::derive(base_client, base_server, skewed_server, svd_client, playtest_server);
+    let trusted_slots = session_slots(&short_view_distance, &base).map_err(Exit::fail)?;
 
     let mut ctx = Context {
         layout,
@@ -651,6 +672,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
         playtest,
         visit_ticks_arg: VISIT_TICKS.to_string(),
         guards,
+        trusted_slots,
         out,
     };
 
@@ -700,6 +722,20 @@ mod tests {
 
         // key-unusable and cache-unusable make no join attempt.
         assert_eq!(guards.no_join_client, GUARD_MARGIN);
+    }
+
+    #[test]
+    fn a_visit_that_draws_says_what_its_actors_table_holds() {
+        let said =
+            "joined\nmemory session actors: 16 slots, 103296 bytes over a session of none\nui: the player quit\n";
+        assert_eq!(check_report(said, 16), Ok(()));
+        assert!(check_report(said, 12).unwrap_err().contains("holds 16 slots over 103296 bytes, not 12 slots"));
+        let none = "joined\nui: the player quit\n";
+        assert!(check_report(none, 16).unwrap_err().contains("no memory session actors record"));
+        let empty = "memory session actors: 16 slots, 0 bytes over a session of none\n";
+        assert!(check_report(empty, 16).unwrap_err().contains("16 slots over 0 bytes"));
+        let broken = "memory session actors: 16 slots\n";
+        assert!(check_report(broken, 16).unwrap_err().contains("did not parse"), "a known line that does not read");
     }
 
     #[test]

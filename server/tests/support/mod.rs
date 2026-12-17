@@ -43,6 +43,7 @@ use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::thread_cpu;
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::codec::chunk_hash;
+use mork_core::world::day::Day;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
@@ -1733,6 +1734,37 @@ fn serve(
     listen: SocketAddr,
     data: Arc<Scratch>,
 ) -> Server {
+    serve_under(served.time().day(), content, link, served, announcement, key, listen, data)
+}
+
+/// A server of the scenarios' content whose sim keeps `day` in place of the content's own, as a
+/// scenario that needs a sky the content's day does not give it. Its clients take the day from the
+/// content, so they draw by it, and are told nothing of this one.
+pub fn start_server_under(tick_hz: u32, day: Day) -> Server {
+    let content = ServerContent { tick_hz, ..server_content() };
+    serve_under(
+        day,
+        &content,
+        None,
+        shared(),
+        &content_announcement(),
+        &Credential::generate(),
+        ANY_PORT,
+        Arc::new(Scratch::new("scenario-world")),
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // the whole of what a scenario's server is started from
+fn serve_under(
+    day: Day,
+    content: &ServerContent,
+    link: Option<LinkConditions>,
+    served: &SharedContent,
+    announcement: &MorkAnnouncement,
+    key: &Credential,
+    listen: SocketAddr,
+    data: Arc<Scratch>,
+) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
     let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
@@ -1746,8 +1778,8 @@ fn serve(
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
-        game_time_at_start_ms: u64::from(served.time().day().start_ms()),
-        day: served.time().day(),
+        game_time_at_start_ms: u64::from(day.start_ms()),
+        day,
         item_lights: served.items().wielded_lights(),
         spawn_kit: served.items().spawn_kit(),
         link,
