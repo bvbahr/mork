@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -86,7 +85,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-Waits on the owner: drive-calls/2026-12-17-stair-blocks asks whether stair blocks (3a–3c) leave horde for their own slice with ramps, so 4a then 4b (whole-block stairs only) come first; the contracts draft stopped on verification (a crack where a stair meets coarser terrain), kept on the sheet and branch worktree-agent-a5013126eabdd1219.
+4a (replanning and regions) is being planned; then 4b with whole-block stairs only. Stair blocks (3a–3c) left horde for B-M2JZ2DIJE4SPQOWB (owner, drive-calls/2026-12-17-stair-blocks: defer).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -386,3 +385,4 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 review 64 finding 7: `noise` is refused on every kind but the player's, naming the kind; the identity test's added kind copies the crawler and its player change moves the noise with it, now a structural change
 - 2026-12-17 main red fix: the allocation test's one listener (a steerer: idle and targetless until a noise wakes it) woke in an early span and then hunted by sight or stood out of earshot, so whether a noise was heard in the counted spans rode the host's speed; a listener now spawns facing directly away (-90 degrees) at each span's start and stays until that span has seen `noises_heard` rise, so every span hears
 - 2026-12-17 review 65 finding 3 (allocation navigation windows): the lifecycle reads the navigation counters before its navigator exists; the crowd holds a route of its own (no older than the crowd, after the hunters are gone) before its counted observation, which starts at that snapshot, and the oldest route is shown held across it by its age growing by the navigation's own tick numbers between the two snapshots (`NavStats::tick`, published with the gauges under their mutex, so missed periods count as the ages count them and no skew is allowed), not by the cumulative completed builds; the allocation baseline still encloses both. 3 of 3 passes under 24 busy processes (24.3 to 24.8 s, 23.9 to 24.2 s before)
+- 2026-12-17 owner (drive-calls/2026-12-17-stair-blocks): stair blocks leave horde for their own slice with ramps (B-M2JZ2DIJE4SPQOWB, draft on branch draft/stair-blocks); flow does 4a, then 4b with whole-block stairs only
