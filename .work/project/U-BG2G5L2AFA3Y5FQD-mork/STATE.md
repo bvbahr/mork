@@ -670,3 +670,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: started flow 4a's plan (replanning and regions), independent of the stair-blocks call; sheets with the owner: stair-blocks, suite-cost, vehicles-brief
 - 2026-12-17 drive: owner answered stair-blocks (defer: B-M2JZ2DIJE4SPQOWB), suite-cost (tasks merge-gate-reuse and incremental-trial) and vehicles-brief; started merge-gate-reuse in the support slot, incremental-trial next in it
 - 2026-12-17 drive: U-LUGTAVR5DL5RAT3J merged d2849bbf, CI 50128608771; merge 3 of 3 since the review at 3b4d9ee0
+- 2026-12-17 drive: flow 4a plan merged (records): 4a is replanning alone, regions to horde slice 5 per the owner; merge-gate-reuse closed (D-DOPSLJLRFM5PMA55); review 66 due
