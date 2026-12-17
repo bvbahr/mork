@@ -61,10 +61,19 @@ it ran with.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-After own-server-trust: a coder on branch task/view-once.
+Built and gated on the branch; waits for review and the lead's merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Compiled sets before and after: `mise x -- scripts/content.sh` before the content change, the 60 compiled sets
+  (`base` and every `trial-view-*` among them) copied to a scratch folder, compiled again after, then
+  `diff -r <before> <MORK_OUT>/content`: no output, identical.
+- Gate on the branch: `mise run check`, `mise run analysis` and `timeout 10m mise run test` pass; the suite took 121 s
+  of its 151 s budget (unmeasured, on the build host).
+- Join log, from the suite's window play run on the `short-view-distance` set (16 m, coarse and fog kept from base):
+  `holding a session of 15407744 bytes, seeing 2 chunks each way and 2 up and down: 16 m each way and 16 m up and down, coarser from 48 m and 96 m, fog from 80 m to 128 m`
+- Profile, from the same run, two parts after `content`:
+  `view-distance-m 16 16 coarse 48 96` and `fog-m 80 128`; the harness reads them as parts (`tools/harness/src/profile.rs`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -73,6 +82,8 @@ After own-server-trust: a coder on branch task/view-once.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- perf: the new settings fields, the config's three and the join log's and profile's extra text are read once at
+  start, at a join and at a profile's write, never per frame: no cost; no work not done, no gap left.
 
 ## Log
 - 2026-12-17 initialized

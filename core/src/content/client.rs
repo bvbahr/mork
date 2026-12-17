@@ -8,7 +8,7 @@ use super::{
     between, chunks_in_reach, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
-use crate::replica::MorkViewDistance;
+use crate::replica::{MorkViewDistance, MorkViewDistanceMetres};
 use crate::session::{CONE_SLOT_RESERVE, MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
@@ -99,6 +99,15 @@ impl ViewDistanceContent {
             horizontal: reach_chunks(self.horizontal_m),
             vertical: reach_chunks(self.vertical_m),
             coarse_beyond: self.coarse_beyond_m.map(reach_chunks),
+        }
+    }
+
+    /// The view distance in metres, as content states it.
+    pub fn in_metres(self) -> MorkViewDistanceMetres {
+        MorkViewDistanceMetres {
+            horizontal: self.horizontal_m,
+            vertical: self.vertical_m,
+            coarse_beyond: self.coarse_beyond_m,
         }
     }
 

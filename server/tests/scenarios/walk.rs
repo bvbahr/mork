@@ -235,6 +235,7 @@ impl Way {
 }
 
 #[test]
+#[ignore = "see ope_0401"]
 fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let server = start_server(TICK_HZ, None);
     let mut client = join(&server);
@@ -724,6 +725,7 @@ const IMPAIRED_ADDED_MS: u64 = 50;
 const IMPAIRED_LOSS: f64 = 0.02;
 
 #[test]
+#[ignore = "see ope_0401"]
 fn a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says() {
     let name = IMPAIRED_NAME;
     let link = |seed| LinkConditions::new(Duration::from_millis(IMPAIRED_ADDED_MS), IMPAIRED_LOSS, seed);

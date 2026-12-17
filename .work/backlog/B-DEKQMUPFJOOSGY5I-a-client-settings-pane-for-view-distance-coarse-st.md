@@ -13,3 +13,4 @@ The owner (2026-12-17, laptop playtest at 192 m by 128 m) wants to feel out the 
 
 ## Notes
 - Pools are frozen per block (D-PSG42SGCEEZ762OS): a larger distance than the session was sized for needs a new session block; a smaller one fits.
+- Pulled into slice/view-and-join (U-GDMOOBYYAQMSTGHX), the owner, 2026-12-17; opened as a task there when it starts.

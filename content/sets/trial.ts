@@ -4,6 +4,7 @@
 // window and the least frames, whichever is later, or at the longest, short. The viewpoint's hold is within the
 // warm-up, so its shot is drawn before the window opens.
 import { added, change, type Changes } from '../lib/overlay.ts';
+import { viewDistance } from '../lib/view_distance.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
 import { hordeServer, SPAWN_VOXELS } from './horde.ts';
@@ -85,18 +86,19 @@ export function told(zombies: number) {
 }
 
 // The view trial's rung of `metres` on the ground: the client sees that far and the server lets it, 48 m up and
-// down throughout (D-CBCY4M2MH23FPM7A's), the coarse rings and the fog scaled with it as the base set's are to
-// its 128 m; no crowd, so the frame is the terrain's. The viewpoint stands over the visit's centre and looks
-// along the horizon.
+// down throughout (D-CBCY4M2MH23FPM7A's, stated here so that the base set's view distance moves no rung), the
+// coarse rings and the fog scaled with it as the base set's are to its 128 m; no crowd, so the frame is the
+// terrain's. The viewpoint stands over the visit's centre and looks along the horizon.
 export function view(metres: number) {
+  const { server, client, fog } = viewDistance({
+    horizontal_m: metres,
+    vertical_m: 48,
+    coarse_beyond_m: [(metres * 3) / 8, (metres * 3) / 4],
+    fog_start_m: (metres * 5) / 8,
+  });
   return trialSet({ name: 'horizon', eye_m: [8, 30, 8], target_m: [8 + 200, 22, 8] }, {
-    'server.json': { world: { view_distance: { horizontal_m: metres } } },
-    'client.json': {
-      world: {
-        actors: 0,
-        view_distance: { horizontal_m: metres, coarse_beyond_m: [(metres * 3) / 8, (metres * 3) / 4] },
-      },
-    },
-    'view.json': { fog: { start_m: (metres * 5) / 8, end_m: metres } },
+    'server.json': { world: { view_distance: server } },
+    'client.json': { world: { actors: 0, view_distance: client } },
+    'view.json': { fog },
   });
 }

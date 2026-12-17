@@ -57,7 +57,8 @@ slow-timeout = { period = "10s", terminate-after = 30 }
 junit.store-success-output = true
 
 # The impaired walk scenario is the longest test outside the shared world's two: start it ahead of
-# the rest of `mork-server` so the suite does not wait on it alone at the end.
+# the rest of `mork-server` so the suite does not wait on it alone at the end. Ignored for now (see
+# ope_0401), it keeps its place for a run by name.
 [[profile.default.overrides]]
 filter = "binary_id(mork-server::scenarios) & test(=walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says)"
 priority = 15

@@ -337,10 +337,15 @@ static bool open_session(Visit *visit, const MorkView *view)
     report_block_frozen("session", visit->session_bytes);
     report_actors_table(visit, announcement);
     MorkViewDistance seen = visit->settings->visit_view_distance;
+    MorkViewDistanceMetres metres = visit->settings->visit_view_distance_m;
+    const MorkViewSettings *fog = &visit->settings->view;
     visit_log_show(&visit->log,
                    "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
-                   " up and down",
-                   visit->session_bytes, seen.horizontal, seen.vertical);
+                   " up and down: %" PRIu32 " m each way and %" PRIu32 " m up and down, coarser from %" PRIu32
+                   " m and %" PRIu32 " m, fog from %g m to %g m",
+                   visit->session_bytes, seen.horizontal, seen.vertical, metres.horizontal, metres.vertical,
+                   metres.coarse_beyond[0], metres.coarse_beyond[1], (double)fog->fog_start_m,
+                   (double)fog->fog_end_m);
     return look(visit);
 }
 

@@ -472,12 +472,21 @@ impl StubServer {
         assert_eq!((trust.verdict, text_of(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
         // SAFETY: a live handle.
         assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+        // SAFETY: the live core's view, read at once.
+        let answered = unsafe { &*mork_core_view(core) };
+        assert_eq!(
+            (answered.state, answered.trust.verdict),
+            (MorkConnState::Connecting, MorkTrustVerdict::None),
+            "the question answered is no longer asked"
+        );
         pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
         // SAFETY: the live core's view, read at once.
         assert_eq!(unsafe { &*mork_core_view(core) }.held_content_matches, 1, "the stub announces the test content");
         // SAFETY: a live handle.
         assert_eq!(unsafe { mork_core_join(core) }, MorkResult::Ok);
         pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+        // SAFETY: the live core's view, read at once.
+        assert_eq!(unsafe { &*mork_core_view(core) }.trust.verdict, MorkTrustVerdict::None, "nor once joined");
     }
 }
 
@@ -1534,6 +1543,7 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     assert_eq!(view().state, MorkConnState::Trusting, "and the question is still open");
     assert_eq!(trust(0), MorkResult::Ok);
     assert_eq!(trust(0), MorkResult::BadState, "a question is answered once");
+    assert_eq!(view().trust.verdict, MorkTrustVerdict::None, "a question answered is no longer asked");
     pump_until(core, "the refusal", |view| view.state == MorkConnState::Untrusted);
     assert_eq!(
         (view().trust.verdict, text_of(&view().trust.offered)),
@@ -1606,6 +1616,10 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
     server.join(core);
     let pinned = std::fs::read_to_string(&pins).expect("the key trusted is pinned");
     assert_eq!(pinned, format!("{address} {}\n", server.key));
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    pump_until(core, "the session closed", |view| view.state == MorkConnState::Closed);
+    assert_eq!(view().trust.verdict, MorkTrustVerdict::None, "nor once closed");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

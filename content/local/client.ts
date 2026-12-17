@@ -1,4 +1,5 @@
 import { ids } from '../packs.ts';
+import viewDistance from './view_distance.ts';
 
 export default {
   net_threads: 1,
@@ -6,7 +7,7 @@ export default {
   window: { width: 1280, height: 720 },
   visit: { ticks: 20, timeout_ms: 30000, centre: [0, 1, 0] },
   world: {
-    view_distance: { horizontal_m: 128, vertical_m: 48, coarse_beyond_m: [48, 96] },
+    view_distance: viewDistance.client,
     // Where an actor's mesh gives way to a coarser one, and the share of triangles that one keeps: about a pixel of
     // error at each start. Provisional, judged in motion.
     actor_lod: [{ from_m: 20, keeps: 0.5 }, { from_m: 35, keeps: 0.25 }],

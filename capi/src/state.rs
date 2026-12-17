@@ -40,7 +40,7 @@ use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::DrawnChecks;
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
-    MorkWorldStats, Replica, TooWide, WantError,
+    MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError,
 };
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
@@ -60,7 +60,7 @@ use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::own::{Frame, Own};
-use crate::profile::{self, MorkProfileCause, Profiles};
+use crate::profile::{self, MorkProfileCause, Profiles, ViewDistanceAndFog};
 use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
@@ -136,6 +136,11 @@ pub struct MorkConfig {
     pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
+    /// The view distance in metres, and where the fog starts and ends, which a profile says the run
+    /// had; from `MorkSettings::visit_view_distance_m` and `MorkViewSettings`.
+    pub view_distance_m: MorkViewDistanceMetres,
+    pub fog_start_m: f32,
+    pub fog_end_m: f32,
     /// The pixels of the render target a check run judges each frame of
     /// (`mork_core_check_light`), whose storage init lays in the process block; 0 for a client that
     /// runs no check.
@@ -440,7 +445,7 @@ pub const MORK_KEY_TEXT_BYTES: usize = 72;
 
 const _: () = assert!(MORK_KEY_TEXT_BYTES == KEY_TEXT_LEN + 1);
 
-/// The keys of the last trust verdict, as text; empty when there is none, and `pinned` empty
+/// The keys of the view's trust verdict, as text; empty when there is none, and `pinned` empty
 /// unless the verdict is `Changed`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -703,8 +708,8 @@ pub struct MorkView {
     /// What differed, as the side that declined the join saw it, for the client's log; for
     /// `MorkFailure_Cache`, the folder or file and the system's error. Empty otherwise.
     pub decline_detail: MorkDeclineDetail,
-    /// The server's key the player is asked about, or that ended the join; `None` until a join
-    /// meets a key to judge, and kept until the next join or forget starts (B-FVALZ2VEDEBN2Q7K).
+    /// The server's key the player is asked about, or that ended the join; `None` unless the
+    /// state is `Trusting` or `Untrusted`.
     pub trust: MorkTrust,
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.
@@ -822,6 +827,8 @@ pub struct CoreApi {
     pump: MorkPumpLimits,
     /// Where the player's profiles go, and how many are kept there.
     profiles: Profiles,
+    /// What a profile says of the view distance the run had.
+    view_distance_and_fog: ViewDistanceAndFog,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
     /// The content cache, every content load's source, until shutdown releases it as it does the pins.
@@ -1009,6 +1016,11 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
             pump: config.pump,
             profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
+            view_distance_and_fog: ViewDistanceAndFog {
+                view_distance_m: config.view_distance_m,
+                fog_start_m: config.fog_start_m,
+                fog_end_m: config.fog_end_m,
+            },
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
             server: None,
@@ -1717,7 +1729,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Join) {
             return MorkResult::QueueFull;
         }
-        self.view.state = MorkConnState::Connecting;
+        self.enter_state(MorkConnState::Connecting);
         self.view.held_content_matches = 0;
         MorkResult::Ok
     }
@@ -1736,7 +1748,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::DeclineJoin(reason)) {
             return MorkResult::QueueFull;
         }
-        self.view.state = MorkConnState::Closing;
+        self.enter_state(MorkConnState::Closing);
         self.view.held_content_matches = 0;
         MorkResult::Ok
     }
@@ -1776,7 +1788,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Disconnect) {
             return MorkResult::QueueFull;
         }
-        self.view.state = MorkConnState::Closing;
+        self.enter_state(MorkConnState::Closing);
         self.view.held_content_matches = 0;
         MorkResult::Ok
     }
@@ -1790,7 +1802,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Trust(trusted)) {
             return MorkResult::QueueFull;
         }
-        self.view.state = MorkConnState::Connecting;
+        self.enter_state(MorkConnState::Connecting);
         MorkResult::Ok
     }
 
@@ -1908,7 +1920,8 @@ impl CoreApi {
     /// `gpu_trail` frames late.
     pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
         let content = self.actors.held().map(|(identity, _)| identity);
-        let maker = profile::Maker { cause, gpu, gpu_trail, content, taken };
+        let maker =
+            profile::Maker { cause, gpu, gpu_trail, content, view_distance_and_fog: self.view_distance_and_fog, taken };
         profile::text(&maker, self.timings, self.pool)
     }
 
@@ -1997,6 +2010,16 @@ impl CoreApi {
         if let Some(told) = &mut self.told {
             told.clear();
         }
+    }
+
+    /// Moves the view to `state` within a session, as `start_view` starts one afresh: the one way a
+    /// state is entered, so that `trust`, which is the question of `Trusting` and the answer of
+    /// `Untrusted`, is none in every other state.
+    fn enter_state(&mut self, state: MorkConnState) {
+        if !matches!(state, MorkConnState::Trusting | MorkConnState::Untrusted) {
+            self.view.trust = MorkTrust::NONE;
+        }
+        self.view.state = state;
     }
 
     /// Shows `state` with nothing of the session before: its server, decline, key and clock.
@@ -2106,7 +2129,7 @@ impl CoreApi {
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
-                    self.view.state = MorkConnState::Connected;
+                    self.enter_state(MorkConnState::Connected);
                 }
             }
             // A question or a content stage the client gave the join up at is not shown: the
@@ -2115,18 +2138,18 @@ impl CoreApi {
             Event::AwaitingContent => {
                 self.view.announcement = self.shared.announced();
                 self.server = self.shared.server();
-                self.view.state = MorkConnState::AwaitingContent;
+                self.enter_state(MorkConnState::AwaitingContent);
             }
             Event::Declined(reason) => {
                 self.view.announcement = self.shared.announced();
                 self.view.decline = reason.into();
                 self.view.decline_detail = self.shared.decline_detail();
-                self.view.state = MorkConnState::Declined;
+                self.enter_state(MorkConnState::Declined);
             }
             Event::Trust(verdict) => {
                 self.view.trust = MorkTrust::of(verdict, self.shared.offered());
-                self.view.state =
-                    if verdict == Verdict::Asked { MorkConnState::Trusting } else { MorkConnState::Untrusted };
+                let (asked, answered) = (MorkConnState::Trusting, MorkConnState::Untrusted);
+                self.enter_state(if verdict == Verdict::Asked { asked } else { answered });
             }
             Event::ActorsPart { tick, part, header, actors, departures } => {
                 self.hear_part(tick, part, header, actors, departures);
@@ -2143,16 +2166,16 @@ impl CoreApi {
                 self.walking.end_session();
                 self.own_word = None;
                 self.outcome_fenced = false;
-                self.view.state = MorkConnState::Closed;
+                self.enter_state(MorkConnState::Closed);
             }
             Event::Replaced => {
                 self.forget_actors();
                 self.walking.end_session();
                 self.own_word = None;
                 self.outcome_fenced = false;
-                self.view.state = MorkConnState::Replaced;
+                self.enter_state(MorkConnState::Replaced);
             }
-            Event::Forgotten => self.view.state = MorkConnState::Forgotten,
+            Event::Forgotten => self.enter_state(MorkConnState::Forgotten),
             Event::Failed(failure) => {
                 self.forget_actors();
                 self.walking.end_session();
@@ -2162,7 +2185,7 @@ impl CoreApi {
                 if failure == MorkFailure::Cache {
                     self.view.decline_detail = self.shared.decline_detail();
                 }
-                self.view.state = MorkConnState::Failed;
+                self.enter_state(MorkConnState::Failed);
             }
             world => match &mut self.replica {
                 Some(replica) => replica.on_event(world),
@@ -2471,6 +2494,9 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
+            view_distance_m: client.world.view_distance.in_metres(),
+            fog_start_m: 0.0,
+            fog_end_m: 0.0,
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
@@ -2606,6 +2632,9 @@ mod tests {
                 pump: client.pump,
                 profiling: client.profiling,
                 content_cache_entries: client.content_cache_entries,
+                view_distance_m: client.world.view_distance.in_metres(),
+                fog_start_m: 0.0,
+                fog_end_m: 0.0,
                 check_pixels: 0,
                 check_light_exponent: 0.0,
                 trust_key: null(),
@@ -3492,6 +3521,9 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
+            view_distance_m: client.world.view_distance.in_metres(),
+            fog_start_m: 0.0,
+            fog_end_m: 0.0,
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),

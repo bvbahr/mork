@@ -12,4 +12,4 @@ The owner's proposal for a laptop default (2026-12-17): vertical views end too s
 - The view trial's frame run on the reference machine holds the frame budget at that default, or the owner rules on the difference
 
 ## Notes
-TODO
+- Pulled into slice/view-and-join (U-GDMOOBYYAQMSTGHX), the owner, 2026-12-17; opened as a task there when it starts.

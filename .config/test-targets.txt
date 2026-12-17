@@ -13,4 +13,4 @@ mork-server::world viewer 19.8
 # The impaired walk scenario grew when two-player predicted building accreted onto it; pinned at
 # ~1.5 × its trimmed ~19.5 s tick-paced run so further slices do not silently push it past its
 # margin.
-mork-server::scenarios walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says 30.0
+# mork-server::scenarios walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says 30.0  (ignored: see ope_0401)

@@ -500,6 +500,17 @@ impl MorkViewDistance {
     }
 }
 
+/// The view distance as content states it, in metres, which a client says of itself (its join log and its
+/// profile) where `MorkViewDistance` is the chunks it rounds up to.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkViewDistanceMetres {
+    pub horizontal: u32,
+    pub vertical: u32,
+    /// Where each step coarser begins, nearest first.
+    pub coarse_beyond: [u32; MORK_COARSE_LEVELS],
+}
+
 /// The chunks within the view distance: the chunk the held volume is centred on, how many chunks
 /// each way the view distance reaches from it, and how far the walk of its chunks has come.
 #[derive(Clone, Copy)]

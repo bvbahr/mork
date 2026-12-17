@@ -1,3 +1,5 @@
+import viewDistance from './view_distance.ts';
+
 export default {
   tick_hz: 30,
   port: 7777,
@@ -39,7 +41,7 @@ export default {
     checkpoint_s: 20,
     terrain_seed: 1618033988749,
     max_edited_chunks: 1024,
-    view_distance: { horizontal_m: 128, vertical_m: 48 },
+    view_distance: viewDistance.server,
     generation_threads: 2,
     digests_per_tick: 8,
     column_digests_per_tick: 2,

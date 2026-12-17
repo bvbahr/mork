@@ -9,8 +9,9 @@
 - [x] Task 3, the playtest flavour, merged (12c924c7); task/devtools-playtest closed.
 - [x] Task 2, noclip, merged (843cd0b7); task/devtools-noclip closed. Task 4 only when a server needs the admins grant: not opened, its work is the slice's admins backlog item (Harvest).
 - [ ] Criterion 2's shots: the window UI scenario under a content set that drops or reorders a tool, beside the base set's.
-- [ ] Noclip on the demo server, and the owner judges it in play: its feel, speeds 20/12/60 and key N, and whether leaving it inside a wall should lift the player (the default stays in noclip until the box is clear; a lift is a backlog item).
-- [ ] Finalize: the criteria against the evidence, the harvest, the perf line
+- [ ] Noclip on the demo server, and the owner judges it in play: its feel, speeds 20/12/60 and key N, and whether leaving it inside a wall should lift the player (the default stays in noclip until the box is clear; a lift is a backlog item). Their word goes in Evidence. A character that rejoins inside blocks is settled: the owner ruled it (2026-12-15) and `rejoin_state` implements it (D-O6BDOCIVQ4Z5N5CU); only the feel of leaving noclip during play is pending.
+- [ ] task/own-server-trust and task/view-once, opened under this slice from its backlog, closed.
+- [ ] Finalize: the six criteria against the evidence, the harvest, the perf line with figures (the crowd run's margin among them)
 
 ## Children
 Each a task under this slice, opened when it starts. Every one after the tracer depends on the tracer alone, so they can run in parallel with each other and with the other slices.

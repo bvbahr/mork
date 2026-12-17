@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::machine;
+use mork_core::replica::MorkViewDistanceMetres;
 use mork_core::workers::Pool;
 
 use crate::timings::Timings;
@@ -52,6 +53,15 @@ impl MorkProfileCause {
     }
 }
 
+/// How far the run saw, as content states it in metres: the view distance and where the fog starts and
+/// ends, which tell a reader of a profile what its frames drew.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewDistanceAndFog {
+    pub view_distance_m: MorkViewDistanceMetres,
+    pub fog_start_m: f32,
+    pub fog_end_m: f32,
+}
+
 /// What made a profile, beside the build this core is, which it names itself.
 pub struct Maker<'a> {
     pub cause: MorkProfileCause,
@@ -62,6 +72,7 @@ pub struct Maker<'a> {
     pub gpu_trail: u32,
     /// The content held, `None` while none is.
     pub content: Option<MorkContentIdentity>,
+    pub view_distance_and_fog: ViewDistanceAndFog,
     /// When it was taken, since the Unix epoch.
     pub taken: Duration,
 }
@@ -82,6 +93,13 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
         Some(content) => writeln!(text, "content {:016x} {:016x}", content.structural, content.full)?,
         None => writeln!(text, "content none")?,
     }
+    let ViewDistanceAndFog {
+        view_distance_m: MorkViewDistanceMetres { horizontal, vertical, coarse_beyond },
+        fog_start_m,
+        fog_end_m,
+    } = maker.view_distance_and_fog;
+    writeln!(text, "view-distance-m {horizontal} {vertical} coarse {} {}", coarse_beyond[0], coarse_beyond[1])?;
+    writeln!(text, "fog-m {fog_start_m} {fog_end_m}")?;
     writeln!(text, "host {}", machine::host().unwrap_or_else(unknown))?;
     writeln!(text, "cpu-model {}", machine::cpu_model().unwrap_or_else(unknown))?;
     writeln!(text, "threads {}", machine::threads().map_or_else(unknown, |threads| threads.to_string()))?;
@@ -198,12 +216,19 @@ mod tests {
             gpu: "a\nGPU",
             gpu_trail: 4,
             content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
+            view_distance_and_fog: ViewDistanceAndFog {
+                view_distance_m: MorkViewDistanceMetres { horizontal: 128, vertical: 48, coarse_beyond: [48, 96] },
+                fog_start_m: 80.0,
+                fog_end_m: 128.0,
+            },
             taken: Duration::new(1_765_000_000, 5),
         };
         let text = text(&maker, &timings, &pool);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "profile play, no measurement");
         assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
+        assert!(lines.contains(&"view-distance-m 128 48 coarse 48 96"));
+        assert!(lines.contains(&"fog-m 80 128"));
         assert!(lines.contains(&"gpu a GPU"), "a line break in the GPU's name is no line of its own");
         assert!(lines.contains(&"gpu-trail 4"));
         assert!(lines.contains(&"taken 1765000000.000000005"));

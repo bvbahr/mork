@@ -13,7 +13,7 @@ use mork_core::content::{
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
-use mork_core::replica::MorkViewDistance;
+use mork_core::replica::{MorkViewDistance, MorkViewDistanceMetres};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::light::MAX_LIGHT;
 
@@ -213,6 +213,8 @@ pub struct MorkSettings {
     /// check has made sure it lies, around the first, inside the world.
     pub visit_centre: [i32; 3],
     pub visit_view_distance: MorkViewDistance,
+    /// The same view distance in metres, as content states it, which the client says of itself.
+    pub visit_view_distance_m: MorkViewDistanceMetres,
     /// What the player is told when a join is declined, indexed by the view's `decline` code.
     pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
@@ -466,6 +468,7 @@ impl MorkSettings {
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
             visit_view_distance: content.world.view_distance.in_chunks(),
+            visit_view_distance_m: content.world.view_distance.in_metres(),
             decline_texts,
             start_failure_texts,
             view: MorkViewSettings::from_content(view),

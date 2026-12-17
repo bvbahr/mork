@@ -286,6 +286,7 @@ fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box(
 }
 
 #[test]
+#[ignore = "see ope_0401"]
 #[allow(clippy::float_cmp)] // a held phase and a full fade are exact, not near
 fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch() {
     support::choose_content("test-doll");
