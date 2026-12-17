@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -31,9 +31,10 @@ Review, then the lead merges.
 - criterion 2: `harness integrate reuse` takes the first green, completed run of the branch (dispatched ci.yml, newest first) whose tested commit's `^{tree}` equals the squash commit's, before the checkpoint and push; `--reuse-ci` refuses otherwise, naming the local gate. Harness test `a_branch_run_gates_a_merge_only_on_the_same_tree`, `a_gate_clause_after_the_ci_leaves_the_record_whole`.
 - criterion 3: integrate-test cases reuse (equal tree, log line and output name run and tree, main's CI still polled), reuse-again (reuse survives a run again), other-tree (squash-extra), reuse-none/red/unfinished/unknown, neither, both; records merge owes no flag.
 - gate on the candidate: check 8 s, analysis 7 s, suite 119 s of its 151 s budget (unmeasured, build host), integrate-test ok.
+- merged d2849bbf, CI 50128608771 green; integrate ran with --local-gate; integrate-test covers neither/both refused, reuse-ci tree match, and the merge-commit intruder
 
 ## Harvest
-- [ ] decision: a code merge states its tests with `--local-gate` (the lead's word, as integrate cannot see the lead's run) or `--reuse-ci` (integrate checks a green branch run of the same tree); neither or both is refused before anything is written; a run again needs neither, the first run's gate stands
+- [x] decision: a code merge states its tests with `--local-gate` (the lead's word, as integrate cannot see the lead's run) or `--reuse-ci` (integrate checks a green branch run of the same tree); neither or both is refused before anything is written; a run again needs neither, the first run's gate stands
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -46,3 +47,5 @@ Review, then the lead merges.
 - 2026-12-17 phase initialize → execute
 - 2026-12-17 AGENTS.md test cadence; integrate --local-gate | --reuse-ci with tree-equal branch-run reuse, logged in the drive line; integrate-test cases; gate green (check 8 s, analysis 7 s, suite 119 s)
 - 2026-12-17 review fix round: the log commit is checked, by id, as the gated merge's child inserting the saved record alone before it is pushed; the branch-run search says when it was bounded (100); a running run with a success conclusion is refused; gate green (check 6 s, analysis 7 s, suite 117 s)
+- 2026-12-17 phase execute → finalize
+- 2026-12-17 merged d2849bbf (CI 50128608771); D-DOPSLJLRFM5PMA55 recorded
