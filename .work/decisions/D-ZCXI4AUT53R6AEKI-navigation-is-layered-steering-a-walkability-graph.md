@@ -6,6 +6,10 @@ read_if:
   - you touch pathfinding, flow fields, steering, bashing or sound propagation
   - you add a body ability or body class
 refs:
+  - server/src/nav.rs
+  - server/src/nav/graph.rs
+  - server/src/nav/field.rs
+  - core/src/movement.rs#Collider
 ---
 
 # D-ZCXI4AUT53R6AEKI Navigation is layered: steering, a walkability graph per chunk, and flow fields per remembered goal place
@@ -27,7 +31,7 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 - Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors and never predict them.
 
 ## Why
-- A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, capped by the pool's slots, rather than one search per zombie, which is what makes hundreds of pursuers affordable.
+- A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, rather than one search per zombie, which is what makes hundreds of pursuers affordable. The pool's slots bound the fields resident at once, and the per-tick work budget bounds the work a tick does; neither bounds the distinct goals requested over time, so more goals than slots take turns and rebuild.
 - Body abilities (climbing, jumping gaps, crawling, opening doors) are content-selected mechanisms. The initial set is small, but nothing rules any of them out later.
 
 ## Consequences

@@ -57,7 +57,7 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   departure exceptions, the same schedule on the same build) and of the
   fixtures for every posed frame; `crowd-d256`.
 
-**4. The pump's spikes** (B-Y2USTBOURUFGQ3NX), done: bounded, cause unresolved, no fix (STATE's Evidence). Explain or bound the actors-pump spikes at 256 on the code of step 3,
+**4. The pump's spikes** (B-Y2USTBOURUFGQ3NX), done: bounded on the measured daytime workload, cause unresolved, no fix (STATE's Evidence). The night run and the comparison stay owed to the frame criterion (Verification). Explain or bound the actors-pump spikes at 256 on the code of step 3,
 from the existing counters, ruling the open causes in or out. Evidence: `crowd-d256` and `world`'s
 `actors_pump::bench`, with the finding recorded; a fix, if one follows, is its own commit with the reruns.
 

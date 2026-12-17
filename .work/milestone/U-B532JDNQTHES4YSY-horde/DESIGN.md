@@ -157,7 +157,7 @@ Regression tests for every consumer, the lights' included, come before the sende
 | Actors' GPU share and pump | The share is 4.571 ms at 300 of one kind, the target crowd is unmeasured, and the pump spikes at 192 and 256 (B-Y2USTBOURUFGQ3NX) | Slice 2, step 1: the zombie-only crowd at 128 and 256, by day and at night with real carried lights, counts checked as drawn |
 | Reduced-tier ground | A mob moved on column heights may be promoted into an edit it never saw | A module test of promotion onto standable ground; promotions counted in the scenario |
 | Catch-up conflicts | Visible terrain beyond interest, a full live table, or edited ground can leave no legal place | Scenario tests of no ground, two players from opposite sides, and a full table |
-| Flow fields | Cost grows with distinct remembered goals and cells, capped by the pool's slots per class; memory with places, slots and cells; rebuilt on edits. Region-graph sound comes later | Slice 5 runs 256 pursuers of eight players with an edit burst on their routes, rebuilds counted |
+| Flow fields | Cost grows with distinct remembered goals and cells; the pool's slots per class cap the resident fields, not the goals requested over time, and the work budget caps a tick; memory with places, slots and cells; rebuilt on edits. Region-graph sound comes later | Slice 5 runs 256 pursuers of eight players with an edit burst on their routes, rebuilds counted |
 | Determinism | Staggering and folding must follow tick and id only | Same-build replay of the scenarios |
 | The deploy lock | Every claim needs the reference machine | One serial queue; each slice names its runs |
 

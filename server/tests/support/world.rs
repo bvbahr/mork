@@ -27,7 +27,7 @@ use mork_server::stats::ServerStats;
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
-use super::{PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
+use super::{FloorWindows, PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
 
 pub const TICK_HZ: u32 = 30;
 /// The players a server is sized for (D-CBCY4M2MH23FPM7A).
@@ -864,12 +864,12 @@ impl<'a> Crowd<'a> {
         let before = self.server.stats();
         let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
         let expected: Vec<(u16, u8)> = horde.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect();
-        let mut hearing = vec![Hearing::default(); self.players.len()];
+        let mut hearing: Vec<Hearing> = self.players.iter().map(|_| Hearing::new(u64::from(TICK_HZ / 2))).collect();
         for_ticks(self.server, ticks, &mut self.players, |n, player| {
             horde.pace.step(n, player);
             // A second in, the horde is settled: every client is told of each hunter, every word within the floor interval.
             if server.stats().ticks >= warm {
-                hearing[n].sample(player, &expected);
+                hearing[n].sample(player, &expected, server);
             }
         });
         let after = self.server.stats();
@@ -905,13 +905,21 @@ impl<'a> Crowd<'a> {
         let others_every_tick = super::server_content().world.told.others_every_tick as usize;
         let others = expected.len() + self.players.len() - 1;
         for (n, hearing) in hearing.iter().enumerate() {
-            let Hearing { samples, oldest, lacking, fewest, most } = *hearing;
+            let Hearing { samples, oldest, lacking, fewest, most, ref windows } = *hearing;
             checks.check(name, samples > 0, || format!("client {n} was never sampled"));
+            // The floor holds in whole windows only (`FloorWindows`); the rest are reported, and a run with none is no run.
+            report(&format!("{name}.floor.{n}.windows"), windows.counts(), "samples");
+            checks.check(name, windows.qualifying > 0, || {
+                format!("client {n} had no whole window to hold to the floor interval: {}", windows.counts())
+            });
             checks.check(name, lacking == 0, || {
                 format!("client {n} was missing a hunter or held it as another incarnation in {lacking} of {samples} samples")
             });
-            checks.check(name, oldest <= u64::from(TICK_HZ / 2), || {
-                format!("client {n} holds an actor unheard for {oldest} ticks, past the floor interval")
+            checks.check(name, windows.oldest <= u64::from(TICK_HZ / 2), || {
+                format!(
+                    "client {n} holds an actor unheard for {} ticks in a whole window, past the floor interval",
+                    windows.oldest
+                )
             });
             checks.check(name, fewest >= others, || {
                 format!("client {n} was told of {fewest} actors in a sample, short of the {others} others")
@@ -1080,7 +1088,6 @@ pub struct Horde {
 }
 
 /// What a client's told set held over the samples of a window.
-#[derive(Clone, Copy)]
 struct Hearing {
     samples: u64,
     /// The most ticks any told actor's word was behind the client's newest tick.
@@ -1090,24 +1097,27 @@ struct Hearing {
     /// The fewest and the most actors a sample held.
     fewest: usize,
     most: usize,
-}
-
-impl Default for Hearing {
-    fn default() -> Self {
-        Self { samples: 0, oldest: 0, lacking: 0, fewest: usize::MAX, most: 0 }
-    }
+    /// The samples the floor interval holds, those of whole windows.
+    windows: FloorWindows,
 }
 
 impl Hearing {
-    /// Notes `player`'s told set, which must hold each of the `expected` (id, incarnation) pairs.
-    fn sample(&mut self, player: &mut ScriptedClient, expected: &[(u16, u8)]) {
+    fn new(floor: u64) -> Self {
+        Self { samples: 0, oldest: 0, lacking: 0, fewest: usize::MAX, most: 0, windows: FloorWindows::new(floor) }
+    }
+
+    /// Notes `player`'s told set, which must hold each of the `expected` (id, incarnation) pairs, with the server's
+    /// skipped periods read after it.
+    fn sample(&mut self, player: &mut ScriptedClient, expected: &[(u16, u8)], server: &Server) {
         let (newest, told) = player.told_actors();
         let missing = expected
             .iter()
             .any(|&(id, incarnation)| !told.iter().any(|(_, wire)| (wire.id, wire.incarnation) == (id, incarnation)));
         self.samples += 1;
         self.lacking += u64::from(missing);
-        self.oldest = told.iter().map(|(word, _)| newest - word).fold(self.oldest, u64::max);
+        let silence = told.iter().map(|(word, _)| newest - word).max().unwrap_or(0);
+        self.oldest = self.oldest.max(silence);
+        self.windows.note_under(newest, silence, player.told_complete(), server);
         (self.fewest, self.most) = (self.fewest.min(told.len()), self.most.max(told.len()));
     }
 }

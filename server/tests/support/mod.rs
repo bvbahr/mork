@@ -1325,6 +1325,91 @@ pub fn busiest(before: &[Traffic], after: &[Traffic], over: Wall) -> Kbit {
         .fold(Kbit::default(), Kbit::peak)
 }
 
+/// What a client's told set may be held to of the floor interval (D-PLHL4VJV6T22U665). The sender serves a
+/// class once in each `floor` ticks it issues, but the client's silence counts numbered periods, the skipped ones
+/// too, which the decision leaves out of its timing guarantee. So a sample is held to the floor only when its
+/// window is whole: the client judges the set complete, and the server skipped no period since a reading taken
+/// before the window began. Every other sample is counted by what kept it from qualifying, not dropped.
+pub struct FloorWindows {
+    floor: u64,
+    /// The newest tick of each distinct sample from the one the window reaches back to, with the server's skipped
+    /// periods read after it.
+    readings: VecDeque<(u64, u64)>,
+    /// The samples held to the floor, and the most ticks any of them held a word unheard.
+    pub qualifying: u64,
+    pub oldest: u64,
+    /// The samples that were not: the client judged the set incomplete, the server skipped a period within the
+    /// window, or the samples did not yet reach back before it.
+    pub incomplete: u64,
+    pub skipped: u64,
+    pub unobserved: u64,
+}
+
+/// What a sample of the told set came to for the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    /// Held to the floor, and within it.
+    Within,
+    /// Held to the floor, and past it: the sender fell behind, whatever the clock did.
+    Past,
+    Incomplete,
+    Skipped,
+    Unobserved,
+}
+
+impl FloorWindows {
+    pub fn new(floor: u64) -> Self {
+        Self { floor, readings: VecDeque::new(), qualifying: 0, oldest: 0, incomplete: 0, skipped: 0, unobserved: 0 }
+    }
+
+    /// `note`, the skipped periods read from `server`'s counters, which are taken after the sample.
+    pub fn note_under(&mut self, newest: u64, silence: u64, complete: bool, server: &Server) -> Window {
+        // wall: count
+        let missed = server.stats().missed_ticks;
+        self.note(newest, silence, complete, missed)
+    }
+
+    /// Notes a sample: the set's `newest` tick, the ticks its stalest word is behind it (`silence`), whether the client judges
+    /// the set `complete`, and the server's `missed` periods read after the sample was taken.
+    ///
+    /// A tick is counted once: a sample of the `newest` tick already sampled is judged again, since more of its words
+    /// may have come, but is no new window, so a receiver that stops hearing adds none.
+    pub fn note(&mut self, newest: u64, silence: u64, complete: bool, missed: u64) -> Window {
+        let fresh = u64::from(self.readings.back().is_none_or(|&(last, _)| last < newest));
+        if fresh == 1 {
+            self.readings.push_back((newest, missed));
+        }
+        // Keep the newest reading that lies before the window, and those after it.
+        while self.readings.get(1).is_some_and(|&(tick, _)| tick + self.floor < newest) {
+            self.readings.pop_front();
+        }
+        let before = self.readings.front().filter(|&&(tick, _)| tick + self.floor < newest);
+        let Some(&(_, then)) = before else {
+            self.unobserved += fresh;
+            return Window::Unobserved;
+        };
+        if !complete {
+            self.incomplete += fresh;
+            return Window::Incomplete;
+        }
+        if missed > then {
+            self.skipped += fresh;
+            return Window::Skipped;
+        }
+        self.qualifying += fresh;
+        self.oldest = self.oldest.max(silence);
+        if silence <= self.floor { Window::Within } else { Window::Past }
+    }
+
+    /// The count of each kind of sample, to print where a run is judged.
+    pub fn counts(&self) -> String {
+        let Self { qualifying, incomplete, skipped, unobserved, oldest, .. } = self;
+        format!(
+            "{qualifying} held to the floor (oldest {oldest}), {incomplete} incomplete, {skipped} over skipped periods, {unobserved} before a window"
+        )
+    }
+}
+
 /// The peak rate any one connection of a server sent at, over windows of a number of a test's
 /// frames: the burst a stream reached, as the test's output gives it.
 pub struct PeakRate {

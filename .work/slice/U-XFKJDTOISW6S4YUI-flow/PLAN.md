@@ -36,7 +36,7 @@ stairs, playable on the demo. Its relative size is in STATE.md, Appetite. Hearin
   - Sizing tests: a saturated legal fixture fits its slabs, and a world past a bound is refused at load, never
     grown.
   - Evidence: the tests; the footprint per place, field and queue at the content's defaults.
-- [ ] 1b. **Pursuit in the sim, to remembered places.** After 1a's review fixes merge.
+- [x] 1b. **Pursuit in the sim, to remembered places.** Merged.
   - Corner anchors (DESIGN.md, Cells and transitions; the owner ruled keep-real-body): a class takes the corner or
     the centre lattice from its box at load, one anchor function places a cell for `scan`, `transition` and
     steering, and a goal place or a pursuer's cell is looked up among the four corners of its column, nearest first.
