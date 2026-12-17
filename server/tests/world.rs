@@ -2925,7 +2925,8 @@ mod frame_boundary {
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
 /// actors in the crowd run's shares of standing, walking, attacking and flinching (capi/src/crowd.rs),
 /// simplified to a motion set once, headings unwrapped, no jitter, and flinchers never among the
-/// standers. Only `Table::pump` is timed; the client's actors-pump scope also holds `actors.light` and
+/// standers. It stands the crowd two ways (`STANDS`): within the eye's reach, every actor posed whole every
+/// pump, and past the far distance with the client's levels and far pose, as the crowd run stands it. Only `Table::pump` is timed; the client's actors-pump scope also holds `actors.light` and
 /// the remotes' advance, small beside it. Each pump is timed on the thread's CPU, as the client's
 /// actors-pump is, at two paces: back to back with nothing else on the thread, what an A/B of the
 /// composer's code compares; and each frame's work after the thread idles, as the client's main thread
@@ -2960,9 +2961,32 @@ mod actors_pump {
     const SLOW: Duration = Duration::from_millis(3);
     /// The pump's step: a frame at the rate the crowd runs at near the limit.
     const DT: f32 = 1.0 / 120.0;
-    /// The crowd's grid, metres between neighbours, and the camera's place, as the crowd run has them.
+    /// The crowd's grid, metres between neighbours, and where its corner stands, as the crowd run has them.
     const SPACING: f32 = 2.6;
     const CAMERA: MorkPosition = MorkPosition { chunk: [0, 0, 0], offset: [0.0, 0.0, 0.0] };
+
+    /// How the crowd stands to the eye, and so what the pump does with it.
+    struct Stand {
+        name: &'static str,
+        /// The client's own levels and far pose (`world.actor_lod`, `world.actor_pose`), as the client loads
+        /// its rigs, or none: every actor drawn whole and posed every pump.
+        shipped: bool,
+        /// Whether each actor is put back where it stood before every pump, outside the timed span, so that the
+        /// crowd stays as far as it was stood: its walking would carry some inside the far distance.
+        holds: bool,
+        /// Where the eye stands from the crowd's corner, metres.
+        eye: [f32; 3],
+        counts: &'static [u32],
+    }
+
+    /// The crowd within the eye's reach, the worst a pump has (the first three rungs unchanged since the bench
+    /// began), and the crowd run's, every actor past the far pose's and the coarsest level's 35 m, which the
+    /// client's pump holds D256 to.
+    const STANDS: [Stand; 2] = [
+        Stand { name: "near", shipped: false, holds: false, eye: [0.0; 3], counts: &COUNTS },
+        Stand { name: "far, as shipped", shipped: true, holds: true, eye: [-37.0, 0.0, 0.0], counts: &[256] },
+    ];
+
     /// Pumps between an attacker's attacks and a flincher's flinches: about 3 s and 3.75 s at `DT`, the
     /// middles of the crowd run's ranges.
     const ATTACK_EVERY: u32 = 360;
@@ -2976,6 +3000,8 @@ mod actors_pump {
     /// each on a phase of its own, as the crowd run draws them.
     struct Member {
         handle: MorkActorHandle,
+        /// Where it was stood, which a standing that keeps the crowd where it is puts it back to.
+        stands: MorkPosition,
         attacks: bool,
         flinches: bool,
         phase: u32,
@@ -2988,21 +3014,25 @@ mod actors_pump {
             .map(|n| {
                 let at = [(n % columns) as f32 + 0.5, 0.0, (n / columns) as f32 + 0.5].map(|metres| metres * SPACING);
                 let heading = n as f32 * 2.4;
-                let handle =
-                    table.spawn(rigs, kind, n, CAMERA.moved(at).expect("a short move"), heading).expect("room");
+                let stands = CAMERA.moved(at).expect("a short move");
+                let handle = table.spawn(rigs, kind, n, stands, heading).expect("room");
                 let speed = if n % 5 == 0 { 0.0 } else { 0.2 + 1.4 * (n % 7) as f32 / 6.0 };
                 let attacks = n % 4 == 0;
                 let motion = Motion::walking(speed, heading, attacks).expect("a valid motion");
                 table.set_motion(handle, motion).expect("a live actor");
                 table.set_head_yaw(handle, (n % 9) as f32 * 0.2 - 0.8).expect("a live actor");
-                Member { handle, attacks, flinches: n % 5 == 1, phase: n * 37 }
+                Member { handle, stands, attacks, flinches: n % 5 == 1, phase: n * 37 }
             })
             .collect()
     }
 
-    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump.
-    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32) {
+    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump, and puts
+    /// each back where it stood when `hold` says the standing keeps the crowd there (its walking animation runs on).
+    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32, hold: bool) {
         for member in crowd {
+            if hold {
+                table.place(member.handle, member.stands).expect("a live actor");
+            }
             if member.attacks && (pump + member.phase).is_multiple_of(ATTACK_EVERY) {
                 table.start_attack(member.handle, 0.4).expect("a live actor");
             }
@@ -3038,37 +3068,52 @@ mod actors_pump {
         let files = Manifest::load(&assets)
             .and_then(|manifest| manifest.kind_files(&assets, &shared).map_err(|error| error.to_string()))
             .expect("every kind is in the release");
-        let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("the kinds load"));
-        let rigs_arena = rigs_block.arena();
-        let rigs = Rigs::load(&rigs_arena, &files, &[]).expect("the kinds fit what was measured");
-        for count in COUNTS {
-            let mut table_block = OwnedBlock::new(Table::footprint(count, &rigs).expect("measured"));
-            let table_arena = table_block.arena();
-            let mut table = Table::new(&table_arena, count, &rigs, 1).expect("the table fits what was measured");
-            let crowd = spawn(&mut table, &rigs, u32::from(kind), count);
-            let mut pump = 0;
-            for (pace, idle) in PACES {
-                let mut each: Vec<Pump> = Vec::with_capacity(TIMED as usize);
-                for timed in (0..UNTIMED + TIMED).map(|n| n >= UNTIMED) {
-                    if !idle.is_zero() {
-                        std::thread::sleep(idle); // wall: measure
+        for stand in &STANDS {
+            let (lods, far_pose) = if stand.shipped {
+                (client.world.actor_lod.as_slice(), Some(client.world.actor_pose))
+            } else {
+                (&[][..], None)
+            };
+            let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, lods).expect("the kinds load"));
+            let rigs_arena = rigs_block.arena();
+            let rigs = Rigs::load(&rigs_arena, &files, lods).expect("the kinds fit what was measured");
+            let rigs = far_pose.map_or(rigs, |rate| rigs.with_far_pose(rate));
+            let eye = CAMERA.moved(stand.eye).expect("a short move");
+            for &count in stand.counts {
+                let mut table_block = OwnedBlock::new(Table::footprint(count, &rigs).expect("measured"));
+                let table_arena = table_block.arena();
+                let mut table = Table::new(&table_arena, count, &rigs, 1).expect("the table fits what was measured");
+                let crowd = spawn(&mut table, &rigs, u32::from(kind), count);
+                let mut pump = 0;
+                for (pace, idle) in PACES {
+                    let pace = format!("{pace}, {}", stand.name);
+                    let mut each: Vec<Pump> = Vec::with_capacity(TIMED as usize);
+                    for timed in (0..UNTIMED + TIMED).map(|n| n >= UNTIMED) {
+                        if !idle.is_zero() {
+                            std::thread::sleep(idle); // wall: measure
+                        }
+                        script(&mut table, &crowd, pump, stand.holds);
+                        pump += 1;
+                        // The counters are read outside the CPU clock's reads, so that their calls are not in its span.
+                        let before = counters.map(read);
+                        let started = thread_cpu::used();
+                        table.pump(&rigs, DT, eye, None).expect("pumped");
+                        let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+                        let after = counters.map(read);
+                        if timed {
+                            if stand.holds {
+                                // Every actor stays far and its phase balanced, so each pump poses its share exactly.
+                                let share = count as usize / client.world.actor_pose.every as usize;
+                                assert_eq!(table.posed(), share, "a warmed, held far crowd poses its share each pump");
+                            }
+                            let counts = after.zip(before).and_then(|(after, before)| after.since(&before));
+                            each.push(Pump { cpu: took, counts, posed: table.posed() });
+                        }
                     }
-                    script(&mut table, &crowd, pump);
-                    pump += 1;
-                    // The counters are read outside the CPU clock's reads, so that their calls are not in its span.
-                    let before = counters.map(read);
-                    let started = thread_cpu::used();
-                    table.pump(&rigs, DT, CAMERA, None).expect("pumped");
-                    let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
-                    let after = counters.map(read);
-                    if timed {
-                        let counts = after.zip(before).and_then(|(after, before)| after.since(&before));
-                        each.push(Pump { cpu: took, counts });
+                    print_pace(count, &pace, &each);
+                    if counters.is_some() {
+                        print_counted(count, &pace, &each);
                     }
-                }
-                print_pace(count, pace, &each);
-                if counters.is_some() {
-                    print_counted(count, pace, &each);
                 }
             }
         }
@@ -3079,10 +3124,11 @@ mod actors_pump {
     }
 
     /// One timed pump: the thread's CPU time over it, and what the counters counted over it, when
-    /// they were read and held the pump whole.
+    /// they were read and held the pump whole, and how many of its rows it posed afresh.
     struct Pump {
         cpu: Duration,
         counts: Option<Counts>,
+        posed: usize,
     }
 
     fn first_over(sorted: &[Duration], bound: Duration) -> usize {
@@ -3095,14 +3141,18 @@ mod actors_pump {
         each.sort_unstable();
         let us = |at: f64| percentile(&each, at).as_micros();
         let over = each.len() - first_over(&each, SLOW);
+        let posed = (pumps.iter().map(|pump| pump.posed).min(), pumps.iter().map(|pump| pump.posed).max());
         println!(
-            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us; {over} over {} us",
+            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us; {over} over {} us; \
+             posed {} to {} of the rows a pump",
             thread_cpu::CLOCK,
             us(0.5),
             us(0.99),
             each.last().expect("timed pumps").as_micros(),
             mean.as_micros(),
-            SLOW.as_micros()
+            SLOW.as_micros(),
+            posed.0.expect("timed pumps"),
+            posed.1.expect("timed pumps")
         );
     }
 

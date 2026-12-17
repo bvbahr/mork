@@ -8,7 +8,7 @@ Every measured claim is a bare `mise run deploy U-OU57ZJ47QSKW2V25 <run>` on the
 serial queue with slice/told, and its figures go in Evidence. D128 and D256 are the milestone's zombie-only workloads
 (owner, call 2): 126 and 254 zombie_1, a crowd doll of the player's kind and the bench's own doll.
 
-**Start now:** step 4; steps 1, 2a, 2b, 3a and 3b are done and measured (2b's look in motion the owner judged fine; 3b's is the owner's). Calls 1 to 3 are answered (sheet
+**Start now:** the announced capacity (no step yet: add one), then step 6; step 5 is not needed while D256 holds; steps 1, 2a, 2b, 3a, 3b and 4 are done and measured (2b's look in motion the owner judged fine; 3b's is the owner's). Calls 1 to 3 are answered (sheet
 `drive-calls/2026-12-15-horde-and-backlog.ask.json`), so D128 and D256 are judged as they are measured.
 
 ## Steps
@@ -57,7 +57,7 @@ serial queue with slice/told, and its figures go in Evidence. D128 and D256 are 
   departure exceptions, the same schedule on the same build) and of the
   fixtures for every posed frame; `crowd-d256`.
 
-**4. The pump's spikes** (B-Y2USTBOURUFGQ3NX). Explain or bound the actors-pump spikes at 256 on the code of step 3,
+**4. The pump's spikes** (B-Y2USTBOURUFGQ3NX), done: bounded, cause unresolved, no fix (STATE's Evidence). Explain or bound the actors-pump spikes at 256 on the code of step 3,
 from the existing counters, ruling the open causes in or out. Evidence: `crowd-d256` and `world`'s
 `actors_pump::bench`, with the finding recorded; a fix, if one follows, is its own commit with the reruns.
 
