@@ -50,7 +50,7 @@ const TOP: [i32; 2] = [1, 0];
 /// The most ticks a pursuer is kept in sight waiting for its first route.
 const STAGING_LIMIT: u64 = 60;
 /// A 0.7 m body's half width, in voxels: the clearance the hand-measured routes keep from a corner.
-const CLEARANCE: f32 = 0.7;
+pub(super) const CLEARANCE: f32 = 0.7;
 
 /// What the tower is made of and who is where.
 #[derive(Clone, Copy)]
@@ -89,7 +89,7 @@ struct Outcome {
     routed: bool,
 }
 
-fn fill(arena: &mut Arena, at: [i32; 2], blocks: std::ops::RangeInclusive<i32>, name: &str) {
+pub(super) fn fill(arena: &mut Arena, at: [i32; 2], blocks: std::ops::RangeInclusive<i32>, name: &str) {
     let (cx, cz) = arena.centre;
     for dy in blocks {
         let _ = arena.sim.edit(VoxelPos::new(cx + at[0], arena.floor_y + dy, cz + at[1]), block(name), &arena.shared);
@@ -141,7 +141,7 @@ fn stand_on(arena: &mut Arena, actor: ActorHandle, at: [i32; 2], height: i32) {
 }
 
 /// The length of `way`, a polyline in voxels, in metres.
-fn metres(way: &[[f32; 2]]) -> f32 {
+pub(super) fn metres(way: &[[f32; 2]]) -> f32 {
     way.windows(2).map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1])).sum::<f32>() * VOXEL_METRES
 }
 

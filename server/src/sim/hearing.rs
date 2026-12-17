@@ -22,7 +22,7 @@ const FACING_X: u16 = 1 << 14;
 const FACING_NEG_X: u16 = 3 << 14;
 
 /// What the player at `seat` does in the next tick: walks along `yaw`, or stands still with `None`.
-fn drive(arena: &Arena, seat: usize, yaw: u16, forward: i8, build: Option<Build>) {
+pub(super) fn drive(arena: &Arena, seat: usize, yaw: u16, forward: i8, build: Option<Build>) {
     let tick = arena.tick + 1;
     let input = Input {
         seq: u32::try_from(tick).expect("few ticks"),
@@ -81,12 +81,24 @@ fn hunted(arena: &Arena, mob: ActorHandle) -> Option<Target> {
 fn placing(arena: &Arena, player: ActorHandle) -> Build {
     let feet = position_of(arena, player);
     let [x, y, z] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
-    let (against, at) = (VoxelPos::new(x + 2, y, z), VoxelPos::new(x + 2, y + 1, z));
+    placing_against(arena, player, VoxelPos::new(x + 2, y, z), VoxelPos::new(x + 2, y + 1, z), "brick")
+}
+
+/// A placing by `player` of `name` at the voxel `at`, aimed at the face of the neighbouring voxel `against` that
+/// faces it.
+pub(super) fn placing_against(
+    arena: &Arena,
+    player: ActorHandle,
+    against: VoxelPos,
+    at: VoxelPos,
+    name: &str,
+) -> Build {
+    let feet = position_of(arena, player);
     let centre = |voxel: VoxelPos| MorkPosition::of_voxel_centre([voxel.x, voxel.y, voxel.z]);
     let point = centre(against).moved(centre(against).to(&centre(at)).map(|part| part * 0.49)).expect("near");
     let eye = eyes(arena.shared.options.habitus_table.player(), &feet).expect("in the world");
     let look = Look::along(eye.to(&point)).expect("a direction");
-    Build::Place { at, block: block("brick"), look }
+    Build::Place { at, block: block(name), look }
 }
 
 fn noises_made(arena: &Arena) -> u64 {

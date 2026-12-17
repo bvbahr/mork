@@ -1809,6 +1809,9 @@ mod hearing;
 mod pursuit;
 
 #[cfg(test)]
+mod replan;
+
+#[cfg(test)]
 mod restart;
 
 #[cfg(test)]

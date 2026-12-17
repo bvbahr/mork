@@ -661,13 +661,70 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
     }
 }
 
+/// Spawns a navigator beside the pad's hunter-to-be, round the same wall, and has the sim replan it across an edit,
+/// inside the counted window: its first route is adopted (a cold start, which only the hang guard bounds), the
+/// operator's desk changes a voxel of the pad's own stone to another solid block, and the navigator's field is
+/// rebuilt and adopted again, its graphs rebuilt. Solid for solid, so the rebuild settles the cells the first build
+/// did and asks for no graph that build had not. The navigator is turned to face the player (towards -x), as it
+/// sees ahead only. The counters are read before it exists, so that no build it starts is missed; they are returned
+/// with it. Its tick bound is the Arena course's (`server/src/sim/replan.rs`): the live counters' tick numbers
+/// count skipped periods and are sampled apart from the sim's, so no ceiling is asserted on them here.
+fn establish_a_navigator_and_replan_it(
+    server: &Server,
+    clients: &mut [ScriptedClient],
+    [px, floor_y, pz]: [i32; 3],
+) -> (ActorHandle, mork_server::stats::NavStats) {
+    let nav_before = server.stats().nav;
+    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
+    let mut hold_still = || pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+    wait_for(
+        "the navigator's first route",
+        || {
+            hold_still();
+            server.stats().nav
+        },
+        |nav| nav.routes_adopted > nav_before.routes_adopted,
+    );
+
+    // A voxel of the pad's floor at least two voxels from every chunk face, to another solid block of the content.
+    let voxel = VoxelPos::new(px + 4, floor_y - 1, pz + 4);
+    assert!(
+        [voxel.x, voxel.y, voxel.z].iter().all(|axis| (2..=13).contains(&(axis & 15))),
+        "the voxel is two or more from a chunk face"
+    );
+    let worldgen = support::shared().worldgen();
+    let other = [worldgen.subsoil, worldgen.slab, worldgen.surface, worldgen.walls[0]]
+        .into_iter()
+        .find(|&block| block != support::rock() && support::shared().table().solid(block))
+        .expect("the content has a solid block other than the rock the pad is laid with");
+    let before_edit = server.stats().nav;
+    let changed = server.edit(voxel, other).expect("the edit is allowed");
+    assert!(changed.is_some(), "the desk changed the voxel");
+    wait_for(
+        "the navigator's field to be rebuilt and adopted",
+        || {
+            hold_still();
+            server.stats().nav
+        },
+        |nav| {
+            nav.graphs_rebuilt > before_edit.graphs_rebuilt
+                && nav.builds_completed > before_edit.builds_completed
+                && nav.routes_adopted > before_edit.routes_adopted
+        },
+    );
+    (navigator, nav_before)
+}
+
 /// Exercises the full hunting-mob lifecycle inside the counted allocation window: establishes a
 /// `Seen` verdict on `clients[0]`, observes the hunter closing in, deliberately breaks line of
 /// sight around a corner wall (`Hidden`), records the tick-qualified last-seen and loss positions,
 /// and verifies the hunter walks from its loss position to within `LAST_SEEN_ARRIVAL_M` of that
 /// last-seen point and stands still there through give-up.
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
-    let [px, floor_y, pz] = prepare_hunt_pad(server, clients);
+    let pad = prepare_hunt_pad(server, clients);
+    let [px, floor_y, pz] = pad;
+    let stalled = server.stats().mobs_stalled;
+    let (navigator, nav_before) = establish_a_navigator_and_replan_it(server, clients, pad);
     let [c0, c1] = clients else { panic!("expected two clients") };
     let p0_origin = c0.player().position;
     assert_eq!(p0_origin.voxel(), [px, floor_y, pz]);
@@ -685,13 +742,9 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let give_up_ticks = (give_up_s * TICK_HZ as f32).round().max(1.0) as u64;
 
-    let stalled = server.stats().mobs_stalled;
+    // The hunter starts only once the navigator has had its route built, adopted and replanned across an edit,
+    // as the hunter would close in on the player in the ticks that takes.
     let hunter = server.spawn_mob(hunter_kind, px + 9, pz, 0.0).expect("hunter spawns").handle;
-    // A navigator hunts beside it, round the same wall: fields built, adopted and read inside the window. It
-    // sees ahead only, so it is turned to face the player (towards -x). The counters are read before it exists,
-    // so that no build it starts is missed.
-    let nav_before = server.stats().nav;
-    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
 
     // 1. Establish a Seen target.
     let t_seen = wait_perception(

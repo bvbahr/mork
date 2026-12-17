@@ -53,7 +53,7 @@ pub(super) fn remember_at(arena: &mut Arena, mob: ActorHandle, player: ActorHand
 }
 
 /// The voxel offset from the arena's centre of the chunk boundary nearest to it, which the wall is built on.
-fn boundary_offset(arena: &Arena) -> i32 {
+pub(super) fn boundary_offset(arena: &Arena) -> i32 {
     let (below, above) = (arena.centre.0.rem_euclid(16), 16 - arena.centre.0.rem_euclid(16));
     if below <= above { -below } else { above }
 }

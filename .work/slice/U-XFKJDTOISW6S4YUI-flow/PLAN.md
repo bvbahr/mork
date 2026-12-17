@@ -288,7 +288,7 @@ adoption within the ceiling leaves the arrival inside 1.5 × L / walk_speed + 2 
 (below), and the remedy, rebuilding only the edited columns of a place rather than all 256, is raised to the lead
 with the figures as its own step (an incremental graph rebuild, not planned here).
 
-- [ ] 4a-i. **Replanning proved at the shipped budget.** No new mechanism unless the course finds one missing: the
+- [x] 4a-i. **Replanning proved at the shipped budget.** No new mechanism unless the course finds one missing: the
   positive course is a regression proof of 1b as built, expected to pass on it; what it guards against is told apart
   by the assertions and controls below.
   - The course (`server/src/sim/replan.rs`, Arena, at the content's budget, with `mork.test:deaf_navigator` so that
@@ -359,9 +359,11 @@ with the figures as its own step (an incremental graph rebuild, not planned here
        graphs are rebuilt with the same cells and edges, so the rebuild settles the same cells as the first build and
        requests only graphs that build already built, and the edited places.
     3. Wait for `graphs_rebuilt`, `builds_completed` and `routes_adopted` up from the snapshot, the navigator's goal
-       unchanged. Its ceiling by the bound above: the edit's region spans one chunk in x and z and at most two chunk
-       layers, 2 places, taken unlaid at 540,672 units each, plus 1,024,000 for the rebuild: 2,105,344 units, 176
-       ticks, 5.9 s at 30 Hz, inside the hang guard. Asserted against that tick ceiling.
+       unchanged, bounded by the hang guard only. No tick ceiling is asserted here: `NavStats::tick` counts skipped
+       periods, and the desk and the observer sample apart from the sim, so a correct rebuild could fail one on a
+       slow host (overarching review 66, finding 4). The computed work and adoption ceilings (135 ticks) belong to
+       the controlled Arena course alone; a live ceiling would have to come from sim-owned edit and adoption
+       boundaries in executed navigation advances.
     4. Only then spawn the steering hunter, and run steps 1 to 4 of the lifecycle unchanged; the final check of
        builds and adoptions against `nav_before` stays.
     The sim and generation threads allocate nothing through all of it, as the window already asserts.
@@ -390,7 +392,8 @@ None planned: the steps are this slice's tasks, taken in order by the frontier s
 - Control and Courses: the Arena courses of 1b and 2, each with navigator and steerer, arrival against the bound
   from the hand-measured L.
 - Replanning: 4a-i's Arena course and its controls, adoption within the course's tick ceiling apart from arrival
-  within the bound.
+  within the bound; the live allocation scenario requires only a rebuild, a completion and an adoption after its
+  baseline.
 - Hearing: 1d's module and Arena tests; the owner's play.
 - Separation: 4b's Arena pack.
 - Data: 1a's sizing tests; the footprint at freeze from `NavSizing`; `server/tests/allocation.rs` in 1b, 1d, 4a and 4b; no

@@ -352,6 +352,49 @@ impl Routes {
         self.pools[usize::from(pursuer.class)].slots[usize::from(slot)].field.goal()
     }
 
+    /// The cost, in the field mob `id` follows, from the cell standing at `position` stands in: `UNREACHED` where
+    /// the field cannot reach it. `None` where the mob follows no field or no built graph has a cell there.
+    #[cfg(test)]
+    pub(crate) fn cost_at<W: Held>(&self, id: usize, position: &MorkPosition, world: &W) -> Option<u32> {
+        let pursuer = self.pursuers[id];
+        let pool = &self.pools[usize::from(pursuer.class)];
+        let field = &pool.slots[usize::from(pursuer.route.filter(|_| pursuer.active)?)].field;
+        let (chunk, _, column, level) = standing_cell(pool, position, world)?;
+        Some(field.cost(chunk, column, level))
+    }
+
+    /// Builds, unbudgeted and outside the tick, the graph of every held place of the box a build of a field for
+    /// the place `goal` of a mob of `kind` covers: a superset of what that build can ask for. How many it built.
+    #[cfg(test)]
+    pub(crate) fn warm_box<W: Held>(&mut self, world: &W, kind: u8, goal: &MorkPosition) -> usize {
+        let class = self.class_of_kind[usize::from(kind)].expect("a navigating kind");
+        let pool = &mut self.pools[usize::from(class)];
+        let goal = goal_cell(pool.graphs.class(), goal, world).expect("the goal is a cell");
+        let mut built = 0;
+        for (place, chunk) in pool.held_box(&goal, world).collect::<Vec<_>>() {
+            if pool.graphs.is_built(place, chunk) {
+                continue;
+            }
+            pool.graphs.assign(place, chunk);
+            let mut budget = u32::MAX;
+            assert_eq!(pool.graphs.step(place, world, &mut budget), SlotState::Built, "an unbudgeted build finishes");
+            built += 1;
+        }
+        built
+    }
+
+    /// The chunks of the box a field for the place `goal` of a mob of `kind` covers that are held and have no
+    /// built graph.
+    #[cfg(test)]
+    pub(crate) fn unbuilt_in_box<W: Held>(&self, world: &W, kind: u8, goal: &MorkPosition) -> Vec<ChunkPos> {
+        let pool = &self.pools[usize::from(self.class_of_kind[usize::from(kind)].expect("a navigating kind"))];
+        let goal = goal_cell(pool.graphs.class(), goal, world).expect("the goal is a cell");
+        pool.held_box(&goal, world)
+            .filter(|&(place, chunk)| !pool.graphs.is_built(place, chunk))
+            .map(|(_, chunk)| chunk)
+            .collect()
+    }
+
     /// The body of class `class`.
     #[cfg(test)]
     pub(crate) fn body(&self, class: usize) -> &BodyClass {
@@ -416,14 +459,7 @@ impl Routes {
         let pool = &self.pools[usize::from(pursuer.class)];
         let field = &pool.slots[usize::from(slot)].field;
         let class = pool.graphs.class();
-        // The cell it stands in: the built graphs', found as a goal is.
-        let own = find_cell(class, position, |chunk, column| {
-            let place = world.slot(chunk).filter(|&place| pool.graphs.is_built(place, chunk))?;
-            Some(rests_of(pool.graphs.column(place, column)))
-        });
-        let Some((chunk, column, rest)) = own else { return Heading::Lost };
-        let place = world.slot(chunk).expect("a cell found in a held place");
-        let Some(level) = pool.graphs.level_of(place, column, rest) else { return Heading::Lost };
+        let Some((chunk, place, column, level)) = standing_cell(pool, position, world) else { return Heading::Lost };
         let here = field.cost(chunk, column, level);
         if here == UNREACHED {
             return Heading::Lost;
@@ -467,6 +503,18 @@ impl Routes {
         }
         Heading::Lost
     }
+}
+
+/// The cell `position` stands in, among the built graphs': its chunk, place, column and level in the column.
+fn standing_cell<W: Held>(pool: &Pool, position: &MorkPosition, world: &W) -> Option<(ChunkPos, usize, usize, usize)> {
+    let own = find_cell(pool.graphs.class(), position, |chunk, column| {
+        let place = world.slot(chunk).filter(|&place| pool.graphs.is_built(place, chunk))?;
+        Some(rests_of(pool.graphs.column(place, column)))
+    });
+    let (chunk, column, rest) = own?;
+    let place = world.slot(chunk).expect("a cell found in a held place");
+    let level = pool.graphs.level_of(place, column, rest)?;
+    Some((chunk, place, column, level))
 }
 
 /// The places an edit of `voxel` can change a cell of `class` in, from the lowest to the highest: as far across
@@ -548,6 +596,23 @@ fn key(goal: &CellRef) -> (i32, i32, i32, u8, u8) {
 }
 
 impl Pool {
+    /// The box of places a build for `goal` covers: centred on the goal's chunk.
+    fn box_around(&self, goal: &CellRef) -> FieldBox {
+        let extent = self.field_box;
+        let origin =
+            ChunkPos::new(goal.chunk.x - extent[0] / 2, goal.chunk.y - extent[1] / 2, goal.chunk.z - extent[2] / 2);
+        FieldBox { origin, extent }
+    }
+
+    /// The held places of the box a build for `goal` covers, with their chunks.
+    #[cfg(test)]
+    fn held_box<'a, W: Held>(&self, goal: &CellRef, world: &'a W) -> impl Iterator<Item = (usize, ChunkPos)> + 'a {
+        let area = self.box_around(goal);
+        (0..area.places().expect("a box"))
+            .map(move |index| area.chunk_at(index))
+            .filter_map(move |chunk| world.slot(chunk).map(|place| (place, chunk)))
+    }
+
     /// Whether any complete field, or the build, covers a place in the box from `low` to `high`.
     fn covers(&self, low: ChunkPos, high: ChunkPos) -> bool {
         self.slots.iter().any(|slot| slot.field.area().is_some_and(|area| area.meets(low, high)))
@@ -837,10 +902,7 @@ fn start_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, stats: &mut
     for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
         pursuer.in_cohort = pursuer.goal == Some(goal) || (replaced.is_some() && pursuer.route == replaced);
     }
-    let extent = pool.field_box;
-    let origin =
-        ChunkPos::new(goal.chunk.x - extent[0] / 2, goal.chunk.y - extent[1] / 2, goal.chunk.z - extent[2] / 2);
-    pool.build.start(FieldBox { origin, extent }, goal).expect("a box centred on the goal holds it");
+    pool.build.start(pool.box_around(&goal), goal).expect("a box centred on the goal holds it");
     pool.run = Some(Run { goal, done: false, dirty: false });
     stats.builds_started += 1;
 }

@@ -80,7 +80,7 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-4a-i (replanning proved), verified and ready to start; then 4b with whole-block stairs only. Regions and portals (4a-ii, 4a-iii) moved to horde's slice 5 (owner, drive-calls/2026-12-17-flow-regions). Stair blocks (3a–3c) left horde for B-M2JZ2DIJE4SPQOWB (owner, drive-calls/2026-12-17-stair-blocks: defer).
+4b with whole-block stairs only, the pack and the course. 4a-i is built and awaiting review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -324,6 +324,7 @@ budget, and the course is staged as the README's manual says.
   The parapet is there because steering straight west would walk a pursuer off the tower, and a navigator with no
   route would then be routed from the ground: a drop is only measured where nothing else takes the pursuer off.
   Gate: check, analysis and test pass; the suite time is in the log; the three tests run in 0.3 s together.
+- Step 4a-i, replanning (module tests, `server/src/sim/replan.rs`, Arena at the content's budget 12000 and box 5x5x5; 3 tests, 0.8-0.9 s together, three runs 0.92/0.77/0.92 s). Positive course, a player's build and the desk's edit alike: staged 39 ticks, edit at the pursuer's 2 m from A's mouth; adoption at t+29 against the 135-tick ceiling (W 1,613,824 units from constants: graph 327,680 + field 9,248 spent, 4 graphs rebuilt of at most 4, one rebuild, one adoption, 29 route-less ticks); cost beside A 50 then 190; arrival at t+103 against the bound 168.7 ticks (1.5 L/walk_speed + 2 s, L by hand through B), by B, never A; the same ticks on a rerun of each variant, the desk's too; the length L is asserted at least twice the direct way, a unit check (review 4a-i). Controls: the steerer never arrives or passes the wall; the sealed pen is adopted at t+28 (ceiling 135, field 1,440), cost at the pursuer's cell UNREACHED asserted on adoption and each of the 291 ticks after it (ceil(168.7 + 150) - 28), each a pursuit without a route, never arrives. Mutations proved: no invalidation (no adoption) and no dirtying of the slot (stale field) each fail the course. Allocation scenario: navigator first, route adopted, desk solid-for-solid edit, graphs_rebuilt/builds_completed/routes_adopted up (no tick ceiling live, review 66 finding 4), then the hunter: three runs 25.69/25.73/25.76 s alone, the helper 1.4 s of them. Suite 105 s of 151 on the build host (unmeasured, 58 s of it rust tests).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -386,3 +387,4 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 4a plan verification taken for 4a-i: every held place of the field's box warmed explicitly (a superset of the graphs a rebuild can request), tick ceilings worked out (135 ticks for the course, 176 for the allocation edit), the allocation navigator's route established before the steering hunter starts, its edit solid for solid; 4a-ii and 4a-iii carry the verification's two open findings and wait on them and on question R
 - 2026-12-17 owner (drive-calls/2026-12-17-flow-regions): slice-5: regions and portals move to horde's slice 5 with their first consumer
 - 2026-12-17 regions moved: 4a is 4a-i alone; 4a-ii and 4a-iii, with their open findings, carried to horde's PLAN.md section 5; the Replanning, Data and Cost criteria lose their region wording as the review's option (b) gave it; DESIGN.md's region section marked carried; horde's slice 5 row and Done-when gain the regions
+- 2026-12-17 4a-i built: Routes::warm_box, unbuilt_in_box and cost_at (test-only), sim/replan.rs, allocation restaged; PLAN.md 4a step 3 drops the live tick ceiling (review 66 finding 4).
