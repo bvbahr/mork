@@ -1113,7 +1113,7 @@ mod scenario {
         let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8"));
         let hunted = measured(&server, "hunt", || hunters.hunt(world::MEASURED.hunt, &mut checks));
         let mut counted = vec![("stand8".to_owned(), stood8), ("hunt".to_owned(), hunted)];
-        // Each horde is spawned through the desk, held while the crowd paces among it, and
+        // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
             let name = format!("hunt{count}");

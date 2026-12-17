@@ -236,7 +236,7 @@ unbalanced class can refuse an admission below it.
 | Capacity C (physical) | Where | Floor members at full fill | Their class charge, balanced | Sent a tick, full fill |
 |---|---|---|---|---|
 | 16 | `content/local/server.ts` | 0 (all 15 others in K) | 0 | 37 + 16 × 36 + 50 = 663 (one part) |
-| 136 | R128 (scenario) | 119 | 8 × 36 = 288 | 37 + 25 × 36 + 50 = 987 (one part) |
+| 152 (8 players + 128 hunters + 16 held slots) | R128 (scenario): 128 live actors | 111 (128 − 1 − 16) | 8 × 36 = 288 in the six classes of 8; 7 × 36 = 252 in the other nine | 37 + 25 × 36 + 50 = 987 (one part), 951 from a class of 7 |
 | 256 + headroom ≤ 325 | R256, D256 (256 live) | 239 | 16 × 36 = 576 | (37 + 30 × 36) + (12 + 3 × 36) + 100 = 1,337 |
 
 **The datagram envelope.** Charged as above, the datagrams a client is sent come to at most (1,536 + 519) × 240 =
