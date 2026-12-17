@@ -678,3 +678,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: the owner's laptop view playtest (192 by 128 m) recorded as backlog: own-server trust B-BBB26RYES4MQHNOY, client view settings pane B-DEKQMUPFJOOSGY5I, view stated once and logged B-7PLIIU5E2HYBKCCN, coarse switch after ramps B-WLDBTHNRB6N3SHT3, default 128 by 96 B-B7RWPX6ZUJP6KEZQ
 - 2026-12-17 drive: U-JMIR6L53FTFJBZD4 merged 54333a4c, CI 50142164774 (review-fix 66:1, not counted)
 - 2026-12-17 drive: integrate stopped after 54333a4c's push because the owner's session pushed f50925b7 on top; the first CI run failed on the 125 s CI time guard alone (128 s), the rerun passed at 122 s; record, prune and log finished by hand with the harness's own log-line
+- 2026-12-17 drive: integrate-shared-main re-scoped once, still 1 high 2 medium; to the owner (sheet). skelly region-map report delivered (astra verified). incremental-trial plan fix round started.

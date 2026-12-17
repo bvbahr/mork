@@ -37,8 +37,7 @@ TODO: the need or problem, and who has it.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held on the owner: integrate-shared-main sheet (drive-calls/integrate-shared-main), after review rounds left 1 high and 2 medium; branch at 9159e6c1, CI green.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
