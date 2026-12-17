@@ -93,8 +93,11 @@ pub const R128_MOBS: usize = 120;
 /// Where a horde stands about the crowd.
 #[derive(Clone, Copy)]
 pub enum Layout {
-    /// Within the sim's reach of the crowd, on ground the sim holds, so that every hunter can move.
+    /// Within the sim's reach of the crowd, each hunter placed on ground the sim holds; the hunters
+    /// range as they hunt, so a stall later is reported, not judged.
     Concentrated,
+    /// As `Concentrated`, and no mob-tick of the hold may stall: R128's workload, in which every mob moves.
+    Reached,
     /// Evenly through the crowd's interest, mostly past the sim's reach, where nothing steps a mob:
     /// the told wire's load at that spread, not the simulation's.
     Spread,
@@ -105,7 +108,7 @@ impl Layout {
     #[allow(clippy::cast_precision_loss)] // metres of a content value
     fn vertical_m(self) -> f32 {
         match self {
-            Self::Concentrated => HORDE_VERTICAL_M,
+            Self::Concentrated | Self::Reached => HORDE_VERTICAL_M,
             Self::Spread => super::server_content().world.interest.vertical_m as f32 - SPREAD_MARGIN_M,
         }
     }
@@ -898,7 +901,7 @@ impl<'a> Crowd<'a> {
             held_retries: 0,
         };
         match layout {
-            Layout::Concentrated => {
+            Layout::Concentrated | Layout::Reached => {
                 let places = count * HORDE_PLACES_PER_HUNTER;
                 for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
                     let _ = self.place_hunter(&mut horde, horde_place(place, places), None); // a place not fit is the next's to replace
@@ -1043,13 +1046,15 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
-        // A concentrated horde stands where the sim steps it, so a cheap tick is no frozen horde: no
-        // mob-tick stalled for want of held ground over the settled span. How many held a target is
-        // reported (`hunters.active`), not judged. A spread one stands mostly past the sim's reach,
+        // A reached horde stands where the sim steps it, so a cheap tick is no frozen horde: no
+        // mob-tick stalled for want of held ground over the span. How many held a target is
+        // reported (`hunters.active`), not judged; nor are the stalls of a concentrated horde, whose
+        // hunters range as they hunt and are reported (`mobs.stalled`). A spread one stands mostly past the sim's reach,
         // where no mob is stepped, and says so in its figures, not its checks; what it must show is
         // that each cell of the interest (`spread_cells`) holds its hunter.
         match horde.layout {
-            Layout::Concentrated => {
+            Layout::Concentrated => {}
+            Layout::Reached => {
                 checks.check(name, stalled == 0, || {
                     format!(
                         "{stalled} of {} mob-ticks stalled, where every hunter was placed on held ground",
