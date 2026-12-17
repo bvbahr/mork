@@ -73,12 +73,10 @@ const HORDE_VERTICAL_M: f32 = 16.0;
 const HORDE_PLACES_PER_HUNTER: usize = 4;
 const HORDE_STRIDE: usize = 7;
 /// A spread horde stands out to the server's interest less `SPREAD_MARGIN_M`, horizontally and
-/// vertically. Each player is up to a pace's leg (about 5 m) from where the crowd gathered, and the
-/// midpoint the horde is placed about is the middle of the extent they stand over, so a client's
-/// interest reaches the horde's far side by two legs less than the ring says, and by more up or down
-/// a slope; the margin holds every hunter inside every client's interest through the pace. The
-/// ground is steep, so more of the places a spread horde tries are sent away again.
-const SPREAD_MARGIN_M: f32 = 16.0;
+/// vertically, for the few metres the gathered players stand apart, which the midpoint the horde is
+/// placed about is the middle of. The ground is steep, so more of the places a spread horde tries
+/// are sent away again.
+const SPREAD_MARGIN_M: f32 = 8.0;
 const SPREAD_PLACES_PER_HUNTER: usize = 8;
 /// The hunters the horde phases raise, in order: the hunt of thirty-two, then of a horde.
 pub const HORDES: [usize; 2] = [32, 128];
@@ -115,6 +113,12 @@ impl Layout {
             Self::Concentrated => HORDE_VERTICAL_M,
             Self::Spread => super::server_content().world.interest.vertical_m as f32 - SPREAD_MARGIN_M,
         }
+    }
+
+    /// Whether the players stand still among the horde: those among a spread one stand where they
+    /// gathered, which is what its ring is measured from, while a concentrated one is hunting them.
+    fn stands_still(self) -> bool {
+        matches!(self, Self::Spread)
     }
 
     fn places_per_hunter(self) -> usize {
@@ -895,8 +899,13 @@ impl<'a> Crowd<'a> {
         let kind = super::hunting_kind();
         let (ring, vertical_m) = (layout.ring(), layout.vertical_m());
         let places = count * layout.places_per_hunter();
-        let mut horde =
-            Horde { hunters: Vec::with_capacity(count), layout, pace: Pace::new(self.players.len()), held_retries: 0 };
+        let mut horde = Horde {
+            hunters: Vec::with_capacity(count),
+            layout,
+            centre,
+            pace: Pace::new(self.players.len(), layout.stands_still()),
+            held_retries: 0,
+        };
         let held_ticks = u64::from(
             super::server_content()
                 .world
@@ -1010,7 +1019,11 @@ impl<'a> Crowd<'a> {
                 format!("client {n} had no whole window to hold to the floor interval: {}", windows.counts())
             });
             checks.check(name, lacking == 0, || {
-                format!("client {n} was missing a hunter or held it as another incarnation in {lacking} of {samples} samples")
+                let [x, y, z] = horde.centre.to(&self.players[n].player().position);
+                format!(
+                    "client {n} was missing a hunter or held it as another incarnation in {lacking} of {samples} samples, \
+                     and ended {x:.1}, {y:.1}, {z:.1} m from the horde's centre"
+                )
             });
             checks.check(name, windows.oldest <= u64::from(TICK_HZ / 2), || {
                 format!(
@@ -1192,6 +1205,8 @@ struct HuntWindow {
 pub struct Horde {
     hunters: Vec<ActorHandle>,
     layout: Layout,
+    /// Where the crowd's midpoint was when the horde was raised about it.
+    centre: MorkPosition,
     pace: Pace,
     /// The ticks a spawn waited for a held slot to be free, summed over the hunters.
     held_retries: u64,
@@ -1241,18 +1256,26 @@ const HALF_TURN: u16 = 1 << 15;
 /// jumping as `Crowd::walk` does: they keep moving, so that the light of a target that moved is
 /// flooded again every tick, and stay within a few metres of where they gathered, so that the
 /// ground under the hunters stays held (the walk's players would leave it behind).
+///
+/// A pace that is `still` has the players stand where they are instead, as a leg that ends in a pit
+/// or at a ledge does not come back, and the pace drifts.
 struct Pace {
     /// The inputs each player has sent, which say how far along its leg it is.
     sent: Vec<u64>,
+    still: bool,
 }
 
 impl Pace {
-    fn new(players: usize) -> Self {
-        Self { sent: vec![0; players] }
+    fn new(players: usize, still: bool) -> Self {
+        Self { sent: vec![0; players], still }
     }
 
     /// Player `n` offers its input for the next tick, unless it has done so.
     fn step(&mut self, n: usize, player: &mut ScriptedClient) {
+        if self.still {
+            player.walk_once_a_tick(MoveInput::default());
+            return;
+        }
         let way = u16::try_from(65536 / self.sent.len()).expect("a turn is shared among a few");
         let outward = (self.sent[n] / PACE_LEG_TICKS).is_multiple_of(2);
         let yaw = (way * u16::try_from(n).expect("a few players")).wrapping_add(if outward { 0 } else { HALF_TURN });

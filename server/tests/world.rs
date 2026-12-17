@@ -1135,10 +1135,11 @@ mod scenario {
         let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8"));
         counted.push(("full8".to_owned(), stood_full));
         // R128, the replication workload of the horde: 120 mobs and the eight at the full view, once
-        // concentrated within the sim's reach and once spread through the interest, each raised
-        // through the desk, held and dispersed as the hordes above are.
+        // spread through the interest, while the crowd still stands where it gathered, and then
+        // concentrated within the sim's reach, where the crowd paces, each raised through the desk,
+        // held and dispersed as the hordes above are.
         for (name, layout) in
-            [("r128.concentrated", world::Layout::Concentrated), ("r128.spread", world::Layout::Spread)]
+            [("r128.spread", world::Layout::Spread), ("r128.concentrated", world::Layout::Concentrated)]
         {
             let mut horde = full.raise_horde(world::R128_MOBS, layout);
             let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
