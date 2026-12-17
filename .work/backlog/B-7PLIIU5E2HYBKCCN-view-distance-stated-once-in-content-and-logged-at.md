@@ -1,5 +1,6 @@
 ---
 created: 2026-12-17
+needs: owner
 ---
 
 # B-7PLIIU5E2HYBKCCN View distance stated once in content, and logged at join
@@ -12,4 +13,4 @@ The server's and client's view distance must agree and are repeated in three fil
 - The client logs the view in metres, its coarse steps and fog at join
 
 ## Notes
-TODO
+- The owner works on it from the agent2 session (2026-12-17), after B-BBB26RYES4MQHNOY; plan on the shelf, handoff/2026-12-17-agent2-plan.md

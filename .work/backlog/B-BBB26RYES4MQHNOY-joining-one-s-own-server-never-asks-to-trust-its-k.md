@@ -1,5 +1,6 @@
 ---
 created: 2026-12-17
+needs: owner
 ---
 
 # B-BBB26RYES4MQHNOY Joining one's own server never asks to trust its key
@@ -12,4 +13,4 @@ The owner presses "Trust" at every `mise run run`: play starts its server on a r
 - A server the player did not start still asks, and a changed key at a pinned address is still refused
 
 ## Notes
-TODO
+- The owner works on it from the agent2 session (2026-12-17); plan on the shelf, handoff/2026-12-17-agent2-plan.md
