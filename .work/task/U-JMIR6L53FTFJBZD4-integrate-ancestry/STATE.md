@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -41,10 +41,12 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] - [ ] backlog: integrate.sh spawns many small harness and git processes per run (harness integrate tree six times in assert_checkout); cutting them is the integrate step's real saving
-- [ ] - [ ] learning: local mise run check passed clippy lints (items_after_statements, single_char_pattern) that CI's clippy flagged; cause unconfirmed, a cached clippy run suspected
+- [x] backlog: integrate.sh spawns many small harness and git processes per run → B-FJ7NLEZVZDTTAHTI
+- [x] backlog: local mise run check passed clippy lints that CI's clippy flagged (cause unconfirmed, so a backlog item rather than a learning) → B-OE25RMLKFGXYLOC2
+- [x] backlog: integrate cannot finish when another session pushes records on top of its push → B-EXWTFXQ35LJRDH44
 
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 phase initialize → execute
 - 2026-12-17 ancestry check and named-exemption-only history implemented, tests extended
+- 2026-12-17 phase execute → finalize
