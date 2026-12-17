@@ -625,3 +625,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: the demo runs main 89271804 (owner, drive-calls/2026-12-17-demo-looks, update-now): :7777 clean and :7778 impaired on demo-horde, :7779 impaired on horde-tick-bbr, each on fresh data; the owner's three looks wait on play
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged efad1f66, CI 49951722757; merge 1 of 3 since the review at 05883d86
 - 2026-12-17 drive: flow 1c (the tracer's demo, with 1b's measured run and review 62 finding 3) started; told 6a reviewed (2 must, 2 should), its fix round under way; review 62 finding 4 left in ramps' Harvest for its lead
+- 2026-12-17 drive: flow 1b's measured run breaches world.tick on hunt (one hunter p99 13055 us against 391); the 1c coder finds the cause and fixes it first, then looks for a door the navigation graph routes through, before any placement mechanism
