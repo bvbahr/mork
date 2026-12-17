@@ -91,20 +91,20 @@ stub dp 'echo "dp $*" >> "$STUB_DIR/calls"
 [ ! -x "$STUB_DIR/dp.hook" ] || "$STUB_DIR/dp.hook"
 [ -e "$STUB_DIR/dp.written" ] || echo "- 2026-12-16 $4" >> .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md'
 
-# The other session: `other-session <case folder> <path>` pushes a commit that adds <path> to the case's
-# origin's main, from a clone of its own (a commit under .work/ is records, any other is code).
+# The other session: `other-session <case folder> <path> [<line>]` pushes a commit that adds a line to <path> in
+# the case's origin's main, from a clone of its own (a commit under .work/ is records, any other is code).
 stub other-session 'dir=$1/other-session
 git clone --quiet --branch main "$1/origin.git" "$dir"
 mkdir -p "$dir/$(dirname "$2")"
-echo other > "$dir/$2"
+echo "${3:-other}" >> "$dir/$2"
 git -C "$dir" add --all
 git -C "$dir" commit --quiet -m "the other session: $2"
 git -C "$dir" push --quiet origin HEAD:refs/heads/main
 rm -rf "$dir"'
-# other_session <case> <path> [-in-run]: the push, or with -in-run a gh.hook that makes it on CI's first poll.
+# other_session <case> <path> [-in-run [<line>]]: the push, or with -in-run a gh.hook that makes it on CI's first poll.
 other_session() {
     if [ "${3:-}" = -in-run ]; then
-        printf '%s\n' '#!/usr/bin/env bash' "$work/bin/other-session $work/$1 $2" "rm $work/$1/gh.hook" > "$work/$1/gh.hook"
+        printf '%s\n' '#!/usr/bin/env bash' "$work/bin/other-session $work/$1 $2 ${4:+\"$4\"}" "rm $work/$1/gh.hook" > "$work/$1/gh.hook"
         chmod +x "$work/$1/gh.hook"
     else
         "$work/bin/other-session" "$work/$1" "$2"
@@ -340,8 +340,14 @@ ends_whole records 1
 # --- a review fix: CI and the review and finding it repairs named, not counted, and allowed when the
 # review is due
 fixture fix three
+# The other session logged the merge itself, on top of it, while CI ran: the run takes that in, finds the
+# merge logged by what it has now, writes no second record and commits and pushes nothing of its own.
+other_session fix .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md -in-run \
+    "- 2026-12-16 drive: u merged $(head_of fix | cut -c1-8), CI 321 (review-fix 9:1, not counted)"
 run fix u task/x --review-fix 9:1
 ends_whole fix 1
+[ "$(calls fix 'dp ')" = 0 ] || fail "fix: it wrote a record beside the one origin has"
+[ "$(git -C "$work/fix/repo" log -1 --format=%s)" = "the other session: .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md" ] || fail "fix: main is not the other session's commit"
 [[ $(log_of fix) == *", CI 321 (review-fix 9:1, not counted)"* ]] || fail "fix: log line wrong: $(log_of fix)"
 [[ $output != *"REVIEW DUE"* ]] || fail "fix: it said the review is due"
 # An exemption that names no review and finding, or a review the log has no record of, is refused before
@@ -547,21 +553,38 @@ stopped hook code commit-fails
 echo stray > "$work/hook/repo/stray.txt"
 refused hook "not clean" u task/x
 rm -f "$work/hook/repo/stray.txt"
-# The other session's records come on top while the record waits: the run again commits it on top of them,
-# and then its push is refused. More records come, and a third run commits it on top of those, once, and
-# pushes it. Each time the record is the saved one written again, and the log has the one.
+# The other session's records come on top while the record waits. The run again takes them in and its commit
+# fails once more, now with main at their commit: the run after it is of the same merge (the one it noted),
+# commits the record on top of them, and its push is refused. A rewind of origin's main to the merge, after
+# the run took the records in, is refused and nothing is pushed. More records come, and a last run commits
+# the record on top of those, once, and pushes it. Each time the record is the saved one written again,
+# and the log has the one.
+hook_merge=$(head_of hook)
 other_session hook .work/first.md
+first_tip=$(origin_main hook)
+: > "$work/hook/commit-fails"
+run hook u task/x
+[ "$status" != 0 ] || fail "hook: a failed commit after taking in the records did not stop it"
+[ "$(head_of hook)" = "$first_tip" ] || fail "hook: main is not the other session's commit after the failed commit"
+rm -f "$work/hook/commit-fails"
 : > "$work/hook/push-fails"
 run hook u task/x
 [ "$status" != 0 ] || fail "hook: a refused push did not stop it"
+[[ $output != *"changes"* ]] || fail "hook: the other session's commit was taken for the merge: $output"
 [ "$(origin_main hook)" != "$(head_of hook)" ] || fail "hook: origin took the log commit"
-[ "$(head_of hook HEAD~1)" = "$(origin_main hook)" ] || fail "hook: the log commit is not on the other session's records"
+[ "$(head_of hook HEAD~1)" = "$first_tip" ] || fail "hook: the log commit is not on the other session's records"
 rm -f "$work/hook/push-fails"
+printf '%s\n' '#!/usr/bin/env bash' "git -C $work/hook/origin.git update-ref refs/heads/main $hook_merge" "rm $work/hook/dp.hook" > "$work/hook/dp.hook"
+chmod +x "$work/hook/dp.hook"
+run hook u task/x
+[[ $status != 0 && $output == *"not forward of it: a rewind"* ]] || fail "hook: a rewind of origin's main was not refused: $output"
+[ "$(origin_main hook)" = "$hook_merge" ] || fail "hook: the rewound main was pushed over"
+git -C "$work/hook/origin.git" update-ref refs/heads/main "$first_tip"
 other_session hook .work/second.md
 run hook u task/x
 ends_whole hook 1
 [ "$(git -C "$work/hook/repo" log -2 --format=%s | tail -1)" = "the other session: .work/second.md" ] || fail "hook: the log commit is not on the latest records"
-[ "$(calls hook 'dp ')" = 3 ] || fail "hook: the record was written $(calls hook 'dp ') times, not the first and once for each rebase"
+[ "$(calls hook 'dp ')" = 5 ] || fail "hook: the record was written $(calls hook 'dp ') times, not the first and once for each rebase"
 
 # --- what it cannot prove is kept and reported, the merge logged
 fixture extra squash-extra

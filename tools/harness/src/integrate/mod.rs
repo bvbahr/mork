@@ -120,11 +120,15 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             Err(why) => Err(fail(why)),
         },
         ["ancestry", integration, published] => ancestry_in(&git_out, integration, published).map_err(fail),
-        ["origin", integration, log_commit, remote] => {
-            let stands = origin::origin_in(&git_out, integration, log_commit, remote).map_err(fail)?;
+        ["origin", integration, log_commit, head, seen, remote] => {
+            let run = origin::Run { integration, log_commit, head, seen };
+            let stands = origin::origin_in(&git_out, &run, remote).map_err(fail)?;
             Ok(writeln!(out, "{}", stands.word())?)
         }
-        ["commits", unit] => Ok(writeln!(out, "{}", origin::commits_in(&git_out, unit).map_err(fail)?)?),
+        ["fast-forwards", remote, commit] => origin::fast_forwards(&git_out, remote, commit).map_err(fail),
+        ["commits", unit, recorded] => {
+            Ok(writeln!(out, "{}", origin::commits_in(&git_out, unit, recorded).map_err(fail)?)?)
+        }
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
             let tip =

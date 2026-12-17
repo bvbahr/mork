@@ -88,66 +88,96 @@ fn records_only(git: Git, from: &str, to: &str) -> Result<(), String> {
     }
 }
 
-/// Where origin's `remote` main stands against `integration` and `log_commit` (empty when the run has
-/// made none), all full ids. A log commit is this run's when its parent is the integration commit or a
-/// commit of records above it; origin's main must be past it, or at it, then. Anything but a main behind
-/// the integration commit, at it or at the log commit, or past either by commits of records alone, is
-/// refused, naming the commit that is not.
-pub fn origin_in(git: Git, integration: &str, log_commit: &str, remote: &str) -> Result<Origin, String> {
+/// What a run has of origin's main: the commits it is of (full ids), where its checkout stands, and the
+/// tip it saw last (empty on its first read).
+pub struct Run<'a> {
+    pub integration: &'a str,
+    /// The run's own log commit, empty when it has made none.
+    pub log_commit: &'a str,
+    /// The checkout's HEAD.
+    pub head: &'a str,
+    pub seen: &'a str,
+}
+
+/// Where origin's `remote` main stands against the run. What the run's main sits on, its floor, is the log
+/// commit's parent, or HEAD when there is none: the integration commit, or commits of records above it
+/// (a run that took the other session's records in). Origin's main has to go forward from the tip seen
+/// before and stay on that floor; a main that went back is refused, whoever put it there. Anything but
+/// a main behind the integration commit (only while the floor is it), at it, at the log commit, or past
+/// the floor or the log commit by commits of records alone, is refused, naming the commit that is not.
+pub fn origin_in(git: Git, run: &Run, remote: &str) -> Result<Origin, String> {
+    let Run { integration, log_commit, head, seen } = *run;
     let ok = |args: &[&str]| git(args).is_some();
     let ancestor = |old: &str, new: &str| ok(&["merge-base", "--is-ancestor", old, new]);
     if !ok(&["cat-file", "-e", &format!("{remote}^{{commit}}")]) {
         return Err(format!("origin's main {} is not in this repository and cannot be fetched", short(remote)));
     }
     let own_log = !log_commit.is_empty();
-    // What the log commit sits on: the integration commit, or records above it.
-    let mut base = integration.to_owned();
-    if own_log {
-        let parent = git(&["rev-parse", &format!("{log_commit}^")])
+    let floor = if own_log {
+        git(&["rev-parse", &format!("{log_commit}^")])
             .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
             .filter(|parent| !parent.is_empty())
-            .ok_or_else(|| format!("git cannot name the parent of the log commit {}", short(log_commit)))?;
-        if parent != integration {
-            if !ancestor(integration, &parent) {
-                return Err(format!(
-                    "the log commit {} is not on {}: nothing is done",
-                    short(log_commit),
-                    short(integration)
-                ));
-            }
-            records_only(git, integration, &parent)?;
+            .ok_or_else(|| format!("git cannot name the parent of the log commit {}", short(log_commit)))?
+    } else {
+        head.to_owned()
+    };
+    let past = floor != integration;
+    if past {
+        if !ancestor(integration, &floor) {
+            return Err(format!("{} is not on {}: nothing is done", short(&floor), short(integration)));
         }
-        base = parent;
+        records_only(git, integration, &floor)?;
     }
-    let past_base = base != integration;
-    if remote == integration && !past_base {
+    if !seen.is_empty() && remote != seen && !ancestor(seen, remote) {
+        return Err(format!(
+            "origin's main went from {} to {}, which is not forward of it: a rewind, so nothing more is done",
+            short(seen),
+            short(remote)
+        ));
+    }
+    if remote == integration && !past {
         return Ok(Origin::Integration);
     }
     if own_log && remote == log_commit {
         return Ok(Origin::Log);
     }
-    if !past_base && ancestor(remote, integration) {
+    if !past && ancestor(remote, integration) {
         return Ok(Origin::Behind);
     }
     if own_log && ancestor(log_commit, remote) {
         records_only(git, log_commit, remote)?;
         return Ok(Origin::AheadOfLog);
     }
-    if ancestor(integration, remote) {
-        records_only(git, integration, remote)?;
+    if ancestor(&floor, remote) {
+        records_only(git, &floor, remote)?;
         return Ok(Origin::Ahead);
     }
     Err(format!(
-        "origin's main {} is not {}, nor behind it, nor its log commit, nor past it by commits of records",
+        "origin's main {} is not {}, nor behind it, nor its log commit, nor past what this run sits on by commits of records",
         short(remote),
         short(integration)
     ))
 }
 
+/// Whether `commit` goes on from `remote` by fast-forward alone: what a push of it, bound to that tip,
+/// has to be.
+pub fn fast_forwards(git: Git, remote: &str, commit: &str) -> Result<(), String> {
+    match git(&["merge-base", "--is-ancestor", remote, commit]) {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{} does not go on from origin's main {}: it moved or went back under this run, nothing is pushed",
+            short(commit),
+            short(remote)
+        )),
+    }
+}
+
 /// The integration commit a run at HEAD is of, and its own log commit when HEAD is that: HEAD, whose
 /// subject is `drive: <unit> merged <8 hex>`, with the merge among its ancestors, is the log commit of
-/// that merge; any other HEAD is the integration commit. Printed as `<integration> <log commit or ->`.
-pub fn commits_in(git: Git, unit: &str) -> Result<String, String> {
+/// that merge; HEAD that is past the `recorded` integration commit (the one a run that took the other
+/// session's records in noted) is of that; any other HEAD is the integration commit. Printed as
+/// `<integration> <log commit or ->`.
+pub fn commits_in(git: Git, unit: &str, recorded: &str) -> Result<String, String> {
     let text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned());
     let head = text(&["rev-parse", "HEAD"]).ok_or("git cannot name HEAD")?;
     let own = (|| {
@@ -160,8 +190,12 @@ pub fn commits_in(git: Git, unit: &str) -> Result<String, String> {
         let below = text(&["rev-parse", "-q", "--verify", "HEAD~1"])?;
         (merge.starts_with(named) && git(&["merge-base", "--is-ancestor", &merge, &below]).is_some()).then_some(merge)
     })();
+    let recorded = recorded.trim();
     Ok(match own {
         Some(merge) => format!("{merge} {head}"),
+        None if !recorded.is_empty() && git(&["merge-base", "--is-ancestor", recorded, &head]).is_some() => {
+            format!("{recorded} -")
+        }
         None => format!("{head} -"),
     })
 }
@@ -263,11 +297,20 @@ mod tests {
         }
     }
 
+    /// `origin_in` of the run of integration commit `integration`, at HEAD `head`, that has seen `seen`.
+    fn stands(
+        git: Git,
+        (integration, log_commit, head, seen): (&str, &str, &str, &str),
+        remote: &str,
+    ) -> Result<Origin, String> {
+        origin_in(git, &Run { integration, log_commit, head, seen }, remote)
+    }
+
     #[test]
     fn origin_stands_at_behind_or_past_by_records() {
         let history = history();
         let git = history.git();
-        let at = |log: &str, remote: &str| origin_in(&git, "i", log, remote);
+        let at = |log: &str, remote: &str| stands(&git, ("i", log, if log.is_empty() { "i" } else { log }, ""), remote);
         assert_eq!(at("", "i"), Ok(Origin::Integration));
         assert_eq!(at("", "p"), Ok(Origin::Behind));
         assert_eq!(at("", "root"), Ok(Origin::Behind));
@@ -286,7 +329,7 @@ mod tests {
     fn origin_past_by_anything_else_is_refused_by_name() {
         let history = history();
         let git = history.git();
-        let at = |log: &str, remote: &str| origin_in(&git, "i", log, remote);
+        let at = |log: &str, remote: &str| stands(&git, ("i", log, if log.is_empty() { "i" } else { log }, ""), remote);
         let said = at("", "c").unwrap_err();
         assert!(said.contains("commit c, which changes src/x.rs"), "{said}");
         assert!(said.contains("origin's main c"), "{said}");
@@ -299,15 +342,44 @@ mod tests {
         // A rewrite: main that is neither behind, at nor above the commits.
         let said = at("", "m").unwrap_err();
         assert!(said.contains("which has 2 parents"), "a merge above: {said}");
-        let said = origin_in(&git, "r1", "", "c").unwrap_err();
+        let said = stands(&git, ("r1", "", "r1", ""), "c").unwrap_err();
         assert!(said.contains("is not r1, nor behind it"), "a sibling: {said}");
-        let said = origin_in(&git, "i", "", "gone").unwrap_err();
+        let said = at("", "gone").unwrap_err();
         assert!(said.contains("is not in this repository"), "{said}");
         // A log commit that is not on the integration commit, or whose records are not.
-        let said = origin_in(&git, "r2", "l", "r2").unwrap_err();
+        let said = stands(&git, ("r2", "l", "l", ""), "r2").unwrap_err();
         assert!(said.contains("is not on r2"), "{said}");
         let nothing = |_: &[&str]| None;
-        assert!(origin_in(&nothing, "i", "", "i").is_err(), "git that says nothing refuses");
+        assert!(stands(&nothing, ("i", "", "i", ""), "i").is_err(), "git that says nothing refuses");
+    }
+
+    /// Origin's main goes forward from what the run saw and stays on what its main sits on: a rewind to the
+    /// merge after the run took the other session's records in, to below it, or of what was seen, is refused.
+    #[test]
+    fn a_rewind_of_origin_is_refused_whatever_it_rewinds_to() {
+        let history = history();
+        let git = history.git();
+        // The run took r1 in (HEAD is r1, or its log commit l2 sits on it) and saw r1.
+        for (log, head) in [("", "r1"), ("l2", "l2")] {
+            for rewound in ["i", "p", "root"] {
+                let said = stands(&git, ("i", log, head, "r1"), rewound).unwrap_err();
+                assert!(said.contains("not forward of it: a rewind"), "{rewound}: {said}");
+                let said = stands(&git, ("i", log, head, ""), rewound).unwrap_err();
+                assert!(said.contains("nor past what this run sits on"), "{rewound}, never seen: {said}");
+            }
+        }
+        assert_eq!(stands(&git, ("i", "", "r1", "r1"), "r2"), Ok(Origin::Ahead), "forward of what was seen");
+        assert_eq!(stands(&git, ("i", "", "r1", "r1"), "r1"), Ok(Origin::Ahead), "where it was seen");
+        assert_eq!(stands(&git, ("i", "", "i", "root"), "p"), Ok(Origin::Behind), "forward, still behind the merge");
+        assert_eq!(stands(&git, ("i", "", "i", "p"), "i"), Ok(Origin::Integration), "forward to the merge");
+    }
+
+    #[test]
+    fn a_push_only_goes_on_from_the_tip_it_is_bound_to() {
+        let history = history();
+        let git = history.git();
+        assert_eq!(fast_forwards(&git, "r1", "l2"), Ok(()));
+        assert!(fast_forwards(&git, "r2", "l2").unwrap_err().contains("does not go on from origin's main r2"));
     }
 
     /// A log commit on commits that are not records, or a main behind its base, is no run's own.
@@ -317,9 +389,9 @@ mod tests {
         history.parents.push(("l3", vec!["c2"]));
         history.changes.push(("l3", ".work/project/p/STATE.md"));
         let git = history.git();
-        let said = origin_in(&git, "i", "l3", "r1").unwrap_err();
+        let said = stands(&git, ("i", "l3", "l3", ""), "r1").unwrap_err();
         assert!(said.contains("changes src/y.rs"), "{said}");
-        let said = origin_in(&git, "i", "l2", "p").unwrap_err();
+        let said = stands(&git, ("i", "l2", "l2", ""), "p").unwrap_err();
         assert!(said.contains("is not"), "a main behind the log commit's base: {said}");
     }
 
@@ -353,21 +425,37 @@ mod tests {
         let (merge, head, base) = (full("deadbeef"), full("1111"), full("2222"));
         let merges = [(merge.as_str(), base.as_str())];
         let log = "drive: u merged deadbeef";
-        assert_eq!(commits_in(&head_git(log, &head, &base, &merges), "u"), Ok(format!("{merge} {head}")));
-        assert_eq!(commits_in(&head_git("merge", &head, &base, &merges), "u"), Ok(format!("{head} -")));
-        assert_eq!(commits_in(&head_git(log, &head, &base, &merges), "v"), Ok(format!("{head} -")), "another unit's");
+        assert_eq!(commits_in(&head_git(log, &head, &base, &merges), "u", ""), Ok(format!("{merge} {head}")));
+        assert_eq!(commits_in(&head_git("merge", &head, &base, &merges), "u", ""), Ok(format!("{head} -")));
         assert_eq!(
-            commits_in(&head_git("drive: u merged deadbee", &head, &base, &merges), "u"),
+            commits_in(&head_git(log, &head, &base, &merges), "v", ""),
+            Ok(format!("{head} -")),
+            "another unit's"
+        );
+        assert_eq!(
+            commits_in(&head_git("drive: u merged deadbee", &head, &base, &merges), "u", ""),
             Ok(format!("{head} -")),
             "not eight hex digits"
         );
-        assert_eq!(commits_in(&head_git("drive: u merged main", &head, &base, &merges), "u"), Ok(format!("{head} -")));
+        assert_eq!(
+            commits_in(&head_git("drive: u merged main", &head, &base, &merges), "u", ""),
+            Ok(format!("{head} -"))
+        );
         let elsewhere = full("3333");
         assert_eq!(
-            commits_in(&head_git(log, &head, &elsewhere, &merges), "u"),
+            commits_in(&head_git(log, &head, &elsewhere, &merges), "u", ""),
             Ok(format!("{head} -")),
             "a merge that is not below HEAD"
         );
-        assert!(commits_in(&|_: &[&str]| None, "u").is_err());
+        assert!(commits_in(&|_: &[&str]| None, "u", "").is_err());
+        // A HEAD past the integration commit the run noted when it took the other session's records in.
+        let (noted, other) = (full("4444"), full("5555"));
+        let below = [(noted.as_str(), head.as_str())];
+        assert_eq!(commits_in(&head_git("their records", &head, &base, &below), "u", &noted), Ok(format!("{noted} -")));
+        assert_eq!(
+            commits_in(&head_git("their records", &head, &base, &below), "u", &other),
+            Ok(format!("{head} -")),
+            "a note of a commit that is not below HEAD"
+        );
     }
 }
