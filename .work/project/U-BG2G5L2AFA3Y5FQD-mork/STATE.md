@@ -626,3 +626,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-XFKJDTOISW6S4YUI merged efad1f66, CI 49951722757; merge 1 of 3 since the review at 05883d86
 - 2026-12-17 drive: flow 1c (the tracer's demo, with 1b's measured run and review 62 finding 3) started; told 6a reviewed (2 must, 2 should), its fix round under way; review 62 finding 4 left in ramps' Harvest for its lead
 - 2026-12-17 drive: flow 1b's measured run breaches world.tick on hunt (one hunter p99 13055 us against 391); the 1c coder finds the cause and fixes it first, then looks for a door the navigation graph routes through, before any placement mechanism
+- 2026-12-17 drive: the demo runs main a28e0e9e on fresh worlds (:7777 clean, :7778 impaired, :7779 tick+BBR impaired): flow 1b changed the protocol digest, so a client built from main was declined by the 89271804 servers
