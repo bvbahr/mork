@@ -636,3 +636,4 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-17 drive: U-OU57ZJ47QSKW2V25 merged 8a323114 (records)
 - 2026-12-17 drive: U-VIYWOGN7IFPCROXO merged 4ef42c6f, CI 50018170258; merge 3 of 3 since the review at 05883d86
 - 2026-12-17 drive: impaired-own-feel's bandwidth conditioner and BBR study on main (4ef42c6f, CI green on rerun 98 s of 105 drawn, the first run over at 119 s); review 63 launched at astra
+- 2026-12-17 review 63 (05883d86..a8d7bdb2): 1 must, 6 should, no nits; report review-overarching-2026-12-17b.md on the shelf, suite times beside it (no growth, 1580 tests). Ladder: the doorway tracer playable, D256 day/night closed, no whole rung; the conditioner's pool outside the footprint and the CI timing enforcement to the owner; the count restarts here, merge 0 of 3 since the review at a8d7bdb2
