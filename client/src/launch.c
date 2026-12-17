@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "admission.h"
 #include "platform.h"
 #include "report.h"
 #include "visit_log.h"
@@ -363,6 +364,14 @@ bool settings_load(const Options *options, MorkSettings *settings)
     }
     report_mark("settings-load", loading_ns);
     if (options->actors_given) {
+        /* --actors replaces the crowd after the content's validation, which bounded it beside the most of the
+           server's actors the client draws. */
+        if (!admission_table_fits(options->actors, settings->session.remote_actors)) {
+            fprintf(stderr, "--actors %" PRIu32 " and the content's world.remote_actors %" PRIu32
+                            " together pass the %" PRIu32 " actors a session draws at most\n",
+                    options->actors, settings->session.remote_actors, (uint32_t)MORK_MAX_DRAWN_ACTORS);
+            return false;
+        }
         settings->session.actors = options->actors;
     }
     char build_id[MORK_BUILD_ID_BYTES];

@@ -224,6 +224,13 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     return true;
 }
 
+/* Whether the session holds a table of actors this client draws: its own crowd or the server's players, which init
+   leaves of the spec only when the client has the assets to draw them. */
+static bool draws_actors(void)
+{
+    return app.settings.session.actors != 0 || app.settings.session.remote_actors != 0;
+}
+
 /* The buffers sokol_imgui makes: its vertices, its indices and its staging. */
 constexpr int UI_GPU_BUFFERS = 3;
 
@@ -261,7 +268,7 @@ static void init(void)
        that cannot show them has none in its session. */
     app.world = world_target_supported() && terrain_supported();
     uint32_t crowd = app.settings.session.actors;
-    uint32_t remotes = app.settings.remote_actors;
+    uint32_t remotes = app.settings.session.remote_actors;
     const char *assets_dir = nullptr;
     if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, app.world, &assets_dir)
         || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
@@ -281,15 +288,19 @@ static void init(void)
         crowd = 0;
         remotes = 0;
     }
+    /* The session asks for what this client kept: with no assets it draws no actor, so a server announcing any
+       is no reason to decline it. */
+    app.settings.session.actors = crowd;
+    app.settings.session.remote_actors = remotes;
     uint64_t building_ns = now_ns();
     if (!open_world()) {
         app.world_failed = true;
         sapp_quit();
         return;
     }
-    if ((crowd != 0 || remotes != 0)
-        && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content, remotes,
-                              &app.settings.view, check_shading(CHECK_DARKEN_ACTORS))) {
+    if (draws_actors()
+        && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content, &app.settings.view,
+                              check_shading(CHECK_DARKEN_ACTORS))) {
         app.actors_failed = true;
         sapp_quit();
         return;
@@ -309,8 +320,6 @@ static void init(void)
     if (app.options.hand_given) {
         walk_hand(&app.walk, app.options.hand);
     }
-    /* The session's table holds the crowd and the players, this one among them. */
-    app.settings.session.actors = app.actors.capacity;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true, app.options.settle, hold_content, nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
@@ -472,7 +481,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
    world. A run that asks for no viewpoint shots ends its visit as before. */
 static bool stays_for_path(void)
 {
-    return app.options.viewpoint_shots_dir != nullptr && (app.settings.session.actors > 0 || app.options.check_light)
+    return app.options.viewpoint_shots_dir != nullptr && (draws_actors() || app.options.check_light)
         && (!camera_path_done(&app.path) || app.check.waiting);
 }
 
@@ -481,7 +490,7 @@ static bool stays_for_path(void)
    camera, facing and looking as the camera does. */
 static bool update_actors(const MorkView *view)
 {
-    if (app.settings.session.actors == 0 || app.visit.stage != VISIT_LISTEN) {
+    if (!draws_actors() || app.visit.stage != VISIT_LISTEN) {
         return true;
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],

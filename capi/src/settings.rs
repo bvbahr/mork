@@ -29,12 +29,14 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 /// How many entries the decline texts hold: one per decline code up to the highest, which start at
 /// 1, and the entry 0 of `MorkDecline::None`, so that a code indexes its own text. A retired code
 /// keeps its entry, empty.
-pub const MORK_DECLINE_TEXTS: usize = 9;
+pub const MORK_DECLINE_TEXTS: usize = 10;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 6;
 pub const MORK_BLOCK_KINDS: usize = 64;
 pub const MORK_MAX_WALLS: usize = 4;
+/// The most actors a session's table may be declared for, the crowd and the server's actors together.
+pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
 pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
@@ -76,6 +78,7 @@ const _: () = {
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
+    assert!(MORK_MAX_DRAWN_ACTORS == mork_core::content::MAX_DRAWN_ACTORS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
@@ -176,12 +179,9 @@ pub struct MorkSettings {
     pub net_threads: u32,
     /// Goes into `MorkConfig::worker_threads`.
     pub worker_threads: u32,
-    /// What the client asks of a session: the held volume of chunks, the spare slots and the
-    /// actors it draws.
+    /// What the client asks of a session: the held volume of chunks, the spare slots, its own crowd
+    /// and the most of the server's actors it draws.
     pub session: MorkSessionSpec,
-    /// The room for the players' actors, the client's own among them, that the session's table needs
-    /// besides its own actors, for a client that draws them: the client adds it to `session.actors`.
-    pub remote_actors: u32,
     /// How the players' actors follow the server: goes into `MorkConfig::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// Ticks added to every input's lead: goes into `MorkConfig::input_lead_margin_ticks`.
@@ -448,7 +448,6 @@ impl MorkSettings {
             net_threads: content.net_threads,
             worker_threads: content.worker_threads,
             session: content.world.session(),
-            remote_actors: content.world.remote_actors,
             remote_easing: content.world.remote_easing,
             input_lead_margin_ticks: content.input_lead_margin_ticks,
             // A time of at least 100 ms, which an f32 holds exactly.

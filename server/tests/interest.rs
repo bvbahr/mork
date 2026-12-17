@@ -39,6 +39,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: VIEW_DISTANCE_CHUNKS + (2 * RADIUS + 1).pow(2),
     spare_slots: 16,
     actors: 0,
+    remote_actors: 0,
     columns: VIEW_DISTANCE_COLUMNS + 2 * (2 * RADIUS + 3),
     mesh_pages: 1024,
     predicted_builds: 0,

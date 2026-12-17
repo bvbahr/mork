@@ -10,6 +10,8 @@
 void display_line_checks(void);
 /* What a visit's log shows and what it only keeps (visit_log_test.c). */
 void visit_log_checks(void);
+/* The content stage's decision on the actor slots a server announces, and the table limit at launch (admission_test.c). */
+void admission_checks(void);
 /* The kit slot a key chooses with no content held (kit_keys_test.c). */
 void kit_keys_checks(void);
 /* Routing a tool's key to its intent while the devtools panel is open (devtools_keys_test.c). */

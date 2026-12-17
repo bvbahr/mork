@@ -28,7 +28,8 @@ const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
     spare_slots: 2,
-    actors: 4,
+    actors: 0,
+    remote_actors: 4,
     columns: 9,
     mesh_pages: 64,
     predicted_builds: 0,

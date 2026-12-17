@@ -266,6 +266,13 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
                         const MorkViewSettings *view, LightCheckShading check)
 {
     memset(renderer, 0, sizeof *renderer);
+    /* The palette is one image with a row for each slot of the table. */
+    int tallest = sg_query_limits().max_image_size_2d;
+    if (tallest <= 0 || capacity > (uint32_t)tallest) {
+        fprintf(stderr, "actors: the table holds %u slots, more than the %d rows of the largest image this GPU makes\n",
+                (unsigned)capacity, tallest);
+        return false;
+    }
     const float *sun = view->sun_direction;
     renderer->lighting = (ActorLighting){
         .sun = { sun[0], sun[1], sun[2], 0.0f },

@@ -26,10 +26,11 @@ fn with_table(capacity: u32, first_generation: u32, run: impl FnOnce(&Rigs<'_>, 
     let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("rig footprint"));
     let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs");
     let mob = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Mob { .. })).expect("a mob kind");
+    let drawn = crate::actors::Drawn { crowd: capacity, remotes: 0 };
     let footprint =
-        Arena::measure(|arena| Actors::lay(arena, capacity, &rigs, first_generation).map(drop)).expect("footprint");
+        Arena::measure(|arena| Actors::lay(arena, drawn, &rigs, first_generation).map(drop)).expect("footprint");
     let mut block = OwnedBlock::new(footprint);
-    let (mut table, mut crowd) = Actors::lay(&block.arena(), capacity, &rigs, first_generation).expect("table");
+    let (mut table, mut crowd) = Actors::lay(&block.arena(), drawn, &rigs, first_generation).expect("table");
     run(&rigs, &mut table, &mut crowd, u32::try_from(mob).expect("a kind number"));
 }
 

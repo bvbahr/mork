@@ -24,7 +24,7 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 -- and no key forgotten. A join ends too when the game cannot use its content cache to hold the
 -- server's content ("cache-unusable"). Before any of it, the game may not start ("not-started").
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "not-started" | "playing"
-export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch"
+export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors"
 -- Why the game did not start: the player's key cannot be used, there was no memory for the game's
 -- engine, the engine gave an error for what the content asks of it, or it did not start for
 -- another reason.

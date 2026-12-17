@@ -22,7 +22,9 @@ export default {
     actor_kind: null as string | null,
     // Or a count a kind, which adds up to `actors`: a crowd of the mix a workload names.
     actor_counts: {} as Record<string, number>,
-    remote_actors: 16,
+    // The most of the server's actors the client draws, its own among them: a server announcing more is declined.
+    // The milestone's horde of 256 is the bound; every set this repo ships announces at most it.
+    remote_actors: 256,
     remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
     mesh_pages_per_column: [72, 21, 13],
     // A build a tick for the round trips of the longest lead the server allows would need more; at the rtt a

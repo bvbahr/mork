@@ -294,11 +294,14 @@ pub enum Decline {
     ContentUnusable = 7,
     /// The server sent shared content of another identity than it announced.
     ContentMismatch = 8,
+    /// The server announces more actor slots than the client draws (`world.remote_actors`), which would leave actors
+    /// the server tells of undrawn.
+    TooManyActors = 9,
 }
 
 impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::ProtocolDigest,
             Self::WorldgenVersion,
@@ -306,6 +309,7 @@ impl Decline {
             Self::AssetPackMissing,
             Self::ContentUnusable,
             Self::ContentMismatch,
+            Self::TooManyActors,
         ]
     }
 
@@ -343,6 +347,7 @@ impl Decline {
             Self::AssetPackMissing => "asset_pack_missing",
             Self::ContentUnusable => "content_unusable",
             Self::ContentMismatch => "content_mismatch",
+            Self::TooManyActors => "too_many_actors",
         }
     }
 
@@ -2856,8 +2861,8 @@ mod tests {
             assert_eq!(reason.index(), at, "{reason:?}");
             assert_eq!(Decline::from_byte(reason as u8), Some(reason));
         }
-        assert_eq!(Decline::highest_code(), Decline::ContentMismatch as u8);
-        assert_eq!(Decline::ContentMismatch.index(), Decline::all().len() - 1);
+        assert_eq!(Decline::highest_code(), Decline::TooManyActors as u8);
+        assert_eq!(Decline::TooManyActors.index(), Decline::all().len() - 1);
     }
 
     /// A detail is a line of a log whatever a peer sends: printable text, its padding and its NUL.

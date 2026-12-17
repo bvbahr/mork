@@ -10,12 +10,13 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use mork_capi::state::MorkConnState;
+use mork_core::actors::compose::FigureInput;
 use mork_core::content::{ClientContent, Local};
 use mork_core::protocol::ActorWire;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_test_support::wall::HangGuard;
-use support::{FloorWindows, ScriptedClient, Window, content_folder, server_content, shared, start_server};
+use support::{FloorWindows, ScriptedClient, Window, server_content, shared, start_server};
 
 const SET: &str = "demo-horde";
 /// The slice's criterion: a horde of at least 48.
@@ -27,11 +28,20 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,
+    remote_actors: 0,
     columns: 9,
     mesh_pages: 64,
     predicted_builds: 0,
     predicted_slots: 0,
 };
+
+/// The most of the server's actors the base set's client draws: what a base-set client joining this server holds.
+fn base_remote_actors() -> u32 {
+    ClientContent::load(&mork_test_support::content::compiled("base"))
+        .expect("the base client loads")
+        .world
+        .remote_actors
+}
 
 /// The zombies of `kind` in `player`'s told set, each with the tick of its word, and the newest tick.
 fn zombies(player: &mut ScriptedClient, kind: u8) -> (u64, Vec<(u64, ActorWire)>) {
@@ -65,15 +75,8 @@ fn stand_until(players: &mut [ScriptedClient], what: &str, mut done: impl FnMut(
 fn two_players_at_the_demo_horde_s_spawn_are_told_every_zombie_of_it() {
     support::choose_content(SET);
     let content = server_content();
-    let client = ClientContent::load(&content_folder()).expect("the set's client content loads");
     let horde = content.world.mobs.len();
     assert!(horde >= LEAST_HORDE, "the set stands {horde} mobs, fewer than the horde's {LEAST_HORDE}");
-    assert!(
-        client.world.remote_actors >= content.capacity.actors,
-        "the set's client draws {} actors, fewer than the {} the server may tell it of",
-        client.world.remote_actors,
-        content.capacity.actors
-    );
     let (reach, seats) = (content.world.sim_reach, content.players);
     for (key, mob) in &content.world.mobs {
         let (dx, dz) = (mob.x - seats.spawn_x, mob.z - seats.spawn_z);
@@ -95,12 +98,25 @@ fn two_players_at_the_demo_horde_s_spawn_are_told_every_zombie_of_it() {
 
     let server = start_server(content.tick_hz, None);
     let mut players = [ScriptedClient::start(None), ScriptedClient::start(None)];
-    for player in &mut players {
+    // The first draws the server's actors as the base client does, up to the base set's most; the second only reads
+    // its told set.
+    let drawing = MorkSessionSpec { remote_actors: base_remote_actors(), ..SPEC };
+    for (n, player) in players.iter_mut().enumerate() {
         player.enter(server.local_addr());
-        player.begin_world(&SPEC);
+        if n == 0 {
+            player.load_actors();
+            player.begin_world(&drawing);
+        } else {
+            player.begin_world(&SPEC);
+        }
     }
     stand_until(&mut players, "every player to be told the whole horde, the ground about them held", |_, player| {
         zombies(player, kind).1.len() == horde && server.stats().residency_settled
+    });
+    // A base-set client draws all of them, not the 15 its table once held: a row of the zombies' figure each.
+    stand_until(&mut players[..1], "the drawing player to draw the whole horde", |_, player| {
+        let mobs = player.others_inputs().iter().filter(|input| matches!(input.figure, FigureInput::Mob(_))).count();
+        mobs == horde
     });
 
     // The first to join stands at the spawn, and the horde about it within the sim's reach up and down too.

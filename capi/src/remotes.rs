@@ -158,6 +158,9 @@ impl Remote {
 pub struct Remotes<'a> {
     /// The entry of each slot of the server's table, by slot: the actor drawn for it.
     entries: &'a mut [Option<Remote>],
+    /// The most actors drawn at once: the table's rows past the crowd's, so that the server's actors never take the
+    /// crowd's.
+    allowance: usize,
     /// One past the highest slot an entry was made for in the session: the walks over the entries stop there.
     reach: usize,
     /// How many times `follow` ran, which marks the entries the told set still names.
@@ -176,17 +179,19 @@ pub struct Remotes<'a> {
 }
 
 impl<'a> Remotes<'a> {
-    /// The entries for a server whose table holds `slots`, laid in `arena`, of the kinds `habitus` tells, from a
-    /// server ticking at `tick_hz`.
+    /// The entries for a server whose table holds `slots`, laid in `arena`, drawing at most `allowance` of its actors
+    /// at once, of the kinds `habitus` tells, from a server ticking at `tick_hz`.
     pub fn new(
         arena: &Arena<'a>,
         slots: usize,
+        allowance: usize,
         easing: Easing,
         habitus: &MorkHabitusTable,
         tick_hz: u32,
     ) -> Result<Self, Full> {
         Ok(Self {
             entries: arena.slice(slots, None)?,
+            allowance,
             reach: 0,
             round: 0,
             easing,
@@ -358,36 +363,39 @@ impl<'a> Remotes<'a> {
     }
 
     /// The entry of the actor `wire` tells of, made if it has none. `None` for one that is left
-    /// undrawn: of a kind the client does not have, or with no room in the table.
+    /// undrawn: of a kind the client does not have, past the allowance, or with no room in the table.
     fn entry_for(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64) -> Option<usize> {
         let at = usize::from(wire.id);
-        let slot = self.entries.get_mut(at)?;
-        if let Some(held) = slot.filter(|held| !held.is_the_actor_of(wire)) {
+        let held = *self.entries.get(at)?;
+        if held.is_some_and(|held| held.is_the_actor_of(wire)) {
+            return Some(at);
+        }
+        if let Some(held) = held {
             // The slot was let go and given to another, which words lost or reordered may have hidden.
             let _ = table.despawn(held.handle);
-            *slot = None;
+            self.entries[at] = None;
         }
-        if slot.is_none() {
-            let heading = heading_radians(wire.state.yaw);
-            let handle =
-                table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
-            let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
-            let (told, step, shown) = (wire.state, StepLag::default(), None);
-            *slot = Some(Remote {
-                id,
-                incarnation,
-                kind,
-                handle,
-                told,
-                told_tick: tick,
-                age: 0.0,
-                followed: 0,
-                own: false,
-                step,
-                shown,
-            });
-            self.reach = self.reach.max(at + 1);
+        if self.entries[..self.reach].iter().flatten().count() >= self.allowance {
+            return None;
         }
+        let heading = heading_radians(wire.state.yaw);
+        let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
+        let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
+        let (told, step, shown) = (wire.state, StepLag::default(), None);
+        self.entries[at] = Some(Remote {
+            id,
+            incarnation,
+            kind,
+            handle,
+            told,
+            told_tick: tick,
+            age: 0.0,
+            followed: 0,
+            own: false,
+            step,
+            shown,
+        });
+        self.reach = self.reach.max(at + 1);
         Some(at)
     }
 

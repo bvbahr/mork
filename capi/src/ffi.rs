@@ -641,6 +641,21 @@ pub unsafe extern "C" fn mork_core_decline_join(core: *mut MorkCore, decline: u3
     unsafe { enter(core, |api| api.decline_join(reason)) }
 }
 
+/// Answers a view in `MorkConnState_AwaitingContent` whose announcement holds more actor slots than the `most` the
+/// client draws (`MorkSessionSpec::remote_actors`): declines the join with `MorkDecline_TooManyActors`, and tells the
+/// server both counts. `MorkResult_BadArgument` when the announcement fits the most, or when `most` is 0, a client
+/// that draws no actor of the server's, which no announcement is too many for; `MorkResult_BadState` and
+/// `MorkResult_QueueFull` as for `mork_core_decline_join`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the join was not declined"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_decline_join_for_actors(core: *mut MorkCore, most: u32) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.decline_join_for_actors(most)) }
+}
+
 /// Merges what the runtime has produced. Bounded synchronous work.
 ///
 /// # Safety

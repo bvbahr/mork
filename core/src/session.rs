@@ -130,8 +130,12 @@ pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
 pub struct MorkSessionSpec {
     pub resident_chunks: u32,
     pub spare_slots: u32,
-    /// The actor table follows the world in the same block, which the C API lays out; 0 for none.
+    /// The client's own crowd, which a bench or trial stands and play does not; 0 for none. The actor table follows the
+    /// world in the same block, which the C API lays out, holding the crowd and the server's actors it draws.
     pub actors: u32,
+    /// The most of the server's actors the client draws, the player's own among them; 0 for a client that draws none.
+    /// The table holds the announced slots up to it, and a server announcing more is declined before the session.
+    pub remote_actors: u32,
     pub columns: u32,
     pub mesh_pages: u32,
     /// How many builds the player's own predictor keeps an account of (`predict`), which the session's
@@ -1409,6 +1413,7 @@ mod tests {
         resident_chunks: 4,
         spare_slots: 1,
         actors: 0,
+        remote_actors: 0,
         columns: 4,
         mesh_pages: 8,
         predicted_builds: 0,

@@ -9,6 +9,7 @@ int main(void)
 {
     display_line_checks();
     visit_log_checks();
+    admission_checks();
     kit_keys_checks();
     devtools_keys_checks();
     figures_checks();

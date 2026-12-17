@@ -39,7 +39,5 @@ const actors = server.capacity.players + HORDE;
 
 export default change(base, {
   'server.json': { capacity: { actors }, world: { mobs }, players: { spawn_x: spawnX, spawn_z: spawnZ } },
-  // The client draws every actor the server can tell it of, its own among them; the base client draws 16.
-  'client.json': { world: { remote_actors: actors } },
   'time.json': { day: { start_hour: 9 } },
 });

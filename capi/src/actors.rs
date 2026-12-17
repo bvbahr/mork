@@ -295,6 +295,36 @@ struct Held<'a> {
     origin: ContentOrigin,
 }
 
+/// The actors a session draws: the client's own crowd and the server's actors up to the client's most, laid from two
+/// declared bounds and the server's announcement (D-PSG42SGCEEZ762OS), never resized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Drawn {
+    pub crowd: u32,
+    /// The most of the server's actors drawn at once: the slots it announces, up to the client's `remote_actors`.
+    pub remotes: u32,
+}
+
+impl Drawn {
+    /// What `spec` draws of a server announcing `announcement.actors` slots: none when it draws no actor of either
+    /// population; a `BadArgument` when its two bounds together pass `MAX_DRAWN_ACTORS`, however many the server
+    /// announces.
+    fn of(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Result<Option<Self>, MorkResult> {
+        if spec.actors == 0 && spec.remote_actors == 0 {
+            return Ok(None);
+        }
+        spec.actors
+            .checked_add(spec.remote_actors)
+            .filter(|declared| *declared <= mork_core::content::MAX_DRAWN_ACTORS)
+            .ok_or(MorkResult::BadArgument)?;
+        Ok(Some(Self { crowd: spec.actors, remotes: spec.remote_actors.min(announcement.actors) }))
+    }
+
+    /// The table's slots: the crowd's rows and the server's actors'.
+    fn slots(self) -> u32 {
+        self.crowd + self.remotes
+    }
+}
+
 /// The held content and the actors of a core: the content once loaded, and the table while a
 /// session with actors is open. Both borrow the content and session blocks, which the client keeps
 /// until it is told it may have them back.
@@ -395,30 +425,28 @@ impl Actors {
         }
         let world =
             session::footprint(spec, &content.blocks).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
-        if spec.actors == 0 {
+        let Some(drawn) = Drawn::of(spec, announcement)? else {
             return Ok((world, world));
-        }
-        if spec.actors > mork_core::content::MAX_DRAWN_ACTORS {
-            return Err(MorkResult::BadArgument);
-        }
+        };
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         let actors = Arena::measure(|arena| {
-            Self::lay(arena, spec.actors, rigs, 1)?;
-            Remotes::new(arena, announcement.actors as usize, self.easing, &content.habitus, 1).map(drop)
+            Self::lay(arena, drawn, rigs, 1)?;
+            Remotes::new(arena, announcement.actors as usize, drawn.remotes as usize, self.easing, &content.habitus, 1)
+                .map(drop)
         })
         .map_err(|_| MorkResult::BadArgument)?;
         Ok((world, world + actors))
     }
 
-    /// The table and the room for a crowd as large as it, in `arena`: the one arithmetic that measures the block
+    /// The table of `drawn`'s slots and the room for the crowd, in `arena`: the one arithmetic that measures the block
     /// and fills it.
     pub(crate) fn lay<'a>(
         arena: &Arena<'a>,
-        capacity: u32,
+        drawn: Drawn,
         rigs: &Rigs<'_>,
         first_generation: u32,
     ) -> Result<(Table<'a>, Crowd<'a>), Full> {
-        Ok((Table::new(arena, capacity, rigs, first_generation)?, Crowd::new(arena, capacity)?))
+        Ok((Table::new(arena, drawn.slots(), rigs, first_generation)?, Crowd::new(arena, drawn.crowd)?))
     }
 
     /// The bytes of a session block for `spec`: the world's, then the actors' table and the room for the crowd.
@@ -452,9 +480,9 @@ impl Actors {
         announcement: &MorkAnnouncement,
         tick_hz: u32,
     ) {
-        if spec.actors == 0 {
+        let Ok(Some(drawn)) = Drawn::of(spec, announcement) else {
             return;
-        }
+        };
         let held = self.content.as_ref();
         let (Ok((offset, _)), Some(rigs), Some(content)) =
             (self.session_layout(spec, announcement), held.and_then(|held| held.rigs.as_ref()), held)
@@ -464,11 +492,17 @@ impl Actors {
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
-        let (table, crowd) = Self::lay(&arena, spec.actors, rigs, self.next_generation)
+        let (table, crowd) = Self::lay(&arena, drawn, rigs, self.next_generation)
             .expect("the block was checked to fit the table and the crowd");
-        let remotes =
-            Remotes::new(&arena, announcement.actors as usize, self.easing, &content.content.habitus, tick_hz)
-                .expect("the block was checked to fit the remotes");
+        let remotes = Remotes::new(
+            &arena,
+            announcement.actors as usize,
+            drawn.remotes as usize,
+            self.easing,
+            &content.content.habitus,
+            tick_hz,
+        )
+        .expect("the block was checked to fit the remotes");
         (self.table, self.crowd, self.remotes) = (Some(table), Some(crowd), Some(remotes));
     }
 
@@ -502,14 +536,15 @@ impl Actors {
 
     /// Stands the crowd of `count` on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds for
     /// `MORK_ACTOR_KIND_MIXED`, and returns the grid's side in metres. One crowd a session, of at most as many actors
-    /// as the table holds.
+    /// as the spec's crowd (`MorkSessionSpec::actors`).
     pub fn stand_crowd(&mut self, count: u32, kind: u32, corner: &MorkPosition) -> Result<f32, MorkResult> {
         let kind = (kind != MORK_ACTOR_KIND_MIXED).then_some(kind);
         self.with_crowd(|crowd, table, rigs| crowd.stand(table, rigs, count, kind, corner))
     }
 
     /// Stands the crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, and returns the
-    /// grid's side in metres. One crowd a session, of at most as many actors as the table holds.
+    /// grid's side in metres. One crowd a session, of at most as many actors as the spec's crowd
+    /// (`MorkSessionSpec::actors`).
     pub fn stand_crowd_counts(&mut self, counts: &[u32], corner: &MorkPosition) -> Result<f32, MorkResult> {
         self.with_crowd(|crowd, table, rigs| crowd.stand_counts(table, rigs, counts, corner))
     }

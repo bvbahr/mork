@@ -66,6 +66,8 @@ static void check_declines(void)
                    "the content: announced structural 0x0000000000000001 full 0x00000000000000aa, sent "
                    "structural 0x0000000000000001 full 0x00000000000000ab");
     check_declined("server_full", "the server is full", "every seat is taken: capacity.players is 8");
+    check_declined("too_many_actors", "This server has more creatures and players than your game can show.",
+                   "the actor slots: server announces 300, client draws at most 256");
 
     char whole[MORK_DECLINE_DETAIL_BYTES] = {};
     memset(whole, 'x', sizeof whole - 1);

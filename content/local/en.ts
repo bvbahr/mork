@@ -17,6 +17,8 @@ export default keyed(ids.ui, {
     "Your game cannot run this server's content: your game's own settings name something it lacks, or it needs more memory than your game gives it. Ask the server's host which content it runs.",
   content_mismatch:
     "This server sent other game content than it announced. Try again, or tell the server's host.",
+  too_many_actors:
+    "This server has more creatures and players than your game can show at once, so you would meet some you cannot see. Ask the server's host to lower its actor count, or play on another server.",
 
   key_unusable:
     "Your key, which is who you are to every server, cannot be used: the game could not read or make it in your folder, or others than you may read it. The game's output says which, and how to mend it.",

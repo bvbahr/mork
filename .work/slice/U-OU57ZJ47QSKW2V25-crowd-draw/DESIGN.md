@@ -254,10 +254,12 @@ The session block is already sized from the announcement (D-VJ4AJBXXRDPTBKNA) an
 (D-PSG42SGCEEZ762OS), so the table joins the told set and the remotes there: no new lifetime, no resize. The GPU
 buffers follow the table, as they are made at the session's start, after the block is filled.
 
-### The bound, and past it: the owner's call
+### The bound, and past it: the owner's ruling
 Every option draws all 48 on demo-horde, which announces 56 slots (8 seats and 48 zombies). They differ on a server
 announcing more than the client can hold, where an actor the server knows could hunt the player undrawn: that is a
-behaviour the player meets, so the owner rules it, and the criterion and the tests name the ruling.
+behaviour the player meets, so the owner ruled it (2026-12-17, drive-calls/2026-12-17-drawn-capacity): option A with
+A-refuse, base's most 256. Every set the repo ships announces at most it, so the refusal meets only third-party or
+misconfigured servers; the options below are kept for what was weighed.
 
 What bounds the choice today:
 - A drawn slot costs about 5 KB with the base kinds (two palette rows of 2,400 bytes and the slot's own fields), and
@@ -270,18 +272,18 @@ What bounds the choice today:
   for a session over the budget is not built.
 
 The options:
-- **A: the announcement, bounded by the client's declared most** (recommended). The table holds
+- **A: the announcement, bounded by the client's declared most** (decided). The table holds
   `min(announced, world.remote_actors)` beside the crowd. Base's `remote_actors` rises to 256, the player's own actor
-  among them: the milestone's current target and a provisional limit, not a guarantee, as D256 is one zombie-heavy
-  bench with two dolls (its night rerun still owed), not a server-told frame of every mix. The drawn table's worst case
+  among them: the milestone's target and the owner's bound, not a guarantee of every mix, as D256 is one zombie-heavy
+  bench with two dolls (held by day and by night), not a server-told frame of every mix. The drawn table's worst case
   is then the client's own figure, about 1.3 MB, not the session block's (the told set and the remotes still follow the
   announcement). Past the most, a sub-choice:
-  - **A-refuse** (recommended): a client that draws the server's actors declines, at the content stage, a server
+  - **A-refuse** (decided): a client that draws the server's actors declines, at the content stage, a server
     announcing more slots than it draws, with a reason the player reads; a client that draws none (headless, no
     assets) joins as before, since it has nothing to leave undrawn. No actor is ever known and undrawn. Slightly more
     than A-hide: a decline reason on the wire (a protocol change), its text, and a detail of its own naming both
     counts, as both peers log what differed.
-  - **A-hide**: the join is held and the actors past the table's rows go undrawn while it is full, as today, drawn as
+  - **A-hide** (not chosen): the join is held and the actors past the table's rows go undrawn while it is full, as today, drawn as
     rows free. Admission is first come, not nearest threat. The smallest change.
 - **B: the announcement alone.** More work than A, not less: the client's ceiling (4,096) and the GPU's image height
   must become explicit limits with a policy for a server past them, and the budget fallback would have to be built.

@@ -157,7 +157,8 @@ pub struct ClientWorldContent {
     /// Slots beyond the view distance's chunks, in which a chunk's next version is built while its
     /// current one is still in use.
     pub spare_slots: u32,
-    /// How many actors the client draws at once; their table is part of the session block.
+    /// How many actors of the client's own crowd it draws, which a bench or trial stands and play does not; the table
+    /// that draws them is part of the session block.
     pub actors: u32,
     /// The kind every one of `actors` is, keyed as in `actors.json`; null mixes the kinds. A
     /// scenario that shows one kind names it.
@@ -166,7 +167,9 @@ pub struct ClientWorldContent {
     /// rather than drawn: the counts then add up to `actors`, and no `actor_kind` is named. Empty for a crowd of one
     /// kind or a uniform mix.
     pub actor_counts: BTreeMap<String, u32>,
-    /// How many players' actors, the client's own among them, the table has room for beyond `actors`.
+    /// The most of the server's actors the client draws, the player's own among them, beside `actors`: 0 draws none.
+    /// The table holds as many as the server announces slots for, up to this, and a server announcing more is declined
+    /// before the session, so the client never knows an actor it leaves undrawn (the declines' `too_many_actors`).
     pub remote_actors: u32,
     /// How the players' actors follow the server, the client's own too unless it is seen from its eyes,
     /// and how its own, seen from them, rises up a step.
@@ -287,6 +290,7 @@ impl ClientWorldContent {
             resident_chunks: self.resident_chunks(),
             spare_slots: self.spare_slots,
             actors: self.actors,
+            remote_actors: self.remote_actors,
             columns: self.columns(),
             mesh_pages: self.mesh_pages(),
             predicted_builds: self.predicted_builds,

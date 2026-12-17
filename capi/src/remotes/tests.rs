@@ -28,12 +28,19 @@ const SLOTS: usize = OWN as usize + 1;
 /// Entries for a server of `SLOTS` slots of the base content's kinds, eased as `EASING` says, from a server ticking at
 /// `tick_hz`. Their block is left to the process: a test is short, and a block of a few kilobytes.
 fn eased(tick_hz: u32) -> Remotes<'static> {
+    eased_to(SLOTS, tick_hz)
+}
+
+/// As `eased`, with room for `allowance` of the server's actors at once.
+fn eased_to(allowance: usize, tick_hz: u32) -> Remotes<'static> {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
-    let bytes = Arena::measure(|arena| Remotes::new(arena, SLOTS, Easing::new(EASING), &habitus, tick_hz).map(drop))
-        .expect("the footprint measures");
+    let bytes =
+        Arena::measure(|arena| Remotes::new(arena, SLOTS, allowance, Easing::new(EASING), &habitus, tick_hz).map(drop))
+            .expect("the footprint measures");
     let block = Box::leak(Box::new(OwnedBlock::new(bytes)));
-    Remotes::new(&block.arena(), SLOTS, Easing::new(EASING), &habitus, tick_hz).expect("the block is the footprint")
+    Remotes::new(&block.arena(), SLOTS, allowance, Easing::new(EASING), &habitus, tick_hz)
+        .expect("the block is the footprint")
 }
 
 fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
@@ -282,6 +289,32 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         assert_eq!(remotes.made().count(), 0);
         assert_eq!(table.rows(), 0);
         assert!(table.position_of(new).is_err());
+    });
+}
+
+#[test]
+fn the_server_s_actors_take_no_more_rows_than_the_allowance_and_a_freed_one_is_taken_again() {
+    with_tables_of(3, |rigs, table, _, kind| {
+        let mut remotes = eased_to(2, TICK_HZ);
+        let actor = |id| ActorWire {
+            id,
+            incarnation: 0,
+            kind,
+            state: ActorState { position: CAMERA, ..ActorState::default() },
+            last_build: None,
+            chasing: false,
+            wielded: 0,
+        };
+        receive(&mut remotes, rigs, table, &snapshot(0, &[actor(1), actor(2), actor(3)]));
+        advance(&mut remotes, rigs, table, 0.05);
+        assert_eq!(remotes.made().count(), 2, "the third has no row");
+        assert_eq!(table.rows(), 2);
+        receive(&mut remotes, rigs, table, &snapshot(1, &[actor(1), actor(3)]));
+        advance(&mut remotes, rigs, table, 0.05);
+        receive(&mut remotes, rigs, table, &snapshot(2, &[actor(1), actor(3)]));
+        advance(&mut remotes, rigs, table, 0.05);
+        assert_eq!(remotes.made().count(), 2, "the one left makes room for the next");
+        assert_eq!(table.rows(), 2);
     });
 }
 

@@ -14,6 +14,7 @@ pub struct DeclineContent {
     pub asset_pack_missing: String,
     pub content_unusable: String,
     pub content_mismatch: String,
+    pub too_many_actors: String,
 }
 
 impl DeclineContent {
@@ -32,6 +33,7 @@ impl DeclineContent {
             Decline::AssetPackMissing => named_text!(self, asset_pack_missing),
             Decline::ContentUnusable => named_text!(self, content_unusable),
             Decline::ContentMismatch => named_text!(self, content_mismatch),
+            Decline::TooManyActors => named_text!(self, too_many_actors),
         }
     }
 }
@@ -63,6 +65,7 @@ mod tests {
             asset_pack_missing: "e".to_owned(),
             content_unusable: "f".to_owned(),
             content_mismatch: "g".to_owned(),
+            too_many_actors: "h".to_owned(),
             server_full: String::new(),
         };
         let fields: Vec<_> = Decline::all().into_iter().map(|decline| full.named_text(decline)).collect();
@@ -74,7 +77,8 @@ mod tests {
                 ("server_full", ""),
                 ("asset_pack_missing", "e"),
                 ("content_unusable", "f"),
-                ("content_mismatch", "g")
+                ("content_mismatch", "g"),
+                ("too_many_actors", "h")
             ]
         );
         assert!(full.validate().is_err_and(|why| why.starts_with("protocol_digest")));

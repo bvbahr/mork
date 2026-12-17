@@ -7,4 +7,5 @@ export default {
   asset_pack_missing: `${ids.ui}:asset_pack_missing`,
   content_unusable: `${ids.ui}:content_unusable`,
   content_mismatch: `${ids.ui}:content_mismatch`,
+  too_many_actors: `${ids.ui}:too_many_actors`,
 };

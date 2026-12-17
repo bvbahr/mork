@@ -29,7 +29,8 @@ const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
     spare_slots: 2,
-    actors: 4,
+    actors: 0,
+    remote_actors: 4,
     columns: 9,
     mesh_pages: 64,
     predicted_builds: 0,
@@ -40,6 +41,7 @@ const WAY_SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 16,
     spare_slots: 4,
     actors: 0,
+    remote_actors: 0,
     columns: 25,
     mesh_pages: 256,
     predicted_builds: 0,
@@ -254,7 +256,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
 
     let radius = f64::from(support::player_habitus().radius);
     let way = Way::lay(&server, &start.position);
-    way.open_with(&server, &mut client, &MorkSessionSpec { actors: 4, ..WAY_SPEC });
+    way.open_with(&server, &mut client, &MorkSessionSpec { remote_actors: 4, ..WAY_SPEC });
     let seen = wait_for(
         "each to see the other",
         || (other_offset(&mut client), other_offset(&mut watcher)),
@@ -781,6 +783,7 @@ const IMPAIRED_BUILD_SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 27,
     spare_slots: 8,
     actors: 0,
+    remote_actors: 0,
     columns: 25,
     mesh_pages: 1024,
     predicted_builds: 32,

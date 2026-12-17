@@ -86,6 +86,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 96,
     spare_slots: 16,
     actors: 0,
+    remote_actors: 0,
     columns: 64,
     mesh_pages: 1024,
     predicted_builds: 0,

@@ -8,7 +8,7 @@ use crate::support::{
     Player, ScriptedClient, content_announcement, server_content, server_log_line, start_server,
     start_server_announcing, start_server_with, wait_for,
 };
-use mork_capi::state::{MorkConnState, MorkDecline};
+use mork_capi::state::{MorkConnState, MorkDecline, MorkResult};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
@@ -162,6 +162,7 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
         resident_chunks: 4,
         spare_slots: 1,
         actors: 0,
+        remote_actors: 0,
         columns: 9,
         mesh_pages: 64,
         predicted_builds: 0,
@@ -207,4 +208,23 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     );
     assert_eq!(stats.declined_for(Decline::AssetPackMissing), 1);
     assert_eq!(stats.declined_for(Decline::ContentUnusable), 1);
+
+    // A client that draws fewer actors than the server announces declines it at the content stage, before any
+    // session block, saying the slots and its most; the client that joined above drew none, and was not declined.
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    let slots = server_content().capacity.actors;
+    let most = slots - 1;
+    client.reach_content_stage(right.local_addr());
+    assert_eq!(client.core().decline_join_for_actors(slots), MorkResult::BadArgument, "the slots fit");
+    assert_eq!(client.core().decline_join_for_actors(most), MorkResult::Ok);
+    client.pump_to(MorkConnState::Declined);
+    let view = client.view();
+    assert_eq!(view.decline, MorkDecline::TooManyActors);
+    let said = format!("the actor slots: the server announces {slots}, this client draws at most {most}");
+    assert_eq!(view.decline_detail.text(), said);
+    server_log_line(&[&key, &format!("declined by the client for too_many_actors: {said}")]);
+    let stats =
+        wait_for("the server to count the decline", || right.stats(), |stats| stats.declined() == declined_before + 3);
+    assert_eq!(stats.declined_for(Decline::TooManyActors), 1);
 }

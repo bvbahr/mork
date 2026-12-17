@@ -337,6 +337,7 @@ pub enum MorkDecline {
     AssetPackMissing = 6,
     ContentUnusable = 7,
     ContentMismatch = 8,
+    TooManyActors = 9,
 }
 
 impl MorkDecline {
@@ -348,6 +349,7 @@ impl MorkDecline {
             Decline::AssetPackMissing => Self::AssetPackMissing,
             Decline::ContentUnusable => Self::ContentUnusable,
             Decline::ContentMismatch => Self::ContentMismatch,
+            Decline::TooManyActors => Self::TooManyActors,
         }
     }
 
@@ -1719,6 +1721,23 @@ impl CoreApi {
         MorkResult::Ok
     }
 
+    /// Answers `AwaitingContent` for a server announcing more actor slots than the `most` this client draws: declines
+    /// the join for `TooManyActors`, telling the server both counts, not what the last content call kept. A
+    /// `BadArgument` when the announcement fits the most, or when the client draws none (`most` 0).
+    pub fn decline_join_for_actors(&mut self, most: u32) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::AwaitingContent {
+            return MorkResult::BadState;
+        }
+        let announced = self.view.announcement.actors;
+        if most == 0 || announced <= most {
+            return MorkResult::BadArgument;
+        }
+        self.kept_detail = MorkDeclineDetail::of(format_args!(
+            "the actor slots: the server announces {announced}, this client draws at most {most}"
+        ));
+        self.decline_join(Some(Decline::TooManyActors))
+    }
+
     /// Leaves the session in an orderly way; the view shows `Closed` once the server has the goodbye.
     /// A join still under way is given up, as a server may never answer it, and so is one that
     /// waits for the player to trust the server or for the client to hold the content.
@@ -2456,6 +2475,7 @@ mod tests {
             columns: 32,
             mesh_pages: 16,
             actors: 0,
+            remote_actors: 0,
             predicted_builds: 8,
             predicted_slots: 4,
         };
@@ -2592,6 +2612,7 @@ mod tests {
                 columns: 32,
                 mesh_pages: 64,
                 actors: 4,
+                remote_actors: 4,
                 predicted_builds,
                 predicted_slots,
             };
@@ -3492,6 +3513,7 @@ mod tests {
             columns: 32,
             mesh_pages: 16,
             actors: 0,
+            remote_actors: 0,
             predicted_builds: 8,
             predicted_slots: 4,
         };

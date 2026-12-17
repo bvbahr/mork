@@ -51,6 +51,7 @@ int main(int argc, char **argv)
     }
     /* It draws nothing, so it loads no actor kinds and its session holds no actors. */
     settings.session.actors = 0;
+    settings.session.remote_actors = 0;
     Host host;
     /* Nobody watches it: stderr has said why. */
     HostFailure failure;

@@ -1,7 +1,6 @@
 #include "actors_scene.h"
 
 #include <inttypes.h>
-#include <stdckdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -54,15 +53,10 @@ static uint32_t counts_total(const uint32_t counts[static MORK_MAX_ACTOR_KINDS])
 }
 
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const MorkContent *content,
-                       uint32_t remotes, const MorkViewSettings *view, LightCheckShading check)
+                       const MorkViewSettings *view, LightCheckShading check)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
-    /* --actors can replace the crowd size after content validation. */
-    if (ckd_add(&scene->capacity, count, remotes)) {
-        fprintf(stderr, "actors: the crowd and players overflow the session's actor count\n");
-        return false;
-    }
     scene->lit_as = view;
     scene->check = check;
     scene->crowd_count = count;
@@ -83,12 +77,13 @@ void actors_scene_rekind(ActorsScene *scene, const MorkContent *content)
     scene->crowd_counted = counts_total(content->actor_counts) != 0;
 }
 
-/* The renderer is made to the table's palette row, which only a session's view gives. */
+/* The renderer is made to the table the session holds, its slots and its palette row, which only the session's view
+   gives. */
 static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as,
+        || !actors_render_init(&scene->renderer, scene->core, view.capacity, view.row_floats, scene->lit_as,
                                scene->check)
         || core_failed(scene->crowd_counted
                            ? mork_core_crowd_stand_counts(scene->core, scene->crowd_counts, MORK_MAX_ACTOR_KINDS, &corner,

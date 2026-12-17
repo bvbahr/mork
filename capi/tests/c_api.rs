@@ -33,13 +33,13 @@ use mork_capi::{
     mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest,
     mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand,
-    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_disconnect, mork_core_footprint,
-    mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers, mork_core_light_slots,
-    mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui, mork_core_look_from,
-    mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end,
-    mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust,
-    mork_core_unwant_chunk, mork_core_view, mork_core_walk, mork_core_walk_report, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors, mork_core_disconnect,
+    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
+    mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
+    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
+    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_walk,
+    mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -516,7 +516,7 @@ fn the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api() {
     assert_eq!(view().held_content_matches, 1, "the client holds the content the stub announces");
     assert_eq!(view().announcement.content, announcement().content);
 
-    for code in [3, 4, MorkDecline::ContentMismatch as u32 + 1, u32::MAX] {
+    for code in [3, 4, MorkDecline::TooManyActors as u32 + 1, u32::MAX] {
         assert_eq!(decline(code), MorkResult::BadArgument, "no decline has code {code}");
     }
     assert_eq!(view().state, MorkConnState::AwaitingContent, "an error changes nothing");
@@ -647,6 +647,7 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,
+    remote_actors: 0,
     columns: 9,
     mesh_pages: 64,
     predicted_builds: 0,
@@ -698,6 +699,9 @@ fn the_session_footprint_writes_on_success_only() {
         MorkSessionSpec { spare_slots: 0, ..SPEC },
         MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
         MorkSessionSpec { actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
+        MorkSessionSpec { remote_actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
+        MorkSessionSpec { actors: MAX_DRAWN_ACTORS, remote_actors: 1, ..SPEC },
+        MorkSessionSpec { actors: u32::MAX, remote_actors: u32::MAX, ..SPEC },
         MorkSessionSpec { columns: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: 0, ..SPEC },
         MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },
@@ -2461,6 +2465,41 @@ fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// A server announcing more actor slots than the client draws is declined for it, with the slots and the client's most
+/// said; a client whose most holds them, or draws none, has no such decline.
+#[test]
+fn a_server_announcing_more_actors_than_the_client_draws_is_declined_for_it() {
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (started, core) = process_block.init_as(&player);
+    assert_eq!(started, MorkResult::Ok);
+    let for_actors = |most| {
+        // SAFETY: a live handle.
+        unsafe { mork_core_decline_join_for_actors(core, most) }
+    };
+    assert_eq!(for_actors(16), MorkResult::BadState, "nothing is announced before a connect");
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    assert_eq!(for_actors(16), MorkResult::BadState, "the server's key is judged first");
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    for most in [0, ANNOUNCED_ACTORS, ANNOUNCED_ACTORS + 1, u32::MAX] {
+        assert_eq!(for_actors(most), MorkResult::BadArgument, "{ANNOUNCED_ACTORS} slots fit {most}");
+    }
+    assert_eq!(for_actors(ANNOUNCED_ACTORS - 1), MorkResult::Ok);
+    assert_eq!(for_actors(ANNOUNCED_ACTORS - 1), MorkResult::BadState, "a stage is answered once");
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    // SAFETY: the live core's view, read at once.
+    let view = unsafe { &*mork_core_view(core) };
+    assert_eq!(view.decline, MorkDecline::TooManyActors);
+    let told = view.decline_detail.text();
+    assert!(told.contains("256") && told.contains("255"), "the detail names the slots and the most: {told}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
 /// A load with no asset folder holds the content C reads, and no kinds: a session may hold a world, not actors.
 #[test]
 fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
@@ -2874,6 +2913,18 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let session = Block::of(&session_footprint(core, Some(&spec), Some(&announcement)).expect("accepted"));
     let without = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted");
     assert!(session.1.size() > without.bytes, "the table takes room after the world");
+    // The server's actors take room by the slots it announces, up to the most the client draws, whatever the crowd.
+    let bytes_of = |spec: &MorkSessionSpec, announcement: &MorkAnnouncement| {
+        session_footprint(core, Some(spec), Some(announcement)).expect("accepted").bytes
+    };
+    let remotes = MorkSessionSpec { remote_actors: 4, ..SPEC };
+    let (few, many) = (announcement.with_actors(2), announcement.with_actors(4));
+    assert!(bytes_of(&remotes, &few) > bytes_of(&SPEC, &few), "the server's actors need a table with no crowd");
+    assert!(bytes_of(&remotes, &few) < bytes_of(&remotes, &many), "the table follows an announcement under the most");
+    assert!(bytes_of(&remotes, &many) > bytes_of(&MorkSessionSpec { remote_actors: 3, ..SPEC }, &many));
+    let crowded = MorkSessionSpec { actors: 2, ..SPEC };
+    assert!(bytes_of(&MorkSessionSpec { remote_actors: 4, ..crowded }, &many) > bytes_of(&remotes, &many));
+    assert!(bytes_of(&MorkSessionSpec { remote_actors: 4, ..crowded }, &many) > bytes_of(&crowded, &many));
     let mut retuned = announcement;
     retuned.content.full ^= 1;
     for spec in [&spec, &SPEC] {

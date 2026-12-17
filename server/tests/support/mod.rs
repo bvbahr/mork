@@ -211,7 +211,7 @@ pub fn client_view_distance_with(
 ) -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
     let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
     change(&mut client);
-    let spec = MorkSessionSpec { actors: 0, ..client.world.session() };
+    let spec = MorkSessionSpec { actors: 0, remote_actors: 0, ..client.world.session() };
     let [x, y, z] = client.visit.centre;
     (spec, ChunkPos::new(x, y, z), client.world.view_distance.in_chunks())
 }

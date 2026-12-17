@@ -48,6 +48,12 @@ void report_block_frozen(const char *block, uint64_t bytes)
     fflush(stdout);
 }
 
+void report_actors_frozen(uint32_t slots, uint64_t bytes)
+{
+    printf("memory session actors: %" PRIu32 " slots, %" PRIu64 " bytes over a session of none\n", slots, bytes);
+    fflush(stdout);
+}
+
 void report_block_freed(uint64_t bytes)
 {
     footprints -= bytes;

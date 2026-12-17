@@ -91,6 +91,9 @@ typedef struct Visit {
     bool content_staged;
     bool content_unheld;
     MorkDecline content_decline;
+    /* Whether the server announces more actor slots than this client draws, which it declines instead of holding
+       the server's content: said again while the core's queue is full. */
+    bool actors_past_most;
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;

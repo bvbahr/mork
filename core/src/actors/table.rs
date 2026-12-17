@@ -107,6 +107,8 @@ pub struct MorkKindRange {
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorsView {
     pub pumps: u64,
+    /// The slots the table holds, which the rows never pass: what a renderer sizes its per-actor state by.
+    pub capacity: u32,
     pub rows: u32,
     pub row_floats: u32,
     pub palette: *const f32,
@@ -766,6 +768,7 @@ impl<'a> Table<'a> {
     pub fn view(&self) -> MorkActorsView {
         MorkActorsView {
             pumps: self.pumps,
+            capacity: self.slots.len() as u32,
             rows: self.rows as u32,
             row_floats: self.row_floats as u32,
             palette: self.palette.as_ptr(),

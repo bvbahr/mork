@@ -25,6 +25,7 @@ const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
     [MorkDecline_AssetPackMissing] = "asset-pack-missing",
     [MorkDecline_ContentUnusable] = "content-unusable",
     [MorkDecline_ContentMismatch] = "content-mismatch",
+    [MorkDecline_TooManyActors] = "too-many-actors",
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {

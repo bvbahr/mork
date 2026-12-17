@@ -164,8 +164,8 @@ struct Placed {
     member: Member,
 }
 
-/// The crowd's room in the session block, and where its actors are once stood, and what they do. Its room is as
-/// large as the table, which bounds any crowd, and is laid with the table (`Actors::lay`), so that standing and
+/// The crowd's room in the session block, and where its actors are once stood, and what they do. Its room is the
+/// client's own crowd (`MorkSessionSpec::actors`), laid with the table (`Actors::lay`), so that standing and
 /// scripting it allocate nothing (D-VJ4AJBXXRDPTBKNA).
 pub struct Crowd<'a> {
     room: &'a mut [Placed],
@@ -175,9 +175,9 @@ pub struct Crowd<'a> {
 }
 
 impl<'a> Crowd<'a> {
-    /// Room in `arena` for a crowd as large as a table of `capacity` slots.
-    pub fn new(arena: &Arena<'a>, capacity: u32) -> Result<Self, Full> {
-        Ok(Self { room: arena.slice(capacity as usize, Placed::default())?, stood: None, time: 0.0 })
+    /// Room in `arena` for a crowd of `count` actors.
+    pub fn new(arena: &Arena<'a>, count: u32) -> Result<Self, Full> {
+        Ok(Self { room: arena.slice(count as usize, Placed::default())?, stood: None, time: 0.0 })
     }
 
     /// Stands `count` actors on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds when that is

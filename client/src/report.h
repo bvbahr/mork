@@ -34,6 +34,10 @@ void report_launch_mark(const char *name);
    its life: prints it, the sum of the blocks so fixed, and what the process holds resident. The
    client has one core and one UI host, so the sum is the process's. */
 void report_block_frozen(const char *block, uint64_t bytes);
+
+/* What the session block holds for the drawn actors, printed beside its freeze: the table's `slots`, and the `bytes`
+   the block takes over one of the same spec that draws none (the table, the crowd's room and the server's actors). */
+void report_actors_frozen(uint32_t slots, uint64_t bytes);
 /* A block of `bytes` is the client's again. */
 void report_block_freed(uint64_t bytes);
 /* Prints what the process holds resident and on the GPU as its visit ends, before any block is the

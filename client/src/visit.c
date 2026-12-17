@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "admission.h"
 #include "platform.h"
 #include "report.h"
 #include "settle.h"
@@ -28,6 +29,7 @@ static void begin(Visit *visit)
     visit->content_staged = false;
     visit->content_unheld = false;
     visit->content_decline = MorkDecline_None;
+    visit->actors_past_most = false;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
@@ -121,14 +123,23 @@ static void declined(Visit *visit, const MorkView *view)
 
 /* The join's content stage: the server's content is held, as the client's own or as this server
    sent it, and the client asks for a seat; else the client has its content loaded in its place and
-   asks then, or declines the join for the reason the load gives. An answer the core's full queue
-   refuses stays at the stage, said again at the next step; the content is loaded once. */
+   asks then, or declines the join for the reason the load gives. A client that draws the server's actors
+   declines a server announcing more slots than it draws, before it holds anything, so that no actor the
+   server tells of is left undrawn. An answer the core's full queue refuses stays at the stage, said again
+   at the next step; the content is loaded once. */
 static void content_stage(Visit *visit, const MorkView *view)
 {
     if (!visit->content_staged) {
         visit->content_staged = true;
         log_server(visit, &view->announcement);
-        if (view->held_content_matches == 0) {
+        Admission admission = admission_for_stage(view->announcement.actors, visit->spec.remote_actors,
+                                                  view->held_content_matches != 0);
+        if (admission == ADMISSION_REFUSE_ACTORS) {
+            visit_log_show(&visit->log, "the server announces %" PRIu32 " actor slots, more than the %" PRIu32
+                                        " this client draws",
+                           view->announcement.actors, visit->spec.remote_actors);
+            visit->actors_past_most = true;
+        } else if (admission == ADMISSION_HOLD_CONTENT) {
             char why[MORK_CACHE_WHY_BYTES] = "";
             MorkDecline decline = MorkDecline_None;
             if (visit->hold == nullptr
@@ -141,6 +152,18 @@ static void content_stage(Visit *visit, const MorkView *view)
                                view->announcement.content.full);
             }
         }
+    }
+    if (visit->actors_past_most) {
+        MorkResult said = mork_core_decline_join_for_actors(visit->core, visit->spec.remote_actors);
+        if (said == MorkResult_QueueFull) {
+            return;
+        }
+        if (said != MorkResult_Ok) {
+            fail(visit, "the core gave an error for the decline");
+        } else {
+            visit->client_declined = true;
+        }
+        return;
     }
     if (visit->content_unheld) {
         MorkResult said = mork_core_decline_join(visit->core, (uint32_t)visit->content_decline);
@@ -272,6 +295,22 @@ void visit_look_from(Visit *visit, const int32_t chunk[3])
     }
 }
 
+/* Says what the frozen session block holds for the drawn actors: nothing is said of a session that draws none. */
+static void report_actors_table(const Visit *visit, const MorkAnnouncement *announcement)
+{
+    MorkActorsView actors = {};
+    if (mork_core_actors_view(visit->core, &actors) != MorkResult_Ok) {
+        return;
+    }
+    MorkSessionSpec bare = visit->spec;
+    bare.actors = 0;
+    bare.remote_actors = 0;
+    MorkFootprint without = {};
+    if (mork_core_session_footprint(visit->core, &bare, announcement, &without) == MorkResult_Ok) {
+        report_actors_frozen(actors.capacity, visit->session_bytes - without.bytes);
+    }
+}
+
 /* Gives the core a block for the session, and looks from the visit's centre. False, after
    failing the visit, on any error; a block given stays the visit's to free. */
 static bool open_session(Visit *visit, const MorkView *view)
@@ -296,6 +335,7 @@ static bool open_session(Visit *visit, const MorkView *view)
     }
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
+    report_actors_table(visit, announcement);
     MorkViewDistance seen = visit->settings->visit_view_distance;
     visit_log_show(&visit->log,
                    "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
