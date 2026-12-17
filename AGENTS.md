@@ -97,7 +97,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   record (the count is main's history, counted from the reviewed commit, so a run that stopped after its push is
   caught by the next one, whose refusal names the record the lead then logs on main, before it speaks of the review
   being due), an exemption, in any mode or retry, that does not name an overarching review of the log and a finding within the `<n> findings` its
-  reset record counts, and a branch whose tip moved, all before it writes or pushes anything; takes the CI
+  reset record counts (the unnamed "(review-fix, not counted)" forms of older records answer for no code commit since
+  the last review), a first push whose merge has a second parent or sits over an unpublished commit that changes
+  code (only single-parent commits of records may go out below it, as the push carries the whole ancestry, not the
+  diff that was classified), and a branch whose tip moved, all before it writes or pushes anything; takes the CI
   run of main's push at the merge commit (polled every 120 s) and logs the merge whatever the run ended as, as a
   pushed revision is a merge whether or not CI passes it, so that a red integration and its later repair are two
   records and neither hides the other from the count (a red run keeps its branch and fails the command);

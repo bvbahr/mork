@@ -12,6 +12,9 @@
 # - pushes a code merge only on --local-gate, or on --reuse-ci with a green run of the branch whose
 #   tested commit has the merge's tree (the run and tree are in the log line, through a run again too),
 #   and refuses neither flag, both, another tree, and a missing, red, unfinished or unknown run;
+# - pushes only the ancestry it classified: a merge with a second parent, or a code commit unpublished
+#   beneath it, is refused by name (a records-only prefix, and a retry of a push made, pass), and a
+#   recovery record that is an unnamed review-fix exemption answers for no code commit;
 # - runs every git, the checks' and the commit's, on the checkout's own index, whatever index the
 #   caller's environment names;
 # - pushes main at the merge commit, takes the CI run of main's push, waits 120 s between polls,
@@ -430,17 +433,30 @@ git_in "$work/crashed/repo" push --quiet origin task/y
 git_in "$work/crashed/repo" switch --quiet main
 git_in "$work/crashed/repo" merge --squash task/y > /dev/null
 git_in "$work/crashed/repo" commit --quiet -am "merge the next"
-refused crashed "$crashed_short: drive: <unit> merged $crashed_short, CI none unfinished; merge 2 of 3 since the review at $review" u task/y
+crashed_missing="$crashed_short: drive: <unit> merged $crashed_short, CI none unfinished; merge 2 of 3 since the review at $review"
+refused crashed "$crashed_missing" u task/y
 [ ! -e "$work/crashed/out/integrate/$(head_of crashed)" ] || fail "crashed: it left a checkpoint"
 [ "$(calls crashed 'sizes recorded')" = 0 ] || fail "crashed: it ran sizes"
 [[ $output != *"git reset"* ]] || fail "crashed: the refusal advises a repair: $output"
 # The lead's repair, a fixture step: the pending merge set aside, the record committed on main, the merge
-# made again.
-git_in "$work/crashed/repo" reset --quiet --hard HEAD~1
-echo "- 2026-12-16 drive: u merged $crashed_short, CI 321; merge 2 of 3 since the review at $review" >> "$(state_file crashed)"
-git_in "$work/crashed/repo" commit --quiet -am "the missing record"
-git_in "$work/crashed/repo" merge --squash task/y > /dev/null
-git_in "$work/crashed/repo" commit --quiet -am "merge the next"
+# made again. A recovery by either unnamed exemption of older reviews answers for nothing and is refused
+# the same, with nothing written; only a counted (or named) record goes through.
+crashed_base=$(head_of crashed HEAD~1)
+recover_with() {
+    git_in "$work/crashed/repo" reset --quiet --hard "$crashed_base"
+    echo "- 2026-12-16 $1" >> "$(state_file crashed)"
+    git_in "$work/crashed/repo" commit --quiet -am "the missing record"
+    git_in "$work/crashed/repo" merge --squash task/y > /dev/null
+    git_in "$work/crashed/repo" commit --quiet -am "merge the next"
+}
+for unnamed in "drive: u merged $crashed_short, CI 321 (review-fix, not counted)" \
+    "drive: u merged $crashed_short (review-fix merge, not counted)"; do
+    recover_with "$unnamed"
+    refused crashed "$crashed_missing" u task/y
+    [ ! -e "$work/crashed/out/integrate/$(head_of crashed)" ] || fail "crashed: '$unnamed' left a checkpoint"
+    [ "$(calls crashed 'sizes recorded')" = 0 ] || fail "crashed: '$unnamed' let it run sizes"
+done
+recover_with "drive: u merged $crashed_short, CI 321; merge 2 of 3 since the review at $review"
 next_short=$(head_of crashed | cut -c1-8)
 run crashed u task/y
 ends_whole crashed 2
@@ -537,6 +553,13 @@ git -C "$work/parent/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/
 # All five hold the branch out at once in one run (a run costs most of the suite's time); each is
 # reported by its own line, with its reason, and stays.
 fixture blocked code
+# An unpublished commit of records beneath the gated squash is a legitimate prefix: it goes out with it.
+git_in "$work/blocked/repo" reset --quiet --hard HEAD~1
+echo "- 2026-12-16 a note" >> "$(state_file blocked)"
+git_in "$work/blocked/repo" commit --quiet -am "a records update"
+prefix=$(head_of blocked)
+git_in "$work/blocked/repo" merge --squash task/x > /dev/null
+git_in "$work/blocked/repo" commit --quiet -m "merge"
 under=$work/blocked/repo/.claude/worktrees
 mkdir -p "$under"
 declare -A blockers=(
@@ -553,6 +576,7 @@ git_in "$work/blocked/repo" worktree lock "$under/agent-locked"
 echo stray > "$under/agent-unclean/stray.txt"
 run blocked u task/x
 ends_whole blocked 1
+git -C "$work/blocked/origin.git" cat-file -e "$prefix^{commit}" || fail "blocked: the records prefix did not go out with the squash"
 for at in "${!blockers[@]}"; do
     [[ $output == *"KEPT worktree $at: ${blockers[$at]}"* ]] || fail "blocked: '$at' is not reported as '${blockers[$at]}': $output"
     [ -d "$at" ] || fail "blocked: '$at' was removed"
@@ -686,6 +710,59 @@ run intruder-merge u task/x
 ! git -C "$work/intruder-merge/origin.git" cat-file -e "$(head_of intruder-merge HEAD^2)^{commit}" 2> /dev/null \
     || fail "intruder-merge: the second parent reached origin"
 gate_args=()
+
+# --- the first push carries the merge's whole ancestry, not the diff that was classified: one commit on
+# one parent, over commits of records alone. A refusal leaves origin, the checkpoint, sizes, CI and
+# pruning as they were (refused_early), and the history that was refused never reaches origin.
+# two_parents <case>: the merge becomes a merge commit of the same tree over its parent and a commit of code.
+two_parents() {
+    local repo=$work/$1/repo parent tree side
+    parent=$(git -C "$repo" rev-parse HEAD~1)
+    tree=$(git -C "$repo" rev-parse 'HEAD^{tree}')
+    git_in "$repo" switch --quiet -c side "$parent"
+    echo side > "$repo/side.txt"
+    git_in "$repo" add side.txt
+    git_in "$repo" commit --quiet -m "the side"
+    side=$(git -C "$repo" rev-parse HEAD)
+    git_in "$repo" switch --quiet main
+    git_in "$repo" reset --quiet --hard "$(git -C "$repo" commit-tree -p "$parent" -p "$side" -m merge "$tree")"
+    side_commit=$side
+}
+not_on_origin() { ! git -C "$work/$1/origin.git" cat-file -e "$2^{commit}" 2> /dev/null || fail "$1: $3 reached origin"; }
+
+# 1. a records-only merge whose second parent is code: the first-parent diff is records, the history is not
+fixture ancestry-records-parent records
+two_parents ancestry-records-parent
+refused_early ancestry-records-parent "has 2 parents" u task/x
+not_on_origin ancestry-records-parent "$side_commit" "the second parent"
+
+# 2. a logged code commit, unpublished, beneath a records-only merge
+fixture ancestry-logged-code records
+git_in "$work/ancestry-logged-code/repo" reset --quiet --hard HEAD~1
+echo unpublished > "$work/ancestry-logged-code/repo/p1.txt"
+git_in "$work/ancestry-logged-code/repo" commit --quiet -am "an unpublished code commit"
+unpublished=$(head_of ancestry-logged-code)
+echo "- 2026-12-16 drive: p merged ${unpublished:0:8}, CI 9; merge 2 of 3 since the review at $review" >> "$(state_file ancestry-logged-code)"
+git_in "$work/ancestry-logged-code/repo" commit --quiet -am "its record"
+git_in "$work/ancestry-logged-code/repo" merge --squash task/x > /dev/null
+git_in "$work/ancestry-logged-code/repo" commit --quiet -m "merge"
+refused_early ancestry-logged-code "unpublished commit ${unpublished:0:8} changes p1.txt" u task/x
+not_on_origin ancestry-logged-code "$unpublished" "the unpublished code commit"
+
+# 3. (the legitimate records-only prefix beneath a gated squash goes out in the `blocked` run above, which
+# is a full run anyway)
+
+# 4. a code squash with a second parent, though its tree is the green branch run's
+fixture ancestry-extra-parent code
+two_parents ancestry-extra-parent
+echo "500 $(tip_of ancestry-extra-parent) completed success" > "$work/ancestry-extra-parent/gh.branch"
+[ "$(head_of ancestry-extra-parent 'HEAD^{tree}')" = "$(head_of ancestry-extra-parent "$(tip_of ancestry-extra-parent)^{tree}")" ] \
+    || fail "ancestry-extra-parent: the fixture's tree is not the branch's"
+gate_args=(--reuse-ci)
+refused_early ancestry-extra-parent "has 2 parents" u task/x
+not_on_origin ancestry-extra-parent "$side_commit" "the second parent"
+gate_args=()
+
 fixture records-ungated records
 run records-ungated u task/x
 ends_whole records-ungated 1

@@ -118,6 +118,7 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             Ok(found) => Ok(writeln!(out, "{found}")?),
             Err(why) => Err(fail(why)),
         },
+        ["ancestry", integration, published] => ancestry_in(&git_out, integration, published).map_err(fail),
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
             let tip =
@@ -236,6 +237,53 @@ fn cadence_in(
     };
     let code = code_since(&chain, &full, &paths_of, &unit_of)?;
     log::cadence(text, mode, unit, commit, fix, &code)
+}
+
+/// What a first push of `integration` onto origin's `published` main would carry: the merge itself is one
+/// commit with one parent (its tree is what was gated or logged, so a second parent would bring history
+/// nothing gated), and everything between `published` and that parent is single-parent commits that
+/// change `.work/` alone (an unpublished records update; a code commit there was never gated or counted
+/// by this run). The first commit that is neither is named. Git that cannot say refuses.
+fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, published: &str) -> Result<(), String> {
+    let text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let short = |commit: &str| commit[..commit.len().min(8)].to_owned();
+    let parents = text(&["rev-list", "--parents", "-n1", integration])
+        .ok_or_else(|| format!("git cannot list the parents of {}", short(integration)))?;
+    let parents = parents.split_whitespace().count().saturating_sub(1);
+    if parents != 1 {
+        return Err(format!(
+            "{} has {parents} parents: a merge is pushed as a squash, one commit on one parent, or the history it \
+             brings goes out untested",
+            short(integration)
+        ));
+    }
+    let between = text(&["rev-list", "--parents", "--reverse", &format!("{published}..{integration}^")])
+        .ok_or_else(|| format!("git cannot list the commits between origin's main and {}", short(integration)))?;
+    for line in between.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(commit) = fields.next() else { continue };
+        let extra = fields.count();
+        if extra != 1 {
+            return Err(format!(
+                "unpublished commit {} has {extra} parents: only single-parent commits of records go out below a merge",
+                short(commit)
+            ));
+        }
+        let changed = git(&["diff", "--no-renames", "--name-only", "-z", &format!("{commit}^"), commit])
+            .ok_or_else(|| format!("git's diff of {} failed: it cannot be told whether it is code", short(commit)))?;
+        let code = changed
+            .split(|byte| *byte == 0)
+            .find(|path| !path.is_empty() && !path.starts_with(b".work/"))
+            .map(|path| String::from_utf8_lossy(path).into_owned());
+        if let Some(path) = code {
+            return Err(format!(
+                "unpublished commit {} changes {path}: code goes out only as the gated merge, so only commits of \
+                 records may be unpublished below it",
+                short(commit)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The code commits (they change something outside `.work/`) of main's first-parent `chain`, newest first,
@@ -670,6 +718,48 @@ mod tests {
         assert!(said.contains("diff of bbbbbbbb failed"), "{said}");
         let side = code_since(&chain, "eeeeeeee", &diff, &unit).unwrap_err();
         assert!(side.contains("not on main's first-parent history"), "a second parent's commit: {side}");
+    }
+
+    /// What two unpublished commits change, by path (a space between paths), for `ancestry_in`'s git.
+    static UNPUBLISHED_RECORDS: [(&str, &str); 2] = [("c1", ".work/a.md .work/b.md"), ("c2", "")];
+    static UNPUBLISHED_CODE: [(&str, &str); 2] = [("c1", ".work/a.md src/x.rs"), ("c2", "")];
+
+    /// The first push carries the merge's whole ancestry from origin: the merge has one parent, and what
+    /// lies between is single-parent commits of records. The first commit that is not is named.
+    #[test]
+    fn a_first_push_carries_one_parent_and_only_records_below_it() {
+        // Between origin and the merge's parent, oldest first: a commit's parents and what it changes.
+        let git =
+            |parents_of_merge: &'static str, between: &'static str, diffs: &'static [(&'static str, &'static str)]| {
+                move |args: &[&str]| -> Option<Vec<u8>> {
+                    match args {
+                        ["rev-list", "--parents", "-n1", _] => Some(parents_of_merge.as_bytes().to_vec()),
+                        ["rev-list", "--parents", "--reverse", range] if range.ends_with('^') => {
+                            Some(between.as_bytes().to_vec())
+                        }
+                        ["diff", .., _, commit] => diffs
+                            .iter()
+                            .find(|(known, _)| known == commit)
+                            .map(|(_, paths)| paths.replace(' ', "\0").into_bytes()),
+                        _ => None,
+                    }
+                }
+            };
+        let records = &UNPUBLISHED_RECORDS[..];
+        let ok = git("m p", "c1 p0\nc2 c1\n", records);
+        assert_eq!(ancestry_in(&ok, "m", "o"), Ok(()), "records below a squash, and nothing below");
+        assert_eq!(ancestry_in(&git("m p", "", &[]), "m", "o"), Ok(()), "nothing unpublished");
+        let said = ancestry_in(&git("m p q", "", &[]), "m", "o").unwrap_err();
+        assert!(said.contains("m has 2 parents"), "{said}");
+        assert!(ancestry_in(&git("m", "", &[]), "m", "o").unwrap_err().contains("0 parents"));
+        let said = ancestry_in(&git("m p", "c1 p0\nc2 c1\n", &UNPUBLISHED_CODE), "m", "o").unwrap_err();
+        assert!(said.contains("unpublished commit c1 changes src/x.rs"), "{said}");
+        let said = ancestry_in(&git("m p", "c1 p0 p1\n", records), "m", "o").unwrap_err();
+        assert!(said.contains("unpublished commit c1 has 2 parents"), "{said}");
+        let said = ancestry_in(&git("m p", "c1 p0\nc9 c1\n", records), "m", "o").unwrap_err();
+        assert!(said.contains("diff of c9 failed"), "a diff git cannot read: {said}");
+        let nothing = |_: &[&str]| None;
+        assert!(ancestry_in(&nothing, "m", "o").is_err(), "git that says nothing refuses");
     }
 
     #[test]

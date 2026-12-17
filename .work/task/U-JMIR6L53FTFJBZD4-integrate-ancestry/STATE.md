@@ -30,6 +30,9 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Review 66 f1: 'harness integrate ancestry' (before the first push) refuses a merge with other than one parent and any unpublished commit between origin's main and its parent that has two parents or changes code, naming it; unit test a_first_push_carries_one_parent_and_only_records_below_it. integrate-test cases (all green, refusals leave origin, checkpoint, sizes, CI and prune untouched): 1 records-only merge with code second parent refused 'has 2 parents'; 2 logged unpublished code commit beneath records-only merge refused naming it; 3 records-only prefix beneath gated squash goes out (inside the 'blocked' full run, no extra run); 4 code squash with extra parent, tree equals green branch run, refused before any gh call.
+- Review 66 f2: Exemption::Legacy answers for no code commit (history) and no review-fix completion; module cases changed (legacy forms now unanswered); 'crashed' fixture attempts recovery with each unnamed form (both refused, nothing written), then a counted record passes. integrate-test: ok. Step time (build host, loaded, wall, 3 alternating runs): before 5.6/5.9/6.5 s, after 6.7/6.3/10.6 s (cpu before 5.8/6.1/6.8, after 6.9/6.6/11.1; third after-run hit load); the cases add ~0.5-0.8 s: 4 refusals and 2 recovery refusals (~0.1 s each), no new fixture template or full run.
+- Counted suite run (suite-measure 79a2a1e8, measuring host, other load 3.0/3.8 %): 150 of 151 s; integrate step 17 s (18 at 5b60413d); rust tests 80 s. astra review: both findings closed, merge once measured; CI 50137393185 green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -38,7 +41,10 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] - [ ] backlog: integrate.sh spawns many small harness and git processes per run (harness integrate tree six times in assert_checkout); cutting them is the integrate step's real saving
+- [ ] - [ ] learning: local mise run check passed clippy lints (items_after_statements, single_char_pattern) that CI's clippy flagged; cause unconfirmed, a cached clippy run suspected
 
 ## Log
 - 2026-12-17 initialized
 - 2026-12-17 phase initialize → execute
+- 2026-12-17 ancestry check and named-exemption-only history implemented, tests extended

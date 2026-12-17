@@ -4,7 +4,8 @@
 # `cadence`), run
 # from the main checkout as one command so none depends on memory. The integration commit is HEAD.
 #   1. check: main is checked out, clean (untracked files too, which are never touched), and at the
-#      integration commit; origin's main is not ahead of it; the merge's diff against its first
+#      integration commit; origin's main is not ahead of it, and what a first push would carry is one
+#      commit on one parent over commits of records alone (`ancestry`); the merge's diff against its first
 #      parent is not empty (records when it changes only `.work/`, code otherwise); the project log
 #      reads, every code commit of main since the last review's has its record (the count is main's
 #      history, not a checkpoint) and, for a counted merge, the review is not due (`harness integrate
@@ -148,6 +149,15 @@ if [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ] \
     die "origin's main $remote_main is not $short, nor behind it, nor its log commit"
 fi
 
+# Whether main is pushed at the merge now (a run again finds it there, gated by its first run). What goes
+# out then is the merge's whole ancestry, not the diff that was classified: the merge is one commit on one
+# parent, and what origin lacks below it is commits of records alone.
+pushing=no
+{ [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ]; } && pushing=yes
+if [ "$pushing" = yes ]; then
+    harness integrate ancestry "$integration" "$remote_main" || die "$short is not pushed: nothing is done"
+fi
+
 # The tip this run integrates, the first run's when there was one (the harness refuses a branch whose
 # tips differ or are nowhere, another run's checkpoint, and a tip that moved).
 checkpoint=$state/checkpoint
@@ -157,8 +167,6 @@ tip=$(harness integrate tip "$checkpoint" "$short" "$unit" "$branch" "$mode")
 # gate ran, or a green run of the branch tested the tree it has (the harness judges the runs, newest
 # first). A merge that says neither, or whose reuse finds no such run, is refused: it never goes out
 # untested. A push already made (a run again) was gated by its first run.
-pushing=no
-{ [ "$remote_main" != "$integration" ] && [ "$remote_main" != "$log_commit" ]; } && pushing=yes
 gate_reuse=""
 if [ "$mode" != records ] && [ "$pushing" = yes ]; then
     [ -n "$gate" ] || die "a code merge is pushed with --local-gate (its merged result passed \`mise run check && mise run analysis && timeout 10m mise run test\`) or --reuse-ci (a green run of the branch tested its tree): $usage"

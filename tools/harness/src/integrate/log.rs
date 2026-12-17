@@ -13,8 +13,10 @@
 //! - records: `drive: <unit> merged <commit> (records)`; legacy `drive: <unit> ... merged (records,
 //!   <commit>)`; it answers for no code
 //! - review fix: `drive: <unit> merged <commit>, <ci> (review-fix <review>:<finding>, not counted)`,
-//!   the overarching review and the finding it repairs; legacy `, CI <run> (review-fix, not
-//!   counted)` and `drive: <unit> merged <commit> (review-fix merge, not counted)`
+//!   the overarching review and the finding it repairs. The unnamed forms of earlier reviews, `, CI <run>
+//!   (review-fix, not counted)` and `drive: <unit> merged <commit> (review-fix merge, not counted)`, are
+//!   still read, but answer for no code commit: every one after a reviewed commit needs a counted record
+//!   or a named, validated exemption
 //!
 //! where `<ci>` is `CI <run>` for a run that ended green, and `CI <run|none> <outcome>` (`failure`,
 //! `cancelled`, `unfinished`, ...) for one that did not: a pushed code revision is a record whatever CI
@@ -244,7 +246,8 @@ fn without_gate(text: &str) -> &str {
     clause().unwrap_or(text)
 }
 
-/// What a review-fix record says it repairs: the review and finding, or nothing (the legacy forms).
+/// What a review-fix record says it repairs: the review and finding, or nothing (the legacy forms, which
+/// are read but exempt no commit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exemption {
     Legacy,
@@ -368,8 +371,8 @@ pub struct History {
 
 /// Judges each of `code`, the code commits of main since the reviewed commit and before the merge being
 /// integrated, oldest first, by the whole records that name it, wherever they stand in the log: a counted
-/// record counts it once however many say so; a review fix that repairs a finding its review has, or a
-/// legacy one that names none, is exempt; a records record, a fix of a finding its review lacks, and no
+/// record counts it once however many say so; a review fix that repairs a finding its review has is
+/// exempt; a records record, a fix of a finding its review lacks, a legacy fix that names none, and no
 /// record at all leave it missing. A record that names no commit of `code` is none of its business.
 pub fn history(text: &str, reset: &Reset, code: &[Code]) -> History {
     let whole_records: Vec<Whole> = records(text).into_iter().filter_map(whole).collect();
@@ -379,9 +382,8 @@ pub fn history(text: &str, reset: &Reset, code: &[Code]) -> History {
         let named: Vec<Whole> =
             whole_records.iter().copied().filter(|record| same_commit(&entry.commit, record.commit())).collect();
         let exempt = |record: &Whole| match record {
-            Whole::ReviewFix(_, Exemption::Legacy) => true,
             Whole::ReviewFix(_, Exemption::Named(fix)) => reset.holds(*fix).is_ok(),
-            Whole::Counted(_) | Whole::Records(_) => false,
+            Whole::ReviewFix(_, Exemption::Legacy) | Whole::Counted(_) | Whole::Records(_) => false,
         };
         if named.iter().any(|record| matches!(record, Whole::Counted(_))) {
             counted += 1;
@@ -425,7 +427,7 @@ fn completion_of(record: &str, mode: Mode, unit: &str, commit: &str) -> Option<b
         Mode::Records => (after == " (records)").then_some(false),
         Mode::ReviewFix => {
             let (red, after) = ci(after.strip_prefix(", ")?)?;
-            fix_suffix(after).is_some().then_some(red)
+            matches!(fix_suffix(after), Some(Exemption::Named(_))).then_some(red)
         }
         Mode::Counted => {
             let (red, after) = ci(after.strip_prefix(", ")?)?;
@@ -628,14 +630,12 @@ mod tests {
             at(&[RESET, "drive: a merged 01234567, CI 5 failure; merge 1 of 3 since the review at abcdef01"]),
             (1, vec![])
         );
-        for fixed in [
-            "drive: a merged 01234567, CI 5 (review-fix 9:3, not counted)",
-            "drive: a merged 01234567, CI 5 (review-fix, not counted)",
-            "drive: a merged 01234567 (review-fix merge, not counted) ok",
-        ] {
-            assert_eq!(at(&[RESET, fixed]), none, "{fixed}");
-        }
+        let fixed = "drive: a merged 01234567, CI 5 (review-fix 9:3, not counted)";
+        assert_eq!(at(&[RESET, fixed]), none, "{fixed}");
         for unanswered in [
+            // The unnamed forms of earlier reviews are read, and answer for no commit after the review.
+            "drive: a merged 01234567, CI 5 (review-fix, not counted)",
+            "drive: a merged 01234567 (review-fix merge, not counted)",
             "drive: a merged 01234567 (records)",
             "drive: g merged (records, 01234567); held",
             "drive: a merged 01234567, CI 5 (review-fix 9:999, not counted)",
