@@ -75,8 +75,8 @@ builds none of it. The section stays as that slice's starting design, beside the
   unreachable only when every member of its cohort stands, by its own position, in a region not visited; each then
   holds a refusal that leaving its region, an edit or a new goal lifts (PLAN.md, 4a-iii). Slice 5's
   reduced tier and sound over regions (D-ZCXI4AUT53R6AEKI) build on them.
-- Not in the tracer: direct cell expansion across chunk faces already routes across a chunk boundary. 4a adds them with
-  their bound (Sizing) and the replanning proof. The prepass does not prune the relaxation, which a backward search
+- Not in the tracer: direct cell expansion across chunk faces already routes across a chunk boundary. Slice 5 adds them with
+  their bound (Sizing), its two open findings beside them in horde's PLAN.md. The prepass does not prune the relaxation, which a backward search
   already limits to cells that reach the goal; so the owner moved regions to slice 5's first consumer.
 
 ### Flow fields per remembered place
