@@ -113,11 +113,12 @@ The mode is rejected if any of these holds:
    cargo folder, its linux variant folder or its asan variant folder is, after any of builds 11 to 30, more than W
    above its own size after build 10: growth that warm-up does not explain needs a pruning the project does not
    have.
-6. Disk, headroom: the projected additional occupancy, the mode's own folders alone (its cargo folder and its two
-   variant folders, at the largest size each reaches in the series; the canonical outputs already exist and are not
-   counted again), times the checkouts that build at once (the drive's parallel slots, the lead's main checkout and
-   the demo worktree), would leave less than R free, judged against the space `df` reports free on MORK_BUILD's
-   filesystem when the series ends.
+6. Disk, headroom: before the series, record a baseline: the space `df` reports free on MORK_BUILD's filesystem with
+   the trial's own folders absent, and, for each checkout that builds at once (the drive's parallel slots, the lead's
+   main checkout and the demo worktree), whether its canonical outputs exist and their size. The projected
+   occupancy is the canonical outputs those checkouts lack (sized from the trial's canonical arm) plus the mode's own
+   folders (its cargo folder and its two variant folders, at the largest size each reaches in the series) for each of
+   them. The criterion fails when that projection would leave less than R free against the baseline.
 7. Disk, reclaim: prune-builds does not remove the mode's folders with their checkout's, or lists any of them as
    unknown.
 8. Suite cost: adopting it adds time to the suite's measured steps or to integrate-test with no equal cut, as the
