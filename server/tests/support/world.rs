@@ -17,6 +17,7 @@ use mork_capi::state::MorkConnState;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::movement::MoveInput;
+use mork_core::net::server::Traffic;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
@@ -71,8 +72,55 @@ const HORDE_VERTICAL_M: f32 = 16.0;
 /// `HORDE_STRIDE` places so that the ones tried first are spread over the ground.
 const HORDE_PLACES_PER_HUNTER: usize = 4;
 const HORDE_STRIDE: usize = 7;
+/// A spread horde stands out to the server's interest less `SPREAD_MARGIN_M`, horizontally and
+/// vertically: the paced crowd's few metres, and the spread of the crowd, to spare. The ground it
+/// stands on is steep, so more of the places it tries are sent away again.
+const SPREAD_MARGIN_M: f32 = 8.0;
+const SPREAD_PLACES_PER_HUNTER: usize = 8;
 /// The hunters the horde phases raise, in order: the hunt of thirty-two, then of a horde.
 pub const HORDES: [usize; 2] = [32, 128];
+/// The mobs of the replication workload R128 (the milestone's PLAN, Workloads): with the eight
+/// players, 128 actors in every client's interest.
+pub const R128_MOBS: usize = 120;
+
+/// Where a horde stands about the crowd.
+#[derive(Clone, Copy)]
+pub enum Layout {
+    /// Within the sim's reach of the crowd, on ground the sim holds, so that every hunter can move.
+    Concentrated,
+    /// Evenly through the crowd's interest, mostly past the sim's reach, where nothing steps a mob:
+    /// the told wire's load at that spread, not the simulation's.
+    Spread,
+}
+
+impl Layout {
+    /// The nearest and the farthest a hunter stands from the crowd, in metres.
+    #[allow(clippy::cast_precision_loss)] // metres of a content value
+    fn ring(self) -> (f32, f32) {
+        match self {
+            Self::Concentrated => (HORDE_NEAR_M, HORDE_FAR_M),
+            Self::Spread => {
+                (HORDE_NEAR_M, super::server_content().world.interest.horizontal_m as f32 - SPREAD_MARGIN_M)
+            }
+        }
+    }
+
+    /// How far above or below the crowd a hunter may stand, in metres.
+    #[allow(clippy::cast_precision_loss)] // metres of a content value
+    fn vertical_m(self) -> f32 {
+        match self {
+            Self::Concentrated => HORDE_VERTICAL_M,
+            Self::Spread => super::server_content().world.interest.vertical_m as f32 - SPREAD_MARGIN_M,
+        }
+    }
+
+    fn places_per_hunter(self) -> usize {
+        match self {
+            Self::Concentrated => HORDE_PLACES_PER_HUNTER,
+            Self::Spread => SPREAD_PLACES_PER_HUNTER,
+        }
+    }
+}
 /// The actor slots beyond a horde's and the players' that the world's table holds, for the slots
 /// freed hunters leave held back for the told wire's expiry horizon (D-PLHL4VJV6T22U665): the unfit
 /// hunters a raise sends away at once, and the tail of the horde before it. A raise that finds only
@@ -833,18 +881,19 @@ impl<'a> Crowd<'a> {
     /// Spawns `count` hunters through the desk around the crowd, the players pacing (`Pace`) all the
     /// while: a horde for `hold_horde`, and `disperse_horde` to end it. The desk takes one spawn a
     /// tick, so the hunters arrive over a few times `count` ticks, which no phase measures. A
-    /// hunter that stands more than `HORDE_VERTICAL_M` from the crowd's height is sent away again,
-    /// and the next place tried. A spawn that finds only held slots (the told wire's hold on a
-    /// slot just freed) is asked again a tick later, for at most the hold's ticks and one more,
-    /// which are counted in the horde (`Horde::held_retries`).
-    pub fn raise_horde(&mut self, count: usize) -> Horde {
+    /// hunter that stands more than the layout's vertical reach from the crowd's height is sent
+    /// away again, and the next place tried. A spawn that finds only held slots (the told wire's
+    /// hold on a slot just freed) is asked again a tick later, for at most the hold's ticks and one
+    /// more, which are counted in the horde (`Horde::held_retries`).
+    pub fn raise_horde(&mut self, count: usize, layout: Layout) -> Horde {
         self.settle();
         let centre = self.midpoint();
         let [centre_x, _, centre_z] = centre.voxel();
         let kind = super::hunting_kind();
-        let places = count * HORDE_PLACES_PER_HUNTER;
+        let (ring, vertical_m) = (layout.ring(), layout.vertical_m());
+        let places = count * layout.places_per_hunter();
         let mut horde =
-            Horde { hunters: Vec::with_capacity(count), pace: Pace::new(self.players.len()), held_retries: 0 };
+            Horde { hunters: Vec::with_capacity(count), layout, pace: Pace::new(self.players.len()), held_retries: 0 };
         let held_ticks = u64::from(
             super::server_content()
                 .world
@@ -853,7 +902,7 @@ impl<'a> Crowd<'a> {
                 .expect("the content's trace holds at the world's tick rate"),
         );
         for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
-            let ([dx, dz], heading) = horde_place(place, places);
+            let ([dx, dz], heading) = horde_place(place, places, ring);
             let (server, players, pace) = (self.server, &mut self.players, &mut horde.pace);
             let spawned = spawn_through_the_hold(
                 held_ticks,
@@ -867,7 +916,7 @@ impl<'a> Crowd<'a> {
                 Err(refused) => panic!("a hunter of {count} was refused: {refused:?}"),
             };
             horde.pace.frame(&mut self.players);
-            if centre.to(&spawned.position)[1].abs() > HORDE_VERTICAL_M {
+            if centre.to(&spawned.position)[1].abs() > vertical_m {
                 self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
                 continue;
             }
@@ -876,7 +925,7 @@ impl<'a> Crowd<'a> {
                 return horde;
             }
         }
-        panic!("only {} of {count} hunters found ground within {HORDE_VERTICAL_M} m of the crowd", horde.hunters.len());
+        panic!("only {} of {count} hunters found ground within {vertical_m} m of the crowd", horde.hunters.len());
     }
 
     /// The players pace among the horde for `ticks`, and the figures of the hunt over them are
@@ -888,14 +937,23 @@ impl<'a> Crowd<'a> {
         let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
         let expected: Vec<(u16, u8)> = horde.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect();
         let mut hearing: Vec<Hearing> = self.players.iter().map(|_| Hearing::new(u64::from(TICK_HZ / 2))).collect();
+        let mut settled: Option<(Vec<Traffic>, Stopwatch)> = None;
         for_ticks(self.server, ticks, &mut self.players, |n, player| {
             horde.pace.step(n, player);
             // A second in, the horde is settled: every client is told of each hunter, every word within the floor interval.
-            if server.stats().ticks >= warm {
+            let stats = server.stats();
+            if stats.ticks >= warm {
+                settled.get_or_insert_with(|| (stats.connections, Stopwatch::start()));
                 hearing[n].sample(player, &expected, server);
             }
         });
         let after = self.server.stats();
+        // The steady downlink is the busiest connection's once the horde is settled, not while it
+        // arrives.
+        match settled {
+            Some((since, took)) => busiest(&since, &after.connections, took.wall()).report(&format!("{name}.busiest")),
+            None => checks.check(name, false, || "the horde never settled".to_owned()),
+        }
         let counted = after.ticks - before.ticks;
         let (hunting, stalled) = (after.mobs_hunting - before.mobs_hunting, after.mobs_stalled - before.mobs_stalled);
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
@@ -914,7 +972,20 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
-        checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
+        // A concentrated horde stands where the sim steps it, so a cheap tick is no frozen horde: at most
+        // a twentieth of its mob-ticks stalled for want of held ground, and at least half of it holds a
+        // target. A spread one stands mostly past the sim's reach, where no mob is stepped, and says so
+        // in its figures, not its checks.
+        if matches!(horde.layout, Layout::Concentrated) {
+            let mob_ticks = hunters * counted;
+            checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
+            checks.check(name, stalled * 20 <= mob_ticks, || {
+                format!("{stalled} of {mob_ticks} mob-ticks stalled, past a twentieth")
+            });
+            checks.check(name, hunting * 2 >= mob_ticks, || {
+                format!("{hunting} of {mob_ticks} mob-ticks held a target, under half")
+            });
+        }
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= client_ticks * (hunters + players), || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
@@ -1117,6 +1188,7 @@ struct HuntWindow {
 /// players keep among them.
 pub struct Horde {
     hunters: Vec<ActorHandle>,
+    layout: Layout,
     pace: Pace,
     /// The ticks a spawn waited for a held slot to be free, summed over the hunters.
     held_retries: u64,
@@ -1196,15 +1268,15 @@ impl Pace {
 }
 
 /// Where hunter `n` of `count` stands, in voxels from the crowd's midpoint, and the heading that
-/// faces it there: on a spiral that spreads the hunters evenly over the ground from `HORDE_NEAR_M`
-/// to `HORDE_FAR_M`, all within the sim's reach and inside the hunters' sight (a 120° field of view
-/// ahead of them, which the heading turns toward the crowd).
+/// faces it there: on a spiral that spreads the hunters evenly over the ground between the `near`
+/// and the `far` of the layout's ring, which faces the crowd (the concentrated ring lies within
+/// the sim's reach and inside the hunters' sight, a 120° field of view ahead of them).
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few hunters; metres to voxels
-fn horde_place(n: usize, count: usize) -> ([i32; 2], f32) {
+fn horde_place(n: usize, count: usize, (near, far): (f32, f32)) -> ([i32; 2], f32) {
     /// The angle between one hunter and the next, which no number of them lines up.
     const GOLDEN_ANGLE: f32 = 2.399_963_2;
     let share = (n as f32 + 0.5) / count as f32;
-    let metres = HORDE_NEAR_M + (HORDE_FAR_M - HORDE_NEAR_M) * share.sqrt();
+    let metres = near + (far - near) * share.sqrt();
     let turn = n as f32 * GOLDEN_ANGLE;
     let (dx, dz) = (metres * turn.sin(), metres * turn.cos());
     let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;

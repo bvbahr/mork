@@ -1043,7 +1043,8 @@ fn viewer() {
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
 /// for. The shared world's last phases are the eight players' own: standing, the hunt of one
 /// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
-/// and standing again at the client's own view distance (`full8`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
+/// and standing again at the client's own view distance (`full8`), where R128 follows with the
+/// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
 /// of the shared world is, followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
@@ -1116,7 +1117,7 @@ mod scenario {
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
             let name = format!("hunt{count}");
-            let mut horde = hunters.raise_horde(count);
+            let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
             let held =
                 measured(&server, &name, || hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks));
             hunters.disperse_horde(horde);
@@ -1133,6 +1134,17 @@ mod scenario {
         full.empty_hands();
         let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8"));
         counted.push(("full8".to_owned(), stood_full));
+        // R128, the replication workload of the horde: 120 mobs and the eight at the full view, once
+        // concentrated within the sim's reach and once spread through the interest, each raised
+        // through the desk, held and dispersed as the hordes above are.
+        for (name, layout) in
+            [("r128.concentrated", world::Layout::Concentrated), ("r128.spread", world::Layout::Spread)]
+        {
+            let mut horde = full.raise_horde(world::R128_MOBS, layout);
+            let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
+            full.disperse_horde(horde);
+            counted.push((name.to_owned(), held));
+        }
         full.leave();
         drop(full);
         for (phase, ticks) in counted {

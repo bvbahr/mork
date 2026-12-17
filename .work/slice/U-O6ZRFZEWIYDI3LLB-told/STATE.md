@@ -143,3 +143,4 @@ Step 6a, the R128 scale gate, is next, then D128. It no longer waits on impaired
 - 2026-12-16 3c and 3e revised after astra's fourth review: each pillar attempt starts with no build pending, so a vanished pillar is answered for by its own base build and not by the earlier own-box place; the dig scenarios on a lossy link no longer wait for a complete told set
 - 2026-12-16 owner (drive-calls/2026-12-16-after-told-tracer): r128-reach = yes and d128-drawn = yes; steps 6a and 6b say so
 - 2026-12-16 owner (2026-12-16, goal-alignment step6-wait = no-wait): step 6 no longer waits on impaired-own-feel
+- 2026-12-17 6a: the world scenario's `r128.concentrated` and `r128.spread` phases (120 mobs, eight full-view clients) and the horde phases' steady downlink, which `world.steady` judges for the two R128 phases; the measured run follows
