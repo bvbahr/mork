@@ -76,8 +76,9 @@ Nothing waits on the owner; every step after 3a builds on it.
   and the direction review (AGENTS.md, after a tracer merges).
 
 **6. Scale gate.**
-- [x] 6a. (Downlink held; R128's tick failed in the concentrated layout and moved to slice 5, below.) `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (even through
-  A's interest), with eight full-view clients. Run: `scenario-world`. Evidence: the busiest client's steady
+- [x] 6a. (Downlink held; R128's tick failed in the concentrated layout and moved to slice 5, below.) `scenario-world` gains R128, concentrated (all 120 mobs within 16 m of player A) and spread (placed through
+  A's interest; how evenly is not judged, owner 2026-12-17, drive-calls/2026-12-17-r128-spread, spread-coverage =
+  load-only), with eight full-view clients. Run: `scenario-world`. Evidence: the busiest client's steady
   downlink at most 500 kbit/s, tick CPU p99 at most 8 ms, the horde figure added to `world.steady`. The
   concentrated layout stands every mob where it can move: its own chunk and every neighbour held, on suitable
   ground, within vertical interest too; both layouts report active and stalled mobs apart, so a cheap tick cannot

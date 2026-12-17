@@ -328,34 +328,6 @@ fn a_spawn_finding_only_held_slots_is_asked_again_for_the_hold_and_one_tick_more
     assert_eq!(run(2, Err(NoRoom)), (Err(NoRoom), 3, 2, 2), "another refusal ends the waiting");
 }
 
-/// The cells of a spread horde's square hold every column of it once: the columns a scan of each
-/// visits are the square's, with none missed between two cells and none visited by two. The
-/// widths the interest and margin give are not whole voxels, and the cells' edges fall on halves.
-#[test]
-#[allow(clippy::cast_possible_truncation)] // voxels of a few hundred
-fn the_cells_of_a_spread_horde_tile_the_square_by_column() {
-    for (half, side_cells) in [(46.6_f32, 11_usize), (47.4, 11), (46.5, 3), (95.2, 2), (10.0, 7)] {
-        let mut seen = std::collections::BTreeMap::<(i32, i32), u32>::new();
-        for [[first_x, end_x], [first_z, end_z]] in support::world::grid_columns(half, side_cells) {
-            assert!(first_x < end_x && first_z < end_z, "a cell holds a column ({half} m, {side_cells} cells)");
-            for x in first_x..end_x {
-                for z in first_z..end_z {
-                    *seen.entry((x, z)).or_default() += 1;
-                }
-            }
-        }
-        let edge = |metres: f32| (metres / mork_core::world::coords::VOXEL_METRES).round() as i32;
-        let (low, high) = (edge(-half), edge(half));
-        let square = usize::try_from(high - low).expect("a square") * usize::try_from(high - low).expect("a square");
-        assert_eq!(seen.len(), square, "every column of the square is visited ({half} m, {side_cells} cells)");
-        assert!(seen.values().all(|&times| times == 1), "no column is visited twice ({half} m, {side_cells} cells)");
-        assert!(
-            seen.keys().all(|&(x, z)| (low..high).contains(&x) && (low..high).contains(&z)),
-            "none lies outside the square ({half} m, {side_cells} cells)"
-        );
-    }
-}
-
 #[test]
 fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     let mut scenario = Scenario::start(|_| None);
