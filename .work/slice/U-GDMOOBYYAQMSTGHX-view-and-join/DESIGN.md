@@ -92,7 +92,7 @@ server tells:
 
 So D-CBCY4M2MH23FPM7A changes in two lines, which the lead records on main:
 - its view distance line: 128 m by 48 m, coarse from 48 and 96 m, is the view the reference machine measures at,
-  a tracked statement the build host's config names (Task 3), and not the shipped default (128×96); every budget is
+  a tracked statement that deploy and the suite select (Task 3), and not the shipped default (128×96); every budget is
   still measured at it, and the suite's pinned targets too;
 - its join line: "join to a playable view within 5 s on a LAN" judges the first join at the configured view only.
 D-JVZKFAZKHJMQBQBJ's tiers stay "by distance within a player's interest", and that interest is now the session's
@@ -113,51 +113,67 @@ settles the earlier question of the server: the files hold one statement, not a 
 
 **The mechanism: a measured view statement, compiled.** The old statement is kept, tracked, as
 `content/measured/reference-machine.ts`, beside the shipped one, so it is reviewed like any content and the two are
-told apart by name. `MORK_MEASURED_VIEW=<name>` names it. The content compiler (`tools/content`, its evaluator
-`tools/content/evaluate.mjs`) takes the name and resolves the sets' import of `content/local/view_distance.ts` to the
-named statement, and `scripts/content.sh` then compiles a second tree beside the shipped one (`content_root`,
-`scripts/env.sh`), which `content_dir` answers from, the shipped tree still compiled and validated. Every set that
+told apart by name. The content compiler (`tools/content`, its evaluator `tools/content/evaluate.mjs`) takes a
+statement's name and resolves `content/local`'s import of its own statement to it, compiling every set into a tree
+of that name beside the shipped one (`content_root`, `scripts/env.sh`), never into the shipped tree. Every set that
 inherits the default takes the measured view, and a set that states its own keeps it: the view trial's rungs
-(`content/sets/trial.ts`), `frame-eyes-near`, `pitch` and the rest. Nothing a run starts reads a view of its own, so
-no launcher changes: `frame_run.rs`'s runs, the measured visits of `visit_run.rs` (`ui-screen`, `shot`), and the
-world scenario's viewer and scripted clients (`MORK_CONTENT`, `scripts/world.sh`) all read the compiled sets. After
-task 4 the statement offers exactly 128×48, as a measured set offers exactly its rung, and after task 5 the pane shows
-it alone. This replaces the launch flag and the support's own reading of the view that 656a6553 proposed, which every
+(`content/sets/trial.ts`), `trial-view-128-up-96`, `frame-eyes-near`, `pitch` and the rest. Nothing a run starts
+reads a view of its own, so no launcher changes: `frame_run.rs`'s runs, the measured visits of `visit_run.rs`
+(`ui-screen`, `shot`), and the world scenario's viewer and scripted clients all read the compiled sets. After task 4
+the statement offers exactly 128×48, as a measured set offers exactly its rung, and after task 5 the pane shows it
+alone. This replaces the launch flag and the support's own reading of the view that 656a6553 proposed, which every
 launcher and scripted client had to carry and each could miss.
 
-**Where it is set.** The build host's untracked config names the reference machine's statement,
-`MORK_MEASURED_VIEW=reference-machine`, beside `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK`, so `scripts/bundle.sh`
-ships the measured tree as the bundle's content; AGENTS.md's reference machine line names it, in task 3's branch.
-The suite sets the same statement itself, tracked, in `scripts/fixtures.sh` (below).
+**Who selects it.** Two callers, each explicitly and in tracked code, and no host-wide setting, since one would
+reach every bundle the host makes:
+- `scripts/deploy.sh`, whose bundles are the reference machine's runs: it asks `scripts/bundle.sh` for the
+  `reference-machine` tree, and AGENTS.md's reference machine line says so, in task 3's branch. Every other bundle,
+  `scripts/bundle-archive.sh`'s (playtests, `trial-actors` and `trial-players` archives on other machines, and
+  `mise run sizes`'s), keeps the shipped tree, so the owner never receives the measured view and `sizes.jsonl`'s
+  `kind` and `commit` key names one tree only (`tools/harness/src/sizes.rs`).
+- `scripts/test.sh`, the suite's parent, which selects the tree before its steps, so that `scripts/fixtures.sh`'s
+  compile, nextest and every lookup read it (below).
 
-**It fails closed.** The bundle's stamp records the statement its content was compiled with, or the shipped one, so
-each run's provenance names the view it measured. On the target, `scripts/bundle-run.sh` refuses a run that measures
-(`budget_run_measures`) from a bundle of the shipped statement, before it starts, with a line naming
-`MORK_MEASURED_VIEW`. Two kinds are exempt: a run that measures nothing, which judges no budget, and the view trial,
-whose rungs state their own view and are what it measures. A name with no statement fails the compile on the build
-host.
+**It fails closed.** The bundle's stamp records the tree its content came from, shipped or named, so each run's
+provenance names the view it measured. A reference deployment is marked by `MORK_DEPLOY_TARGET`, which
+`scripts/deploy.sh` sets for every run it ships there (a trial report records it as its machine's provenance,
+`tools/harness/src/trial/report.rs`). `scripts/bundle-run.sh` refuses, before it starts, a run that measures
+(`budget_run_measures`) under `MORK_DEPLOY_TARGET` from a bundle of the shipped tree, naming the selection. A run
+that measures nothing judges no budget and is not refused. An archive run on another machine carries no
+`MORK_DEPLOY_TARGET` and is not refused either, as it judges nothing against the reference machine's budgets. A name
+with no statement fails the compile on the build host.
 
-**CI's suite.** The suite's world scenario reads the base set (`scripts/fixtures.sh`, `MORK_CONTENT`), so at the
-shipped 128×96 `world::viewer` would open 1.92 times today's chunks against its pinned 19.8 s
-(`.config/test-targets.txt`, 1.5 times its 13.2 s at 128×48). `scripts/fixtures.sh` sets
-`MORK_MEASURED_VIEW=reference-machine`, so the suite runs the workload its targets were pinned on, as the budgets do,
-and no target moves; task 3's Evidence carries CI's `world::viewer` time against the 19.8 s. The shipped default
-stays covered: `scripts/content.sh` compiles and validates its tree in every suite run, the offers and the pane
-(tasks 4 and 5) are tested in their modules on stated values, and its frames and join are task 3's trial runs.
+**CI's suite.** `scripts/test.sh` runs `scripts/fixtures.sh` as a child, so the suite's tests read no variable that
+script exports: `server/tests/support/mod.rs#content_folder` falls back to the `test` set, through
+`test-support/src/content.rs#compiled`, which reads `$MORK_OUT/content/<set>`. The `test` set inherits the base
+set's statement, so at the shipped 128×96 `world::viewer` would open 1.92 times its chunks against its pinned 19.8 s
+(`.config/test-targets.txt`, 1.5 times its 13.2 s at 128×48). `scripts/test.sh` exports the selection itself, and
+`test-support/src/content.rs#compiled` reads the selected tree, so the suite keeps the `test` set and its workload,
+and no target moves. The effective view is tested: the world scenario's viewer reports its session view distance
+and coarse steps, and the suite's viewer asserts the measured statement's. Task 3's Evidence carries CI's
+`world::viewer` time against the 19.8 s. The shipped default stays covered: `scripts/content.sh` compiles and
+validates its tree in every suite run, and the offers and the pane (tasks 4 and 5) are tested in their modules on
+stated values.
 
-**Which joins the budget judges.** The owner's "first join and configured values" reads against the rejoin question
-it answered: the budget judges a player's arrival at the configured view, and not a rejoin the pane causes nor any
-join at a view the player picked. The measured scenarios run only at the configured view, so the judge needs no
-change: `join.strangers.stepping.slowest` and `join.known.stepping.slowest` (`server/tests/support/world.rs`, the
-crowd joining as strangers, then again as players the server knows) are both arrivals at the configured view and
-both stay held by `stepping.slowest`'s suffix (`tools/harness/src/trial/plan.rs#names`). The view trial's `join` at
-each rung is the trial's finding, which rungs join within 5 s, and not a standing budget: a trial reports its rungs
-and fails no main-line run.
+**The shipped default's evidence.** The view trial does not measure it: every rung is 48 m up and down with coarse
+steps at 3/8 and 3/4 (`content/sets/trial.ts#view`), so `trial-view-128` is 128×48 with steps at 48 and 96 m. Its
+figures come from `trial-view-128-up-96`, a set that states 128×96 with coarse from 72 and 96 m on the trial's
+viewpoint, run as `mise run deploy <unit> frame-unsynced trial-view-128-up-96` (task 3's Evidence). It states its
+own view, so the measured tree leaves it as it is and it repeats under any deploy.
 
-**Tests.** `tools/harness`: a bundle stamped with the shipped statement is refused for a measuring run, and not for a
-run that measures nothing nor for the view trial; the stamp names the statement. `tools/content/tests`: under the
-measured statement the base set's server and client have 128×48, coarse from 48 and 96 m, fog from 80 m, its
-`trial-view-*` sets keep their rungs, and a name with no statement fails the compile.
+**Which joins the budget judges.** The owner ruled that the join budget holds for the first join at the configured
+view. Of the join figures `tools/harness/trials.json` judges in the world scenario, `viewer.join_to_playable` is the
+configured viewer's first join; `join.strangers.stepping.slowest` and `join.known.stepping.slowest` are the crowd's
+two joins, which are neither at the configured view nor, the second, a first join (owner question below). The view
+trial's `join` at each rung is the trial's finding, which rungs join within 5 s, and not a standing budget: a trial
+reports its rungs and fails no main-line run.
+
+**Tests.** `tools/harness`: a bundle stamped with the shipped tree is refused for a measuring run under
+`MORK_DEPLOY_TARGET`, and not for a run that measures nothing nor for one without the marker, as an archive's on
+another machine; the stamp names the tree. `scripts/bundle-archive.sh` makes a bundle of the shipped tree while
+`scripts/deploy.sh`'s is of the measured one. `tools/content/tests`: under the measured statement the base and test
+sets' server and client have 128×48, coarse from 48 and 96 m, fog from 80 m, `trial-view-*` sets keep their own,
+and a name with no statement fails the compile. `test-support`: `compiled` reads the selected tree.
 
 ### Task 4: largest-view
 
@@ -406,11 +422,11 @@ and the session's, as view-once has them name the view distance.
   gains the `no_view_distance_fits` decline, its detail read in the server's log line as its worldgen case reads it,
   and counted. The scripted client sets its allowance directly, so no test fakes system memory.
 - The server tests' `server/tests/support/mod.rs#client_view_distance`, which `world.rs#viewer` and the world
-  scenario's `full8` use, takes the shipped default offer, as a player who picked nothing is sized under the ruling.
-  Their clients grow with task 3's default (15,925 to 30,625 chunks, 1.92 times, moving the suite's time and the
-  world's baselines), and by this design's sizing at the finest coarse option too: about 16.5k pages more, some
-  13 MB a session at 128×96 and about 100 MB over `full8`'s eight clients. The base server now sees 184×96, so its per-seat follow tables grow with it (Performance
-  surface), whatever the clients pick.
+  scenario's `full8` use, takes the content's default offer, as a player who picked nothing is sized under the ruling.
+  The suite and the measured scenarios read the measured tree (Task 3), whose statement offers exactly 128×48 with
+  one coarse option and whose server sees 128×48, so their workloads and baselines stay where they were pinned: a
+  figure that grows there is a regression, not this design's growth. The growth below is the shipped
+  configuration's alone.
 - Then a window UI shot: `tools/harness/src/run/window_ui.rs` gains a shot of the memory notice, taken against a
   client whose budget is short through a fixture set. A player-facing option for the budget would be a test hook the
   player could reach.
@@ -439,14 +455,16 @@ and the session's, as view-once has them name the view distance.
   Releasing a seat does not: `Sim::release` calls `Client::vacate` in the tick, which clears both position tables
   whole (`PosTable::clear`, `entries.fill(None)`), so a leave or a rejoin's release costs the tick in proportion to
   the tables, about 2.6 MB of writes a seat at 184×96 (131,072 entries of 20 bytes, `core/src/world/table.rs#Entry`),
-once per leave. The measured scenarios run their server at the
-  measured view (Task 3), so this is not on the reference machine's figures; the release is a figure the
-  `perf:` line names as a gap, for a backlog item to measure on a 184×96 server.
-- No frame run covers 184×96, nor 160×96: the frame budget is judged at the default, and the view trial's rungs stop
-  there. A player who picks farther plays outside what is measured, which the `perf:` line records as a gap, with a
-  trial rung at 184×96 as the backlog item that would close it.
-- Both the block and the store are measured on the smallest existing run that shows them: the view trial's join and
-  frame run at the default. The `perf:` line records what grows.
+  once per leave. The measured scenarios run their server at the measured view (Task 3), so neither the block nor
+  the release is on the reference machine's figures; the `perf:` line names them as a gap, for a backlog item to
+  measure on a 184×96 server.
+- The shipped default's own figures come from one named run, not from the view trial, whose rungs are all 48 m up
+  and down with coarse steps at 3/8 and 3/4 (`content/sets/trial.ts#view`): `trial-view-128-up-96`, a set that
+  states 128×96 with coarse from 72 and 96 m on the trial's viewpoint, run as `mise run deploy <unit> frame-unsynced
+  trial-view-128-up-96` (task 3's Evidence, 5.71 s join, 357 MB resident). As the set states its own view, the
+  measured tree leaves it as it is, so it repeats under any deploy. The block and the store at the default are read
+  there. No run covers 160×96 or 184×96: a player who picks farther plays outside what is measured, which the
+  `perf:` line records as a gap, with rungs like that set's as the backlog item that would close it.
 
 ### Task 5: view-settings
 
@@ -785,9 +803,12 @@ which merges after told's gate has closed on today's interest; a backlog item, p
 release on a 184×96 server (Task 4, Performance surface);
 the slice's criterion and B-B7RWPX6ZUJP6KEZQ already name 128×96, so neither changes.
 
-Nothing is open for the owner. "The settings it used before (128×48)" is read as the base set's one view statement
-as it was, server, clients, coarse steps and fog alike, as the files hold no other (Task 3). Its cost: the shipped
-server's 184×96 block and its seat release are on no reference-machine figure (Task 4, Performance surface).
+"The settings it used before (128×48)" is read as the base set's one view statement as it was, server, clients,
+coarse steps and fog alike, as the files hold no other (Task 3). Its cost: the shipped server's 184×96 block and its
+seat release are on no reference-machine figure (Task 4, Performance surface).
+
+Open for the owner: which joins the standing join budget judges in the world scenario (Task 3, "Which joins the
+budget judges"). Until the ruling, the judge is left as it is.
 
 Risks:
 - A rejoin on a full server can lose the seat in the gap; the visit then fails with the full server's line and Retry,
@@ -798,15 +819,16 @@ Risks:
 - 184×96 and 160×96 are outside every frame run; a player who picks them plays unmeasured until a trial rung covers
   them.
 - The default the owner plays, 128×96, is measured by no standing run: the measured runs judge 128×48. Its frame
-  figures are task 3's trial runs (gpu-terrain at 96 % of its budget on the base visit), and its join of 5.7 s is
-  past the budget, which no longer judges it.
-- A build host whose config lost `MORK_MEASURED_VIEW` ships bundles of the shipped view; their measuring runs are
-  refused on the target (Task 3), so the loss costs a run, not a wrong figure.
+  figures are task 3's runs (`trial-view-128-up-96`, and gpu-terrain at 96 % of its budget on the base visit before
+  the measured tree existed), and its join of 5.7 s is past the budget, which no longer judges it.
+- A deploy path that forgot the selection ships a bundle of the shipped view; its measuring runs are refused on the
+  reference machine (Task 3), so the slip costs a run, not a wrong figure.
 - The digest moves with the announcement and the new decline. Every older build declines the newer one, including the
   owner's client against a demo server built from another commit. That is expected, but the demo and the client must
   be built from the same commit.
-- The server's block grows with its view distance of 184×96, and the clients' sessions with task 3's default, so the
-  base set's memory baselines move, and the first main-line run after it is flagged until it is confirmed.
+- The shipped server's block grows with its view distance of 184×96 and the shipped clients' sessions with task 3's
+  default; the measured runs read the measured tree, so their memory baselines do not move with either, and a move
+  there is a regression to chase.
 - The `no_view_distance_fits` decline's words are a placeholder until the owner words it, with the other declines
   (`content/local/declines.ts`).
 - Whether a smaller choice should let chunks past it go at once, rather than keeping them as hysteresis, depends on
