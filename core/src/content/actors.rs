@@ -115,6 +115,22 @@ pub struct NavigationContent {
     pub rise_cost: u16,
     /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
     pub drop_cost: u16,
+    /// The distance, in metres, the pack aims to keep between pursuers, in `[MIN_SEPARATION_M,
+    /// MAX_SEPARATION_M]`. It is soft: actors still pass through one another, and a pursuer is pushed from another
+    /// from half as far again as this, the push falling from a whole at no distance to nothing there.
+    pub separation_m: f32,
+    /// How strongly the push weighs against the route's own direction, in `[0, MAX_SEPARATION_WEIGHT]`; zero
+    /// is no push. The push at this distance is a third of a whole, so a pursuer wishing to go on at full speed
+    /// against one neighbour dead ahead settles at this distance for a weight of three, nearer for less and
+    /// farther for more.
+    pub separation_weight: f32,
+    /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
+    /// in one bucket to pursuers × candidates reads a tick.
+    pub separation_candidates: u16,
+    /// How many route steps ahead of a one-lane passage a pursuer gives way, in `0..=MAX_SQUEEZE_CELLS`: from
+    /// that far, a pursuer the pack pushes moves by its wish alone, so the pack queues at a door and goes through
+    /// it in file instead of holding itself in a force balance. Zero gives way only in the passage's own cells.
+    pub squeeze_cells: u8,
 }
 
 /// A kind's idle wander: its slow pace, the pause range in its slack stance between legs, and how
@@ -198,12 +214,25 @@ impl Identified for ActorsContent {
             if let Some(HuntContent { give_up_s }) = hunt {
                 into.f32(*give_up_s);
             }
-            if let Some(NavigationContent { drop_limit_m, walk_cost, diagonal_cost, rise_cost, drop_cost }) = navigation
+            if let Some(NavigationContent {
+                drop_limit_m,
+                walk_cost,
+                diagonal_cost,
+                rise_cost,
+                drop_cost,
+                separation_m,
+                separation_weight,
+                separation_candidates,
+                squeeze_cells,
+            }) = navigation
             {
                 into.f32(*drop_limit_m);
-                for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost] {
+                for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost, separation_candidates] {
                     into.u32(u32::from(*cost));
                 }
+                into.f32(*separation_m);
+                into.f32(*separation_weight);
+                into.u32(u32::from(*squeeze_cells));
             }
             if let Some(HearingContent { range_scale }) = hearing {
                 into.f32(*range_scale);

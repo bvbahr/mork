@@ -643,6 +643,7 @@ impl Sim {
         }
         self.step_navigation(shared, tick);
         self.step_mobs(shared, tick);
+        self.publish_navigation(shared);
         let told = (!tick_first).then(|| Datagram::of(&Message::Tick { tick }));
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, told.as_ref());
@@ -651,7 +652,7 @@ impl Sim {
     }
 
     /// Gives the mobs that hold a target the routes they ask for, by the places they remember their targets at,
-    /// and publishes what navigation did, before the mobs step.
+    /// before the mobs step.
     #[allow(
         clippy::disallowed_methods,
         reason = "the stage's CPU is read for the stats alone: nothing the sim does depends on it"
@@ -666,7 +667,14 @@ impl Sim {
             Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
         });
         shared.stats.record_nav_cpu(thread_cpu::since(cpu_started));
-        shared.stats.publish_nav(navigation.stats());
+    }
+
+    /// Publishes what navigation did this tick, routing's and the pack's reads together: one snapshot a tick, after
+    /// the mobs have stepped, mobs or none.
+    fn publish_navigation(&self, shared: &Shared) {
+        if let Some(navigation) = &self.navigation {
+            shared.stats.publish_nav(navigation.stats());
+        }
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -676,6 +684,7 @@ impl Sim {
         if self.mobs.count() == 0 {
             return;
         }
+        self.gather_pack();
         for actor_idx in 0..self.actors.capacity() {
             let id = u16::try_from(actor_idx).expect("actor id fits");
             if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
@@ -684,6 +693,20 @@ impl Sim {
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
+    }
+
+    /// Gathers the pack of this tick: the navigating mobs that hold a target, where they stand as mob stepping
+    /// begins, so that what pushes a mob does not depend on the order the mobs step in.
+    fn gather_pack(&mut self) {
+        let Some(navigation) = self.navigation.as_mut() else { return };
+        navigation.gather_pack();
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            let Some((handle, actor)) = self.actors.occupant(id) else { continue };
+            if self.mobs.get(handle).is_some_and(|mob| mob.target.is_some()) {
+                navigation.join_pack(actor.kind, id, &actor.state.position);
+            }
+        }
     }
 
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
@@ -766,6 +789,9 @@ impl Sim {
         let chasing = mob.target.is_some();
         if chasing {
             shared.stats.mob_hunting();
+            if let Some(routes) = self.navigation.as_mut() {
+                intent = routes.separated(kind, handle.id, &state.position, intent);
+            }
         }
         if chasing
             && intent.forward > 0
@@ -1767,7 +1793,7 @@ fn routed(
     state: &ActorState,
 ) -> Option<MoveInput> {
     let routes = navigation.as_mut().filter(|routes| routes.navigates(kind))?;
-    match routes.heading(usize::from(id), &state.position, residency) {
+    match routes.heading(usize::from(id), kind, &state.position, residency) {
         Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, false, state.yaw)),
         Heading::Arrived | Heading::Lost => None,
     }
@@ -1804,6 +1830,9 @@ mod doorway;
 
 #[cfg(test)]
 mod hearing;
+
+#[cfg(test)]
+mod pack;
 
 #[cfg(test)]
 mod pursuit;

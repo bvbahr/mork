@@ -20,6 +20,25 @@ pub const MAX_DROP_LIMIT_M: f32 = 4.0;
 /// within the integers it adds up in.
 pub const MAX_EDGE_COST: u16 = 1000;
 
+/// The farthest apart, in metres, any kind may ask its pursuers to keep: a bound of the mechanism, which keeps the
+/// grid of a pack's positions to a bucket and its neighbours.
+pub const MAX_SEPARATION_M: f32 = 4.0;
+
+/// The nearest, in metres, any kind may ask its pursuers to keep: a bound of the mechanism, which keeps a pack's
+/// grid cells, a push's reach over this, within the integers they are counted in at the world's farthest chunk.
+pub const MIN_SEPARATION_M: f32 = 0.05;
+
+/// The strongest any kind's push may weigh against its route: a bound of the mechanism.
+pub const MAX_SEPARATION_WEIGHT: f32 = 8.0;
+
+/// The most other pursuers any kind may read a tick: a bound of the mechanism, which keeps a pack's cost to
+/// pursuers × candidates.
+pub const MAX_SEPARATION_CANDIDATES: u16 = 64;
+
+/// The most route steps any kind may look ahead for a one-lane passage to give way at: a bound of the mechanism,
+/// which keeps a pursuer's look-ahead to this many descents of its field a tick.
+pub const MAX_SQUEEZE_CELLS: u8 = 8;
+
 /// The farthest from home any kind may wander, in metres: a bound of the mechanism.
 pub const MAX_WANDER_RADIUS_M: f32 = 64.0;
 

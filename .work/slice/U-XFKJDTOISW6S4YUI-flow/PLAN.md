@@ -373,15 +373,112 @@ with the figures as its own step (an incremental graph rebuild, not planned here
   text and their open findings (owner, drive-calls/2026-12-17-flow-regions, slice-5), to ship with their first
   consumer there (horde PLAN.md, section 5, "Carried from flow").
 
-- [ ] 4b. **The pack and the course.**
-  - Separation with its grid and candidate cap.
-  - The demo course gains a staircase of whole blocks and a pack of eight zombie_1.
+- [x] 4b. **The pack and the course.** Played: as described, clean and impaired (play/demo-pack, 2026-12-18).
+  - Separation with its grid and candidate cap (built).
+  - The demo course gains a staircase of whole blocks and a pack of eight zombie_1. Content places mobs and no
+    blocks, so the pack is the `demo-pack` set and the staircase is the player's to build (README) (built).
   - Tests:
     - Arena: eight navigators over the wall course; every member arrives within the bound. Separation is judged over
       the window from the start tick to the last arrival, per pair, over the ticks both pursue;
     - a pack in one bucket reads at most mobs × candidates;
     - the allocation test with the pack;
     - the world scenario's hunt phases with navigators separating.
+  - **The squeeze** (DESIGN.md, Squeeze at a narrow passage), built in this order, each task with its tests and in its
+    own commit; citations are at 7ec72f1e. The Arena course (task 5) is judged by the criterion's proposed wording
+    (STATE.md, Next) and stays ignored until the owner rules on it.
+    1. *Narrow cells.* `Cell::narrow`: none of the mask's diagonal bits (from `STRAIGHT` on) and not all of its
+       straight ones (`server/src/nav/graph.rs:41-60`; `server/src/nav.rs:52-58`; a diagonal needs both straights
+       round it, `graph.rs:358`, and no sample lifting past the step, `graph.rs:378-382`). Module test in `nav/tests`
+       on 1a's proof fixtures (`nav/tests/proof.rs:167-200`, a wall one voxel thick at x = 15): the two-voxel doorway
+       has exactly two narrow cells, on its lane at the corners x = 15 and 16 whose footprints take the wall's
+       column, and none elsewhere; the one- and three-voxel doorways, the floor, the pillar and the inside corner
+       have none. New fixtures: a corridor two voxels wide between two walls, narrow along its whole length; the
+       diagonal zigzag, a flat strip of clear columns with -1 <= x - z <= 2 walled on both sides, whose cells
+       (anchors at x - z = 0 and 1) are each narrow, though each keeps a straight exit on each axis; the double lift
+       (`proof.rs:371-385`, a block at (11, 10) and a stack of two at (11, 11) about the corner (10, 10)), whose cell
+       loses one diagonal and is not narrow; and that fixture mirrored about the corner, a block in each of the four
+       straight neighbour columns beyond the footprint and a stack of two in each of the four diagonal ones, whose
+       cell is asserted first to keep all four straight edges and lose all four diagonals, then not narrow (the
+       stepped basin, DESIGN.md). The staircases of `proof.rs:290-307` have their narrow cells listed in the test's
+       output and in Evidence.
+    2. *Content.* `squeeze_cells: u8` in `NavigationContent` (`core/src/content/actors.rs:121-129`), into the
+       identity bytes beside the other navigation values (`actors.rs:219-229`), bounded at load by
+       `MAX_SQUEEZE_CELLS` = 8 beside `MAX_SEPARATION_CANDIDATES` (`core/src/content/actors/validate.rs:69-81`),
+       0 allowed (only a narrow cell itself gives way); the TypeScript type. Every literal of the navigation entry
+       gains it, at 2: zombie_1's (`content/packs/mork.bestiary.ts:59-68`), the test kinds' own `navigation`
+       constant (`content/packs/mork.test.ts:59-68`, which the deaf navigator and the navigator take as it is and the
+       unseparated navigator spreads with its weight set to 0, `mork.test.ts:135-143`, so the one constant covers
+       all three), and both Rust literals of `NavigationContent` in `server/src/nav/tests/separation.rs`, the
+       `spacing()` fixture (:14-25) and the overflow test's own at the content's least spacing (:115-126). The shipped
+       and the tested settings stay equal: the sweep (task 6) changes them together or not at all. Tests: the bound
+       accepted, one over refused, naming the kind; the identity test's structural sources where they list the
+       navigation values.
+    3. *The look-ahead.* One descent function, the neighbour a cell's field falls to along an edge the graph has,
+       taken out of `Routes::read_heading` (`server/src/nav/routes.rs:493-542`) and used by it and by a look-ahead
+       that reads the pursuer's own cell and follows the descent for up to `squeeze_cells` cells more, true at the
+       first narrow cell. `Routes::heading` (`routes.rs:485`) is given the mob's kind, as `separated` is, and writes
+       the tick into a new `Pursuer` stamp (`routes.rs:170-197`) when the look-ahead is true; `routed`
+       (`server/src/sim.rs:1788-1800`) passes the kind. A `#[cfg(test)]` accessor beside `cost_at` (`routes.rs:395`)
+       answers whether a pursuer's bound stamp is the current tick. Module test over the two-voxel doorway fixture with a
+       field built to a goal beyond the wall (`nav/tests/fields.rs`'s helpers): from the cells two before the lane's
+       first narrow cell the look-ahead is true at 2 and false at 1, on a narrow cell true at 0, and from the first
+       cell past the last narrow cell false at every lead up to `MAX_SQUEEZE_CELLS`; the same answers on a rerun.
+    4. *Giving way.* `Routes::separated` (`routes.rs:273-282`) computes the push as now (`Crowd::push`,
+       `server/src/nav/separation.rs:132-168`, reads counted); if the pursuer's stamp is the current tick and the
+       push is not nothing, it returns the wish unchanged, writes the tick into the pursuer's spared stamp (DESIGN.md,
+       State) and counts one in `NavStats::separation_spared`, beside
+       `separation_candidates` (`server/src/stats.rs:85-87`, its line at `stats.rs:304-321`), and the world scenario
+       reports it per tick beside `separation_candidates_per_tick` (`server/tests/support/world.rs:1474-1475`).
+       Module test, a `Routes` over the doorway fixture or the narrowest seam that holds it: a congested pursuer's
+       move is its wish and counts, one bound for the passage with no one in reach counts nothing, one not bound is
+       pushed as `joined` gives; reads stay at most pursuers × candidates. A `#[cfg(test)]` accessor answers, for a
+       pursuer, whether its spared stamp is the current tick and, if so, the crowd's place it was pushed from
+       (`separation.rs:66`, `Crowd::places`, kept until the next gathering).
+    5. *The Arena course* (`server/src/sim/pack.rs`), by the proposed criterion (STATE.md, Next):
+       - the cluster's pitch is the content's `separation_m` (`pack.rs:37`, now 0.4 m), its columns where they are
+         (from 8 voxels west of the wall, `pack.rs:42,130`, which is as far as the arena's 33-voxel floor reaches,
+         `sim.rs:2845-2853`, from a boundary up to 8 voxels off its centre, `pursuit.rs:56-59`), and its rows moved
+         aside from the player's line to z = -2.0 and -1.5 m (now 0 and 0.4, `pack.rs:133-135`), away from the gap,
+         so no member starts in the door zone and each walks at least 1.75 m across before it can enter it. The
+         cluster's middle moves, and L with it (`pack.rs:143-155`), so the bound is recomputed by `route_m` from the
+         new middle and printed: about 189 ticks by hand (L about 8.6 m), against 168 for the old start, which is
+         not carried over;
+       - the door zone, a box of test constants from the walls (`route_m`'s faces and lane, `pack.rs:114-122`):
+         centres from 2.0 m before the wall's west face to one voxel past its east face, and within 2.0 m of the
+         lane's line (the gap's middle) in z. 2.0 m is the squeeze's per-axis reach at the sweep's widest
+         `squeeze_cells`, 3 (DESIGN.md, Where it reaches), and holds the queue the attempt saw, 0.3 to 1.0 m behind
+         the pair flush to the wall (STATE.md, Evidence, squeeze); the far edge holds a body on the passage's last
+         narrow cell. Relative to the east wall column's middle, x from -2.75 to 0.75 m and z from 0.25 to 4.25 m;
+       - spacing, by the end-of-tick places, as the course samples them after `step_tick` (`pack.rs:169-192`): a
+         pair's tick is counted only when both pursue and neither stands in the door zone; the course also counts,
+         unasserted, the ticks under `adopt-strict`'s rule (exempt only while both stand in it) and prints that share
+         beside the asserted one, so the sheet's two adopt options are told apart by a measurement; the spread check
+         counts the ticks after both members have left the door zone east, to the window's end;
+       - the give-way, by the start-of-tick places: each tick, each member whose spared stamp is current (task 4's
+         accessor) gave way, and the place its push was read from is in the door zone; the members that gave way that
+         tick sum to the tick's rise in `separation_spared`, so the observation and the counter agree; and,
+         separately, every member whose bound stamp is current stood (by its crowd place) in the door zone.
+       - Asserted: every member within the recomputed bound; the counted share and the spread share each at most
+         0.10; every pair counted on at least 10 ticks (a metre's walk at 3 m/s and 30 Hz) before either member
+         first enters the door zone, so the approach is checked for every pair, and on at least one tick of the
+         spread; both confinements and the reconciliation; at least one give-way over the course (the squeeze ran);
+         reads within pursuers × candidates; the same arrival ticks and shares on a second run. Printed: arrivals
+         and the bound, both worst pairs, the strict rule's share, each pair's ticks before the zone, the share of
+         pair-ticks the door zone exempted, the give-ways.
+       - The controls: the unpushed pack, started at the same pitch, is required to exceed 0.10 on the counted ticks
+         and to read nobody (asserted: a required result, not yet measured; should it not, the exemption and not the
+         push would be what passes, and the course is reported, not shipped); the steerer pack stalls.
+       - Unignore once the owner has ruled; until then the test runs ignored and its figures go in Evidence.
+    6. *Robustness*, a sweep not committed, in Evidence: the grid `squeeze_cells` 1, 2, 3 by `separation_weight` 3,
+       4, 5, 6, every cell of it run, each row the last arrival against the bound, both worst shares, the exempt
+       share, and both confinements held or not; a setting passes when the course's every assertion holds. A
+       setting's neighbours are the settings one step from it along each axis of the grid, so an interior setting
+       has four. The shipped setting (2, 4) is interior; it ships only if it passes and all four neighbours pass. A
+       setting on the grid's edge, or with a failing neighbour, is reported, not shipped; another interior setting
+       whose four neighbours all pass may be proposed in its place, changing zombie_1, the test kinds and the Rust
+       fixture together (task 2).
+    7. *Docs.* The module docs of `separation.rs` and `pack.rs`, and the README's `demo-pack` entry where it says
+       how the pack behaves at a door.
   - Evidence: the tests; one `mise run deploy U-XFKJDTOISW6S4YUI scenario-world` (perf); the owner plays the course on
     the clean and impaired demo servers.
 

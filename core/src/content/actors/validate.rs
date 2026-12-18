@@ -1,6 +1,7 @@
 use super::{
     ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST,
-    MAX_SIGHT_METRES, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
+    MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS,
+    MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
     SightContent, WANDER_ARRIVAL_M, WanderContent,
 };
 use crate::content::{
@@ -64,7 +65,21 @@ impl NavigationContent {
         between("walk_cost", self.walk_cost, 1, MAX_EDGE_COST)?;
         between("diagonal_cost", self.diagonal_cost, 1, MAX_EDGE_COST)?;
         between("rise_cost", self.rise_cost, 0, MAX_EDGE_COST)?;
-        between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)
+        between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)?;
+        if !(self.separation_m.is_finite() && (MIN_SEPARATION_M..=MAX_SEPARATION_M).contains(&self.separation_m)) {
+            return Err(format!(
+                "separation_m {} is outside [{MIN_SEPARATION_M}, {MAX_SEPARATION_M}]",
+                self.separation_m
+            ));
+        }
+        if !(self.separation_weight.is_finite() && (0.0..=MAX_SEPARATION_WEIGHT).contains(&self.separation_weight)) {
+            return Err(format!(
+                "separation_weight {} is outside [0, {MAX_SEPARATION_WEIGHT}]",
+                self.separation_weight
+            ));
+        }
+        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)?;
+        between("squeeze_cells", self.squeeze_cells, 0, MAX_SQUEEZE_CELLS)
     }
 }
 

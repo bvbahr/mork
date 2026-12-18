@@ -276,8 +276,14 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.wander, None);
     assert_eq!(
         test.actors().hunting_kind(),
-        Err(vec!["mork.test:deaf_navigator", "mork.test:hunter", "mork.test:navigator", "mork.test:steerer"]),
-        "the test set's courses run on a navigator, a deaf one and a steerer beside its hunter"
+        Err(vec![
+            "mork.test:deaf_navigator",
+            "mork.test:hunter",
+            "mork.test:navigator",
+            "mork.test:steerer",
+            "mork.test:unseparated_navigator"
+        ]),
+        "the test set's courses run on a navigator, a deaf one, an unseparated one and a steerer beside its hunter"
     );
     assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
     assert_eq!(test.actors().all_round_hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
@@ -423,7 +429,11 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
             .to_string(),
         )
     };
-    let fine = serde_json::json!({ "drop_limit_m": 1.5, "walk_cost": 10, "diagonal_cost": 14, "rise_cost": 6, "drop_cost": 2 });
+    let fine = serde_json::json!({
+        "drop_limit_m": 1.5, "walk_cost": 10, "diagonal_cost": 14, "rise_cost": 6, "drop_cost": 2,
+        "separation_m": 0.5, "separation_weight": 1.0, "separation_candidates": 8,
+        "squeeze_cells": 2,
+    });
     assert!(kind(fine.clone(), true).is_ok());
     assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("navigation requires hunt")));
     let bad = |name: &str, value: serde_json::Value| {
@@ -439,10 +449,29 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
         ("walk_cost", serde_json::json!(MAX_EDGE_COST + 1)),
         ("rise_cost", serde_json::json!(MAX_EDGE_COST + 1)),
         ("drop_cost", serde_json::json!(MAX_EDGE_COST + 1)),
+        ("separation_m", serde_json::json!(0.0)),
+        ("separation_m", serde_json::json!(MIN_SEPARATION_M / 2.0)),
+        ("separation_m", serde_json::json!(MAX_SEPARATION_M + 0.5)),
+        ("separation_weight", serde_json::json!(-0.5)),
+        ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT + 0.5)),
+        ("separation_candidates", serde_json::json!(0)),
+        ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES + 1)),
+        ("squeeze_cells", serde_json::json!(MAX_SQUEEZE_CELLS + 1)),
     ] {
         assert!(bad(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
     }
+    for allowed in [0, MAX_SQUEEZE_CELLS] {
+        assert!(bad("squeeze_cells", serde_json::json!(allowed)).is_ok(), "{allowed} cells of look-ahead are allowed");
+    }
+    assert!(
+        bad("squeeze_cells", serde_json::json!(MAX_SQUEEZE_CELLS + 1)).is_err_and(|why| why.contains("t:mob")),
+        "a refusal names the kind"
+    );
     assert!(bad("rise_cost", serde_json::json!(0)).is_ok(), "a rise may cost nothing more");
+    assert!(bad("separation_weight", serde_json::json!(0.0)).is_ok(), "a pursuer may be left unpushed");
+    for edge in [MIN_SEPARATION_M, MAX_SEPARATION_M] {
+        assert!(bad("separation_m", serde_json::json!(edge)).is_ok(), "the spacing {edge} m is on the bound");
+    }
     assert!(bad("drop_limit_m", serde_json::json!(0.0)).is_ok(), "a body may be kept from dropping at all");
     let mut unknown = fine;
     unknown["jump_cost"] = serde_json::json!(3);

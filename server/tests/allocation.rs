@@ -600,11 +600,13 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
     let (kind, mut retries, mut crowd) = (support::hunting_kind(), 0, Vec::new());
     let raised_at = server.stats().nav.tick;
     for place in 0..PLACES {
-        let (x, z) = (mx + 3 + place % 8 * 2, mz - 8 + place / 8 * 2);
+        // A voxel apart, half a metre: within the push of their kind, so that the pack has neighbours to read. They
+        // face west, to the players, as a kind that sees ahead only needs to pursue them.
+        let (x, z) = (mx + 3 + place % 8, mz - 4 + place / 8);
         let spawned = support::world::spawn_through_the_hold(
             held_ticks,
             &mut retries,
-            || server.spawn_mob(kind, x, z, 0.0),
+            || server.spawn_mob(kind, x, z, -90.0),
             || pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default())),
         );
         match spawned {
@@ -656,6 +658,24 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         before.nav,
         after.nav
     );
+    // The crowd is a pack: its pursuers join the separation grid every tick of the counted window, and read at
+    // most the content's candidates each, and some, as they stand half a metre from one another. (How many they
+    // read is `sim::pack`'s course; here only that the reads happen, under the allocator, and stay bounded.)
+    let candidates = support::shared()
+        .actors()
+        .kinds
+        .values()
+        .filter_map(|kind| kind.navigation.as_ref())
+        .map(|navigation| u64::from(navigation.separation_candidates))
+        .max()
+        .expect("a navigating kind");
+    let read = after.nav.separation_candidates - before.nav.separation_candidates;
+    let bound = crowd.len() as u64 * candidates * elapsed;
+    assert!(
+        (1..=bound).contains(&read),
+        "the crowd read {read} candidates over {elapsed} ticks, at least one and at most {bound}"
+    );
+    assert!(after.mobs_hunting > before.mobs_hunting, "the crowd was not pursuing across the window");
     for mob in crowd {
         server.despawn_mob(mob).expect("a crowd mob despawns");
     }

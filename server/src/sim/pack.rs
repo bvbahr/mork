@@ -1,0 +1,456 @@
+//! The pack (slice/flow, step 4b): eight navigators go round the wall course of `sim::pursuit` to one player, each
+//! arriving within the course's bound, and keep from standing on one another by soft separation (call 9) everywhere
+//! but at the door, where spacing gives way (DESIGN.md, Squeeze at a narrow passage).
+//!
+//! The course is `sim::pursuit`'s wall across a chunk boundary, with its two-voxel doorway (`GAP`, the one of
+//! `a_navigator_goes_through_a_doorway_two_voxels_wide...`), at its quick budget, which isolates the routing from
+//! the first route's latency (`sim::doorway` stages that). The pack starts as a cluster of two rows of four, the
+//! content's minimum apart, eight voxels west of the wall and aside from the player's line, out of the door zone,
+//! each remembering the player eight voxels east of it: the doorway is off the line, so the pack must go to it.
+//! Two controls of the same pack show what the push does: a kind that is not pushed stays as close as it began,
+//! and a steerer stalls at the wall.
+//!
+//! The bound is the courses' (PLAN.md, Courses): 1.5 × L / `walk_speed` + 2 s from the start tick. L is the
+//! shortest walkable route from the cluster's middle to within reach of the player, by hand and from the body and
+//! the walls alone, never from navigation: a body of radius r passes a doorway only with its centre r from each
+//! jamb, so through a doorway of two voxels (one metre) and a radius of 0.35 m only on a lane of centres 0.3 m
+//! wide. The route is the taut string round the corners of the lower jamb's wall grown by r: from the cluster's
+//! middle to the lane's lower edge at the wall's west face less r, along that edge to the wall's east face plus r,
+//! and on to the player's place, less the reach it stops at (`route_m`).
+//!
+//! The door zone is a box fixed in metres from the walls before the run (`Zone`), never read from navigation. Over
+//! the window from the start tick to the last arrival, for each pair, over the ticks both pursue and neither stands
+//! in the zone (end-of-tick places), the two centres are nearer than the content's minimum on at most a tenth of
+//! them; so they are over the ticks after both have left the zone beyond the wall; and every pair is counted on
+//! at least ten ticks before either first enters it. Spacing gives way only at the door: each tick, a member whose
+//! push was left out was pushed from a place in the zone (the place the crowd read it at, as the tick's mobs began
+//! to step), and so was every member bound for the passage; the members that gave way sum to the counter's rise.
+use mork_core::world::coords::VOXEL_METRES;
+
+use crate::block::test_shared;
+
+use super::pursuit::{NAVIGATOR, QUICK, STEERER, boundary_offset, remember_at, standing_voxel, wall_with_a_gap};
+use super::tests::*;
+use super::*;
+
+/// The control: the navigator with no push.
+const UNSEPARATED: &str = "mork.test:unseparated_navigator";
+const PACK: usize = 8;
+/// The cluster's columns, its rows' places south of the player's line (aside from the door, so that no member starts
+/// in the zone and each walks at least 1.75 m across before it can enter it), and its pitch, the content's minimum.
+const COLUMNS: usize = 4;
+const ROWS_M: [f32; 2] = [-2.0, -1.5];
+/// The wall's gap, in voxels of z, and how far, in voxels, either side of the wall the cluster and the player
+/// stand: as far as the arena's floor reaches from a wall on the chunk boundary nearest its centre. The gap is
+/// the two-voxel doorway of `sim::pursuit`, off the line from the cluster to the player.
+const GAP: std::ops::RangeInclusive<i32> = 4..=5;
+const WEST_VOXELS: i32 = 8;
+const EAST_VOXELS: i32 = 8;
+/// The share of a pair's ticks it may be nearer than the minimum.
+const MOST_CLOSE: f32 = 0.10;
+/// The fewest ticks a pair is counted on before either member first enters the door zone: a metre's walk.
+const LEAST_APPROACH: u32 = 10;
+/// The squeeze's reach per axis at the sweep's widest `squeeze_cells`, 3: (3 + 1) × 0.5 m. The zone is this far
+/// before the wall and from the lane's line, and holds the queue the bounded attempt saw (STATE.md, Evidence).
+const ZONE_REACH_M: f32 = 2.0;
+/// The ticks a course runs at most: well past its bound.
+const LIMIT_TICKS: u64 = 400;
+
+fn voxels(count: i32) -> f32 {
+    f32::from(i16::try_from(count).expect("a few voxels"))
+}
+
+fn ticks_f(ticks: u32) -> f32 {
+    f32::from(u16::try_from(ticks).expect("a few ticks"))
+}
+
+/// The door zone: a box of centres, in metres east and south of the wall's east column's middle, fixed from the
+/// walls: from `ZONE_REACH_M` before the wall's west face to one voxel past its east face, and within
+/// `ZONE_REACH_M` of the lane's line, the gap's middle.
+#[derive(Clone, Copy, Debug)]
+struct Zone {
+    east: [f32; 2],
+    south: [f32; 2],
+}
+
+impl Zone {
+    fn of(gap: &std::ops::RangeInclusive<i32>) -> Self {
+        // The wall's columns are one before the east column and it: the west face is a voxel and a half before the
+        // east column's middle, the east face half a voxel past it.
+        let (west_face, east_face) = (-1.5 * VOXEL_METRES, 0.5 * VOXEL_METRES);
+        let lane = f32::midpoint(voxels(*gap.start()), voxels(*gap.end())) * VOXEL_METRES;
+        Self {
+            east: [west_face - ZONE_REACH_M, east_face + VOXEL_METRES],
+            south: [lane - ZONE_REACH_M, lane + ZONE_REACH_M],
+        }
+    }
+
+    fn holds(&self, [east, south]: [f32; 2]) -> bool {
+        (self.east[0]..=self.east[1]).contains(&east) && (self.south[0]..=self.south[1]).contains(&south)
+    }
+
+    /// Whether `east` is past the zone's far edge: out of it for good.
+    fn past(&self, [east, _]: [f32; 2]) -> bool {
+        east > self.east[1]
+    }
+}
+
+/// Where `here` is, in metres east and south of the wall's east column's middle.
+fn relative(here: &MorkPosition, wall: &MorkPosition) -> [f32; 2] {
+    let [east, _, south] = wall.to(here);
+    [east, south]
+}
+
+/// For each pair, the ticks it was counted over, and those of them nearer than the minimum.
+#[derive(Debug, Default, PartialEq)]
+struct Pairs {
+    counted: [[u32; PACK]; PACK],
+    close: [[u32; PACK]; PACK],
+}
+
+impl Pairs {
+    fn count(&mut self, [a, b]: [usize; 2], close: bool) {
+        self.counted[a][b] += 1;
+        self.close[a][b] += u32::from(close);
+    }
+
+    /// The largest share of a pair's counted ticks spent nearer than the minimum, and the pair.
+    fn worst(&self) -> (f32, [usize; 2]) {
+        let mut worst = (0.0, [0, 0]);
+        for a in 0..PACK {
+            for b in a + 1..PACK {
+                let share = ticks_f(self.close[a][b]) / ticks_f(self.counted[a][b].max(1));
+                if share > worst.0 {
+                    worst = (share, [a, b]);
+                }
+            }
+        }
+        worst
+    }
+
+    /// The fewest ticks any pair was counted over.
+    fn fewest(&self) -> u32 {
+        (0..PACK).flat_map(|a| (a + 1..PACK).map(move |b| self.counted[a][b])).min().unwrap_or(0)
+    }
+}
+
+/// What a course came to.
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    /// The tick each member first came within reach of the player, counted from the start tick.
+    arrived: [Option<u64>; PACK],
+    /// The ticks of the window, from the start to the last arrival (or the course's end).
+    window: u64,
+    /// The pairs over the ticks both pursue and neither is in the door zone (asserted); over those that both
+    /// pursue and not both are in it (what `adopt-strict` would count, printed); before either first enters it;
+    /// and after both have left it beyond the wall.
+    counted: Pairs,
+    strict: Pairs,
+    approach: Pairs,
+    spread: Pairs,
+    /// Pair-ticks both pursued, and those of them the zone exempted from the asserted count.
+    pursued: u32,
+    exempted: u32,
+    /// Member-ticks a push was left out, the ones of them pushed from outside the zone, member-ticks bound for the
+    /// passage from outside it, and ticks the members that gave way did not sum to the counter's rise.
+    gave_way: u32,
+    gave_way_outside: Vec<(u64, usize)>,
+    bound_outside: Vec<(u64, usize)>,
+    unreconciled: Vec<u64>,
+    /// The most candidates read in one tick, and the bound on them, pursuers × the content's candidates.
+    most_reads: u64,
+    reads_bound: u64,
+    /// The tick bound of arrival, from the hand-measured route.
+    bound: f32,
+}
+
+impl Outcome {
+    /// Notes the tick's give-ways and bound members and where from, as the crowd read them as the mobs began to
+    /// step; returns how many gave way.
+    fn observe_door(
+        &mut self,
+        arena: &Arena,
+        mobs: &[ActorHandle],
+        (zone, wall): (&Zone, &MorkPosition),
+        tick: u64,
+    ) -> u32 {
+        let routes = arena.sim.navigation.as_ref().expect("navigation");
+        let mut gave_way = 0;
+        for (member, &mob) in mobs.iter().enumerate() {
+            let id = usize::from(mob.id);
+            if let Some(from) = routes.spared_from(id) {
+                gave_way += 1;
+                if !zone.holds(relative(&from, wall)) {
+                    self.gave_way_outside.push((tick, member));
+                }
+            }
+            if let Some(from) = routes.bound_from(id)
+                && !zone.holds(relative(&from, wall))
+            {
+                self.bound_outside.push((tick, member));
+            }
+        }
+        self.gave_way += gave_way;
+        gave_way
+    }
+}
+
+fn distance(from: &MorkPosition, to: &MorkPosition) -> f32 {
+    let [dx, dy, dz] = from.to(to);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// L of the module's docs, in metres: the shortest walkable route from `from` (metres east and south of the
+/// arena's centre) to `goal`, less the `reach` it stops at, round the lower jamb's corners grown by `radius`.
+fn route_m(from: [f32; 2], goal: [f32; 2], at: i32, radius: f32, reach: f32) -> f32 {
+    // The wall's columns are `at - 1` and `at`, a voxel's middle its number: its faces are half a voxel beyond.
+    let (west_face, east_face) = ((voxels(at) - 1.5) * VOXEL_METRES, (voxels(at) + 0.5) * VOXEL_METRES);
+    // The gap's first voxel, its low face half a voxel before its number, is the lower jamb.
+    let lane_edge = (voxels(*GAP.start()) - 0.5) * VOXEL_METRES + radius;
+    let (enter, leave) = ([west_face - radius, lane_edge], [east_face + radius, lane_edge]);
+    let between = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    between(from, enter) + between(enter, leave) + between(leave, goal) - reach
+}
+
+fn course(kind: &str) -> Outcome {
+    let mut arena = Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(QUICK));
+    let at = boundary_offset(&arena);
+    let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, 0.0);
+    arena.settle();
+    wall_with_a_gap(&mut arena, at, GAP);
+    // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
+    let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
+    let navigation = arena.shared.options.hunt_table.navigation(navigator).expect("a navigator");
+    let pitch = navigation.separation_m;
+    let west = voxels(at - WEST_VOXELS) * VOXEL_METRES;
+    let column_x = |column: usize| west + f32::from(u8::try_from(column).expect("a few columns")) * pitch;
+    let mobs: Vec<ActorHandle> =
+        (0..PACK).map(|n| arena.add_mob(kind, column_x(n % COLUMNS), ROWS_M[n / COLUMNS])).collect();
+    let mut place = None;
+    for &mob in &mobs {
+        place = Some(remember_at(&mut arena, mob, player, [at + EAST_VOXELS, 1, 0]));
+    }
+    let place = place.expect("a pack");
+    let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
+    let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
+    let middle = [f32::midpoint(column_x(0), column_x(COLUMNS - 1)), f32::midpoint(ROWS_M[0], ROWS_M[1])];
+    let goal_x = voxels(at + EAST_VOXELS) * VOXEL_METRES;
+    let route = route_m(middle, [goal_x, 0.0], at, habitus.radius, habitus.reach);
+    let tick_hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
+    let bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
+    let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), Zone::of(&GAP));
+    let mut outcome = Outcome {
+        arrived: [None; PACK],
+        window: 0,
+        counted: Pairs::default(),
+        strict: Pairs::default(),
+        approach: Pairs::default(),
+        spread: Pairs::default(),
+        pursued: 0,
+        exempted: 0,
+        gave_way: 0,
+        gave_way_outside: Vec::new(),
+        bound_outside: Vec::new(),
+        unreconciled: Vec::new(),
+        most_reads: 0,
+        reads_bound: PACK as u64 * u64::from(navigation.separation_candidates),
+        bound,
+    };
+    let (mut entered, mut left) = ([false; PACK], [false; PACK]);
+    let mut stats = arena.stats().nav;
+    for tick in 1..=LIMIT_TICKS {
+        arena.step_tick();
+        let now = arena.stats().nav;
+        outcome.most_reads = outcome.most_reads.max(now.separation_candidates - stats.separation_candidates);
+        // What the tick's give-ways and bound pursuers were, from the places the crowd read them at as the mobs
+        // began to step.
+        let gave_way = outcome.observe_door(&arena, &mobs, (&zone, &wall), tick);
+        if now.separation_spared - stats.separation_spared != u64::from(gave_way) {
+            outcome.unreconciled.push(tick);
+        }
+        stats = now;
+        // Spacing, by the places the tick ended at.
+        let places: Vec<_> = mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
+        let pursuing: Vec<_> = mobs.iter().map(|&mob| arena.sim.mobs.get(mob).expect("mob").target.is_some()).collect();
+        let at_the_door: Vec<_> = places.iter().map(|here| zone.holds(relative(here, &wall))).collect();
+        for (member, here) in places.iter().enumerate() {
+            left[member] |= zone.past(relative(here, &wall));
+        }
+        for (a, here) in places.iter().enumerate() {
+            if outcome.arrived[a].is_none() && distance(here, &place) <= habitus.reach {
+                outcome.arrived[a] = Some(tick);
+            }
+            for b in a + 1..PACK {
+                if !(pursuing[a] && pursuing[b]) {
+                    continue;
+                }
+                let close = distance(here, &places[b]) < navigation.separation_m;
+                outcome.pursued += 1;
+                if !(at_the_door[a] && at_the_door[b]) {
+                    outcome.strict.count([a, b], close);
+                }
+                if at_the_door[a] || at_the_door[b] {
+                    outcome.exempted += 1;
+                    continue;
+                }
+                outcome.counted.count([a, b], close);
+                if !entered[a] && !entered[b] {
+                    outcome.approach.count([a, b], close);
+                }
+                if left[a] && left[b] {
+                    outcome.spread.count([a, b], close);
+                }
+            }
+        }
+        for (member, door) in at_the_door.iter().enumerate() {
+            entered[member] |= door;
+        }
+        outcome.window = tick;
+        if outcome.arrived.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    outcome
+}
+
+/// Whether the zone exempted `outcome`'s pair-ticks: their share of the ticks both pursued.
+fn exempted_share(outcome: &Outcome) -> f32 {
+    f32::from(u16::try_from(outcome.exempted).expect("a few"))
+        / f32::from(u16::try_from(outcome.pursued.max(1)).expect("a few"))
+}
+
+#[test]
+fn a_pack_of_eight_goes_round_a_wall_to_one_player_each_within_the_bound_and_spaces_itself_but_at_the_door() {
+    let pack = course(NAVIGATOR);
+    let ((share, pair), (spread, spread_pair), (strict, strict_pair)) =
+        (pack.counted.worst(), pack.spread.worst(), pack.strict.worst());
+    println!(
+        "pack: arrived {:?}, window {} ticks, bound {:.1}; worst pair {pair:?} nearer than the minimum on {share:.3} \
+         of its counted ticks (at most {MOST_CLOSE}); after the door worst pair {spread_pair:?} on {spread:.3} of at \
+         least {} ticks; the strict rule's worst pair {strict_pair:?} on {strict:.3}; the zone exempted {:.3} of the \
+         pair-ticks; ticks before the zone, per pair {:?}; give-ways {}; most reads in a tick {} (at most {})",
+        pack.arrived,
+        pack.window,
+        pack.bound,
+        pack.spread.fewest(),
+        exempted_share(&pack),
+        pack.approach.counted,
+        pack.gave_way,
+        pack.most_reads,
+        pack.reads_bound
+    );
+    for (member, arrived) in pack.arrived.iter().enumerate() {
+        let arrived = arrived.unwrap_or_else(|| panic!("member {member} arrives within {LIMIT_TICKS} ticks"));
+        let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
+        assert!(ticks <= pack.bound, "member {member} arrived at tick {arrived}, bound {:.0}", pack.bound);
+    }
+    assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
+    assert!(
+        pack.approach.fewest() >= LEAST_APPROACH,
+        "a pair was counted on {} ticks before the zone",
+        pack.approach.fewest()
+    );
+    assert!(pack.spread.fewest() > 0, "every pair left the zone before the window ended");
+    assert!(
+        spread <= MOST_CLOSE,
+        "the pair {spread_pair:?} was nearer than the minimum on {spread:.3} of its ticks after the door"
+    );
+    assert!(pack.gave_way_outside.is_empty(), "pushes dropped outside the zone: {:?}", pack.gave_way_outside);
+    assert!(pack.bound_outside.is_empty(), "members bound for the passage outside the zone: {:?}", pack.bound_outside);
+    assert!(pack.unreconciled.is_empty(), "ticks the give-ways did not match the counter: {:?}", pack.unreconciled);
+    assert!(pack.gave_way > 0, "the squeeze ran: some member gave way");
+    assert!(pack.most_reads <= pack.reads_bound, "{} reads in a tick, bound {}", pack.most_reads, pack.reads_bound);
+    assert_eq!(course(NAVIGATOR), pack, "the same ticks and shares on a second run");
+}
+
+#[test]
+fn a_navigator_is_bound_for_the_doorway_on_the_ticks_it_is_within_its_cells_of_it_and_no_others() {
+    let mut arena = Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(QUICK));
+    let at = boundary_offset(&arena);
+    let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, 0.0);
+    arena.settle();
+    wall_with_a_gap(&mut arena, at, GAP);
+    let mob = arena.add_mob(NAVIGATOR, voxels(at - WEST_VOXELS) * VOXEL_METRES, 0.0);
+    remember_at(&mut arena, mob, player, [at + EAST_VOXELS, 1, 0]);
+    let wall = standing_voxel(&arena, [at, 1, 0]);
+    let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
+    let squeeze = arena.shared.options.hunt_table.navigation(navigator).expect("a navigator").squeeze_cells;
+    // The narrow cells stand on the wall's two columns and the one past them, a voxel apart: a pursuer is bound
+    // within (squeeze_cells + 1) voxels, as many half metres, of the first and last of them along an axis.
+    let reach_m = (f32::from(squeeze) + 1.0) * VOXEL_METRES;
+    let (first, last) = (-1.5 * VOXEL_METRES, 0.5 * VOXEL_METRES);
+    let mut bound = 0;
+    for tick in 1..=LIMIT_TICKS {
+        arena.step_tick();
+        let here = arena.sim.actors.get(mob).expect("mob").state.position;
+        let east = relative(&here, &wall)[0];
+        let stamped = arena.sim.navigation.as_ref().expect("navigation").bound_from(usize::from(mob.id)).is_some();
+        if stamped {
+            bound += 1;
+            assert!(
+                (first - reach_m..=last + reach_m).contains(&east),
+                "bound at tick {tick}, {east} m east of the wall's middle"
+            );
+        }
+        if distance(&here, &standing_voxel(&arena, [at + EAST_VOXELS, 1, 0])) < 0.5 {
+            break;
+        }
+    }
+    assert!(bound > 0, "the navigator was bound for the doorway on some tick");
+}
+
+#[test]
+fn a_pair_flush_to_the_wall_gives_way_where_it_is_bound_and_pushed_and_the_counter_agrees() {
+    let mut arena = Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(QUICK));
+    let at = boundary_offset(&arena);
+    let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, 0.0);
+    arena.settle();
+    wall_with_a_gap(&mut arena, at, GAP);
+    // Two members straddling the doorway's lane (its middle is 2.25 m south), a metre before the wall's west face.
+    let x = voxels(at) * VOXEL_METRES - 1.75;
+    let pair: Vec<_> = [2.1, 2.4].map(|z| arena.add_mob(NAVIGATOR, x, z)).into();
+    for &mob in &pair {
+        remember_at(&mut arena, mob, player, [at + EAST_VOXELS, 1, 0]);
+    }
+    let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), Zone::of(&GAP));
+    let mut spared_ticks = 0;
+    let (mut spared_total, mut reads) = (0, 0);
+    for tick in 1..=LIMIT_TICKS {
+        arena.step_tick();
+        let nav = arena.stats().nav;
+        let routes = arena.sim.navigation.as_ref().expect("navigation");
+        let gave_way: Vec<_> = pair.iter().filter_map(|mob| routes.spared_from(usize::from(mob.id))).collect();
+        assert_eq!(nav.separation_spared - spared_total, gave_way.len() as u64, "the counter's rise at tick {tick}");
+        for place in &gave_way {
+            assert!(zone.holds(relative(place, &wall)), "gave way at tick {tick} from outside the zone");
+        }
+        spared_ticks += u32::from(!gave_way.is_empty());
+        assert!(nav.separation_candidates - reads <= 2 * 8, "reads stay at most pursuers x candidates");
+        (spared_total, reads) = (nav.separation_spared, nav.separation_candidates);
+        if pair.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target.is_none()) {
+            break;
+        }
+    }
+    assert!(spared_ticks > 0, "the pair gave way on some tick");
+}
+
+#[test]
+fn a_pack_whose_kind_is_not_pushed_is_nearer_than_the_minimum_where_the_zone_does_not_exempt_it_and_reads_nobody() {
+    let pack = course(UNSEPARATED);
+    let (share, pair) = pack.counted.worst();
+    println!(
+        "unseparated pack: arrived {:?}; worst pair {pair:?} nearer than the minimum on {share:.3} of its counted ticks",
+        pack.arrived
+    );
+    assert!(
+        share > MOST_CLOSE,
+        "the control's worst pair is nearer than the minimum on only {share:.3} of its counted ticks"
+    );
+    assert_eq!(pack.most_reads, 0, "and the control reads nobody");
+}
+
+#[test]
+fn a_pack_of_steerers_stalls_at_the_wall() {
+    let pack = course(STEERER);
+    assert_eq!(pack.arrived, [None; PACK], "no steerer of the pack gets round the wall");
+}

@@ -11,9 +11,11 @@
 //! The module reads voxels through `Solids` and chunks through `Places`, so its tests need no sim.
 
 mod class;
+mod descent;
 mod field;
 mod graph;
 mod routes;
+mod separation;
 mod sizing;
 #[cfg(test)]
 mod tests;

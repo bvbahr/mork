@@ -1462,6 +1462,18 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
         after.routes_adopted - before.routes_adopted + after.routes_shared - before.routes_shared,
         "routes",
     );
+    // The pack's push: candidates read a tick, which the content bounds at the hunters times its candidates.
+    report(
+        &format!("{name}.nav.separation_candidates_per_tick"),
+        per(after.separation_candidates - before.separation_candidates, ticks),
+        "reads",
+    );
+    // Of the pursuer-ticks that read the pack, those the push was left out for, bound for a passage one lane wide.
+    report(
+        &format!("{name}.nav.separation_spared_per_tick"),
+        per(after.separation_spared - before.separation_spared, ticks),
+        "pushes",
+    );
     report(
         &format!("{name}.nav.routes_released"),
         after.routes_released_by_saturation - before.routes_released_by_saturation,

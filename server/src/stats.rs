@@ -82,6 +82,12 @@ pub struct NavStats {
     pub pursuits_without_route: u64,
     /// Of those, the ticks a route's next edge was not in the graph any more.
     pub pursuits_off_graph: u64,
+    /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
+    /// tick.
+    pub separation_candidates: u64,
+    /// Pursuer-ticks a push was left out: the pursuer was bound for a passage one lane wide and the pack pushed it
+    /// (the squeeze, DESIGN.md).
+    pub separation_spared: u64,
     /// Gauges: slots holding a complete field, goals waiting for a build, and the longest a pursuer has
     /// followed its route, in ticks.
     pub slots_in_use: u32,
@@ -298,7 +304,7 @@ impl ServerStats {
             f,
             "nav: work {} graphs rebuilt {} builds started {} completed {} restarted {} discarded {} no-goal {}; \
              routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
-             pursuits without a route {} (edge gone {})",
+             pursuits without a route {} (edge gone {}); separation candidates read {} spared {}",
             nav.work_units,
             nav.graphs_rebuilt,
             nav.builds_started,
@@ -315,6 +321,8 @@ impl ServerStats {
             nav.oldest_route_ticks,
             nav.pursuits_without_route,
             nav.pursuits_off_graph,
+            nav.separation_candidates,
+            nav.separation_spared,
         )?;
         writeln!(
             f,

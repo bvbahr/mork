@@ -171,7 +171,84 @@ mob remembers, not by a player, and knows nothing of who asked for it (1a's `nav
   from mobs within its separation distance, read from its own and the neighbouring buckets in a fixed order and at
   most the content's number of candidates, so a pack in one bucket costs mobs × candidates, not mobs squared. The push
   is blended with its route direction into the one `MoveInput`. It is soft: actors still pass through each other, and
-  players are not pushed.
+  players are not pushed. The content's `separation_m` is the least distance the pack keeps; the push is felt over half
+  as far again (`PUSH_REACH`, a code constant), falling linearly from a whole to nothing there, so a third strong at
+  the minimum; `separation_weight` is what a wish going on at full speed meets it with, and settles a pair at the
+  minimum at a weight of three, nearer below it and farther above it. A pursuer going forward is slowed to a stand by the push and never sent back; sidestepping is free. The grid and
+  its bucket table are sized from `capacity.actors`; the counter is `separation_candidates`, cumulative reads.
+- **Squeeze at a narrow passage** (4b; the owner, drive-calls/pack-door, door = squeeze). Why: at PLAN's two-voxel
+  door a 0.7 m body passes only on a lane of centres 0.3 m wide, so the pack must go single file, and the push holds
+  it from doing so. The bounded attempt found the cause (STATE.md, Evidence, squeeze): a force balance, two members
+  flush to the wall's face on either side of the lane, each wishing toward the lane and so toward the other, each
+  pushed away by more than its wish. Spacing therefore gives way where, and only where, the pack is congested at a
+  passage too narrow for two abreast:
+  - **A narrow cell** is a cell of the class's graph with no diagonal out-edge and at least one straight out-edge
+    missing (`nav.rs#DIRECTIONS`, the first `STRAIGHT` straight and the rest diagonal; the cell's out-edge mask,
+    `nav/graph.rs#Cell`). A diagonal is admitted only where the cell's two straight edges round it are and the box
+    sweeps across the square between them (`nav/graph.rs#transition`), so a cell has one exactly where it stands in
+    a square of the lattice the box crosses: where the way is two lanes wide. A cell with none is in a passage one
+    lane wide, whichever way it runs: a straight door's lane (no edge across), and a lane that runs diagonally to the
+    lattice as a zigzag, whose cells each keep one straight exit on each axis but no diagonal (a flat strip of clear
+    columns with -1 <= x - z <= 2, anchors at x - z = 0 and 1), which a test of "no straight edge either way along an
+    axis" would miss. A two-voxel door's cells whose footprint takes a column of the wall are narrow (two through a
+    wall one voxel thick, three through the course's two); the cell before the lane's mouth is not, nor a three-voxel
+    door's two lanes, open ground, a room's corner or a wall's face. The missing straight is what tells a passage
+    from a stepped basin: a cell whose four straight neighbours each rise a layer and whose four diagonal ones rise
+    two keeps every straight exit and loses every diagonal to the lift (`nav/graph.rs#transition`, one lift per
+    sample), so with no diagonal alone it would read narrow on open, uneven ground. With the clause it does not, and
+    nor does a cell that loses only some diagonals to height. What it misses is a cell where two one-lane passages
+    cross, which keeps all four straights: its neighbours along either passage are narrow, so a pursuer bound
+    through the crossing still gives way within `squeeze_cells` of it. A ledge one lane wide between drops past the
+    limit is narrow, as a pack on it can only go single file. It is read from the mask, a few bit operations, with
+    nothing stored.
+  - **Congested.** On a tick, a pursuer is congested when (1) its route, read at its own cell and followed by the same
+    descent its heading takes (each step to the neighbour minimising edge cost plus field cost, ties by direction
+    order), has a narrow cell among its own cell and the next `squeeze_cells` cells of the route (its kind's); and
+    (2) the pack pushes it, the push of the tick's crowd on it being other than nothing. (1) reads the route's field,
+    the graph and the pursuer's position; (2) reads the crowd's places, gathered by actor id before any mob steps
+    (`sim.rs#gather_pack`); so whether a pursuer is congested follows from the tick, the ids, the positions, the
+    route state and the graph alone (D-276Z5EFVMZJ73CIW). A pursuer with no route this tick (no heading read, a lost
+    or arrived heading, a target in reach) is never congested.
+  - **What separation does.** A congested pursuer moves by its wish alone: its push is read, so its reads count as
+    every pursuer's do, and dropped. A pursuer that is not congested is pushed as before, by every one within reach,
+    congested or not. So the pack queues at the door with no tie rule: those not yet bound for the passage are held
+    back by those that are, and those that are go on, stacked if need be, as the unpushed control does, which arrives
+    well within the bound.
+  - **Where it reaches.** In graph steps, a pursuer gives way only in a cell at most `squeeze_cells` route steps
+    before a narrow cell, and never past the passage's last narrow cell. In metres, along each horizontal axis: a
+    step, straight or diagonal, moves an anchor at most one voxel (0.5 m) along each axis, and the lookup picks
+    one of the four corners of the column the centre is in, not always the nearest (`nav/graph.rs#columns_near`,
+    `nav/routes.rs#find_cell`), so at most 0.5 m from the centre along each axis; a pursuer gives way only with its
+    centre within (`squeeze_cells` + 1) × 0.5 m of a narrow cell's anchor along each axis, 1.5 m for zombie_1's 2
+    and 2.0 m for the sweep's widest, 3. The criterion's door zone is a box set by hand from the walls to hold that
+    per-axis reach for every setting the sweep tries and the queue the attempt observed (STATE.md, Next); it is
+    chosen for the mechanism, not independent of it, and what keeps the course from grading the squeeze by its own
+    notion is that the zone is fixed in metres before the run and every push actually dropped is checked against
+    it, at the place the pursuer stood when its push was read.
+  - **Recovery.** None to run: congestion is decided afresh each tick from where the pursuer stands. Once its route
+    no longer reaches a narrow cell within `squeeze_cells` (it has left the passage's last narrow cell), it is pushed
+    in full that tick, by those still in the passage behind it too, which pushes it on and aside, never back from
+    where it goes. No ramp: a ramp is history and another setting, and the bounded attempt showed that settings
+    over history make the outcome chaotic (its one pass an island among failing neighbours).
+  - **State.** Two tick stamps a pursuer in `nav/routes.rs#Pursuer`. One, the tick its heading last found a narrow
+    cell within its kind's `squeeze_cells`: written by `Routes::heading`, read by `Routes::separated` in the same tick
+    (a mob's heading is read before its push, `sim.rs#step_mob`), stale on any tick its heading was not read. The
+    other, the tick `separated` last dropped a push that was not nothing, which with the crowd's place of the tick
+    (`Crowd`'s `places`, where the pursuer stood when its push was read, kept until the next tick's gathering) is
+    what the course observes of an actual give-way. The pursuers' table is made at freeze from `capacity.actors`
+    and counted by `Plan::bytes` through `size_of::<Pursuer>()`, so both are sized and accounted with no new slab
+    (D-PSG42SGCEEZ762OS).
+  - **Content and code.** Content, in the kind's `navigation` entry: `squeeze_cells`, how far ahead along its route
+    a pursuer gives way, in cells (required, no default); the existing `separation_m`, `separation_weight` and
+    `separation_candidates`. Code: what a narrow cell is (a property of the lattice and the graph, not a choice a
+    modder makes), and the most cells content may ask (`MAX_SQUEEZE_CELLS` beside `MAX_SEPARATION_CANDIDATES`, a
+    limit of the mechanism that bounds the look-ahead's cost), checked at load.
+  - **Cost.** Separation's reads are unchanged: at most pursuers × candidates a tick, a congested pursuer reading as
+    any other. The look-ahead adds, to each navigating pursuer's heading, at most `squeeze_cells` more descents of
+    eight neighbours each, the read a heading already makes, so at most pursuers × (1 + `MAX_SQUEEZE_CELLS`) × 8
+    neighbour reads a tick, which needs no budget, as a heading's read needs none. A narrow test is a mask read. The
+    counter `separation_spared` counts congested pursuer-ticks, beside `separation_candidates`, so a squeeze in play
+    shows in the stats and the world scenario.
 
 ### Hearing (1d)
 The owner's ruling adds that a pursuer "will listen (and in future: use other senses like smell) to re-acquire",
@@ -313,7 +390,7 @@ design, and its "3c" is that slice's last step.
   without a route; the course that shows navigation therefore keeps the player in sight until the route is adopted.
   The lever for that latency is the cost of an edge test, not the budget or the memory.
 - **Counters** in the server's stats: work units spent, graphs built, builds completed and restarted, field slots in
-  use, wanted goals, routes adopted from a cohort, routes released by a saturated pool, the oldest route's age, separation candidates read, pursuits without a route, and
+  use, wanted goals, routes adopted from a cohort, routes released by a saturated pool, the oldest route's age, separation candidates read, pursuers spared the push at a narrow passage, pursuits without a route, and
   from 1d noises made, noises heard, targets re-acquired by hearing and wandering mobs woken by hearing.
 
 ## Alternatives considered
@@ -354,6 +431,27 @@ design, and its "3c" is that slice's last step.
 - A build retargeted as the player moves: it may never complete.
 - Pairwise separation, or every neighbour in a bucket: quadratic when a pack shares a bucket.
 - Boids' alignment and cohesion, or hard collision between actors: not asked, and call 9 rules out the second.
+- Congestion as stalled progress (the bounded attempt's (b): the push scaled down while a pursuer makes less than a
+  share of its wished move, back as it moves): it frees the jammed pack, but it gives way wherever a pursuer is held,
+  at a wall or round the player as much as at a door, against the owner's "only at the door"; it is history kept a
+  pursuer and two settings whose one passing pair is an island; and a test can tell its ticks only by recomputing that
+  history, grading the code by its own notion. A narrow cell is a property of the world as the body meets it (the
+  graph is movement's box over the solids), so the test finds the same place by hand from the walls, and it holds
+  no history.
+- A queue, the one ahead on the route going first (the attempt's (c): a pursuer pushed only by those not behind it
+  by the route's cost): mirrored places about a lane share a cost, a tie by actor id lets a jammed leader hold the
+  rest (1 of 8 arrived), and the push becomes one-way everywhere, on open ground too, where the owner kept spacing.
+  The squeeze queues the pack at the door by place instead: those bound for the passage push those that are not and
+  are not pushed back, with no order to break ties in. A single-file queue through the lane with centres the
+  minimum apart is geometrically possible (the lane limits who stands abreast, not how far apart in file), and the
+  attempt saw one pass under the old criterion, an island among failing neighbours; no robust setting tried passed,
+  and a queue that does needs an order into the lane that does not jam its leader, which is a design of its own
+  (the owner's sheet, option `queue`).
+- A push scaled down, not dropped, while congested: another setting, and the door's ticks are not counted against the
+  spacing, so a partial push buys nothing the criterion measures and slows the door, where the full push jams it.
+- Narrow measured in metres against the kind's minimum (a lane narrower than `separation_m` across): the lattice
+  resolves widths to a voxel, and for zombie_1, whose minimum is a voxel, one lane is exactly no room for two abreast
+  at the minimum. A kind whose minimum is wider than a voxel would count lanes across up to its minimum (Risks).
 - A per-voxel state channel for facing: none exists (slice/ramps designs one), and four ids need none.
 - A taller `step_height` for stairs: D-4DJW22T654YXHX4K forbids it.
 - Stairs drawn as models beside the terrain: a second draw path where the terrain is one paged draw (D-ZS43UVPNS5JBWJAV).
@@ -480,6 +578,15 @@ real body with corner anchors, built in 1b; the rest is the weighing that led th
   off-centre anchors (Alternatives), taken up if a proof finds a route only an offset admits.
 - **Slice/ramps** changes movement's ground; its activation verifies navigation over its ground query. The shared
   geometry contract and quad encoding went with stair blocks to B-M2JZ2DIJE4SPQOWB.
+- **The squeeze's reach.** A narrow cell is one lane at the lattice's resolution, a voxel: right for a kind whose
+  `separation_m` is at most a voxel (zombie_1's is one), short for a wider one, which would still jam a door two
+  lanes wide; such a kind needs lanes counted across up to its minimum, built when one exists. A cell at the held
+  box's edge reads unheld voxels as solid and may look narrow, giving way to a pursuer at the edge of what is held,
+  where no door is: harmless, as it only drops a push. A one-lane corridor or staircase is narrow along its length,
+  so a pack goes single file all through it, as it must. Height can still make a cell narrow where a body could
+  pass two abreast only by stepping, as on a cell with no diagonal for its lift and one straight neighbour past the
+  step: rare terrain, and the cost is a push dropped, never a route changed; the proof fixtures list which of their
+  cells read narrow.
 - **Footprint.** Corner anchors keep 1a's 4 cells a column and about 16 MB a class (Sizing), most of it graphs for
   every resident place. The figure at freeze decides among the remedies, each its own proof: fewer graph slots than
   places recycled by use, or a narrower cost type.

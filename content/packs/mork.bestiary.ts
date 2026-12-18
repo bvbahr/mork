@@ -52,8 +52,21 @@ export default {
       sight: { range_m: 12.0, field_of_view_deg: 120.0 },
       hunt: { give_up_s: 5.0 },
       // Routes round what steering stalls at: a drop of up to three voxels is walked off, a rise or a drop
-      // costs a little more than level ground, and a diagonal what a straight step's diagonal is.
-      navigation: { drop_limit_m: 1.5, walk_cost: 10, diagonal_cost: 14, rise_cost: 6, drop_cost: 2 },
+      // costs a little more than level ground, and a diagonal what a straight step's diagonal is. A pack keeps
+      // half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by the others it
+      // reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4 is what holds a
+      // convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on one another.
+      navigation: {
+        drop_limit_m: 1.5,
+        walk_cost: 10,
+        diagonal_cost: 14,
+        rise_cost: 6,
+        drop_cost: 2,
+        separation_m: 0.5,
+        separation_weight: 4.0,
+        separation_candidates: 8,
+        squeeze_cells: 2,
+      },
       // It takes a noise within the noise's own radius: a scale of one leaves the players' radii the whole of it.
       hearing: { range_scale: 1.0 },
       // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):

@@ -54,6 +54,14 @@ impl Cell {
         (self.mask >> direction & 1 == 1).then(|| (i32::from(self.to[direction] >> 4) - 1, self.to[direction] & 0xf))
     }
 
+    /// Whether the cell is in a passage one lane wide (DESIGN.md, Squeeze at a narrow passage): it has no
+    /// diagonal edge, which a cell has where it stands in a square of the lattice the box crosses, and a straight
+    /// edge is missing, which tells a passage from a stepped basin whose lifts alone take every diagonal.
+    pub(crate) fn narrow(&self) -> bool {
+        let straight = (1_u8 << STRAIGHT) - 1;
+        self.mask >> STRAIGHT == 0 && self.mask & straight != straight
+    }
+
     fn encode(layer_offset: i32, rest: i32) -> u8 {
         u8::try_from((layer_offset + 1) << 4 | rest).expect("a layer offset of one and a rest layer fit a byte")
     }

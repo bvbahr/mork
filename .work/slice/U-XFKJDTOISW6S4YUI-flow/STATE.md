@@ -10,7 +10,7 @@ success_criteria:
   - 'Courses: a navigating pursuer with zombie_1''s habitus, sight and hunt, which saw a lit player before the player went out of sight, routes only to where it last saw or heard them and arrives within its reach of the player within 1.5 × L / walk_speed + 2 s of the tick the player left its sight. L is the course''s shortest walkable route, measured by hand in the test and not read from navigation; each course states the player''s last-seen place, where steering stalls, and where the pursuer regains sight before hunt.give_up_s runs out. The courses are: around a wall across a chunk boundary through a generated building''s two-voxel doorway; up a staircase of whole-block steps and down one'
   - 'Hearing: a player''s walking at or above the content''s speed, landing and building make noises of the radii their kind''s content gives; the speed suppresses footsteps only, so a player standing still makes no footsteps but still makes a landing''s or a build''s noise. A hunting mob that sees no player takes a noise only from its own target, by generational handle, within radius × its range_scale, as its remembered place, restarting its memory; another player''s noise, nearer or not, neither redirects nor refreshes it. A wandering mob that sees no player and hears one or more noises within radius × its range_scale starts hunting the nearest noise''s player (ties by the lower actor id), its remembered place that noise''s place, never the player''s later unperceived position, and each later noise of that player it hears renews it as a hunter''s; one beyond radius × range_scale by 1 cm keeps wandering, and a woken navigator arrives at the last heard noise''s place within 1.5 × L_n / walk_speed + 2 s of the last heard tick, L_n measured by hand, and forgets at give_up_s after it within a tick. On the hearing course the player stops beyond reach of the last-seen place and out of sight of it and of every route to it; while unseen, the pursuer''s remembered place moves to the heard places and its count restarts, and it reaches the player within 1.5 × L_h / walk_speed + 2 s of the first heard tick, where the same navigator without hearing does not and forgets at give_up_s within a tick, as does a hearing one when the player stops without moving on. Noises are server-only, in no datagram and no save'
   - 'Replanning: an edit that closes the route a pursuer is on, mid-pursuit, is replanned, and the pursuer arrives within the same bound measured from the edit over the new route'
-  - 'Separation: in a pack of eight pursuing one player over the wall course, every member arrives within the course''s bound. Over the window from the course''s start tick to the last arrival, for each pair, over the ticks both pursue, the two centres are closer than the content''s minimum (0.5 m for zombie_1) on at most 10 % of those ticks. This is by soft separation in steering, with no hard collision between actors (call 9)'
+  - 'Separation: in a pack of eight pursuing one player over the wall course, started apart by the content''s minimum (0.5 m for zombie_1), every member arrives within the course''s bound, computed from where the pack starts. The door zone is a box fixed in metres from the course''s walls before the run, never read from navigation: the centres from 2.0 m before the wall''s near face to one voxel past its far face, within 2.0 m of the door''s middle line. The pack starts outside it, and every pair is counted on at least 10 ticks before either member first enters it. Spacing is sampled at the end of each tick, after the mobs step. Over the window from the course''s start tick to the last arrival, for each pair, over the ticks both pursue and neither stands in the door zone, the two centres are closer than the content''s minimum on at most 10 % of those ticks; and over the ticks after both have left the door zone beyond the wall, to the window''s end, on at most 10 % of those. Spacing gives way only at the door: on every tick a pursuer''s push is dropped, the place it stood when that push was read, as the tick''s mobs began to step, is in the door zone. This is by soft separation in steering, with no hard collision between actors (call 9; the owner, drive-calls/separation-criterion, adopt, 2026-12-18)'
   - 'Data: the walkability graph and the flow fields, keyed by remembered goal places and shared by the pursuers of one goal from a bounded pool per class, are derived and server-only (in no datagram and no save). They are sized at freeze from one sizing description, which both allocation and accounting use, with the worst case stated for cells, edges, the queue, and all complete slots and the build slab per class. A saturated legal fixture fits that size, and they allocate nothing across steady ticks with a pack pursuing and edits landing, held by the counting-allocator test; an edge carries a kind and a cost, and ground is read through movement''s shapes, so a costed bash edge (D-3SOHCVQ423MB7P2D) and corpse ground (B-RMV4ODXLXYLFTNGH) are additions, not rework'
   - 'Cost: navigation''s work in a tick never exceeds the content''s budgets (module test). One budget covers graph builds and field relaxation; separation has its own bound, mobs × candidates, even when the whole pack shares one bucket. The work is counted in the server''s stats, and the world scenario''s hunt phases on the reference machine report it beside tick CPU p99 with navigating hunters, against told''s steering-only baseline of the same phases'
   - 'Play: the clean and impaired demo servers run a course with a wall and a staircase of whole-block steps, zombie_1 navigating it, and the owner has played it'
@@ -80,7 +80,51 @@ Out:
   narrowing zombie_1 was about half the anchors' effort and a pill collider several times it.
 
 ## Next
-Held for the owner: 4b's pack jams at PLAN's one-metre door under every push tried (astra review high 1; figures in drive-calls/pack-door). Sheet drive-calls/pack-door decides squeeze, open-ground, no-separation or hold. Review findings 2-5 are fixed whichever way. Branch worktree-agent-a4cb297b66f6239dc at 723d6a79.
+4b's squeeze is built and reviewed to the Separation criterion the owner adopted (drive-calls/separation-criterion; the
+Evidence, Step 4b squeeze build, has the figures and the sweeps), and its scenario-world run is taken (Evidence, beside
+main's). The owner played the `demo-pack` course, clean and impaired: it plays as described (play/demo-pack, 2026-12-18). Every step is done, so the slice goes to finalize next. The sheet's strict rule is printed beside the
+asserted share, so the owner can tighten to it on a measurement with no new build.
+
+The scenario-world run is taken before ladder's step 3 merges (it moves the worldgen pin and the scenario-world baseline with ladder shafts); if ladder's step 3 lands first, the run's report names its merge commit. Ladder also adds a required `climbable` flag to every block, so if ladder merges first, a rebase will need a one-line edit in each pack.
+
+**Why the adopted criterion reads as it does:**
+  - *The door zone.* The lane is 0.3 m wide, so it holds one body abreast; a single file with centres the minimum
+    apart fits it, so the old criterion is not impossible, but the bounded attempt found no robust setting that
+    passed it: its one pass was an island among failing neighbours, and the failures were pairs in file under 0.5 m
+    for 15 to 20 ticks of 150. Exempting the door's ticks lets the pack press together there, which is the owner's
+    squeeze. The zone is not independent of the mechanism: 2.0 m is the squeeze's reach along each axis at the
+    widest setting the sweep tries (DESIGN.md, Where it reaches: (`squeeze_cells` + 1) × 0.5 m, lookup included;
+    1.5 m at the shipped 2), and it holds the queue the attempt saw, 0.3 to 1.0 m behind the pair flush to the
+    wall; the far edge holds a body on the passage's last cell. What keeps the test from grading the squeeze by its
+    own notion is that the box is fixed in metres before the run and every dropped push is checked against it. A
+    box per axis and not a radius, as the reach is per axis and a radius of the same reach would take in more of
+    the approach.
+  - *The start outside it, and the approach counted.* The zone must not hide the pack's start: the earlier 2.5 m
+    zone took in six of the eight start places, so under `adopt` 27 of the 28 pairs began exempt. The start cannot
+    move further west, as the arena's floor ends there, so the cluster moves aside from the player's line, 1.75 m
+    clear of the zone's edge, and the course requires each pair's approach to be counted for at least 10 ticks, a
+    metre's walk.
+  - *Either member.* A pair is at the door while one of them is in it: the follower still in the lane as the leader
+    steps out of it is the squeeze itself, and counting it would charge the door's single file to the pairs again.
+    The spread clause then holds every pair once both are out. The course also prints the share under the strict
+    rule, so the choice between them rests on a measurement once it runs.
+  - *Spread after the door.* The owner's "the pack must spread again after the door"; it is the old check's window,
+    starting where the exemption ends rather than at the wall's face.
+  - *The start at the minimum.* The criterion is about what soft separation keeps, not about undoing a placement:
+    a start 0.4 m apart spent about 6 of a pair's 15 allowed ticks opening a cluster the test placed. Spreading a
+    cluster placed too close stays the module tests' (`nav/tests/separation.rs`, two on one point pushed apart).
+    The course requires the unpushed control, started at the same pitch, to fail the counted share, so that the
+    push and not the start or the exemption is what passes; that is a required result, measured: the unpushed control's worst pair is nearer than the minimum on 1.000 of its counted ticks, and it reads nobody. The bound
+    is recomputed: the cluster's middle, and with it L, moves with the pitch and the rows, so 168 ticks was the old
+    start's (about 189 by hand for the new one).
+  - *Confinement.* The owner's "only while the pack is congested at the door", made checkable on the pushes
+    actually dropped, where each was decided.
+  - *The sampling instants.* The course reads places after each tick; a push is decided from where the pursuer stood
+    before it stepped, so the confinement names that place, and the spacing the end-of-tick one.
+
+The course prints the share `adopt-strict` would count beside the asserted one, so the owner can tighten to it on a
+measurement with no new build; a queue that keeps the minimum in file through the lane stays a later refinement, if
+play shows stacking at doors reads badly.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -325,6 +369,115 @@ budget, and the course is staged as the README's manual says.
   route would then be routed from the ground: a drop is only measured where nothing else takes the pursuer off.
   Gate: check, analysis and test pass; the suite time is in the log; the three tests run in 0.3 s together.
 - Step 4a-i, replanning (module tests, `server/src/sim/replan.rs`, Arena at the content's budget 12000 and box 5x5x5; 3 tests, 0.8-0.9 s together, three runs 0.92/0.77/0.92 s). Positive course, a player's build and the desk's edit alike: staged 39 ticks, edit at the pursuer's 2 m from A's mouth; adoption at t+29 against the 135-tick ceiling (W 1,613,824 units from constants: graph 327,680 + field 9,248 spent, 4 graphs rebuilt of at most 4, one rebuild, one adoption, 29 route-less ticks); cost beside A 50 then 190; arrival at t+103 against the bound 168.7 ticks (1.5 L/walk_speed + 2 s, L by hand through B), by B, never A; the same ticks on a rerun of each variant, the desk's too; the length L is asserted at least twice the direct way, a unit check (review 4a-i). Controls: the steerer never arrives or passes the wall; the sealed pen is adopted at t+28 (ceiling 135, field 1,440), cost at the pursuer's cell UNREACHED asserted on adoption and each of the 291 ticks after it (ceil(168.7 + 150) - 28), each a pursuit without a route, never arrives. Mutations proved: no invalidation (no adoption) and no dirtying of the slot (stale field) each fail the course. Allocation scenario: navigator first, route adopted, desk solid-for-solid edit, graphs_rebuilt/builds_completed/routes_adopted up (no tick ceiling live, review 66 finding 4), then the hunter: three runs 25.69/25.73/25.76 s alone, the helper 1.4 s of them. Suite 105 s of 151 on the build host (unmeasured, 58 s of it rust tests).
+- Step 4b, the pack (module tests nav/tests/separation.rs, 7; Arena course server/src/sim/pack.rs, 3 tests, about 0.1 to 0.25 s each). Pack of eight in two rows of four 0.4 m apart, 8 voxels west of the wall and in line with the player 8 voxels east, QUICK budget, over PLAN's two-voxel doorway (voxels 4..=5, off the line, passed only on a lane 0.3 m wide). The bound is 168 ticks (1.5 L/walk_speed + 2 s), L the taut string round the jamb's corners grown by the body's radius, by hand and from the body and walls alone. The pack's test is ignored (squeeze, below); its controls hold: a steerer pack stalls at the wall, and a pack of the unpushed kind arrives at ticks 77 to 85, worst pair nearer than 0.5 m on 1.000 of its ticks, reading nobody. Shipped zombie_1: separation_m 0.5, weight 4, candidates 8; push felt over 1.5 x separation_m (PUSH_REACH), falling linearly to nothing there, a third strong at the minimum; a forward wish is slowed to a stand by a push, never reversed. On the old four-voxel gap (not PLAN's door) weight 4 passed with arrivals 68..156 of 166 and a worst pair on 0.038; it proves nothing of the doorway. Cost of the cap: a pack in one bucket reads mobs x candidates exactly (module test, 40 on one point reads 320), against 1560 pairwise. Allocation scenario: its crowd stands half a metre apart, facing the players, and the candidates it reads across the counted window are at least one and at most crowd x candidates x ticks (620 over 29 ticks in the run taken), with zero allocations; the world scenario reports nav.separation_candidates_per_tick in every hunt phase. Navigation publishes one snapshot a tick, after the mobs step. `separation_m` is validated from 0.05 m (`MIN_SEPARATION_M`) to 4 m, and a module test grids the world's farthest chunk at the minimum. Demo: content/sets/demo-pack.content.ts and README; content places no blocks, so the staircase is the player's to build.
+- Step 4b, squeeze (drive-calls/pack-door; the bounded attempt, three designs, no shape shipped). Cause, from per-member, per-tick traces (place, wish, push, move; not committed) of the shipped push on the real course: members stop at the wall's west face, flush to it, in force balance, not against a solid. A wish at full speed is cancelled by any push of a quarter (weight 4), which one neighbour at 0.56 m, or the queue behind, gives; two members straddling the 0.3 m lane (z 2.0 and 2.5 m, 0.5 m apart, each 0.1 m outside it) each wish toward the lane, which is toward the other, and each is pushed by the other away from it with 4 x 1/3 of a push, more than the wish. The sideways push is along the wall's face where nothing blocks, so dropping the push's component into a solid (candidate a) would not release it; the guess that the route points into the wall was wrong. The rest of the pack is held by the same balance, 0.3 to 1.0 m behind, until the front pair clears. Each figure is the last arrival against the bound 168 and the worst pair's share of its pursued ticks nearer than 0.5 m (at most 0.10), whole window. Over the ticks after both members of a pair passed the wall, the worst pair of every row of (b) with no floor, weight 4 to 6.5, a share of 0.5 or less and every member arriving was nearer than 0.5 m on 0.021 at most, so the pack spreads again beyond the door and the fail is in the squeeze.
+
+  | Shape | Members arriving | Last arrival | Worst pair, window |
+  |---|---|---|---|
+  | Shipped push (weight 4) | 3 of 8 in 400 ticks | 365 | 0.591 |
+  | Control, no push | 8 of 8 | 85 | 1.000 |
+  | (b) push scaled down while progress is under a share of the wished move, back as it moves, over ticks: 0.5 of the move, 10 ticks | 8 of 8 | 150 | 0.187 |
+  | same, 0.3, 10 | 8 of 8 | 154 | 0.117 |
+  | same, 0.2, 10 | 8 of 8 | 184, over the bound | 0.109 |
+  | same, 0.1, 10 | 7 of 8 in 400 ticks | 207 | 0.107 |
+  | same, 0.5, 20 | 8 of 8 | 153 | 0.190 |
+  | same, 0.5, 5 | 8 of 8 | 146 | 0.199 |
+  | same, 0.7, 10 | 8 of 8 | 125 | 0.472 |
+  | same, 0.3, 10, the push never below 0.15 | 8 of 8 | 181, over | 0.365 |
+  | same, 0.3, 10, never below 0.3 | 4 of 8 in 400 ticks | 362 | 0.785 |
+  | (b) at 0.5, 10, weight 2, 3, 5, 5.5 | 8 of 8 | 135, 142, 151, 154 | 0.311, 0.254, 0.192, 0.156 |
+  | (b) at 0.5, 10, weight 6 | 8 of 8 | 148 | 0.095, passes |
+  | (b) at 0.5, 10, weight 6.5, 8 | 8 of 8 | 153, 154 | 0.124, 0.253 |
+  | (b) at weight 6, 0.45 or 0.55 of the move, 10 ticks | 8 of 8 | 157, 145 | 0.127, 0.152 |
+  | (b) at weight 6, 0.5, 6, 9, 11 and 15 ticks | 8 of 8 | 148, 152, 151, 155 | 0.169, 0.178, 0.219, 0.129 |
+  | (c) pushed only by those not behind on the route (the route's cost to the goal at the last heading), no scaling | 4 of 8 in 400 ticks | 197 | 0.120 |
+  | (c) with (b) at 0.3, 10 | 8 of 8 | 202, over | 0.193 |
+  | (c) with ties broken by actor id, no scaling | 1 of 8 in 400 ticks | 73 | 0.325 |
+  | same, with (b) at 0.3, 10; at 0.5, 10 | 8 of 8 | 203, over; 164 | 0.256; 0.634 |
+
+  The one pass, weight 6 with 10 ticks at half the move, is an island: every neighbour in weight, share and ticks fails, by 0.03 to 0.12 or by arrival, so it is read as a coincidence of one chaotic jam and not shipped. The scaling (b) does what the cause asks, a deadlocked pack arrives, and the spacing it gives up is in the squeeze: pairs that pass the lane one after the other stand under 0.5 m for some 15 to 20 ticks of a window of 150, against the 15 allowed, and the pack's start (0.4 m apart) takes 6 more. The route priority (c) fails because mirrored positions about the lane share a cost and a tie by id lets a jammed leader hold the rest. The diff of the attempts is not in the branch.
+
+Step 4b, squeeze build (PLAN.md 4b, tasks 1 to 7, each in its own commit):
+- Task 1, narrow cells (`Cell::narrow`, `nav/tests/narrow.rs`, 6 tests): the two-voxel doorway has exactly the two
+  narrow cells at (15, 15) and (16, 15), the one- and three-voxel doorways, floor, pillar and inside corner none; a
+  corridor two wide is narrow along the whole of its length; the diagonal strip's cells (anchors at x - z = 0 and 1,
+  on the ground layer) are each narrow, each with a straight exit on each axis and no diagonal; the double lift's cell
+  and the stepped basin's (all four straights, all four diagonals lost) are not. The staircases' narrow cells, listed
+  by the test: none, on a flight one or two wide and on the turning one.
+- Task 2, content: `squeeze_cells` in the navigation entry (identity bytes, `MAX_SQUEEZE_CELLS` = 8, zero allowed),
+  2 in zombie_1, the test kinds' one constant and both Rust literals of `separation.rs`; the bound and one over it,
+  the refusal naming the kind and the field (`core/src/content/actors/tests.rs`). The structural identity is derived
+  from the sources, so it moved with them.
+- Task 3, the look-ahead (`nav/descent.rs`: the one `descend` that `Routes::read_heading` and `narrow_within` share;
+  `Routes::heading` takes the kind and stamps `bound_at`): over the two-voxel doorway with a field to a goal beyond the
+  wall, from two cells before the first narrow cell the answer is true at lead 2 and false at 1, one before it true at
+  1, on a narrow cell true at 0, past the last narrow cell false at every lead to `MAX_SQUEEZE_CELLS`, open ground
+  false, the same on a rerun (`nav/tests/narrow.rs`); an Arena navigator through the course's doorway is stamped
+  bound on some ticks and only within (`squeeze_cells` + 1) voxels of the narrow cells along the axis
+  (`sim/pack.rs`).
+- Task 4, giving way (`separation::moved`, `Routes::separated`, `NavStats::separation_spared`, the stop's nav line and
+  the world scenario's `separation_spared_per_tick`): a bound pursuer the pack pushes moves by its wish and counts one,
+  one bound with no one in reach counts nothing, one not bound is pushed as `joined` gives (module test); a pair
+  flush to the course's wall gives way on some tick, each give-way is observed by the spared stamp's crowd place within
+  the zone, and the counter's rise equals the observed give-ways every tick, reads within pursuers x candidates
+  (`sim/pack.rs`).
+- Task 5, the Arena course to the Separation criterion (`sim/pack.rs`, ignore removed), squeeze_cells 2, weight 4: last
+  arrival tick 157 of bound 189.1 (arrivals 92 to 157); worst pair [5, 7] nearer than the minimum on 0.018 of its
+  counted ticks (at most 0.10); after the door the worst pair [5, 7] on 0.025 of at least 55 ticks; the strict rule's
+  worst pair on 0.036; the zone exempted 0.390 of the pair-ticks; every pair counted on at least 23 ticks before the
+  zone; 196 spared pushes, every one from a place in the zone, every bound member in the zone, the counter's rise
+  matching the observed give-ways every tick; most reads in a tick 48 of 64; the same on a second run. Controls: the
+  unpushed pack's worst pair 1.000 on the counted ticks, reading nobody (required, held); the steerer pack stalls.
+- Final runs after 4b's squeeze: `mise run check` and `mise run analysis` pass; `mise run test` (full suite, unmeasured, no
+  measurement lock on this host) passed, 3 m 03 s real (the suite 94 s of its 151 s budget), the allocation test
+  passing with the pack.
+- Final runs after the review fixes: check and analysis pass; `mise run test` passed, 1637 tests, 2 m 37 s real (the suite
+  105 s of its 151 s budget), unmeasured.
+- Task 6, the sweep (every cell run on the Arena course, the test kinds' squeeze_cells and separation_weight changed
+  temporarily, not committed). Every row passes every course assertion, the controls and both confinements:
+  squeeze, weight: last arrival of bound 189.1 / worst counted share / worst share after the door / exempted share
+  1,3: 157 / 0.010 / 0.013 / 0.444; 1,4: 165 / 0.010 / 0.000 / 0.449; 1,5: 180 / 0.009 / 0.000 / 0.481;
+  1,6: 174 / 0.009 / 0.000 / 0.448; 2,3: 152 / 0.000 / 0.000 / 0.409; 2,4 (shipped): 157 / 0.018 / 0.025 / 0.390;
+  2,5: 162 / 0.018 / 0.023 / 0.391; 2,6: 161 / 0.018 / 0.024 / 0.393; 3,3: 154 / 0.019 / 0.025 / 0.384;
+  3,4: 158 / 0.010 / 0.000 / 0.382; 3,5: 157 / 0.010 / 0.000 / 0.388; 3,6: 158 / 0.010 / 0.000 / 0.390.
+  The shipped (2, 4) and its four neighbours (1,4), (3,4), (2,3), (2,5) all pass, so it ships. The strict rule's worst
+  pair stays at 0.062 or under in every row. These are the eight-member course's rows only; the give-way pair test is
+  the next bullet.
+- Task 6, the give-way pair test across the grid (`a_pair_flush_to_the_wall_gives_way_...`, the same 12 settings, run
+  apart from the course). The first sweep, with the pair 0.5 m apart, failed it at all three weight-3 settings, (1,3),
+  (2,3) and (3,3), the pair getting through before it was bound; (2,3) is a neighbour of the shipped setting. The pair
+  now stands 0.3 m apart (z 2.1 and 2.4 m). Re-run over the whole grid after both that change and the joined push's
+  move to `heading_sin_cos`: it passes at all 12 settings, (1,3) to (3,6), so the neighbour rule holds for it too and
+  (2,4) ships. The course's 12 rows were run again after the `heading_sin_cos` change and the figures above are
+  identical, down to the arrivals.
+- Review fix, the joined push's frame: `joined` turned the wish's yaw with host sine and cosine, which can round
+  differently from movement's `heading_sin_cos` (at yaw 32768 and a push of [-0.125, -0.125] at weight 4: 63 against
+  64); it uses `heading_sin_cos` now, with a module test of that case. Course and sweep figures did not move.
+  (`Crowd`'s on-one-another direction still uses host `cos` and `sin` of a golden-ratio turn: only a placement
+  tiebreak, not movement's frame; noted for the owner.)
+
+Step 4b's scenario-world run on rob1 (`mise run deploy U-XFKJDTOISW6S4YUI scenario-world` at 4a84d9ed, on main
+0188e5f9; stored as `20261218T031207Z-scenario-world`, failed on `world.tick` only, no anchor, nothing compared). Beside
+it is main's run at 0188e5f9 (`20261218T015610Z-scenario-world`), which has no separation. The run before it, at
+ac55e740, aborted while raising the horde (124 of 128 hunters placed). Main does that on rob1 too, so it is not
+this unit's (B-4OAHGWGOWVWDGMBR). Tick CPU p99/p95 in us:
+
+| phase | this run | main | separation reads a tick | pushes spared a tick |
+|---|---|---|---|---|
+| hunt (1 hunter) | 3231/2431 | 2943/2335 | 0 | 0 |
+| hunt32 | 16895/14719 | 18175/15487 | 147.1 | 0.02 |
+| hunt128 | 16255/13567 | 21759/17919 | 865.6 | 0.001 |
+| r128.concentrated | 24831/13311 | 20991/14079 | 817.6 | 0.065 |
+| r128.spread | 1887/1775 | 2047/1919 | 0 | 0 |
+| run worst | 24831/15615 | 22783/15615 | | |
+
+- Each phase was run once on each side, and its p99 moves both ways by up to a quarter. hunt128 is 25% faster than
+  main, and r128.concentrated is 18% slower. No cost of separation stands out of that noise at this sample size.
+- The reads stay under the content's bound of hunters times candidates (128 × 8 = 1024): 6.8 a hunter in hunt128.
+- The world scenario spares almost no pushes, because it has no one-lane passages.
+- `mobs.stalled` is 0 in hunt32, hunt128 and r128.concentrated on both sides. In r128.spread it is 114027 here and
+  107425 on main.
+- No missed ticks and no load overruns in any phase.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -388,4 +541,28 @@ budget, and the course is staged as the README's manual says.
 - 2026-12-17 owner (drive-calls/2026-12-17-flow-regions): slice-5: regions and portals move to horde's slice 5 with their first consumer
 - 2026-12-17 regions moved: 4a is 4a-i alone; 4a-ii and 4a-iii, with their open findings, carried to horde's PLAN.md section 5; the Replanning, Data and Cost criteria lose their region wording as the review's option (b) gave it; DESIGN.md's region section marked carried; horde's slice 5 row and Done-when gain the regions
 - 2026-12-17 4a-i built: Routes::warm_box, unbuilt_in_box and cost_at (test-only), sim/replan.rs, allocation restaged; PLAN.md 4a step 3 drops the live tick ceiling (review 66 finding 4).
-- 2026-12-18 4b review (astra): fix first, 1 high (door widened to four voxels), 3 medium, 1 low; on the one-metre door no push weight passes both arrival and spacing, so it stops for the owner
+- 2026-12-18 4b built: separation (grid, candidate cap, push reach and weight), demo-pack set, tests
+- 2026-12-18 4b review (astra): fix first, 1 high (door widened to four voxels), 3 medium, 1 low; on the one-metre door no push weight tried passes both arrival and spacing, so it stops for the owner
+- 2026-12-18 owner (drive-calls/pack-door): door = squeeze; their comment, that mobs should bash built blocks, is read against D-3SOHCVQ423MB7P2D (bashing, survival-loop)
+- 2026-12-18 4b squeeze, bounded attempt: the pack runs PLAN's two-voxel course with a hand bound of 168 ticks, a steerer control and a spread-after-door check; the shipped push arrives 3 of 8; progress-scaled push, route-priority push and the two together tried (Evidence); none passes robustly, so the pack's test is ignored and no mechanism ships
+- 2026-12-18 4b review findings 2 to 5: the allocation crowd stands in reach of one another and requires positive, bounded reads; `separation_m` from 0.05 m; one navigation publish a tick after the mobs step; the falloff described as it is
+- 2026-12-18 4b squeeze, design round: spacing gives way to a pursuer bound for a narrow cell (one lane, from the graph's mask) within `squeeze_cells` and pushed by the pack (DESIGN.md); PLAN.md 4b's tasks; the Separation criterion's new wording proposed to the owner (Next)
+- 2026-12-18 4b squeeze design review (astra), fix first, taken: narrow is no diagonal out-edge (the zigzag lane), the reach bounded in steps and conservatively in metres, the door zone 2.5 m, confinement on pushes actually dropped at their start-of-tick places and reconciled with the counter, every navigation literal aligned, the sweep's neighbours defined, the bound recomputed, the control's failure a required result; the sheet's four options with `queue`
+- 2026-12-18 4b squeeze design review round 2 (astra), fix first, taken: the door zone a per-axis box of 2.0 m
+  sized for the mechanism and so named, the start moved aside out of it with each pair's approach counted for 10
+  ticks; narrow also needs a straight exit missing (the stepped basin); both Rust navigation literals; the sheet's
+  evidence qualified, `keep` given its open-ground and wide-gap courses; `adopt` still recommended, the strict
+  share printed
+- 2026-12-18 4b design reviewed in three rounds (astra): every finding fixed; the zone is a conservative proxy for the door; ready for the owner's separation-criterion sheet
+- 2026-12-18 owner (drive-calls/separation-criterion): adopt; the Separation criterion takes the door zone, the approach counted, the spread after the door and confinement; 4b builds to it
+- 2026-12-18 4b squeeze task 1 built: `Cell::narrow` and its module tests
+- 2026-12-18 4b squeeze task 2 built: `squeeze_cells` in content, bounded at load
+- 2026-12-18 4b squeeze task 3 built: the shared descent, the look-ahead and the bound stamp
+- 2026-12-18 4b squeeze task 4 built: a bound, pushed pursuer moves by its wish and is counted
+- 2026-12-18 4b squeeze task 5 built: the Arena course to the adopted criterion passes; ignore removed
+- 2026-12-18 4b squeeze task 6: the sweep, every cell of squeeze_cells 1 to 3 by weight 3 to 6 passes; (2, 4) ships
+- 2026-12-18 4b squeeze task 7: separation and pack docs, the README's pack at a door
+- 2026-12-18 4b squeeze unit review (astra) fixes: the give-way pair re-run over the whole grid and recorded apart from the course sweep, the joined push in movement's frame, Next moved on
+- 2026-12-18 scenario-world on rob1 at ac55e740 (20261218T021920Z) aborted in raise_horde: 124 of 128 hunters placed; main raises 128 — being diagnosed
+- 2026-12-18 4b's scenario-world run taken (4a84d9ed, 20261218T031207Z): world.tick only, as main; no separation cost out of single-run noise; recorded beside main's run
+- 2026-12-18 the owner played demo-pack at dd3f3c54, clean and impaired: plays as described (play/demo-pack); 4b goes to main
