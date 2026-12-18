@@ -24,15 +24,20 @@ two copies of it that drift apart (owner, 2026-12-08).
 
 ## Drive
 
-- parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`, with
-  everything else that names the host: its paths, whether it builds and runs locally, the coder and review models and
-  the tmux session pi runs in
+- host: what differs from one host to another lives in an untracked `AGENTS.local.md` at the top of the main
+  checkout, never in a tracked file. That covers its paths, whether it builds and runs locally, where its
+  agent-herder role config lives, the tmux session pi runs in, the parallel work it carries, and the hosts it measures and deploys on. A
+  Claude lead loads it through an untracked `CLAUDE.local.md` beside it that holds `@AGENTS.local.md`. Every other
+  agent is pointed to it here. A worktree has no copy of its own.
+- parallel: how many tasks each lead works on at once, set in the host's `AGENTS.local.md` (owner, 2026-12-18).
+  Under agent-herder's drive it is what the host can carry.
 - roles: lead subagents design; code is written by the coder model and every review (unit and design reviews, verify
   passes, the check of a recommendation to the owner, the overarching review) is done by the review model, both models
-  set by the host's `CLAUDE.local.md` and agent-herder's roles, run either through pi in the branch's worktree (or the
-  repo top, herded so the owner can watch and step in) or through agy run by the lead. A review stays read-only either
-  way: under pi it runs with `--tools read,grep,find,ls,report` (read-only apart from reporting its progress), and under
-  agy, which cannot enforce tool restrictions, the brief states the read-only rule. When a review cannot run git, its
+  set by agent-herder's roles (the owner, 2026-12-18: the host file points to them and names no model), each run where
+  its role puts it: a claude model as the lead's own subagent, a pi model herded in the branch's worktree (or the repo
+  top, so the owner can watch and step in), an agy model run by the lead. A review stays read-only whatever runs it:
+  under pi it runs with `--tools read,grep,find,ls,report` (read-only apart from reporting its progress), and
+  elsewhere, where the tools are not held to it, the brief states the read-only rule. When a review cannot run git, its
   brief carries what git would say (the diff, the log, the files changed), and every review brief names the review's
   output: findings for a review, a verdict per finding for a verify, a verdict per recommendation for a check before the
   owner's sheet. A unit review's brief also carries its dispatched CI run's test times (Adding a test, item 5) and the
@@ -43,8 +48,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   brief has it bound each long run (the
   suite, a build) in wall-clock time (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing
   until the runner's silence rule fires
-- ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
-  `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
+- ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc). Gitea does not
+  mirror to GitHub (owner, 2026-12-18), so a commit CI must see is pushed to the `github` remote as well as to
+  origin: push the branch to both, then `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux, windows and windows-run jobs are the suite a merge needs
   (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
@@ -54,8 +60,8 @@ two copies of it that drift apart (owner, 2026-12-08).
   coverage is unclear, or its plan requires it: the suite is dear and a repeat on unchanged inputs finds nothing, while
   CI, measured runs, the merge gate and the records-only exception stay for what a unit's own runs cannot catch
 - light-test: a change to `.work/` only runs `dev-proc check`, as no check, analysis or test reads it and it starts no CI run (cadence, below)
-- build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)
-- measuring host: a quiet machine the agents do not develop on, named in the build host's `CLAUDE.local.md`, where the suite's measured run is taken and its time judged (D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4); the build host takes it there with `mise run suite-measure [commit]`, so that the run is of a commit, not of a working tree, and its judgement stays the suite's own, with the build host's config pointing `MORK_SUITE_HOST` at it (`scripts/suite-measure.sh`)
+- build host: the host the agents run on, named in its `AGENTS.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)
+- measuring host: a quiet machine the agents do not develop on, named in the build host's `AGENTS.local.md`, where the suite's measured run is taken and its time judged (D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4); the build host takes it there with `mise run suite-measure [commit]`, so that the run is of a commit, not of a working tree, and its judgement stays the suite's own, with the build host's config pointing `MORK_SUITE_HOST` at it (`scripts/suite-measure.sh`)
 - reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision; a dated measurement may keep the name of the machine it ran on. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it. A deploy runs alone in its checkout: no commit or local test there until its logs are back, as it builds in the checkout's build folder and stamps its commit (L-7AXGZLQWRJYLKZRV)
 - shelf stores: `scripts/shelf.sh` finds `scenarios/` and `sizes/` on the project's `dert shelf` unless
   `MORK_SCENARIOS_STORE` or `MORK_SIZES_STORE` respectively is set. An override must name an existing directory;
@@ -92,7 +98,8 @@ two copies of it that drift apart (owner, 2026-12-08).
   itself with `--reuse-ci`, which names the run and tree in its output and the log line and refuses when there is none
   (red, unfinished, another tree) so the lead runs the local gate instead; a code merge with neither, or both, is
   refused, as the command cannot tell a gate the lead ran, and a records merge owes neither. Main's CI after the push
-  is unchanged. It refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
+  is unchanged. Integrate pushes main to origin only, so until B-GB2O6YBM23AX3HYL lands the lead pushes main to
+  `github` once integrate has pushed it, or integrate's poll waits for a run that never starts. It refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
   project log it cannot read whole, a code commit of main since the last review's with no counted or review-fix
   record (the count is main's history, counted from the reviewed commit, so a run that stopped after its push is
   caught by the next one, whose refusal names the record the lead then logs on main, before it speaks of the review
@@ -132,14 +139,14 @@ two copies of it that drift apart (owner, 2026-12-08).
 - ladder (owner, 2026-12-16): the current milestone's PLAN.md keeps a ladder of its player-visible rungs in order,
   each with its dependencies and how far it is, as the critical path to the next playable. Each pass's project log
   line or report names the progress on it, so time spent off it shows
-- slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot has one
-  slice active at a time; it takes the first unfinished, approved frontier rung in the ladder's order whose
-  dependencies are met (never depth work or a gate that only measures; the owner, 2026-12-16,
+- slots (owner, 2026-12-09, the tandem sheet; two frontier slots, owner, 2026-12-18): two slots are the frontier,
+  one the depth. Each frontier slot has one slice active at a time, never the other's. It takes the first
+  unfinished, approved frontier slice, in the ladder's order, whose dependencies are met (never depth work or a gate that only measures; the owner, 2026-12-16,
   drive-calls/2026-12-16-goal-alignment), so a nearly finished playable is not displaced by new starts, and builds it
   first as a tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never
   quality: no shortcuts, duplicate implementations, broken contracts or knowingly wrong behaviour reach main;
   generic mechanisms with the game's choices in content; the cornerstones kept. Merging a tracer does not close its
-  slice; the slice's own criteria do. When the frontier slice is blocked (play
+  slice; the slice's own criteria do. When a frontier slice is blocked (play
   feedback or an owner sheet pending, a depth unit it waits on), it may be suspended, and blocked rungs are skipped
   that same pass, as a blocked frontier otherwise leaves the drive only side work; unreceived feedback is never
   approval. The depth slot hardens and measures what the frontier and play have shown to matter, in the drive's usual
