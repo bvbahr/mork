@@ -28,4 +28,10 @@ Why residency lapses decides which of these is right, and whether the lapse is i
 - A batch of rob1 runs of scenario-world raises in full every time.
 
 ## Notes
-TODO
+A second reading, from ladder's aborts (2026-12-18, mork-2-c; reviewed by astra):
+- A hunter is accepted 2 chunks above the crowd, where its own step neighbourhood lies outside every player's reach: a player at chunk y=-4 wants [-6,-2], a hunter at y=-2 needs [-3,-1]. It steps only while chunks left over in the cache last, and stalls once they are replaced. Astra confirmed the arithmetic, and that main has as many such placements as ladder; the eviction itself was not caught in a failing run.
+- That stall is D-4CXQJOFPTWSCCYRH's freeze working as decided, not a server bug.
+- Fix the harness first, not the server: draw concentrated and reached candidates from the guaranteed step neighbourhood (`sim_reach_chunks()` less `STEP_REACH_CHUNKS`) on all three axes, from the actual player chunks, since the crowd's midpoint moves up to 22 m in the raise. If earlier hunters can still lapse as players move, count stalls per mob, and keep R128's zero-stall hold.
+- Making `holds_around` ask for wanted chunks only would freeze a mob 8 m off across a chunk boundary and add a scan to the hot step path: a gameplay decision for the owner, not a scenario repair.
+- To close the cause, capture one failing run with the evicted chunk, its tick, the residency centres and the accepted hunter.
+Evidence: gpc21:/scratch/agent2/mork/ladder/horde-diag/ (logs, diag.patch, stale.py, review.md).
