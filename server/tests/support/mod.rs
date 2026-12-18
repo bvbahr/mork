@@ -51,7 +51,7 @@ use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::ServerOptions;
 use mork_server::stats::ServerStats;
-use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall};
+use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall, report};
 use mork_test_support::{Scratch, thread_live_bytes};
 
 mod ledger;
@@ -1406,7 +1406,17 @@ impl FloorWindows {
         if silence <= self.floor { Window::Within } else { Window::Past }
     }
 
-    /// The count of each kind of sample, to print where a run is judged.
+    /// The count of each kind of sample as figures under `name`, so a run's comparison shows them.
+    pub fn report(&self, name: &str) {
+        let Self { qualifying, incomplete, skipped, unobserved, oldest, .. } = self;
+        report(&format!("{name}.qualifying"), *qualifying, "samples");
+        report(&format!("{name}.incomplete"), *incomplete, "samples");
+        report(&format!("{name}.skipped"), *skipped, "samples");
+        report(&format!("{name}.unobserved"), *unobserved, "samples");
+        report(&format!("{name}.oldest"), *oldest, "ticks");
+    }
+
+    /// The count of each kind of sample, to say where a run is judged.
     pub fn counts(&self) -> String {
         let Self { qualifying, incomplete, skipped, unobserved, oldest, .. } = self;
         format!(

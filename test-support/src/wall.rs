@@ -102,10 +102,61 @@ impl fmt::Display for Kbit {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A number a figure can carry. Only the numbers here implement it, and no other crate can, so no figure
+/// line can hold prose, which the measured run's reader (`tools/harness/src/figures.rs#world_figures`)
+/// refuses the whole run for.
+pub trait Figure: sealed::Sealed + fmt::Display + Copy {
+    /// Whether the reader takes the value: a finite number of zero or more.
+    fn reads(&self) -> bool;
+}
+
+macro_rules! unsigned_figures {
+    ($($number:ty),*) => {$(
+        impl sealed::Sealed for $number {}
+
+        impl Figure for $number {
+            fn reads(&self) -> bool {
+                true
+            }
+        }
+    )*};
+}
+
+unsigned_figures!(u8, u16, u32, u64, u128, usize);
+
+impl sealed::Sealed for f64 {}
+
+impl Figure for f64 {
+    fn reads(&self) -> bool {
+        self.is_finite() && *self >= 0.0
+    }
+}
+
+/// The line a measured run reads for the figure `name` of `value` in `unit`: three words after `figure`.
+///
+/// # Panics
+/// On a name or unit that is not one word, or a value the reader would refuse (a negative or not finite
+/// `f64`): a figure that does not read voids the run, so the test fails at the source instead.
+pub fn figure_line(name: &str, value: impl Figure, unit: &str) -> String {
+    let word = |text: &str| !text.is_empty() && !text.contains(char::is_whitespace);
+    assert!(word(name) && word(unit), "a figure's name and unit are one word each: {name:?} in {unit:?}");
+    assert!(value.reads(), "the figure {name} is {value}, not a finite number of zero or more");
+    format!("figure {name} {value} {unit}")
+}
+
+/// How far a quantity rose, for a figure: none when it fell, as a figure is a number of zero or more.
+pub fn rise(by: i64) -> u64 {
+    u64::try_from(by).unwrap_or(0)
+}
+
 /// Prints `value` as the figure `name` in `unit`, on a line of its own that a measured run reads
-/// (`figure <name> <value> <unit>`). It asserts nothing.
-pub fn report(name: &str, value: impl fmt::Display, unit: &str) {
-    println!("figure {name} {value} {unit}");
+/// (`figure <name> <value> <unit>`). It asserts nothing about the run.
+pub fn report(name: &str, value: impl Figure, unit: &str) {
+    println!("{}", figure_line(name, value, unit));
 }
 
 /// Measures wall time from when it was started.
@@ -278,6 +329,8 @@ impl HangGuard {
 
 #[cfg(test)]
 mod tests {
+    use mork_harness::figures::{Measured, world_figures};
+
     use super::*;
 
     #[test]
@@ -320,6 +373,35 @@ mod tests {
         assert_eq!(tail.step_names(), ["meshed"]);
         let names: Vec<_> = laps.figures("join").into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["join", "join.connect", "join.held"]);
+    }
+
+    /// The line a test prints is the line the measured run reads, through the reader itself
+    /// (`mork_harness::figures`), so neither can drift from the other unseen.
+    #[test]
+    fn a_figure_line_is_read_by_the_measured_runs_reader() {
+        let lines = [
+            figure_line("floor.0.qualifying", 954_u64, "samples"),
+            figure_line("floor.0.oldest", 14_u64, "ticks"),
+            figure_line("walk.mean_walked", 2.5_f64, "m"),
+            figure_line("tick.cpu.p99", u128::MAX, "us"),
+            figure_line("zero", 0_u8, "bytes"),
+        ];
+        let read = world_figures(&lines.join("\n")).expect("the reader takes every line");
+        assert_eq!(read.len(), lines.len());
+        assert_eq!(read["floor.0.qualifying"], Measured { value: 954.0, unit: "samples".to_owned() });
+        assert_eq!(read["walk.mean_walked"].value, 2.5);
+        assert_eq!(read["zero"].unit, "bytes");
+    }
+
+    #[test]
+    fn a_figure_that_would_not_read_is_refused_where_it_is_made() {
+        let refused = |what: fn() -> String| std::panic::catch_unwind(what).is_err();
+        assert!(refused(|| figure_line("a", f64::NAN, "s")));
+        assert!(refused(|| figure_line("a", f64::INFINITY, "s")));
+        assert!(refused(|| figure_line("a", -1.0_f64, "s")));
+        assert!(refused(|| figure_line("a b", 1_u64, "s")), "a name of two words");
+        assert!(refused(|| figure_line("a", 1_u64, "mob ticks")), "a unit of two words");
+        assert!(refused(|| figure_line("a", 1_u64, "")), "no unit");
     }
 
     #[test]

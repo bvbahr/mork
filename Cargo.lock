@@ -428,6 +428,7 @@ name = "mork-test-support"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "mork-harness",
  "mork-heap",
  "proc-macro2",
  "syn 2.0.119",

@@ -23,7 +23,7 @@ use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
-use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
+use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report, rise};
 use support::Server;
 use support::world::{self, Checks, Crowd, Opening, Viewer, WalkFloor, phase};
 use support::{
@@ -1087,7 +1087,7 @@ mod scenario {
         let mut network_growth = None;
         let walked = measured(&server, "walk", || network_growth = crowd.walk(world::MEASURED.walk, &mut checks));
         if let Some(growth) = network_growth {
-            report("walk.network.live_bytes_growth", growth, "bytes");
+            report("walk.network.live_bytes_growth", rise(growth), "bytes");
         }
         for (phase, ticks) in [("stand", stood), ("build", built), ("walk", walked)] {
             checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
@@ -1218,7 +1218,7 @@ mod scenario {
         // wall: measure
         report("checkpoint.tick.lateness.max", after.lateness.since(&before.lateness).max().as_micros(), "us");
         report("checkpoint.sim.allocations", group_allocations(Group::Sim) - allocations, "allocations");
-        report("checkpoint.sim.live_bytes_growth", group_live_bytes(Group::Sim) - live, "bytes");
+        report("checkpoint.sim.live_bytes_growth", rise(group_live_bytes(Group::Sim) - live), "bytes");
         checks.check("checkpoint", after.checkpoint_refreshed_max == u64::from(chunks), || {
             format!("the first cut copied {} slots of {chunks}", after.checkpoint_refreshed_max)
         });

@@ -83,6 +83,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `capi/src/walk_report.rs` ↔ `tools/harness/src/report.rs` (`walk moving:` / `walk stationary:`, and the `settling` forms, `refetches:`, `settled:` and `builds:` lines of `client/src/{window_main,visit}.c`) and `tools/harness/src/frame_gates.rs#walk` | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` and `walk_report_text_satisfies_the_walk_gate` |
 | `core/src/predict/builds.rs#BuildReportLine` ↔ `tools/harness/src/report.rs#parse_builds_predicted` and `tools/harness/src/frame_gates.rs#build` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` and `builds_report_line_satisfies_the_build_gate` |
 | `scripts/{test,budget,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,runs,stamp,verdict,wait}.rs` | `scripts/measure-test.sh`; `bundle_run_handles_every_run_in_the_harness_table`; `a_client_and_a_server_built_from_different_code_name_nothing` |
+| `test-support/src/wall.rs#figure_line` (the `figure` lines tests print) ↔ `tools/harness/src/figures.rs#world_figures` | `test-support/src/wall.rs#a_figure_line_is_read_by_the_measured_runs_reader` |
 | `tools/harness/src/layout.rs` ↔ `scripts/{env,deploy,trial}.sh` | `tools/harness/tests/checkout.rs` (`the_harness_layout_agrees_with_env_deploy_and_trial`) |
 
 ## The core's C API is a contract

@@ -26,7 +26,7 @@ use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
-use mork_test_support::wall::{HangGuard, report};
+use mork_test_support::wall::{HangGuard, report, rise};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
     thread_allocations,
@@ -894,7 +894,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     // How far the network runtime's floor rose over the counted spans is a figure: no event orders
     // quinn's frees, so a floor read at a moment follows the host's timing (D-NQZOY45L24TQMRQ7).
     let risen = network_floors.last().expect("spans") - network_floors.first().expect("spans");
-    report("allocation.steady.network_floor_rise", risen, "bytes");
+    report("allocation.steady.network_floor_rise", rise(risen), "bytes");
 }
 
 /// A content seed, footprint, fill and release each leave the heap as they found it
@@ -1179,7 +1179,7 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     // Nextest gives this scenario a process. Include handshake, blocked answers and teardown;
     // the client runs on separate, uncounted workers. A free is charged where it happens.
     let peak = group_peak_bytes(Group::Network) - idle;
-    report("allocation.stalled.network_peak_rise", peak, "bytes");
+    report("allocation.stalled.network_peak_rise", rise(peak), "bytes");
     assert!(peak > 0 && peak < i64::from(capacity.network_peak_bytes), "network peak rise {peak}");
 
     let before = owned_threads_allocations();
@@ -1247,7 +1247,7 @@ fn a_join_fetches_the_content_once_and_the_joins_after_take_it_from_the_cache() 
         "a join's connection grew the client's net runtime by {fetched} bytes to its content stage after a fetch \
          of {payload}, by {cached:?} with the content in the cache"
     );
-    report("allocation.fetch.client_network_past_cached", fetched - largest, "bytes");
+    report("allocation.fetch.client_network_past_cached", rise(fetched - largest), "bytes");
 }
 
 /// Serving content is sending the payload from the server's block: the sim and the generation
@@ -1303,6 +1303,6 @@ fn serving_content_allocates_nothing_on_the_sim_and_generation_threads() {
     assert_eq!(stats.content_sent, ((FETCH_ROUNDS + 2) * FETCHES_A_ROUND) as u64);
     assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
     assert_eq!(after, before, "a thread that owns the world allocated while content was served");
-    let rise = floors.last().expect("rounds") - floors.first().expect("rounds");
-    report("allocation.serving.network_rise", rise, "bytes");
+    let risen = floors.last().expect("rounds") - floors.first().expect("rounds");
+    report("allocation.serving.network_rise", rise(risen), "bytes");
 }

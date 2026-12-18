@@ -18,3 +18,7 @@ mork-heap = { path = "../heap" }
 # both are in the lockfile already, through serde's derive.
 proc-macro2 = { version = "1", default-features = false }
 syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
+
+[dev-dependencies]
+# The reader of the figure lines `wall::report` prints, which a test holds them to; it takes nothing of the workspace.
+mork-harness = { path = "../tools/harness" }

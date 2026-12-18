@@ -1030,17 +1030,17 @@ impl<'a> Crowd<'a> {
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
         let in_interest = after.actors_in_interest - before.actors_in_interest;
         let told = after.actors_told - before.actors_told;
-        report(&format!("{name}.hunters.active"), format!("{:.1}", per(hunting, counted)), "hunters");
+        report(&format!("{name}.hunters.active"), per(hunting, counted), "hunters");
         report(&format!("{name}.mobs.stalled"), stalled, "mob-ticks");
         report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
         report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
-        report(&format!("{name}.interest.within"), format!("{:.1}", per(in_interest, client_ticks)), "actors");
-        report(&format!("{name}.interest.told"), format!("{:.1}", per(told, client_ticks)), "actors");
+        report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
+        report(&format!("{name}.interest.told"), per(told, client_ticks), "actors");
         let untold = after.actors_untold - before.actors_untold;
-        report(&format!("{name}.interest.untold"), format!("{:.1}", per(untold, client_ticks)), "actors");
+        report(&format!("{name}.interest.untold"), per(untold, client_ticks), "actors");
         let parts = after.actors_parts - before.actors_parts;
-        report(&format!("{name}.interest.parts"), format!("{:.2}", per(parts, client_ticks)), "datagrams");
+        report(&format!("{name}.interest.parts"), per(parts, client_ticks), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         horde.check_layout(name, (hunting, stalled, counted), checks);
@@ -1060,7 +1060,8 @@ impl<'a> Crowd<'a> {
             let Hearing { samples, oldest, lacking, fewest, most, ref windows } = *hearing;
             checks.check(name, samples > 0, || format!("client {n} was never sampled"));
             // The floor holds in whole windows only (`FloorWindows`); the rest are reported, and a run with none is no run.
-            report(&format!("{name}.floor.{n}.windows"), windows.counts(), "samples");
+            windows.report(&format!("{name}.floor.{n}"));
+            println!("{name}.floor.{n}: {}", windows.counts());
             checks.check(name, windows.qualifying > 0, || {
                 format!("client {n} had no whole window to hold to the floor interval: {}", windows.counts())
             });
@@ -1182,7 +1183,7 @@ impl<'a> Crowd<'a> {
         let mean = walked.iter().sum::<f32>() / walked.len() as f32;
         let least = LEAST_MEAN_WALKED_M;
         let sent = bytes_sent(&before, &after);
-        report("walk.mean_walked", mean, "m");
+        report("walk.mean_walked", f64::from(mean), "m");
         busiest(&before.connections, &after.connections, over).report("walk.steady");
         peak.report("walk.peak");
         checks.check("walk", mean >= least, || {
@@ -1439,20 +1440,12 @@ fn per(total: u64, over: u64) -> f64 {
 /// the tick's own figures, as the pursuit's share of them.
 fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
     let (before, after) = (&before_all.nav, &after_all.nav);
-    report(
-        &format!("{name}.nav.work_per_tick"),
-        format!("{:.1}", per(after.work_units - before.work_units, ticks)),
-        "units",
-    );
+    report(&format!("{name}.nav.work_per_tick"), per(after.work_units - before.work_units, ticks), "units");
     // The graphs' share of those units, which are dearer than a field's, and what the stage cost the sim thread.
-    report(
-        &format!("{name}.nav.graph_units_per_tick"),
-        format!("{:.1}", per(after.graph_units - before.graph_units, ticks)),
-        "units",
-    );
+    report(&format!("{name}.nav.graph_units_per_tick"), per(after.graph_units - before.graph_units, ticks), "units");
     report(
         &format!("{name}.nav.field_units_per_tick"),
-        format!("{:.1}", per((after.work_units - after.graph_units) - (before.work_units - before.graph_units), ticks)),
+        per((after.work_units - after.graph_units) - (before.work_units - before.graph_units), ticks),
         "units",
     );
     let cpu = after_all.nav_cpu.since(&before_all.nav_cpu);
@@ -1460,7 +1453,7 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
     report(&format!("{name}.nav.cpu_max"), cpu.max().as_micros(), "us");
     report(
         &format!("{name}.nav.cpu_mean"),
-        format!("{:.1}", per(u64::try_from(cpu.total().as_micros()).unwrap_or(u64::MAX), cpu.count())),
+        per(u64::try_from(cpu.total().as_micros()).unwrap_or(u64::MAX), cpu.count()),
         "us",
     );
     report(&format!("{name}.nav.fields_built"), after.builds_completed - before.builds_completed, "fields");
