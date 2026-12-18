@@ -249,6 +249,8 @@ Every set that overrides the client's view distance or its coarse steps states i
 - a set a measured run uses offers exactly its rung, one view distance at one coarse option, so that its session and
   the memory it measures stay those of the rung: `trial.ts`'s rungs, `frame-eyes-near`, `frame-eyes-coarse`,
   `glow-beam-coarse`, and `coarse-look.ts` with its sets;
+- `trial-view-shipped` keeps the shipped offers and coarse options whole, since what it measures is the session the
+  shipped offers size;
 - `short-view-distance.content.ts`, the base the window runs and CI's `windows-run` use, offers at least two short
   view distances and every coarse and fog option, so that the window UI test has choices to press while its session
   stays small;
