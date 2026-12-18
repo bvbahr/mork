@@ -59,9 +59,7 @@ it ran with.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Built and gated on the branch; waits for review and the lead's merge.
+Merged at ddbb7404 (merge 1 of 3 since the review at 76eff9ff, CI 50182621761); waits on the owner's play, then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
