@@ -140,7 +140,9 @@ provenance names the view it measured. A reference deployment is marked by `MORK
 `tools/harness/src/trial/report.rs`). `scripts/bundle-run.sh` refuses, before it starts, a run that measures
 (`budget_run_measures`) under `MORK_DEPLOY_TARGET` from a bundle of the shipped tree, naming the selection. A run
 that measures nothing judges no budget and is not refused. An archive run on another machine carries no
-`MORK_DEPLOY_TARGET` and is not refused either, as it judges nothing against the reference machine's budgets. A name
+`MORK_DEPLOY_TARGET` and is not refused either: `scripts/scenarios.sh` still judges it against the budgets whenever
+it measures, but its results are that machine's, not the reference machine's evidence, so its view decides no
+budget. A name
 with no statement fails the compile on the build host.
 
 **CI's suite.** `scripts/test.sh` runs `scripts/fixtures.sh` as a child, so the suite's tests read no variable that
@@ -148,8 +150,12 @@ script exports: `server/tests/support/mod.rs#content_folder` falls back to the `
 `test-support/src/content.rs#compiled`, which reads `$MORK_OUT/content/<set>`. The `test` set inherits the base
 set's statement, so at the shipped 128×96 `world::viewer` would open 1.92 times its chunks against its pinned 19.8 s
 (`.config/test-targets.txt`, 1.5 times its 13.2 s at 128×48). `scripts/test.sh` exports the selection itself, and
-`test-support/src/content.rs#compiled` reads the selected tree, so the suite keeps the `test` set and its workload,
-and no target moves. The effective view is tested: the world scenario's viewer reports its session view distance
+every reader of the compiled content takes the selected tree from it: `scripts/env.sh`'s `content_root`,
+`test-support/src/content.rs#compiled` for the Rust tests, and the harness's
+`tools/harness/src/layout.rs#content_root`, through which the suite's headless C tests and the runs read their
+sets. So the suite keeps the `test` set and its workload, and no target moves. `tools/harness/tests/checkout.rs`'s
+layout agreement test, which holds the harness's content root to `env.sh`'s, covers both trees, the shipped and a
+selected one. The effective view is tested: the world scenario's viewer reports its session view distance
 and coarse steps, and the suite's viewer asserts the measured statement's. Task 3's Evidence carries CI's
 `world::viewer` time against the 19.8 s. The shipped default stays covered: `scripts/content.sh` compiles and
 validates its tree in every suite run, and the offers and the pane (tasks 4 and 5) are tested in their modules on
@@ -174,6 +180,8 @@ another machine; the stamp names the tree. `scripts/bundle-archive.sh` makes a b
 `scripts/deploy.sh`'s is of the measured one. `tools/content/tests`: under the measured statement the base and test
 sets' server and client have 128×48, coarse from 48 and 96 m, fog from 80 m, `trial-view-*` sets keep their own,
 and a name with no statement fails the compile. `test-support`: `compiled` reads the selected tree.
+`tools/harness/tests/checkout.rs`: the harness's content root agrees with `env.sh`'s for the shipped tree and for a
+selected one.
 
 ### Task 4: largest-view
 
@@ -458,13 +466,16 @@ and the session's, as view-once has them name the view distance.
   once per leave. The measured scenarios run their server at the measured view (Task 3), so neither the block nor
   the release is on the reference machine's figures; the `perf:` line names them as a gap, for a backlog item to
   measure on a 184×96 server.
-- The shipped default's own figures come from one named run, not from the view trial, whose rungs are all 48 m up
-  and down with coarse steps at 3/8 and 3/4 (`content/sets/trial.ts#view`): `trial-view-128-up-96`, a set that
-  states 128×96 with coarse from 72 and 96 m on the trial's viewpoint, run as `mise run deploy <unit> frame-unsynced
-  trial-view-128-up-96` (task 3's Evidence, 5.71 s join, 357 MB resident). As the set states its own view, the
-  measured tree leaves it as it is, so it repeats under any deploy. The block and the store at the default are read
-  there. No run covers 160×96 or 184×96: a player who picks farther plays outside what is measured, which the
-  `perf:` line records as a gap, with rungs like that set's as the backlog item that would close it.
+- The shipped configuration's block and store are read on a set with the shipped offers, not on task 3's
+  `trial-view-128-up-96`, which states one view with one coarse option: a shipped session is sized at the finest
+  coarse option offered, not the chosen one, about 16,544 pages more, so that set understates the shipped memory and
+  the init work. Task 4 adds `trial-view-shipped`, the trial's viewpoint with the shipped statement's offers and
+  coarse options whole, the default picked. It imports `content/local/view_distance.ts` itself, and the measured
+  tree resolves only `content/local`'s own import of it (Task 3), so the set keeps the shipped offers under any
+  deploy. It runs as `mise run deploy <unit> frame-unsynced trial-view-shipped`, its session block, store and join
+  in task 4's Evidence beside task 3's `trial-view-128-up-96` figures. No run covers 160×96 or 184×96: a player who
+  picks farther plays outside what is measured, which the `perf:` line records as a gap, with rungs like that set's
+  as the backlog item that would close it.
 
 ### Task 5: view-settings
 
