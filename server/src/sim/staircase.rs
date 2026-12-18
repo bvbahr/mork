@@ -22,6 +22,7 @@
 //! and the pursuer's count of unseen ticks starts with the target still the player and the place still where it
 //! saw them. It regains sight when it comes round to where the player is in view, which is what the course asks of a
 //! route, and a pursuer that stalls never does. A course is timed from the first unseen tick.
+use mork_core::movement::SKIN;
 use mork_core::world::coords::VOXEL_METRES;
 
 use super::pursuit::{NAVIGATOR, QUICK, STEERER, face, standing_voxel};
@@ -51,6 +52,9 @@ const TOP: [i32; 2] = [1, 0];
 const STAGING_LIMIT: u64 = 60;
 /// A 0.7 m body's half width, in voxels: the clearance the hand-measured routes keep from a corner.
 pub(super) const CLEARANCE: f32 = 0.7;
+/// The collider's hair's breadth, in voxels: a box's span ignores it at both ends, so it rests against a face
+/// without touching the layer behind, and needs to reach past a face by it to touch the layer beyond.
+const SKIN_VOXELS: f32 = SKIN / VOXEL_METRES;
 
 /// What the tower is made of and who is where.
 #[derive(Clone, Copy)]
@@ -151,7 +155,9 @@ pub(super) fn metres(way: &[[f32; 2]]) -> f32 {
 ///
 /// Corners, in voxels: the tower's south-west one (-1.5, 1.5), its south-east one (2.5, 1.5), the parapet's
 /// south-east one (-0.5, 1.5), the staircase's foot at (2.5, 3.5) and the wall's gap, whose jambs are the corners
-/// (-4.5, 2.5) and (-6.5, 2.5) of the north one and (-4.5, 6.5), (-6.5, 6.5) of the south one.
+/// (-4.5, 2.5) and (-6.5, 2.5) of the north one and (-4.5, 6.5), (-6.5, 6.5) of the south one. A box overlaps a
+/// corner's block while its centre is within the clearance of it on both axes, so each point is that far from its
+/// corner on each.
 fn route(course: Course, from: [f32; 2]) -> Vec<[f32; 2]> {
     let c = CLEARANCE;
     let mut way = vec![from];
@@ -162,23 +168,36 @@ fn route(course: Course, from: [f32; 2]) -> Vec<[f32; 2]> {
             way.extend([[-1.5 - c, 1.5 + c], [2.5 - c, 3.0 + c], [2.5 + c, 3.0], [2.5 + c, 1.0 - c], [1.0, 0.0]]);
         }
         // Round the parapet's south-east corner to the tower's south edge, off it, then to the gap and through it
-        // by its north jamb's clearance.
+        // by the clearance of its north jamb's corners.
         (false, true) => {
-            way.extend([[-0.5 + c, 1.5 + c], [-4.5 + c, 2.5 + 2.0 * c], [-6.5 - c, 2.5 + c], [GROUND_X, 0.0]]);
+            way.extend([[-0.5 + c, 1.5 + c], [-4.5 + c, 2.5 + c], [-6.5 - c, 2.5 + c], [GROUND_X, 0.0]]);
         }
-        // East to the staircase's top, down its steps, round the foot, then west to the gap and through it by the
-        // north jamb's clearance.
+        // Off the tower's south edge onto the staircase's second step, which is two blocks down and so within the
+        // drop limit of the ground beside it (the tower's own foot is four, past it): a clearance south of the
+        // tower (resting against its face is clear, as a corner's clearance is), and as far west as the box still
+        // reaches the step's column, which `standing_on_a_tread` counts as being on its tread: its east edge the
+        // collider's skin past the step's west face at x = 2.5, the least that grounds it. Then west to the gap and
+        // through it by the clearance of its north jamb's corners.
         (false, false) => {
-            way.extend([
-                [2.5 + c, 1.0 - c],
-                [2.5 + c, 3.0 + c],
-                [-4.5 + c, 2.5 + 2.0 * c],
-                [-6.5 - c, 2.5 + c],
-                [GROUND_X, 0.0],
-            ]);
+            way.extend([[2.5 - c + SKIN_VOXELS, 1.5 + c], [-4.5 + c, 2.5 + c], [-6.5 - c, 2.5 + c], [GROUND_X, 0.0]]);
         }
     }
     way
+}
+
+/// Whether a body at `at` voxels from the arena's centre, `y` metres above its floor, stands on a tread of the
+/// staircase: grounded, with its feet at the top of a step whose column its box (0.7 voxel either side of the
+/// centre) reaches the column's layers, which the collider's skin makes a hair more than touching. An airborne pass through the staircase's footprint is not standing on it, and no other block of
+/// the course has a step's height under a body that covers a step's column.
+fn standing_on_a_tread(at: [f32; 2], y: f32, grounded: bool) -> bool {
+    let covers = |column: i32, centre: f32| {
+        (centre - f32::from(i16::try_from(column).expect("a column"))).abs() <= 0.5 + CLEARANCE - SKIN_VOXELS
+    };
+    let at_a_top = (1..).zip(STAIR_Z).any(|(blocks, step_z)| {
+        let top = f32::from(i16::try_from(blocks).expect("a few blocks")) * VOXEL_METRES;
+        STAIR_X.iter().any(|&step_x| covers(step_x, at[0])) && covers(step_z, at[1]) && (y - top).abs() < 0.05
+    });
+    grounded && at_a_top
 }
 
 fn run(course: Course, staging: Option<u64>) -> Outcome {
@@ -238,7 +257,8 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
         arena.step_tick();
         let ([x, z], y) = voxels(&position(&arena));
         (highest, lowest) = (highest.max(y), lowest.min(y));
-        on_stairs |= (2.5..4.5).contains(&x) && (0.5..3.5).contains(&z) && y > 0.3;
+        on_stairs |=
+            course.stairs && standing_on_a_tread([x, z], y, arena.sim.actors.get(mob).expect("mob").state.grounded);
         if left_tower.is_none() && y < top - 0.1 && course.height > 0 && start_height > 0 {
             left_tower = Some([x, z]);
         }

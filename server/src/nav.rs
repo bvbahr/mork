@@ -5,7 +5,8 @@
 //!
 //! The graph asks movement's own collider (`mork_core::movement::Collider`) what a body can stand on and
 //! pass, never a copy of its rules, so an edge the graph admits is a move `movement::step` makes. A cell is a
-//! voxel column's centre at a rest height, so a place where only an off-centre box fits has no cell: the graph
+//! voxel column's anchor at a rest height (`BodyClass::lattice`: a corner for a box between one and two voxels
+//! wide, the centre otherwise), so a place where only a box anchored elsewhere fits has no cell: the graph
 //! misses routes, never invents them.
 //!
 //! The module reads voxels through `Solids` and chunks through `Places`, so its tests need no sim.

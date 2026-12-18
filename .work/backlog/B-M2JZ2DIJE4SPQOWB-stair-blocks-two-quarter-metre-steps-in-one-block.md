@@ -14,3 +14,4 @@ The owner moved stair blocks out of horde (drive-calls/2026-12-17-stair-blocks, 
 ## Notes
 - The contracts draft and its two reviews are on branch draft/stair-blocks (6c213e72, 0e76b35d) and on the sheet's folder (contracts-draft.md, verification.md).
 - Was flow's steps 3a–3c.
+- A stair block is four palette ids, one per facing (owner, 2026-12-17); the draft above holds the choice.

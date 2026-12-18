@@ -17,8 +17,6 @@ const MEDIUM: u32 = 1500 * GRAPH_UNIT;
 const SLOWER: u32 = 150 * GRAPH_UNIT;
 /// A budget that builds a course's graphs well within what a mob remembers, which the content's does not.
 pub(super) const QUICK: u32 = 2000 * GRAPH_UNIT;
-/// The ticks a course at the content's budget waits for its first route, which takes some hundreds.
-const SHIPPED_ROUTE_TICKS: u64 = 700;
 
 /// The navigator's id in the routes' tables.
 fn route_of(arena: &Arena, mob: ActorHandle) -> Option<u8> {
@@ -90,20 +88,72 @@ fn step_until(arena: &mut Arena, limit: u64, what: &str, done: impl Fn(&Arena) -
     }
 }
 
-/// Whether `ticks` ticks of `arena` pass with the mob `mob` coming within `within` metres of `place`: the tick
-/// it did, if it did.
-fn arrives(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition, within: f32, ticks: u64) -> Option<u64> {
-    (1..=ticks).find(|_| {
-        arena.step_tick();
-        distance_to(arena, mob, place) <= within
-    })
+/// The z of the wall's window of glass, which the mob sees the player through while it waits for a route: voxels
+/// from the arena's centre, clear of every gap the courses cut.
+const WINDOW_Z: std::ops::RangeInclusive<i32> = -2..=2;
+/// The most ticks a mob is kept in sight waiting for its first route: the shipped budget takes some hundreds.
+const STAGING_LIMIT: u64 = 700;
+/// A 0.7 m body's half width, in voxels: the clearance the hand-measured route keeps from a jamb.
+const HALF_WIDTH: f32 = 0.7;
+
+/// What came of a wall course.
+#[derive(Debug, PartialEq)]
+struct WallCourse {
+    /// The ticks the mob was kept in sight before the glass was closed, each with the player held and seen.
+    staged: u64,
+    /// The ticks, counted from the first unseen one, until it first came within reach of the player.
+    arrived: Option<u64>,
+    /// And until it sensed the player again.
+    regained: Option<u64>,
+    /// The bound on its arrival, in ticks: 1.5 L / walk speed + 2 s.
+    bound: f32,
+    /// The ticks it remembers its target for, which is how long the course runs.
+    remembers: u64,
 }
 
-/// A course: the player stands beyond a wall from the mob, which last saw it there. The mob's tick of arrival,
-/// within the ticks it remembers for. With a `budget` of work a tick that is not the content's, the graphs are
-/// built within what the mob remembers; at the content's, the first route takes longer than that, so the mob keeps
-/// sensing the player until it has one, as `sim::doorway` has it see them.
-fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>, budget: Option<u32>) -> Option<u64> {
+impl WallCourse {
+    /// Whether the mob arrived within the bound and sensed the player again, both before it forgot them.
+    fn arrived_in_time(&self) -> bool {
+        let within = |tick: u64| f32::from(u16::try_from(tick).expect("a few ticks")) <= self.bound;
+        self.arrived.is_some_and(|tick| within(tick) && tick < self.remembers)
+            && self.regained.is_some_and(|tick| tick < self.remembers)
+    }
+}
+
+/// The length in metres of the shortest walkable route over the floor of a wall course, worked by hand: from
+/// `from` straight to the player at `to`, both in voxels from the arena's centre, through the gap `gap` in the wall
+/// two voxels thick whose near face is at x = `at` - 1.5 and far face at `at` + 0.5. A body of half width
+/// `HALF_WIDTH` fits through it with its centre where z is from the gap's north jamb (the edge of the voxel before
+/// the gap) plus the half width to its south jamb less it, and only while it is out from the faces by the half
+/// width too: the route bends at the gap's two mouths, at x = `at` - 2.2 and `at` + 1.2, on the same side of the
+/// straight line, then goes straight, less `reach`.
+fn wall_route_m(from: [f32; 2], to: [f32; 2], at: i32, gap: &std::ops::RangeInclusive<i32>, reach: f32) -> f32 {
+    let at = f32::from(i16::try_from(at).expect("a few voxels"));
+    let (lo, hi) = (
+        f32::from(i16::try_from(*gap.start()).expect("a few voxels")) - 0.5 + HALF_WIDTH,
+        f32::from(i16::try_from(*gap.end()).expect("a few voxels")) + 0.5 - HALF_WIDTH,
+    );
+    let across = |x: f32| from[1] + (to[1] - from[1]) * (x - from[0]) / (to[0] - from[0]);
+    let (near, far) = (at - 1.5 - HALF_WIDTH, at + 0.5 + HALF_WIDTH);
+    let (near, far) = ([near, across(near).clamp(lo, hi)], [far, across(far).clamp(lo, hi)]);
+    let way = [from, near, far, to];
+    let voxels: f32 = way.windows(2).map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1])).sum();
+    (voxels * VOXEL_METRES - reach).max(0.0)
+}
+
+/// A course: the player stands beyond a wall from the mob and in its sight through a window of glass in the wall,
+/// where the mob holds them as its target until it has adopted its first route, nothing written into what it
+/// remembers; the glass is then made stone, which the player stays behind, and the mob's count of unseen ticks starts
+/// with the place still where it saw them. It regains sight when it comes round the wall to where the player is, and
+/// is timed from the first unseen tick. A `budget` of work a tick that is not the content's builds the graphs at once;
+/// at the content's, the first route takes some hundreds of ticks, longer than the mob remembers, which is why it
+/// is kept in sight. A mob with no route is kept in sight for `staging` ticks.
+fn wall_course(
+    kind: &str,
+    gap: std::ops::RangeInclusive<i32>,
+    budget: Option<u32>,
+    staging: Option<u64>,
+) -> WallCourse {
     let mut arena = match budget {
         Some(units) => Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(units)),
         None => Arena::open(),
@@ -113,55 +163,108 @@ fn wall_course(kind: &str, gap: std::ops::RangeInclusive<i32>, budget: Option<u3
     let metres = |voxels: i32| f32::from(i16::try_from(voxels).expect("a few voxels")) * VOXEL_METRES;
     let player = arena.add_player(0, metres(at + 5), 0.0);
     arena.settle();
-    wall_with_a_gap(&mut arena, at, gap);
+    wall_with_a_gap(&mut arena, at, gap.clone());
+    window(&mut arena, at, "glass");
     let mob = arena.add_mob(kind, metres(at - 6), 0.0);
-    let place = remember(&mut arena, mob, player, [at + 5, 0]);
+    let place = standing_voxel(&arena, [at + 5, 1, 0]);
+    face(&mut arena, mob, &place);
     let here = arena.sim.actors.get(mob).expect("mob").state.position;
     assert_ne!(here.chunk, place.chunk, "the course crosses a chunk boundary");
-    if budget.is_none() {
-        for _ in 0..SHIPPED_ROUTE_TICKS {
-            if arena.stats().nav.routes_adopted > 0 {
-                break;
-            }
-            remember(&mut arena, mob, player, [at + 5, 0]);
-            arena.step_tick();
+    let habitus =
+        *arena.shared.options.habitus_table.of(arena.sim.actors.get(mob).expect("mob").kind).expect("habitus");
+    let remembers = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
+    let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
+
+    // In sight until the first route is adopted, or for as many ticks as the course's navigator took.
+    let mut staged = 0;
+    while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
+        assert!(staged < STAGING_LIMIT, "the first route is adopted within {STAGING_LIMIT} ticks");
+        arena.step_tick();
+        staged += 1;
+        let held = target_of(&arena).expect("the mob sees the player");
+        assert!(held.handle == player && held.ticks_unseen == 0, "in sight at staging tick {staged}: {held:?}");
+    }
+
+    // The glass is closed: the first tick after it is the first the mob does not sense the player, with the target
+    // still the player and the place where it saw them, which is not a tick of the staging.
+    window(&mut arena, at, "stone");
+    arena.step_tick();
+    let held = target_of(&arena).expect("it still has its target");
+    assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");
+    let seen_at = held.last_seen.to(&place);
+    assert!(seen_at[0].hypot(seen_at[1]).hypot(seen_at[2]) < 0.3, "the place it saw them: {held:?}");
+    let origin = standing_voxel(&arena, [0, 1, 0]);
+    let voxels = |position: &MorkPosition| {
+        let [x, _, z] = origin.to(position);
+        [x / VOXEL_METRES, z / VOXEL_METRES]
+    };
+    let from = voxels(&arena.sim.actors.get(mob).expect("mob").state.position);
+    let to = [f32::from(i16::try_from(at + 5).expect("a few voxels")), 0.0];
+    let bound = (1.5 * wall_route_m(from, to, at, &gap, habitus.reach) / habitus.walk_speed + 2.0) * hz;
+
+    let (mut arrived, mut regained) = (None, None);
+    for tick in 1..remembers - 1 {
+        arena.step_tick();
+        if regained.is_none() && target_of(&arena).is_some_and(|held| held.ticks_unseen == 0) {
+            regained = Some(tick);
+        }
+        if arrived.is_none() && distance_to(&arena, mob, &place) <= habitus.reach {
+            arrived = Some(tick);
         }
     }
-    let remembered = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
-    // Within reach it sees the player past the wall and stands before it.
-    let reach =
-        arena.shared.options.habitus_table.of(arena.sim.actors.get(mob).expect("mob").kind).expect("habitus").reach;
-    arrives(&mut arena, mob, &place, reach, remembered - 1)
+    WallCourse { staged, arrived, regained, bound, remembers }
+}
+
+/// The wall's window: the columns at the wall's two voxels in x, in z `WINDOW_Z`, four high, made of `name`.
+fn window(arena: &mut Arena, at: i32, name: &str) {
+    let (cx, cz) = arena.centre;
+    for dz in WINDOW_Z {
+        for dx in at - 1..=at {
+            for dy in 1..=4 {
+                let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + dy, cz + dz), block(name), &arena.shared);
+            }
+        }
+    }
+}
+
+/// A wall course for a navigator through `gap` that arrives within its bound and sees the player again, and for a
+/// steerer, kept in sight as long as the navigator was, that stalls at the wall and never does.
+fn navigator_arrives_and_steerer_stalls(gap: std::ops::RangeInclusive<i32>, budget: Option<u32>) {
+    let navigator = wall_course(NAVIGATOR, gap.clone(), budget, None);
+    assert!(
+        navigator.arrived_in_time(),
+        "the navigator arrives within its bound and sees the player again: {navigator:?}"
+    );
+    let steerer = wall_course(STEERER, gap, budget, Some(navigator.staged));
+    assert_eq!(steerer.staged, navigator.staged, "the control saw the player as long as the navigator did");
+    assert_eq!((steerer.arrived, steerer.regained), (None, None), "the steerer stalls at the wall: {steerer:?}");
 }
 
 #[test]
-fn a_navigator_goes_round_a_wall_to_the_place_it_last_saw_its_target_and_a_steerer_does_not() {
-    let navigator = wall_course(NAVIGATOR, 3..=5, Some(QUICK));
-    assert!(navigator.is_some(), "the navigator arrives within what it remembers for");
-    assert_eq!(wall_course(STEERER, 3..=5, Some(QUICK)), None, "the steerer stalls at the wall");
+fn a_navigator_goes_round_a_wall_to_a_player_it_lost_sight_of_and_a_steerer_does_not() {
+    navigator_arrives_and_steerer_stalls(3..=5, Some(QUICK));
 }
 
 #[test]
 fn a_navigator_goes_through_a_doorway_two_voxels_wide_and_a_steerer_does_not() {
     // The generated buildings' doors are two voxels wide, which zombie_1's 0.7 m box passes only on the lane
     // down the middle that its corner anchors make.
-    assert!(wall_course(NAVIGATOR, 4..=5, Some(QUICK)).is_some(), "the navigator arrives within what it remembers");
-    assert_eq!(wall_course(STEERER, 4..=5, Some(QUICK)), None, "the steerer stalls at the wall");
+    navigator_arrives_and_steerer_stalls(4..=5, Some(QUICK));
 }
 
 #[test]
 fn a_navigator_goes_through_a_doorway_at_the_shipped_budget_and_a_steerer_does_not() {
     // The shipped budget, which builds the graphs over a course in some hundreds of ticks.
-    assert!(wall_course(NAVIGATOR, 4..=5, None).is_some(), "the navigator arrives within what it remembers");
-    assert_eq!(wall_course(STEERER, 4..=5, None), None, "the steerer stalls at the wall");
+    navigator_arrives_and_steerer_stalls(4..=5, None);
 }
 
 #[test]
 fn the_same_course_takes_the_same_ticks() {
     for gap in [3..=5, 4..=5] {
-        let first = wall_course(NAVIGATOR, gap.clone(), Some(QUICK));
-        assert!(first.is_some(), "the navigator arrives through a gap of {gap:?}");
-        assert_eq!(first, wall_course(NAVIGATOR, gap.clone(), Some(QUICK)), "the same ticks through {gap:?}");
+        let first = wall_course(NAVIGATOR, gap.clone(), Some(QUICK), None);
+        assert!(first.arrived_in_time(), "the navigator arrives through a gap of {gap:?}: {first:?}");
+        assert_eq!(first, wall_course(NAVIGATOR, gap.clone(), Some(QUICK), None), "the same ticks through {gap:?}");
     }
 }
 

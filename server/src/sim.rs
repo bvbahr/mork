@@ -404,7 +404,60 @@ impl Client {
     }
 }
 
+/// What a mob's senses gave one tick, which its hunt decides on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Senses {
+    /// The nearest player it sees: the square of its distance, who and where.
+    seen: Option<(f32, ActorHandle, MorkPosition)>,
+    /// With none in sight and a target, whether the target is gone from the actor table.
+    target_gone: bool,
+    /// With none in sight, the noise its target made that it hears.
+    heard: Option<Noise>,
+    /// With none in sight and no target, the nearest noise that wakes it.
+    woken_by: Option<Noise>,
+}
+
+/// The test seam on a mob's senses: what a watched mob's hunt was given each tick, and, for a control, the senses
+/// of another run in their place, ahead of the choice of intent, so that its seen and unseen branches, its hearing
+/// and its giving up all run on what it is told. Absent from a build that is not a test.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct SenseTape {
+    watched: Option<ActorHandle>,
+    told: Option<Vec<Senses>>,
+    /// What the watched mob's hunt was given each tick it was stepped, told or its own.
+    pub(crate) given: Vec<Senses>,
+}
+
+#[cfg(test)]
+impl SenseTape {
+    fn pass(&mut self, mob: ActorHandle, own: Senses) -> Senses {
+        if self.watched != Some(mob) {
+            return own;
+        }
+        let senses = self.told.as_ref().map_or(own, |told| told[self.given.len()]);
+        self.given.push(senses);
+        senses
+    }
+}
+
+#[cfg(test)]
+impl Sim {
+    /// Watches `mob`, and, with `told`, gives it those senses tick by tick in place of its own.
+    pub(crate) fn watch_senses(&mut self, mob: ActorHandle, told: Option<Vec<Senses>>) {
+        self.tape = SenseTape { watched: Some(mob), told, given: Vec::new() };
+    }
+
+    /// What the watched mob's hunt was given each tick.
+    pub(crate) fn senses_given(&self) -> &[Senses] {
+        &self.tape.given
+    }
+}
+
 pub(crate) struct Sim {
+    /// What a watched mob's senses gave, and the senses a control is told in their place.
+    #[cfg(test)]
+    tape: SenseTape,
     store: ChunkStore,
     /// The heights sky light starts from, which the edits of `store` change.
     sky: SkyStore,
@@ -485,6 +538,8 @@ impl Sim {
             verdicts: Verdicts::new(content.capacity.actors as usize),
             perception: PerceptionScratch::new(content.capacity.actors as usize),
             noises: Noises::new(content.capacity.players as usize),
+            #[cfg(test)]
+            tape: SenseTape::default(),
             hunt_ticks: 0,
             perception_lights: 0,
             completed: TickHistory::new(),
@@ -725,11 +780,12 @@ impl Sim {
             field_of_view_deg: mob_copy.sight.field_of_view_deg,
             ranges: mob_copy.sight.ranges,
         };
-        let best = self.perceive_targets(handle, &state.position, &viewer, shared, tick);
+        let senses = self.sense(handle, &mob_copy, &state.position, kind, &viewer, shared, tick);
+        #[cfg(test)]
+        let senses = self.tape.pass(handle, senses);
         let tick_hz = shared.options.content.tick_hz;
-        let hearing = shared.options.hearing_table.of(kind);
         let mob = self.mobs.get_mut(handle).expect("mob exists");
-        let mut intent = if let Some((dist_sq, target, target_pos)) = best {
+        let mut intent = if let Some((dist_sq, target, target_pos)) = senses.seen {
             // A mob that turns to another target goes by no route until routing has one for it: the route it has
             // is for the first's places.
             let turned = mob.target.is_some_and(|held| held.handle != target);
@@ -742,7 +798,7 @@ impl Sim {
                 routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
             }
         } else if let Some(ref mut target) = mob.target {
-            if self.actors.get(target.handle).is_none() {
+            if senses.target_gone {
                 mob.target = None;
                 if let Some(ref mut wander) = mob.wander {
                     wander.reset_at(state.position);
@@ -751,9 +807,7 @@ impl Sim {
             } else {
                 // Only its own target's noise renews what it remembers: another player's neither turns it nor
                 // keeps it.
-                let heard =
-                    hearing.and_then(|ear| self.noises.heard_of(target.handle, &state.position, ear.range_scale));
-                if let Some(noise) = heard {
+                if let Some(noise) = senses.heard {
                     (target.last_seen, target.ticks_unseen) = (noise.place, 0);
                     shared.stats.target_reacquired_by_hearing();
                 } else {
@@ -771,9 +825,7 @@ impl Sim {
                     routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
                 }
             }
-        } else if let Some(noise) =
-            hearing.and_then(|ear| self.noises.nearest(&state.position, ear.range_scale)).copied()
-        {
+        } else if let Some(noise) = senses.woken_by {
             // Woken: it hunts the player who made the noise, from where they made it.
             mob.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
@@ -807,6 +859,37 @@ impl Sim {
             actor.state = stepped;
             actor.chasing = chasing;
         }
+    }
+
+    /// What `handle`'s senses give this tick, which its hunt decides on: the player it sees; and with none in sight,
+    /// the noise its target made that it hears, or, with no target, the nearest noise that wakes it.
+    #[allow(clippy::too_many_arguments)]
+    fn sense(
+        &mut self,
+        handle: ActorHandle,
+        mob: &Mob,
+        position: &MorkPosition,
+        kind: u8,
+        viewer: &Viewer,
+        shared: &Shared,
+        tick: u64,
+    ) -> Senses {
+        let seen = self.perceive_targets(handle, position, viewer, shared, tick);
+        let (mut target_gone, mut heard, mut woken_by) = (false, None, None);
+        if seen.is_none() {
+            let hearing = shared.options.hearing_table.of(kind);
+            match mob.target {
+                Some(target) if self.actors.get(target.handle).is_some() => {
+                    heard =
+                        hearing.and_then(|ear| self.noises.heard_of(target.handle, position, ear.range_scale)).copied();
+                }
+                Some(_) => target_gone = true,
+                None => {
+                    woken_by = hearing.and_then(|ear| self.noises.nearest(position, ear.range_scale)).copied();
+                }
+            }
+        }
+        Senses { seen, target_gone, heard, woken_by }
     }
 
     fn perceive_targets(

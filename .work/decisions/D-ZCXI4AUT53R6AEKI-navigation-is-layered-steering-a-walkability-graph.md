@@ -24,7 +24,9 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
   - flow fields per remembered goal place and body class, shared by every pursuer of that goal, from a bounded pool
     of slots per class sized at freeze. A pursuer routes only to where it last saw or heard a player, never to an
     unseen player's position (the owner, 2026-12-16, drive-calls/2026-12-16-flow, unseen-pursuit = last-seen; amended
-    from one field per pursued player).
+    from one field per pursued player). A field is built backwards from a snapshot of its goal in a build slab, under
+    a per-tick work budget shared with graph builds, and adopted by the pursuers that wanted that goal when it
+    completes, so a moving goal never restarts a build in flight.
 - Bashing blocks until they are destroyed is a costed edge, bounded by depth or search radius (D-3SOHCVQ423MB7P2D).
 - The region graph also carries sound propagation, with portals and closures attenuating noise. This is later work: the
   first hearing (slice/flow, U-XFKJDTOISW6S4YUI) is a straight-line radius read through one rule that this replaces.
@@ -32,6 +34,8 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 
 ## Why
 - A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, rather than one search per zombie, which is what makes hundreds of pursuers affordable. The pool's slots bound the fields resident at once, and the per-tick work budget bounds the work a tick does; neither bounds the distinct goals requested over time, so more goals than slots take turns and rebuild.
+- The graph asks movement's own box (`Collider`) what a body can stand on and pass, and never keeps a copy of its rules,
+  so an edge the graph admits is a move `movement::step` makes: it may miss a route and never invents one.
 - Body abilities (climbing, jumping gaps, crawling, opening doors) are content-selected mechanisms. The initial set is small, but nothing rules any of them out later.
 
 ## Consequences
