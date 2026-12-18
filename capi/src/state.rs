@@ -30,7 +30,9 @@ use mork_core::movement::{
     ActorState, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
 };
 use mork_core::net::client::{self, Link};
-use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
+use mork_core::net::trust::{
+    Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, KeyError, Offer, PLAYER_KEY, Pins, Verdict,
+};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::predict::{Crowd, Other, ReplicaTerrain, Sent, Stamp};
@@ -306,7 +308,8 @@ pub enum MorkResult {
     /// The content held is not the content the session's world announces; release it and load
     /// that world's.
     OtherContent = 13,
-    /// The player's key in the player's folder could not be read, or could not be made there.
+    /// The player's key in the player's folder could not be read, or could not be made there: the
+    /// system gave an error (`KeyError::Io`).
     NoPlayerKey = 14,
     /// The system names no folder for the player's files: the environment value the core finds it by
     /// is unset, empty or relative, or names a folder that is not text.
@@ -317,6 +320,25 @@ pub enum MorkResult {
     NoCacheFolder = 17,
     /// A profile could not be written in the player's folder: no room, no permission.
     ProfileUnwritten = 18,
+    /// The player's key file holds no key this build reads (`KeyError::Malformed`).
+    PlayerKeyMalformed = 19,
+    /// Others than the player may read the key file (`KeyError::Exposed`).
+    PlayerKeyExposed = 20,
+    /// The player's folder cannot keep a key private (`KeyError::NotPrivate`).
+    PlayerFolderNotPrivate = 21,
+}
+
+impl From<&KeyError> for MorkResult {
+    /// The code that tells the client which of the key's causes it met, so that the player is told
+    /// that one.
+    fn from(error: &KeyError) -> Self {
+        match error {
+            KeyError::Io(..) => Self::NoPlayerKey,
+            KeyError::Malformed(_) => Self::PlayerKeyMalformed,
+            KeyError::Exposed(_) => Self::PlayerKeyExposed,
+            KeyError::NotPrivate(_) => Self::PlayerFolderNotPrivate,
+        }
+    }
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
@@ -919,7 +941,7 @@ unsafe fn vouched_arg(text: *const c_char) -> Result<Option<Fingerprint>, MorkRe
 /// the reason, which names the file and says what the player can do about it.
 fn player_key(folder: &Path) -> Result<(Credential, Pins), CallError> {
     let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
-        .map_err(|error| CallError { result: MorkResult::NoPlayerKey, why: error.to_string() })?;
+        .map_err(|error| CallError { result: MorkResult::from(&error), why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
@@ -2358,6 +2380,29 @@ mod tests {
 
     /// The actor slots of the server the tests hear.
     const SLOTS: u32 = 64;
+
+    /// Each cause the key's error tells apart is its own result, which the client tells its player
+    /// by (`StartFailure`).
+    #[test]
+    fn each_key_error_is_its_own_result() {
+        let path = || std::path::PathBuf::from("player.key");
+        let errors = [
+            KeyError::Io(path(), std::io::Error::other("no room")),
+            KeyError::Malformed(path()),
+            KeyError::Exposed(path()),
+            KeyError::NotPrivate(path()),
+        ];
+        let results: Vec<_> = errors.iter().map(MorkResult::from).collect();
+        assert_eq!(
+            results,
+            [
+                MorkResult::NoPlayerKey,
+                MorkResult::PlayerKeyMalformed,
+                MorkResult::PlayerKeyExposed,
+                MorkResult::PlayerFolderNotPrivate
+            ]
+        );
+    }
 
     fn wire(id: u16, kind: u8, x: f32) -> ActorWire {
         ActorWire {

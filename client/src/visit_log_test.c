@@ -59,7 +59,8 @@ static void check_declines(void)
 {
     /* The details as the core's MorkAnnouncement::disagreement and the server's join make them. */
     check_declined("protocol_digest", "this server runs another version of the game",
-                   "the protocol digest: client 0x1d2c3b4a59687706, server 0x1d2c3b4a59687707");
+                   "the protocol digest: client 0x1d2c3b4a59687706, server 0x1d2c3b4a59687707, server build "
+                   "0123456789-abcdef01");
     check_declined("worldgen_version", "this server makes its world another way",
                    "the worldgen version: client 3, server 4");
     check_declined("content_mismatch", "This server sent other game content than it announced.",

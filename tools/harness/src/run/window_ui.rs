@@ -575,13 +575,13 @@ impl Context<'_> {
 
     /// A player key readable by others: the game does not start, says why, offers to quit, and
     /// ends with status 1 once the player quits. No server is asked.
-    fn phase_key_unusable(&mut self, address: &str, trusting_player: &Path) -> Done {
+    fn phase_key_exposed(&mut self, address: &str, trusting_player: &Path) -> Done {
         let key_file = trusting_player.join("player.key");
         fs::set_permissions(&key_file, fs::Permissions::from_mode(0o644))?;
         let player_arg = trusting_player.to_string_lossy().into_owned();
 
         let (_, log) = self.run_client(&ClientRun {
-            name: "key-unusable",
+            name: "key-exposed",
             content: &self.base,
             shots_dir: &self.shots,
             extra_args: &["--ui-clicks", "quit", "--player", &player_arg],
@@ -593,6 +593,10 @@ impl Context<'_> {
             format!("the player's key cannot be used: the key file {} may be read by others", key_file.display());
         if !log.contains(&needle) {
             return Err(fail("the client did not say why the key cannot be used", &log));
+        }
+        // The cause the player is told, not only the core's words: a swapped cause would show another's text.
+        if !log.lines().any(|line| line == "ui: the game did not start: key-exposed") {
+            return Err(fail("the client did not tell the player the key is exposed", &log));
         }
         if !log.lines().any(|line| line.starts_with("ui: the player quit")) {
             return Err(fail("quit did not end the client", &log));
@@ -680,7 +684,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let (address, trusting_player) = ctx.phase_trusted()?;
     ctx.phase_changed_and_forget(&address, &trusting_player)?;
     ctx.phase_known_servers_unusable(&address, &trusting_player)?;
-    ctx.phase_key_unusable(&address, &trusting_player)?;
+    ctx.phase_key_exposed(&address, &trusting_player)?;
     ctx.phase_cache_unusable(&address)?;
     Ok(())
 }
@@ -720,7 +724,7 @@ mod tests {
         assert_eq!(guards.unusable_client, Duration::from_secs(30) + GUARD_MARGIN);
         assert_eq!(guards.unusable_server, Duration::from_secs(30 + 10) + GUARD_MARGIN);
 
-        // key-unusable and cache-unusable make no join attempt.
+        // key-exposed and cache-unusable make no join attempt.
         assert_eq!(guards.no_join_client, GUARD_MARGIN);
     }
 

@@ -37,27 +37,31 @@ which need more mesh pages (`ClientWorldContent::mesh_pages`).
 
 ## Approach
 
-Both tasks rest on one idea, which is owner call 1. **The session is sized for the largest view distance the player
-may choose in it, and the player's choice moves freely below that.** The quantities get names, used the same way in
+Both tasks rest on the owner's ruling (sheet view-and-join, 2026-12-18). **The session is sized for the player's view
+distance; a longer pick leaves and joins again, and every other pick is taken at once within the open block.** Memory
+follows the choice, which is what D-VJ4AJBXXRDPTBKNA says it should. The quantities get names, used the same way in
 code, docs and content (D-WBK5FRXWG7ZVCJJW):
-- **the session's view distance**: what the session block is sized for. It is the largest view distance content
-  offers that fits the client's allowance, the GPU and the server's announced view distance, clamped to that view
-  distance on each axis.
 - **the player's view distance**: what the player chose, kept in their folder.
+- **the session's view distance**: what the session block is sized for at the join. It is the player's view
+  distance, or the largest offer below it that fits the client's allowance and the GPU, clamped on each axis to the
+  server's announced view distance. The block is sized at the finest coarse option content offers at that view
+  distance, so that a coarse or fog pick never needs a new block.
 - **the view distance in use**: the player's view distance clamped to the session's on each axis.
 - **the allowance**: the bytes the budget leaves for the session once the blocks already frozen are counted. It is
   not "room", which already names the session's spare chunk capacity (D-KFVSEX4SLQPSYIIH) and the replica's full
   table (`NoRoom`).
 
-Since the block already holds every choice up to the session's view distance, task 5 never needs a new block during a
-session. A different size comes only from the next join, which brings a new announcement and a new allowance.
+A shorter pick re-aims within the open block, and a longer one back up to the session's view distance does too. Only a
+pick past the session's view distance needs a larger block, and it gets one from a new join (task 5, "The rejoin").
 
-This amends two structural decisions, subject to call 1, which the lead updates on main after the ruling:
+This amends one structural decision, which the lead updates on main:
 - D-KFVSEX4SLQPSYIIH: "the client states a chunk it looks from and how many chunks each way it sees". Through the C
-  API the client now states only the chunk; the view distance in use is the core's.
-- D-VJ4AJBXXRDPTBKNA's Why: "view distance is the one capacity a player can trade for memory". The session's view
-  distance, set by the budget, the offers and the server, now sets the memory; the player's choice below it frees
-  none.
+  API the client now states only the chunk; the view distance in use is the core's, as the player's choice is.
+
+D-VJ4AJBXXRDPTBKNA holds as it stands: the session is sized from the player's view distance within the announced
+cap. D-CBCY4M2MH23FPM7A gains the share the owner named for its memory budget, 1/8 of system memory (Client C: the
+budget), which the lead records with its consequence: the formula holds on every machine, so the reference machine's
+32 GiB give it 4 GiB where the record says 2 GiB, as the owner meant (2026-12-18).
 
 ### Task 4: largest-view
 
@@ -82,15 +86,39 @@ What the wire change costs:
 
 **Content: the offers.** `content/lib/view_distance.ts#viewDistance` grows its statement from one view distance into
 the offers: the view distances offered as horizontal and vertical pairs, the default among them, and the coarse
-options. They land here, not with the pane, because the plan walks them. A statement of a single view distance stays
+options. They land here, not with the pane, because the plan walks them. The base offers 64×48, 96×64, 128×96 (the
+default), 160×96 and 184×96 (owner, 2026-12-18). The base set's server sees the largest offer (owner, same sheet), so
+`viewDistance` shapes the server's view distance from the largest offer rather than from the default, and the two
+stay one statement.
+
+The coarse options, and task 5's fog options, are shares of the view distance in use, as `content/sets/trial.ts#view`
+already scales them (coarse from 3/8 and 3/4, fog from 5/8), so that an option means the same look at every view
+distance, where an option in metres would go unused or past the edge at a short one. The values stay content's and
+are judged in play through the pane. The base offers coarse from 3/8 and 5/8, from 9/16 and 3/4 (task 3's 72 and
+96 m at 128 m, the default), or from 3/4 and 7/8, and fog from 1/2, 5/8 (today's 80 m at 128 m, the default) or 3/4.
+Sizing every block for the finest option, so that a coarse pick never rejoins, costs at 128×96 16,544 mesh pages more
+than the default option would: about 13 MB of session block and 40 MB of GPU store, whatever coarse option the player
+picks. A statement of a single view distance stays
 valid and offers only it, which is how a measured set keeps its rung. They are shaped into `client.json`'s world.
 `ClientContent::validate` checks them at load:
-- each list is ordered;
+- each list is ordered: the view distances strictly increasing across the ground and not decreasing up and down (the
+  base's 128×96, 160×96 and 184×96 share 96 m), and the coarse options level by level, so that the finest starts
+  each coarse level no nearer than any other option;
+- `mesh_pages_per_column` does not grow from one level to the next coarser one, so that, with the ordering above,
+  the finest coarse option needs the most pages at every view distance, and sizing for it fits every option. A
+  coarser level meshes the same column from fewer, merged voxels (`core/src/session.rs`'s level, 0 for every voxel),
+  so a figure that grows is a mistake in the measured figures, caught at load. The check is preferred to sizing at
+  the most pages over every option: the block stays sized at one named option, which the figures here and the
+  profile cite, and the load check states the fact the sizing rests on instead of the plan working round content
+  that breaks it. The base's `[72, 21, 13]` passes;
+- every offered horizontal view distance is at least the minimum rendered view distance (Core: the plan);
 - the default is among the offers;
-- every offered view distance, at the finest coarse option, passes the core's own bounds (`MAX_SLOTS`,
-  `MAX_MESH_PAGES`), so that an impossible offer is a content error at load (PILLARS.md), never a step the plan skips
-  without saying. The plan only lowers an offer, so this check is what keeps every planned session within the core's
-  bounds.
+- every offered view distance, at the finest coarse option, passes the core's own bounds, as the one view distance
+  does today (`core/src/content/client.rs`: at most `MAX_SLOTS` less `CONE_SLOT_RESERVE` less one resident chunks,
+  64,849, with the spare and predicted slots inside the same bound, and `MAX_MESH_PAGES`), so that an impossible
+  offer is a content error at load (PILLARS.md), never a step the plan skips without saying. The plan only lowers an
+  offer, so this check is what keeps every planned session within the core's bounds. 192×96 (65,025 chunks) fails it;
+  184×96 (60,025) is the largest that passes at 96 m up and down.
 
 `core/src/content/client.rs#ClientWorldContent::validate_against_server`, which `core/src/content/local.rs#validate_folder`
 holds over a folder's client and server, goes with its doc line. The plan's clamp to the announcement now does its
@@ -121,16 +149,36 @@ content built before any server was known.
 **Core: the plan.** A new call, `mork_core_session_plan`, made after the content is held (`capi/src/state.rs#Api`),
 takes as plain data:
 - the tuning;
+- the player's view distance, which the core holds (content's default until task 5 keeps a choice);
 - the allowance in bytes;
 - the client's own bytes per mesh page and per resident chunk (its terrain lists and cull tables,
   `client/src/terrain.c`);
-- the GPU's most mesh pages: `client/src/terrain.c#storage_block_limit` over `PAGE_BYTES`. That limit depends on the
-  GPU and can be below the store at `MAX_MESH_PAGES`, and today `terrain_init` only fails on it.
+- the GPU's most mesh pages in one buffer: `client/src/terrain.c#storage_block_limit` over `PAGE_BYTES`. That limit
+  depends on the GPU and can be below the store at `MAX_MESH_PAGES`, and today `terrain_init` only fails on it. It is
+  a limit on one buffer's size, not the GPU's free memory (GPU memory, below);
+- the least horizontal view distance the caller draws: the window passes the minimum rendered view distance, and a
+  headless client, which draws nothing, passes 0.
 
-It walks content's offered view distances from the largest down. Each is clamped on each axis to the announcement's
-view distance and sized with the finest coarse option content offers, so that every option the pane shows fits the
-block. The first whose mesh pages are within the GPU's and whose footprint plus the client's own bytes fits the
-allowance becomes the session's view distance.
+It walks content's offered view distances from the player's down. Each is clamped on each axis to the announcement's
+view distance and sized with the finest coarse option content offers, so that every coarse option the pane shows fits
+the block. The first that is not clamped below the least the caller draws, whose mesh pages are within the GPU's and
+whose footprint plus the client's own bytes fits the allowance becomes the session's view distance.
+
+**The minimum rendered view distance.** A valid announcement may say 0 m, as the shared scenario's server does, and a
+clamp to it would give the window a fog ending at 0 m and a far plane at it, behind the near plane: no projection and
+no fog. So the window draws no session shorter than one chunk edge across the ground (`CHUNK_EDGE_METRES`, 8 m).
+Why that edge: a view distance reaches whole chunks, rounded up (`core/src/content/reach.rs#reach_chunks`), so any
+from 1 to 8 m holds the same box, one chunk each way, and one under 8 m only closes the fog inside chunks the session
+holds anyway, saving nothing. 0 m reaches no chunk past the player's own (the session still holds 9 chunks, with the
+kept ring), and has no fog end to draw at all. The limit is one public constant, `MIN_RENDERED_VIEW_METRES`, beside
+the near plane's bounds in `core/src/content/view.rs`, which content's load check reads. C reads it as
+`MORK_MIN_RENDERED_VIEW_METRES` from the generated header, stated in `capi/src/state.rs` and held equal to the core's
+by a compile-time assertion, as `MORK_PAGE_QUADS` is, so C never restates the 8. One chunk edge lies past the largest
+near plane content may set (`MAX_NEAR_METRES`, 0.125 m), and every fog option is a share below one of the view
+distance in use (task 5 checks that at load), so the far plane always lies past the near plane and the fog's start
+below its end, at every announcement. A server whose view distance clamps every offer below it is a server the window cannot play on: the
+plan finds nothing that fits, and the decline names the server as its bound (When nothing fits). A headless client
+holds the 0 m session as today, since it draws no frame.
 
 The plan answers with:
 - the spec;
@@ -162,19 +210,74 @@ GPU's most pages against its pages, and the server's view distance. The server l
 `too_many_actors`. Its player-facing line goes into `content/local/declines.ts` and `content/local/en.ts` as a
 placeholder, since the wording stays the owner's.
 
-**Client C: the budget.** The budget becomes a content value in `content/local/client.ts`, its size and its relation
-to `content_block_budget_kib` owner call 3. `client/src/report.c`'s running sum of frozen blocks becomes the ledger
-the budget is held over, at each footprint, the content's included (D-PSG42SGCEEZ762OS). The allowance passed to the
-plan is the budget less the process, content and UI blocks already frozen. The UI block already includes the script
-heap (`client/src/ui_window.c`).
+**Client C: the budget.** The budget is the larger of a floor and a share of system memory, as D-CBCY4M2MH23FPM7A
+states it, with the share the owner named: 2 GiB and 1/8 (owner, 2026-12-18), both content values in
+`content/local/client.ts`. The system's memory is read once at start through a new call in `client/src/platform.c`,
+one per OS (Linux, Windows), the only part of this that is not the same on every platform; a read that fails leaves
+the floor and says so in the log. `client/src/report.c`'s running sum of frozen blocks becomes the ledger the budget
+is held over, at each footprint, the content's included (D-PSG42SGCEEZ762OS). The allowance passed to the plan is the budget less the process, content
+and UI blocks already frozen. The UI block already includes the script heap (`client/src/ui_window.c`). The budget is
+held over the blocks the client lends the core, while D-CBCY4M2MH23FPM7A's figure is resident memory; the blocks are
+the part that grows with the view distance, and the rest stays a measured figure.
+
+The content block's own cap (`content_block_budget_kib`) folds into this budget: `capi/src/actors.rs#hold_to_budget`
+holds the content footprint to the allowance the ledger leaves it, and the content value goes. Two caps over one
+ledger would be two statements of one limit, and content is already bounded by `MAX_SHARED_CONTENT_BYTES` and the
+asset packs installed.
+
+The core's bounds cap a session near 490 MB (65,536 slots and 2^18 mesh pages), so under a floor of 2 GiB no shipped
+offer reaches the budget, and the memory notice fires only through the test fixture. The budget's line in the plan
+guards a lower floor or a larger bound, not today's play.
 
 **Client C: the terrain store per session.** `terrain_init` splits in two:
 - a start-time part: the pipeline and the colours;
-- a per-session part: the store, the staging, the cull and the changed list. It is made at `open_session` from the
-  plan's spec and released when the view shows the session `Absent`. Its check against `storage_block_limit` stays as
-  a guard, which the plan's bound keeps from firing.
+- a per-session part: the store, the staging, the cull and the changed list, made from the plan's spec. Its check
+  against `storage_block_limit` stays as a guard, which the plan's bound keeps from firing.
 
-The store keeps the same number of buffers, so `GPU_BUFFER_POOL` does not change.
+`client/src/visit.c` is shared with the headless client, which has no terrain, so the window owns the per-session
+part, as it owns the content's recolouring through `VisitHold`: the visit gains a second callback beside it, called
+with the plan's spec when it opens a session (`open_session`, before the core's begin). A headless visit passes none.
+
+The store outlives its session, as it does today: the cull goes on once the session and its pages are gone
+(`client/src/terrain.c#terrain_upload`), and a run whose camera flies on after its visit ends
+(`client/src/window_main.c#stays_for_path`) still sees the world it was shown. So the window holds at most one store,
+from the first session's open to the client's end:
+- the callback destroys the store it holds, if any, and makes the new session's in its place, so two stores never
+  coexist, in memory or in the GPU buffer pool, which holds one store's buffers (`TERRAIN_GPU_BUFFERS`), and
+  `GPU_BUFFER_POOL` does not change;
+- `visit_release` does not touch it, and the window destroys it at its end, where `terrain_shutdown` runs today;
+- before the first session opens (the connecting, trust and content frames), there is no store, and the frame neither
+  culls nor draws terrain. Today it culls and draws an empty store there, so nothing on screen changes;
+- through a rejoin's gap, the old store stays drawn, as after a leave today, under the joining screen, until the new
+  session's open replaces it.
+
+**GPU memory.** D-CBCY4M2MH23FPM7A's 1 GiB of GPU memory stands, and nothing here changes it. The plan checks the
+driver's limit on one storage buffer's size, which a store past it fails at once on a given GPU. That limit says
+nothing of the memory the GPU has free: the store is six buffers (`TERRAIN_GPU_BUFFERS`) and nine allocations
+(below), beside the actors', the beams' and the world target's, and their sum can fail to allocate below the
+per-buffer limit. What holds that sum is
+the budget: the static assertion below keeps the largest store within it, and a GPU short of 1 GiB free is outside
+what the game is built for. The risk left is a GPU that lacks the memory anyway:
+- a buffer the driver refuses at the make fails the session as a session block that cannot be had does
+  (`client/src/visit.c#open_session`), the visit failed with a line naming the GPU and Retry open, as
+  `terrain_init` checks each buffer's state today. Under GL, sokol reports every buffer valid whatever the driver did
+  (its error checks run in debug builds only, and nothing else reads the GL error state, so earlier calls' errors
+  stay pending). So `client/src/terrain.c`, which already calls GL for the limit, clears every pending GL error
+  before the store's make and reads until none is left after it, and any out-of-memory among them fails the make the
+  same way, as `client/src/light_check.c` clears and reads around its read of pixels;
+- a driver that defers the allocation until the buffer is first used reports nothing at the make, and the failure
+  comes at a draw as a lost or broken frame the client does not see. The store made at start carries the same risk
+  today; a larger offer only raises the store toward the budget's bound, which the assertion already holds.
+
+The terrain store is 800 bytes a page in its storage buffers (the quads, the page header and the drawn runs). Its
+staging buffers are written each frame, so sokol gives each of them a slot per frame in flight
+(`SG_NUM_INFLIGHT_FRAMES`, 2): 1,600 bytes a page more, 2,400 in all, and nine GL allocations for six buffers. At
+`MAX_MESH_PAGES` that is 600 MiB; a static assertion beside `client/src/terrain.c`'s sizes, counting the staging
+slots through sokol's constant, holds that under the GPU budget, citing it. Per session it is about 145 MB at
+128×96, 220 MB at 160×96 and 300 MB at 184×96 (124,984 pages). On a
+GPU that shares system memory, as the owner's laptop does, the store is also system memory that the allowance does not
+count. The join log states the store's size beside the session's, so that share shows; counting it would need the
+client to know its GPU shares memory, which no platform call tells it today.
 
 **Telling the player.** `MorkView` shows the session's view distance and what bound it. When the bound left the
 player's view distance short, the base UI shows a `notice` for a content-set time after the join. Each cause is its
@@ -188,11 +291,15 @@ and the session's, as view-once has them name the view distance.
     distance.
   - `core/src/protocol.rs`: the re-pinned message; the bound named by value; the new decline's code.
   - `core/src/content/client.rs`: the spec as a function of a view distance, against today's figures at today's
-    view distance, as a regression; the offers' checks.
+    view distance, as a regression; the offers' checks, 192×96 refused and 184×96 held, an offer under the minimum
+    rendered view distance refused, coarse options out of order and pages per column that grow refused.
+  - `client/src/platform.c`'s memory read, in the client's C tests: a figure above zero, and the budget as the larger
+    of the floor and the share.
   - `core/src/session.rs`: the spec's bound cases, moved from `capi/tests/c_api.rs`.
   - `capi/src/state.rs`: the plan's cases. The server's view distance binds on one axis. The allowance binds. The
     GPU's most pages bind. Nothing fits, and the decline's detail names the bound. Every coarse option the pane shows
-    fits the planned block.
+    fits the planned block. The zero case: a 0 m announcement with the window's least drawn view distance fits
+    nothing, the server named as the bound, and with a headless caller's 0 it plans the one-chunk session.
 - Then the shared scenario:
   `server/tests/world.rs#a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_others_are_unaffected`
   already serves a view distance of 0 m with sessions and refusals. It gains a phase: a scripted client whose content
@@ -202,6 +309,12 @@ and the session's, as view-once has them name the view distance.
   `scenarios::handshake::a_client_that_declines_a_server_may_join_another_and_the_declined_server_counts_the_reason`
   gains the `no_view_distance_fits` decline, its detail read in the server's log line as its worldgen case reads it,
   and counted. The scripted client sets its allowance directly, so no test fakes system memory.
+- The server tests' `server/tests/support/mod.rs#client_view_distance`, which `world.rs#viewer` and the world
+  scenario's `full8` use, takes the shipped default offer, as a player who picked nothing is sized under the ruling.
+  Their clients grow with task 3's default (15,925 to 30,625 chunks, 1.92 times, moving the suite's time and the
+  world's baselines), and by this design's sizing at the finest coarse option too: about 16.5k pages more, some
+  13 MB a session at 128×96 and about 100 MB over `full8`'s eight clients. The base server now sees 184×96, so its per-seat follow tables grow with it (Performance
+  surface), whatever the clients pick.
 - Then a window UI shot: `tools/harness/src/run/window_ui.rs` gains a shot of the memory notice, taken against a
   client whose budget is short through a fixture set. A player-facing option for the budget would be a test hook the
   player could reach.
@@ -209,25 +322,47 @@ and the session's, as view-once has them name the view distance.
 **Performance surface.**
 - The plan sizes a handful of footprints once per join, never in a frame.
 - The session block, and its init stall at the join (B-XPGFJ6GACLA4TNIO, 22 to 53 ms at about 100 MB on the
-  reference machine), now grow with the session's view distance rather than the player's. While the base set's server
-  view distance is its default (owner call 4), nothing grows beyond task 3's default.
+  reference machine), follow the player's view distance, at the finest coarse option rather than the chosen one. A
+  client at the default pays the default's block, not the largest offer's, though the server sees farther. The
+  estimates below are summed per part from `core/src/session.rs#layout` (about 4.2 KB a chunk slot, 0.78 KB a mesh
+  page, 2.1 KB a column), which gives the recorded 100 MB at today's 128×48, with the stall taken as linear in bytes:
+
+  | view distance | session block | join stall |
+  |---|---|---|
+  | 128×96 (the default) | ≈ 180 MB | ≈ 40 to 95 ms |
+  | 160×96 | ≈ 270 MB | ≈ 60 to 145 ms |
+  | 184×96 | ≈ 360 MB | ≈ 80 to 190 ms |
+
+  All rest on 128×96 holding task 3's frame run, or the owner's ruling on its miss (B-B7RWPX6ZUJP6KEZQ).
 - The terrain store is now made at the join, which adds GPU buffer creation to the join.
-- Both are measured on the smallest existing run that shows them: the view trial's join and frame run at the default.
-  The `perf:` line records what grows.
+- The server's per-seat cost at 184×96, the base and demo servers' view distance under the ruling: each seat's follow
+  table holds 60,025 chunks (`server/src/sim.rs#Client::bytes`: a 32-byte subscription each and a position table of
+  131,072 slots), about 4.5 MB a seat and 36 MB over 8 seats, against about 2 MB a seat at 128×96. It is in the
+  server's block, sized at start, so it costs memory, not ticks; the ticks and sends grow only with what clients
+  follow. The world scenario (`scenario::world`) and the measured scenarios state the server block at freeze, so their
+  baselines move once; that is what measures it.
+- No frame run covers 184×96, nor 160×96: the frame budget is judged at the default, and the view trial's rungs stop
+  there. A player who picks farther plays outside what is measured, which the `perf:` line records as a gap, with a
+  trial rung at 184×96 as the backlog item that would close it.
+- Both the block and the store are measured on the smallest existing run that shows them: the view trial's join and
+  frame run at the default. The `perf:` line records what grows.
 
 ### Task 5: view-settings
 
 **Content: the choices.** Task 4's offers gain the fog options, which land here because fog's end moves into the
-mechanism with this task. The units of the coarse and fog options are owner call 5. The server's view distance is
-stated apart from the client's default only if owner call 4 says so. `view.json` keeps the fog's `to_sky`. Content
+mechanism with this task, as shares of the view distance in use like the coarse options. `view.json` keeps the fog's `to_sky`. Content
 keeps every value; the code only chooses among them, and the load check grows to the fog list.
 
 **Fog ends at the edge of the view distance.** The fog's end is the horizontal view distance in use, and content
 states only the fog's start, as an option, and `to_sky`. This is a limit of the mechanism (PILLARS.md): the far plane
 is the fog's end (`client/src/camera.c`), so an end past the edge of the held chunks would show the cut, and no
 content asks for fog that ends short of it. Today the TypeScript shaping keeps the two equal; at run time only the
-mechanism can. `FogContent::end_m` goes. `client/src/sky.c#fog_of` and `client/src/camera.c`'s far plane read the view
-distance in use from `MorkView` instead of `MorkViewSettings`.
+mechanism can, and task 4's minimum rendered view distance keeps the view distance in use, and so the fog's end and
+the far plane, past the near plane. `FogContent::end_m` goes, and with it the load check that the fog starts before
+it ends (`core/src/content/view.rs`'s `start_m < end_m`). Its place is taken by a load check on each fog option: a
+share of at least 0 and below 1, so that the fog's start lies below its end at every view distance in use, as the
+fog divides by their span (`client/src/sky.h`). `client/src/sky.c#fog_of` and `client/src/camera.c`'s far plane
+read the view distance in use from `MorkView` instead of `MorkViewSettings`.
 
 **Core: the player's choice, held and kept.** `MorkConfig`'s `view_distance_m`, `fog_start_m` and `fog_end_m` are
 replaced by the offered choices. `mork_core_init` reads the player's view settings file from the player's folder, as
@@ -245,17 +380,86 @@ D-AJ7XTDFRVXWW5TVH does for an unusable key, would cost the player more than it 
 `MorkView` shows:
 - the player's choice;
 - the view distance in use, in metres and chunks, with its fog;
-- the offers, each with whether it fits the session and, if not, why: the server or the session.
+- the offers, each with what a join would make of it and whether it takes a rejoin;
+- whether a rejoin is owed.
 
-A new call, `mork_core_choose_view`, takes a setting and an offer's index. An offer past the session's view distance
-is refused (`NoRoom`). Otherwise the call re-aims the replica with the chunks of the view distance in use
-(`core/src/replica.rs#Replica::look_from`). `mork_core_look_from` then takes only the centre, which is the C API's
-half of the amendment to D-KFVSEX4SLQPSYIIH. The profile records the view distance in use when it is taken
-(`capi/src/profile.rs#ViewDistanceAndFog`), not the start's.
+Both rest on one rule, the plan's, used alike at the join and in the pane, so that the two never disagree. The core
+runs the plan on an offer without sizing a block: clamped on each axis to the announcement, within the GPU's most
+pages and within the allowance a rejoin would have, which leaves out the open session's block as the rejoin frees it
+first. What comes out is the view distance a join would hold for that offer.
+- An offer **can be had** when the plan does not lower it. One it lowers is shown disabled, with why: the server, the
+  memory or the GPU, as the join's notice names them. A kept choice past the server, from another server's play, is
+  shown on and disabled the same way; it stays the player's choice, and the view distance in use is the clamp.
+- An offer **takes a rejoin** when what the plan makes of it is larger, on either axis, than the open session's view
+  distance. A rejoin is **owed** when that is so of the player's choice. A session the server, the memory or the GPU
+  shortened at the join is what the plan gives for the same choice now, so nothing is owed and closing the pane
+  never rejoins into the same session.
+
+A new call, `mork_core_choose_view`, takes a setting and an offer's index. An offer that cannot be had is refused
+(`BadArgument`, as the view already showed it unusable; `NoRoom` stays the replica's full table). Any other becomes
+the player's choice, and the call re-aims the replica with the chunks of the view distance in use
+(`core/src/replica.rs#Replica::look_from`), which stays clamped to the session's until the rejoin.
+`mork_core_look_from` then takes only the centre, which is the C API's half of the amendment to D-KFVSEX4SLQPSYIIH.
+The profile records the view distance in use when it is taken (`capi/src/profile.rs#ViewDistanceAndFog`), not the
+start's.
 
 A smaller view distance lets nothing go at once. The replica gives chunks up farthest-first when it needs room, as
 today, so stepping back up re-fetches nothing it still holds. A larger one, up to the session's, fetches the new ring
 at the replica's usual bounded pace.
+
+**The rejoin.** A choice that owes a rejoin is had by leaving and joining the same server again, at the pane's close,
+after the keep, so that a player stepping through several offers rejoins once. Most of what it needs is there:
+- The core connects again once a session is `Closed` and `Absent` (`capi/src/state.rs#connect`, `between_sessions`),
+  and a scripted client already leaves and rejoins a server on one core
+  (`server/tests/scenarios/walk.rs#rejoin_inside_the_wall_and_stand_on_its_column`).
+- The server keeps the character by the player's key (`server/src/characters.rs`): its position, facing and kit,
+  kept at the leave (`server/src/sim.rs#take_asks`). A join that arrives before the seat is free waits in
+  `sim.rs#admit` until the old session's answers drain, so the new client is never `Replaced`.
+- The content stage finds the server's content still held (`held_content_matches`, origin the server) and the
+  server's key pinned, so there is no fetch and no question. The plan runs again on the player's new view distance,
+  with the allowance as before, since the old session block is freed first.
+- The walk already drops a build or a mode asked across a gap and takes the server's facing at the next join
+  (`client/src/walk.c#walk_step`), and the terrain store is per session after task 4, replaced through the visit's
+  session callback when the next session opens.
+
+What is new is in the client:
+- `client/src/visit.c` gains `visit_rejoin`: from `VISIT_LISTEN` it ends the session and disconnects, as the visit's
+  own leave does, and at `Closed` and `Absent` releases the block and begins again at `VISIT_CONNECT` instead of
+  finishing. It keeps the visit's current centre rather than the content's, for the session's first look. `begin` clears `joined`, so a rejoin that fails
+  (a full server took the seat in between, a decline) leaves the visit failed with its cause shown and Retry open, as
+  a first join's does. The join's report marks stay the first join's, so measured runs read one join; a rejoin logs
+  its own times under its own names.
+- The movement mode is kept across the gap. `client/src/window_main.c` reads the granted mode (`view->player.mode`)
+  before it calls `visit_rejoin`, and asks for it again once the rejoined player is placed (`player.tick` not 0 after
+  `Connected`): asked earlier, the walk drops it while the player is unplaced, and the server places a character
+  walking and at rest (`server/src/characters.rs#Character::state`). A flying player so falls for a round trip at
+  the placement until the mode is granted again.
+- The camera stays where the player's eyes were at the leave, from `visit_rejoin` until the rejoined player is
+  placed. Each frame of a session looks from the camera (`visit_look_from`), and an unplaced player's camera goes to
+  the path's first viewpoint today (`client/src/window_main.c#place_camera`), so without the hold the rejoined
+  session's first wants would be around that viewpoint, not where the player stood. With it they are around where
+  the player stood, and the first join is unchanged. A player who left inside blocks while noclipping is placed on
+  its column instead (`server/src/sim.rs#admit`), the existing rejoin rule.
+- `client/src/window_main.c` calls `visit_rejoin` when the pane closes and the view says a rejoin is owed.
+- The figures that live per session are written at the rejoin, as at quit: the walk report (`report_walk`) and a
+  profile under a new cause, `MorkProfileCause_Rejoin`, since `connect` and `Connected` reset the walk report and the
+  prediction counts. A player trying view distances then has one profile per view distance tried, and the quit's
+  covers the last.
+- The crowd a set stands (`client/src/actors_scene.c#start`, once per process today) is stood again per session, so
+  a set with a client crowd keeps it after a rejoin.
+- What the player sees follows the visit's stages (`client/src/ui_window.c#stage_of`). The visit carries a
+  `rejoining` flag from `visit_rejoin` until it is `Connected` again; `VISIT_LEAVE` shows as connecting while it is
+  set (it shows playing today). The mapping of `VISIT_LISTEN` and `VISIT_LEAVE` moves out of the window's static
+  `stage_of` into `client/src/ui_view_model.c`, beside `ui_stage_of_ended_visit`, so the stage tests reach it. The joining screen shows a content line for a rejoin to change the
+  view distance, beside task 2's. Its words are a placeholder until the owner words them, as the declines' are. From
+  `Connected` the world streams in, as at a first join.
+
+So the world goes when the session ends, the joining screen shows through the leave and the join, and the world
+streams back in at the new view distance where the character stood. The join budget is 5 s to a playable view on a
+LAN (D-CBCY4M2MH23FPM7A); at 184×96 that is unmeasured. Other players see the character leave and return.
+
+The estimate: about 250 to 350 lines of C, core and content beyond the pane without a rejoin, with their tests; no
+wire, server or protocol change. That fits within task 5.
 
 **Kept in the player's folder.** C calls a new `mork_core_keep_view_settings` when the pane closes, as the pane's
 open state is the client's and the core cannot see it close. It writes the file only when the choice changed since
@@ -270,21 +474,22 @@ pane it came from has closed; play goes on.
 pane, with at most one open at a time, and is renamed `client/src/panels.c` (with its test) so that its name says so:
 - the view settings key, a control in `content/local/client.ts`, opens and closes the pane while in the world. An
   Escape menu does not exist and is out of this slice's scope; the key is a content default the owner can change;
-- Escape closes it, and closing it keeps the choice;
+- Escape closes it, and closing it keeps the choice and rejoins when one is owed;
 - the walk's keys are held while it is open.
 
 Draw lists built for another panel state stay inert, as they do today.
 
 **Luau.** `content/ui/types.luau` gains:
 - a `view_settings` record on the view model, present only while the pane is open: the three lists of offers, each
-  with its words, whether it is on, whether it can be used, and why not;
+  with its words, whether it is on, whether it can be used and why not, and whether it takes a rejoin;
 - a `notice`, task 4's line, which the keep's failure reuses;
 - one intent, `{verb = "view_settings", setting = …, choice = …}`.
 
 `client/src/ui_tree.c` reads the intent into `UiAsk`. `client/src/window_main.c#act` passes it to
-`mork_core_choose_view`. `content/ui/base.luau` draws the pane as a window of three rows of toggles, the chosen one on
-and the ones past the session's view distance disabled with a line saying why. These are existing node kinds, so no
-node kind, built-in or library is opened (D-XWZZ4ZLC54CTEBWR). The labels' numbers are shaped in C
+`mork_core_choose_view`. `content/ui/base.luau` draws the pane as a window of three rows of toggles, the chosen one
+on, the ones that cannot be had disabled with a line saying why, and the ones that take a rejoin marked so, with a
+line saying the closing pane will rejoin. These are existing node kinds, so no node kind, built-in or library is
+opened (D-XWZZ4ZLC54CTEBWR). The labels' numbers are shaped in C
 (L-QWDERIZ4T6W2FRMM) or filled into content's templates. The words are ids in `content/local/en.ts`, and the layout
 is the script's, so all of it is moddable.
 
@@ -292,27 +497,49 @@ is the script's, so all of it is moddable.
 - Module first:
   - `core/src/view_choice.rs`: the file round-trips; snapping to a shrunk list and from below every offer; a missing
     file and a damaged one give the default; the clamp to the session's view distance.
-  - `core/src/content/client.rs`: the fog list's checks.
+  - `core/src/content/client.rs`: the fog list's checks, a share of 1 refused.
   - `capi/src/state.rs`: choosing a smaller view distance re-aims the replica without a new block; choosing past the
-    session's view distance is `NoRoom`; a keep with no change writes nothing; the profile names the view distance
-    in use.
+    session's view distance is taken, stays clamped and owes a rejoin; an offer the server, the allowance or the GPU
+    would lower cannot be had and is `BadArgument`; a session the allowance shortened at the join owes no rejoin
+    for the same choice, nor does a kept choice past the server; a keep with no change writes nothing; the profile
+    names the view distance in use.
   - `client/src/panels_test.c`: the panel routing.
+  - `client/src/ui_test_main.c`'s stage cases, on the mapping moved into `client/src/ui_view_model.c`: a rejoin's
+    leave shows as connecting, a plain leave as playing.
   - `client/src/ui_test_main.c` and `client/tests/ui-rejects/`: the new intent and a bad one.
   - `core/src/content/player_text.rs`: the new ids.
-- Then the shared scenario: the same `world.rs` phase has its scripted client choose past the session's view
+- Then the shared scenario: the same `world.rs` phase has its scripted client choose past the server's view
   distance, which the 0 m server leaves as its only choice, and be refused while its follows stay. A smaller choice
-  within an open block has no room to show under a 0 m server, so it stays with `capi/src/state.rs`.
-- Then window UI: `window_ui.rs#phase_trusted`'s in-world visit opens the pane, takes a nearer view distance and
-  another fog, and closes it, with shots named for each press (the `playing-<n>-<key>` form, so that
-  L-G43VZPUGZADF4NJD's overwrite cannot hide a state). A second client run on the same player folder logs the kept
-  choice at its join and shows it on in the pane's shot. That run is the restart.
+  within an open block has no room to show under a 0 m server, so it stays with `capi/src/state.rs`; the core's
+  rejoin is `walk.rs`'s already.
+- Then window UI, in two runs on one player folder against one server: `window_ui.rs#phase_trusted`'s server, kept
+  running across both and started for three sessions, so the second run is asked no trust question, and no new server
+  at its address meets the changed-key refusal that `phase_changed_and_forget` rests on:
+  - `window_ui.rs#phase_trusted`'s in-world visit opens the pane, takes a nearer view distance and another fog, and
+    closes it. Its session was sized for the default, so the nearer choice is taken in the open block and no rejoin
+    happens; the run's checks stay as they are, but for the server's, which move to after the second run.
+  - A second client run on the trusting player's folder (`--player`, as `phase_changed_and_forget` passes it) is the
+    restart: it logs the kept nearer choice at its join and
+    shows it on in the pane's shot, and its session is sized for it. It then flies (the devtools key), opens the pane,
+    takes the default, which is past that session, and closes it, so that it rejoins. Its log shows two "holding a
+    session" lines, the second with the larger block, two "memory session" reports, the walk report and profile
+    written at the rejoin, and the rejoin's own marks; "movement: mode fly" again after the second join, from the
+    mode asked once placed; and the player's position, in two new lines, "rejoin: left at <position>" at the leave
+    and "rejoin: placed at <position>" at the rejoined placement, the same within a voxel. The server then ends with
+    three sessions started and three clean (`Sessions`), and `check_report` and the
+    mode list are checked over both sessions. Shots are named for each press and for the rejoined world (the
+    `playing-<n>-<key>` form, so that L-G43VZPUGZADF4NJD's overwrite cannot hide a state).
 - Last, the owner in play on the demo server, with the client manual updated.
 
 **Performance surface.**
 - The pane is a modal screen that runs only while open (D-KLDRXVXUNT5YLWRL). Its script's per-frame cost is read
   from the UI script's existing figures in the window run.
 - A change of view distance re-aims the replica, whose work per pump is already bounded.
-- A larger one streams its new ring within the burst ceiling.
+- A larger one within the session streams its new ring within the burst ceiling.
+- A rejoin writes the walk report and a profile, the stall D-PIAEOLWOK77F3LCH accepts for a profile, once per rejoin.
+- A rejoin costs a join: the session block's init stall at the new size (the table under task 4), the terrain store's
+  making, and the re-stream of every chunk in the new view distance. It happens once per pane close that owes one. Its own marks in the log give its time; a measured figure of it waits
+  for a run that rejoins, which the `perf:` line records as a gap if this task cannot have it.
 - The keep runs on the main thread once per pane close with a change: a small write and two syncs, the file's and the
   folder's, timed in its log line. That stall is accepted for a write the player makes at most once per close, the
   reasoning D-PIAEOLWOK77F3LCH gives for a profile's write in the frame.
@@ -323,14 +550,14 @@ is the script's, so all of it is moddable.
 
 ## Alternatives considered
 
-- **Size for the player's view distance and rejoin to grow.** The block is sized for the choice. A larger choice ends
-  the session, leaves and joins again: no wire change beyond task 4's, and memory follows the choice. It lost because
-  each step up costs a full join and re-stream, seconds on a LAN, while the owner is feeling out view distances. On a
-  full server the seat can also be taken in between.
+- **Size every session for the largest view distance allowed,** so that every pick is taken at once. The owner ruled
+  against it (2026-12-18): every join would pay the largest block, about 360 MB at 184×96, whatever the player picks,
+  and memory would no longer follow the choice.
 - **Size for the choice and take a new block on the same connection.** This keeps the seat and the actor. The server
   still follows the old session's chunks (nothing tells `server/src/sim.rs#follow`'s table that a session ended while
   its connection stays), so it needs either a wire message to let every follow go or a bounded stream of unwants
-  before the release. That is more mechanism, and every step up still re-streams the world.
+  before the release. That is wire and server mechanism for what a leave and a join already do, and every step up
+  still re-streams the world; what it saves is the seat in the gap.
 - **Larger choices apply at the next join.** This is the least code, but it fails "changed while playing" for any step
   up.
 - **The client clamps to the server without a wire change,** by reading the server's content. Shared content does not
@@ -341,14 +568,21 @@ is the script's, so all of it is moddable.
   bytes per page and per chunk as plain data.
 - **Only the plan, in Rust as in C.** The tests that size tables no offer gives would then each need a content set of
   their own, or a test-only way into the plan, which is a second path in all but name.
-- **A GPU budget instead of the GPU's limit.** The limit is the driver's and binds first on the machines it binds at
-  all; a budget is owner call 2.
+- **The plan checking the GPU budget as well as the GPU's limit.** The static assertion already holds the largest
+  store under D-CBCY4M2MH23FPM7A's 1 GiB, so a run-time check of the budget could never bind; the driver's limit can.
 - **Keeping `validate_against_server` over the default only.** It would check a value nothing depends on once the
   clamp holds the server's bound.
 - **A slider node for the pane.** Toggles already make a choice among content's offers. A new node kind opens the UI
   surface (D-XWZZ4ZLC54CTEBWR) for no screen that needs it.
 - **The pane inside the devtools panel.** That panel exists only where content enables devtools, and a player's
   settings are not a developer tool.
+- **A cap of its own for the content block beside the budget.** Two caps over one ledger state one limit twice.
+- **Coarse and fog options in metres.** An option in metres means a different look at each view distance, and at a
+  short one goes unused or past the edge.
+- **Sizing the block for the chosen coarse option.** A finer choice would then need a rejoin too, for about 13 MB at
+  128×96.
+- **Rejoining on each press of a longer offer.** A player stepping through the offers would rejoin at each; the
+  pane's close is the one moment the choice is settled.
 - **Keeping fog's end in content.** It would be a second statement of the view distance that a run-time change makes
   disagree.
 - **An unsynced keep.** It saves the two syncs but gives up the old-or-new guarantee on filesystems that reorder an
@@ -360,57 +594,30 @@ is the script's, so all of it is moddable.
 
 ## Risks & open questions
 
-Calls for the owner, the recommended option first. The memory figures scale today's 100 MB at 128 by 48 (15,925
-chunks) by chunk count and are estimates until the plan's module test prints them; the join's init stall
-(B-XPGFJ6GACLA4TNIO, 22 to 53 ms at 100 MB on the reference machine) grows with them.
+The owner's calls are settled (sheet view-and-join, 2026-12-18): a longer pick rejoins; the memory budget is the
+larger of 2 GiB and 1/8 of system memory; the base set's server sees the largest offer; the offers are 64×48, 96×64,
+128×96 (the default), 160×96 and 184×96. The rejoin's caveat, that it be revised if unfeasible, is met: the rejoin
+needs no wire, server or protocol change, and its client work fits within task 5 (task 5, "The rejoin").
 
-1. **Is a larger view distance taken while playing at once, by sizing every session for the largest one allowed?**
-   - (a) Yes: memory and the join stall follow the largest allowed (about 190 MB at 128×96, 370 MB at 256×48), not
-     the choice. Amends D-KFVSEX4SLQPSYIIH and D-VJ4AJBXXRDPTBKNA's Why.
-   - (b) No: size for the choice; a larger choice leaves and rejoins.
-   - (c) No: a larger choice applies at the next join.
+For the lead to record on main: D-CBCY4M2MH23FPM7A's memory share as 1/8, with its consequence on the reference
+machine, 4 GiB there where it said 2 GiB, as the owner meant (2026-12-18); D-KFVSEX4SLQPSYIIH's amendment (the C
+API's look states only the chunk).
 
-   Why (a): the playtest asks to feel out view distances in play, and each rejoin costs seconds and maybe the seat.
-2. **Should there be a GPU memory budget?**
-   - (a) No: the plan is bounded by the GPU's own storage limit, and `MAX_MESH_PAGES` keeps the terrain store with
-     staging under about 0.4 GiB, held by a static assertion.
-   - (b) Yes, a content value checked by the plan.
-
-   Why (a): the driver's limit already shortens the view distance on a GPU that cannot hold it.
-3. **What is the client's memory budget, and does the content block keep its own cap?**
-   - (a) 2 GiB as one content value; the content block's 64 MiB cap folds into it.
-   - (b) 2 GiB, with the 64 MiB content cap kept beside it.
-   - (c) The larger of 2 GiB and 1/16 of system memory, as D-CBCY4M2MH23FPM7A says.
-
-   Why (a): one statement of the budget, and no session within the core's bounds (several hundred MB) reaches 2 GiB.
-4. **How far does the base set's server see?**
-   - (a) The largest offered view distance, so the pane can go past the default on the demo server: every join takes
-     that session (call 5's (a): about 290 MB at 160×96, against 190 MB at the default).
-   - (b) The default, as today; the pane only shortens.
-
-   Why (a): trying farther view distances is what the pane is for.
-5. **Which view distances does content offer?** `MAX_SLOTS` caps the offers: 192×128 m is 85,833 chunks with the
-   kept ring, past 65,536.
-   - (a) 64×48, 96×64, 128×96 (the default), 160×96 (46,225 chunks, about 290 MB).
-   - (b) The four of (a) and 192×96 (65,025 chunks, about 410 MB), which leaves almost no slots for the spare and
-     predicted chunks under the bound.
-   - (c) 64×48, 96×64 and 128×96 only.
-
-   Why (a): one step each side of the default, and the largest well inside the bound.
-6. **In what unit are the coarse and fog options offered?**
-   - (a) Shares of the view distance: coarse from 3/8 and 5/8, from 9/16 and 3/4 (the default), or from 3/4 and 7/8;
-     fog from 1/2, 5/8 (the default) or 3/4.
-   - (b) Metres.
-
-   Why (a): an option then means the same look at every view distance, as `content/sets/trial.ts` already scales them,
-   while metres go unused or past the edge at a short view distance.
-
-Other risks:
+Risks:
+- A rejoin on a full server can lose the seat in the gap; the visit then fails with the full server's line and Retry,
+  and the pane has said beforehand that the pick rejoins.
+- A rejoin drops a fall's speed; the granted movement mode is asked for again once placed. Other players see the
+  character leave and return.
+- The rejoin's line on the joining screen is a placeholder until the owner words it.
+- 184×96 and 160×96 are outside every frame run; a player who picks them plays unmeasured until a trial rung covers
+  them.
+- All figures rest on the default of 128×96 holding task 3's frame run, or the owner's ruling on its miss
+  (B-B7RWPX6ZUJP6KEZQ).
 - The digest moves with the announcement and the new decline. Every older build declines the newer one, including the
   owner's client against a demo server built from another commit. That is expected, but the demo and the client must
   be built from the same commit.
-- The session block's size enters the measured scenarios' memory figures. If call 4 is (a), the base set's baselines
-  move, and the first main-line run after it is flagged until it is confirmed.
+- The server's block grows with its view distance of 184×96, and the clients' sessions with task 3's default, so the
+  base set's memory baselines move, and the first main-line run after it is flagged until it is confirmed.
 - The `no_view_distance_fits` decline's words are a placeholder until the owner words it, with the other declines
   (`content/local/declines.ts`).
 - Whether a smaller choice should let chunks past it go at once, rather than keeping them as hysteresis, depends on

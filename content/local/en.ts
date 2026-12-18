@@ -20,8 +20,14 @@ export default keyed(ids.ui, {
   too_many_actors:
     "This server has more creatures and players than your game can show at once, so you would meet some you cannot see. Ask the server's host to lower its actor count, or play on another server.",
 
-  key_unusable:
-    "Your key, which is who you are to every server, cannot be used: the game could not read or make it in your folder, or others than you may read it. The game's output says which, and how to mend it.",
+  key_unreadable:
+    "Your key, which is who you are to every server, cannot be used: the game could not read it, or make one, in your folder. The game's output says which file, and why.",
+  key_malformed:
+    "Your key file holds no key this game can read, so it may be damaged. The game's output says which file. Restore it from a copy; if you move it away, the game makes a new key, and every server meets a new player.",
+  key_exposed:
+    "Other users of this computer can read your key, which is who you are to every server, so it may have been copied and the game will not use it. The game's output says which file, and the command that makes it yours alone.",
+  player_folder_not_private:
+    "The game cannot keep your key private in your folder: its filesystem lets other users read any file made there, so the game made no key. Move your folder to a filesystem that keeps files private to their owner.",
   no_memory:
     'The game could not set aside the memory it needs. Close other programs, then start the game again.',
   config_error:
@@ -56,6 +62,10 @@ export default keyed(ids.ui, {
   known_servers_unusable: 'The game could not read or write the file of the servers you trust, so it cannot tell this server from one posing as it.',
   known_servers_advice: 'Repair the file, or remove it to trust each server afresh, then try again:',
   cache_unusable: "The game could not use its cache folder to keep this server's content. Its output says which folder or file, and why; free some space or fix its permissions, then try again.",
+  replaced:
+    'You joined this server again from another copy of the game, which now plays your character. This copy was disconnected.',
+  other_content:
+    "The content your game loaded is not the content this server announced, so the game could not begin the session. Start the game again and join afresh; if it happens again, tell the server's host.",
   not_started: 'The game did not start',
   player_folder: 'Your folder, which keeps your key and the servers you trust:',
   start_result: "The engine's code for it: {}",

@@ -369,8 +369,10 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// `out`, which is written only on `MorkResult_Ok`. One core lives per process: a second init
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
-/// `MorkResult_NoPlayerKey`, the core's words for the client's log of what is wrong with the
-/// player's key (which file, what is wrong with it, and what mends it); on `MorkResult_StartFailed`,
+/// `MorkResult_NoPlayerKey`, `MorkResult_PlayerKeyMalformed`, `MorkResult_PlayerKeyExposed` or
+/// `MorkResult_PlayerFolderNotPrivate`, one for each cause the player's key cannot be used for, the
+/// core's words for the client's log of what is wrong with it (which file and why; for an exposed
+/// key or a folder that is not private, also what mends it); on `MorkResult_StartFailed`,
 /// which startup failed and the system's reason; empty otherwise. The player is told the words
 /// named by `start_failures.json`. `MorkResult_BadArgument` for a `trust_key` that is no key.
 /// `MorkResult_DigestMismatch`

@@ -99,7 +99,7 @@ impl MorkAnnouncement {
     /// content is compared: the client takes the server's content.
     pub fn disagreement(&self, server: &Self) -> Option<(Decline, MorkDeclineDetail)> {
         let client = self;
-        Self::protocol_disagreement(client.protocol_digest, server.protocol_digest).or_else(|| {
+        Self::protocol_disagreement(client.protocol_digest, server).or_else(|| {
             (client.worldgen_version != server.worldgen_version).then(|| {
                 let (client, server) = (client.worldgen_version, server.worldgen_version);
                 let detail =
@@ -109,17 +109,21 @@ impl MorkAnnouncement {
         })
     }
 
-    /// The first check, alone, of the protocol digests a client's hello and a server's
-    /// announcement carry: all a server knows of a client before it has answered its hello.
-    pub fn protocol_disagreement(client: u64, server: u64) -> Option<(Decline, MorkDeclineDetail)> {
-        (client != server).then(|| (Decline::ProtocolDigest, digests("the protocol digest", client, server)))
+    /// The first check, alone, of the protocol digest a client's hello carries against a server's
+    /// announcement: all a server knows of a client before it has answered its hello. The detail
+    /// names the server's build, as a player whose protocol differs has no other way to learn which
+    /// build to play (D-WKXBE4UQWRSC7MZS).
+    pub fn protocol_disagreement(client: u64, server: &Self) -> Option<(Decline, MorkDeclineDetail)> {
+        let (client_digest, server_digest) = (client, server.protocol_digest);
+        (client_digest != server_digest).then(|| {
+            // A server's own announcement is well formed (`is_well_formed`), so its build is text.
+            let build = server.build().expect("the server's build id is text");
+            let detail = MorkDeclineDetail::of(format_args!(
+                "the protocol digest: client {client_digest:#018x}, server {server_digest:#018x}, server build {build}"
+            ));
+            (Decline::ProtocolDigest, detail)
+        })
     }
-}
-
-/// The detail of a decline for two digests that differ, the client's and the server's, in the
-/// form both sides' logs give a digest in.
-fn digests(what: &str, client: u64, server: u64) -> MorkDeclineDetail {
-    MorkDeclineDetail::of(format_args!("{what}: client {client:#018x}, server {server:#018x}"))
 }
 
 #[cfg(test)]
@@ -176,8 +180,13 @@ mod tests {
             detail.text().to_owned()
         };
         assert_eq!(
-            detail(|server| server.protocol_digest = 0x10),
-            "the protocol digest: client 0x0123456789abcdef, server 0x0000000000000010"
+            detail(|server| {
+                server.protocol_digest = 0x10;
+                server.build_id = [0; MORK_BUILD_ID_BYTES];
+                server.build_id[..9].copy_from_slice(b"abc123-xy");
+            }),
+            "the protocol digest: client 0x0123456789abcdef, server 0x0000000000000010, server build abc123-xy",
+            "the build the player is to get is the server's, not the client's"
         );
         assert_eq!(detail(|server| server.worldgen_version = 4), "the worldgen version: client 3, server 4");
     }

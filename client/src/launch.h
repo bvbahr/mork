@@ -147,7 +147,8 @@ typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why
        (MorkStartFailure_ConfigError, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
-       The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir; the
+       The player's folder, for each of the key's failures (MorkStartFailure_KeyUnreadable,
+       _KeyMalformed, _KeyExposed, _PlayerFolderNotPrivate), is the options' player_dir; the
        cache folder, for MorkStartFailure_CacheUnusable, is on stderr with the system's error. */
     MorkResult result;
 } HostFailure;

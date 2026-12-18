@@ -1252,7 +1252,7 @@ static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
 {
     UiViewModel view = { .revision = revision, .stage = UI_STAGE_NOT_STARTED, .start_failure = failure };
     snprintf(view.start_reason, sizeof view.start_reason, "the words for %s", UI_START_FAILURE_NAMES[failure]);
-    if (failure == MorkStartFailure_KeyUnusable) {
+    if (ui_is_key_failure(failure)) {
         snprintf(view.player_folder, sizeof view.player_folder, "%s", "/home/player/.local/share/mork");
     }
     if (failure == MorkStartFailure_ConfigError || failure == MorkStartFailure_CoreNotStarted) {
@@ -1288,6 +1288,38 @@ static void check_choice(const UiViewModel *view, const char *text, UiIntent fir
 static void check_ended(const UiViewModel *view, const char *text)
 {
     check_choice(view, text, UI_INTENT_RETRY, UI_INTENT_QUIT);
+}
+
+/* The stage a done visit is shown as: the cause a join ended for comes first, then what could
+   be tried again, and a visit that cannot be tried again was played. */
+static void test_ended_visit_stage(void)
+{
+    Visit visit = {};
+    check(ui_stage_of_ended_visit(&visit, false, false) == UI_STAGE_PLAYING, "a visit played is the playing stage");
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_FAILED, "a join that failed, for no cause, is failed");
+    visit.decline = MorkDecline_ServerFull;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_DECLINED, "a decline is declined");
+    visit.cause = VISIT_CAUSE_REPLACED;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_REPLACED, "a cause wins over a decline");
+    check(ui_stage_of_ended_visit(&visit, false, false) == UI_STAGE_REPLACED, "a replaced session is told though played");
+    visit.cause = VISIT_CAUSE_OTHER_CONTENT;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_OTHER_CONTENT, "other content is told");
+    check(ui_stage_of_ended_visit(&visit, false, false) == UI_STAGE_OTHER_CONTENT, "other content is told though played");
+    visit.cause = VISIT_CAUSE_NONE;
+    visit.failure = MorkFailure_Cache;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_CACHE_UNUSABLE, "a cache that cannot be written is told");
+    visit.failure = MorkFailure_Pins;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_KNOWN_SERVERS_UNUSABLE,
+          "known servers that cannot be kept are told first");
+    visit.failure = MorkFailure_None;
+    visit.trust.verdict = MorkTrustVerdict_Changed;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_CHANGED, "a changed key is told");
+    check(ui_stage_of_ended_visit(&visit, true, true) == UI_STAGE_KNOWN_SERVER, "the known server is shown over it");
+    visit.forgotten = true;
+    check(ui_stage_of_ended_visit(&visit, true, true) == UI_STAGE_FORGOTTEN, "a key forgotten is told");
+    visit.forgotten = false;
+    visit.trust.verdict = MorkTrustVerdict_Refused;
+    check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_UNTRUSTED, "a key refused is told");
 }
 
 static void test_base_mod(void)
@@ -1355,6 +1387,15 @@ static void test_base_mod(void)
     check_ended(&view, view.known_servers);
     view = stage_view(UI_STAGE_CACHE_UNUSABLE, MorkDecline_None, revision++);
     check_ended(&view, "cache folder");
+    /* A join that began and ended for a cause of its own is told it, and offers only to quit. */
+    view = stage_view(UI_STAGE_REPLACED, MorkDecline_None, revision++);
+    check_buttons(&view, "another copy of the game", (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+    check(!holds(&rig_list, UI_DRAW_TEXT, "is not the content this server announced") && holds(&rig_list, UI_DRAW_TEXT, view.address),
+          "replaced says it is replaced, names the server, and says nothing of other content");
+    view = stage_view(UI_STAGE_OTHER_CONTENT, MorkDecline_None, revision++);
+    check_buttons(&view, "is not the content this server announced", (const UiIntent[]){ UI_INTENT_QUIT }, 1);
+    check(!holds(&rig_list, UI_DRAW_TEXT, "another copy of the game") && holds(&rig_list, UI_DRAW_TEXT, view.address),
+          "other content says it is other content, names the server, and says nothing of a replaced one");
     /* A game that did not start says why, and offers only to quit: there is nothing to try again
        until the player has mended it. */
     char answer[32];
@@ -1363,18 +1404,18 @@ static void test_base_mod(void)
         view = not_started_view((MorkStartFailure)failure, revision++);
         const char *name = UI_START_FAILURE_NAMES[failure];
         check_buttons(&view, view.start_reason, (const UiIntent[]){ UI_INTENT_QUIT }, 1);
-        check(holds(&rig_list, UI_DRAW_TEXT, "/home/player/") == (failure == MorkStartFailure_KeyUnusable),
+        check(holds(&rig_list, UI_DRAW_TEXT, "/home/player/") == ui_is_key_failure((MorkStartFailure)failure),
               "%s names the player's folder only for their key", name);
         check(holds(&rig_list, UI_DRAW_TEXT, answer) == (view.start_result != MorkResult_Ok),
               "%s gives the core's answer only where it is one", name);
     }
     /* A folder as long as the client takes is shown whole. */
-    view = not_started_view(MorkStartFailure_KeyUnusable, revision++);
+    view = not_started_view(MorkStartFailure_KeyUnreadable, revision++);
     memset(view.player_folder, 'f', sizeof view.player_folder - 1);
     view.player_folder[0] = '/';
     check(rig_frame(&view) && holds(&rig_list, UI_DRAW_TEXT, view.player_folder)
               && !holds(&rig_list, UI_DRAW_TEXT, "..."),
-          "key-unusable names a folder as long as the client takes whole");
+          "key-unreadable names a folder as long as the client takes whole");
 
     view = stage_view(UI_STAGE_PLAYING, MorkDecline_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");
@@ -1635,7 +1676,7 @@ static void test_draw_heap_floor(void)
     uint64_t revision = 1;
     for (int stage = 0; stage < UI_STAGES; stage++) {
         UiViewModel view = stage == UI_STAGE_NOT_STARTED
-                             ? not_started_view(MorkStartFailure_KeyUnusable, revision++)
+                             ? not_started_view(MorkStartFailure_KeyUnreadable, revision++)
                              : stage_view((UiStage)stage, MorkDecline_ServerFull, revision++);
         check(rig_frame(&view), "the base mod draws %s at the floor: %s", UI_STAGE_NAMES[stage], ui_script_error(&rig));
         UiHostView drawn = { .list = &rig_list, .error = "" };
@@ -1687,6 +1728,7 @@ int main(int argc, char **argv)
     test_globals();
     test_builtins(argv[5]);
     test_types(argv[1]);
+    test_ended_visit_stage();
     test_base_mod();
     test_devtools_keys();
     test_input_gate();

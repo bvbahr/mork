@@ -32,7 +32,7 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 pub const MORK_DECLINE_TEXTS: usize = 10;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
-pub const MORK_START_FAILURE_TEXTS: usize = 6;
+pub const MORK_START_FAILURE_TEXTS: usize = 9;
 pub const MORK_BLOCK_KINDS: usize = 64;
 pub const MORK_MAX_WALLS: usize = 4;
 /// The most actors a session's table may be declared for, the crowd and the server's actors together.
@@ -96,22 +96,28 @@ const _: () = {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkStartFailure {
     None = 0,
-    KeyUnusable = 1,
+    KeyUnreadable = 1,
     NoMemory = 2,
     ConfigError = 3,
     CoreNotStarted = 4,
     CacheUnusable = 5,
+    KeyMalformed = 6,
+    KeyExposed = 7,
+    PlayerFolderNotPrivate = 8,
 }
 
 impl MorkStartFailure {
     /// A const fn, not `From`, so that the assertion below can hold the codes equal at compile time.
     const fn from_start(failure: StartFailure) -> Self {
         match failure {
-            StartFailure::KeyUnusable => Self::KeyUnusable,
+            StartFailure::KeyUnreadable => Self::KeyUnreadable,
             StartFailure::NoMemory => Self::NoMemory,
             StartFailure::ConfigError => Self::ConfigError,
             StartFailure::CoreNotStarted => Self::CoreNotStarted,
             StartFailure::CacheUnusable => Self::CacheUnusable,
+            StartFailure::KeyMalformed => Self::KeyMalformed,
+            StartFailure::KeyExposed => Self::KeyExposed,
+            StartFailure::PlayerFolderNotPrivate => Self::PlayerFolderNotPrivate,
         }
     }
 }
@@ -760,34 +766,69 @@ mod tests {
         assert_eq!(bytes, "älter: 古い".as_bytes());
     }
 
-    /// The decline-text test: every live decline code indexes its own text, and every other code,
-    /// none and the retired 3 and 4, indexes none, so that a client shows no words for a code no
-    /// peer of this build sends.
+    /// The text a settings text holds, which ends at its NUL.
+    fn said(text: &MorkText) -> String {
+        let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
+        String::from_utf8(bytes).expect("a text is UTF-8")
+    }
+
+    fn base_local() -> ClientLocal {
+        ClientLocal::load(&mork_test_support::content::compiled("base")).expect("the base client content loads")
+    }
+
+    /// The decline-text test: every live decline code indexes its own text, the one content names for
+    /// it and no other's, and every other code, none and the retired 3 and 4, indexes none, so that a
+    /// client shows no words for a code no peer of this build sends.
     #[test]
     fn every_live_decline_code_indexes_its_own_nul_terminated_text_and_every_retired_one_none() {
-        let settings = base();
+        let (settings, local) = (base(), base_local());
         let mut retired = Vec::new();
+        let mut told = Vec::new();
         for (code, text) in settings.decline_texts.iter().enumerate() {
-            let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
             if let Some(decline) = Decline::from_byte(u8::try_from(code).expect("a decline code is a byte")) {
                 assert_eq!(MorkDecline::from(decline) as usize, code, "{decline:?} is indexed by its code");
-                assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{decline:?}");
+                let words = said(text);
+                assert!(!words.is_empty() && words.len() < MORK_TEXT_BYTES, "{decline:?}");
+                assert_eq!(
+                    words,
+                    local.text.resolve(local.declines.text_id(decline)),
+                    "{decline:?} is told its own words"
+                );
+                told.push((decline, words));
             } else {
                 assert_eq!(*text, MorkText::EMPTY, "code {code} is no live decline's, and has no text");
                 retired.push(code);
             }
         }
         assert_eq!(retired, [0, 3, 4], "no decline, and the retired codes");
+        // A shared sentence ending tells nothing apart: no two declines read alike, and none reads as
+        // another's ending.
+        for (decline, words) in &told {
+            for (other, others) in told.iter().filter(|(other, _)| other != decline) {
+                assert!(!others.ends_with(words.as_str()), "{other:?} is told as {decline:?} is, or ends as it does");
+            }
+        }
     }
 
     #[test]
     fn every_start_failure_code_indexes_its_own_nul_terminated_text() {
-        let settings = base();
+        let (settings, local) = (base(), base_local());
         assert_eq!(settings.start_failure_texts[0], MorkText::EMPTY);
+        let mut told = Vec::new();
         for failure in StartFailure::all() {
-            let text = &settings.start_failure_texts[MorkStartFailure::from_start(failure) as usize];
-            let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
-            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{failure:?}");
+            let words = said(&settings.start_failure_texts[MorkStartFailure::from_start(failure) as usize]);
+            assert!(!words.is_empty() && words.len() < MORK_TEXT_BYTES, "{failure:?}");
+            assert_eq!(
+                words,
+                local.text.resolve(local.start_failures.text_id(failure)),
+                "{failure:?} is told its own words"
+            );
+            told.push((failure, words));
+        }
+        for (failure, words) in &told {
+            for (other, others) in told.iter().filter(|(other, _)| other != failure) {
+                assert!(!others.ends_with(words.as_str()), "{other:?} is told as {failure:?} is, or ends as it does");
+            }
         }
     }
 }

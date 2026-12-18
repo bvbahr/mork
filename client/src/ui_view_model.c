@@ -15,6 +15,8 @@ const char *const UI_STAGE_NAMES[UI_STAGES] = {
     [UI_STAGE_FORGOTTEN] = "forgotten",
     [UI_STAGE_KNOWN_SERVERS_UNUSABLE] = "known-servers-unusable",
     [UI_STAGE_CACHE_UNUSABLE] = "cache-unusable",
+    [UI_STAGE_REPLACED] = "replaced",
+    [UI_STAGE_OTHER_CONTENT] = "other-content",
     [UI_STAGE_NOT_STARTED] = "not-started",
 };
 
@@ -29,12 +31,52 @@ const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
-    [MorkStartFailure_KeyUnusable] = "key-unusable",
+    [MorkStartFailure_KeyUnreadable] = "key-unreadable",
     [MorkStartFailure_NoMemory] = "no-memory",
     [MorkStartFailure_ConfigError] = "config-error",
     [MorkStartFailure_CoreNotStarted] = "core-not-started",
     [MorkStartFailure_CacheUnusable] = "cache-unusable",
+    [MorkStartFailure_KeyMalformed] = "key-malformed",
+    [MorkStartFailure_KeyExposed] = "key-exposed",
+    [MorkStartFailure_PlayerFolderNotPrivate] = "player-folder-not-private",
 };
+
+bool ui_is_key_failure(MorkStartFailure failure)
+{
+    return failure == MorkStartFailure_KeyUnreadable || failure == MorkStartFailure_KeyMalformed
+        || failure == MorkStartFailure_KeyExposed || failure == MorkStartFailure_PlayerFolderNotPrivate;
+}
+
+UiStage ui_stage_of_ended_visit(const Visit *visit, bool can_retry, bool known_server_shown)
+{
+    if (visit->cause == VISIT_CAUSE_REPLACED) {
+        return UI_STAGE_REPLACED;
+    }
+    if (visit->cause == VISIT_CAUSE_OTHER_CONTENT) {
+        return UI_STAGE_OTHER_CONTENT;
+    }
+    if (!can_retry) {
+        return UI_STAGE_PLAYING;
+    }
+    /* A known servers file that could not be read or written comes first: forgetting a key
+       can fail for it too, and the player is to mend it before anything else. */
+    if (visit->failure == MorkFailure_Pins) {
+        return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
+    }
+    if (visit->failure == MorkFailure_Cache) {
+        return UI_STAGE_CACHE_UNUSABLE;
+    }
+    if (visit->trust.verdict == MorkTrustVerdict_Changed) {
+        if (visit->forgotten) {
+            return UI_STAGE_FORGOTTEN;
+        }
+        return known_server_shown ? UI_STAGE_KNOWN_SERVER : UI_STAGE_CHANGED;
+    }
+    if (visit->trust.verdict == MorkTrustVerdict_Refused) {
+        return UI_STAGE_UNTRUSTED;
+    }
+    return visit->decline != MorkDecline_None ? UI_STAGE_DECLINED : UI_STAGE_FAILED;
+}
 
 const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS] = {
     [MorkModeAdmission_NotGranted] = "not-granted",

@@ -28,6 +28,8 @@ typedef enum : uint8_t {
     /* the client's content cache could not be written or read during the join; its output says which
        folder or file, and the system's error */
     UI_STAGE_CACHE_UNUSABLE,
+    UI_STAGE_REPLACED,      /* the player joined the server again from another client, which plays on */
+    UI_STAGE_OTHER_CONTENT, /* the content the client holds is not the content the server announced */
     UI_STAGE_NOT_STARTED, /* the game did not start, for `start_failure` */
 } UiStage;
 
@@ -88,6 +90,14 @@ extern const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS];
 extern const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS];
 /* Why a tool cannot be used, by admission; nullptr for MorkModeAdmission_Admitted. */
 extern const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS];
+
+/* Whether the player's key is what failed to start the game, which they mend in their folder. */
+bool ui_is_key_failure(MorkStartFailure failure);
+
+/* The stage for a visit that is done. A join that ended for a cause is told as that cause, retry or
+   not, and a visit that cannot be retried was a visit played; `can_retry` is visit_can_retry's answer
+   for it, and `known_server_shown` whether the player has the server's pinned key open. */
+UiStage ui_stage_of_ended_visit(const Visit *visit, bool can_retry, bool known_server_shown);
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

@@ -97,8 +97,7 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
         return Ok(Joined::GivenUp);
     };
     let client_digest = hello?;
-    let server_digest = announcement.protocol_digest;
-    if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, server_digest) {
+    if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, &announcement) {
         return Ok(decline(session, shared, reason, detail, Some(hello_by)).await);
     }
     let capacity = &shared.options.content.capacity;

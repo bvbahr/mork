@@ -402,6 +402,24 @@ uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
    and in the command that mends it. */
 constexpr size_t CORE_WHY_BYTES = 2 * PLAYER_FOLDER_BYTES + REASON_CAPACITY;
 
+/* The start failure for the cause the core gave for a key it cannot use, which the player is told
+   in content's words for that cause; MorkStartFailure_None for any other result. */
+static MorkStartFailure key_failure(MorkResult started)
+{
+    switch (started) {
+    case MorkResult_NoPlayerKey:
+        return MorkStartFailure_KeyUnreadable;
+    case MorkResult_PlayerKeyMalformed:
+        return MorkStartFailure_KeyMalformed;
+    case MorkResult_PlayerKeyExposed:
+        return MorkStartFailure_KeyExposed;
+    case MorkResult_PlayerFolderNotPrivate:
+        return MorkStartFailure_PlayerFolderNotPrivate;
+    default:
+        return MorkStartFailure_None;
+    }
+}
+
 bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure)
 {
     memset(host, 0, sizeof *host);
@@ -444,9 +462,10 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     MorkResult started = mork_core_init(host->block, footprint.bytes, &config, &host->core, why, sizeof why);
     if (started != MorkResult_Ok) {
         host_close(host);
-        if (started == MorkResult_NoPlayerKey) {
+        MorkStartFailure key = key_failure(started);
+        if (key != MorkStartFailure_None) {
             fprintf(stderr, "the player's key cannot be used: %s\n", why);
-            failure->kind = MorkStartFailure_KeyUnusable;
+            failure->kind = key;
         } else {
             fprintf(stderr, "the core did not start (result %u)%s%s\n", (unsigned)started, why[0] != '\0' ? ": " : "",
                     why);

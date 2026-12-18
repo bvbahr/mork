@@ -22,13 +22,13 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 -- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh. No server can be
 -- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
 -- and no key forgotten. A join ends too when the game cannot use its content cache to hold the
--- server's content ("cache-unusable"). Before any of it, the game may not start ("not-started").
-export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "not-started" | "playing"
+-- server's content ("cache-unusable"). One that began ends when the player joins again from another
+-- client, which plays on ("replaced"), or when the content the game holds is not that of the world the
+-- server announced ("other-content"). Before any of it, the game may not start ("not-started").
+export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "replaced" | "other-content" | "not-started" | "playing"
 export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors"
--- Why the game did not start: the player's key cannot be used, there was no memory for the game's
--- engine, the engine gave an error for what the content asks of it, or it did not start for
--- another reason.
-export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable"
+-- Why the game did not start; each is the cause the player is told in content's own words.
+export type StartFailure = "key-unreadable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable" | "key-malformed" | "key-exposed" | "player-folder-not-private"
 -- Why the server does not let the player use a tool: it grants its mode to no player of their
 -- standing (devtools.grant), or the player's kind cannot move so.
 export type Denial = "not-granted" | "kind-cannot"

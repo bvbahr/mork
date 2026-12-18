@@ -49,6 +49,8 @@ local FORGOTTEN = words("mork.ui:forgotten")
 local KNOWN_SERVERS_UNUSABLE = words("mork.ui:known_servers_unusable")
 local KNOWN_SERVERS_ADVICE = words("mork.ui:known_servers_advice")
 local CACHE_UNUSABLE = words("mork.ui:cache_unusable")
+local REPLACED = words("mork.ui:replaced")
+local OTHER_CONTENT = words("mork.ui:other_content")
 local NOT_STARTED = words("mork.ui:not_started")
 local PLAYER_FOLDER = words("mork.ui:player_folder")
 local START_RESULT = words("mork.ui:start_result")
@@ -175,6 +177,11 @@ local function ui(vm: ViewModel): types.Screen
         })
     elseif vm.stage == "cache-unusable" then
         return ended({server, text(CACHE_UNUSABLE)})
+    -- A join that began cannot be tried again from these: the player quits.
+    elseif vm.stage == "replaced" then
+        return window({server, text(REPLACED), SPACE, QUIT_BUTTON})
+    elseif vm.stage == "other-content" then
+        return window({server, text(OTHER_CONTENT), SPACE, QUIT_BUTTON})
     elseif vm.devtools then
         return devtools(vm.devtools)
     end

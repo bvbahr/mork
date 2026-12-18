@@ -34,6 +34,16 @@ typedef enum {
     VISIT_FORGET,
 } VisitStage;
 
+/* What ended a visit, where the core tells it apart from the connection failing: the player is told
+   each in content's words of its own. */
+typedef enum {
+    VISIT_CAUSE_NONE,
+    /* The player joined the server again from another client, which plays on. */
+    VISIT_CAUSE_REPLACED,
+    /* The content the client holds is not the announced world's. */
+    VISIT_CAUSE_OTHER_CONTENT,
+} VisitCause;
+
 typedef struct Visit {
     MorkCore *core;
     const char *address;
@@ -102,6 +112,9 @@ typedef struct Visit {
     bool forgotten;
     /* Why the join failed without the server's word; MorkFailure_None when it did not. */
     MorkFailure failure;
+    /* What ended the visit, where the core tells it apart from the connection failing and the
+       player is told it in words of its own; VISIT_CAUSE_NONE otherwise. */
+    VisitCause cause;
     /* The player's known servers file, which the player mends by hand when it is damaged; empty if
        its path is too long to hold. */
     char known_servers[VISIT_PATH_BYTES];

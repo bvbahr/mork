@@ -58,8 +58,13 @@ fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
     assert_eq!(client.view().decline, MorkDecline::ProtocolDigest);
     let ours = content_announcement().protocol_digest;
-    let detail = format!("the protocol digest: client {}, server {}", hex(ours), hex(announced.protocol_digest));
-    assert_eq!(client.view().decline_detail.text(), detail);
+    let build = announced.build().expect("a build is text");
+    let detail = format!(
+        "the protocol digest: client {}, server {}, server build {build}",
+        hex(ours),
+        hex(announced.protocol_digest)
+    );
+    assert_eq!(client.view().decline_detail.text(), detail, "the player is told which build the server runs");
     server_log_line(&[&key_of(&client), &format!("declined by the server for protocol_digest: {detail}")]);
 }
 
@@ -176,7 +181,9 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     let other_proto = ours_proto ^ 1;
     let sessions_before = right.stats().sessions_started;
     let answer = runtime.block_on(client::hello_with_digest(right.local_addr(), other_proto));
-    let proto_detail = format!("the protocol digest: client {}, server {}", hex(other_proto), hex(ours_proto));
+    let build = content_announcement().build().expect("a build is text").to_owned();
+    let proto_detail =
+        format!("the protocol digest: client {}, server {}, server build {build}", hex(other_proto), hex(ours_proto));
     let Ok(Message::Declined { reason: Decline::ProtocolDigest, detail: told }) = answer else {
         panic!("a reason, not an announcement: {answer:?}");
     };

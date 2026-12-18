@@ -396,27 +396,7 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
     case VISIT_FORGET:
         return UI_STAGE_FORGETTING;
     case VISIT_DONE:
-        if (!visit_can_retry(visit)) {
-            return UI_STAGE_PLAYING;
-        }
-        /* A known servers file that could not be read or written comes first: forgetting a key
-           can fail for it too, and the player is to mend it before anything else. */
-        if (visit->failure == MorkFailure_Pins) {
-            return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
-        }
-        if (visit->failure == MorkFailure_Cache) {
-            return UI_STAGE_CACHE_UNUSABLE;
-        }
-        if (visit->trust.verdict == MorkTrustVerdict_Changed) {
-            if (visit->forgotten) {
-                return UI_STAGE_FORGOTTEN;
-            }
-            return ui->known_server_shown ? UI_STAGE_KNOWN_SERVER : UI_STAGE_CHANGED;
-        }
-        if (visit->trust.verdict == MorkTrustVerdict_Refused) {
-            return UI_STAGE_UNTRUSTED;
-        }
-        return visit->decline != MorkDecline_None ? UI_STAGE_DECLINED : UI_STAGE_FAILED;
+        return ui_stage_of_ended_visit(visit, visit_can_retry(visit), ui->known_server_shown);
     case VISIT_LISTEN:
     case VISIT_LEAVE:
         return UI_STAGE_PLAYING;
@@ -430,7 +410,7 @@ static UiViewModel not_started(const UiWindow *ui)
     MorkStartFailure kind = ui->host_failure.kind;
     UiViewModel now = { .stage = UI_STAGE_NOT_STARTED, .start_failure = kind, .start_result = ui->host_failure.result };
     snprintf(now.start_reason, sizeof now.start_reason, "%s", ui->start_failure_texts[kind].chars);
-    if (kind == MorkStartFailure_KeyUnusable) {
+    if (ui_is_key_failure(kind)) {
         snprintf(now.player_folder, sizeof now.player_folder, "%s", ui->player_folder);
     }
     return now;
@@ -507,6 +487,9 @@ void ui_window_show_known_server(UiWindow *ui, bool shown)
 void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const MorkText *start_failure_texts,
                                 const char *player_folder)
 {
+    /* The log names the failure beside the core's words, for the log's reader and the harness. */
+    printf("ui: the game did not start: %s\n", UI_START_FAILURE_NAMES[failure->kind]);
+    fflush(stdout);
     ui->not_started = true;
     ui->host_failure = *failure;
     ui->start_failure_texts = start_failure_texts;

@@ -1737,23 +1737,31 @@ fn an_unusable_player_folder_is_an_error_at_init() {
     let key = folder.join(PLAYER_KEY);
     std::fs::create_dir_all(folder).expect("the folder is made");
     std::fs::write(&key, b"not a key").expect("the key is written");
-    assert_eq!(process_block.init_as(&player).0, MorkResult::NoPlayerKey, "no reason is asked for");
+    #[cfg(not(unix))]
+    assert_eq!(process_block.init_as(&player).0, MorkResult::PlayerKeyMalformed, "no reason is asked for");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
+        assert_eq!(process_block.init_as(&player).0, MorkResult::PlayerKeyExposed, "no reason is asked for");
         // The client's log is told what is wrong with which file, and what mends it.
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).expect("the mode is set");
         let (result, _, why) = init_explained(&process_block, &player);
-        assert_eq!(result, MorkResult::NoPlayerKey);
+        assert_eq!(result, MorkResult::PlayerKeyMalformed, "a file of no key is not an exposed one");
         assert!(why.contains(key.to_str().expect("text")) && why.contains("holds no key"), "{why}");
         std::fs::remove_file(&key).expect("the key is removed");
+        std::fs::create_dir(&key).expect("a folder where the key is");
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o700)).expect("the mode is set");
+        let (result, _, why) = init_explained(&process_block, &player);
+        assert_eq!(result, MorkResult::NoPlayerKey, "a key file the system cannot read is its own cause: {why}");
+        std::fs::remove_dir(&key).expect("the folder is removed");
         let (result, core, why) = init_explained(&process_block, &player);
         assert_eq!(result, MorkResult::Ok, "a key is made");
         assert_eq!(why, "", "a start has nothing to explain, and says so");
         assert_eq!(shutdown(core), MorkResult::Ok);
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("the mode is set");
         let (result, _, why) = init_explained(&process_block, &player);
-        assert_eq!(result, MorkResult::NoPlayerKey);
+        assert_eq!(result, MorkResult::PlayerKeyExposed);
         assert!(why.contains(&format!("chmod 600 {}", key.display())), "{why}");
     }
 }

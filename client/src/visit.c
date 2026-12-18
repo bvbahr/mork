@@ -33,6 +33,7 @@ static void begin(Visit *visit)
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
+    visit->cause = VISIT_CAUSE_NONE;
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
@@ -318,7 +319,13 @@ static bool open_session(Visit *visit, const MorkView *view)
     /* The world is the one the server announced, which the client has already judged its own. */
     const MorkAnnouncement *announcement = &view->announcement;
     MorkFootprint footprint = {};
-    if (mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint) != MorkResult_Ok) {
+    MorkResult sized = mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint);
+    if (sized == MorkResult_OtherContent) {
+        visit->cause = VISIT_CAUSE_OTHER_CONTENT;
+        fail(visit, "the content held is not the content the server announced");
+        return false;
+    }
+    if (sized != MorkResult_Ok) {
         fail(visit, "the core gave an error for the session's spec");
         return false;
     }
@@ -360,6 +367,7 @@ static void listen_step(Visit *visit, const MorkView *view)
         return;
     }
     if (view->state == MorkConnState_Replaced) {
+        visit->cause = VISIT_CAUSE_REPLACED;
         fail(visit, "the player joined this server again from another client, which plays on");
         return;
     }
@@ -509,6 +517,7 @@ void visit_step(Visit *visit)
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "the connection failed while leaving");
         } else if (view->state == MorkConnState_Replaced) {
+            visit->cause = VISIT_CAUSE_REPLACED;
             fail(visit, "the player joined this server again from another client while this one left");
         }
         break;
