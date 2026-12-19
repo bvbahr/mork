@@ -12,6 +12,7 @@ export default {
       subsoil: natural('dirt'),
       rock: natural('stone'),
       slab: manufactured('concrete'),
+      ladder: structures('ladder'),
       window: structures('glass'),
       lamp: structures('lamp'),
       walls: [building('brick'), manufactured('concrete')],

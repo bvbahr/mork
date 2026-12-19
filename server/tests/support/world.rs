@@ -712,6 +712,7 @@ impl<'a> Crowd<'a> {
                         pitch: 0,
                         jump: true,
                         descend: false,
+                        ..MoveInput::neutral()
                     });
                 }
             }
@@ -1164,7 +1165,15 @@ impl<'a> Crowd<'a> {
         let peak = for_ticks(server, ticks, &mut self.players, |n, player| {
             let yaw = way * u16::try_from(n).expect("a few players");
             // Jumping, so that the hills of the terrain do not stop a walker for the run.
-            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false });
+            player.walk_once_a_tick(MoveInput {
+                forward: 127,
+                strafe: 0,
+                yaw,
+                pitch: 0,
+                jump: true,
+                descend: false,
+                ..MoveInput::neutral()
+            });
             if n == 0 {
                 floor.sample(server.stats().ticks, group_live_bytes(Group::Network));
             }
@@ -1358,7 +1367,8 @@ impl Pace {
         let way = u16::try_from(65536 / self.sent.len()).expect("a turn is shared among a few");
         let outward = (self.sent[n] / PACE_LEG_TICKS).is_multiple_of(2);
         let yaw = (way * u16::try_from(n).expect("a few players")).wrapping_add(if outward { 0 } else { HALF_TURN });
-        let input = MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false };
+        let input =
+            MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false, ..MoveInput::neutral() };
         if player.walk_once_a_tick(input) {
             self.sent[n] += 1;
         }

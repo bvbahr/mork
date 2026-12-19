@@ -357,6 +357,9 @@ impl MorkRemoteEasing {
 pub struct ControlsContent {
     /// How long a held turn key takes to turn the player once around, in milliseconds.
     pub full_turn_ms: u32,
+    /// How long a key that pairs a press with a hold is held for the hold to fire, in milliseconds: a
+    /// release sooner is the press.
+    pub hold_ms: u32,
     /// The block the player places, by its key among the world's (`ClientContent::place_block`).
     pub place_block: String,
     /// The key that takes each slot of the kit into the hand, by name (`key_code`), slot by slot from
@@ -427,6 +430,7 @@ impl ControlsContent {
             profile_key,
             devtools_key,
             full_turn_ms: _,
+            hold_ms: _,
             place_block: _,
             kit_slot_keys: _,
             mouse: _,
@@ -466,6 +470,11 @@ impl ControlsContent {
 /// The quickest and the slowest a full turn may take, in milliseconds.
 const MIN_FULL_TURN_MS: u32 = 100;
 const MAX_FULL_TURN_MS: u32 = 60_000;
+
+/// The shortest and the longest a hold may take, in milliseconds: a hold shorter than a tap's own
+/// length is no hold to tell from a press, and one longer is a wait the player gives up on.
+const MIN_HOLD_MS: u32 = 100;
+const MAX_HOLD_MS: u32 = 2_000;
 
 /// How much of each kind of work the client's core does in one pump, on the thread that draws:
 /// each bound keeps a pump within its share of a frame (D-CBCY4M2MH23FPM7A), and what is past it
@@ -829,6 +838,7 @@ impl Content for ClientContent {
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
         self.debug_text.validate(self.profiling.window_ms).map_err(|why| format!("debug_text.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        between("controls.hold_ms", self.controls.hold_ms, MIN_HOLD_MS, MAX_HOLD_MS)?;
         between(
             "controls.mouse.full_turn_counts",
             self.controls.mouse.full_turn_counts,
@@ -921,7 +931,7 @@ impl ClientContent {
 #[cfg(test)]
 mod tests {
     use super::super::tests_support::base;
-    use super::super::{Local, MorkHeldKey};
+    use super::super::{BlockContent, BlockShape, Local, MorkHeldKey};
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -939,7 +949,7 @@ mod tests {
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "input_lead_margin_ticks": 0,
-                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
+                "controls": {{"full_turn_ms": 2850, "hold_ms": 500, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
                               "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
@@ -1070,16 +1080,14 @@ mod tests {
     #[test]
     fn the_block_a_player_places_is_one_of_the_worlds_and_solid() {
         let base = ClientContent::load(&base()).expect("the base client content loads");
-        let solid = super::super::BlockContent { opaque: true, emission: 0, solid: true, colour: [0; 3] };
-        let blocks = BlocksContent {
-            blocks: [
-                ("t:brick", solid),
-                ("t:mist", super::super::BlockContent { solid: false, opaque: false, ..solid }),
-            ]
-            .into_iter()
-            .map(|(name, block)| (name.to_owned(), block))
-            .collect(),
-        };
+        let solid = BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3] };
+        let blocks = BlocksContent::try_from(
+            [("t:brick", solid), ("t:mist", BlockContent { solid: false, opaque: false, ..solid })]
+                .into_iter()
+                .map(|(name, block)| (name.to_owned(), block))
+                .collect::<BTreeMap<_, _>>(),
+        )
+        .expect("blocks that collide with none");
         let placing = |name: &str| {
             let content = ClientContent {
                 controls: ControlsContent { place_block: name.to_owned(), ..base.controls.clone() },
@@ -1357,6 +1365,18 @@ mod tests {
         assert_eq!(settings.cycle_length, 3);
         assert_eq!(settings.cycle[..3], [StateAndFigures, Table, Hidden]);
         assert_eq!((settings.play_start, settings.redraw_ms), (text.play_start, text.redraw_ms));
+    }
+
+    #[test]
+    fn a_hold_takes_a_time_a_player_can_tell_from_a_press_and_wait_for() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let held = |hold_ms: u32| {
+            ClientContent { controls: ControlsContent { hold_ms, ..base.controls.clone() }, ..base.clone() }.validate()
+        };
+        assert!(held(MIN_HOLD_MS).is_ok() && held(MAX_HOLD_MS).is_ok());
+        let quick = held(MIN_HOLD_MS - 1).expect_err("quicker than a tap");
+        assert!(quick.contains("controls.hold_ms 99 is outside 100..=2000"), "{quick}");
+        assert!(held(MAX_HOLD_MS + 1).is_err());
     }
 
     #[test]

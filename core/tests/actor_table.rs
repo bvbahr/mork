@@ -478,7 +478,15 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         table
             .set_motion(
                 handle,
-                Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+                Motion {
+                    velocity: [2.0, 0.0, 0.0],
+                    heading: 0.0,
+                    body_heading: None,
+                    climbing: false,
+                    pitch: 0.0,
+                    grounded: true,
+                    chasing: false,
+                },
             )
             .expect("strafing");
         let dt = 0.05f32;
@@ -495,7 +503,15 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         table
             .set_motion(
                 handle,
-                Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+                Motion {
+                    velocity: [-1.0, 0.0, 2.0],
+                    heading: 0.0,
+                    body_heading: None,
+                    climbing: false,
+                    pitch: 0.0,
+                    grounded: true,
+                    chasing: false,
+                },
             )
             .expect("veering");
         for _ in 0..100 {
@@ -513,6 +529,68 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
     });
 }
 
+/// A climber's body eases to its wall at the lower body's rate, whichever way it looks, and its row turns with it;
+/// its head turns by the look less the body, its legs straighten under it, and on letting go the body eases back to
+/// the look and from there follows it.
+#[test]
+#[allow(clippy::float_cmp)] // headings set exactly, and eased onto exactly
+fn a_climbers_body_eases_to_its_wall_and_back_while_its_head_follows_the_look() {
+    with_one_doll(|rigs, table, handle, doll| {
+        let dt = 0.05f32;
+        let step = doll.lower_body.turn_rate * f64::from(dt);
+        let yaw = |table: &Table<'_>| f64::from(table.placements()[0].yaw);
+        // Strafing toward +x, looking along +z: the legs turn toward the travel.
+        let strafing = Motion {
+            velocity: [2.0, 0.0, 0.0],
+            heading: 0.0,
+            body_heading: None,
+            climbing: false,
+            pitch: 0.0,
+            grounded: true,
+            chasing: false,
+        };
+        table.set_motion(handle, strafing).expect("strafing");
+        for _ in 0..20 {
+            table.pump(rigs, dt, FAR, None).expect("pumped");
+        }
+        assert_ne!(doll_input(table, rigs, handle).1.lower_body_turn, 0.0, "the legs turned toward the travel");
+        // Takes hold of a wall a quarter turn to its right and climbs, still looking along +z.
+        let wall = std::f32::consts::FRAC_PI_2;
+        let climbing =
+            Motion { velocity: [0.0, 1.0, 0.0], body_heading: Some(wall), climbing: true, grounded: false, ..strafing };
+        table.set_motion(handle, climbing).expect("climbing");
+        table.pump(rigs, dt, FAR, None).expect("pumped");
+        let (_, first) = doll_input(table, rigs, handle);
+        assert!((yaw(table) - step).abs() < 1e-6, "the body turns at the rate: {}", yaw(table));
+        assert!((first.head_yaw + step).abs() < 1e-6, "the head stays on the look: {first:?}");
+        for _ in 0..20 {
+            table.pump(rigs, dt, FAR, None).expect("pumped");
+        }
+        let (_, held) = doll_input(table, rigs, handle);
+        assert_eq!(yaw(table), f64::from(wall), "on the wall");
+        assert!((held.head_yaw + f64::from(wall)).abs() < 1e-6, "the head turned to the look: {held:?}");
+        assert_eq!(held.lower_body_turn, 0.0, "the legs straight under it");
+        // Looking the other way round the wall turns the head, not the body.
+        table.set_motion(handle, Motion { heading: 2.5, ..climbing }).expect("looking round");
+        table.pump(rigs, dt, FAR, None).expect("pumped");
+        let (_, round) = doll_input(table, rigs, handle);
+        assert_eq!(yaw(table), f64::from(wall), "still on the wall");
+        assert!((round.head_yaw - (2.5 - f64::from(wall))).abs() < 1e-6, "{round:?}");
+        // Let go, standing, looking along +z: the body eases back to the look, and then follows it at once.
+        let standing = Motion::walking(0.0, 0.0, false).expect("standing");
+        table.set_motion(handle, standing).expect("let go");
+        table.pump(rigs, dt, FAR, None).expect("pumped");
+        assert!((yaw(table) - (f64::from(wall) - step)).abs() < 1e-6, "eases back: {}", yaw(table));
+        for _ in 0..20 {
+            table.pump(rigs, dt, FAR, None).expect("pumped");
+        }
+        assert_eq!((yaw(table), doll_input(table, rigs, handle).1.head_yaw), (0.0, 0.0), "back on the look");
+        table.set_motion(handle, Motion::walking(0.0, 2.0, false).expect("turned")).expect("turned");
+        table.pump(rigs, dt, FAR, None).expect("pumped");
+        assert_eq!(yaw(table), 2.0, "a body on the look follows it at once");
+    });
+}
+
 #[test]
 #[allow(clippy::cast_possible_truncation)] // authored test speed crosses the f32 movement boundary
 fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing() {
@@ -520,8 +598,15 @@ fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing()
         let speed = doll.clips.gaits[0].speed_metres_per_second as f32;
         let dt = 0.125f32;
         // Facing +z, backing toward -z, a little to the right: the legs turn that little the other way.
-        let back =
-            Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, pitch: 0.0, grounded: true, chasing: false };
+        let back = Motion {
+            velocity: [0.2 * speed, 0.0, -speed],
+            heading: 0.0,
+            body_heading: None,
+            climbing: false,
+            pitch: 0.0,
+            grounded: true,
+            chasing: false,
+        };
         table.set_motion(handle, back).expect("backing");
         table.pump(rigs, dt, FAR, None).expect("pumped");
         let (phase, state) = doll_input(table, rigs, handle);

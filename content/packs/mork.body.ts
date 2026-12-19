@@ -65,6 +65,9 @@ export default {
         // Twice the flight, since passing through blocks is for getting somewhere that flight must go
         // around; feel is the owner's to judge in play.
         fly_through: { speed: 20.0, climb_speed: 12.0, acceleration: 60.0 },
+        // Pulled onto a ladder at a walking pace, then up and down it a little faster; a ladder is taken from half a
+        // metre off. Feel is the owner's to judge in play.
+        climbing: { speed: 1.5, climb_speed: 2.0, acceleration: 20.0, reach: 0.5 },
       },
       // What a zombie hears of a player: a walk, a landing and a build, each from as far as a hearing zombie
       // takes it. Starting values, tuned in play; the walk is heard from a pace a creeping player stays under.

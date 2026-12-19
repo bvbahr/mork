@@ -167,7 +167,15 @@ fn hold_aim(client: &mut ScriptedClient, [x, y, z]: [i32; 3]) -> Vec<ChunkPos> {
 /// to columns the session was not sized for. Returns whether it sent an input.
 fn keep_walking(client: &mut ScriptedClient, step: u64) -> bool {
     let yaw = u16::try_from(step * 400 % 65536).expect("wrapped to a turn");
-    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false, descend: false })
+    client.walk_once_a_tick(MoveInput {
+        forward: 127,
+        strafe: 0,
+        yaw,
+        pitch: 0,
+        jump: false,
+        descend: false,
+        ..MoveInput::neutral()
+    })
 }
 
 /// What a span of play showed: the least the network runtime held in it, and how far each player

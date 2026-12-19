@@ -48,6 +48,8 @@ const NOBODY: ActorWire = ActorWire {
         yaw: 0,
         pitch: 0,
         mode: MorkMovementMode::Walk,
+        grab_pending: false,
+        ladder: None,
     },
     last_build: None,
     chasing: false,

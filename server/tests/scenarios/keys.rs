@@ -21,7 +21,8 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::CHUNK_EDGE_METRES;
 
 const TICK_HZ: u32 = 30;
-const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+const FORWARD: MoveInput =
+    MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false, ..MoveInput::neutral() };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
@@ -118,7 +119,11 @@ fn restored(client: &mut ScriptedClient, left: &MorkPlayer) {
     );
     assert_eq!((back.velocity[0], back.velocity[2]), (0.0, 0.0), "horizontal momentum survived");
     assert!(back.velocity[1] <= 0.0, "upward flight momentum survived: {:?}", back.velocity);
-    assert_eq!((back.placement, back.barred, back.told_position), (0, 0, back.position), "{back:?}");
+    assert_eq!(
+        (back.placement, back.barred, back.told_position),
+        (0, 0, mork_core::protocol::told_position(&back.position)),
+        "{back:?}"
+    );
 }
 
 /// Stands still in Walk until the returning player has landed at rest on the ground beneath where it was left.

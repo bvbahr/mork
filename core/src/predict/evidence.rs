@@ -10,7 +10,7 @@ use std::ops::BitOr;
 
 use super::MorkPredictionCounts;
 use crate::actors::position::MorkPosition;
-use crate::movement::{ActorState, MoveInput, heading_sin_cos, wish_direction};
+use crate::movement::{ActorState, MorkMovementMode, MoveInput, heading_sin_cos, wish_direction};
 
 /// What the player's route is doing in a phase: moving through it, or holding still.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,14 +36,16 @@ impl Manoeuvres {
     pub const BLOCKED: Self = Self(1 << 2);
     /// A rise onto a ledge, grounded before and after, at a step of the server's.
     pub const LEDGE: Self = Self(1 << 3);
-    /// A jump leaving the ground.
+    /// A jump leaving the ground, walking: taking hold of a ladder is no takeoff.
     pub const TAKEOFF: Self = Self(1 << 4);
-    /// A landing, after a takeoff.
+    /// A landing, walking, after a takeoff.
     pub const LANDING: Self = Self(1 << 5);
     /// The keys let go, applied, while moving, and then the player at rest on the ground.
     pub const RELEASE_TO_REST: Self = Self(1 << 6);
+    /// A rise along a ladder, held in the climbing mode at both ticks.
+    pub const CLIMB: Self = Self(1 << 7);
     /// Every one: what a route to be judged must show.
-    pub const ALL: Self = Self(0x7f);
+    pub const ALL: Self = Self(0xff);
 
     /// What `required` asks that these do not show.
     #[must_use]
@@ -204,11 +206,18 @@ impl Observer {
         if was.grounded && is.grounded && was.position.to(&is.position)[1] >= LEDGE_RISE_METRES {
             self.seen = self.seen | Manoeuvres::LEDGE;
         }
-        if was.grounded && !is.grounded && is.velocity[1] > 0.0 {
+        let walking = was.mode == MorkMovementMode::Walk && is.mode == MorkMovementMode::Walk;
+        if walking && was.grounded && !is.grounded && is.velocity[1] > 0.0 {
             self.seen = self.seen | Manoeuvres::TAKEOFF;
             self.halves.set(Halves::AIRBORNE);
         }
-        if self.halves.has(Halves::AIRBORNE) && !was.grounded && is.grounded {
+        if was.mode == MorkMovementMode::Climb
+            && is.mode == MorkMovementMode::Climb
+            && was.position.to(&is.position)[1] > 0.0
+        {
+            self.seen = self.seen | Manoeuvres::CLIMB;
+        }
+        if walking && self.halves.has(Halves::AIRBORNE) && !was.grounded && is.grounded {
             self.seen = self.seen | Manoeuvres::LANDING;
             self.halves.clear(Halves::AIRBORNE);
         }
@@ -428,12 +437,14 @@ fn pool(a: &MorkPredictionCounts, b: &MorkPredictionCounts) -> MorkPredictionCou
 mod tests {
     use super::*;
     use crate::content::tests_support::test_habitus;
-    use crate::movement::{Solids, step};
+    use crate::movement::{Action, Ladders, Solids, step};
+    use crate::world::block::{Facing, MORK_SHAPE_LADDER_FIRST};
 
     const DT: f32 = 1.0 / 30.0;
     const HZ: u32 = 30;
 
-    /// A floor with its top at 4 m, a ledge of a voxel across z from 7 m to 8.5 m, and a wall across z at 12 m.
+    /// A floor with its top at 4 m, a ledge of a voxel across z from 7 m to 8.5 m, and a wall across z at 12 m, with
+    /// a ladder two wide against it, up to the wall's top.
     struct Course;
 
     impl Solids for Course {
@@ -443,10 +454,21 @@ mod tests {
         }
     }
 
-    const AHEAD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+    impl Ladders for Course {
+        fn ladder(&self, [x, y, z]: [i32; 3]) -> Option<Facing> {
+            let against_the_wall = (8..=9).contains(&x) && (8..=12).contains(&y) && z == 23;
+            against_the_wall.then(|| Facing::of_shape(MORK_SHAPE_LADDER_FIRST)).flatten()
+        }
+    }
+
+    const AHEAD: MoveInput = MoveInput { forward: 127, ..MoveInput::neutral() };
     const EAST: MoveInput = MoveInput { yaw: 16_384, ..AHEAD };
+    const WEST: MoveInput = MoveInput { yaw: 49_152, ..AHEAD };
     const JUMP: MoveInput = MoveInput { jump: true, ..AHEAD };
     const LET_GO: MoveInput = MoveInput { forward: 0, ..AHEAD };
+    const GRAB: MoveInput = MoveInput { forward: 0, action: Action::Grab, grabbing: true, ..AHEAD };
+    const CLIMBING: MoveInput = MoveInput { grabbing: true, ..AHEAD };
+    const DESCENDING: MoveInput = MoveInput { forward: -127, grabbing: true, ..AHEAD };
 
     /// The server's states of a player walking `stretches` of `(keys, ticks)` from the floor at the origin,
     /// read as a run reads them.
@@ -467,9 +489,20 @@ mod tests {
 
     type Route<'a> = &'a [(MoveInput, u32)];
 
-    /// The whole route: a stop from a run, a turn of the way and of the yaw, a jump and its landing, up the ledge
-    /// and off its end, and on into the wall.
-    const ROUTE: Route = &[(AHEAD, 10), (LET_GO, 10), (JUMP, 3), (AHEAD, 22), (EAST, 10), (AHEAD, 60), (LET_GO, 10)];
+    /// The whole route: a stop from a run, a turn of the way and of the yaw and back, a jump and its landing, up the
+    /// ledge and off its end, on into the wall, and up the ladder against it.
+    const ROUTE: Route = &[
+        (AHEAD, 10),
+        (LET_GO, 10),
+        (JUMP, 3),
+        (AHEAD, 22),
+        (EAST, 10),
+        (WEST, 10),
+        (AHEAD, 60),
+        (GRAB, 1),
+        (CLIMBING, 90),
+        (LET_GO, 10),
+    ];
 
     #[test]
     fn a_route_that_travels_turns_climbs_jumps_meets_the_wall_and_stops_is_seen_to_have_done_all_of_it() {
@@ -503,17 +536,26 @@ mod tests {
             (
                 "a straight run and a stop",
                 &[(AHEAD, 20), (LET_GO, 30)],
-                Manoeuvres::TURN | Manoeuvres::BLOCKED | Manoeuvres::LEDGE | Manoeuvres::TAKEOFF | Manoeuvres::LANDING,
+                Manoeuvres::TURN
+                    | Manoeuvres::BLOCKED
+                    | Manoeuvres::LEDGE
+                    | Manoeuvres::TAKEOFF
+                    | Manoeuvres::LANDING
+                    | Manoeuvres::CLIMB,
             ),
             (
                 "a turn with no stop",
                 &[(AHEAD, 10), (EAST, 20), (AHEAD, 10)],
-                Manoeuvres::BLOCKED | Manoeuvres::TAKEOFF | Manoeuvres::LANDING | Manoeuvres::RELEASE_TO_REST,
+                Manoeuvres::BLOCKED
+                    | Manoeuvres::TAKEOFF
+                    | Manoeuvres::LANDING
+                    | Manoeuvres::RELEASE_TO_REST
+                    | Manoeuvres::CLIMB,
             ),
             (
                 "a jump, and a run with no turn",
                 &[(AHEAD, 5), (JUMP, 3), (AHEAD, 25)],
-                Manoeuvres::TURN | Manoeuvres::BLOCKED,
+                Manoeuvres::TURN | Manoeuvres::BLOCKED | Manoeuvres::CLIMB,
             ),
             ("the whole route but the stop", &ROUTE[2..ROUTE.len() - 1], Manoeuvres::RELEASE_TO_REST),
         ];
@@ -521,6 +563,24 @@ mod tests {
             let seen = walked(route).manoeuvres();
             assert_eq!(seen.missing(absent), absent, "{name} was seen to make some of {absent:?}: {seen:?}");
         }
+    }
+
+    /// A climb is read from the server's states in the climbing mode that rise, and nothing else is read from them as
+    /// a jump: taking hold of the ladder, rising along it and stepping off its top show no takeoff and no landing, and
+    /// a hold that goes down shows no climb.
+    #[test]
+    fn a_climb_is_seen_from_rising_climb_states_and_is_neither_a_takeoff_nor_a_landing_nor_made_by_a_hold_that_falls() {
+        let up = walked(&[(AHEAD, 60), (GRAB, 1), (CLIMBING, 90), (LET_GO, 10)]).manoeuvres();
+        assert!(up.contains(Manoeuvres::CLIMB), "up the ladder: {up:?}");
+        assert_eq!(
+            up.missing(Manoeuvres::TAKEOFF | Manoeuvres::LANDING),
+            Manoeuvres::TAKEOFF | Manoeuvres::LANDING,
+            "no jump in it: {up:?}"
+        );
+        let jumped = walked(&[(AHEAD, 5), (JUMP, 3), (AHEAD, 25)]).manoeuvres();
+        assert!(!jumped.contains(Manoeuvres::CLIMB), "a jump is no climb: {jumped:?}");
+        let descended = walked(&[(AHEAD, 60), (GRAB, 1), (DESCENDING, 30)]).manoeuvres();
+        assert!(!descended.contains(Manoeuvres::CLIMB), "a hold that does not rise: {descended:?}");
     }
 
     /// The counts of a phase that compared `comparable` bases and corrected `corrections` of them by `quanta`.

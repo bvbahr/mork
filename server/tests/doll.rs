@@ -35,7 +35,8 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
     predicted_builds: 0,
     predicted_slots: 0,
 };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+const STILL: MoveInput =
+    MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false, ..MoveInput::neutral() };
 /// A walk: under a third of the habitus's 5 m/s, about the doll's walk gait's 1.5 m/s.
 const WALK: MoveInput = MoveInput { forward: 38, ..STILL };
 const RUN: MoveInput = MoveInput { forward: 127, ..STILL };

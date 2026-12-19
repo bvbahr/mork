@@ -1,7 +1,8 @@
 //! A chunk's mesh, made from its lit neighbourhood into neutral quads: no GPU types, the client
 //! picks its own formats (D-WAITJHUJJGGWCIPM). A face is kept between a block and a neighbour that
 //! is neither opaque nor the same block, with per-corner sky light, block light and ambient
-//! occlusion. Every face is a quad of its own, never merged with a neighbour's: a long merged edge
+//! occlusion. A ladder draws no face of its own cube but a panel on its wall and, atop its run, a top
+//! (`Mesher::ladders`). Every face is a quad of its own, never merged with a neighbour's: a long merged edge
 //! would pass the corners of the smaller quads beside it, and where the rasteriser snaps the two
 //! apart a sliver of the clear colour shows between them.
 //!
@@ -12,7 +13,7 @@
 
 use std::ops::Range;
 
-use super::block::{AIR, MorkBlockId};
+use super::block::{AIR, Facing, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
@@ -27,7 +28,8 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 
 /// One quad, packed into three words the client's shader unpacks:
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
-///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each.
+///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each; then
+///   `LADDER_BIT` and `RUNGS_ALONG_Z_BIT`.
 /// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open),
 ///   then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every voxel), by
 ///   which the shader lights a coarse face from the cells a carried light is pooled at.
@@ -38,6 +40,15 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quad(pub [u32; 3]);
+
+/// Marks a ladder's face, its panel or its run's top, which is paged apart (`session::paged`) for
+/// the client's ladders' pipeline: it cuts the rungs, and draws a panel, which lies on its wall's
+/// plane, a gap off the wall.
+pub(crate) const LADDER_BIT: u32 = 1 << 26;
+
+/// Says a ladder face's rungs lie along z, else along x: across the ladder, which a top's own axes
+/// do not tell.
+const RUNGS_ALONG_Z_BIT: u32 = 1 << 27;
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
 pub const AXES: [(usize, usize, usize); 3] = [(0, 1, 2), (1, 2, 0), (2, 0, 1)];
@@ -62,6 +73,22 @@ impl Quad {
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
         let light = corners.iter().enumerate().fold(0, |light, (k, c)| light | u32::from(c.light) << (8 * k));
         Self([(position | shape) as u32, u32::from(block) | ao << 16 | grid.edge.trailing_zeros() << 24, light])
+    }
+
+    /// The quad as a face of a ladder facing `facing`.
+    fn of_ladder(self, facing: Facing) -> Self {
+        let along_z = if rungs_axis(facing) == 2 { RUNGS_ALONG_Z_BIT } else { 0 };
+        Self([self.0[0] | LADDER_BIT | along_z, self.0[1], self.0[2]])
+    }
+
+    /// Whether the quad is a ladder's face, which the client draws apart (`session::page_header`).
+    pub fn is_ladder(self) -> bool {
+        self.0[0] & LADDER_BIT != 0
+    }
+
+    /// The axis the rungs lie along, if the quad is a ladder's face.
+    pub fn rungs_along(self) -> Option<usize> {
+        self.is_ladder().then_some(if self.0[0] & RUNGS_ALONG_Z_BIT != 0 { 2 } else { 0 })
     }
 
     pub fn origin(self) -> [usize; 3] {
@@ -112,10 +139,38 @@ impl Default for Mesher {
 /// The volume index step along each axis.
 const STEP: [isize; 3] = [1, (SIDE * SIDE) as isize, SIDE as isize];
 
-/// Whether the face of `voxel` towards `front` is seen.
+/// Whether the face of `voxel`'s cube towards `front` is seen: a ladder has none.
 fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
     let block = volume.id(voxel);
-    block != AIR && !volume.opaque(front) && volume.id(front) != block
+    block != AIR && volume.ladder(voxel).is_none() && !volume.opaque(front) && volume.id(front) != block
+}
+
+/// The axis a ladder's rungs lie along: across it, level.
+fn rungs_axis(facing: Facing) -> usize {
+    match facing.direction() {
+        (2, _) => 0,
+        _ => 2,
+    }
+}
+
+/// The corners of a face seen from the open voxel `front`, the face's square spanning the volume
+/// steps `du` and `dv`.
+fn corners(volume: &LightVolume, front: usize, (du, dv): (isize, isize)) -> [Corner; 4] {
+    let at = |v: usize, step: isize| v.wrapping_add_signed(step);
+    let corner = |(cu, cv): (isize, isize)| {
+        let (side_u, side_v) = (at(front, cu * du), at(front, cv * dv));
+        let diagonal = at(side_u, cv * dv);
+        let (ou, ov, od) = (volume.opaque(side_u), volume.opaque(side_v), volume.opaque(diagonal));
+        let ao = if ou && ov { 0 } else { 3 - u8::from(ou) - u8::from(ov) - u8::from(od) };
+        // The diagonal is seen round an open side only.
+        let seen = [(side_u, !ou), (side_v, !ov), (diagonal, !(od || ou && ov))];
+        let light = seen
+            .into_iter()
+            .filter(|(_, open)| *open)
+            .fold(volume.light(front), |light, (q, _)| brighter(light, volume.light(q)));
+        Corner { light, ao }
+    };
+    [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner)
 }
 
 impl Mesher {
@@ -129,14 +184,17 @@ impl Mesher {
         (0..VOLUME).any(|i| {
             let (x, y, z) = local_xyz(i);
             let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
-            STEP.iter().any(|&step| {
-                shows(volume, voxel, voxel.wrapping_add_signed(step))
-                    || shows(volume, voxel, voxel.wrapping_sub_signed(step))
-            })
+            // A ladder always draws its panel.
+            volume.ladder(voxel).is_some()
+                || STEP.iter().any(|&step| {
+                    shows(volume, voxel, voxel.wrapping_add_signed(step))
+                        || shows(volume, voxel, voxel.wrapping_sub_signed(step))
+                })
         })
     }
 
-    /// Meshes the centre chunk of `volume`, lit, into `out`, which it clears first.
+    /// Meshes the centre chunk of `volume`, lit, into `out`, which it clears first. Its ladders'
+    /// faces come last, after every other quad, so that they page apart (`session::paged`).
     pub fn mesh(&mut self, volume: &LightVolume, out: &mut Vec<Quad>) {
         out.clear();
         for (axis, ua, va) in AXES {
@@ -144,6 +202,36 @@ impl Mesher {
                 for layer in 0..EDGE {
                     Self::slice(volume, (axis, ua, va), positive, layer, out);
                 }
+            }
+        }
+        Self::ladders(volume, out);
+    }
+
+    /// The centre chunk's ladders. Each draws a panel where the face of the wall it faces would be,
+    /// seen from the ladder's own voxel, so that it is lit and shaded as that face is. A run's top,
+    /// the voxel with no ladder of its facing above it, also draws its top face, which shows where it
+    /// bears a walker.
+    fn ladders(volume: &LightVolume, out: &mut Vec<Quad>) {
+        for i in 0..VOLUME {
+            let (x, y, z) = local_xyz(i);
+            let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+            let Some(facing) = volume.ladder(voxel) else {
+                continue;
+            };
+            let block = volume.id(voxel);
+            let at = [x, y, z];
+            let (axis, toward_wall) = facing.direction();
+            let (_, ua, va) = AXES[axis];
+            let origin = Grid::FINE.origin(axis, at[axis] + usize::from(toward_wall), (ua, at[ua]), (va, at[va]));
+            let face = 2 * axis + usize::from(!toward_wall);
+            let lit = corners(volume, voxel, (STEP[ua], STEP[va]));
+            out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, lit).of_ladder(facing));
+            let above = voxel.wrapping_add_signed(STEP[1]);
+            if volume.ladder(above) != Some(facing) && !volume.opaque(above) {
+                let (axis, ua, va) = AXES[1];
+                let origin = Grid::FINE.origin(axis, y + 1, (ua, at[ua]), (va, at[va]));
+                let lit = corners(volume, above, (STEP[ua], STEP[va]));
+                out.push(Quad::new(Grid::FINE, origin, 2 * axis + 1, (1, 1), block, lit).of_ladder(facing));
             }
         }
     }
@@ -157,8 +245,6 @@ impl Mesher {
     ) {
         let face = 2 * axis + usize::from(positive);
         let normal = if positive { STEP[axis] } else { -STEP[axis] };
-        let (du, dv) = (STEP[ua], STEP[va]);
-        let at = |v: usize, step: isize| v.wrapping_add_signed(step);
         for v in 0..EDGE {
             for u in 0..EDGE {
                 let mut c = [CENTRE; 3];
@@ -166,28 +252,13 @@ impl Mesher {
                 c[ua] += u;
                 c[va] += v;
                 let voxel = volume_index(c[0], c[1], c[2]);
-                let block = volume.id(voxel);
-                let front = at(voxel, normal);
+                let front = voxel.wrapping_add_signed(normal);
                 if !shows(volume, voxel, front) {
                     continue;
                 }
-                let corner = |(cu, cv): (isize, isize)| {
-                    let (side_u, side_v) = (at(front, cu * du), at(front, cv * dv));
-                    let diagonal = at(side_u, cv * dv);
-                    let (ou, ov, od) = (volume.opaque(side_u), volume.opaque(side_v), volume.opaque(diagonal));
-                    let ao = if ou && ov { 0 } else { 3 - u8::from(ou) - u8::from(ov) - u8::from(od) };
-                    // The diagonal is seen round an open side only.
-                    let seen = [(side_u, !ou), (side_v, !ov), (diagonal, !(od || ou && ov))];
-                    let light =
-                        seen.into_iter().filter(|(_, open)| *open).fold(volume.light(front), |light, (q, _)| {
-                            let other = volume.light(q);
-                            (light & 0x0f).max(other & 0x0f) | (light & 0xf0).max(other & 0xf0)
-                        });
-                    Corner { light, ao }
-                };
-                let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
+                let lit = corners(volume, front, (STEP[ua], STEP[va]));
                 let origin = Grid::FINE.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, corners));
+                out.push(Quad::new(Grid::FINE, origin, face, (1, 1), volume.id(voxel), lit));
             }
         }
     }
@@ -196,8 +267,8 @@ impl Mesher {
     /// coarser than every voxel: for terrain too far off for its voxels to be told apart, at a
     /// fraction of the quads.
     ///
-    /// A cell that holds any block is drawn whole, so what is drawn holds every voxel that is
-    /// there. A face towards another chunk is left out only where that chunk's voxels against it
+    /// A cell that holds any block but a ladder is drawn whole, so what is drawn holds every voxel
+    /// that is there save ladders, which are too thin to tell apart this far off. A face towards another chunk is left out only where that chunk's voxels against it
     /// hide all of it, whatever that chunk is meshed as. Together they leave no gap between two
     /// chunks meshed at any two levels: where one shows a face, the other is drawn at least as far.
     ///
@@ -349,7 +420,8 @@ impl Grid {
 #[derive(Clone, Copy)]
 struct Cell {
     /// The block the cell is drawn as: its topmost opaque one, which is what is seen of far ground
-    /// from above, else its topmost one; `AIR` when it holds none.
+    /// from above, else its topmost one; `AIR` when it holds none. A ladder counts as air: a panel
+    /// too far off to tell is no wall to draw, and as it is never opaque no cover is lost.
     block: MorkBlockId,
     /// Every voxel of the cell is that block.
     uniform: bool,
@@ -373,7 +445,8 @@ impl Cell {
             })
         }) {
             let voxel = volume_index(x, y, z);
-            let (block, opaque) = (volume.id(voxel), volume.opaque(voxel));
+            let block = if volume.ladder(voxel).is_some() { AIR } else { volume.id(voxel) };
+            let opaque = volume.opaque(voxel);
             cell.uniform &= block == first;
             cell.full &= opaque;
             if !opaque {
@@ -398,8 +471,11 @@ impl Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_shared};
+    use crate::content::tests_support::{test_block, test_ladder, test_shared};
+    use crate::session::tests_support::store_alone;
+    use crate::session::{MAX_PAGES_PER_MESH, PAGE_LADDERS, PAGE_QUADS, page_header, paged};
     use crate::world::ChunkPos;
+    use crate::world::block::MORK_SHAPE_LADDER_FIRST;
     use crate::world::chunk::air;
     use crate::world::coords::VoxelPos;
     use crate::world::coords::{AREA, SHIFT, local_xyz};
@@ -511,7 +587,6 @@ mod tests {
             let mut drawn = vec![0u8; VOLUME * 6];
             for quad in &quads {
                 for (k, (block_voxel, front)) in faces(*quad).enumerate() {
-                    assert_eq!(volume.id(block_voxel), quad.block(), "{centre:?} {quad:?} face {k}");
                     assert!(!volume.opaque(front));
                     for corner in (0..4).map(|k| quad.corner(k)) {
                         let sim = volume.light(front);
@@ -526,6 +601,11 @@ mod tests {
                             );
                         }
                     }
+                    // A ladder's faces are no cube's (`a_ladder_draws_its_panel_and_its_run_s_top`).
+                    if quad.rungs_along().is_some() {
+                        continue;
+                    }
+                    assert_eq!(volume.id(block_voxel), quad.block(), "{centre:?} {quad:?} face {k}");
                     let (x, y, z) = (
                         block_voxel % SIDE - CENTRE,
                         block_voxel / (SIDE * SIDE) - CENTRE,
@@ -542,8 +622,10 @@ mod tests {
                     let (axis, _, _) = AXES[face / 2];
                     let step = if face % 2 == 1 { STEP[axis] } else { -STEP[axis] };
                     let front = voxel.wrapping_add_signed(step);
-                    let shows =
-                        volume.id(voxel) != AIR && !volume.opaque(front) && volume.id(front) != volume.id(voxel);
+                    let shows = volume.id(voxel) != AIR
+                        && volume.ladder(voxel).is_none()
+                        && !volume.opaque(front)
+                        && volume.id(front) != volume.id(voxel);
                     assert_eq!(drawn[i * 6 + face], u8::from(shows), "{centre:?} voxel {x} {y} {z} face {face}");
                 }
             }
@@ -551,17 +633,25 @@ mod tests {
     }
 
     #[test]
-    fn a_checkerboard_of_two_see_through_blocks_meshes_to_the_bound_within_its_capacity() {
+    fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within_its_capacity() {
         let table = test_shared().table();
         let (glass, lamp) = (test_block("glass"), test_block("lamp"));
         assert!(!table.opaque(glass) && !table.opaque(lamp));
         let mut volume = LightVolume::new();
         volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
-        let blocks = (0..VOLUME).map(|i| {
-            let (x, y, z) = local_xyz(i);
-            if (x + y + z) % 2 == 0 { glass } else { lamp }
-        });
-        volume.lay(neighbour(0, 0, 0), blocks, &table);
+        let checkerboard = |ladder_at: Option<usize>| {
+            (0..VOLUME).map(move |i| {
+                let (x, y, z) = local_xyz(i);
+                if Some(i) == ladder_at {
+                    test_ladder(0)
+                } else if (x + y + z) % 2 == 0 {
+                    glass
+                } else {
+                    lamp
+                }
+            })
+        };
+        volume.lay(neighbour(0, 0, 0), checkerboard(None), &table);
         volume.flood(&table);
         // Sized as a worker's scratch is, so a mesh that grew it would move or widen it.
         let mut quads = Vec::with_capacity(MAX_QUADS);
@@ -573,7 +663,20 @@ mod tests {
             mesher.mesh_coarse(&volume, level, &mut quads);
             assert!(quads.len() <= MAX_QUADS, "level {level}: {}", quads.len());
         }
-        assert_eq!((quads.as_ptr(), quads.capacity()), (at, capacity), "the scratch did not grow");
+        // A ladder in place of one block leaves the others' quads a page's worth short of filling
+        // their last page, and starts a page of its own: the most pages a mesh takes.
+        volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+        volume.lay(neighbour(0, 0, 0), checkerboard(Some(VOLUME / 2)), &table);
+        volume.flood(&table);
+        mesher.mesh(&volume, &mut quads);
+        let ladders = quads.iter().filter(|quad| quad.is_ladder()).count();
+        assert!(ladders > 0 && !(quads.len() - ladders).is_multiple_of(PAGE_QUADS), "{ladders} ladders' faces");
+        assert_eq!(paged(&quads).count(), MAX_PAGES_PER_MESH, "the bound is reached");
+        assert_eq!((quads.as_ptr(), quads.capacity()), (at, capacity), "the quads' scratch did not grow");
+        let mut pages = Vec::with_capacity(MAX_PAGES_PER_MESH);
+        let (at, capacity) = (pages.as_ptr(), pages.capacity());
+        assert!(store_alone(&quads, &mut pages), "the mesh's pages fit a session of the bound");
+        assert_eq!((pages.as_ptr(), pages.capacity()), (at, capacity), "the pages' scratch did not grow");
     }
 
     /// The mesh of the volume's centre chunk at `level`, 0 being every voxel.
@@ -600,7 +703,7 @@ mod tests {
 
     /// Whether the voxel at `at` is drawn as solid when its chunk is meshed at `level`.
     fn drawn_solid(volume: &LightVolume, at: [usize; 3], level: usize) -> bool {
-        cell_voxels(at, level).any(|voxel| volume.id(voxel) != AIR)
+        cell_voxels(at, level).any(|voxel| volume.id(voxel) != AIR && volume.ladder(voxel).is_none())
     }
 
     /// The unit squares, by `u + EDGE * v`, that the quads of `face` lying `along` the face's axis cover.
@@ -1197,6 +1300,128 @@ mod tests {
             assert_eq!(at(centre - 1.0), 0.0, "and nothing a voxel past it");
         }
 
+        /// `terrain.c`'s ladder: its vertex stage's pull of a panel off its wall, and its fragment stage's
+        /// cut of all of a ladder's face but its rails and rungs, at the point it lights.
+        const LADDER_GLSL: [&str; 12] = [
+            "const float PANEL_GAP = 1.0 / 16.0;",
+            "uint axis = face >> 1;",
+            "if (axis != 1u) {",
+            "v_seen[axis] += ((face & 1u) == 1u ? PANEL_GAP : -PANEL_GAP) * VOXEL_METRES;",
+            "uint across = (block & RUNGS_ALONG_Z) != 0u ? 2u : 0u;",
+            "uint climb = 3u - (face >> 1) - across;",
+            "float from_middle = abs(fract(p[across]) - 0.5);",
+            "bool rail = from_middle > 0.32 && from_middle < 0.44;",
+            "bool rung = from_middle < 0.44 && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;",
+            "return !rail && !rung;",
+            "if (cut(v_seen / VOXEL_METRES + carried_eye.xyz, v_block, v_face)) {",
+            "beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face)",
+        ];
+        const PANEL_GAP: f32 = 1.0 / 16.0;
+
+        /// Where the point `p`, in voxels, of `quad` is drawn: a panel off its wall.
+        fn drawn_at(quad: Quad, mut p: [f32; 3]) -> [f32; 3] {
+            let axis = quad.face() / 2;
+            if quad.rungs_along().is_some() && axis != 1 {
+                p[axis] += if quad.face() % 2 == 1 { PANEL_GAP } else { -PANEL_GAP };
+            }
+            p
+        }
+
+        /// Whether the point `p`, in voxels, drawn of `quad` is cut away.
+        fn cut(quad: Quad, p: [f32; 3]) -> bool {
+            let Some(across) = quad.rungs_along() else {
+                return false;
+            };
+            let climb = 3 - quad.face() / 2 - across;
+            let from_middle = (p[across].rem_euclid(1.0) - 0.5).abs();
+            let rail = from_middle > 0.32 && from_middle < 0.44;
+            let rung = from_middle < 0.44 && ((p[climb] * 2.0).rem_euclid(1.0) - 0.5).abs() < 0.1;
+            !rail && !rung
+        }
+
+        /// The ladders' faces of `run_against_a_wall` for each facing, with the facing.
+        fn ladder_faces() -> impl Iterator<Item = ((usize, usize, bool), Quad)> {
+            FACINGS.into_iter().flat_map(|facing| {
+                let quads = meshed(&run_against_a_wall(facing), 0);
+                quads.into_iter().filter(|quad| quad.rungs_along().is_some()).map(move |quad| (facing, quad))
+            })
+        }
+
+        #[test]
+        fn a_ladder_s_face_is_drawn_in_its_voxel_and_a_carried_light_lights_it_as_its_wall_s_face() {
+            const ACROSS: [f32; 5] = [0.0, 0.05, 0.5, 0.95, 1.0];
+            let corner = VoxelPos::new(-6, -6, -6);
+            let at = [corner.x, corner.y, corner.z];
+            let bytes = rough_grid(corner, 31, WHOLE);
+            let (reach, words) = (reach_of(&bytes), words(&bytes));
+            for ((facing, ..), quad) in ladder_faces() {
+                let (axis, ua, va) = AXES[quad.face() / 2];
+                let origin = quad.origin().map(|c| c as i32);
+                // The ladder's voxel, under a top and on a panel's side of the wall; and the voxel in
+                // front of the face, whose light a face is drawn no darker than.
+                let mut own = origin;
+                own[axis] -= i32::from(quad.face() % 2 == 0 || axis == 1);
+                let mut front = origin;
+                front[axis] -= i32::from(quad.face() % 2 == 0);
+                for (fu, fv) in ACROSS.into_iter().flat_map(|fu| ACROSS.into_iter().map(move |fv| (fu, fv))) {
+                    let mut p = origin.map(|c| c as f32);
+                    p[ua] += fu;
+                    p[va] += fv;
+                    let drawn = drawn_at(quad, p);
+                    let seen = format!("facing {facing} {quad:?} at {p:?}");
+                    if axis == 1 {
+                        assert_eq!(drawn, p, "{seen}: a top lies where it is meshed");
+                    } else {
+                        assert!(
+                            (drawn[axis] - p[axis]).abs() > f32::EPSILON && drawn[axis].floor() as i32 == own[axis],
+                            "{seen}: {drawn:?}"
+                        );
+                    }
+                    let (lit, wall_s) = (
+                        pictured_carried(&words, &reach, at, quad.face(), 0, drawn),
+                        pictured_carried(&words, &reach, at, quad.face(), 0, p),
+                    );
+                    assert_eq!(lit, wall_s, "{seen}: lit as the face it stands for");
+                    assert!(lit >= carried_cell(&words, 0, less(front, at)), "{seen}: no darker than in front");
+                }
+            }
+        }
+
+        #[test]
+        fn a_ladder_s_rails_run_up_its_climb_and_its_rungs_cross_them() {
+            const SAMPLES: usize = 100;
+            let mut tops = 0;
+            for ((facing, axis, _), quad) in ladder_faces() {
+                let normal = quad.face() / 2;
+                let across = across(axis);
+                // A panel is climbed up, a top over toward the wall.
+                let climb = if normal == 1 { axis } else { 1 };
+                tops += usize::from(normal == 1);
+                let (_, ua, va) = AXES[normal];
+                assert_eq!([across, climb].map(|k| k == ua || k == va), [true; 2], "facing {facing} {quad:?}");
+                let drawn = |a: f32, c: f32| {
+                    let mut p = quad.origin().map(|c| c as f32);
+                    p[across] += a;
+                    p[climb] += c;
+                    !cut(quad, drawn_at(quad, p))
+                };
+                let at = |i: usize| i as f32 / SAMPLES as f32;
+                // How many bands are drawn along a line round the voxel.
+                let bands = |on: &dyn Fn(f32) -> bool| {
+                    (0..SAMPLES).filter(|&i| on(at(i)) && !on(at(i + SAMPLES - 1) - 1.0)).count()
+                };
+                let seen = format!("facing {facing} {quad:?}");
+                assert!((0..SAMPLES).all(|i| drawn(0.12, at(i)) && drawn(0.88, at(i))), "{seen}: rails all the way up");
+                assert!(
+                    (0..SAMPLES).all(|i| !drawn(0.02, at(i)) && !drawn(0.98, at(i))),
+                    "{seen}: a gap to the next ladder"
+                );
+                assert_eq!(bands(&|c| drawn(0.5, c)), 2, "{seen}: two rungs a voxel");
+                assert_eq!(bands(&|a| drawn(a, 0.0)), 2, "{seen}: two rails between rungs");
+            }
+            assert_eq!(tops, FACINGS.len(), "each facing's run has its top");
+        }
+
         const CARRIED_AT_POINT_GLSL: [&str; 8] = [
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {",
@@ -1295,7 +1520,7 @@ mod tests {
 
         #[test]
         fn the_copies_stand_for_the_shaders_as_they_are_written() {
-            let sources: [(&str, &str, &[&str]); 11] = [
+            let sources: [(&str, &str, &[&str]); 12] = [
                 ("sky.h", SKY_H, &SKY_LIT_GLSL),
                 ("sky.c", SKY_C, &SKY_FLOOR_C),
                 ("carried.h", CARRIED_H, &CARRIED_CELL_GLSL),
@@ -1307,6 +1532,7 @@ mod tests {
                 ("terrain.c", TERRAIN_C, &GATHERED_TERRAIN_GLSL),
                 ("actors_render.c", ACTORS_RENDER_C, &GATHERED_ACTORS_GLSL),
                 ("carried.c", CARRIED_C, &LISTED_BY_COLOUR_C),
+                ("terrain.c", TERRAIN_C, &LADDER_GLSL),
             ];
             for (name, source, lines) in sources {
                 for line in lines {
@@ -1360,6 +1586,237 @@ mod tests {
         }
     }
 
+    /// A volume under open sky, each voxel as `fill` says by its place in the volume.
+    fn laid(fill: impl Fn([usize; 3]) -> MorkBlockId) -> LightVolume {
+        let table = test_shared().table();
+        let mut volume = LightVolume::new();
+        volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+        for n in 0..NEIGHBOURS {
+            let corner = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
+            let blocks = (0..VOLUME).map(|i| {
+                let (x, y, z) = local_xyz(i);
+                fill([corner[0] + x, corner[1] + y, corner[2] + z])
+            });
+            volume.lay(n, blocks, &table);
+        }
+        volume.flood(&table);
+        volume
+    }
+
+    /// The facings, each with the axis it lies along and whether it points that axis's positive way.
+    const FACINGS: [(usize, usize, bool); 4] = [(0, 2, true), (1, 0, true), (2, 2, false), (3, 0, false)];
+
+    /// Chunk-local, where `run_against_a_wall` lays its wall along the facing's axis, and its run of
+    /// ladders across that axis and up.
+    const WALL: usize = 8;
+    const RUN_COLUMN: usize = 5;
+    const RUN_FOOT: usize = 4;
+    const RUN_TOP: usize = 6;
+
+    /// The horizontal axis across a ladder facing along `axis`.
+    fn across(axis: usize) -> usize {
+        if axis == 2 { 0 } else { 2 }
+    }
+
+    /// A volume of a wall through it across the axis of a facing of `FACINGS`, a run of ladders of
+    /// that facing against it, a lamp on their side, so the wall's two sides are lit unequally, and a
+    /// stone beside the run's foot, which shades its panel on that side only.
+    fn run_against_a_wall((facing, axis, toward_wall): (usize, usize, bool)) -> LightVolume {
+        let (stone, lamp, ladder) = (test_block("stone"), test_block("lamp"), test_ladder(facing));
+        let away = |by: usize| if toward_wall { WALL - by } else { WALL + by };
+        let across = across(axis);
+        laid(|at| {
+            let local = at.map(|c| c.wrapping_sub(CENTRE));
+            let in_run = local[axis] == away(1) && local[across] == RUN_COLUMN;
+            if at[axis] == CENTRE + WALL {
+                stone
+            } else if in_run && (RUN_FOOT..=RUN_TOP).contains(&local[1]) {
+                ladder
+            } else if local[axis] == away(1) && local[across] == RUN_COLUMN + 1 && local[1] == RUN_FOOT {
+                stone
+            } else if local[axis] == away(4) && local[across] == RUN_COLUMN && local[1] == RUN_FOOT {
+                lamp
+            } else {
+                AIR
+            }
+        })
+    }
+
+    #[test]
+    fn a_ladder_s_panel_is_its_wall_s_face_lit_from_the_ladder_s_side() {
+        let (wall, column, bottom, top) = (WALL, RUN_COLUMN, RUN_FOOT, RUN_TOP);
+        for (facing, axis, toward_wall) in FACINGS {
+            let ladder = test_ladder(facing);
+            let across = across(axis);
+            let volume = run_against_a_wall((facing, axis, toward_wall));
+            let quads = meshed(&volume, 0);
+            let ladders: Vec<_> = quads.iter().filter(|quad| quad.block() == ladder).collect();
+            assert_eq!(ladders.len(), 4, "facing {facing}: three panels and the run's top, no cube face");
+            let (near, far) = (2 * axis + usize::from(!toward_wall), 2 * axis + usize::from(toward_wall));
+            let plane = |face: usize| wall + face % 2;
+            for y in bottom..=top {
+                let mut origin = [0; 3];
+                origin[axis] = plane(near);
+                origin[across] = column;
+                origin[1] = y;
+                let on = |face: usize, ladder_s: bool| {
+                    let mut at = origin;
+                    at[axis] = plane(face);
+                    quads
+                        .iter()
+                        .find(|quad| {
+                            quad.face() == face && quad.origin() == at && quad.rungs_along().is_some() == ladder_s
+                        })
+                        .copied()
+                        .unwrap_or_else(|| panic!("facing {facing}: a face {face} at {at:?}"))
+                };
+                let (panel, wall_s, behind) = (on(near, true), on(near, false), on(far, false));
+                assert_eq!(panel.block(), ladder, "facing {facing}");
+                assert_eq!(panel.rungs_along(), Some(across), "facing {facing}: rungs lie across the ladder");
+                let corners = |quad: Quad| (0..4).map(|k| quad.corner(k)).collect::<Vec<_>>();
+                assert_eq!(corners(panel), corners(wall_s), "facing {facing} y {y}: lit and shaded as its wall's face");
+                if y == bottom {
+                    let shaded = corners(panel).iter().filter(|c| c.ao < 3).count();
+                    assert_eq!(shaded, 2, "facing {facing}: the foot's panel is shaded on the stone's side only");
+                }
+                assert!(
+                    corners(panel).iter().all(|c| block(c.light) > 0)
+                        && corners(behind).iter().all(|c| block(c.light) == 0),
+                    "facing {facing} y {y}: lit from the ladder's side, not the wall's other"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_s_top_draws_its_top_face_where_nothing_covers_it() {
+        let (stone, lamp) = (test_block("stone"), test_block("lamp"));
+        // Chunk-local columns against a wall at z 8: a run of facing 0 under one of facing 1, which
+        // ends the first run there; and a run under stone, which covers its top. A lamp above them
+        // lights each top's voxel above brighter than the top's own, so a top lit from the wrong one
+        // shows. `stone_at` puts stone in place of a ladder, whose top face is the top's twin.
+        let (under_another, covered) = (3, 6);
+        let scene = |stone_at: Option<usize>| {
+            laid(move |at| {
+                let [x, y, z] = at.map(|c| c.wrapping_sub(CENTRE));
+                match (x, y, z) {
+                    (_, _, 8) => stone,
+                    (x, y, 7) if x == under_another && Some(y) == stone_at => stone,
+                    (x, 2..=4, 7) if x == under_another || x == covered => test_ladder(0),
+                    (x, 5, 7) if x == under_another => test_ladder(1),
+                    (x, 5, 7) if x == covered => stone,
+                    (x, 7, 5) if x == under_another => lamp,
+                    _ => AIR,
+                }
+            })
+        };
+        let volume = scene(None);
+        let quads = meshed(&volume, 0);
+        let tops: Vec<_> = quads.iter().filter(|quad| quad.rungs_along().is_some() && quad.face() == 3).collect();
+        let at = |x: usize, y: usize| tops.iter().find(|quad| quad.origin() == [x, y, 7]).copied().copied();
+        let corners = |quad: Quad| (0..4).map(|k| quad.corner(k)).collect::<Vec<_>>();
+        for (y, facing, along) in [(5, 0, 0), (6, 1, 2)] {
+            let top = at(under_another, y).unwrap_or_else(|| panic!("the run of facing {facing} ends with its top"));
+            assert_eq!((top.block(), top.rungs_along()), (test_ladder(facing), Some(along)));
+            let [own, above] =
+                [y - 1, y].map(|y| volume.light(volume_index(CENTRE + under_another, CENTRE + y, CENTRE + 7)));
+            assert_ne!(own, above, "the top's voxel and the one above it are lit unequally");
+            let twin = meshed(&scene(Some(y - 1)), 0);
+            let stone_s = twin
+                .iter()
+                .find(|quad| quad.face() == 3 && quad.origin() == [under_another, y, 7] && quad.block() == stone)
+                .copied()
+                .unwrap_or_else(|| panic!("the stone in place of the top's voxel shows its top at y {y}"));
+            assert_eq!(corners(top), corners(stone_s), "y {y}: lit and shaded as a cube's top from the voxel above");
+        }
+        assert!(at(covered, 5).is_none(), "a top under stone is hidden");
+        assert_eq!(tops.len(), 2, "no top inside a run: {tops:?}");
+    }
+
+    #[test]
+    fn a_ladder_across_a_chunk_s_side_is_drawn_as_one_within_a_chunk() {
+        let (stone, lamp) = (test_block("stone"), test_block("lamp"));
+        // In the chunk at the origin's coordinates: a run of facing 0 against a wall at z 8 from y 14
+        // to the chunk above's y 1, one that ends at the chunk's top, its voxel above lit by a lamp
+        // in the chunk above, and a ladder of facing 1 whose wall is the chunk at +x's.
+        let (crossing, ending) = (5, 9);
+        let world = |[x, y, z]: [usize; 3]| match (x, y, z) {
+            (_, _, 8) | (16, _, 3) => stone,
+            (x, 14..=17, 7) if x == crossing => test_ladder(0),
+            (x, 12..=15, 7) if x == ending => test_ladder(0),
+            (x, 18, 5) if x == ending => lamp,
+            (15, 10, 3) => test_ladder(1),
+            _ => AIR,
+        };
+        let chunk = |offset: [usize; 3]| {
+            laid(move |at| world(std::array::from_fn(|k| (at[k] + offset[k]).wrapping_sub(CENTRE))))
+        };
+        let volume = chunk([0; 3]);
+        let quads = meshed(&volume, 0);
+        let ladder_s = |quads: &[Quad], face: usize, origin: [usize; 3]| {
+            quads
+                .iter()
+                .find(|quad| quad.rungs_along().is_some() && quad.face() == face && quad.origin() == origin)
+                .copied()
+        };
+        assert!(ladder_s(&quads, 4, [crossing, 15, 8]).is_some(), "the crossing run's panel up to the chunk's top");
+        assert!(ladder_s(&quads, 3, [crossing, 16, 7]).is_none(), "and no top where it goes on above");
+        let top = ladder_s(&quads, 3, [ending, EDGE, 7]).expect("the run ending at the chunk's top has its top");
+        let [own, above] = [15, 16].map(|y| volume.light(volume_index(CENTRE + ending, CENTRE + y, CENTRE + 7)));
+        assert!(block(above) > block(own), "the voxel above, in the chunk above, is the brighter");
+        assert!((0..4).all(|k| block(top.corner(k).light) >= block(above)), "the top is lit from the voxel above");
+        let above_s = meshed(&chunk([0, EDGE, 0]), 0);
+        assert!(ladder_s(&above_s, 4, [crossing, 1, 8]).is_some(), "the chunk above draws the run on");
+        assert!(ladder_s(&above_s, 3, [crossing, 2, 7]).is_some(), "up to its top");
+        assert!(above_s.iter().all(|quad| quad.origin()[0] != ending || quad.rungs_along().is_none()), "{above_s:?}");
+        // The panel on a wall in the chunk at +x stands on the chunk's side, as that wall's face.
+        let panel = ladder_s(&quads, 0, [EDGE, 10, 3]).expect("a panel on the chunk's side");
+        let beside = meshed(&chunk([EDGE, 0, 0]), 0);
+        let wall_s = beside.iter().find(|quad| quad.face() == 0 && quad.origin() == [0, 10, 3]).copied();
+        let corners = |quad: Quad| (0..4).map(|k| quad.corner(k)).collect::<Vec<_>>();
+        assert_eq!(wall_s.map(corners), Some(corners(panel)), "lit and shaded as its wall's face");
+    }
+
+    #[test]
+    fn a_lone_ladder_has_faces_and_a_coarse_mesh_takes_it_as_air() {
+        let stone = test_block("stone");
+        let ladder_at = [CENTRE + 5, CENTRE + 1, CENTRE + 5];
+        let lone = laid(|at| if at == ladder_at { test_ladder(0) } else { AIR });
+        assert!(Mesher::has_faces(&lone), "its panel and its top");
+        assert_eq!(meshed(&lone, 0).len(), 2);
+        for level in 1..=COARSE_LEVELS {
+            assert!(meshed(&lone, level).is_empty(), "level {level}: no cell is drawn for a ladder");
+        }
+        // Stone below the ladder in its cell at every coarse level: the cell is drawn as the stone,
+        // though the ladder is its topmost block.
+        let on_stone = laid(|at| match at {
+            _ if at == ladder_at => test_ladder(0),
+            [x, y, z] if [x, y + 1, z] == ladder_at => stone,
+            _ => AIR,
+        });
+        for level in 1..=COARSE_LEVELS {
+            let quads = meshed(&on_stone, level);
+            assert!(!quads.is_empty() && quads.iter().all(|quad| quad.block() == stone), "level {level}: {quads:?}");
+        }
+    }
+
+    #[test]
+    fn a_mesh_s_ladders_come_after_its_other_quads_and_page_apart() {
+        for facing in FACINGS {
+            let quads = meshed(&run_against_a_wall(facing), 0);
+            let first = quads.iter().position(|quad| quad.is_ladder()).expect("the run's faces");
+            assert!(
+                first > 0 && quads[first..].iter().all(|quad| quad.is_ladder()),
+                "facing {}: ladders last",
+                facing.0
+            );
+            for page in paged(&quads) {
+                let ladders = page_header(ChunkPos::new(0, 0, 0), page)[3].cast_unsigned() & PAGE_LADDERS != 0;
+                assert!(page.iter().all(|quad| quad.is_ladder() == ladders), "facing {}: {page:?}", facing.0);
+            }
+        }
+    }
+
     #[test]
     fn a_quad_keeps_what_it_was_made_of() {
         let corners = [
@@ -1382,6 +1839,10 @@ mod tests {
             "uint lit = light >> (8u * k);",
             "float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u)",
             "v_block = look & 0xffffu | (look >> 24) << 16;",
+            "v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;",
+            "return int(block >> 16 & 255u);",
+            "const uint RUNGS_ALONG_Z = 1u << 24u;",
+            &format!("const uint RUNGS_ALONG_Z_BIT = 1u << {}u;", RUNGS_ALONG_Z_BIT.trailing_zeros()),
         ] {
             assert!(shader.contains(read), "terrain.c no longer reads `{read}`");
         }
@@ -1391,6 +1852,15 @@ mod tests {
             let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
             assert_eq!(made, ([16, 0, 7], 5, (16, 3), 300, level));
             assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
+        }
+        // A ladder's face keeps the rest as it was, and says the axis its rungs lie along.
+        let plain = Quad::new(Grid::FINE, [16, 0, 7], 5, (1, 1), 300, corners);
+        assert_eq!(plain.rungs_along(), None);
+        for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 1 << 26), (MORK_SHAPE_LADDER_FIRST + 1, 2, 3 << 26)] {
+            let ladder = plain.of_ladder(Facing::of_shape(shape).expect("a ladder's shape"));
+            assert_eq!(ladder.0, [plain.0[0] | bits, plain.0[1], plain.0[2]]);
+            assert_eq!(ladder.rungs_along(), Some(along));
+            assert_eq!((ladder.origin(), ladder.face(), ladder.size()), ([16, 0, 7], 5, (1, 1)));
         }
     }
 }

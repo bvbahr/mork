@@ -79,7 +79,7 @@ fn a_structural_change_moves_the_structural_identity() {
         // A block first by name renumbers every block after it.
         (
             "added block",
-            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, colour: [1, 2, 3] }) } }",
+            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [1, 2, 3] }) } }",
         ),
         ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
         ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),

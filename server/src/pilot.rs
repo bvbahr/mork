@@ -22,7 +22,7 @@
 
 use mork_core::build::Build;
 use mork_core::held::{Held, applied_at};
-use mork_core::movement::{MorkMovementMode, MoveInput};
+use mork_core::movement::{Action, MorkMovementMode, MoveInput};
 use mork_core::net::server::Input;
 use mork_core::protocol::{BUILD_OUTCOME_REPEATS, BUILD_OUTCOME_RING, BuildOutcome, HeldIntent};
 
@@ -108,6 +108,9 @@ pub(crate) struct Pilot {
     applied_seq: u32,
     applied_tick: u64,
     refused_seq: u32,
+    /// The newest input of any stall's due prefix in this placement: every input at or below it that is not applied
+    /// lost its build and its action to the stall.
+    stalled_seq: u32,
     /// The seat's recent build outcomes; survives `restart`, cleared by `reset`.
     outcomes: OutcomeRing,
     /// Whether a refused build this tick may extend the newest `Refused` span in `outcomes`.
@@ -142,12 +145,20 @@ pub(crate) struct Due {
     pub(crate) mode: Option<MorkMovementMode>,
 }
 
+/// What a stalled tick took from the inputs due: the builds and the ladder actions it dropped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Stalled {
+    pub(crate) builds: usize,
+    pub(crate) actions: usize,
+}
+
 /// What a player is told of its inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Acknowledgement {
     pub(crate) applied_seq: u32,
     pub(crate) applied_tick: u64,
     pub(crate) refused_seq: u32,
+    pub(crate) stalled_seq: u32,
 }
 
 impl Pilot {
@@ -163,6 +174,7 @@ impl Pilot {
             applied_seq: 0,
             applied_tick: 0,
             refused_seq: 0,
+            stalled_seq: 0,
             outcomes: OutcomeRing::new(),
             refusal_open: false,
         }
@@ -209,6 +221,7 @@ impl Pilot {
         self.applied_seq = 0;
         self.applied_tick = 0;
         self.refused_seq = 0;
+        self.stalled_seq = 0;
         self.refusal_open = false;
     }
 
@@ -277,11 +290,12 @@ impl Pilot {
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
         // Overdue inputs all apply at the next boundary and the newest wins, so a burst of them, from
         // a client that stalled or an actor that waits for its chunks, takes one place.
-        // A build is not an intent that a newer one replaces: an input that carries one keeps its place.
+        // A build or a ladder action is not an intent that a newer one replaces: an input that carries one keeps
+        // its place.
         if input.tick <= now
             && let Some(last) = self.waiting[..self.len].last_mut()
             && last.tick <= now
-            && last.build.is_none()
+            && !last.keeps_place()
         {
             self.refusal_open = false;
             *last = folded(&[*last, input]);
@@ -316,19 +330,21 @@ impl Pilot {
     /// pitch. A player builds once a tick, so that a tick's work is bounded whatever a client
     /// sends: the inputs behind one that builds wait for the next.
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
-        let taken = applied_at(self.waiting[..self.len].iter().map(|input| (input.tick, input.build.is_some())), tick);
+        let taken = applied_at(self.waiting[..self.len].iter().map(|input| (input.tick, input.keeps_place())), tick);
         let (mut hand, mut build, mut mode) = (None, None, None);
-        if taken > 0 {
+        let intent = if taken > 0 {
             let last = folded(&self.waiting[..taken]);
             (hand, build, mode) = (last.hand, last.build.map(|build| (last.seq, build)), last.mode);
-            self.held.apply(last.input);
+            let applied = self.held.apply(last.input);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
             self.waiting.copy_within(taken..self.len, 0);
             self.len -= taken;
+            applied
         } else {
             self.held.go_quiet(stale_after);
-        }
-        Due { intent: self.held.intent(), hand, build, mode }
+            self.held.intent()
+        };
+        Due { intent, hand, build, mode }
     }
 
     /// What the player does while no input applies, for a client that replays the step from here:
@@ -340,15 +356,24 @@ impl Pilot {
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
     /// them, which is all that applying them together would leave, so that a player stalled for as
     /// long as its chunks take never fills its queue with inputs that were in time. A player that
-    /// is stalled builds nothing, as the sim cannot see what it would build on; returns how many
-    /// builds that drops. The choices it made wait with the newest input.
-    pub(crate) fn stall(&mut self, tick: u64) -> usize {
+    /// is stalled builds nothing, as the sim cannot see what it would build on, and takes hold of or lets go of
+    /// no ladder, as it cannot see the ladder; returns how many builds and actions that drops, and raises
+    /// `stalled_seq` to the newest input it took, which a replay reads to drop the same of its own. The levels and
+    /// the choices it made wait with the newest input.
+    pub(crate) fn stall(&mut self, tick: u64) -> Stalled {
         let due = self.due(tick);
-        let mut dropped = 0;
+        if let Some(newest) = self.waiting[..due].last() {
+            self.stalled_seq = self.stalled_seq.max(newest.seq);
+        }
+        let mut dropped = Stalled::default();
         let mut span: Option<(u32, u32)> = None;
         for input in &mut self.waiting[..due] {
+            if input.input.action != Action::None {
+                input.input.action = Action::None;
+                dropped.actions += 1;
+            }
             if input.build.take().is_some() {
-                dropped += 1;
+                dropped.builds += 1;
                 span = Some(match span {
                     None => (input.seq, input.seq),
                     Some((first, _)) => (first, input.seq),
@@ -371,6 +396,7 @@ impl Pilot {
             applied_seq: self.applied_seq,
             applied_tick: self.applied_tick,
             refused_seq: self.refused_seq,
+            stalled_seq: self.stalled_seq,
         }
     }
 }
@@ -412,6 +438,12 @@ mod tests {
         Input { build: Some(build(seq)), ..forward(seq, tick) }
     }
 
+    /// An input that presses `action` and holds the grab's key as `grabbing` says.
+    fn acting(seq: u32, tick: u64, action: Action, grabbing: bool) -> Input {
+        let input = MoveInput { action, grabbing, ..forward(seq, tick).input };
+        Input { input, ..forward(seq, tick) }
+    }
+
     fn build(seq: u32) -> Build {
         let look = Look::new([0, -1, 0]).expect("a look");
         Build::Break { at: VoxelPos::new(i32::try_from(seq).expect("few"), 0, 0), look }
@@ -427,7 +459,10 @@ mod tests {
         assert_eq!(pilot.receive(forward(1, 12), 10, LEAD), Received::Waiting);
         assert_eq!(intent(&mut pilot, 11), MoveInput::default());
         assert_eq!(intent(&mut pilot, 12).forward, 127);
-        assert_eq!(pilot.acknowledgement(), Acknowledgement { applied_seq: 1, applied_tick: 12, refused_seq: 0 });
+        assert_eq!(
+            pilot.acknowledgement(),
+            Acknowledgement { applied_seq: 1, applied_tick: 12, ..Acknowledgement::default() }
+        );
     }
 
     #[test]
@@ -528,7 +563,122 @@ mod tests {
         assert_eq!(pilot.acknowledgement().applied_seq, 3, "the inputs behind the build wait");
         assert_eq!(pilot.apply_due(13, LEAD).build, Some((4, build(4))));
         assert_eq!(pilot.apply_due(14, LEAD).build, None);
-        assert_eq!(pilot.acknowledgement(), Acknowledgement { applied_seq: 6, applied_tick: 14, refused_seq: 0 });
+        assert_eq!(
+            pilot.acknowledgement(),
+            Acknowledgement { applied_seq: 6, applied_tick: 14, ..Acknowledgement::default() }
+        );
+    }
+
+    #[test]
+    fn an_action_acts_once_at_the_tick_its_input_applies_and_the_key_it_holds_stands() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(acting(1, 12, Action::Grab, true), 10, LEAD);
+        assert_eq!(intent(&mut pilot, 11).action, Action::None);
+        let grab = intent(&mut pilot, 12);
+        assert_eq!((grab.action, grab.grabbing), (Action::Grab, true));
+        let after = intent(&mut pilot, 13);
+        assert_eq!((after.action, after.grabbing), (Action::None, true), "the hold resumes with no new action");
+        let stale = (14..=14 + u64::from(LEAD)).map(|tick| intent(&mut pilot, tick)).last().expect("ticks");
+        assert!(!stale.grabbing, "and ends with the keys that went stale");
+    }
+
+    #[test]
+    fn a_hold_then_a_tap_and_a_tap_then_a_hold_each_act_once_and_in_order_however_late() {
+        let (grab, tap) = (Action::Grab, Action::LetGo);
+        for (first, second) in [(grab, tap), (tap, grab)] {
+            // Overdue together, through the receive fold: neither replaces the other.
+            let mut pilot = Pilot::new(8);
+            pilot.receive(acting(1, 9, first, true), 12, LEAD);
+            pilot.receive(acting(2, 9, second, true), 12, LEAD);
+            assert_eq!(pilot.len, 2, "{first:?} then {second:?} keep their places");
+            assert_eq!(intent(&mut pilot, 12).action, first);
+            assert_eq!(intent(&mut pilot, 13).action, second);
+            assert_eq!(intent(&mut pilot, 14).action, Action::None);
+            // Due together at one tick, through the tick's.
+            let mut pilot = Pilot::new(8);
+            pilot.receive(acting(1, 15, first, true), 14, LEAD);
+            pilot.receive(acting(2, 15, second, true), 14, LEAD);
+            assert_eq!(intent(&mut pilot, 15).action, first);
+            assert_eq!(intent(&mut pilot, 16).action, second);
+            assert_eq!(pilot.acknowledgement().applied_seq, 2);
+        }
+    }
+
+    #[test]
+    fn an_overdue_walk_folds_into_neither_side_of_an_action() {
+        let mut pilot = Pilot::new(8);
+        for input in [forward(1, 9), acting(2, 9, Action::Grab, true), forward(3, 9), forward(4, 9)] {
+            pilot.receive(input, 12, LEAD);
+        }
+        assert_eq!(pilot.len, 2, "the walk before the action folded into it, and those after it into one");
+        assert_eq!(intent(&mut pilot, 12).action, Action::Grab);
+        assert_eq!(intent(&mut pilot, 13).action, Action::None);
+        assert_eq!(pilot.acknowledgement().applied_seq, 4);
+    }
+
+    #[test]
+    fn a_stalled_player_takes_hold_of_and_lets_go_of_nothing_and_the_actions_are_counted() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(acting(1, 5, Action::Grab, true), 5, LEAD);
+        pilot.receive(forward(2, 5), 5, LEAD);
+        assert_eq!(pilot.stall(5), Stalled { builds: 0, actions: 1 }, "a grab, then a neutral input");
+        assert_eq!(pilot.len, 1, "folded into the newest");
+        let due = pilot.apply_due(6, LEAD).intent;
+        assert_eq!((due.action, due.grabbing), (Action::None, false), "the newest input's levels stand");
+        // Apart from quiet ticks, which a stall does not take for inputs, a pending grab's key stays down.
+        pilot.receive(acting(3, 7, Action::Grab, true), 7, LEAD);
+        assert_eq!(pilot.stall(7).actions, 1);
+        assert_eq!(pilot.stall(8), Stalled::default(), "nothing more to drop");
+        let held = pilot.apply_due(9, LEAD).intent;
+        assert_eq!((held.action, held.grabbing), (Action::None, true), "the key it held is held on");
+    }
+
+    #[test]
+    fn a_stall_tells_the_newest_input_it_took_and_a_placement_forgets_it() {
+        let mut pilot = Pilot::new(8);
+        assert_eq!(pilot.acknowledgement().stalled_seq, 0);
+        pilot.receive(acting(1, 5, Action::Grab, true), 5, LEAD);
+        pilot.receive(breaking(2, 5), 5, LEAD);
+        pilot.receive(forward(3, 9), 5, LEAD);
+        assert_eq!(pilot.stall(5).actions, 1);
+        assert_eq!(
+            pilot.acknowledgement().stalled_seq,
+            2,
+            "the newest of the due prefix, not the one waiting for its tick"
+        );
+        assert_eq!(pilot.stall(6), Stalled::default());
+        assert_eq!(pilot.acknowledgement().stalled_seq, 2, "a stall with nothing due takes nothing");
+        pilot.receive(forward(4, 7), 7, LEAD);
+        pilot.stall(9);
+        assert_eq!(pilot.acknowledgement().stalled_seq, 4, "a later stall raises it");
+        pilot.relocate(0, 0, MorkMovementMode::Walk).expect("a placement left");
+        assert_eq!(pilot.acknowledgement().stalled_seq, 0);
+    }
+
+    #[test]
+    fn an_action_that_survives_a_stall_acts_on_the_first_tick_after_it_with_the_stalled_inputs_folded_in() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(breaking(1, 99), 99, LEAD);
+        pilot.receive(acting(2, 100, Action::Grab, true), 99, LEAD);
+        pilot.receive(acting(3, 101, Action::Grab, true), 99, LEAD);
+        assert_eq!(pilot.stall(100), Stalled { builds: 1, actions: 1 });
+        let due = pilot.apply_due(101, LEAD);
+        assert_eq!((due.intent.action, due.build), (Action::Grab, None), "the survivor's grab acts, nothing builds");
+        assert_eq!(
+            pilot.acknowledgement(),
+            Acknowledgement { applied_seq: 3, applied_tick: 101, stalled_seq: 2, ..Acknowledgement::default() },
+            "the stalled two and the survivor are one step, at the first tick after the stall"
+        );
+    }
+
+    #[test]
+    fn a_placement_holds_the_keys_neutral() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(acting(1, 5, Action::Grab, true), 5, LEAD);
+        intent(&mut pilot, 5);
+        pilot.relocate(1, 2, MorkMovementMode::Walk).expect("a placement left");
+        assert_eq!(pilot.held.intent(), MoveInput { yaw: 1, pitch: 2, ..MoveInput::default() });
+        assert_eq!(pilot.asked(), MorkMovementMode::Walk);
     }
 
     #[test]
@@ -610,9 +760,9 @@ mod tests {
         pilot.receive(breaking(1, 5), 5, LEAD);
         pilot.receive(breaking(2, 5), 5, LEAD);
         pilot.receive(breaking(3, 7), 5, LEAD);
-        assert_eq!(pilot.stall(5), 2, "the two whose tick had come");
+        assert_eq!(pilot.stall(5).builds, 2, "the two whose tick had come");
         assert_eq!(pilot.len, 2, "folded as inputs that only walk are");
-        assert_eq!(pilot.stall(6), 0);
+        assert_eq!(pilot.stall(6).builds, 0);
         assert_eq!(pilot.apply_due(7, LEAD).build, Some((3, build(3))), "one whose tick comes after the stall is kept");
         assert_eq!(pilot.acknowledgement().applied_seq, 3);
     }
@@ -768,9 +918,9 @@ mod tests {
         pilot.receive(forward(2, 5), 5, LEAD);
         pilot.receive(breaking(3, 5), 5, LEAD);
         pilot.receive(breaking(4, 7), 5, LEAD);
-        assert_eq!(pilot.stall(5), 2);
+        assert_eq!(pilot.stall(5).builds, 2);
         assert_eq!(active(&mut pilot, 5), vec![BuildOutcome::Dropped { first: 1, last: 3 }]);
-        assert_eq!(pilot.stall(6), 0);
+        assert_eq!(pilot.stall(6).builds, 0);
         assert_eq!(active(&mut pilot, 6), vec![BuildOutcome::Dropped { first: 1, last: 3 }], "no empty drop added");
         assert_eq!(active(&mut pilot, 5 + u64::from(BUILD_OUTCOME_REPEATS)), Vec::new());
     }
@@ -849,7 +999,7 @@ mod tests {
             assert_eq!(pilot.receive(breaking(i + 1, 10 + u64::from(i)), 10, lead), Received::Waiting);
         }
         // Stalling at tick 10 + lead drops every due build across the whole lead in one span.
-        assert_eq!(pilot.stall(10 + u64::from(lead)), lead as usize);
+        assert_eq!(pilot.stall(10 + u64::from(lead)).builds, lead as usize);
         assert_eq!(active(&mut pilot, 10 + u64::from(lead)), vec![BuildOutcome::Dropped { first: 1, last: lead }]);
 
         // A burst of > BUILD_OUTCOME_RING contiguous refused builds on one tick collapses into one entry.

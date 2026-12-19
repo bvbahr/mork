@@ -34,6 +34,12 @@ pub const MORK_DECLINE_TEXTS: usize = 10;
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 9;
 pub const MORK_BLOCK_KINDS: usize = 64;
+/// `MorkBlock::shape` of a cube.
+pub const MORK_SHAPE_CUBE: u8 = 0;
+/// `MorkBlock::shape` of a ladder facing 0; the others follow, to `MORK_SHAPE_LADDER_LAST`.
+pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
+/// `MorkBlock::shape` of a ladder facing 3.
+pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
 pub const MORK_MAX_WALLS: usize = 4;
 /// The most actors a session's table may be declared for, the crowd and the server's actors together.
 pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
@@ -50,7 +56,7 @@ pub const MORK_DEVTOOL_ID_BYTES: usize = 32;
 pub const MORK_KEY_NAME_BYTES: usize = 16;
 /// How many keys the client holds for its own controls (`MorkHeldKey`): the walk's table of them and
 /// the key that frees the pointer are as many.
-pub const MORK_HELD_KEYS: usize = 11;
+pub const MORK_HELD_KEYS: usize = 12;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -77,6 +83,9 @@ const _: () = {
     assert!(MORK_KEY_NAME_BYTES == mork_core::content::MORK_KEY_NAME_BYTES);
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
+    assert!(MORK_SHAPE_CUBE == mork_core::world::block::MORK_SHAPE_CUBE);
+    assert!(MORK_SHAPE_LADDER_FIRST == mork_core::world::block::MORK_SHAPE_LADDER_FIRST);
+    assert!(MORK_SHAPE_LADDER_LAST == mork_core::world::block::MORK_SHAPE_LADDER_LAST);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_DRAWN_ACTORS == mork_core::content::MAX_DRAWN_ACTORS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -194,6 +203,8 @@ pub struct MorkSettings {
     pub input_lead_margin_ticks: u32,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
+    /// How long the grab key is held to hold rather than press, in milliseconds.
+    pub hold_ms: u32,
     /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
@@ -461,6 +472,7 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
+            hold_ms: content.controls.hold_ms,
             kit_slot_keys: content.controls.kit_slot_key_codes(),
             debug_text_key: content.controls.debug_text_key_code(),
             profile_key: content.controls.profile_key_code(),

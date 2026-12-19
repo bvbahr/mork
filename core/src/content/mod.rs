@@ -333,6 +333,11 @@ pub(crate) mod tests_support {
         test_shared().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
     }
 
+    /// The test content pack's ladder facing `facing` quarter turns of yaw from +z.
+    pub fn test_ladder(facing: usize) -> MorkBlockId {
+        test_shared().blocks.facing_id("mork.test:ladder", facing).expect("the test content pack has a ladder")
+    }
+
     pub fn base_shared() -> SharedContent {
         SharedContent::load(&base()).expect("the base shared content loads")
     }

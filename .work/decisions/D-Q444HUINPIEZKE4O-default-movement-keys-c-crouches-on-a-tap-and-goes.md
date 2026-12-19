@@ -6,7 +6,7 @@ read_if:
   - you add crouch, prone, sprint or flight controls
 refs:
   - core/src/content/keys.rs#MorkHeldKey
-  - client/src/window_main.c#KEYS
+  - client/src/walk.c#KEYS
 ---
 
 # D-Q444HUINPIEZKE4O Default movement keys: C crouches on a tap and goes prone on a hold, Shift sprints, C descends in flight

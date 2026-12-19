@@ -12,7 +12,9 @@
 #include "sokol_gfx.h"
 #include "terrain_cull.h"
 
-/* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV). The GPU mirrors the core's
+/* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV), and the pages of ladders' faces
+   in a second, with a pipeline of their own that cuts their rails and rungs out, only when any is
+   listed: the rest is drawn by a pipeline that never discards (terrain.c). The GPU mirrors the core's
    mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
    core says changed. Each frame the client lists the runs of the live pages whose chunk the camera
    may see and that hold a face that may point at it, from its own copy of the live pages by sector
@@ -36,8 +38,9 @@ typedef struct TerrainLight {
     float colours[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 
-/* The GPU buffers the mirror holds: quads, headers and drawn runs, each with its staging buffer. */
-constexpr int TERRAIN_GPU_BUFFERS = 6;
+/* The GPU buffers the mirror holds: quads, headers, drawn runs and drawn ladder runs, each with its
+   staging buffer. */
+constexpr int TERRAIN_GPU_BUFFERS = 8;
 
 typedef struct TerrainRenderer {
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
@@ -45,13 +48,18 @@ typedef struct TerrainRenderer {
     sg_buffer quads;
     sg_buffer headers;
     sg_buffer drawn;
+    sg_buffer ladder_drawn;
     sg_buffer quads_staging;
     sg_buffer headers_staging;
     sg_buffer drawn_staging;
+    sg_buffer ladder_drawn_staging;
     sg_view quads_view;
     sg_view headers_view;
     sg_view drawn_view;
+    sg_view ladder_drawn_view;
+    /* The pipeline of every page but those of ladders' faces, and theirs. */
     sg_pipeline pipeline;
+    sg_pipeline ladder_pipeline;
     /* The live pages and headers as last uploaded, and the runs drawn as last culled; and for
        which camera and picture they were culled. */
     TerrainCull cull;
@@ -81,8 +89,8 @@ void terrain_shutdown(TerrainRenderer *renderer);
 bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
 
 /* Among the frame's uploads, after any terrain_upload, every frame, session or not: copies to the
-   GPU the runs of the live pages `camera` may see in a picture `aspect` times as wide as it is tall
-   (terrain_cull_list). */
+   GPU the runs of the live pages `camera` may see in a picture `aspect` times as wide as it is tall,
+   and those of the pages of ladders' faces apart (terrain_cull_list). */
 void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect);
 
 /* Whether the pages last culled are those `camera` may see in a picture `aspect` times as wide as

@@ -13,7 +13,7 @@
 //! Both are lit in an `ActorBox`, the box around one actor, by the flood every box shares (`Flood`),
 //! so a carried light and a lamp of one level light a room alike.
 
-use super::block::{AIR, MorkBlockId, MorkBlockTable};
+use super::block::{AIR, Facing, MORK_SHAPE_CUBE, MorkBlockId, MorkBlockTable};
 use super::coords::{
     AREA, ChunkPos, ColumnPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index,
     local_xyz,
@@ -343,6 +343,8 @@ impl<const N: usize, S: Store> Flood<N, S> {
 pub struct LightVolume<S: Store = Heap> {
     centre: ChunkPos,
     ids: S::Buf<MorkBlockId>,
+    /// Each voxel's `MorkBlock::shape`, which the mesh follows.
+    shapes: S::Buf<u8>,
     /// Column tops by `x + SIDE * z`.
     tops: S::Buf<i32>,
     /// The open emitting voxels, which the block flood starts from.
@@ -368,6 +370,7 @@ impl<S: Store> LightVolume<S> {
         Ok(Self {
             centre: ChunkPos::new(0, 0, 0),
             ids: store.buf(volume, AIR)?,
+            shapes: store.buf(volume, MORK_SHAPE_CUBE)?,
             tops: store.buf(SIDE * SIDE, NO_TOP)?,
             emitters: Indices::made_in(store, volume)?,
             flood: Flood::made_in(store)?,
@@ -395,6 +398,7 @@ impl<S: Store> LightVolume<S> {
                 let row = volume_index(0, y, z);
                 for x in 0..SIDE {
                     self.ids[row + x] = AIR;
+                    self.shapes[row + x] = MORK_SHAPE_CUBE;
                     self.flood.opaque[row + x] = y0 + y as i32 <= self.tops[x + SIDE * z];
                 }
             }
@@ -408,6 +412,7 @@ impl<S: Store> LightVolume<S> {
             let (x, y, z) = local_xyz(i);
             let v = volume_index(dx + x, dy + y, dz + z);
             self.ids[v] = id;
+            self.shapes[v] = table.shape(id);
             self.flood.opaque[v] = table.opaque(id);
         }
     }
@@ -423,6 +428,11 @@ impl<S: Store> LightVolume<S> {
 
     pub fn opaque(&self, v: usize) -> bool {
         self.flood.opaque(v)
+    }
+
+    /// The facing of the ladder at `v`, if one is there.
+    pub fn ladder(&self, v: usize) -> Option<Facing> {
+        Facing::of_shape(self.shapes[v])
     }
 
     pub fn light(&self, v: usize) -> Light {

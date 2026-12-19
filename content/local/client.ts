@@ -42,6 +42,8 @@ export default {
   input_lead_margin_ticks: 0,
   controls: {
     full_turn_ms: 2850,
+    // F held this long grabs a ladder; a release sooner lets go.
+    hold_ms: 500,
     place_block: `${ids.buildingBlocks}:brick`,
     kit_slot_keys: ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
     // Where block-game players look for the debug text; F9 sits clear of Alt+F4.

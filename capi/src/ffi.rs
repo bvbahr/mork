@@ -49,7 +49,7 @@ use mork_core::content::CacheNotes;
 use mork_core::folders;
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MorkMovementMode, MoveInput, pitch_is_valid};
+use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
@@ -63,8 +63,8 @@ use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
 };
 use crate::state::{
-    self, Controls, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint,
-    MorkResult, MorkTerrain, MorkView, MorkWalked,
+    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MorkAim, MorkBuild, MorkChunk,
+    MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
@@ -100,6 +100,24 @@ const fn flag(value: u8) -> Option<bool> {
         _ => None,
     }
 }
+
+/// A ladder action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
+/// `MORK_ACTION_LET_GO`): `None` for any other, which the call returns `MorkResult_BadArgument` for.
+const fn action_of(value: u8) -> Option<Action> {
+    match value {
+        MORK_ACTION_NONE => Some(Action::None),
+        MORK_ACTION_GRAB => Some(Action::Grab),
+        MORK_ACTION_LET_GO => Some(Action::LetGo),
+        _ => None,
+    }
+}
+
+const _: () = assert!(
+    matches!(action_of(MORK_ACTION_NONE), Some(Action::None))
+        && matches!(action_of(MORK_ACTION_GRAB), Some(Action::Grab))
+        && matches!(action_of(MORK_ACTION_LET_GO), Some(Action::LetGo))
+        && action_of(MORK_ACTION_LET_GO + 1).is_none()
+);
 
 /// Writes `value` to `out`, when the call succeeded: a call that fails leaves `out` as it was.
 /// `out` must not be null, which the caller has checked before doing any work.
@@ -1294,7 +1312,10 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// to 127 along and across the facing `yaw`, in 65536ths of a turn, looking `pitch` of those steps
 /// above level (below it when negative), at most `MORK_MAX_PITCH` either way, and a jump if `jump`
 /// is 1 (0 for none). A pitch past straight up or down, or a jump that is neither, is
-/// `MorkResult_BadArgument`. A positive `strafe` is to the player's left, a negative one to its
+/// `MorkResult_BadArgument`. `action` is what the player does with a ladder on this tick alone,
+/// `MORK_ACTION_NONE`, `MORK_ACTION_GRAB` or `MORK_ACTION_LET_GO`, and `grabbing` is 1 while the key that
+/// grabs is held, which keeps a grab that found no ladder waiting for one; any other value of either is
+/// `MorkResult_BadArgument`. An input that carries an action is applied on a tick of its own. A positive `strafe` is to the player's left, a negative one to its
 /// right; a quarter turn of `yaw` turns the facing from +z toward +x. Others see the player's body
 /// bend to its pitch.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
@@ -1328,19 +1349,25 @@ pub unsafe extern "C" fn mork_core_send_input(
     pitch: i16,
     jump: u8,
     descend: u8,
+    action: u8,
+    grabbing: u8,
     hand: *const u8,
     build: *const MorkBuild,
     mode: *const u32,
     seq: *mut u32,
 ) -> MorkResult {
-    let (Some(jump), Some(descend)) = (flag(jump), flag(descend)) else { return MorkResult::BadArgument };
+    let (Some(jump), Some(descend), Some(grabbing), Some(action)) =
+        (flag(jump), flag(descend), flag(grabbing), action_of(action))
+    else {
+        return MorkResult::BadArgument;
+    };
     if !pitch_is_valid(pitch) {
         return MorkResult::BadArgument;
     }
     if seq.is_null() {
         return MorkResult::BadArgument;
     }
-    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend };
+    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend, action, grabbing };
     // SAFETY: the caller guarantees the handle, `hand`, `build` and `mode` null or valid, and `seq`
     // is valid for a write. `build` and `mode` are read only once the handle is checked (the
     // checklist above).
@@ -1384,16 +1411,22 @@ pub unsafe extern "C" fn mork_core_walk(
     pitch: i16,
     jump: u8,
     descend: u8,
+    action: u8,
+    grabbing: u8,
     hand: *const u8,
     build: *const MorkBuild,
     mode: *const u32,
     out: *mut MorkWalked,
 ) -> MorkResult {
-    let (Some(jump), Some(descend)) = (flag(jump), flag(descend)) else { return MorkResult::BadArgument };
+    let (Some(jump), Some(descend), Some(grabbing), Some(action)) =
+        (flag(jump), flag(descend), flag(grabbing), action_of(action))
+    else {
+        return MorkResult::BadArgument;
+    };
     if !pitch_is_valid(pitch) || out.is_null() {
         return MorkResult::BadArgument;
     }
-    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend };
+    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend, action, grabbing };
     // SAFETY: as `mork_core_send_input`, and `out` is valid for a write.
     unsafe {
         enter(core, |api| {

@@ -29,7 +29,7 @@ use mork_core::content::{
     MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
-use mork_core::movement::ActorState;
+use mork_core::movement::{ActorState, Ladders, Solids};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorWire, ActorsHeader};
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
@@ -95,7 +95,7 @@ impl MorkContent {
         let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
         // Air is id 0, so the blocks in id order fill from 1.
         for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(shared.blocks().in_id_order()) {
-            let [r, g, b] = srgb(block.colour);
+            let [r, g, b] = srgb(block.block.colour);
             *colour = [r, g, b, 1.0];
         }
         Self {
@@ -628,8 +628,8 @@ impl Actors {
 
     /// The player's own actor is shown at `pose`, `seconds` after it was last (`Remotes::show_own`).
     pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
-        if let Some(remotes) = &mut self.remotes {
-            remotes.show_own(pose, seconds);
+        if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
+            remotes.show_own(table, pose, seconds);
         }
     }
 
@@ -655,11 +655,11 @@ impl Actors {
     }
 
     /// Draws the others as the told set says (`Remotes::follow`), `told` being the actors of it as of `newest`, the
-    /// player's own being `own`.
-    pub fn follow(&mut self, told: &[ToldActor], newest: u64, own: u16) {
+    /// player's own being `own`, a climber's ladder read from `terrain` where a world is held.
+    pub fn follow<S: Solids + Ladders>(&mut self, told: &[ToldActor], newest: u64, own: u16, terrain: Option<&S>) {
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         if let (Some(remotes), Some(table), Some(rigs)) = (&mut self.remotes, &mut self.table, rigs) {
-            remotes.follow(rigs, table, told, newest, own);
+            remotes.follow(rigs, table, told, newest, own, terrain);
         }
     }
 

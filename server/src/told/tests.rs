@@ -7,8 +7,19 @@ use crate::actors::Actor;
 
 const TICK_HZ: u32 = 30;
 const HORIZON_M: f32 = 1000.0;
-/// The defaults' B.
-const BYTES: u32 = 1536;
+/// The class bytes the tests' budgets are chosen to leave: what a tick holds of floor records and departures beside
+/// the reserved ones.
+const CLASS_BYTES: usize = 770;
+
+/// The bytes of a tick that leave `class` of class bytes beside the reservation of `parts` parts and `others`.
+fn bytes_for_class(parts: usize, others: usize, class: usize) -> u32 {
+    u32::try_from(Budget::reservation_of(parts, others) + class).expect("a few bytes")
+}
+
+/// The defaults' two parts and sixteen others, with the class the tests were written for.
+fn defaults_bytes() -> u32 {
+    bytes_for_class(2, 16, CLASS_BYTES)
+}
 
 /// A table, the interest and the sender of one client, and what a client that heard every datagram knows.
 struct Rig {
@@ -216,7 +227,7 @@ impl Rig {
 
 #[test]
 fn the_own_actor_and_the_best_are_told_every_tick_and_each_other_in_its_class_s_turn() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(40);
     rig.run(45);
     for handle in &crowd {
@@ -235,7 +246,7 @@ fn the_own_actor_and_the_best_are_told_every_tick_and_each_other_in_its_class_s_
 
 #[test]
 fn an_actor_that_is_gone_is_a_departure_repeated_with_its_own_tick_until_the_horizon_ends() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(30);
     rig.run(20);
     let leaving = crowd[29];
@@ -257,7 +268,7 @@ fn an_actor_that_is_gone_is_a_departure_repeated_with_its_own_tick_until_the_hor
 
 #[test]
 fn an_actor_told_again_ends_its_departure_and_is_heard() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(30);
     rig.run(20);
     let wanderer = crowd[29];
@@ -276,7 +287,7 @@ fn an_actor_told_again_ends_its_departure_and_is_heard() {
 
 #[test]
 fn a_nearer_arrival_takes_a_place_among_the_best_and_the_one_it_displaces_joins_the_floor() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(30);
     rig.run(20);
     let (displaced, arrival) = (crowd[15], crowd[29]);
@@ -291,7 +302,7 @@ fn a_nearer_arrival_takes_a_place_among_the_best_and_the_one_it_displaces_joins_
 
 #[test]
 fn simultaneous_swaps_pair_the_best_with_the_best() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(30);
     rig.run(40);
     let (first, second) = (crowd[16], crowd[17]);
@@ -308,7 +319,7 @@ fn simultaneous_swaps_pair_the_best_with_the_best() {
 
 #[test]
 fn a_promotion_a_candidate_takes_the_seat_of_stays_on_the_floor_in_its_class() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     let crowd = rig.crowd(30);
     rig.run(40);
     // A K member leaves, which would promote the best of the floor; a nearer arrival takes the seat instead.
@@ -325,7 +336,7 @@ fn a_promotion_a_candidate_takes_the_seat_of_stays_on_the_floor_in_its_class() {
 
 /// A rig of `others` actors told long enough that every class holds what it can.
 fn settled(capacity: usize, others: usize) -> (Rig, Vec<ActorHandle>) {
-    let mut rig = Rig::new(capacity, 16, BYTES);
+    let mut rig = Rig::new(capacity, 16, defaults_bytes());
     let crowd = rig.crowd(others);
     rig.run(120);
     (rig, crowd)
@@ -395,7 +406,11 @@ fn an_arrival_that_outranks_a_member_of_a_full_floor_replaces_it_when_the_packed
             deferred += 1;
         } else {
             assert_eq!((plan.untold, plan.shed), (1, 1), "the member below it is shed, and in interest still");
-            assert_eq!(plan.layout.bytes, 1520, "the tick of a replacement: R + 20 records + a departure + the new");
+            assert_eq!(
+                plan.layout.bytes,
+                Budget::reservation_of(2, 16) + 21 * ACTOR_BYTES + DEPARTURE_BYTES,
+                "the tick of a replacement: R + 20 records + a departure + the new"
+            );
         }
         assert!(deferred < 15, "a full floor does not lock out the arrival");
     }
@@ -473,7 +488,7 @@ fn a_departure_burst_beside_a_full_class_stays_within_the_bytes_and_is_heard_the
     }
     let gone = rig.tick;
     rig.run(60);
-    assert!(rig.bytes.iter().all(|&bytes| bytes <= 1536));
+    assert!(rig.bytes.iter().all(|&bytes| bytes <= usize::try_from(defaults_bytes()).expect("fits")));
     for handle in leaving {
         let sent = rig.departures_of(handle.id, gone);
         assert!(sent.len() >= 3, "slot {} is told gone at least L + 1 times: {sent:?}", handle.id);
@@ -484,7 +499,7 @@ fn a_departure_burst_beside_a_full_class_stays_within_the_bytes_and_is_heard_the
 #[test]
 fn an_unplaced_demotion_is_shed_as_a_departure_and_never_subtracts_what_it_never_had() {
     // N = 2, K = 3, Q = 48, C = 7: the load passes (3 x 3 = 9 <= 12).
-    let mut rig = Rig::at_rate(4, 7, 3, 279);
+    let mut rig = Rig::at_rate(4, 7, 3, bytes_for_class(1, 3, 48));
     assert_eq!((rig.budget.interval(), rig.budget.class_bytes()), (2, 48));
     let old = rig.crowd(3);
     rig.run(10);
@@ -504,7 +519,7 @@ fn an_unplaced_demotion_is_shed_as_a_departure_and_never_subtracts_what_it_never
 
 #[test]
 fn a_class_cursor_serves_each_class_in_turn_across_skipped_periods() {
-    let mut rig = Rig::new(64, 16, BYTES);
+    let mut rig = Rig::new(64, 16, defaults_bytes());
     rig.crowd(40);
     rig.run(30);
     for round in 0..80 {
@@ -521,7 +536,7 @@ fn a_class_cursor_serves_each_class_in_turn_across_skipped_periods() {
 
 /// A deterministic run of moving, arriving and leaving actors, over tight bytes so that overload happens.
 fn wandering(seed: u64, capacity: usize, crowd: usize, ticks: u64) -> Rig {
-    let mut rig = Rig::new(capacity, 16, BYTES);
+    let mut rig = Rig::new(capacity, 16, defaults_bytes());
     let mut state = seed;
     let mut next = move || {
         state ^= state << 13;
@@ -564,7 +579,7 @@ fn the_guarantees_hold_through_arrivals_departures_and_a_shrinking_interest_and_
     let (first, second) =
         (wandering(0x9E37_79B9_7F4A_7C15, 120, 90, 300), wandering(0x9E37_79B9_7F4A_7C15, 120, 90, 300));
     assert_eq!(first.trace, second.trace, "the sends are deterministic");
-    assert!(first.bytes.iter().all(|&bytes| bytes <= 1536));
+    assert!(first.bytes.iter().all(|&bytes| bytes <= usize::try_from(defaults_bytes()).expect("fits")));
     assert!(first.bytes.iter().any(|&bytes| bytes > 1400), "the run fills ticks");
     assert_ne!(first.trace, wandering(7, 120, 90, 300).trace, "and are of the run");
 }
@@ -572,7 +587,7 @@ fn the_guarantees_hold_through_arrivals_departures_and_a_shrinking_interest_and_
 /// 400 others, more than the classes hold (331) and told long enough to fill them, then a nearer arrival each
 /// tick, each displacing one of the best and so a floor member, and some of them leaving again.
 fn crowded_past_the_classes() -> Rig {
-    let mut rig = Rig::new(560, 16, BYTES);
+    let mut rig = Rig::new(560, 16, defaults_bytes());
     rig.crowd(400);
     rig.run(120);
     let mut arrivals = Vec::new();
@@ -593,5 +608,5 @@ fn the_guarantees_hold_past_the_range_where_nothing_is_shed_and_the_same_run_giv
     assert_eq!(first.trace, second.trace, "the sends are deterministic");
     assert!(first.shed >= 80, "each arrival past the full classes sheds one: {}", first.shed);
     assert!(first.exhausted > 0, "and the rest wait outside");
-    assert!(first.bytes.iter().all(|&bytes| bytes <= 1536));
+    assert!(first.bytes.iter().all(|&bytes| bytes <= usize::try_from(defaults_bytes()).expect("fits")));
 }

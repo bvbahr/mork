@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "shader_discards.h"
 #include "world_target.h"
 
 #ifdef SOKOL_GLCORE
@@ -36,8 +37,13 @@ constexpr int QUAD_VERTICES = 4;
 #define GLSL_TEXT(x) #x
 #define GLSL_VALUE(x) GLSL_TEXT(x)
 
+/* The stages' sources are one source built twice: for the pages of ladders' faces (MORK_PAGE_LADDERS)
+   with LADDERS defined, which draws a panel off its wall and cuts its rails and rungs out with a
+   `discard`, and for every other page without, which can never discard. A fragment stage that can
+   discard keeps the GPU from writing depth before it shades, for every fragment it draws: drawn in
+   one pipeline with the ladders, all terrain cost 11 to 16 % more at p99 on the reference machine
+   with no ladder in sight. Each source follows its version line (`versioned`). */
 static const char *const TERRAIN_VS =
-    "#version 430\n"
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
     "const uint RUN_QUADS = " GLSL_VALUE(MORK_RUN_QUADS) "u;\n"
     "const uint PAGE_RUNS = PAGE_QUADS / RUN_QUADS;\n"
@@ -48,6 +54,13 @@ static const char *const TERRAIN_VS =
     /* The strip's vertices, by corner: triangles 1 2 0 and 0 2 3, split along the diagonal from
        corner 0, which light is interpolated across. */
     "const uint CORNERS[4] = uint[4](1u, 2u, 0u, 3u);\n"
+    "#ifdef LADDERS\n"
+    /* A ladder's face's bit (core/src/world/mesh.rs) that says its rungs lie along z, not x. */
+    "const uint RUNGS_ALONG_Z_BIT = 1u << 27u;\n"
+    /* How far a ladder's panel is drawn off its wall, in voxels: a ladder's rails stand off a wall, and
+       the panel and the wall's face never meet at one depth. */
+    "const float PANEL_GAP = 1.0 / 16.0;\n"
+    "#endif\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
     "layout(std430, binding = 1) readonly buffer Headers { ivec4 headers[]; };\n"
     "layout(std430, binding = 2) readonly buffer Drawn { uint drawn[]; };\n"
@@ -59,7 +72,8 @@ static const char *const TERRAIN_VS =
     /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
        no varying more (L-Q3SNOLQFDSZW5XB5). */
     "out vec3 v_seen;\n"
-    /* The block, and above it the steps coarser than every voxel the quad was meshed at. */
+    /* The block, above it the steps coarser than every voxel the quad was meshed at, and above those
+       a ladder's RUNGS_ALONG_Z, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
     "void main() {\n"
@@ -93,9 +107,19 @@ static const char *const TERRAIN_VS =
     "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? (shape >> 18 & 15u) + 1u : 0u;\n"
     "  corner[(axis + 2u) % 3u] += k >= 2u ? (shape >> 22 & 15u) + 1u : 0u;\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
+    "#ifdef LADDERS\n"
+    /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
+       climber; a run's top, the one that lies, shares no other face's plane. */
+    "  if (axis != 1u) {\n"
+    "    v_seen[axis] += ((face & 1u) == 1u ? PANEL_GAP : -PANEL_GAP) * VOXEL_METRES;\n"
+    "  }\n"
+    "#endif\n"
     "  uint lit = light >> (8u * k);\n"
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
     "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
+    "#ifdef LADDERS\n"
+    "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
+    "#endif\n"
     "  v_face = face;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
@@ -138,12 +162,40 @@ static const char *const TERRAIN_VS =
    rebuilt from `v_seen` and the camera's offset, and the quad's step rides in `v_block`'s high bits,
    so no varying is added. */
 static const char *const TERRAIN_FS_HEAD =
-    "#version 430\n"
+    "in vec3 v_light;\n"
+    "in vec3 v_seen;\n"
+    "flat in uint v_block;\n"
+    "flat in uint v_face;\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
     /* An open corner's occlusion: the most its two bits hold. */
     "const float OPEN = 3.0;\n"
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(
         MORK_CHUNK_EDGE_VOXELS) ");\n"
+    "#ifdef LADDERS\n"
+    /* A ladder's bit of `v_block`. */
+    "const uint RUNGS_ALONG_Z = 1u << 24u;\n"
+    /* Whether the point `p`, in voxels, of a ladder's face `face` whose `v_block` is `block` is cut
+       away: a ladder's face is drawn only where its rails and rungs are. The rails run along the climb
+       near each voxel's two sides across the ladder, and two rungs a voxel cross between them. A run's
+       top climbs toward its wall, as the climber goes over it. */
+    "bool cut(vec3 p, uint block, uint face) {\n"
+    "  uint across = (block & RUNGS_ALONG_Z) != 0u ? 2u : 0u;\n"
+    "  uint climb = 3u - (face >> 1) - across;\n"
+    "  float from_middle = abs(fract(p[across]) - 0.5);\n"
+    "  bool rail = from_middle > 0.32 && from_middle < 0.44;\n"
+    "  bool rung = from_middle < 0.44 && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;\n"
+    "  return !rail && !rung;\n"
+    "}\n"
+    "#endif\n"
+    /* The steps coarser than every voxel a quad of `v_block` `block` was meshed at, below a ladder's
+       bit. */
+    "int coarse_of(uint block) {\n"
+    "#ifdef LADDERS\n"
+    "  return int(block >> 16 & 255u);\n"
+    "#else\n"
+    "  return int(block >> 16);\n"
+    "#endif\n"
+    "}\n"
     /* The outward normal of a face of `face`: its axis, then its side. */
     "vec3 normal_of(uint face) {\n"
     "  vec3 normal = vec3(0.0);\n"
@@ -156,10 +208,6 @@ static const char *const TERRAIN_FS =
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
     "uniform vec4 colours[KINDS];\n"
-    "in vec3 v_light;\n"
-    "in vec3 v_seen;\n"
-    "flat in uint v_block;\n"
-    "flat in uint v_face;\n"
     "layout(location = 0) out vec4 frag;\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
@@ -176,7 +224,7 @@ static const char *const TERRAIN_FS =
     "  nudge[axis] = 0.0;\n"
     "  ivec3 front = ivec3(floor(p + out_of - nudge));\n"
     "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
-    "  int coarse = int(v_block >> 16);\n"
+    "  int coarse = coarse_of(v_block);\n"
     "  int edge = 1 << coarse;\n"
     /* The voxel in front of the face's square the point is in, and how far across the square it is:
        a square of every voxel blends its four corners from the nine voxels in front around it. */
@@ -235,7 +283,12 @@ static const char *const TERRAIN_FS =
     "  return brightest;\n"
     "}\n"
     "void main() {\n"
-    "  int coarse = int(v_block >> 16);\n"
+    "#ifdef LADDERS\n"
+    "  if (cut(v_seen / VOXEL_METRES + carried_eye.xyz, v_block, v_face)) {\n"
+    "    discard;\n"
+    "  }\n"
+    "#endif\n"
+    "  int coarse = coarse_of(v_block);\n"
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
@@ -270,23 +323,43 @@ typedef struct TerrainPlacement {
     float eye_offset[4];
 } TerrainPlacement;
 
-/* Room for the fragment stage's source, joined at init (`carried_shader`). */
-constexpr size_t TERRAIN_FS_CAPACITY = 16384;
+/* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
+constexpr size_t TERRAIN_SOURCE_CAPACITY = 16384;
 
-static sg_pipeline make_pipeline(LightCheckShading check)
+/* `source` after the version line and, for the ladders' pipeline, LADDERS' definition, written into
+   `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
+static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
 {
-    static char head[TERRAIN_FS_CAPACITY];
-    static char fragment[TERRAIN_FS_CAPACITY];
-    static char after[TERRAIN_FS_CAPACITY];
-    const char *checked = light_check_head(head, sizeof head, TERRAIN_FS_HEAD, check);
+    int written = snprintf(out, capacity, "#version 430\n%s%s", ladders ? "#define LADDERS\n" : "", source);
+    if (written < 0 || (size_t)written >= capacity) {
+        fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
+        return nullptr;
+    }
+    return out;
+}
+
+/* The pipeline of the pages of ladders' faces when `ladders` is set, else of every other page, and
+   in `discards` whether its fragment stage, as assembled, can discard. */
+static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDiscards *discards)
+{
+    *discards = SHADER_DISCARDS_UNKNOWN;
+    static char vertex[TERRAIN_SOURCE_CAPACITY];
+    static char version[TERRAIN_SOURCE_CAPACITY];
+    static char head[TERRAIN_SOURCE_CAPACITY];
+    static char fragment[TERRAIN_SOURCE_CAPACITY];
+    static char after[TERRAIN_SOURCE_CAPACITY];
+    const char *vertex_source = versioned(vertex, sizeof vertex, TERRAIN_VS, ladders);
+    const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, ladders);
+    const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
-    if (source == nullptr) {
+    if (vertex_source == nullptr || source == nullptr) {
         return (sg_pipeline){};
     }
+    *discards = shader_discards(source);
     sg_shader_desc description = {
-        .vertex_func.source = TERRAIN_VS,
+        .vertex_func.source = vertex_source,
         .fragment_func.source = source,
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
@@ -336,7 +409,7 @@ static sg_pipeline make_pipeline(LightCheckShading check)
                 .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
             },
         },
-        .label = "terrain shader",
+        .label = ladders ? "terrain ladders shader" : "terrain shader",
     };
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
@@ -350,7 +423,7 @@ static sg_pipeline make_pipeline(LightCheckShading check)
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
-        .label = "terrain pipeline",
+        .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
     });
 }
 
@@ -428,23 +501,41 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
     renderer->drawn = make_storage(drawn_bytes, "terrain drawn runs");
+    renderer->ladder_drawn = make_storage(drawn_bytes, "terrain drawn ladder runs");
     renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
     renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
     renderer->drawn_staging = make_staging(drawn_bytes, "terrain drawn runs staging");
+    renderer->ladder_drawn_staging = make_staging(drawn_bytes, "terrain drawn ladder runs staging");
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
-    renderer->pipeline = make_pipeline(check);
-    const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->drawn,
-                                  renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging };
+    renderer->ladder_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->ladder_drawn });
+    ShaderDiscards discards, ladders_discard;
+    renderer->pipeline = make_pipeline(check, false, &discards);
+    renderer->ladder_pipeline = make_pipeline(check, true, &ladders_discard);
+    const sg_buffer buffers[TERRAIN_GPU_BUFFERS] = {
+        renderer->quads,         renderer->headers,         renderer->drawn,         renderer->ladder_drawn,
+        renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging, renderer->ladder_drawn_staging,
+    };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
         if (sg_query_buffer_state(buffers[i]) != SG_RESOURCESTATE_VALID) {
             fprintf(stderr, "terrain: the GPU refused a buffer for %u pages\n", (unsigned)page_count);
             return false;
         }
     }
-    if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID) {
-        fprintf(stderr, "terrain: the GPU refused the pipeline\n");
+    if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID
+        || sg_query_pipeline_state(renderer->ladder_pipeline) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "terrain: the GPU refused a pipeline\n");
+        return false;
+    }
+    /* What the split is for: only the ladders' pipeline cuts its faces with a discard, which costs
+       every fragment a pipeline draws (the comment above TERRAIN_VS). */
+    if (discards != SHADER_DISCARDS_NEVER) {
+        fprintf(stderr, "terrain: the terrain's fragment stage may discard\n");
+        return false;
+    }
+    if (ladders_discard != SHADER_DISCARDS) {
+        fprintf(stderr, "terrain: the ladders' fragment stage does not cut their faces\n");
         return false;
     }
     return true;
@@ -531,16 +622,25 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
     return true;
 }
 
+/* Copies the `count` runs of `runs` to `drawn` through `staging`. */
+static void upload_runs(sg_buffer staging, sg_buffer drawn, const uint32_t *runs, uint32_t count)
+{
+    size_t bytes = (size_t)count * sizeof *runs;
+    if (bytes > 0) {
+        write_staging(staging, runs, 0, bytes);
+        copy_staged(staging, drawn, 0, bytes);
+    }
+}
+
 void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
     terrain_cull_list(&renderer->cull, camera, aspect);
     renderer->culled_for = *camera;
     renderer->culled_aspect = aspect;
-    size_t drawn_bytes = (size_t)renderer->cull.drawn_count * sizeof(uint32_t);
-    if (drawn_bytes > 0) {
-        write_staging(renderer->drawn_staging, renderer->cull.drawn_runs, 0, drawn_bytes);
-        copy_staged(renderer->drawn_staging, renderer->drawn, 0, drawn_bytes);
-    }
+    /* Every write to a staging buffer comes before its first copy in the frame; each list has its own. */
+    upload_runs(renderer->drawn_staging, renderer->drawn, renderer->cull.drawn_runs, renderer->cull.drawn_count);
+    upload_runs(renderer->ladder_drawn_staging, renderer->ladder_drawn, renderer->cull.ladder_runs,
+                renderer->cull.ladder_count);
 }
 
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect)
@@ -552,23 +652,35 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
                   const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                   const BeamUniforms *beamed)
 {
-    if (renderer->cull.drawn_count == 0) {
-        return;
-    }
     TerrainPlacement placement = {
         .eye_chunk = { camera->eye.chunk[0], camera->eye.chunk[1], camera->eye.chunk[2] },
         .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
     };
     camera_view_projection(camera, aspect, placement.view_proj);
-    sg_apply_pipeline(renderer->pipeline);
-    sg_apply_bindings(&(sg_bindings){
-        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view,
-                   beams->boxes_view },
-    });
-    sg_apply_uniforms(0, &SG_RANGE(placement));
-    sg_apply_uniforms(1, &SG_RANGE(renderer->light));
-    sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
-    sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
-    sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
-    sg_draw(0, QUAD_VERTICES, (int)(renderer->cull.drawn_count * MORK_RUN_QUADS));
+    /* The ladders after the rest, so that their cut fragments are shaded only where nothing nearer
+       hides them. */
+    const struct {
+        sg_pipeline pipeline;
+        sg_view drawn;
+        uint32_t runs;
+    } passes[] = {
+        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count },
+        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count },
+    };
+    for (size_t pass = 0; pass < sizeof passes / sizeof *passes; pass++) {
+        if (passes[pass].runs == 0) {
+            continue;
+        }
+        sg_apply_pipeline(passes[pass].pipeline);
+        sg_apply_bindings(&(sg_bindings){
+            .views = { renderer->quads_view, renderer->headers_view, passes[pass].drawn, carried->grids_view,
+                       beams->boxes_view },
+        });
+        sg_apply_uniforms(0, &SG_RANGE(placement));
+        sg_apply_uniforms(1, &SG_RANGE(renderer->light));
+        sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
+        sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
+        sg_draw(0, QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
+    }
 }

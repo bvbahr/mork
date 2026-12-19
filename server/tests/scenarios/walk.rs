@@ -9,7 +9,7 @@ use mork_capi::state::{MorkConnState, MorkPlayer, MorkWalkOutcome, MorkWalked};
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::content::DevtoolsGrant;
-use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
+use mork_core::movement::{Action, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
 use mork_core::predict::{MorkBuildCounts, MorkPredictionCounts};
 use mork_core::replica::MorkViewDistance;
@@ -24,7 +24,8 @@ const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
 const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
 const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
-const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+const FORWARD: MoveInput =
+    MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false, ..MoveInput::neutral() };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec = MorkSessionSpec {
     resident_chunks: 4,
@@ -338,8 +339,12 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
 fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, way: &Way) {
     const RISE: MoveInput = MoveInput { jump: true, ..STILL };
     const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
-    let admitted = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
-    assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode to the base's player");
+    let mut admitted = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
+    admitted[MorkMovementMode::Climb as usize] = MorkModeAdmission::ByMovement;
+    assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode but the one movement enters");
+    let denied_before = server.stats().modes_denied;
+    assert_eq!(client.choose_mode(MorkMovementMode::Climb).mode, MorkMovementMode::Walk, "no ask enters a climb");
+    assert_eq!(server.stats().modes_denied, denied_before + 1, "and it is counted");
 
     // The cleared room's top layer, over the way the player walked: some way above its head. The client holds it
     // before it flies, as it holds the ground, for the flight it shows ahead of the server's word.
@@ -1420,6 +1425,65 @@ fn other_offset(client: &mut ScriptedClient) -> Option<[f32; 3]> {
     }
 }
 
+/// A phase of the determinism scenario, whose server grants no devtools: a ladder laid against a wall by server
+/// edits, which a player walks up to, grabs by an input that carries the grab, climbs by holding forward, and lets
+/// go of by an input that carries the let-go: the actions travel the wire as part of the inputs, and the server
+/// steps them as the core does.
+fn a_player_climbs_a_laid_ladder_over_the_wire_with_its_actions_sent_as_inputs(
+    server: &Server,
+    client: &mut ScriptedClient,
+) {
+    /// How far the wall is ahead of the player's voxel, in voxels; the run stands in the voxel before it.
+    const WALL_AHEAD: i32 = 3;
+    const RUN_HEIGHT: i32 = 6;
+    const GRAB: MoveInput = MoveInput { action: Action::Grab, grabbing: true, ..STILL };
+    const CLIMB: MoveInput = MoveInput { forward: 127, grabbing: true, ..STILL };
+    const LET_GO: MoveInput = MoveInput { action: Action::LetGo, ..STILL };
+    let stop = client.stepping();
+    let [vx, vy, vz] = voxel_of(&stop.position);
+    let wall_z = vz + WALL_AHEAD;
+    support::level(server, vx - 3..=vx + 3, vz - 1..=wall_z + 3, vy - 1, headroom() + RUN_HEIGHT);
+    let wall: Vec<VoxelPos> =
+        (vx - 2..=vx + 2).flat_map(|x| (vy..vy + RUN_HEIGHT + 2).map(move |y| VoxelPos::new(x, y, wall_z))).collect();
+    support::fill(server, &wall, support::lamp());
+    let run: Vec<VoxelPos> = (vy..vy + RUN_HEIGHT).map(|y| VoxelPos::new(vx, y, wall_z - 1)).collect();
+    support::fill(server, &run, support::ladder());
+
+    // Walks into the wall, which stops it at the foot of the run, then takes hold.
+    let at_the_wall = play_and_settle_over_the_wire(client, FORWARD, 24);
+    let foot = metres(&at_the_wall.position)[1];
+    let grabbed = client.walk(GRAB);
+    client.pump_until("the grab to be applied", |view| view.player.applied_seq >= grabbed);
+    assert_eq!(client.player().mode, MorkMovementMode::Climb, "the grab the input carried took the ladder");
+
+    hold(client, CLIMB, 20);
+    let climbed = client.player();
+    assert_eq!(climbed.mode, MorkMovementMode::Climb);
+    let risen = metres(&climbed.position)[1] - foot;
+    assert!(risen > 1.0, "the player climbed {risen} m");
+
+    let let_go = client.walk(LET_GO);
+    client.pump_until("the let-go to be applied", |view| view.player.applied_seq >= let_go);
+    assert_eq!(client.player().mode, MorkMovementMode::Walk, "the let-go the input carried released the ladder");
+    hold(client, STILL, 30);
+    let landed = client.player();
+    assert!(landed.grounded != 0 && metres(&landed.position)[1] < foot + risen, "the player fell back down");
+    assert_eq!(server.stats().inputs_refused, 0);
+}
+
+/// Sends `input` for each of the next `ticks` ticks, then waits for the server to have applied them all; the
+/// player after.
+fn play_and_settle_over_the_wire(client: &mut ScriptedClient, input: MoveInput, ticks: u64) -> MorkPlayer {
+    let mut last = 0;
+    for _ in 0..ticks {
+        let heard = client.view().last_server_tick;
+        client.pump_until("the next tick", |view| view.last_server_tick > heard);
+        last = client.walk(input);
+    }
+    client.pump_until("the walk to be applied", |view| view.player.applied_seq >= last);
+    client.player()
+}
+
 /// How many players walk the same walk in the determinism scenario: enough seats that the order of
 /// the tick, which starts a seat later each tick, begins at each of them more than once.
 const WALKERS: usize = 3;
@@ -1478,5 +1542,6 @@ fn the_same_inputs_take_every_seat_to_the_same_place() {
         assert_eq!(rest.position, rests[0].position, "a seat ended elsewhere than the first");
     }
     assert!(rests.iter().all(|rest| rest.mode == MorkMovementMode::Walk), "a seat denied flight flew");
+    a_player_climbs_a_laid_ladder_over_the_wire_with_its_actions_sent_as_inputs(&server, &mut clients[0]);
     server.stop();
 }

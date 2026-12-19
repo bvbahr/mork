@@ -12,6 +12,9 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     let mut unknown = base.clone();
     unknown.roles.window = "mork.test:nothing".to_owned();
     assert!(unknown.validate().is_ok() && unknown.resolve(blocks).is_err(), "a well-formed name of no block");
+    let mut cube = base.clone();
+    cube.roles.ladder = base.roles.slab.clone();
+    assert!(cube.validate().is_ok() && cube.resolve(blocks).is_err(), "a role of a ladder that names a cube");
     let mut unqualified = base.clone();
     unqualified.roles.rock = "stone".to_owned();
     assert!(unqualified.validate().is_err());
@@ -29,6 +32,11 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     assert_eq!(through.validate(), Err(ceiling), "a door through the ground floor's ceiling");
     let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base.clone() };
     assert!(open.validate().is_err_and(|why| why.starts_with("shape.cave_skin -1 ")));
+    let not_a_ladder = MorkWorldgen { ladder: resolved.slab, ..resolved };
+    assert_eq!(
+        not_a_ladder.validate_against_blocks(&blocks.table()),
+        Err(format!("block {} is not a ladder facing +z", resolved.slab))
+    );
     let walled = |wall_kinds| MorkWorldgen { wall_kinds, ..resolved }.validate_against_blocks(&blocks.table());
     assert_eq!(walled(0), Err(format!("wall_kinds 0 is outside 1..={MORK_MAX_WALLS}")));
 }

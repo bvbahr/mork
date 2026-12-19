@@ -11,6 +11,10 @@ impl WorldgenContent {
             blocks.id(name).ok_or_else(|| format!("worldgen role {role} names {name}, which is no block"))
         };
         let [surface, subsoil, rock, slab, window, lamp] = self.roles.single().map(|(role, name)| id(role, name));
+        let ladder = &self.roles.ladder;
+        let ladder = blocks
+            .facing_id(ladder, 0)
+            .ok_or_else(|| format!("worldgen role ladder names {ladder}, which is no ladder"))?;
         let mut walls = [AIR; MORK_MAX_WALLS];
         for (wall, name) in walls.iter_mut().zip(&self.roles.walls) {
             *wall = id("walls", name)?;
@@ -20,6 +24,7 @@ impl WorldgenContent {
             subsoil: subsoil?,
             rock: rock?,
             slab: slab?,
+            ladder,
             window: window?,
             lamp: lamp?,
             walls,

@@ -252,7 +252,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (2, 8729, 0xc2bc_32ec_ce0e_85df));
+    assert_eq!((format, body.len(), hash), (2, 8729, 0xef12_81cd_2671_8cf0));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -447,6 +447,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
                 yaw: 123,
                 pitch: MAX_PITCH,
                 mode: MorkMovementMode::Walk,
+                ..ActorState::default()
             },
         });
         image.mobs.push(SavedMob {
@@ -458,6 +459,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
                 yaw: 456,
                 pitch: -MAX_PITCH,
                 mode: MorkMovementMode::Fly,
+                ..ActorState::default()
             },
         });
         image
@@ -625,10 +627,11 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
         resign(&mut bad_footing);
         refuse(&bad_footing, room, "invalid mob footing");
     }
-    {
+    // 99 names no mode, and 3 names Climb, which is never saved.
+    for bad in [99_u32, 3] {
         let mut bad_mode = baseline.clone();
         let mode_at = chars_end + 1 + 24 + 12 + 1 + 2 + 2;
-        bad_mode[mode_at..mode_at + 4].copy_from_slice(&99_u32.to_le_bytes());
+        bad_mode[mode_at..mode_at + 4].copy_from_slice(&bad.to_le_bytes());
         resign(&mut bad_mode);
         refuse(&bad_mode, room, "invalid mob mode");
     }

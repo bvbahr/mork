@@ -22,18 +22,25 @@ static struct {
     bool hand;
     bool build;
     bool mode;
+    /* The action and the level of the input last offered, and of each input sent. */
+    uint8_t action;
+    uint8_t grabbing;
+    uint8_t actions[16];
+    uint8_t levels[16];
     uint32_t seq;
     MorkWalkOutcome outcome;
 } sent;
 
 MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, uint16_t yaw, int16_t pitch,
-                          uint8_t jump, uint8_t descend, const uint8_t *hand, const struct MorkBuild *build,
+                          uint8_t jump, uint8_t descend, uint8_t action, uint8_t grabbing, const uint8_t *hand, const struct MorkBuild *build,
                           const uint32_t *mode, struct MorkWalked *out)
 {
     (void)core;
     (void)jump;
     (void)descend;
     sent.offers++;
+    sent.action = action;
+    sent.grabbing = grabbing;
     sent.forward = forward;
     sent.strafe = strafe;
     sent.yaw = yaw;
@@ -43,6 +50,8 @@ MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, 
     sent.mode = mode != nullptr;
     *out = (MorkWalked){ .outcome = sent.outcome };
     if (sent.outcome == MorkWalkOutcome_Sent) {
+        sent.actions[sent.calls] = action;
+        sent.levels[sent.calls] = grabbing;
         sent.calls++;
         sent.seq++;
         out->seq = sent.seq;
@@ -52,11 +61,19 @@ MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, 
 
 static const MorkContent CONTENT = { .kit_slots = 9 };
 
-/* One step of the walk at the view's clock, with no turn asked and no time passing. */
-static void step(Walk *walk, MorkView *view, uint64_t clock)
+constexpr uint32_t HOLD_MS = 500;
+
+/* One step of the walk at the view's clock and the frame's time `now_ms`, with no turn asked and no
+   time passing. */
+static void step_at(Walk *walk, MorkView *view, uint64_t clock, uint64_t now_ms)
 {
     view->clock_tick = clock;
-    check(walk_step(walk, nullptr, view, &CONTENT, (Turn){}, 0.0f), "the walk takes a step");
+    check(walk_step(walk, nullptr, view, &CONTENT, (Turn){}, 0.0f, now_ms), "the walk takes a step");
+}
+
+static void step(Walk *walk, MorkView *view, uint64_t clock)
+{
+    step_at(walk, view, clock, 0);
 }
 
 static MorkView connected(uint64_t tick, uint16_t yaw)
@@ -74,7 +91,7 @@ static bool near(float a, float b)
 static void a_newer_placement_bars_the_walk_until_it_is_published(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     walk_script(&walk, 1u << WALK_FORWARD);
     MorkView view = connected(10, 16384);
     memset(&sent, 0, sizeof sent);
@@ -102,7 +119,7 @@ static void a_newer_placement_bars_the_walk_until_it_is_published(void)
        spent, and nothing is sent. */
     view.player.barred = 1;
     float before = walk.turns;
-    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f) && near(walk.turns, before + 0.01f),
+    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f, 0) && near(walk.turns, before + 0.01f),
           "the player can still look about: %g", (double)walk.turns);
     step(&walk, &view, 3);
     step(&walk, &view, 4);
@@ -114,7 +131,7 @@ static void a_newer_placement_bars_the_walk_until_it_is_published(void)
 static void a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgement_heard_while_barred(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     walk_script(&walk, 1u << WALK_FORWARD);
     MorkView view = connected(10, 0);
     memset(&sent, 0, sizeof sent);
@@ -131,7 +148,7 @@ static void a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgeme
 static void a_published_placement_starts_the_walk_over_once(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     walk_script(&walk, 1u << WALK_FORWARD);
     MorkView view = connected(10, 16384);
     memset(&sent, 0, sizeof sent);
@@ -148,7 +165,7 @@ static void a_published_placement_starts_the_walk_over_once(void)
 
     /* The own actor of the new placement is heard: the server faced the player in place. */
     view.player = (MorkPlayer){ .tick = 12, .yaw = 40000, .pitch = -1000, .grounded = 1, .placement = 1, .resets = 1 };
-    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.1f, .pitch_turns = 0.1f }, 0.0f),
+    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.1f, .pitch_turns = 0.1f }, 0.0f, 0),
           "the walk takes a step");
     check(near(walk.turns, 40000.0f / 65536.0f) && near(walk.pitch_turns, -1000.0f / 65536.0f),
           "it faces as the server says, the turn asked in the last placement dropped: %g, %g", (double)walk.turns,
@@ -174,7 +191,7 @@ static void a_published_placement_starts_the_walk_over_once(void)
 static void a_focus_loss_lets_go_of_every_held_key(void)
 {
     Walk walk;
-    walk_init(&walk, 0.25f);
+    walk_init(&walk, 0.25f, HOLD_MS);
     for (size_t key = 0; key < WALK_KEYS; key++) {
         walk_key_event(&walk, (WalkKey)key, true, false);
     }
@@ -191,7 +208,7 @@ static void a_focus_loss_lets_go_of_every_held_key(void)
 static void a_focus_loss_leaves_a_script_to_its_course(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     walk_script(&walk, 1u << WALK_FORWARD);
     MorkView view = connected(10, 16384);
     memset(&sent, 0, sizeof sent);
@@ -213,7 +230,7 @@ static void a_focus_loss_leaves_a_script_to_its_course(void)
 static void a_join_after_a_session_begins_as_the_first_did(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     walk_script(&walk, 1u << WALK_FORWARD);
     MorkView view = connected(10, 100);
     memset(&sent, 0, sizeof sent);
@@ -237,7 +254,7 @@ static void a_join_after_a_session_begins_as_the_first_did(void)
 static void what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next_input(void)
 {
     Walk walk;
-    walk_init(&walk, 0.5f);
+    walk_init(&walk, 0.5f, HOLD_MS);
     MorkView view = connected(10, 0);
     memset(&sent, 0, sizeof sent);
     step(&walk, &view, 1);
@@ -251,7 +268,7 @@ static void what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next
     for (size_t at = 0; at < sizeof spent / sizeof spent[0]; at++) {
         sent.outcome = spent[at];
         float before = walk.turns;
-        check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f), "the walk takes a step");
+        check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f, 0), "the walk takes a step");
         check(near(walk.turns, before + 0.01f), "the player turns whatever came of the attempt");
         check(sent.calls == 1 && walk.building && walk.choosing && walk.switching,
               "the build, the hand and the mode wait: attempt %zu", at);
@@ -259,15 +276,264 @@ static void what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next
               "the build is as it was asked, not aimed anew");
     }
     sent.outcome = MorkWalkOutcome_Sent;
-    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f), "the walk takes a step");
+    check(walk_step(&walk, nullptr, &view, &CONTENT, (Turn){ .turns = 0.01f }, 0.0f, 0), "the walk takes a step");
     check(sent.calls == 2 && sent.hand && sent.build && sent.mode, "the next input that goes carries all three, once");
     check(sent.yaw == (uint16_t)(uint32_t)(walk.turns * (float)MORK_YAW_STEPS), "and the facing of its own frame: %u",
           (unsigned)sent.yaw);
     check(!walk.building && !walk.choosing && !walk.switching, "and they are spent");
 }
 
+/* A walk in the world, nothing sent yet, for the key F's tests. */
+static Walk standing(MorkView *view)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f, HOLD_MS);
+    *view = connected(10, 0);
+    memset(&sent, 0, sizeof sent);
+    return walk;
+}
+
+static void f_event(Walk *walk, bool down, uint64_t now_ms)
+{
+    walk_code_event(walk, MorkHeldKey_F, down, false, now_ms);
+}
+
+/* Whether the inputs sent so far carried exactly these actions, in this order. */
+static bool sent_actions(int count, const uint8_t *actions)
+{
+    return sent.calls == count && memcmp(sent.actions, actions, (size_t)count) == 0;
+}
+
+static void a_tap_fires_only_the_press_and_a_hold_only_the_hold_at_the_threshold(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    f_event(&walk, true, 1000);
+    step_at(&walk, &view, 1, 1000 + HOLD_MS - 1);
+    f_event(&walk, false, 1000 + HOLD_MS - 1);
+    step_at(&walk, &view, 2, 1000 + HOLD_MS);
+    step_at(&walk, &view, 3, 3000);
+    check(sent_actions(3, (uint8_t[]){ MORK_ACTION_NONE, MORK_ACTION_LET_GO, MORK_ACTION_NONE }),
+          "a release a millisecond before the threshold lets go, once: %u %u %u", (unsigned)sent.actions[0],
+          (unsigned)sent.actions[1], (unsigned)sent.actions[2]);
+    check(sent.levels[0] == 0 && sent.levels[1] == 0 && sent.levels[2] == 0, "and the player grabs at no moment");
+
+    memset(&sent, 0, sizeof sent);
+    f_event(&walk, true, 5000);
+    step_at(&walk, &view, 4, 5000 + HOLD_MS - 1);
+    step_at(&walk, &view, 5, 5000 + HOLD_MS);
+    step_at(&walk, &view, 6, 6000);
+    f_event(&walk, false, 6500);
+    step_at(&walk, &view, 7, 6500);
+    check(sent_actions(4, (uint8_t[]){ MORK_ACTION_NONE, MORK_ACTION_GRAB, MORK_ACTION_NONE, MORK_ACTION_NONE }),
+          "held to the threshold the key grabs, once, and its release lets go of nothing: %u %u %u %u",
+          (unsigned)sent.actions[0], (unsigned)sent.actions[1], (unsigned)sent.actions[2], (unsigned)sent.actions[3]);
+    check(sent.levels[0] == 0 && sent.levels[1] == 1 && sent.levels[2] == 1 && sent.levels[3] == 0,
+          "the level is up from the grab to the release: %u %u %u %u", (unsigned)sent.levels[0],
+          (unsigned)sent.levels[1], (unsigned)sent.levels[2], (unsigned)sent.levels[3]);
+}
+
+static void a_release_past_the_threshold_before_the_next_update_fires_one_hold_not_a_tap(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    f_event(&walk, true, 100);
+    f_event(&walk, false, 100 + HOLD_MS + 40);
+    step_at(&walk, &view, 1, 100 + HOLD_MS + 50);
+    step_at(&walk, &view, 2, 2000);
+    check(sent_actions(2, (uint8_t[]){ MORK_ACTION_GRAB, MORK_ACTION_NONE }), "one grab and no let go: %u %u",
+          (unsigned)sent.actions[0], (unsigned)sent.actions[1]);
+    check(sent.levels[0] == 0, "the key is up, so the level is not");
+}
+
+static void a_repeat_down_after_the_panel_closes_starts_nothing(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    walk_code_event(&walk, MorkHeldKey_F, true, true, 100);
+    step_at(&walk, &view, 1, 100 + HOLD_MS);
+    step_at(&walk, &view, 2, 2000);
+    f_event(&walk, false, 2100);
+    step_at(&walk, &view, 3, 2100);
+    check(sent_actions(3, (uint8_t[]){ MORK_ACTION_NONE, MORK_ACTION_NONE, MORK_ACTION_NONE })
+              && sent.levels[1] == 0 && sent.levels[2] == 0,
+          "the repeat, held past the threshold, then its release, ask for nothing: %u %u %u",
+          (unsigned)sent.actions[0], (unsigned)sent.actions[1], (unsigned)sent.actions[2]);
+}
+
+static void a_focus_loss_during_a_fired_hold_clears_the_level_and_fires_nothing(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    f_event(&walk, true, 0);
+    step_at(&walk, &view, 1, HOLD_MS);
+    check(sent.levels[0] == 1 && sent.actions[0] == MORK_ACTION_GRAB, "the hold fired and the level is up");
+    walk_release_keys(&walk);
+    step_at(&walk, &view, 2, 1500);
+    check(sent.calls == 2 && sent.actions[1] == MORK_ACTION_NONE && sent.levels[1] == 0,
+          "the focus lost, the next input has the level down, before any release: %d inputs, action %u, level %u",
+          sent.calls, (unsigned)sent.actions[1], (unsigned)sent.levels[1]);
+    f_event(&walk, false, 2000);
+    step_at(&walk, &view, 3, 2000);
+    check(sent.actions[2] == MORK_ACTION_NONE && sent.levels[2] == 0,
+          "and the release that comes late lets go of nothing: action %u, level %u", (unsigned)sent.actions[2],
+          (unsigned)sent.levels[2]);
+
+    f_event(&walk, true, 3000);
+    walk_release_keys(&walk);
+    f_event(&walk, false, 3100);
+    step_at(&walk, &view, 4, 3100);
+    check(sent.actions[3] == MORK_ACTION_NONE, "a press under way when the focus was lost fires nothing: %u",
+          (unsigned)sent.actions[3]);
+}
+
+static void a_press_cancelled_under_the_panel_does_not_run_on_into_a_hold(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    f_event(&walk, true, 0);
+    walk_cancel_presses(&walk);
+    /* No further key event: the panel's scripted key came by no event of the window's. */
+    step_at(&walk, &view, 1, HOLD_MS + HOLD_MS);
+    check(sent.actions[0] == MORK_ACTION_NONE && sent.levels[0] == 0 && walk.firings_queued == 0,
+          "held past the threshold under the panel, nothing fires: action %u, level %u", (unsigned)sent.actions[0],
+          (unsigned)sent.levels[0]);
+    f_event(&walk, false, HOLD_MS + HOLD_MS + HOLD_MS);
+    step_at(&walk, &view, 2, HOLD_MS + HOLD_MS + HOLD_MS);
+    check(sent.actions[1] == MORK_ACTION_NONE, "and its release is no let go: %u", (unsigned)sent.actions[1]);
+}
+
+static void a_release_with_no_press_seen_is_ignored(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    f_event(&walk, false, 100);
+    step_at(&walk, &view, 1, 100);
+    check(sent.actions[0] == MORK_ACTION_NONE && walk.firings_queued == 0, "nothing was fired");
+}
+
+/* A hold then a tap while the link takes no input, `refused` as it says so (skipped for no attempt left, or
+   full for its backlog): both wait, the head offered again and again, and go in order, one an input. */
+static void a_hold_then_a_tap_across_refused_sends_both_go_in_order_one_an_input(MorkWalkOutcome refused)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    sent.outcome = refused;
+    f_event(&walk, true, 0);
+    step_at(&walk, &view, 1, HOLD_MS);
+    check(sent.action == MORK_ACTION_GRAB && sent.grabbing == 1, "the hold is offered the core: action %u",
+          (unsigned)sent.action);
+    f_event(&walk, false, HOLD_MS + 10);
+    f_event(&walk, true, HOLD_MS + 50);
+    f_event(&walk, false, HOLD_MS + 90);
+    for (uint64_t attempt = 0; attempt < 3; attempt++) {
+        int offered = sent.offers;
+        sent.action = MORK_ACTION_NONE;
+        step_at(&walk, &view, 2 + attempt, HOLD_MS + 100 + attempt);
+        check(sent.offers == offered + 1 && sent.calls == 0 && walk.firings_queued == 2
+                  && sent.action == MORK_ACTION_GRAB,
+              "two firings wait and the head is offered again, attempt %u: %d offers, %d queued, offered %u",
+              (unsigned)attempt, sent.offers - offered, (int)walk.firings_queued, (unsigned)sent.action);
+    }
+
+    sent.outcome = MorkWalkOutcome_Sent;
+    step_at(&walk, &view, 5, HOLD_MS + 110);
+    step_at(&walk, &view, 6, HOLD_MS + 120);
+    step_at(&walk, &view, 7, HOLD_MS + 130);
+    check(sent_actions(3, (uint8_t[]){ MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE }),
+          "the grab goes, then the let go, each in an input, and no more: %u %u %u", (unsigned)sent.actions[0],
+          (unsigned)sent.actions[1], (unsigned)sent.actions[2]);
+}
+
+static void a_full_queue_drops_and_counts_the_new_firing(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    sent.outcome = MorkWalkOutcome_Full;
+    for (size_t tap = 0; tap < WALK_FIRINGS + 2; tap++) {
+        f_event(&walk, true, tap * 10);
+        f_event(&walk, false, tap * 10 + 5);
+        int offered = sent.offers;
+        sent.action = MORK_ACTION_NONE;
+        step_at(&walk, &view, 1 + tap, tap * 10 + 6);
+        check(sent.offers == offered + 1 && sent.calls == 0 && sent.action == MORK_ACTION_LET_GO,
+              "the head is offered afresh and not sent, tap %zu: %d offers", tap, sent.offers - offered);
+    }
+    check(walk.firings_queued == WALK_FIRINGS && walk.firings_dropped == 2, "four wait and two are lost: %d, %u",
+          (int)walk.firings_queued, (unsigned)walk.firings_dropped);
+    sent.outcome = MorkWalkOutcome_Sent;
+    step(&walk, &view, 10);
+    check(sent.actions[0] == MORK_ACTION_LET_GO && walk.firings_queued == WALK_FIRINGS - 1,
+          "the oldest goes first, and one a send");
+}
+
+static void a_placement_and_a_session_end_with_firings_queued_send_none_of_them(void)
+{
+    MorkView view;
+    Walk walk = standing(&view);
+    step(&walk, &view, 1);
+    sent.outcome = MorkWalkOutcome_Skipped;
+    f_event(&walk, true, 0);
+    step_at(&walk, &view, 2, HOLD_MS);
+    f_event(&walk, false, HOLD_MS + 10);
+    f_event(&walk, true, HOLD_MS + 20);
+    f_event(&walk, false, HOLD_MS + 30);
+    f_event(&walk, true, HOLD_MS + 40);
+    check(walk.firings_queued == 2, "a grab and a let go wait, and a press is under way");
+
+    sent.outcome = MorkWalkOutcome_Sent;
+    view.player.resets = 1;
+    step_at(&walk, &view, 3, HOLD_MS + 50);
+    f_event(&walk, false, HOLD_MS + 60);
+    step_at(&walk, &view, 4, HOLD_MS + 70);
+    check(sent_actions(3, (uint8_t[]){ MORK_ACTION_NONE, MORK_ACTION_NONE, MORK_ACTION_NONE }),
+          "the new placement sends none of the old one's actions, nor the release of its press: %u %u",
+          (unsigned)sent.actions[1], (unsigned)sent.actions[2]);
+
+    memset(&sent, 0, sizeof sent);
+    sent.outcome = MorkWalkOutcome_Skipped;
+    f_event(&walk, true, 2000);
+    f_event(&walk, false, 2010);
+    check(walk.firings_queued == 1, "a let go waits");
+    sent.outcome = MorkWalkOutcome_Sent;
+    MorkView closed = { .state = MorkConnState_Closed };
+    step_at(&walk, &closed, 5, 2020);
+    view = connected(3, 0);
+    step_at(&walk, &view, 3, 2030);
+    check(sent_actions(1, (uint8_t[]){ MORK_ACTION_NONE }) && walk.firings_queued == 0,
+          "a session that ended with it queued sends none of it, in the next: %u", (unsigned)sent.actions[0]);
+}
+
+/* Every key the core says the client holds, the one that frees the pointer among them. */
+static const MorkHeldKey HELD_KEYS[] = {
+    MorkHeldKey_W,    MorkHeldKey_A,     MorkHeldKey_S,    MorkHeldKey_D,  MorkHeldKey_Left, MorkHeldKey_Right,
+    MorkHeldKey_Up,   MorkHeldKey_Down,  MorkHeldKey_Space, MorkHeldKey_C, MorkHeldKey_F,    MorkHeldKey_Escape,
+};
+static_assert(sizeof HELD_KEYS / sizeof HELD_KEYS[0] == MORK_HELD_KEYS, "the test names every key the core holds");
+
+static void each_of_the_cores_held_keys_has_exactly_one_row(void)
+{
+    for (size_t at = 0; at < MORK_HELD_KEYS; at++) {
+        size_t rows = walk_key_rows((uint32_t)HELD_KEYS[at]);
+        size_t wanted = HELD_KEYS[at] == MorkHeldKey_Escape ? 0 : 1;
+        check(rows == wanted, "key %u has %zu rows, wanted %zu", (unsigned)HELD_KEYS[at], rows, wanted);
+    }
+    check(walk_key_rows(0) == 0 && walk_key_rows('Q') == 0, "a key the client does not hold has none");
+}
+
 void walk_checks(void)
 {
+    a_tap_fires_only_the_press_and_a_hold_only_the_hold_at_the_threshold();
+    a_release_past_the_threshold_before_the_next_update_fires_one_hold_not_a_tap();
+    a_repeat_down_after_the_panel_closes_starts_nothing();
+    a_focus_loss_during_a_fired_hold_clears_the_level_and_fires_nothing();
+    a_press_cancelled_under_the_panel_does_not_run_on_into_a_hold();
+    a_release_with_no_press_seen_is_ignored();
+    a_hold_then_a_tap_across_refused_sends_both_go_in_order_one_an_input(MorkWalkOutcome_Skipped);
+    a_hold_then_a_tap_across_refused_sends_both_go_in_order_one_an_input(MorkWalkOutcome_Full);
+    a_full_queue_drops_and_counts_the_new_firing();
+    a_placement_and_a_session_end_with_firings_queued_send_none_of_them();
+    each_of_the_cores_held_keys_has_exactly_one_row();
     what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next_input();
     a_newer_placement_bars_the_walk_until_it_is_published();
     a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgement_heard_while_barred();

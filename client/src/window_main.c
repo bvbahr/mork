@@ -307,7 +307,7 @@ static void init(void)
     }
     /* The world's and the actors' targets, pipelines, shaders and assets, apart from the content. */
     report_mark("scene-build", building_ns);
-    walk_init(&app.walk, app.settings.turn_rate);
+    walk_init(&app.walk, app.settings.turn_rate, app.settings.hold_ms);
     dig_script(&app.dig, &app.walk, app.options.break_every, app.options.place_every);
     /* As the headless client's: a pitch given holds over a builder's, and keys are held from once
        the player stands. */
@@ -346,7 +346,7 @@ static void draw_state(ScreenText *text, const MorkView *view)
     screen_text_line(text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
     screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
-                     app.terrain.cull.drawn_count, view->workers.out_of_pages);
+                     terrain_cull_runs(&app.terrain.cull), view->workers.out_of_pages);
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd_count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -503,27 +503,12 @@ static bool update_actors(const MorkView *view)
                                in_eyes ? &eye : nullptr);
 }
 
-/* The walk's keys, named by the core's list of the keys the client holds (MorkHeldKey), which content
-   keeps its controls clear of: every one of them once, but the one that frees the pointer
-   (FREE_POINTER_KEY). */
-static const struct {
-    MorkHeldKey code;
-    WalkKey key;
-} KEYS[] = {
-    { MorkHeldKey_W, WALK_FORWARD },      { MorkHeldKey_S, WALK_BACK },
-    { MorkHeldKey_A, WALK_LEFT },         { MorkHeldKey_D, WALK_RIGHT },
-    { MorkHeldKey_Left, WALK_TURN_LEFT }, { MorkHeldKey_Right, WALK_TURN_RIGHT },
-    { MorkHeldKey_Up, WALK_PITCH_UP },    { MorkHeldKey_Down, WALK_PITCH_DOWN },
-    { MorkHeldKey_Space, WALK_JUMP },     { MorkHeldKey_C, WALK_DESCEND },
-};
-static_assert(sizeof KEYS / sizeof KEYS[0] + 1 == MORK_HELD_KEYS,
-              "the walk and the pointer hold every key the core says the client holds");
 static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP_KEYCODE_A
                   && (int)MorkHeldKey_S == SAPP_KEYCODE_S && (int)MorkHeldKey_D == SAPP_KEYCODE_D
-                  && (int)MorkHeldKey_C == SAPP_KEYCODE_C && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE
-                  && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT
-                  && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN
-                  && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE,
+                  && (int)MorkHeldKey_C == SAPP_KEYCODE_C && (int)MorkHeldKey_F == SAPP_KEYCODE_F
+                  && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT
+                  && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP
+                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE,
               "the held keys' codes are sokol's");
 
 static void walk_event(const sapp_event *event)
@@ -532,11 +517,7 @@ static void walk_event(const sapp_event *event)
     if (!down && event->type != SAPP_EVENTTYPE_KEY_UP) {
         return;
     }
-    for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
-        if ((uint32_t)KEYS[i].code == (uint32_t)event->key_code) {
-            walk_key_event(&app.walk, KEYS[i].key, down, event->key_repeat);
-        }
-    }
+    walk_code_event(&app.walk, (uint32_t)event->key_code, down, event->key_repeat, now_ms());
 }
 
 /* The key that hands the pointer back from the world, held from content's controls as the walking
@@ -703,7 +684,7 @@ static bool play_controls(MorkCore *core, const MorkView *view)
     }
     Turn turn = app.asked_turn;
     app.asked_turn = (Turn){};
-    return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration());
+    return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration(), now_ms());
 }
 
 /* The player's part of the frame. What it costs, the core's replay of the player's steps among it, is
@@ -799,7 +780,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
         return false;
     }
     printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
-           app.settings.view.viewpoints[viewpoint].name, app.terrain.cull.drawn_count, MORK_RUN_QUADS,
+           app.settings.view.viewpoints[viewpoint].name, terrain_cull_runs(&app.terrain.cull), MORK_RUN_QUADS,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -960,7 +941,7 @@ static bool save_eyes_shot(void)
     }
     printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " builds asked, the last %" PRIu64
            " ms before, session %s\n",
-           app.terrain.cull.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
+           terrain_cull_runs(&app.terrain.cull), MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -983,6 +964,7 @@ static const char *const MODE_NAMES[MORK_MOVEMENT_MODES] = {
     [MorkMovementMode_Walk] = "walk",
     [MorkMovementMode_Fly] = "fly",
     [MorkMovementMode_FlyThrough] = "fly_through",
+    [MorkMovementMode_Climb] = "climb",
 };
 
 /* Asks the server to move the player in the mode of the devtool at `tool` in content's list, or
@@ -1108,6 +1090,10 @@ static void event(const sapp_event *event)
        panel is up; otherwise every event is the walk's. A key let go while the UI has the input
        still reaches the walk, so a key held when a screen came up does not stay held. */
     if (ui_window_event(&app.ui, event)) {
+        /* A key the panel took the press of, which this release must not count as one the walk saw. */
+        if (ui_window_holds_input(&app.ui)) {
+            walk_cancel_presses(&app.walk);
+        }
         if (event->type == SAPP_EVENTTYPE_KEY_UP) {
             walk_event(event);
         }
@@ -1360,6 +1346,11 @@ static void frame(void)
     say_mode(view);
     const MorkView *in_world = playing(view) ? view : nullptr;
     act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
+    /* The panel or a screen can take the input here with no event of the window's, as a scripted key opens
+       it: a press under it must not run on into a hold. */
+    if (ui_window_holds_input(&app.ui)) {
+        walk_cancel_presses(&app.walk);
+    }
     free_pointer_for_ui();
     watch_pointer();
 
@@ -1432,7 +1423,7 @@ static void frame(void)
     take_shots(shot);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
-    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, terrain_cull_runs(&app.terrain.cull))) {
         report_window(core, view);
     }
 }
@@ -1446,6 +1437,9 @@ static void report_walk(MorkCore *core)
         return;
     }
     fputs(text, stdout);
+    if (app.walk.firings_dropped != 0) {
+        printf("walk: %u actions dropped for a full queue\n", (unsigned)app.walk.firings_dropped);
+    }
     fflush(stdout);
 }
 

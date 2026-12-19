@@ -6,8 +6,9 @@ use std::cell::Cell;
 
 use super::*;
 use crate::build::{self, Denied};
-use crate::content::tests_support::{test_block, test_habitus, test_shared};
-use crate::world::block::AIR;
+use crate::content::tests_support::{test_block, test_habitus, test_ladder, test_shared};
+use crate::movement::MorkMovementMode;
+use crate::world::block::{AIR, Facing};
 
 const DT: f32 = 1.0 / 30.0;
 const STALE: u32 = 8;
@@ -89,6 +90,12 @@ impl Solids for Field {
             return true;
         }
         self.table.solid(self.at(voxel))
+    }
+}
+
+impl Ladders for Field {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.table.ladder(self.at(voxel))
     }
 }
 
@@ -182,7 +189,7 @@ fn actor_at(x: f32, z: f32) -> ActorState {
 }
 
 fn base(tick: u64, state: ActorState, applied_seq: u32) -> Base {
-    Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0 }
+    Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0, stalled_seq: 0 }
 }
 
 fn voxel([x, y, z]: [i32; 3]) -> VoxelPos {
@@ -1816,4 +1823,36 @@ fn another_players_edit_into_a_predicted_chunk_rejudges_pending_and_keeps_unrela
     assert!(!writes(&predictor, 1));
     assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
     assert!(writes(&predictor, 2));
+}
+
+/// A solid placed over the rung a climber stands at the top of removes the run from the world the replay reads, so
+/// the climber's jump, replayed with that placement, is a plain let-go; without it, it is the ladder's jump.
+#[test]
+fn a_jump_replayed_after_a_predicted_placement_over_its_rung_is_a_plain_let_go() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    field.edits.extend((8..10).map(|row| ([8, row, 8], test_ladder(0))));
+    field.edits.extend((8..11).map(|row| ([8, row, 9], test_block("stone"))));
+    let rules = rules(&habitus);
+    let position = MorkPosition { chunk: [0, 0, 0], offset: [4.25, 5.0 + 0.001, 4.5 - habitus.radius] };
+    let held =
+        ActorState { position, mode: MorkMovementMode::Climb, ladder: Facing::of_shape(1), ..ActorState::default() };
+    let jump = MoveInput { jump: true, ..NO_INPUT };
+    let over_the_rung = Build::Place {
+        at: voxel([8, 9, 8]),
+        block: test_block("stone"),
+        look: look_from(&held, [8, 9, 9], [8, 9, 8], 0.49),
+    };
+    let replay = |build: Option<Build>| {
+        let mut predictor = Predictor::new();
+        predictor.begin_world(8);
+        predictor.rebase(&base(S, held, 0), S, &rules, &field);
+        predictor.record(Sent { seq: 1, stamp: S + 1, input: jump, build });
+        let shown = predictor.rebase(&base(S, held, 0), S + 1, &rules, &field);
+        (predicted(shown), judgement(&predictor, 1))
+    };
+    let (kept, _) = replay(None);
+    let (removed, judged) = replay(Some(over_the_rung));
+    assert_eq!(judged, Some(Judgement::Landed), "the placement is a legal one");
+    assert!(kept.velocity[1] > 0.0, "the ladder gives its jump");
+    assert!(removed.mode == MorkMovementMode::Walk && removed.velocity[1] <= 0.0, "no run, no impulse: {removed:?}");
 }

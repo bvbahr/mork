@@ -23,7 +23,7 @@ use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram};
 use crate::session::{
-    ColumnMode, JobKind, NO_SLOT, OPEN_TOPS, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide,
+    ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
 };
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec::{self, chunk_hash};
@@ -336,7 +336,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         actor_box: ActorBox::new(),
         mesher: Mesher::new(),
         quads: Vec::with_capacity(MAX_QUADS),
-        pages: Vec::with_capacity(MAX_QUADS.div_ceil(PAGE_QUADS)),
+        pages: Vec::with_capacity(MAX_PAGES_PER_MESH),
     };
     while let Some(task) = pool.next_job() {
         // SAFETY: a job exists only while `in_flight` counts it, and the client gets the session

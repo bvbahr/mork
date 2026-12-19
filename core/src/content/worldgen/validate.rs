@@ -10,6 +10,7 @@ impl Content for WorldgenContent {
         for (role, name) in self.roles.single() {
             validate_entry_key(&format!("worldgen role {role}'s block"), name)?;
         }
+        validate_entry_key("worldgen role ladder's block", &self.roles.ladder)?;
         within("roles.walls", self.roles.walls.len(), MORK_MAX_WALLS)?;
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
         self.shape.validate().map_err(|why| format!("shape.{why}"))

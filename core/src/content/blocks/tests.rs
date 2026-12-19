@@ -3,9 +3,24 @@ use crate::content::Content;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::base;
 use crate::world::block::MORK_BLOCK_KINDS;
+use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST};
 use crate::world::light::MAX_LIGHT;
 
 type Blocks = serde_json::Map<String, serde_json::Value>;
+
+const CUBE: BlockContent =
+    BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3] };
+const LADDER: BlockContent = BlockContent { opaque: false, solid: false, shape: BlockShape::Ladder, ..CUBE };
+
+fn expanded(entries: impl IntoIterator<Item = (&'static str, BlockContent)>) -> Result<BlocksContent, String> {
+    BlocksContent::try_from(
+        entries.into_iter().map(|(name, block)| (name.to_owned(), block)).collect::<BTreeMap<_, _>>(),
+    )
+}
+
+fn cubes(names: impl IntoIterator<Item = &'static str>) -> BlocksContent {
+    expanded(names.into_iter().map(|name| (name, CUBE))).expect("cubes collide with none")
+}
 
 /// The base blocks with one more, `t:added`, which `change` makes of a clear block.
 fn with_one_more(change: impl Fn(&mut serde_json::Value)) -> Result<BlocksContent, String> {
@@ -66,12 +81,165 @@ fn the_blocks_are_counted_to_the_palette_less_air() {
 
 #[test]
 fn ids_follow_the_names_in_bytewise_order_after_air() {
-    let block = BlockContent { opaque: true, emission: 0, solid: true, colour: [0; 3] };
-    let blocks = BlocksContent {
-        blocks: ["b:z", "a:zz", "a.b:z", "a:z"].into_iter().map(|name| (name.to_owned(), block)).collect(),
-    };
+    let blocks = cubes(["b:z", "a:zz", "a.b:z", "a:z"]);
     let ids = ["a.b:z", "a:z", "a:zz", "b:z"].map(|name| blocks.id(name));
     assert_eq!(ids, [Some(1), Some(2), Some(3), Some(4)]);
     assert_eq!(blocks.id("c:none"), None);
     assert_eq!(blocks.table().kinds, 5);
+}
+
+#[test]
+fn a_ladder_is_four_blocks_one_for_each_facing_in_the_order_of_their_keys() {
+    let blocks = expanded([("t:ladder", LADDER), ("a:stone", CUBE), ("z:brick", CUBE)]).expect("expands");
+    let ranked: Vec<(&str, u8)> = blocks.in_id_order().map(|(name, block)| (name, block.shape)).collect();
+    assert_eq!(
+        ranked,
+        [
+            ("a:stone", MORK_SHAPE_CUBE),
+            ("t:ladder_nx", 4),
+            ("t:ladder_nz", 3),
+            ("t:ladder_px", 2),
+            ("t:ladder_pz", 1),
+            ("z:brick", MORK_SHAPE_CUBE),
+        ],
+        "the facings' ids do not follow their order"
+    );
+    assert_eq!(blocks.id("t:ladder"), None, "the bare entry has no id");
+    assert_eq!(blocks.table().kinds, 7);
+}
+
+#[test]
+fn every_facing_of_a_ladder_resolves_by_name_to_the_id_and_the_shape_it_has() {
+    let blocks =
+        expanded([("t:ladder", LADDER), ("t:aaa", CUBE), ("t:ladder_x", CUBE), ("u:ladder", LADDER)]).expect("expands");
+    let table = blocks.table();
+    for entry in ["t:ladder", "u:ladder"] {
+        for facing in 0..4 {
+            let id = blocks.facing_id(entry, facing).expect("a facing has an id");
+            assert_eq!(
+                table.blocks[usize::from(id)].shape,
+                MORK_SHAPE_LADDER_FIRST + u8::try_from(facing).expect("a facing")
+            );
+            assert!(table.blocks[usize::from(id)].is_ladder());
+        }
+    }
+    assert_eq!(blocks.facing_id("t:ladder", 4), None, "a ladder has four facings");
+    assert_eq!(blocks.facing_id("t:aaa", 0), None, "a cube has none");
+    let names: Vec<_> = blocks.in_id_order().map(|(name, _)| name).collect();
+    for (facing, suffix) in ["_pz", "_px", "_nz", "_nx"].into_iter().enumerate() {
+        let id = blocks.facing_id("t:ladder", facing).expect("a facing has an id");
+        assert_eq!(names[usize::from(id) - 1], format!("t:ladder{suffix}"));
+    }
+}
+
+#[test]
+fn each_facing_is_drawn_in_its_entrys_colour() {
+    let ladder = BlockContent { colour: [1, 2, 3], ..LADDER };
+    let blocks = expanded([("t:ladder", ladder)]).expect("expands");
+    assert!(blocks.in_id_order().all(|(_, block)| block.block.colour == [1, 2, 3]));
+}
+
+#[test]
+fn a_ladder_is_neither_solid_nor_opaque() {
+    let ladder = |change: fn(&mut serde_json::Value)| {
+        with(|blocks| {
+            let mut block = blocks.values().next().expect("a block").clone();
+            block["shape"] = "ladder".into();
+            block["opaque"] = false.into();
+            block["solid"] = false.into();
+            change(&mut block);
+            blocks.insert("t:ladder".to_owned(), block);
+        })
+    };
+    assert!(ladder(|_| {}).is_ok());
+    for (what, change) in [
+        ("solid", (|block| block["solid"] = true.into()) as fn(&mut serde_json::Value)),
+        ("opaque", |block| block["opaque"] = true.into()),
+    ] {
+        let refused = ladder(change).expect_err(what);
+        assert!(refused.starts_with("block t:ladder_"), "the facing is named by its key: {refused}");
+        assert!(refused.contains("neither opaque nor solid"), "{refused}");
+    }
+}
+
+#[test]
+fn a_key_that_a_ladders_facing_comes_to_have_is_refused() {
+    let refused = expanded([("t:ladder", LADDER), ("t:ladder_px", CUBE)]).expect_err("a collision");
+    assert_eq!(refused, "block t:ladder_px is both an entry and a facing of ladder t:ladder");
+    let both = expanded([("t:a", LADDER), ("t:a_px", LADDER)]).expect_err("two ladders collide");
+    assert_eq!(both, "block t:a_px is both an entry and a facing of ladder t:a");
+    assert!(expanded([("t:a_px", CUBE), ("t:a", LADDER)]).is_err(), "whichever is written first");
+    assert!(expanded([("t:ladder", LADDER), ("t:ladder_p", CUBE), ("t:ladder_pxx", CUBE)]).is_ok());
+}
+
+#[test]
+fn the_palette_counts_a_ladders_four_ids() {
+    let blocks = |ladders: usize, cubes: usize| {
+        with(|blocks| {
+            let block = blocks.values().next().expect("a block").clone();
+            let mut ladder = block.clone();
+            ladder["shape"] = "ladder".into();
+            ladder["opaque"] = false.into();
+            ladder["solid"] = false.into();
+            blocks.clear();
+            (0..ladders).for_each(|n| _ = blocks.insert(format!("t:l{n}"), ladder.clone()));
+            (0..cubes).for_each(|n| _ = blocks.insert(format!("t:c{n}"), block.clone()));
+        })
+    };
+    let most = MORK_BLOCK_KINDS - 1;
+    assert!(blocks(15, 3).is_ok(), "{most} ids");
+    assert_eq!(blocks(15, 4).map(|_| ()), Err(format!("blocks {} is outside 0..={most}", most + 1)));
+    assert!(blocks(14, 7).is_ok(), "{most} ids");
+    assert!(blocks(16, 0).is_err(), "sixteen ladders are 64 ids");
+}
+
+#[test]
+fn a_block_must_say_its_shape_and_a_shape_is_one_of_two() {
+    let written = |shape: Option<&str>| {
+        with(|blocks| {
+            let block = blocks.values().next().expect("a block").clone();
+            blocks.insert("t:shaped".to_owned(), block);
+            let block = blocks.get_mut("t:shaped").expect("inserted");
+            match shape {
+                Some(shape) => block["shape"] = shape.into(),
+                None => _ = block.as_object_mut().expect("an object").remove("shape"),
+            }
+        })
+    };
+    assert!(written(Some("cube")).is_ok());
+    assert!(written(Some("ladder")).is_err(), "the block it copies is solid");
+    assert!(written(Some("stair")).is_err());
+    assert!(written(None).is_err());
+}
+
+#[test]
+fn a_blocks_shape_is_in_the_structural_feed_and_not_the_tuning() {
+    let identity = |blocks: &BlocksContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        blocks.feed_structural(&mut structural);
+        blocks.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let ladder = identity(&expanded([("t:a", LADDER)]).expect("expands"));
+    let as_cubes = BlockContent { opaque: false, solid: false, ..CUBE };
+    let facings = ["t:a_pz", "t:a_px", "t:a_nz", "t:a_nx"].map(|name| (name, as_cubes));
+    let cubes = identity(&expanded(facings).expect("expands"));
+    assert_ne!(ladder.0, cubes.0, "the same keys, flags and colours, but not the same shape");
+    assert_eq!(ladder.1, cubes.1);
+}
+
+#[test]
+fn a_facing_is_found_only_as_a_ladders() {
+    let blocks = expanded([("t:ladder", LADDER), ("t:cube_pz", CUBE)]).expect("expands");
+    assert!(blocks.id("t:cube_pz").is_some(), "the cube has an id");
+    assert_eq!(blocks.facing_id("t:cube", 0), None, "a cube is no ladder's facing");
+    assert!(blocks.facing_id("t:ladder", 0).is_some());
+}
+
+#[test]
+fn a_ladders_key_is_held_to_the_form_before_its_facings_hide_it() {
+    for key in ["t:", ":a", "T:a", "t:a b"] {
+        let refused = expanded([(key, LADDER)]);
+        assert!(refused.is_err(), "{key} is no <content pack>:<name>");
+    }
 }

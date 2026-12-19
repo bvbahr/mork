@@ -18,8 +18,8 @@
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
-use mork_core::movement::Solids;
-use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::movement::{Ladders, Solids};
+use mork_core::world::block::{Facing, MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::coords::AREA;
 use mork_core::world::light::{ColumnTops, NO_TOP};
@@ -334,7 +334,7 @@ impl Residency {
         reach: (i32, i32),
         loads_per_tick: usize,
         load_ticks: u64,
-        table: MorkBlockTable,
+        table: &MorkBlockTable,
     ) -> Self {
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
@@ -352,7 +352,7 @@ impl Residency {
             settled: false,
             cursor: 0,
             column_cursor: 0,
-            table,
+            table: *table,
             revision: 0,
         }
     }
@@ -692,6 +692,13 @@ impl Solids for Residency {
     }
 }
 
+impl Ladders for Residency {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        // What is not held has no ladder, as it is solid.
+        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).and_then(|block| self.table.ladder(block))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,7 +743,7 @@ mod tests {
                     (1, 1),
                     loads_per_tick,
                     load_ticks,
-                    test_shared().table(),
+                    &test_shared().table(),
                 ),
                 store: ChunkStore::new(SEED, *worldgen(), test_shared().table().kinds, 4),
                 loads: Loads::new(slots),

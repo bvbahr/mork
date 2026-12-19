@@ -281,6 +281,9 @@ fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent) -> io::Result
     if !pitch_is_valid(pitch) {
         return Err(invalid("invalid mob pitch"));
     }
-    let mode = MorkMovementMode::of(u32::from_le_bytes(input.take()?)).ok_or_else(|| invalid("invalid mob mode"))?;
-    Ok(SavedMob { kind, state: ActorState { position, velocity, grounded, yaw, pitch, mode } })
+    // Climb is never saved: a restore re-enters walking, and a mob restored in Climb would walk in a mode no ladder holds.
+    let mode = MorkMovementMode::of(u32::from_le_bytes(input.take()?))
+        .filter(|mode| *mode != MorkMovementMode::Climb)
+        .ok_or_else(|| invalid("invalid mob mode"))?;
+    Ok(SavedMob { kind, state: ActorState { position, velocity, grounded, yaw, pitch, mode, ..ActorState::default() } })
 }

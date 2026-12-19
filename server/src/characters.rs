@@ -348,6 +348,7 @@ mod tests {
             yaw: 0x4000,
             pitch: 0,
             mode: MorkMovementMode::Fly,
+            ..ActorState::default()
         }
     }
 

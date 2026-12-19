@@ -9,7 +9,7 @@
 
 use serde::Deserialize;
 
-use super::block::{AIR, MorkBlockId, MorkBlockTable};
+use super::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, NO_TOP};
@@ -19,7 +19,7 @@ use crate::content::{between, within};
 /// every untouched chunk, so the handshake declines them, and a save is to record it
 /// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the value
 /// `worldgen_is_pinned_across_builds` pins.
-pub const WORLDGEN_VERSION: u32 = 2;
+pub const WORLDGEN_VERSION: u32 = 3;
 
 /// Building plots are 128 voxels (64 m) square; at most one building per plot. A chunk's plots
 /// are cached on the assumption that it touches at most four, so this is mechanism, not content.
@@ -43,6 +43,8 @@ pub struct MorkWorldgen {
     pub rock: MorkBlockId,
     /// A building's foundation and the slab of each storey.
     pub slab: MorkBlockId,
+    /// The ladder up a building's shaft, the facing a climber on it has toward +z, the shaft's wall.
+    pub ladder: MorkBlockId,
     /// The windows in a building's walls, a band of them on each storey.
     pub window: MorkBlockId,
     /// Hangs from some storeys' ceilings.
@@ -98,13 +100,16 @@ impl MorkWorldgen {
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, window, lamp, walls, wall_kinds, shape } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
             [surface, subsoil, rock, slab, window, lamp].into_iter().chain(walls[..wall_kinds].iter().copied());
         if let Some(id) = placed.find(|&id| !table.knows(id)) {
             return Err(format!("block {id} is not in the palette"));
+        }
+        if table.ladder(ladder) != Facing::of_shape(MORK_SHAPE_LADDER_FIRST) {
+            return Err(format!("block {ladder} is not a ladder facing +z"));
         }
         shape.validate().map_err(|why| format!("shape.{why}"))
     }
@@ -121,6 +126,9 @@ const SALT_TUNNEL_B: u64 = 7;
 const SALT_CAVERN: u64 = 8;
 const SALT_PLOT: u64 = 9;
 const SALT_LAMP: u64 = 10;
+
+/// How far the wall behind the roof's hatch rises above the roof: 1 m, a wall to a climber walking off the shaft.
+const ROOF_WALL_RISE: i32 = 2;
 
 /// 3D fields and their lattice cell sizes (log2, in voxels).
 const OVERHANG_SHIFT: u32 = 4;
@@ -272,15 +280,43 @@ impl Building {
         (self.min_x..self.max_x).contains(&x) && (self.min_z..self.max_z).contains(&z)
     }
 
+    /// The highest y the building puts anything at: the roof, and the wall that rises behind its hatch.
+    pub fn top(&self) -> i32 {
+        self.roof + ROOF_WALL_RISE
+    }
+
+    /// Whether the column is in the shaft's hatch, the corner away from the door.
+    fn in_hatch(&self, x: i32, z: i32) -> bool {
+        (self.max_x - 3..self.max_x - 1).contains(&x) && (self.max_z - 3..self.max_z - 1).contains(&z)
+    }
+
+    /// The shaft's ladder runs up the hatch's row along the wall at `max_z - 1`.
+    fn on_ladder_row(&self, z: i32) -> bool {
+        z == self.max_z - 2
+    }
+
+    /// Whether the column is in the wall that rises behind the hatch: the hatch's width of the `max_z` wall and the
+    /// `max_x` wall's length beside the hatch, so that a climber walking off the roof's hatch meets a wall.
+    fn in_roof_wall(&self, x: i32, z: i32) -> bool {
+        x >= self.max_x - 3 && z >= self.max_z - 3 && (x == self.max_x - 1 || z == self.max_z - 1)
+    }
+
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
     fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
-        let &MorkWorldgen { slab, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, .. } =
-            worldgen;
-        if v.y < self.base - foundation || v.y > self.roof {
+        let &MorkWorldgen {
+            slab, ladder, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, ..
+        } = worldgen;
+        if v.y < self.base - foundation || v.y > self.top() {
             return None;
         }
+        if v.y > self.roof {
+            return self.in_roof_wall(v.x, v.z).then_some(self.wall);
+        }
         let ry = v.y - self.base;
+        if ry > 0 && self.in_hatch(v.x, v.z) {
+            return Some(if self.on_ladder_row(v.z) { ladder } else { AIR });
+        }
         if ry < 0 || ry % storey == 0 {
             return Some(slab);
         }
@@ -402,7 +438,7 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
 /// The highest y anything can generate at in column (`x`, `z`).
 fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building>) -> i32 {
     let ground = surface + worldgen.shape.overhang;
-    building.map_or(ground, |b| b.roof.max(ground))
+    building.map_or(ground, |b| b.top().max(ground))
 }
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
@@ -586,11 +622,128 @@ mod tests {
         }
     }
 
-    /// A box of 64 voxels a side around the door of the first plot's building, spanning terrain,
-    /// caves and the building, hashes to one pinned value on every platform and build: the contract
-    /// of D-276Z5EFVMZJ73CIW. It hashes each block's name, never its number (D-KXNRJ3JUHPPXMNEZ), so
-    /// that a block added to content, which renumbers those after it, leaves the pin where it is
-    /// while worldgen places the same blocks.
+    /// The first building of some seed's plots that `wanted` accepts.
+    fn find_building(worldgen: &MorkWorldgen, wanted: impl Fn(&Building) -> bool) -> (u64, Building) {
+        (1..200)
+            .flat_map(|seed| (-2..2).flat_map(move |pz| (-2..2).map(move |px| (seed, px, pz))))
+            .find_map(|(seed, px, pz)| plot_building(worldgen, seed, px, pz).filter(&wanted).map(|b| (seed, b)))
+            .expect("some seed has such a building")
+    }
+
+    /// Every voxel of the shaft's column pair, from the foundation to the top, by what the building makes of it.
+    #[test]
+    fn a_shaft_runs_the_height_of_a_one_storey_building_and_of_a_tower() {
+        let worldgen = base_shared().worldgen();
+        let storey = worldgen.shape.storey;
+        for wanted in [|b: &Building| b.storeys == 1, |b: &Building| b.storeys >= 10] {
+            let (seed, b) = find_building(&worldgen, wanted);
+            let at = |x, y, z| block_at(&worldgen, seed, VoxelPos::new(x, y, z));
+            let (hatch_x, ladder_z, wall_z) = (b.max_x - 3..b.max_x - 1, b.max_z - 2, b.max_z - 1);
+            // The ladder is one unbroken run of the +z facing, from the first voxel above the ground slab to the roof.
+            for (y, x) in (b.base + 1..=b.roof).flat_map(|y| hatch_x.clone().map(move |x| (y, x))) {
+                assert_eq!(at(x, y, ladder_z), worldgen.ladder, "ladder at {x} {y}");
+                assert_eq!(at(x, y, b.max_z - 3), AIR, "hatch at {x} {y}");
+            }
+            assert_ne!(at(b.max_x - 3, b.base + 1 - 1, ladder_z), worldgen.ladder, "none in the ground slab");
+            for x in b.min_x + 1..b.max_x - 1 {
+                for z in b.min_z + 1..b.max_z - 1 {
+                    let hatch = hatch_x.contains(&x) && (b.max_z - 3..b.max_z - 1).contains(&z);
+                    for floor in 0..=b.storeys {
+                        let slab = at(x, b.base + floor * storey, z);
+                        let whole = floor == 0 || !hatch;
+                        assert_eq!(slab == worldgen.slab, whole, "slab of storey {floor} at {x} {z}");
+                    }
+                }
+            }
+            // The wall rises 1 m behind the roof's hatch and nowhere else.
+            assert_eq!(b.top(), b.roof + 2);
+            for y in b.roof + 1..=b.top() {
+                for x in hatch_x.start..b.max_x {
+                    assert_eq!(at(x, y, wall_z), b.wall, "wall at {x} {y}");
+                }
+                for z in b.max_z - 3..b.max_z {
+                    assert_eq!(at(b.max_x - 1, y, z), b.wall, "side wall at {z} {y}");
+                }
+                assert_ne!(at(b.min_x, y, b.min_z), b.wall, "the far corner stays low");
+            }
+            assert_ne!(at(b.max_x - 1, b.top() + 1, wall_z), b.wall, "the wall stops at the top");
+        }
+    }
+
+    /// What the building makes of the columns of its shaft's corner, by every path: a raised wall's column tops at
+    /// `Building::top` and a hatch column at the ground slab, in the voxel scan and in the chunks a column-top search
+    /// reads, and the chunks agree with the voxel path at the roof wall's lowest and highest voxels.
+    fn assert_shaft_corner_agrees(worldgen: &MorkWorldgen, seed: u64, b: &Building) {
+        let table = base_blocks();
+        let edge = EDGE as i32;
+        let columns: Vec<_> =
+            (b.max_x - 3..b.max_x).flat_map(|x| (b.max_z - 3..b.max_z).map(move |z| (x, z))).collect();
+        let mut scratch = air();
+        let mut generator = Generator::new();
+        for (cx, cz) in
+            columns.iter().map(|&(x, z)| (x >> SHIFT, z >> SHIFT)).collect::<std::collections::BTreeSet<_>>()
+        {
+            let tops = generator.column_tops(worldgen, seed, cx, cz, &table, &mut scratch);
+            for &(x, z) in columns.iter().filter(|&&(x, z)| (x >> SHIFT, z >> SHIFT) == (cx, cz)) {
+                let expected = if b.in_roof_wall(x, z) { b.top() } else { b.base };
+                let scan = column_top(worldgen, seed, x, z, |block| table.opaque(block));
+                let chunks = tops[column_index((x & (edge - 1)) as usize, (z & (edge - 1)) as usize)];
+                assert_eq!((scan, chunks), (expected, expected), "column tops at {x} {z}");
+            }
+        }
+        for pos in [b.roof + 1, b.top()].map(|y| VoxelPos::new(b.max_x - 1, y, b.max_z - 1).chunk()) {
+            let blocks = chunk(worldgen, seed, pos);
+            for (i, &block) in blocks.iter().enumerate() {
+                assert_eq!(block, block_at(worldgen, seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
+            }
+        }
+    }
+
+    /// A building tall enough that terrain never reaches its roof wall, so that its tops are the building's, and
+    /// that `wanted` accepts.
+    fn find_tall_building(worldgen: &MorkWorldgen, wanted: impl Fn(&Building) -> bool) -> (u64, Building) {
+        let reach = worldgen.shape.overhang;
+        (1..400)
+            .flat_map(|seed| (-2..2).flat_map(move |pz| (-2..2).map(move |px| (seed, px, pz))))
+            .find_map(|(seed, px, pz)| {
+                let b = plot_building(worldgen, seed, px, pz)?;
+                let clear = (b.max_x - 3..b.max_x)
+                    .flat_map(|x| (b.max_z - 3..b.max_z).map(move |z| (x, z)))
+                    .all(|(x, z)| surface_height(seed, x, z) + reach < b.roof);
+                (clear && wanted(&b)).then_some((seed, b))
+            })
+            .expect("some seed has such a tall building")
+    }
+
+    #[test]
+    fn a_raised_roof_wall_agrees_across_an_x_chunk_edge() {
+        let worldgen = base_shared().worldgen();
+        let (seed, b) = find_tall_building(&worldgen, |b| (b.max_x - 3) >> SHIFT != (b.max_x - 1) >> SHIFT);
+        assert_shaft_corner_agrees(&worldgen, seed, &b);
+    }
+
+    #[test]
+    fn a_raised_roof_wall_agrees_across_a_z_chunk_edge() {
+        let worldgen = base_shared().worldgen();
+        let (seed, b) = find_tall_building(&worldgen, |b| (b.max_z - 3) >> SHIFT != (b.max_z - 1) >> SHIFT);
+        assert_shaft_corner_agrees(&worldgen, seed, &b);
+    }
+
+    /// The roof's slab is the top voxel of its chunk, so the wall that rises 1 m behind its hatch is wholly in the
+    /// chunk above, which a bound at the roof would leave unread.
+    #[test]
+    fn a_raised_roof_wall_agrees_when_the_roof_is_under_a_chunk_edge() {
+        let worldgen = base_shared().worldgen();
+        let (seed, b) = find_tall_building(&worldgen, |b| (b.roof + 1) % EDGE as i32 == 0);
+        assert_ne!(b.roof >> SHIFT, b.top() >> SHIFT);
+        assert_shaft_corner_agrees(&worldgen, seed, &b);
+    }
+
+    /// Boxes of 64 voxels a side, one around the door of the first plot's building and one around the top of its
+    /// shaft, span terrain, caves and the building, and each hashes to one pinned value on every platform and
+    /// build: the contract of D-276Z5EFVMZJ73CIW. It hashes each block's name, never its number
+    /// (D-KXNRJ3JUHPPXMNEZ), so that a block added to content, which renumbers those after it, leaves the pin where
+    /// it is while worldgen places the same blocks.
     #[test]
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
@@ -598,31 +751,41 @@ mod tests {
         let world_content = base_shared();
         let worldgen = world_content.worldgen();
         let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
-        let door = VoxelPos::new((building.min_x + building.max_x) / 2, building.base + 1, building.min_z);
-        // The box's low corner is on chunk edges, less than a chunk from the door's place in the middle.
-        let base = VoxelPos::new(door.x - SIDE / 2, door.y - SIDE / 2, door.z - SIDE / 2).chunk().voxel(0);
-        let mut generator = Generator::new();
-        let mut out = air();
-        let mut world = vec![AIR; (SIDE * SIDE * SIDE) as usize];
-        let n = SIDE / EDGE as i32;
-        for cz in 0..n {
-            for cy in 0..n {
-                for cx in 0..n {
-                    let pos =
-                        VoxelPos::new(base.x + cx * EDGE as i32, base.y + cy * EDGE as i32, base.z + cz * EDGE as i32)
-                            .chunk();
-                    generator.generate_chunk(&worldgen, seed, pos, &mut out);
-                    for (i, &block) in out.iter().enumerate() {
-                        let v = pos.voxel(i);
-                        let (x, y, z) = (v.x - base.x, v.y - base.y, v.z - base.z);
-                        world[(x + SIDE * (z + SIDE * y)) as usize] = block;
+        let digest = |centre: VoxelPos| {
+            // The box's low corner is on chunk edges, less than a chunk from the centre.
+            let base = VoxelPos::new(centre.x - SIDE / 2, centre.y - SIDE / 2, centre.z - SIDE / 2).chunk().voxel(0);
+            let mut generator = Generator::new();
+            let mut out = air();
+            let mut world = vec![AIR; (SIDE * SIDE * SIDE) as usize];
+            let n = SIDE / EDGE as i32;
+            for cz in 0..n {
+                for cy in 0..n {
+                    for cx in 0..n {
+                        let pos = VoxelPos::new(
+                            base.x + cx * EDGE as i32,
+                            base.y + cy * EDGE as i32,
+                            base.z + cz * EDGE as i32,
+                        )
+                        .chunk();
+                        generator.generate_chunk(&worldgen, seed, pos, &mut out);
+                        for (i, &block) in out.iter().enumerate() {
+                            let v = pos.voxel(i);
+                            let (x, y, z) = (v.x - base.x, v.y - base.y, v.z - base.z);
+                            world[(x + SIDE * (z + SIDE * y)) as usize] = block;
+                        }
                     }
                 }
             }
-        }
-        // Each name and a NUL after it, so that no two lists of names run together alike.
-        let by_id = world_content.names();
-        let bytes = world.iter().flat_map(|&block| by_id[usize::from(block)].bytes().chain([0]));
-        assert_eq!((WORLDGEN_VERSION, bytes.fold(OFFSET_BASIS, fnv1a_step)), (2, 12_492_253_861_653_831_957));
+            // Each name and a NUL after it, so that no two lists of names run together alike.
+            let by_id = world_content.names();
+            let bytes = world.iter().flat_map(|&block| by_id[usize::from(block)].bytes().chain([0]));
+            bytes.fold(OFFSET_BASIS, fnv1a_step)
+        };
+        let door = VoxelPos::new((building.min_x + building.max_x) / 2, building.base + 1, building.min_z);
+        let shaft_top = VoxelPos::new(building.max_x - 3, building.roof, building.max_z - 3);
+        assert_eq!(
+            (WORLDGEN_VERSION, digest(door), digest(shaft_top)),
+            (3, 12_492_253_861_653_831_957, 3_529_017_126_671_395_146)
+        );
     }
 }

@@ -21,14 +21,19 @@ const FACING_Z: u16 = 0;
 const FACING_X: u16 = 1 << 14;
 const FACING_NEG_X: u16 = 3 << 14;
 
-/// What the player at `seat` does in the next tick: walks along `yaw`, or stands still with `None`.
+/// What the player at `seat` does in the next tick: walks along `yaw` at `forward`, or stands still with 0.
 pub(super) fn drive(arena: &Arena, seat: usize, yaw: u16, forward: i8, build: Option<Build>) {
+    send(arena, seat, MoveInput { forward, yaw, ..MoveInput::default() }, build);
+}
+
+/// What the player at `seat` does in the next tick, whole: the keys and the actions of `input`.
+pub(super) fn send(arena: &Arena, seat: usize, input: MoveInput, build: Option<Build>) {
     let tick = arena.tick + 1;
     let input = Input {
         seq: u32::try_from(tick).expect("few ticks"),
         placement: 0,
         tick,
-        input: MoveInput { forward, yaw, ..MoveInput::default() },
+        input,
         hand: None,
         build,
         mode: None,

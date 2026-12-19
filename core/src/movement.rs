@@ -14,11 +14,15 @@
 //! or flying through blocks, with none and with nothing to stop it. The modes are mechanisms any
 //! game's kinds may have (D-3POLEMZNRYHNLS6C), named for what they do; which kinds have them is
 //! content (`MorkHabitus::flight`, `MorkHabitus::fly_through`), and whether an actor takes one is the
-//! server's to grant. Every mode but flying through blocks collides through the one box.
+//! server's to grant. Every mode but flying through blocks collides through the one box. Climbing is
+//! entered and left by the step itself (`climb`).
 
 use crate::actors::position::MorkPosition;
 use crate::content::{MorkFlight, MorkHabitus, STEP_REACH_CHUNKS};
+use crate::world::block::Facing;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
+
+mod climb;
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
@@ -49,6 +53,15 @@ pub trait Solids {
     fn solid(&self, voxel: [i32; 3]) -> bool;
 }
 
+/// Where the voxels around an actor are ladders. A trait of its own, so that what probes the world with `Solids`
+/// alone (navigation's graph) never sees a ladder: only `Collider::fall` reads this, and only `step` calls that.
+/// Each `Solids` that `step` is given implements it explicitly, as a world with no ladders does by answering none.
+pub trait Ladders {
+    /// The facing of the ladder at world voxel coordinates, if one is there. What is not held answers none, as
+    /// `Solids::solid` answers it as solid and so keeps an actor out of it.
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing>;
+}
+
 /// How an actor moves. The values are the wire's and the C API's, so a mode is appended, never
 /// renumbered.
 #[repr(u32)]
@@ -63,6 +76,9 @@ pub enum MorkMovementMode {
     /// With no gravity, as flight, at the kind's fly-through speeds, and no box test: the actor passes
     /// through solid voxels, held only to the world's heights.
     FlyThrough = 2,
+    /// Held to a ladder's run and moved along it. The step enters and leaves it by what the body does, never
+    /// by a mode asked for, so that a replay, which applies no mode asks, predicts it.
+    Climb = 3,
 }
 
 /// How many movement modes there are: a table with an entry for each mode has this many, indexed by
@@ -71,8 +87,8 @@ pub const MOVEMENT_MODES: usize = MorkMovementMode::all().len();
 
 impl MorkMovementMode {
     /// Every mode, by its value.
-    pub const fn all() -> [Self; 3] {
-        [Self::Walk, Self::Fly, Self::FlyThrough]
+    pub const fn all() -> [Self; 4] {
+        [Self::Walk, Self::Fly, Self::FlyThrough, Self::Climb]
     }
 
     /// The mode of a value; `None` for a value no mode has.
@@ -93,6 +109,8 @@ pub enum MorkModeAdmission {
     /// The player's kind has no such movement (its habitus has no `flight` for flying, no `fly_through`
     /// for flying through blocks).
     KindCannot = 2,
+    /// The mode is entered by movement and never asked for (`Climb`), so an ask for it is denied.
+    ByMovement = 3,
 }
 
 /// How many admissions there are: a table with an entry for each has this many, indexed by the
@@ -101,8 +119,8 @@ pub const MODE_ADMISSIONS: usize = MorkModeAdmission::all().len();
 
 impl MorkModeAdmission {
     /// Every admission, by its value.
-    pub const fn all() -> [Self; 3] {
-        [Self::Admitted, Self::NotGranted, Self::KindCannot]
+    pub const fn all() -> [Self; 4] {
+        [Self::Admitted, Self::NotGranted, Self::KindCannot, Self::ByMovement]
     }
 
     /// The admission of a value; `None` for a value no admission has.
@@ -125,6 +143,20 @@ pub struct ActorState {
     pub pitch: i16,
     /// How it moves; the step keeps it, and only the server changes it.
     pub mode: MorkMovementMode,
+    /// Whether a grab of a ladder is waiting for one in reach: it tries again each tick the grab's key is held.
+    pub grab_pending: bool,
+    /// The facing of the ladder the actor holds, in the `Climb` mode and only there.
+    pub ladder: Option<Facing>,
+}
+
+impl ActorState {
+    /// The state as a placement leaves it: not holding a ladder, nor waiting to take hold of one, so that a
+    /// player put somewhere by the server never climbs on from where it was.
+    #[must_use]
+    pub fn unattached(self) -> Self {
+        let mode = if self.mode == MorkMovementMode::Climb { MorkMovementMode::Walk } else { self.mode };
+        Self { mode, grab_pending: false, ladder: None, ..self }
+    }
 }
 
 /// What an actor wants for one tick; the same for a player's keys and a mob's brain.
@@ -143,6 +175,39 @@ pub struct MoveInput {
     pub jump: bool,
     /// A sink while flying; nothing while walking.
     pub descend: bool,
+    /// What the actor does with a ladder on this tick alone, once.
+    pub action: Action,
+    /// Whether the key that grabs is held: a grab that found no ladder waits for one while it is.
+    pub grabbing: bool,
+}
+
+impl MoveInput {
+    /// No key held, facing 0 and level, for the constants of tests and the intent of a player not yet heard from. A
+    /// function and not a constant, so that no header names the type.
+    pub const fn neutral() -> Self {
+        Self {
+            forward: 0,
+            strafe: 0,
+            yaw: 0,
+            pitch: 0,
+            jump: false,
+            descend: false,
+            action: Action::None,
+            grabbing: false,
+        }
+    }
+}
+
+/// What an actor does with a ladder at one tick, which no input repeats: a client's press and hold of one key, each
+/// resolved to the action it fires.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Action {
+    #[default]
+    None,
+    /// Takes hold of the ladder looked at.
+    Grab,
+    /// Lets go of the ladder held, and gives up a grab that waits.
+    LetGo,
 }
 
 /// An axis index into a position or a velocity.
@@ -206,8 +271,8 @@ impl<S: Solids> Collider<'_, S> {
         floor_layer(low + SKIN)..=floor_layer(high - SKIN)
     }
 
-    /// Whether the layer `layer` along `axis` holds a solid voxel inside the box at `position`.
-    fn blocked_at(&self, position: [f32; 3], axis: usize, layer: i32) -> bool {
+    /// Whether the layer `layer` along `axis` holds a voxel `is` accepts inside the box at `position`.
+    fn any_in_layer(&self, position: [f32; 3], axis: usize, layer: i32, is: impl Fn([i32; 3]) -> bool) -> bool {
         let [a, b] = other_axes(axis);
         let span = |axis: usize| {
             let (below, above) = self.reach(axis);
@@ -219,9 +284,14 @@ impl<S: Solids> Collider<'_, S> {
                 voxel[axis] = layer;
                 voxel[a] = first;
                 voxel[b] = second;
-                self.solids.solid(std::array::from_fn(|i| self.origin[i].wrapping_add(voxel[i])))
+                is(std::array::from_fn(|i| self.origin[i].wrapping_add(voxel[i])))
             })
         })
+    }
+
+    /// Whether the layer `layer` along `axis` holds a solid voxel inside the box at `position`.
+    fn blocked_at(&self, position: [f32; 3], axis: usize, layer: i32) -> bool {
+        self.any_in_layer(position, axis, layer, |voxel| self.solids.solid(voxel))
     }
 
     /// Whether the box at `position` overlaps any solid voxel.
@@ -234,6 +304,17 @@ impl<S: Solids> Collider<'_, S> {
     /// Moves along `axis` by `delta` metres from `position`, stopping at the first solid face;
     /// whether it was stopped.
     pub fn slide(&self, position: &mut [f32; 3], axis: usize, delta: f32) -> bool {
+        self.slide_stopped_by(position, axis, delta, |at, layer| self.blocked_at(at, axis, layer))
+    }
+
+    /// `slide`, stopped at the first layer `blocked` says holds the box at the position it is asked at.
+    fn slide_stopped_by(
+        &self,
+        position: &mut [f32; 3],
+        axis: usize,
+        delta: f32,
+        blocked: impl Fn([f32; 3], i32) -> bool,
+    ) -> bool {
         if delta == 0.0 {
             return false;
         }
@@ -244,7 +325,7 @@ impl<S: Solids> Collider<'_, S> {
             let first = floor_layer(lead - SKIN) + 1;
             let last = floor_layer(lead + delta - SKIN);
             for layer in first..=last {
-                if self.blocked_at(*position, axis, layer) {
+                if blocked(*position, layer) {
                     position[axis] = layer_start(layer) - above - SKIN;
                     return true;
                 }
@@ -254,7 +335,7 @@ impl<S: Solids> Collider<'_, S> {
             let first = floor_layer(lead + SKIN) - 1;
             let last = floor_layer(lead + delta + SKIN);
             for layer in (last..=first).rev() {
-                if self.blocked_at(*position, axis, layer) {
+                if blocked(*position, layer) {
                     position[axis] = layer_start(layer + 1) + below + SKIN;
                     return true;
                 }
@@ -282,6 +363,26 @@ impl<S: Solids> Collider<'_, S> {
             }
         }
         true
+    }
+}
+
+impl<S: Solids + Ladders> Collider<'_, S> {
+    /// Whether the voxel is the top of a run of ladder: a ladder with none of its facing above it.
+    fn is_run_top(&self, voxel: [i32; 3]) -> bool {
+        let facing = self.solids.ladder(voxel);
+        let above = [voxel[X], voxel[Y].wrapping_add(1), voxel[Z]];
+        facing.is_some() && self.solids.ladder(above) != facing
+    }
+
+    /// `slide` along y, where a run's top also bears a box coming down onto it, as ground does. Nothing else
+    /// stops at a ladder: a rise and the walks pass through it, and so do the graph's probes, which never call
+    /// this. A layer is reached only when the box's feet are within a skin of its top face or above it, so a box
+    /// that is already past the top is not caught by it from below.
+    pub fn fall(&self, position: &mut [f32; 3], delta: f32) -> bool {
+        self.slide_stopped_by(position, Y, delta, |at, layer| {
+            self.blocked_at(at, Y, layer)
+                || (delta < 0.0 && self.any_in_layer(at, Y, layer, |voxel| self.is_run_top(voxel)))
+        })
     }
 }
 
@@ -430,21 +531,25 @@ pub fn duration_ticks(seconds: f32, tick_hz: u32) -> u64 {
 
 /// The mode an actor of `habitus` in `state`, asking for the mode `asked`, steps in this tick: the one
 /// it asked for, except that an actor flying through blocks whose box overlaps a solid voxel stays in
-/// that mode until the box is clear, as no other mode can move it out of the blocks it is in. Entering
-/// a mode, and leaving fly-through outside blocks, take effect at once. A kind with no fly-through
-/// part is never held, as it never flies through blocks.
+/// that mode until the box is clear, as no other mode can move it out of the blocks it is in, and an
+/// actor climbing stays in that mode while walking is asked, as the step alone lets go of a ladder; only
+/// a flight asked for takes it off. Entering a mode, and leaving fly-through outside blocks, take effect
+/// at once. A kind with no fly-through part is never held, as it never flies through blocks. `asked` is
+/// an admitted ask, so never `Climb`: the server denies that ask (`MorkModeAdmission::ByMovement`).
 pub fn stepping_mode<S: Solids>(
     habitus: &MorkHabitus,
     state: &ActorState,
     asked: MorkMovementMode,
     solids: &S,
 ) -> MorkMovementMode {
-    let leaving = state.mode == MorkMovementMode::FlyThrough && asked != state.mode;
-    if leaving && habitus.fly_through().is_some() && overlaps_solid(habitus, &state.position, solids) {
-        state.mode
-    } else {
-        asked
-    }
+    let held = match state.mode {
+        MorkMovementMode::FlyThrough => {
+            asked != state.mode && habitus.fly_through().is_some() && overlaps_solid(habitus, &state.position, solids)
+        }
+        MorkMovementMode::Climb => asked == MorkMovementMode::Walk,
+        MorkMovementMode::Walk | MorkMovementMode::Fly => false,
+    };
+    if held { state.mode } else { asked }
 }
 
 /// Whether the box of an actor of `habitus` at `position` overlaps a solid voxel of `solids`: the
@@ -453,12 +558,22 @@ pub fn overlaps_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition,
     Collider::of(habitus, position.chunk, solids).overlaps(position.offset)
 }
 
-/// Whether an actor of `habitus` at `position` stands on something: the box's lowest face rests on a solid voxel,
-/// as a step's fall would find it, so that an actor placed there needs no tick to land. The probe falls a few
-/// skins, enough to cross the layer boundary a box standing on a face is a skin above.
-pub fn rests_on_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition, solids: &S) -> bool {
+/// Whether an actor of `habitus` at `position` stands on something: the box's lowest face rests on a solid voxel
+/// or a ladder's top, as a step's fall would find it, so that an actor placed there needs no tick to land. The
+/// probe falls a few skins, enough to cross the layer boundary a box standing on a face is a skin above. Its
+/// one caller places actors, which `step` then moves: it reads what `step` does, ladders included, unlike the
+/// graph's solid-only probes.
+pub fn rests_on<S: Solids + Ladders>(habitus: &MorkHabitus, position: &MorkPosition, solids: &S) -> bool {
     let mut offset = position.offset;
-    Collider::of(habitus, position.chunk, solids).slide(&mut offset, Y, -3.0 * SKIN)
+    Collider::of(habitus, position.chunk, solids).fall(&mut offset, -3.0 * SKIN)
+}
+
+/// The facing of the ladder an actor of `habitus` told as `state` climbs, as one who is told only that it climbs
+/// reads it from `solids`: none for an actor that does not climb, and none where no run within its reach holds it,
+/// as where the chunk is not held. The wire tells the mode and not the ladder, which only the climber's own step
+/// keeps.
+pub fn ladder_seen<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, solids: &S) -> Option<Facing> {
+    climb::seen(habitus, state, solids)
 }
 
 /// The lowest and highest offset in the chunk at height `chunk_y` an actor of `height` may stand at
@@ -491,9 +606,7 @@ fn pass_through(habitus: &MorkHabitus, part: &MorkFlight, dt: f32, state: &Actor
 /// speed it cannot use.
 fn placed(state: &ActorState, input: MoveInput, offset: [f32; 3], velocity: [f32; 3], grounded: bool) -> ActorState {
     match (MorkPosition { chunk: state.position.chunk, offset }).moved([0.0; 3]) {
-        Some(position) => {
-            ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, mode: state.mode }
-        }
+        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state },
         None => ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state },
     }
 }
@@ -504,11 +617,26 @@ fn placed(state: &ActorState, input: MoveInput, offset: [f32; 3], velocity: [f32
 /// kind that has it. An actor that cannot be placed (a position outside the world's numbers) stays
 /// where it is.
 #[must_use]
-pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
+pub fn step<S: Solids + Ladders>(
+    habitus: &MorkHabitus,
+    dt: f32,
+    state: &ActorState,
+    input: MoveInput,
+    solids: &S,
+) -> ActorState {
+    let collider = Collider::of(habitus, state.position.chunk, solids);
+    let entered = climb::enter(habitus, dt, &collider, state, input);
+    let mut state = entered.state;
+    if state.mode == MorkMovementMode::Climb {
+        match climb::hold(habitus, dt, &entered, input, &collider) {
+            climb::Outcome::Climbing(next) => return next,
+            climb::Outcome::Released(next) => state = next,
+        }
+    }
+    let state = &state;
     if let Some(part) = habitus.fly_through().filter(|_| state.mode == MorkMovementMode::FlyThrough) {
         return pass_through(habitus, part, dt, state, input);
     }
-    let collider = Collider::of(habitus, state.position.chunk, solids);
     let flight = habitus.flight().filter(|_| state.mode == MorkMovementMode::Fly);
     let (mut velocity, step_height) = match flight {
         // A flier rises over a ledge rather than step onto it.
@@ -522,7 +650,7 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
             velocity[axis] = 0.0;
         }
     }
-    let stopped = collider.slide(&mut position, Y, velocity[Y] * dt);
+    let stopped = collider.fall(&mut position, velocity[Y] * dt);
     // A flier hangs where nothing holds it, so standing on the ground is a walker's alone; a flier
     // that is on the floor at one tick and not the next, as it stops sinking, would flicker.
     let grounded = flight.is_none() && stopped && velocity[Y] <= 0.0;
@@ -682,13 +810,29 @@ pub fn stand(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::MorkClimbing;
     use crate::content::tests_support::{base_blocks, base_habitus, base_shared};
-    use crate::world::block::MorkBlockTable;
+    use crate::world::block::{MORK_SHAPE_LADDER_FIRST, MorkBlockTable};
     use crate::world::coords::VoxelPos;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
     use crate::world::worldgen::{Building, MorkShape, MorkWorldgen, block_at, plot_building};
 
-    const DT: f32 = 1.0 / 30.0;
+    pub(super) const DT: f32 = 1.0 / 30.0;
+
+    #[test]
+    fn a_placement_leaves_no_hold_of_a_ladder_nor_a_grab_waiting() {
+        let held = ActorState {
+            mode: MorkMovementMode::Climb,
+            grab_pending: true,
+            ladder: Some(Facing::of_shape(1).unwrap()),
+            ..standing_at(4.0, 4.0)
+        };
+        let placed = held.unattached();
+        assert_eq!((placed.mode, placed.grab_pending, placed.ladder), (MorkMovementMode::Walk, false, None));
+        let flying = ActorState { mode: MorkMovementMode::Fly, grab_pending: true, ..held };
+        assert_eq!(flying.unattached().mode, MorkMovementMode::Fly, "only a ladder's mode is taken back");
+        assert_eq!(placed.position, held.position);
+    }
 
     #[test]
     fn a_step_is_the_tick_rates_share_of_a_second_and_a_rate_out_of_bounds_the_nearest_there_is() {
@@ -699,8 +843,10 @@ mod tests {
 
     /// Voxels given as boxes of solid, in world voxel coordinates, inside chunk (0, 0, 0)'s frame
     /// and beyond: a floor, and whatever a test builds on it.
-    struct Scene {
-        solid: Vec<([i32; 3], [i32; 3])>,
+    pub(super) struct Scene {
+        pub(super) solid: Vec<([i32; 3], [i32; 3])>,
+        /// Ladder voxels, each facing +z.
+        pub(super) ladders: Vec<[i32; 3]>,
     }
 
     impl Solids for Scene {
@@ -709,30 +855,36 @@ mod tests {
         }
     }
 
-    /// A floor whose top face is at world y = 4 m (voxel layers below 8), wide enough for any test.
-    fn floor() -> Scene {
-        Scene { solid: vec![([-64, -64, -64], [64, 7, 64])] }
+    impl Ladders for Scene {
+        fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+            self.ladders.contains(&voxel).then(|| Facing::of_shape(MORK_SHAPE_LADDER_FIRST)).flatten()
+        }
     }
 
-    fn habitus() -> MorkHabitus {
+    /// A floor whose top face is at world y = 4 m (voxel layers below 8), wide enough for any test.
+    pub(super) fn floor() -> Scene {
+        Scene { solid: vec![([-64, -64, -64], [64, 7, 64])], ladders: Vec::new() }
+    }
+
+    pub(super) fn habitus() -> MorkHabitus {
         crate::content::tests_support::test_habitus()
     }
 
-    const FLOOR_Y: f32 = 4.0;
+    pub(super) const FLOOR_Y: f32 = 4.0;
 
-    fn standing_at(x: f32, z: f32) -> ActorState {
+    pub(super) fn standing_at(x: f32, z: f32) -> ActorState {
         let position =
             MorkPosition { chunk: [0, 0, 0], offset: [x, 0.0, z] }.moved([0.0, FLOOR_Y + SKIN, 0.0]).expect("a place");
         ActorState { position, grounded: true, ..ActorState::default() }
     }
 
-    fn run(scene: &impl Solids, state: ActorState, input: MoveInput, ticks: u32) -> ActorState {
+    pub(super) fn run(scene: &(impl Solids + Ladders), state: ActorState, input: MoveInput, ticks: u32) -> ActorState {
         run_as(&habitus(), scene, state, input, ticks)
     }
 
-    fn run_as(
+    pub(super) fn run_as(
         habitus: &MorkHabitus,
-        scene: &impl Solids,
+        scene: &(impl Solids + Ladders),
         mut state: ActorState,
         input: MoveInput,
         ticks: u32,
@@ -743,11 +895,11 @@ mod tests {
         state
     }
 
-    fn metres(state: &ActorState) -> [f32; 3] {
+    pub(super) fn metres(state: &ActorState) -> [f32; 3] {
         MorkPosition::default().to(&state.position)
     }
 
-    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+    pub(super) const FORWARD: MoveInput = MoveInput { forward: 127, ..MoveInput::neutral() };
 
     #[test]
     fn an_actor_on_the_floor_stays_on_it() {
@@ -821,7 +973,7 @@ mod tests {
 
     #[test]
     fn an_actor_stood_over_nothing_stands_nowhere() {
-        let nothing = Scene { solid: Vec::new() };
+        let nothing = Scene { solid: Vec::new(), ladders: Vec::new() };
         assert_eq!(stand(&habitus(), 4, 4, top_of(&nothing), solid_of(&nothing)), None);
     }
 
@@ -1047,15 +1199,20 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_rests_on_a_solid_voxel_only_where_the_step_would_find_it_standing() {
-        let (habitus, scene) = (habitus(), floor());
-        assert!(rests_on_solid(&habitus, &standing_at(4.0, 4.0).position, &scene), "on the floor");
+    fn an_actor_rests_on_a_solid_voxel_or_a_runs_top_only_where_the_step_would_find_it_standing() {
+        let (habitus, scene) = (habitus(), floor_with_ladder(8..=9));
+        let on_top = standing_at(4.25, 4.25).position.moved([0.0, 1.0, 0.0]).expect("a place");
+        assert!(rests_on(&habitus, &on_top, &scene), "on a run's top face, 5 m up");
+        let inside_run = standing_at(4.25, 4.25).position.moved([0.0, 0.5, 0.0]).expect("a place");
+        assert!(!rests_on(&habitus, &inside_run, &scene), "not inside the run, under its top");
+        let scene = floor();
+        assert!(rests_on(&habitus, &standing_at(4.0, 4.0).position, &scene), "on the floor");
         let hovering = standing_at(4.0, 4.0).position.moved([0.0, 0.25, 0.0]).expect("a place");
-        assert!(!rests_on_solid(&habitus, &hovering, &scene), "a quarter metre over it");
+        assert!(!rests_on(&habitus, &hovering, &scene), "a quarter metre over it");
         let over_the_edge = standing_at(80.0, 4.0).position;
-        assert!(!rests_on_solid(&habitus, &over_the_edge, &scene), "past the floor's edge");
+        assert!(!rests_on(&habitus, &over_the_edge, &scene), "past the floor's edge");
         let landed = run(&scene, ActorState { position: hovering, ..ActorState::default() }, MoveInput::default(), 30);
-        assert!(landed.grounded && rests_on_solid(&habitus, &landed.position, &scene), "where a step lands it");
+        assert!(landed.grounded && rests_on(&habitus, &landed.position, &scene), "where a step lands it");
     }
 
     #[test]
@@ -1076,9 +1233,142 @@ mod tests {
         assert!((metres(&state)[Y] + 9.5 - SKIN).abs() < 1e-3, "landed on the floor at -9.5 m");
     }
 
+    /// The floor, and ladder voxels facing +z at `layers`, in voxel column (8, 8): x and z from 4 m to 4.5 m.
+    fn floor_with_ladder(layers: impl IntoIterator<Item = i32>) -> Scene {
+        Scene { ladders: layers.into_iter().map(|layer| [8, layer, 8]).collect(), ..floor() }
+    }
+
+    /// A body of `habitus` let go with its feet `feet` metres above the floor's face, centred at `x`, `z`.
+    fn dropped_at(x: f32, z: f32, feet: f32) -> ActorState {
+        let state = standing_at(x, z);
+        ActorState { position: state.position.moved([0.0, feet, 0.0]).expect("a place"), grounded: false, ..state }
+    }
+
+    #[test]
+    fn a_body_dropped_onto_a_runs_top_lands_and_stands_on_it() {
+        // Three voxels of ladder, 4 m to 5.5 m: the top face is at 5.5 m.
+        let scene = floor_with_ladder(8..=10);
+        let landed = run(&scene, dropped_at(4.25, 4.25, 3.0), MoveInput::default(), 60);
+        assert!(landed.grounded, "it stands");
+        assert!((metres(&landed)[Y] - (5.5 + SKIN)).abs() < 1e-4, "on the top face: {}", metres(&landed)[Y]);
+        let stood = run(&scene, landed, MoveInput::default(), 30);
+        assert_eq!(stood.position, landed.position, "and stays");
+    }
+
+    #[test]
+    fn a_body_walks_over_a_runs_top_and_is_not_lifted_onto_it() {
+        // A body on the floor walks through the ladder's lower voxels, as it does through air.
+        let scene = floor_with_ladder(8..=10);
+        let walked = run(&scene, standing_at(4.25, 2.0), FORWARD, 60);
+        assert!(metres(&walked)[Z] > 5.0, "through the ladder's column: {}", metres(&walked)[Z]);
+        assert!((metres(&walked)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-4, "on the floor still");
+    }
+
+    #[test]
+    fn a_body_walks_from_a_platform_onto_a_flush_runs_top_and_across_it() {
+        // A platform to x = 4 m, a voxel above the floor, and the tops of single ladder voxels flush with it from
+        // there on, three across in z: past x = 4.3 m no solid is under the box, and only the ladder holds it.
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, -64], [7, 8, 64]));
+        scene.ladders = (8..=13).flat_map(|x| (7..=9).map(move |z| [x, 8, z])).collect();
+        let habitus = habitus();
+        let east = MoveInput { yaw: 16_384, ..FORWARD };
+        let mut state = standing_at(2.0, 4.25);
+        state.position = state.position.moved([0.0, 0.5, 0.0]).expect("a place");
+        let height = metres(&state)[Y];
+        let mut held_by_ladder_only = 0;
+        for _ in 0..30 {
+            state = step(&habitus, DT, &state, east, &scene);
+            let mut probe = state.position.offset;
+            let on_solid = Collider::of(&habitus, state.position.chunk, &scene).slide(&mut probe, Y, -3.0 * SKIN);
+            held_by_ladder_only += u32::from(!on_solid);
+            assert!(state.grounded, "grounded at x = {}", metres(&state)[X]);
+            assert!((metres(&state)[Y] - height).abs() < 1e-5, "at one height");
+        }
+        assert!(held_by_ladder_only > 0 && metres(&state)[X] > 4.5, "it crossed on the ladder alone");
+    }
+
+    #[test]
+    fn a_body_below_a_runs_top_falls_through_the_ladder_to_the_ground() {
+        let scene = floor_with_ladder(8..=10);
+        // Its feet are inside the top voxel, under the top face: the voxel is no floor to it.
+        let inside = run(&scene, dropped_at(4.25, 4.25, 1.2), MoveInput::default(), 60);
+        assert!(inside.grounded && (metres(&inside)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-4, "{}", metres(&inside)[Y]);
+        // A voxel with another of its run above it is no floor either, even to a body that stands inside it.
+        let lower = floor_with_ladder([8, 9]);
+        let through = run(&lower, dropped_at(4.25, 4.25, 0.2), MoveInput::default(), 60);
+        assert!((metres(&through)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-4, "{}", metres(&through)[Y]);
+        let onto = run(&lower, dropped_at(4.25, 4.25, 2.0), MoveInput::default(), 60);
+        assert!((metres(&onto)[Y] - (5.0 + SKIN)).abs() < 1e-4, "while from above the run bears at its top face");
+        // A voxel with a gap above it is a run of its own.
+        let apart = floor_with_ladder([8, 10]);
+        let first = run(&apart, dropped_at(4.25, 4.25, 0.6), MoveInput::default(), 60);
+        assert!((metres(&first)[Y] - (4.5 + SKIN)).abs() < 1e-4, "the lower run's top: {}", metres(&first)[Y]);
+    }
+
+    #[test]
+    fn a_jump_rises_through_a_top_from_below_and_comes_down_on_it() {
+        // One voxel of ladder, 0.5 m up from the floor: its top face at 4.5 m, within the jump's rise.
+        let scene = floor_with_ladder([8]);
+        let jump = MoveInput { jump: true, ..MoveInput::default() };
+        let mut state = run(&scene, standing_at(4.25, 4.25), jump, 1);
+        let mut highest = metres(&state)[Y];
+        for _ in 0..90 {
+            state = step(&habitus(), DT, &state, MoveInput::default(), &scene);
+            highest = highest.max(metres(&state)[Y]);
+        }
+        assert!(highest > 4.5 + SKIN + 0.1, "it rose through the top: to {highest}");
+        assert!(state.grounded && (metres(&state)[Y] - (4.5 + SKIN)).abs() < 1e-4, "and came down on it");
+    }
+
+    #[test]
+    fn a_box_over_a_gap_beside_a_top_stands_on_the_top_by_what_it_overlaps() {
+        // The top's column spans x 4 m to 4.5 m, and the gap beside it x 3.5 m to 4 m. A box of 0.6 m centred
+        // at 3.8 m spans 3.5 m to 4.1 m: all the gap and 0.1 m of the top, which is a floor to the part over it.
+        let radius = habitus().radius;
+        assert!((radius - 0.3).abs() < 1e-6, "the box is 0.6 m wide");
+        let scene = floor_with_ladder([8]);
+        let landed = run(&scene, dropped_at(3.8, 4.25, 2.0), MoveInput::default(), 60);
+        assert!(landed.grounded && (metres(&landed)[Y] - (4.5 + SKIN)).abs() < 1e-4, "{}", metres(&landed)[Y]);
+        // Over the gap alone, a box of the same width with only a skin on the top falls to the floor.
+        let clear = run(&scene, dropped_at(3.6, 4.25, 2.0), MoveInput::default(), 60);
+        assert!((metres(&clear)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-4, "{}", metres(&clear)[Y]);
+    }
+
+    #[test]
+    fn the_probes_the_graph_calls_see_a_column_of_isolated_tops_as_air() {
+        // A ladder voxel every other layer, each its own top, from 4 m to 6 m.
+        let scene = floor_with_ladder([8, 10, 12]);
+        let (habitus, mut position) = (habitus(), standing_at(4.25, 4.25).position.offset);
+        let collider = Collider::of(&habitus, [0; 3], &scene);
+        position[Y] = 7.0;
+        assert!(collider.slide(&mut position, Y, -4.0), "slide stops, on the floor");
+        assert!((position[Y] - (FLOOR_Y + SKIN)).abs() < 1e-4, "all the way down: {}", position[Y]);
+        assert!(!collider.overlaps(position), "no ladder is a solid to overlap");
+        let mut across = [3.0, FLOOR_Y + SKIN, 4.25];
+        assert!(!collider.walk(&mut across, X, 3.0, Some(habitus.step_height)), "a walk through the column is free");
+        assert!((across[X] - 6.0).abs() < 1e-4);
+        let mut falling = [4.25, 7.0, 4.25];
+        assert!(collider.fall(&mut falling, -3.0), "while a fall is caught by the highest top");
+        assert!((falling[Y] - (6.5 + SKIN)).abs() < 1e-4, "{}", falling[Y]);
+    }
+
+    #[test]
+    fn every_walking_kind_stands_on_a_runs_top_as_the_player_does() {
+        let table = base_shared().actors.habitus_table();
+        let scene = floor_with_ladder(8..=10);
+        let walkers = (0..=u8::MAX).map_while(|kind| table.of(kind)).filter(|habitus| habitus.flight().is_none());
+        for habitus in walkers {
+            let from = ActorState { grounded: false, ..dropped_at(4.25, 4.25, 3.0) };
+            let landed = run_as(habitus, &scene, from, MoveInput::default(), 90);
+            assert!(landed.grounded, "{habitus:?} stands");
+            assert!((metres(&landed)[Y] - (5.5 + SKIN)).abs() < 1e-4, "on the top face: {}", metres(&landed)[Y]);
+        }
+    }
+
     #[test]
     fn a_fall_at_terminal_speed_does_not_pass_through_a_one_voxel_floor() {
-        let scene = Scene { solid: vec![([-64, -2, -64], [64, -2, 64])] };
+        let scene = Scene { solid: vec![([-64, -2, -64], [64, -2, 64])], ladders: Vec::new() };
         let high = ActorState {
             position: MorkPosition { chunk: [0, 0, 0], offset: [4.0, 0.0, 4.0] }
                 .moved([0.0, 40.0, 0.0])
@@ -1096,7 +1386,7 @@ mod tests {
         let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
         let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
         let east = MoveInput { yaw: 16384, pitch: -MAX_PITCH, ..FORWARD };
-        let stepped = step(&habitus(), DT, &state, east, &Scene { solid: vec![] });
+        let stepped = step(&habitus(), DT, &state, east, &Scene { solid: vec![], ladders: Vec::new() });
         assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
         assert_eq!((stepped.yaw, stepped.pitch), (east.yaw, east.pitch));
     }
@@ -1146,6 +1436,11 @@ mod tests {
                 voxel[Z] >= 16 || self.0.solid(voxel)
             }
         }
+        impl Ladders for Held {
+            fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+                self.0.ladder(voxel)
+            }
+        }
         let state = run(&Held(floor()), standing_at(4.0, 2.0), FORWARD, 90);
         assert!(metres(&state)[Z] < 16.0 * VOXEL_METRES, "no further than what is held");
     }
@@ -1153,7 +1448,8 @@ mod tests {
     #[test]
     fn the_same_steps_give_the_same_state() {
         let script = |state: ActorState| {
-            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, pitch: -1234, jump: true, descend: false };
+            let wander =
+                MoveInput { forward: 100, strafe: -60, yaw: 12345, pitch: -1234, jump: true, ..MoveInput::default() };
             run(&floor(), run(&floor(), state, wander, 50), FORWARD, 50)
         };
         assert_eq!(script(standing_at(3.0, 3.0)), script(standing_at(3.0, 3.0)));
@@ -1292,7 +1588,7 @@ mod tests {
     #[test]
     fn a_fly_through_actor_is_held_to_the_world_s_heights() {
         let habitus = phasing();
-        let empty = Scene { solid: Vec::new() };
+        let empty = Scene { solid: Vec::new(), ladders: Vec::new() };
         let (top, bottom) = (f64::from(MAX_Y) * f64::from(VOXEL_METRES), f64::from(MIN_Y) * f64::from(VOXEL_METRES));
         let at = |y: f64| ActorState {
             position: MorkPosition::at_metres([4.0, y, 4.0]).expect("a place in the world"),
@@ -1340,7 +1636,7 @@ mod tests {
 
         // Entering a mode inside blocks is at once, and so is leaving fly-through outside them.
         let walker = ActorState { mode: MorkMovementMode::Walk, ..inside };
-        for asked in MorkMovementMode::all() {
+        for asked in [MorkMovementMode::Walk, MorkMovementMode::Fly, MorkMovementMode::FlyThrough] {
             assert_eq!(stepping_mode(&habitus, &walker, asked, &scene), asked, "entered at once");
         }
         let outside = phasing_at(4.0, 3.0);
@@ -1366,6 +1662,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_climber_stays_in_climb_while_walking_is_asked_and_a_flight_asked_for_takes_it_off() {
+        let climber = ActorState { mode: MorkMovementMode::Climb, ..standing_at(4.0, 4.0) };
+        let habitus = habitus();
+        let stepping = |asked| stepping_mode(&habitus, &climber, asked, &floor());
+        assert_eq!(stepping(MorkMovementMode::Walk), MorkMovementMode::Climb);
+        assert_eq!(stepping(MorkMovementMode::Fly), MorkMovementMode::Fly);
+        assert_eq!(stepping(MorkMovementMode::FlyThrough), MorkMovementMode::FlyThrough);
+    }
+
     /// The base set's generated world in the columns of one building, and ground flat at the level
     /// of its floor around it, so that a walk meets the building and not the terrain beside it.
     struct OnFlatGround {
@@ -1382,6 +1688,12 @@ mod tests {
             } else {
                 y <= self.building.base
             }
+        }
+    }
+
+    impl Ladders for OnFlatGround {
+        fn ladder(&self, _voxel: [i32; 3]) -> Option<Facing> {
+            None
         }
     }
 
@@ -1491,6 +1803,8 @@ mod tests {
             flight: MorkFlight { able: 1, speed: 9.0, climb_speed: 6.0, acceleration: 30.0 },
             // And of the speeds it flies through blocks at, likewise.
             fly_through: MorkFlight { able: 1, speed: 12.0, climb_speed: 8.0, acceleration: 40.0 },
+            // The part of a climber of its own speeds, which only a body that takes hold of a ladder meets.
+            climbing: MorkClimbing { able: 1, speed: 1.5, climb_speed: 2.0, acceleration: 20.0, reach: 0.5 },
         }
     }
 
@@ -1516,11 +1830,14 @@ mod tests {
         /// A walker the server lets fly through blocks: it rises off the floor, goes into a thick wall,
         /// asks to walk inside it and hangs there, walks out of its far side, then falls and lands.
         through: Vec<ActorState>,
+        /// A walker that takes hold of a ladder, climbs it, goes down a little, lets go, falls back to the floor,
+        /// takes hold again from the air and hops off.
+        climbing: Vec<ActorState>,
     }
 
     impl Pinned {
         /// In the order the digest takes them.
-        fn all(self) -> [Vec<ActorState>; 9] {
+        fn all(self) -> [Vec<ActorState>; 10] {
             [
                 self.walled,
                 self.turning,
@@ -1531,6 +1848,7 @@ mod tests {
                 self.flying,
                 self.switching,
                 self.through,
+                self.climbing,
             ]
         }
     }
@@ -1611,6 +1929,26 @@ mod tests {
         })
         .collect();
 
+        // Eight voxels of ladder up from the floor; the body takes hold of it, climbs, lets go by a press, falls, takes
+        // hold again in the air and hops off.
+        let ladder = floor_with_ladder(8..=15);
+        let grab = MoveInput { action: Action::Grab, grabbing: true, ..MoveInput::neutral() };
+        let let_go = MoveInput { action: Action::LetGo, ..MoveInput::neutral() };
+        let hop = MoveInput { jump: true, forward: 127, yaw: 32_768, ..MoveInput::neutral() };
+        let mut climbing = walk(
+            standing_at(4.25, 3.9),
+            &ladder,
+            &[
+                (grab, 1),
+                (FORWARD, 30),
+                (MoveInput { forward: -90, ..FORWARD }, 6),
+                (let_go, 1),
+                (MoveInput::default(), 8),
+            ],
+        );
+        let falling = *climbing.last().expect("steps");
+        climbing.extend(walk(falling, &ladder, &[(grab, 1), (FORWARD, 12), (hop, 1), (MoveInput::default(), 40)]));
+
         Pinned {
             walled: walk(
                 standing_at(4.0, 4.0),
@@ -1625,6 +1963,7 @@ mod tests {
             flying,
             switching,
             through,
+            climbing,
         }
     }
 
@@ -1720,6 +2059,44 @@ mod tests {
         assert!(landed.grounded && (height(landed) - (FLOOR_Y + SKIN)).abs() < 1e-3, "and it lands on the floor");
     }
 
+    /// The climb takes hold, goes up the run, lets go and falls, takes hold again in the air and hops off away from
+    /// the ladder, where it lands.
+    #[test]
+    fn the_pinned_climb_does_what_it_is_pinned_for() {
+        let pinned = pinned_trajectories();
+        let climbing = &pinned.climbing;
+        let height = |state: &ActorState| metres(state)[Y];
+        // The script: a grab, 30 ticks up, 6 back, a press, 8 falling, then a grab in the air, 12 up and a hop.
+        let (let_go, regrab, hop) = (37, 46, 59);
+        let facing = Facing::of_shape(MORK_SHAPE_LADDER_FIRST);
+        assert!(climbing[..let_go].iter().all(|state| state.mode == MorkMovementMode::Climb && state.ladder == facing));
+        assert!(height(&climbing[30]) > FLOOR_Y + 1.0, "up the run");
+        assert!(height(&climbing[36]) < height(&climbing[30]), "and back down it");
+        assert!(
+            climbing[let_go].mode == MorkMovementMode::Walk && climbing[let_go].ladder.is_none(),
+            "the press lets go on its own tick"
+        );
+        assert!(
+            climbing[let_go + 1..regrab].iter().all(|state| state.mode == MorkMovementMode::Walk && !state.grounded),
+            "and the body falls"
+        );
+        assert!(climbing[regrab - 1].velocity[Y] < 0.0, "still falling when the second grab comes");
+        assert!(
+            climbing[regrab..hop].iter().all(|state| state.mode == MorkMovementMode::Climb && state.ladder == facing),
+            "which takes hold from the air"
+        );
+        assert!(height(&climbing[hop - 1]) > height(&climbing[regrab]), "and climbs");
+        let hopped = climbing[hop];
+        assert!(hopped.mode == MorkMovementMode::Walk && hopped.ladder.is_none(), "the jump lets go on its tick");
+        assert!(
+            hopped.velocity[Y] > 0.0 && hopped.velocity[Z] < -1.0,
+            "up and away from the wall: {:?}",
+            hopped.velocity
+        );
+        let last = climbing.last().expect("steps");
+        assert!(last.grounded && (height(last) - (FLOOR_Y + SKIN)).abs() < 1e-3, "and lands on the floor");
+    }
+
     /// One digest, FNV-1a over the little-endian bytes, of what must come out the same on every host
     /// (D-276Z5EFVMZJ73CIW): every heading's sine and cosine, the strength of every pair of key axes,
     /// then every field of the actor after each step of the trajectories. A change that moves it is
@@ -1746,8 +2123,13 @@ mod tests {
             bytes.extend(state.yaw.to_le_bytes());
             bytes.extend(state.pitch.to_le_bytes());
             bytes.extend((state.mode as u32).to_le_bytes());
+            bytes.push(u8::from(state.grab_pending));
+            bytes.extend(state.ladder.map_or([0, 0], |facing| {
+                let (axis, positive) = facing.direction();
+                [u8::try_from(axis).expect("an axis is 0 to 2") + 1, u8::from(positive)]
+            }));
         }
         let digest = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(digest, 16_469_184_729_799_631_979);
+        assert_eq!(digest, 880_276_022_186_930_631);
     }
 }

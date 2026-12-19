@@ -17,10 +17,9 @@ const FUNCTION_KEYS: u32 = 12;
 /// The keys the windowed client holds for controls of its own, which no content control may be bound
 /// to, by the code `sokol_app` gives each: the walk's, and the one that frees the pointer. A devtools
 /// tool's key is no such control: it may share the walk's bindable keys, since the open panel takes
-/// the press, but never Escape (D-UHPSJ722ZYLIDYK3). The client
-/// names those keys by these (`client/src/window_main.c`, `KEYS` and `FREE_POINTER_KEY`), and
-/// asserts that it holds them all, so that the two cannot drift; they become content later
-/// (B-VXMLRC5DXCKQLQL7).
+/// the press, but never Escape (D-UHPSJ722ZYLIDYK3). The client names those keys by these (`KEYS` in
+/// `client/src/walk.c` and `FREE_POINTER_KEY` in `client/src/window_main.c`), and asserts that it holds
+/// them all, so that the two cannot drift; they become content later (B-VXMLRC5DXCKQLQL7).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MorkHeldKey {
@@ -28,6 +27,7 @@ pub enum MorkHeldKey {
     A = 65,
     C = 67,
     D = 68,
+    F = 70,
     S = 83,
     W = 87,
     Escape = 256,
@@ -38,9 +38,9 @@ pub enum MorkHeldKey {
 }
 
 /// Every key the client holds, each once.
-pub const HELD_KEYS: [MorkHeldKey; 11] = {
-    use MorkHeldKey::{A, C, D, Down, Escape, Left, Right, S, Space, Up, W};
-    [W, A, S, D, Left, Right, Up, Down, Space, C, Escape]
+pub const HELD_KEYS: [MorkHeldKey; 12] = {
+    use MorkHeldKey::{A, C, D, Down, Escape, F, Left, Right, S, Space, Up, W};
+    [W, A, S, D, Left, Right, Up, Down, Space, C, F, Escape]
 };
 
 impl MorkHeldKey {
@@ -52,6 +52,7 @@ impl MorkHeldKey {
             | Self::A
             | Self::C
             | Self::D
+            | Self::F
             | Self::S
             | Self::W
             | Self::Right
@@ -108,10 +109,11 @@ mod tests {
         for (at, key) in HELD_KEYS.iter().enumerate() {
             assert!(!HELD_KEYS[..at].contains(key), "{key:?} twice");
         }
-        assert_eq!(HELD_KEYS.len(), 11, "as many as the enum has");
+        assert_eq!(HELD_KEYS.len(), 12, "as many as the enum has");
         assert_eq!(held_key(87), Some(MorkHeldKey::W));
         assert_eq!(held_key(67), Some(MorkHeldKey::C));
         assert_eq!(held_key(32), Some(MorkHeldKey::Space));
+        assert_eq!(held_key(70), Some(MorkHeldKey::F), "the key that grabs a ladder and lets go of it");
         assert_eq!(held_key(256), Some(MorkHeldKey::Escape), "the key that frees the pointer, sokol's Escape");
         assert_eq!(held_key(340), None, "not Left Shift");
         assert_eq!(held_key(81), None, "not Q");

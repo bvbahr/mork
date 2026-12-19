@@ -188,7 +188,7 @@ impl Block {
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
         let mut sim =
-            Sim::new(content, options.blocks, options.worldgen, options.spawn_kit, store, navigation.as_ref());
+            Sim::new(content, &options.blocks, options.worldgen, options.spawn_kit, store, navigation.as_ref());
         if let Some(image) = saved {
             sim.restore(&shared, image)?;
         } else {

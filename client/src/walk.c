@@ -12,9 +12,143 @@ static const char *const KEY_NAMES[WALK_KEYS] = {
     "forward", "back", "left", "right", "turn-left", "turn-right", "pitch-up", "pitch-down", "jump", "descend",
 };
 
-void walk_init(Walk *walk, float turn_rate)
+/* The walk's keys, named by the core's list of the keys the client holds (MorkHeldKey), which content
+   keeps its controls clear of: every one of them once, but the one that frees the pointer. A row has
+   either a level it holds while its key is down (`key`) or actions it asks for: its `press` when the key
+   is let go before the hold time and its `hold` once it has been down that long (press_hold.h). A row
+   with an action has no level, and its `key` is not read. */
+static const struct Bind {
+    MorkHeldKey code;
+    WalkKey key;
+    WalkAction press;
+    WalkAction hold;
+} KEYS[] = {
+    { .code = MorkHeldKey_W, .key = WALK_FORWARD },
+    { .code = MorkHeldKey_S, .key = WALK_BACK },
+    { .code = MorkHeldKey_A, .key = WALK_LEFT },
+    { .code = MorkHeldKey_D, .key = WALK_RIGHT },
+    { .code = MorkHeldKey_Left, .key = WALK_TURN_LEFT },
+    { .code = MorkHeldKey_Right, .key = WALK_TURN_RIGHT },
+    { .code = MorkHeldKey_Up, .key = WALK_PITCH_UP },
+    { .code = MorkHeldKey_Down, .key = WALK_PITCH_DOWN },
+    { .code = MorkHeldKey_Space, .key = WALK_JUMP },
+    { .code = MorkHeldKey_C, .key = WALK_DESCEND },
+    { .code = MorkHeldKey_F, .press = WALK_LET_GO, .hold = WALK_GRAB },
+};
+static_assert(sizeof KEYS / sizeof KEYS[0] == WALK_BINDS, "the walk's table names as many keys as it has room for");
+static_assert(WALK_BINDS + 1 == MORK_HELD_KEYS,
+              "the walk and the pointer hold every key the core says the client holds");
+
+static bool asks_for_actions(const struct Bind *bind)
+{
+    return bind->press != WALK_NO_ACTION || bind->hold != WALK_NO_ACTION;
+}
+
+void walk_init(Walk *walk, float turn_rate, uint32_t hold_ms)
 {
     *walk = (Walk){ .turn_rate = turn_rate, .pace = 1.0f };
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        press_hold_init(&walk->binds[at], KEYS[at].hold != WALK_NO_ACTION, hold_ms);
+    }
+}
+
+size_t walk_key_rows(uint32_t code)
+{
+    size_t rows = 0;
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        rows += (uint32_t)KEYS[at].code == code ? 1 : 0;
+    }
+    return rows;
+}
+
+/* Has the next input carry `action`: the oldest waits its turn, and a full queue loses the new one. */
+static void fire(Walk *walk, WalkAction action)
+{
+    if (walk->firings_queued == WALK_FIRINGS) {
+        walk->firings_dropped++;
+        return;
+    }
+    walk->firings[walk->firings_queued++] = action;
+}
+
+/* Queues what the key `bind` resolved to, if it resolved to something. */
+static void fire_resolved(Walk *walk, const struct Bind *bind, PressHoldFiring firing)
+{
+    if (firing == PRESS_HOLD_PRESS) {
+        fire(walk, bind->press);
+    } else if (firing == PRESS_HOLD_HOLD) {
+        fire(walk, bind->hold);
+    }
+}
+
+void walk_code_event(Walk *walk, uint32_t code, bool down, bool repeat, uint64_t now_ms)
+{
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        const struct Bind *bind = &KEYS[at];
+        if ((uint32_t)bind->code != code) {
+            continue;
+        }
+        if (!asks_for_actions(bind)) {
+            walk_key_event(walk, bind->key, down, repeat);
+        } else if (down && !repeat) {
+            fire_resolved(walk, bind, press_hold_down(&walk->binds[at], now_ms));
+        } else if (!down) {
+            fire_resolved(walk, bind, press_hold_up(&walk->binds[at], now_ms));
+        }
+    }
+}
+
+void walk_cancel_presses(Walk *walk)
+{
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        press_hold_cancel(&walk->binds[at]);
+    }
+}
+
+void walk_release_keys(Walk *walk)
+{
+    for (size_t key = 0; key < WALK_KEYS; key++) {
+        bool scripted = !walk->script_waits && (walk->scripted_keys & (1u << key)) != 0;
+        walk->held[key] = scripted;
+    }
+    walk_cancel_presses(walk);
+}
+
+/* Fires the holds that have been held for the hold time at `now_ms`. */
+static void update_holds(Walk *walk, uint64_t now_ms)
+{
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        fire_resolved(walk, &KEYS[at], press_hold_update(&walk->binds[at], now_ms));
+    }
+}
+
+/* Whether a key whose hold asks for `action` is held past its hold time: the level the server hears with
+   every input. */
+static bool holding(const Walk *walk, WalkAction action)
+{
+    for (size_t at = 0; at < WALK_BINDS; at++) {
+        if (KEYS[at].hold == action && press_hold_holding(&walk->binds[at])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Forgets the actions asked for and the presses under way, which are of a place the player has left. */
+static void drop_actions(Walk *walk)
+{
+    walk->firings_queued = 0;
+    walk_cancel_presses(walk);
+}
+
+/* The input that carried the oldest action went: the next goes with the next. */
+static void take_oldest_action(Walk *walk)
+{
+    if (walk->firings_queued == 0) {
+        return;
+    }
+    walk->firings_queued--;
+    memmove(walk->firings, walk->firings + 1, walk->firings_queued * sizeof walk->firings[0]);
 }
 
 bool walk_key_named(const char *name, size_t length, WalkKey *key)
@@ -121,10 +255,12 @@ static void restart(Walk *walk, const MorkView *view)
     walk->building = false;
     walk->choosing = false;
     walk->switching = false;
+    drop_actions(walk);
     await_first_input(walk);
 }
 
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt)
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt,
+               uint64_t now_ms)
 {
     /* A server that has not said where the player is has not put it in the world. */
     bool placed = view->state == MorkConnState_Connected && view->player.tick != 0;
@@ -139,6 +275,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         asked = (Turn){};
     }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
+    update_holds(walk, now_ms);
     /* The server has told of a newer placement than the player's state is of: what the walk would
        gate on or send is of the old one. */
     if (placed && view->player.barred != 0) {
@@ -151,6 +288,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     if (!placed) {
         walk->building = false;
         walk->switching = false;
+        drop_actions(walk);
         walk->facing_heard = false;
         walk->resets_seen = view->player.resets;
         await_first_input(walk);
@@ -177,14 +315,15 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     MorkResult result = mork_core_walk(
         core, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
         axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch, walk->held[WALK_JUMP] ? 1 : 0,
-        walk->held[WALK_DESCEND] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
+        walk->held[WALK_DESCEND] ? 1 : 0, walk->firings_queued > 0 ? walk->firings[0] : WALK_NO_ACTION,
+        holding(walk, WALK_GRAB) ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
         walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &walked);
     if (result != MorkResult_Ok) {
         fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)result);
         return false;
     }
     /* No attempt this frame, or a full queue, the link's backlog: the input is skipped and a later frame's
-       goes, with the hand, the build and the mode this one would have carried, and the facing and keys of
+       goes, with the hand, the build, the mode and the action this one would have carried, and the facing and keys of
        that frame. */
     if (walked.outcome != MorkWalkOutcome_Sent) {
         return true;
@@ -192,6 +331,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     walk->building = false;
     walk->choosing = false;
     walk->switching = false;
+    take_oldest_action(walk);
     if (walk->first_seq == 0) {
         walk->first_seq = walked.seq;
     }

@@ -254,7 +254,11 @@ fn a_character_taken_up_again_keeps_its_kit_and_hand() {
     assert_eq!((returned.velocity[0], returned.velocity[2]), (0.0, 0.0), "restored with no horizontal momentum");
     assert!(returned.velocity[1] <= 0.0, "restored without upward flight velocity: {:?}", returned.velocity);
     assert_eq!((returned.placement, returned.barred, returned.resets), (0, 0, 0), "restored in the first placement");
-    assert_eq!(returned.told_position, returned.position, "what is shown is what the server told");
+    assert_eq!(
+        returned.told_position,
+        mork_core::protocol::told_position(&returned.position),
+        "what is shown is what the server holds, which it told on the wire's grid"
+    );
     let rest = again.walk(MoveInput { yaw, ..MoveInput::default() });
     again.pump_until("landed at rest", |view| {
         view.player.applied_seq >= rest

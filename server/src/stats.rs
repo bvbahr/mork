@@ -186,6 +186,8 @@ pub struct ServerStats {
     pub builds_unstored: u64,
     /// Builds made while their player was stalled, as the sim cannot see what they would build on.
     pub builds_stalled: u64,
+    /// Ladder actions made while their player was stalled, which acts on nothing.
+    pub actions_stalled: u64,
     /// `Builds` outcome datagrams queued to clients' outboxes, and their wire bytes.
     pub builds_datagrams_sent: u64,
     pub builds_bytes_sent: u64,
@@ -424,6 +426,7 @@ pub(crate) struct Counters {
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_stalled: AtomicU64,
+    actions_stalled: AtomicU64,
     builds_datagrams_sent: AtomicU64,
     builds_bytes_sent: AtomicU64,
     modes_denied: AtomicU64,
@@ -496,6 +499,7 @@ impl Default for Counters {
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_stalled: AtomicU64::default(),
+            actions_stalled: AtomicU64::default(),
             builds_datagrams_sent: AtomicU64::default(),
             builds_bytes_sent: AtomicU64::default(),
             modes_denied: AtomicU64::default(),
@@ -725,6 +729,10 @@ impl Counters {
         self.builds_stalled.fetch_add(count as u64, Relaxed);
     }
 
+    pub(crate) fn actions_stalled(&self, count: usize) {
+        self.actions_stalled.fetch_add(count as u64, Relaxed);
+    }
+
     pub(crate) fn builds_datagram_sent(&self, bytes: u64) {
         self.builds_datagrams_sent.fetch_add(1, Relaxed);
         self.builds_bytes_sent.fetch_add(bytes, Relaxed);
@@ -826,6 +834,7 @@ impl Counters {
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_stalled: self.builds_stalled.load(Relaxed),
+            actions_stalled: self.actions_stalled.load(Relaxed),
             builds_datagrams_sent: self.builds_datagrams_sent.load(Relaxed),
             builds_bytes_sent: self.builds_bytes_sent.load(Relaxed),
             modes_denied: self.modes_denied.load(Relaxed),

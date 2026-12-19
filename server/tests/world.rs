@@ -1983,7 +1983,7 @@ mod players_trial {
         let yaw = (heading / std::f32::consts::TAU * 65536.0) as u32 as u16;
         #[allow(clippy::cast_possible_truncation)] // within 0..=127
         let forward = (distance(from, to) * 64.0).min(127.0) as i8;
-        MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false }
+        MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false, ..MoveInput::neutral() }
     }
 
     /// The rate the busiest player was sent at between two readings of the connections, in kilobits a

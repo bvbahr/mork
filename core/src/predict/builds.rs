@@ -306,6 +306,10 @@ pub enum State {
     Applied,
     /// The server said it landed, making the chunk's version `version`.
     Landed { version: u32 },
+    /// Dropped by a residency stall (`ActorsHeader::stalled_seq`), its outcome not yet heard: the server never takes
+    /// the build, so it writes nothing, whatever the replay judged, and the server's applying past it changes
+    /// nothing of that. Only its `Dropped` outcome settles it.
+    Stalled,
 }
 
 /// A build sent and not yet settled.
@@ -606,6 +610,18 @@ impl Builds {
         strike
     }
 
+    /// The server's stalls took the builds of the inputs not yet applied (past `applied_seq`) through `stalled_seq`:
+    /// their entries stop writing, and stay so through the server's applying past them, until their `Dropped`
+    /// outcome settles them.
+    pub(super) fn stall(&mut self, applied_seq: u32, stalled_seq: u32) {
+        for at in 0..self.len {
+            let entry = self.entry_mut(at);
+            if entry.state == State::Pending && entry.seq > applied_seq && entry.seq <= stalled_seq {
+                (entry.state, entry.writes) = (State::Stalled, false);
+            }
+        }
+    }
+
     /// The server has applied every input through `applied_seq`: the entries of those are no longer
     /// pending. One no replay ever took was never judged, and says so; returns how many were newly
     /// marked unjudged for want of a replay and the newest `(seq, kind)` among them so its strike
@@ -643,14 +659,14 @@ impl Builds {
         let repeats = u64::from(BUILD_OUTCOME_REPEATS);
         for at in 0..self.len {
             let entry = self.entry_mut(at);
-            if matches!(entry.state, State::Pending | State::Applied)
+            if matches!(entry.state, State::Pending | State::Applied | State::Stalled)
                 && (applied_seq >= entry.seq || refused_seq == entry.seq)
             {
                 entry.cover_tick.get_or_insert(frame_tick);
             }
         }
         self.retain(|entry| {
-            let missed = matches!(entry.state, State::Pending | State::Applied)
+            let missed = matches!(entry.state, State::Pending | State::Applied | State::Stalled)
                 && entry.cover_tick.is_some_and(|cover| frame_tick > cover.saturating_add(repeats));
             if missed {
                 counts.missed = counts.missed.saturating_add(1);
@@ -700,8 +716,9 @@ impl Builds {
     /// calling `on_removed` for each.
     pub(super) fn remove_unresolved_in(&mut self, first: u32, last: u32, mut on_removed: impl FnMut(Entry)) {
         self.retain(|entry| {
-            let matched =
-                matches!(entry.state, State::Pending | State::Applied) && entry.seq >= first && entry.seq <= last;
+            let matched = matches!(entry.state, State::Pending | State::Applied | State::Stalled)
+                && entry.seq >= first
+                && entry.seq <= last;
             if matched {
                 on_removed(*entry);
             }

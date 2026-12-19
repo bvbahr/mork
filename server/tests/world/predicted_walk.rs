@@ -4,7 +4,7 @@
 //! evidence is DESIGN's: what each phase of the route came to in replays compared with what was shown and by how
 //! far, moving apart from stationary, and the manoeuvres the server's own states show the player made
 //! (`predict::evidence`). A run that stood still, whose replays were never compared, or that never met the wall,
-//! the ledge, the jump, a turn or the release proves nothing and fails. It asserts no speed and no distance
+//! the ledge, the jump, a turn, the ladder or the release proves nothing and fails. It asserts no speed and no distance
 //! (D-XZPKTZAKR3B25SHE): the figures are printed for the evidence and judged by a reader. Run by name through
 //! `scripts/world.sh`: `--ignored --exact predicted_walk::route`, measured on the reference machine through
 //! `mise run deploy <unit> world --ignored --exact predicted_walk::route`.
@@ -14,10 +14,11 @@ use std::ops::Range;
 
 use mork_capi::state::{MorkPlayer, MorkWalkOutcome};
 use mork_core::actors::position::MorkPosition;
-use mork_core::movement::{ActorState, MoveInput};
+use mork_core::movement::{Action, ActorState, MorkMovementMode, MoveInput};
 use mork_core::predict::MorkPredictionCounts;
 use mork_core::predict::evidence::{Manoeuvres, Observer, Pace, Phase, Rejection, Requirements, Totals, judge};
 use mork_core::protocol::OFFSET_QUANTUM_METRES;
+use mork_core::world::coords::VOXEL_METRES;
 
 use super::*;
 
@@ -29,12 +30,16 @@ const SEEDS: [u64; 2] = [1, 2];
 
 /// The route's walk: full speed ahead along +z (yaw 0) or +x (a quarter turn), standing, jumping as it runs.
 const fn keys(forward: i8, yaw: u16, jump: bool) -> MoveInput {
-    MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false }
+    MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false, ..MoveInput::neutral() }
 }
 const STILL: MoveInput = keys(0, 0, false);
 const AHEAD: MoveInput = keys(127, 0, false);
 const EAST: MoveInput = keys(127, 16_384, false);
 const JUMPING: MoveInput = keys(127, 0, true);
+/// The grab the client's hold of F fires once, and the level it then holds while the climb goes on: forward is the
+/// way up.
+const GRAB: MoveInput = MoveInput { action: Action::Grab, grabbing: true, ..STILL };
+const CLIMBING: MoveInput = MoveInput { grabbing: true, ..AHEAD };
 
 /// A leg of the route: keys held for ticks, one input a tick, and whether the player is going somewhere in it (its
 /// release to rest included) or standing.
@@ -42,6 +47,8 @@ struct Leg {
     name: &'static str,
     pace: Pace,
     keys: &'static [(MoveInput, u32)],
+    /// Whether the leg is a climb to the roof, which the server's own states of the player must show it complete.
+    climbs: bool,
 }
 
 /// The ticks of rest the route ends in and begins with, enough for every input to be told and applied.
@@ -52,22 +59,39 @@ const CYCLES: usize = 3;
 const SOUTH: MoveInput = keys(127, 32_768, false);
 const WEST: MoveInput = keys(127, 49_152, false);
 
-const STAND: Leg = Leg { name: "stand", pace: Pace::Stationary, keys: &[(STILL, REST_TICKS)] };
-const REST: Leg = Leg { name: "rest", pace: Pace::Stationary, keys: &[(STILL, REST_TICKS)] };
+const STAND: Leg = Leg { name: "stand", pace: Pace::Stationary, climbs: false, keys: &[(STILL, REST_TICKS)] };
+const REST: Leg = Leg { name: "rest", pace: Pace::Stationary, climbs: false, keys: &[(STILL, REST_TICKS)] };
 
 /// One cycle of the route, from the player's standing place, facing +z over the course (`Course`): a stop from a
 /// run, a jump and its landing, a turn to the east and to the west and back, then on up the ledge, off its far end
-/// and into the wall until held at it, the release to rest, and the way back over the ledge to where it began.
+/// and into the wall until held at it, the release to rest, the ladder against the wall up to its roof and off its
+/// top, and the way back over the ledge to where it began.
 const CYCLE: &[Leg] = &[
-    Leg { name: "run", pace: Pace::Moving, keys: &[(AHEAD, 18), (STILL, 10)] },
-    Leg { name: "jump", pace: Pace::Moving, keys: &[(JUMPING, 3), (AHEAD, 25), (STILL, 12)] },
+    Leg { name: "run", pace: Pace::Moving, climbs: false, keys: &[(AHEAD, 18), (STILL, 10)] },
+    Leg { name: "jump", pace: Pace::Moving, climbs: false, keys: &[(JUMPING, 3), (AHEAD, 25), (STILL, 12)] },
     Leg {
         name: "turn",
         pace: Pace::Moving,
+        climbs: false,
         keys: &[(AHEAD, 6), (EAST, 10), (AHEAD, 6), (WEST, 10), (AHEAD, 6), (STILL, 10)],
     },
-    Leg { name: "ledge-and-wall", pace: Pace::Moving, keys: &[(AHEAD, 75), (STILL, 12)] },
-    Leg { name: "back", pace: Pace::Moving, keys: &[(SOUTH, 125), (STILL, 10)] },
+    Leg { name: "ledge-and-wall", pace: Pace::Moving, climbs: false, keys: &[(AHEAD, 75), (STILL, 12)] },
+    // The ascent is the grab and the hold of it, forward to the roof's level, and the walk off onto the roof; the return
+    // is off the roof's edge down to the floor, and back to the ladder's foot at the wall, where the cycle goes on
+    // from. They are phases of their own, so that what the ascent's replays came to is not the return's to carry.
+    Leg {
+        name: "ascent",
+        pace: Pace::Moving,
+        climbs: true,
+        keys: &[(GRAB, 1), (CLIMBING, 70), (EAST, 14), (STILL, 8)],
+    },
+    Leg {
+        name: "return",
+        pace: Pace::Moving,
+        climbs: false,
+        keys: &[(SOUTH, 9), (STILL, 20), (WEST, 14), (AHEAD, 25), (STILL, 12)],
+    },
+    Leg { name: "back", pace: Pace::Moving, climbs: false, keys: &[(SOUTH, 125), (STILL, 10)] },
 ];
 
 /// The route: the player stands, walks the cycle `CYCLES` times, and stands again. The two stationary legs hold
@@ -100,6 +124,21 @@ const ALONG: Range<i32> = -3..49;
 const LEDGE: Range<i32> = 28..34;
 const WALL: i32 = 41;
 const CLEARED: i32 = 12;
+/// The ladder against the wall: `RUN` high and four voxels wide about the player's column, wide enough that the drift
+/// of a cycle's turns and of the inputs the impaired link delays still finds it where it was grabbed from, with a roof
+/// level with its top, east of it, `ROOF_DEEP` voxels deep along the wall.
+const RUN: i32 = 6;
+const LADDER: Range<i32> = -1..3;
+const ROOF: Range<i32> = 3..11;
+const ROOF_DEEP: i32 = 2;
+/// The player's half width, in metres, which an ascent's end must clear the run's column by to be on the roof.
+const BODY_RADIUS_METRES: f32 = 0.35;
+/// The compared bases of an ascent, at least, whose authoritative state is rising along the ladder: the replays the
+/// climb is measured by, which the walk before it and the roof after it do not make up.
+const MIN_CLIMBING_COMPARABLE: u64 = 10;
+/// The first bin of `MorkPredictionCounts::distances` that is a correction of more than 64 quanta, which an input taken
+/// late is looked for behind.
+const LARGE_BIN: usize = 7;
 
 /// Where the course lies in the world: the voxel the player stands in.
 struct Course {
@@ -108,8 +147,9 @@ struct Course {
 
 impl Course {
     /// Levels the ground to the course, lays the ledge, a voxel above the ground across the whole width, and the wall,
-    /// from below the ground to above the head, across the way ahead of it. The world's terrain is nowhere flat for
-    /// long, and a walk that a slope changes is not the route the evidence means.
+    /// from below the ground to above the head, across the way ahead of it, with a ladder and a roof against it. All
+    /// are server edits, as the world's terrain is nowhere flat for long, and a walk that a slope changes is not the
+    /// route the evidence means.
     fn lay(server: &Server, standing: &MorkPosition) -> Self {
         let [vx, vy, vz] = standing.voxel();
         let course = Self { start: [vx, vy, vz] };
@@ -127,8 +167,15 @@ impl Course {
             .into_iter()
             .flat_map(|x| (vy - 2..vy + CLEARED).map(move |y| VoxelPos::new(x, y, vz + WALL)))
             .collect();
+        let run: Vec<VoxelPos> =
+            LADDER.flat_map(|x| (0..RUN).map(move |up| VoxelPos::new(vx + x, vy + up, vz + WALL - 1))).collect();
+        let roof: Vec<VoxelPos> = ROOF
+            .flat_map(|x| (1..=ROOF_DEEP).map(move |back| VoxelPos::new(vx + x, vy + RUN - 1, vz + WALL - back)))
+            .collect();
         support::fill(server, &ledge, support::lamp());
         support::fill(server, &wall, support::lamp());
+        support::fill(server, &roof, support::lamp());
+        support::fill(server, &run, support::ladder());
         course
     }
 
@@ -140,6 +187,13 @@ impl Course {
         (low.x..=high.x)
             .flat_map(|x| (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| ChunkPos::new(x, y, z))))
             .collect()
+    }
+
+    /// The centre of the roof's first voxel against the run, which a climb's walk off must end clear of the run's column
+    /// beyond.
+    fn roof_edge(&self) -> MorkPosition {
+        let [vx, vy, vz] = self.start;
+        MorkPosition::of_voxel_centre([vx + ROOF.start, vy, vz])
     }
 
     /// Has the client hold the chunks of the course as the server has them now, which the walk is predicted over.
@@ -170,6 +224,7 @@ fn told(player: &MorkPlayer) -> ActorState {
         yaw: player.yaw,
         pitch: player.pitch,
         mode: player.mode,
+        ..ActorState::default()
     }
 }
 
@@ -208,10 +263,49 @@ struct Drive<'a> {
     skipped: u64,
     /// The most inputs that waited for the server to apply them, at any tick.
     pending_most: u32,
+    /// The ladder action an attempt was spent on without sending it, which the next frame offers again, as the
+    /// client's firing queue does, so that a skipped grab is not a grab never pressed.
+    owed: Action,
+    /// The server's last word of the player, and its words since the leg began.
+    latest: Option<ActorState>,
+    previous: Option<ActorState>,
+    leg_states: Vec<ActorState>,
+    /// The link's name and the roof's first voxel, which an ascent ends past.
+    link: &'static str,
+    roof: MorkPosition,
+    /// The tick each input not yet acknowledged was stamped for.
+    stamps: HashMap<u32, u64>,
+    /// For each input the server's acknowledgement names that it took after the tick it was stamped for, that stamp
+    /// and the tick it took it at; and for each input an acknowledgement passed over, which says nothing of when that
+    /// was taken, its stamp and the tick of the acknowledgement it was passed over by.
+    late: Vec<[u64; 2]>,
+    passed_over: Vec<[u64; 2]>,
+    /// What the predictor's counts and the clock were at the last tick's one read of the core, the base the last
+    /// compared replay began at, and what the leg's replays came to by the authoritative state they began at.
+    last_counts: MorkPredictionCounts,
+    clock: u64,
+    last_base: u64,
+    climbing_comparable: u64,
+    large: Vec<Large>,
+}
+
+/// A correction of more than 64 quanta, with what the server's word it replayed from and the pose it left were.
+struct Large {
+    /// The bin of the correction's size in `MorkPredictionCounts::distances`, a power of two of quanta.
+    bin: usize,
+    /// The base it was replayed from, where the pump it was compared in compared that one base and no other; none
+    /// where it compared several, and which of them this was is not known.
+    base: Option<u64>,
+    /// The base the replay before it began at.
+    since: u64,
+    mode: MorkMovementMode,
+    told: MorkPosition,
+    shown: MorkPosition,
 }
 
 impl<'a> Drive<'a> {
-    fn new(client: &'a mut ScriptedClient, server: &'a Server) -> Self {
+    fn new(client: &'a mut ScriptedClient, server: &'a Server, link: &'static str, roof: MorkPosition) -> Self {
+        let clock = client.view().clock_tick;
         Self {
             client,
             server,
@@ -221,34 +315,201 @@ impl<'a> Drive<'a> {
             inputs: 0,
             skipped: 0,
             pending_most: 0,
+            owed: Action::None,
+            latest: None,
+            previous: None,
+            leg_states: Vec::new(),
+            link,
+            roof,
+            stamps: HashMap::new(),
+            late: Vec::new(),
+            passed_over: Vec::new(),
+            clock,
+            last_counts: MorkPredictionCounts::default(),
+            last_base: 0,
+            climbing_comparable: 0,
+            large: Vec::new(),
         }
     }
 
     /// One tick of the route: waits for the clock to move, offers the keys, and reads the server's word of the player
     /// if a new one came.
-    fn tick(&mut self, input: MoveInput) {
+    fn tick(&mut self, mut input: MoveInput) {
+        if input.action == Action::None {
+            input.action = self.owed;
+        }
         let heard = self.client.view().clock_tick;
         self.client.pump_until("the next tick", |view| view.clock_tick > heard);
         let walked = self.client.play(input);
         match walked.outcome {
             MorkWalkOutcome::Sent => {
                 self.sent.insert(walked.seq, input);
+                self.stamps.insert(walked.seq, walked.tick);
                 self.inputs += 1;
+                self.owed = Action::None;
             }
-            MorkWalkOutcome::Skipped | MorkWalkOutcome::Full => self.skipped += 1,
+            MorkWalkOutcome::Skipped | MorkWalkOutcome::Full => {
+                self.skipped += 1;
+                self.owed = input.action;
+            }
         }
+        // The one read of the core this tick: what is observed, compared and attributed below is of its one state.
         let view = self.client.view();
+        let (player, counts, clock) = (view.player, view.prediction.counts, view.clock_tick);
         self.pending_most = self.pending_most.max(view.prediction.pending);
-        let player = view.player;
-        if player.tick > self.observed {
+        self.clock = clock;
+        let fresh = player.tick > self.observed;
+        if fresh {
             self.observed = player.tick;
             let keys = self.sent.get(&player.applied_seq).copied().unwrap_or_default();
-            self.observer.observe(told(&player), keys);
+            let state = told(&player);
+            self.observer.observe(state, keys);
+            self.previous = self.latest;
+            self.latest = Some(state);
+            self.leg_states.push(state);
+            self.acknowledge(&player);
         }
+        self.attribute(&player, &counts, fresh);
+    }
+
+    /// Takes the inputs the server's word of the player acknowledges off the ones awaited: the one it names was taken
+    /// late if it was taken at a later tick than it was stamped for, which the word says; those before it that no
+    /// word named were taken at some tick between, and are kept apart as unknown.
+    fn acknowledge(&mut self, player: &MorkPlayer) {
+        let (late, passed_over) = (&mut self.late, &mut self.passed_over);
+        self.stamps.retain(|&seq, &mut stamp| {
+            if seq > player.applied_seq {
+                return true;
+            }
+            if seq < player.applied_seq {
+                passed_over.push([stamp, player.applied_tick]);
+            } else if player.applied_tick > stamp {
+                late.push([stamp, player.applied_tick]);
+            }
+            false
+        });
+    }
+
+    /// Reads what this tick's compared replays came to: those that began at a state of the server's rising along the
+    /// ladder are the climb's own, and each correction of more than 64 quanta is kept to be looked for behind an input
+    /// the server took late.
+    fn attribute(&mut self, player: &MorkPlayer, counts: &MorkPredictionCounts, fresh: bool) {
+        let last = std::mem::replace(&mut self.last_counts, *counts);
+        let compared = counts.comparable.saturating_sub(last.comparable);
+        if compared == 0 {
+            return;
+        }
+        // The counts are the core's own, over every pump since the last read: a base is the one this read shows only
+        // where exactly one base was taken up in all of them and it was compared, as a base the predictor took up
+        // and did not compare would be, or an earlier one, a replay of the wrong word.
+        let rebased = |counts: &MorkPredictionCounts| counts.eligible + counts.seeds;
+        let known = compared == 1 && fresh && rebased(counts) - rebased(&last) == 1;
+        let rising = |state: &ActorState, before: &ActorState| {
+            state.mode == MorkMovementMode::Climb && before.position.to(&state.position)[1] > 0.0
+        };
+        if let (true, Some(state), Some(before)) = (known, &self.latest, &self.previous)
+            && rising(state, before)
+        {
+            self.climbing_comparable += 1;
+        }
+        for bin in LARGE_BIN..counts.distances.len() {
+            for _ in 0..counts.distances[bin].saturating_sub(last.distances[bin]) {
+                self.large.push(Large {
+                    bin,
+                    base: known.then_some(player.tick),
+                    since: self.last_base,
+                    mode: player.mode,
+                    told: player.told_position,
+                    shown: player.position,
+                });
+            }
+        }
+        self.last_base = player.tick;
     }
 
     fn counts(&mut self) -> MorkPredictionCounts {
         self.client.view().prediction.counts
+    }
+
+    /// Fails the run unless the server's words of the player in the leg just played show a climb: a rise along the
+    /// ladder in the climbing mode, the compared replays that began at such a rise, and then the player walking,
+    /// grounded, at the roof's level and clear of the run's column, which the ladder's top, where a body also walks
+    /// at that level, is not. A climb that missed its grab or fell short, or whose replays all came after it, proves
+    /// nothing of the prediction over one, whatever the leg's counts came to.
+    fn assert_climbed(&self, name: &str, start: ActorState) {
+        let roof = f32::from(u8::try_from(RUN).expect("a short run")) * VOXEL_METRES;
+        let states = &self.leg_states;
+        let risen: f32 = states
+            .windows(2)
+            .filter(|pair| pair[0].mode == MorkMovementMode::Climb && pair[1].mode == MorkMovementMode::Climb)
+            .map(|pair| pair[0].position.to(&pair[1].position)[1].max(0.0))
+            .sum();
+        let last = states.last().expect("the leg was heard");
+        let height = start.position.to(&last.position)[1];
+        let past = self.roof.to(&last.position)[0] + VOXEL_METRES / 2.0;
+        assert!(
+            risen > roof - 1.0
+                && last.mode == MorkMovementMode::Walk
+                && last.grounded
+                && (height - roof).abs() < 0.1
+                && past >= BODY_RADIUS_METRES,
+            "the {name} leg climbed {risen} m to a roof {roof} m up, and ended {height} m up and {past} m past the \
+             roof's edge, {:?}, grounded {}",
+            last.mode,
+            last.grounded
+        );
+        assert!(
+            self.climbing_comparable >= MIN_CLIMBING_COMPARABLE,
+            "the {name} leg compared {} replays that began on the climb, of {MIN_CLIMBING_COMPARABLE} at least",
+            self.climbing_comparable
+        );
+    }
+
+    /// Says what the leg's large corrections came to beside the late inputs, and prints each that has no input behind
+    /// it, with the states it replayed from and left. An input is behind a correction when it was stamped for a tick
+    /// up to the replay's base and taken after the replay before it, which is the server's word lacking an input the
+    /// replay, which has every input at its stamp, has had, or having it since. One the server's acknowledgements
+    /// name was taken late or not as they say; one they passed over has no known tick, and a correction that only
+    /// such an input is behind is counted apart, as is one compared with others in a pump, whose base is not known.
+    /// It does not fail the run on an unexplained one: whether a correction has such an input behind it rests on the
+    /// link's timing and on which of the server's words arrived, so a count that is not zero is a figure for a reader
+    /// to judge, as the sizes are.
+    fn account_for_large(&self, name: &str) {
+        let behind = |inputs: &[[u64; 2]], base: u64, large: &Large| {
+            inputs.iter().any(|&[stamp, taken]| stamp <= base && taken > large.since)
+        };
+        let (mut explained, mut unknown, mut unlocated) = (0, 0, 0);
+        let mut unexplained = Vec::new();
+        for large in &self.large {
+            match large.base {
+                None => unlocated += 1,
+                Some(base) if behind(&self.late, base, large) => explained += 1,
+                Some(base) if behind(&self.passed_over, base, large) => unknown += 1,
+                Some(_) => unexplained.push(large),
+            }
+        }
+        println!(
+            "predicted walk {}: {name}: {} compared replays began on the climb; {} corrections over 64 quanta: {explained} \
+             with a late input behind them, {} with none, {unknown} with only inputs an acknowledgement passed over, \
+             {unlocated} of a pump that compared several bases",
+            self.link,
+            self.climbing_comparable,
+            self.large.len(),
+            unexplained.len()
+        );
+        for large in unexplained {
+            println!(
+                "predicted walk {}: {name}: unexplained at base {:?} (after the base {}), of up to {} quanta: {:?}, server \
+                 at {:?}, shown at {:?}",
+                self.link,
+                large.base,
+                large.since,
+                1_u32 << large.bin,
+                large.mode,
+                large.told,
+                large.shown
+            );
+        }
     }
 
     /// Plays a leg and says what it came to, and how many of its inputs the server took late, which it folds into the
@@ -258,15 +519,26 @@ impl<'a> Drive<'a> {
     fn leg(&mut self, leg: &Leg) -> (Phase, u64) {
         self.observer.take_path();
         self.client.clear_prediction_counts();
+        self.leg_states.clear();
+        self.large.clear();
+        self.climbing_comparable = 0;
+        self.last_counts = MorkPredictionCounts::default();
+        let start = self.latest;
         let late_before = self.server.stats().inputs_late;
-        let from = self.client.view().clock_tick;
+        let from = self.clock;
         for &(input, ticks) in leg.keys {
             for _ in 0..ticks {
                 self.tick(input);
             }
         }
-        let (counts, to) = (self.counts(), self.client.view().clock_tick);
+        let (counts, to) = (self.last_counts, self.clock);
         let late = self.server.stats().inputs_late - late_before;
+        if leg.climbs {
+            self.assert_climbed(leg.name, start.expect("the player was heard before the leg"));
+        }
+        if leg.pace == Pace::Moving {
+            self.account_for_large(leg.name);
+        }
         let phase =
             Phase { name: leg.name, pace: leg.pace, ticks: to - from, path_metres: self.observer.take_path(), counts };
         (phase, late)
@@ -312,7 +584,7 @@ fn run(link: &Link) -> Run {
     let course = Course::lay(&server, &standing.position);
     course.open(&server, &mut client);
 
-    let mut drive = Drive::new(&mut client, &server);
+    let mut drive = Drive::new(&mut client, &server, link.name, course.roof_edge());
     let warm_up_ticks = warm_up(&mut drive, &server);
     drive.inputs = 0;
     drive.skipped = 0;

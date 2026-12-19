@@ -22,11 +22,15 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The walk's inputs through a placement the server changes, and a rejoin (walk_test.c). */
 void walk_checks(void);
+/* The bind a key that pairs a press with a hold fires, by how long it stays down (press_hold_test.c). */
+void press_hold_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
 void terrain_cull_checks(void);
 /* The beams listed in each span's slow frames (beam_exposure_test.c). */
 void beam_exposure_checks(void);
 /* The settled-view predicate for scripted builders (settle_test.c). */
 void settle_checks(void);
+/* Whether a GLSL stage keeps a discard once its conditionals are resolved (shader_discards_test.c). */
+void shader_discards_checks(void);
 
 #endif

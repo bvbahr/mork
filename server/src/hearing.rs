@@ -4,7 +4,7 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::NoiseContent;
-use mork_core::movement::ActorState;
+use mork_core::movement::{ActorState, MorkMovementMode};
 
 use crate::actors::ActorHandle;
 
@@ -30,11 +30,14 @@ impl Noise {
 }
 
 /// The loudest noise a player makes in a tick in which it moved from `before` to `after` and `built`, if it makes
-/// one: a step on the ground at or above the content's speed, a landing from the air, a build whatever the speed.
+/// one: a step on the ground at or above the content's speed, or on a ladder at it in all three axes together, a
+/// landing from the air, a build whatever the speed. A climber stepping off a ladder is no landing: it never fell.
 pub(crate) fn loudest(noise: &NoiseContent, before: &ActorState, after: &ActorState, built: bool) -> Option<f32> {
-    let walking = after.grounded && after.velocity[0].hypot(after.velocity[2]) >= noise.step_min_speed_m_per_s;
-    let landing = !before.grounded && after.grounded;
-    [(walking, noise.step_radius_m), (landing, noise.land_radius_m), (built, noise.build_radius_m)]
+    let [x, y, z] = after.velocity;
+    let climbing = after.mode == MorkMovementMode::Climb && x.hypot(y).hypot(z) >= noise.step_min_speed_m_per_s;
+    let walking = after.grounded && x.hypot(z) >= noise.step_min_speed_m_per_s;
+    let landing = !before.grounded && after.grounded && before.mode != MorkMovementMode::Climb;
+    [(walking || climbing, noise.step_radius_m), (landing, noise.land_radius_m), (built, noise.build_radius_m)]
         .into_iter()
         .filter_map(|(makes, radius)| makes.then_some(radius))
         .max_by(f32::total_cmp)
@@ -119,6 +122,19 @@ mod tests {
         // Along z as along x, and over both.
         let diagonal = ActorState { velocity: [1.5, 0.0, 1.5], ..moving(true, 0.0) };
         assert_eq!(loudest(&NOISE, &still, &diagonal, false), Some(6.0));
+    }
+
+    #[test]
+    fn a_climber_is_heard_when_its_speed_over_all_three_axes_reaches_the_step_s_and_never_lands() {
+        let on_ladder = |velocity| ActorState { mode: MorkMovementMode::Climb, velocity, ..ActorState::default() };
+        let held = on_ladder([0.0; 3]);
+        assert_eq!(loudest(&NOISE, &held, &on_ladder([0.0, 2.0, 0.0]), false), Some(6.0), "up the rungs");
+        assert_eq!(loudest(&NOISE, &held, &on_ladder([1.2, 1.6, 0.0]), false), Some(6.0), "pulled in as it climbs");
+        assert_eq!(loudest(&NOISE, &held, &on_ladder([0.0, 1.5, 0.0]), false), None, "slower than a step");
+        // A climber stepped onto a roof is grounded at the end of the tick that began on the ladder.
+        let stood = ActorState { grounded: true, ..ActorState::default() };
+        assert_eq!(loudest(&NOISE, &held, &stood, false), None);
+        assert_eq!(loudest(&NOISE, &moving(false, 0.0), &stood, false), Some(10.0), "a walker's landing is as before");
     }
 
     #[test]

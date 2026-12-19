@@ -7,7 +7,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Aim, BuildKind, Look};
 use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
-use mork_core::movement::{ActorState, step_seconds};
+use mork_core::movement::{ActorState, MorkMovementMode, step_seconds};
 use mork_core::predict::{
     Base, Crowd, MorkBuildCounts, MorkBuildRollup, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown,
     Stamp, Terrain,
@@ -53,8 +53,9 @@ pub struct Walking {
     stale_after_ticks: u32,
     /// The kind of actor the player is, as the server last told it.
     kind: Option<u8>,
-    /// What the server last said of the player, the pose to show where it cannot be predicted from.
-    told: Option<ActorState>,
+    /// What the server last said of the player, exactly: the pose to show where it cannot be predicted from, which is
+    /// the one the predictor publishes for it. Aiming is from the told grid's rounding of it (`MorkPlayer::told_position`).
+    heard: Option<ActorState>,
     /// The tick the pose shown last is for.
     shown_tick: Option<u64>,
     /// Last shown-slot wait, overlay and remesh totals read from the current world's `Replica`, for delta syncing.
@@ -72,7 +73,7 @@ impl Walking {
             schedule: Schedule::new(lead_margin_ticks),
             stale_after_ticks: 0,
             kind: None,
-            told: None,
+            heard: None,
             shown_tick: None,
             replica_shown_waits: 0,
             replica_shown_wait_ns_total: 0,
@@ -92,7 +93,7 @@ impl Walking {
     pub fn restart(&mut self) {
         self.predictor.reset();
         self.schedule.restart();
-        self.told = None;
+        self.heard = None;
         self.shown_tick = None;
     }
 
@@ -110,7 +111,7 @@ impl Walking {
     /// keeping the connection's schedule, actor kind, rules and counts.
     pub fn end_world(&mut self) {
         self.predictor.end_world();
-        self.told = None;
+        self.heard = None;
         self.shown_tick = None;
         self.replica_shown_waits = 0;
         self.replica_shown_wait_ns_total = 0;
@@ -177,18 +178,37 @@ impl Walking {
         rules: &Rules<'_>,
         terrain: &T,
     ) -> Showing {
+        // The actor's record has the mode and not the rest of its climb: the header tells that, for the player alone.
+        let told = ActorState {
+            grab_pending: header.grab_pending,
+            ladder: header.ladder.filter(|_| told.mode == MorkMovementMode::Climb),
+            ..told
+        };
         let held = Held::from_wire(header.held, told.yaw, told.pitch, self.stale_after_ticks);
+        // The replay goes on from the body exactly as the server holds it, and not as the record's grid rounds it.
+        let exact = ActorState {
+            position: MorkPosition { offset: header.exact.offset, ..told.position },
+            velocity: header.exact.velocity,
+            ..told
+        };
         let base = Base {
             tick: header.tick,
-            state: told,
+            state: exact,
             held,
             applied_seq: header.applied_seq,
             refused_seq: header.refused_seq,
+            stalled_seq: header.stalled_seq,
         };
-        self.told = Some(told);
+        self.heard = Some(exact);
         let target = self.schedule.horizon().unwrap_or(header.tick);
         let shown = self.predictor.rebase(&base, target, rules, terrain);
         self.showing(shown, header.tick, rules.step_seconds)
+    }
+
+    /// The server's word that a stall took the inputs through `header.stalled_seq` that it had not applied, heard
+    /// before a later word replaces it in the pump: the replay of the later word must still drop what it dropped.
+    pub fn stalled(&mut self, header: &ActorsHeader) {
+        self.predictor.strip_stalled(header.applied_seq, header.stalled_seq);
     }
 
     /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version
@@ -251,7 +271,7 @@ impl Walking {
     fn showing(&mut self, shown: Shown, tick: u64, step_seconds: f32) -> Showing {
         let (pose, tick) = match shown {
             Shown::Predicted(pose) => (pose, self.predictor.horizon().unwrap_or(tick)),
-            Shown::Authority(_) => (self.told.expect("a pose is told before it is replayed"), tick),
+            Shown::Authority(_) => (self.heard.expect("a pose is heard before it is replayed"), tick),
         };
         let behind = self.shown_tick.map_or(0, |last| tick.saturating_sub(last));
         self.shown_tick = Some(tick);
@@ -275,7 +295,7 @@ impl Walking {
     /// Publishes a fenced fallback to the server's last told pose when a refusal fenced the predictor
     /// in a pump that received no fresh `Actors` frame for the player.
     pub fn fenced_fallback(&mut self) -> Option<Showing> {
-        let pose = self.told?;
+        let pose = self.heard?;
         self.predictor.fall_back_fenced(pose);
         self.shown_tick = Some(self.predictor.frame_tick());
         Some(Showing { pose, seconds: 0.0 })
@@ -309,170 +329,4 @@ impl Walking {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use mork_core::content::SharedContent;
-    use mork_core::movement::Solids;
-    use mork_core::replica::{ChunkHeld, Collision};
-    use mork_core::world::block::{AIR, MorkBlockId, MorkBlockTable};
-    use mork_core::world::{ChunkPos, VoxelPos};
-
-    use super::*;
-
-    struct Floor {
-        table: MorkBlockTable,
-        stone: MorkBlockId,
-        gap: Cell<bool>,
-    }
-
-    impl Solids for Floor {
-        fn solid(&self, voxel: [i32; 3]) -> bool {
-            voxel[1] < 8
-        }
-    }
-
-    impl Terrain for Floor {
-        fn gap(&self) -> bool {
-            self.gap.get()
-        }
-
-        fn clear_gap(&self) {
-            self.gap.set(false);
-        }
-
-        fn table(&self) -> &MorkBlockTable {
-            &self.table
-        }
-
-        fn collision(&self, at: VoxelPos) -> Collision {
-            Collision::Block(if at.y < 8 { self.stone } else { AIR })
-        }
-
-        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-            Some(if at.y < 8 { self.stone } else { AIR })
-        }
-
-        fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {
-            ChunkHeld::Resident(0)
-        }
-
-        fn heard_version(&self, _chunk: ChunkPos) -> Option<u32> {
-            Some(0)
-        }
-    }
-
-    impl Crowd for Floor {
-        fn others(&self) -> impl Iterator<Item = mork_core::predict::Other<'_>> {
-            std::iter::empty()
-        }
-
-        fn told_incomplete(&self) -> bool {
-            false
-        }
-    }
-
-    #[test]
-    fn the_lead_margin_is_the_clients_own_and_outlasts_a_session() {
-        let (rtt, allowed, hz) = (Some(100_000_000), 8, 30);
-        let mut plain = Walking::new(0);
-        let mut margined = Walking::new(2);
-        assert_eq!(plain.claim(10, allowed, hz, rtt), Stamp::At(14));
-        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16));
-        margined.end_session();
-        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16), "the next session leads as long");
-        margined.begin_session(8);
-        assert_eq!(margined.claim(10, allowed, hz, rtt), Stamp::At(16), "and so does a join");
-    }
-
-    #[test]
-    fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
-        use mork_core::build::Build;
-        use mork_core::movement::MoveInput;
-
-        let shared =
-            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
-        let habitus = shared.actors().habitus_table();
-        let player_kind = shared.actors().player_kind();
-        let table = shared.table();
-        let stone = (1..table.kinds)
-            .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
-            .find(|&id| table.solid(id))
-            .expect("base content has a solid block");
-        let floor = Floor { table, stone, gap: Cell::new(false) };
-        let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
-        let standing = ActorState { position: feet, grounded: true, ..ActorState::default() };
-
-        let mut walking = Walking::new(0);
-        walking.begin_session(8);
-        walking.hear_kind(player_kind);
-        walking.begin_world(8);
-        let rules = walking.rules(&habitus, 30).expect("player rules");
-
-        let header = |tick, applied_seq| ActorsHeader { tick, applied_seq, ..ActorsHeader::default() };
-        // Seed on tick 100, then walk once (claiming stamp 101).
-        walking.heard(&header(100, 0), standing, &rules, &floor);
-        let Stamp::At(first_stamp) = walking.claim(100, 8, 30, None) else { panic!("first claim") };
-        walking.record(Sent { seq: 1, stamp: first_stamp, input: MoveInput::default(), build: None });
-        assert!(walking.extend(first_stamp, &rules, &floor).is_some());
-
-        // Feed Actors frames past the schedule horizon without walking (more than lead ticks).
-        for tick in (first_stamp + 1)..=(first_stamp + 10) {
-            walking.heard(&header(tick, 1), standing, &rules, &floor);
-        }
-
-        // Now walk with a build: it must be judged, not sent unjudged_fallback.
-        let clock = first_stamp + 10;
-        let Stamp::At(build_stamp) = walking.claim(clock, 8, 30, None) else { panic!("build claim") };
-        let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
-        let aim = walking.aim(&habitus, look, &feet, &floor).expect("aims at floor");
-        let build = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
-        walking.record(Sent { seq: 2, stamp: build_stamp, input: MoveInput::default(), build: Some(build) });
-        assert!(walking.extend(build_stamp, &rules, &floor).is_some());
-
-        let builds = walking.prediction(None).builds;
-        assert_eq!(builds.judged_landed, 1, "build after idle actors frames is judged: {builds:?}");
-        assert_eq!(builds.unjudged_fallback, 0, "no fallback after idle actors frames: {builds:?}");
-    }
-
-    #[test]
-    fn aim_uses_the_heard_actor_kinds_habitus_and_falls_back_to_player() {
-        let shared =
-            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
-        let habitus = shared.actors().habitus_table();
-        let player_kind = shared.actors().player_kind();
-        let other_kind = (0..shared.actors().kinds.len())
-            .map(|i| u8::try_from(i).expect("kind index fits u8"))
-            .find(|&kind| {
-                kind != player_kind
-                    && habitus.of(kind).is_some_and(|h| {
-                        (h.eye_height - habitus.player().eye_height).abs() > 1e-3
-                            || (h.reach - habitus.player().reach).abs() > 1e-3
-                    })
-            })
-            .expect("base content has another kind with different eye height or reach");
-        let table = shared.table();
-        let stone = (1..table.kinds)
-            .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
-            .find(|&id| table.solid(id))
-            .expect("base content has a solid block");
-        let floor = Floor { table, stone, gap: Cell::new(false) };
-        let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
-        let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
-
-        let mut walking = Walking::new(0);
-        let expected_player =
-            mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, |at| floor.block(at));
-        let expected_other = mork_core::build::aim_from(
-            habitus.of(other_kind).expect("other kind exists"),
-            &floor.table,
-            &feet,
-            look,
-            |at| floor.block(at),
-        );
-        assert_ne!(expected_player, expected_other, "the two kinds aim at different floor voxels along this look");
-        assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_player, "falls back to player when unset");
-        walking.hear_kind(other_kind);
-        assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_other, "uses the heard kind's habitus");
-    }
-}
+mod tests;

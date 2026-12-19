@@ -1,5 +1,5 @@
-//! The player doll seen from its own eyes: over the pitch range, the gaits, the lower body's turn, a jump and the
-//! strikes, every face the first-person collapse leaves drawn stays farther from the eye than
+//! The player doll seen from its own eyes: over the pitch range, the gaits, the lower body's turn, a jump, a climb
+//! and the strikes, every face the first-person collapse leaves drawn stays farther from the eye than
 //! `FIRST_PERSON_CLEARANCE_METRES`, which view content's near plane is held inside at load, so no part of the body is
 //! cut open by it; the posed eye stays on the camera's vertical, and the soles on the ground. A strike follows the look
 //! up only as far as its content's `action.aim.up_limit_degrees`, which keeps the striking arm out of the eye at every
@@ -328,8 +328,26 @@ impl Sight {
     }
 }
 
-#[test]
-fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_eye() {
+/// The player doll seen from its eyes over its feet at `FEET`: the kinds, a table of one, the doll's kind and what
+/// measures the sight of it, and the camera at its eyes.
+struct Seat<'a> {
+    rigs: &'a Rigs<'a>,
+    table: Table<'a>,
+    scratch: Scratch<'a>,
+    bones: Vec<BoneXform>,
+    sight: Sight,
+    kind: u32,
+    camera: MorkPosition,
+}
+
+impl Seat<'_> {
+    /// What the eye sees of the row of `handle` (`Sight::seen`).
+    fn seen(&mut self, handle: MorkActorHandle, soles: bool) -> Seen {
+        self.sight.seen(self.rigs, &self.table, &mut self.scratch, &mut self.bones, (self.kind, handle), soles)
+    }
+}
+
+fn with_seat(run: impl FnOnce(&mut Seat<'_>)) {
     let (files, eye_height) = files();
     let rigs_bytes = Rigs::footprint(&files, &[]).expect("the kinds load");
     let mut rigs_block = OwnedBlock::new(rigs_bytes);
@@ -338,20 +356,29 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
     let kind =
         u32::try_from(rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("a doll"))
             .expect("a kind number");
-    let Figure::Doll(doll) = &rigs.kinds[kind as usize].figure else { unreachable!() };
-    let spans = [BuildKind::Break, BuildKind::Place].map(|build| (build, doll.clips.action(build).span));
     let mut table_block = OwnedBlock::new(Table::footprint(1, &rigs).expect("measured"));
     let table_arena = table_block.arena();
-    let mut table = Table::new(&table_arena, 1, &rigs, 1).expect("the table fits");
+    let table = Table::new(&table_arena, 1, &rigs, 1).expect("the table fits");
     #[allow(clippy::cast_possible_truncation)] // content's metres, as an f32 camera holds them
     let eye_height = eye_height as f32;
     let camera = FEET.moved([0.0, eye_height, 0.0]).expect("a short move");
     let mut scratch_block = OwnedBlock::new(fixtures::BLOCK_BYTES);
     let scratch_arena = scratch_block.arena();
-    let mut scratch = Scratch::new(&scratch_arena, rigs.max_bones, rigs.max_extents).expect("room");
-    let mut bones = vec![BoneXform::IDENTITY; rigs.kinds[kind as usize].figure.body().bones.len()];
+    let scratch = Scratch::new(&scratch_arena, rigs.max_bones, rigs.max_extents).expect("room");
+    let bones = vec![BoneXform::IDENTITY; rigs.kinds[kind as usize].figure.body().bones.len()];
     let sight = Sight::new(&rigs, kind, eye_height);
+    run(&mut Seat { rigs: &rigs, table, scratch, bones, sight, kind, camera });
+}
 
+#[test]
+fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_eye() {
+    with_seat(sweep_the_gaits_and_strikes);
+}
+
+fn sweep_the_gaits_and_strikes(seat: &mut Seat<'_>) {
+    let (rigs, kind, camera) = (seat.rigs, seat.kind, seat.camera);
+    let Figure::Doll(doll) = &rigs.kinds[kind as usize].figure else { unreachable!() };
+    let spans = [BuildKind::Break, BuildKind::Place].map(|build| (build, doll.clips.action(build).span));
     let mut nearest = (f32::MAX, String::new());
     let mut checked = 0_u32;
     // The nearest a strike comes, at each pitch swept.
@@ -363,11 +390,19 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
         for gait in GAITS {
             for strike in [None, Some(0), Some(1)] {
                 let yaw = 0.7;
-                let handle = table.spawn(&rigs, kind, 1, FEET, yaw).expect("room");
+                let handle = seat.table.spawn(rigs, kind, 1, FEET, yaw).expect("room");
                 let (sin, cos) = yaw.sin_cos();
                 let velocity = [gait.ahead * sin + gait.left * cos, gait.rising, gait.ahead * cos - gait.left * sin];
-                let motion = Motion { velocity, heading: yaw, pitch, grounded: gait.grounded, chasing: false };
-                table.set_motion(handle, motion).expect("a live actor");
+                let motion = Motion {
+                    velocity,
+                    heading: yaw,
+                    body_heading: None,
+                    climbing: false,
+                    pitch,
+                    grounded: gait.grounded,
+                    chasing: false,
+                };
+                seat.table.set_motion(handle, motion).expect("a live actor");
                 let eye = MorkFirstPersonEye { position: camera, yaw, pitch };
                 let first_person = Some(FirstPerson { actor: handle, eye });
                 // The lower body turns toward travel over its first frames; a second of them settles it, and
@@ -375,16 +410,16 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                 let mut frames = 120;
                 if let Some(strike) = strike {
                     let (build, span) = spans[strike];
-                    table.pump(&rigs, 0.5, camera, first_person).expect("pumped");
-                    table.set_action(handle, Some(Action::playing(build, 0.0))).expect("a live actor");
+                    seat.table.pump(rigs, 0.5, camera, first_person).expect("pumped");
+                    seat.table.set_action(handle, Some(Action::playing(build, 0.0))).expect("a live actor");
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let through = (span / f64::from(FRAME)).ceil() as usize + 2;
                     frames = through;
                 }
                 for frame in 0..frames {
-                    table.pump(&rigs, FRAME, camera, first_person).expect("pumped");
+                    seat.table.pump(rigs, FRAME, camera, first_person).expect("pumped");
                     let soles = gait.grounded && gait.ahead == 0.0 && gait.left == 0.0 && strike.is_none();
-                    let seen = sight.seen(&rigs, &table, &mut scratch, &mut bones, (kind, handle), soles);
+                    let seen = seat.seen(handle, soles);
                     checked += 1;
                     assert!(
                         seen.off_vertical < ANCHOR_TOLERANCE,
@@ -411,7 +446,7 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                         );
                     }
                 }
-                table.despawn(handle).expect("a live actor");
+                seat.table.despawn(handle).expect("a live actor");
             }
         }
     }
@@ -426,4 +461,62 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
         nearest.0,
         nearest.1
     );
+}
+
+/// A climber holds the airborne pose with its body turned to its wall, whichever way it looks: its row turns by the
+/// wall, not the look, its posed eye stays on the camera's vertical with its head turned toward the look, and what
+/// the collapse leaves drawn stays outside the clearance, at every pitch and every look around.
+#[test]
+fn a_climber_seen_from_its_eyes_faces_its_wall_wherever_it_looks() {
+    with_seat(|seat| {
+        let (rigs, kind, camera) = (seat.rigs, seat.kind, seat.camera);
+        let wall = FRAC_PI_2;
+        let mut nearest = (f32::MAX, String::new());
+        for pitch_degrees in (-90..=90).step_by(PITCH_STEP_DEGREES as usize) {
+            #[allow(clippy::cast_precision_loss)]
+            let pitch = (pitch_degrees as f32).to_radians().clamp(-FRAC_PI_2, FRAC_PI_2);
+            for look_degrees in [0, 30, 60, 90, 135, 180, -45, -90, -135] {
+                #[allow(clippy::cast_precision_loss)]
+                let yaw = wall + (look_degrees as f32).to_radians();
+                let handle = seat.table.spawn(rigs, kind, 1, FEET, wall).expect("room");
+                let motion = Motion {
+                    velocity: [0.0, 1.0, 0.0],
+                    heading: yaw,
+                    body_heading: Some(wall),
+                    climbing: true,
+                    pitch,
+                    grounded: false,
+                    chasing: false,
+                };
+                seat.table.set_motion(handle, motion).expect("a live actor");
+                let eye = MorkFirstPersonEye { position: camera, yaw, pitch };
+                let first_person = Some(FirstPerson { actor: handle, eye });
+                // Half a second turns the body to its wall from wherever it looks; the airborne pose fades in over
+                // the frames after.
+                seat.table.pump(rigs, 0.5, camera, first_person).expect("pumped");
+                for frame in 0..30 {
+                    seat.table.pump(rigs, FRAME, camera, first_person).expect("pumped");
+                    let seen = seat.seen(handle, false);
+                    let at = format!("looking {look_degrees} degrees off the wall at {pitch_degrees} degrees");
+                    assert!(
+                        seen.off_vertical < ANCHOR_TOLERANCE,
+                        "the posed eye lies {} m off the camera's vertical {at}",
+                        seen.off_vertical
+                    );
+                    assert_eq!(seat.table.placements()[0].yaw, wall, "the row turns by the wall {at}");
+                    if seen.nearest < nearest.0 {
+                        nearest = (seen.nearest, format!("{at}, frame {frame}"));
+                    }
+                }
+                seat.table.despawn(handle).expect("a live actor");
+            }
+        }
+        println!("climbing: nearest drawn face {} m: {}", nearest.0, nearest.1);
+        assert!(
+            nearest.0 > FIRST_PERSON_CLEARANCE_METRES,
+            "a face the collapse leaves drawn comes {} m from the eye, inside {FIRST_PERSON_CLEARANCE_METRES} m: {}",
+            nearest.0,
+            nearest.1
+        );
+    });
 }

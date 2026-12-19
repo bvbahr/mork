@@ -17,8 +17,10 @@ bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
     cull->seen_pages = malloc((size_t)page_count * sizeof *cull->seen_pages);
     cull->seen_order = malloc((size_t)page_count * sizeof *cull->seen_order);
     cull->drawn_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->drawn_runs);
+    cull->ladder_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->ladder_runs);
     if (cull->page_headers == nullptr || cull->next_live == nullptr || cull->sectors == nullptr
-        || cull->seen_pages == nullptr || cull->seen_order == nullptr || cull->drawn_runs == nullptr) {
+        || cull->seen_pages == nullptr || cull->seen_order == nullptr || cull->drawn_runs == nullptr
+        || cull->ladder_runs == nullptr) {
         fprintf(stderr, "terrain: no memory for the cull's copy of %u pages in %u sectors\n", (unsigned)page_count,
                 (unsigned)chunks);
         return false;
@@ -34,6 +36,7 @@ void terrain_cull_shutdown(TerrainCull *cull)
     free(cull->seen_pages);
     free(cull->seen_order);
     free(cull->drawn_runs);
+    free(cull->ladder_runs);
     memset(cull, 0, sizeof *cull);
 }
 
@@ -121,10 +124,10 @@ static uint32_t facing_eye(const float low[3], const float high[3])
 }
 
 /* Lists the runs of the seen pages that hold a face that may point at the camera, nearest ring
-   first, so that the depth test hides a face behind a nearer one before its fragments are shaded;
-   returns how many. A count of each ring orders them in two passes, which a comparison sort of
-   thousands of pages each frame would not. */
-static uint32_t list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_RINGS + 1])
+   first, so that the depth test hides a face behind a nearer one before its fragments are shaded,
+   those of the pages of ladders' faces apart. A count of each ring orders them in two passes, which a
+   comparison sort of thousands of pages each frame would not. */
+static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_RINGS + 1])
 {
     for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
         starts[ring + 1] += starts[ring];
@@ -132,19 +135,22 @@ static uint32_t list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERR
     for (uint32_t at = 0; at < seen; at++) {
         cull->seen_order[starts[cull->seen_pages[at].ring]++] = at;
     }
-    uint32_t count = 0;
+    cull->drawn_count = 0;
+    cull->ladder_count = 0;
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
-        const int32_t *header = &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS];
-        uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
+        uint32_t word = (uint32_t)cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS + 3];
+        bool ladders = (word & MORK_PAGE_LADDERS) != 0;
+        uint32_t *runs = ladders ? cull->ladder_runs : cull->drawn_runs;
+        uint32_t *count = ladders ? &cull->ladder_count : &cull->drawn_count;
+        uint32_t facings = word >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
             if ((facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK & facing) != 0) {
-                cull->drawn_runs[count++] = page * TERRAIN_PAGE_RUNS + run;
+                runs[(*count)++] = page * TERRAIN_PAGE_RUNS + run;
             }
         }
     }
-    return count;
 }
 
 /* The live pages are grouped by sector so that the cull's work follows what the camera may see,
@@ -209,5 +215,10 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
         }
     }
     cull->examined = examined;
-    cull->drawn_count = list_runs(cull, seen, starts);
+    list_runs(cull, seen, starts);
+}
+
+uint32_t terrain_cull_runs(const TerrainCull *cull)
+{
+    return cull->drawn_count + cull->ladder_count;
 }

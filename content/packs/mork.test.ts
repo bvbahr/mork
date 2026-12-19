@@ -5,10 +5,11 @@ import { ids } from '../packs.ts';
 import { keyed } from '../lib/pack.ts';
 
 const test = (name: string) => `${ids.test}:${name}`;
-const block = (colour: number[], { opaque = true, emission = 0, solid = true } = {}) => ({
+const block = (colour: number[], { opaque = true, emission = 0, solid = true, shape = 'cube' } = {}) => ({
   opaque,
   emission,
   solid,
+  shape,
   colour,
 });
 
@@ -80,6 +81,8 @@ export default {
     lamp: block([255, 240, 200], { opaque: false, emission: 14 }),
     // Neither stops light nor an actor.
     mist: block([230, 230, 230], { opaque: false, solid: false }),
+    // Climbed; the four facings are its own blocks.
+    ladder: block([150, 110, 60], { opaque: false, solid: false, shape: 'ladder' }),
   }),
   'worldgen.json': {
     roles: {
@@ -87,6 +90,7 @@ export default {
       subsoil: test('dirt'),
       rock: test('stone'),
       slab: test('stone'),
+      ladder: test('ladder'),
       window: test('glass'),
       lamp: test('lamp'),
       walls: [test('brick'), test('stone')],
@@ -143,9 +147,10 @@ export default {
       },
       navigator: { model: 'skelly.bestiary/shambler', ...pursuer, navigation, hearing },
       steerer: { model: 'skelly.bestiary/shambler', ...pursuer, hearing },
+      // The one kind that climbs, so that the pursuers, which spread the shared habitus, have no part.
       player: {
         model: 'skelly.bestiary/shambler',
-        habitus,
+        habitus: { ...habitus, climbing: { speed: 1.5, climb_speed: 2.0, acceleration: 20.0, reach: 0.5 } },
         noise: { step_min_speed_m_per_s: 2.0, step_radius_m: 6.0, land_radius_m: 10.0, build_radius_m: 14.0 },
       },
     }),

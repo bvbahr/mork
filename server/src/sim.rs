@@ -25,8 +25,8 @@ use mork_core::movement::{
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Part, Refusal,
-    ToldFlags, told_position,
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, ExactBody, MAX_DIGESTS, Message, Part,
+    Refusal, ToldFlags, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -513,7 +513,7 @@ impl Sim {
 
     pub(crate) fn new(
         content: &ServerConfig,
-        blocks: MorkBlockTable,
+        blocks: &MorkBlockTable,
         worldgen: MorkWorldgen,
         spawn_kit: SpawnKit,
         store: ChunkStore,
@@ -525,7 +525,7 @@ impl Sim {
         let edited = world.max_edited_chunks as usize;
         Self {
             store,
-            sky: SkyStore::new(world.terrain_seed, worldgen, blocks, edited),
+            sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
@@ -1389,6 +1389,7 @@ impl Sim {
         let Some(actor) = client.actor.and_then(|id| self.actors.get_mut(id)) else {
             return Ok(());
         };
+        let state = state.unattached();
         client.pilot.relocate(state.yaw, state.pitch, state.mode)?;
         actor.state = state;
         Ok(())
@@ -1406,7 +1407,12 @@ impl Sim {
         let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            shared.stats.builds_stalled(self.clients[seat].pilot.stall(tick));
+            let dropped = self.clients[seat].pilot.stall(tick);
+            shared.stats.builds_stalled(dropped.builds);
+            shared.stats.actions_stalled(dropped.actions);
+            if let Some(actor) = self.actors.get_mut(id) {
+                actor.state.grab_pending = false;
+            }
             shared.stats.step_stalled();
             return;
         }
@@ -1430,7 +1436,9 @@ impl Sim {
         if let Some(mode) = due.mode {
             match admission(shared.options.content.devtools.grant, habitus, mode) {
                 MorkModeAdmission::Admitted => self.clients[seat].pilot.ask(mode),
-                MorkModeAdmission::NotGranted | MorkModeAdmission::KindCannot => shared.stats.mode_denied(),
+                MorkModeAdmission::NotGranted | MorkModeAdmission::KindCannot | MorkModeAdmission::ByMovement => {
+                    shared.stats.mode_denied();
+                }
             }
         }
         let asked = self.clients[seat].pilot.asked();
@@ -1714,14 +1722,19 @@ impl Sim {
             );
             let plan = client.sender.plan(tick, &self.actors, &self.interest, own, &mut self.outbox);
             let acknowledged = client.pilot.acknowledgement();
+            let own_state = self.actors.get(own).map(|actor| actor.state).unwrap_or_default();
             let last = u8::try_from(plan.layout.used - 1).expect("a tick has at most 16 parts");
             let header = ActorsHeader {
                 tick,
                 applied_seq: acknowledged.applied_seq,
                 applied_tick: acknowledged.applied_tick,
                 refused_seq: acknowledged.refused_seq,
+                stalled_seq: acknowledged.stalled_seq,
                 placement: client.pilot.placement(),
                 held: client.pilot.held(shared.options.content.players.stale_after_ticks),
+                grab_pending: own_state.grab_pending,
+                ladder: own_state.ladder,
+                exact: ExactBody::of(&own_state),
                 last_part: last,
                 flags: ToldFlags { untold: plan.untold > 0, overloaded: plan.overloaded },
             };
@@ -1915,6 +1928,9 @@ mod doorway;
 mod hearing;
 
 #[cfg(test)]
+mod ladder;
+
+#[cfg(test)]
 mod pack;
 
 #[cfg(test)]
@@ -1936,11 +1952,12 @@ mod tests {
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
-    use mork_core::movement::{MoveInput, reach_columns};
+    use mork_core::movement::{Action, MorkMovementMode, MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
     use mork_core::protocol::INCARNATIONS;
     use mork_core::world::block::AIR;
+    use mork_core::world::block::Facing;
     use mork_core::world::coords::MAX_Y;
     use mork_core::world::worldgen::plot_building;
 
@@ -2191,7 +2208,7 @@ mod tests {
     /// nor refused. The next the player makes, for the new placement, is applied.
     #[test]
     fn an_input_made_before_a_relocation_that_arrives_after_it_is_dropped_whole() {
-        const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+        const FORWARD: MoveInput = MoveInput { forward: 127, ..MoveInput::neutral() };
         let options = test_options(|_| {});
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let seed = options.content.world.terrain_seed;
@@ -2252,6 +2269,111 @@ mod tests {
         assert_eq!(sim.clients[0].pilot.placement(), u32::MAX);
     }
 
+    /// A placement leaves the player holding no ladder and waiting for none, and asking to walk, as a player of a
+    /// character left on a ladder or waiting to grab one is put back in the world.
+    #[test]
+    fn a_placement_after_a_pending_grab_or_a_hold_leaves_the_player_walking_and_asking_to_walk() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        assert!(shared.gates[0].claim(Fingerprint([5; 32])));
+        for tick in 1..=JOIN_TICKS {
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                let seed = options.content.world.terrain_seed;
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        }
+        let actor = sim.clients[0].actor.expect("admitted");
+        let before = sim.actors.get(actor).expect("the actor stays").state;
+        for held in [
+            ActorState { grab_pending: true, ..before },
+            ActorState { mode: MorkMovementMode::Climb, ladder: Facing::of_shape(1), ..before },
+        ] {
+            assert_eq!(sim.place(0, held), Ok(()));
+            let placed = sim.actors.get(actor).expect("the actor stays").state;
+            assert_eq!((placed.mode, placed.grab_pending, placed.ladder), (MorkMovementMode::Walk, false, None));
+            assert_eq!(sim.clients[0].pilot.asked(), MorkMovementMode::Walk, "so it never steps on as a climber");
+        }
+    }
+
+    /// A stalled step takes no hold: a grab waiting for a ladder is not carried through the wait for the chunks,
+    /// where the ladder cannot be seen, and an action the player pressed is counted and dropped.
+    #[test]
+    fn a_stalled_step_drops_a_pending_grab_and_counts_the_action_it_drops() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim
+            .actors
+            .spawn(Actor::new(options.habitus_table.player_kind(), ActorState { grab_pending: true, ..state }))
+            .expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let grab = MoveInput { action: Action::Grab, grabbing: true, ..MoveInput::neutral() };
+        assert!(shared.lanes[0].inputs.push(Input {
+            seq: 1,
+            placement: 0,
+            tick: 1,
+            input: grab,
+            hand: None,
+            build: None,
+            mode: None,
+        }));
+        sim.run_tick(&shared, 1);
+        let counted = sim_stats(&shared);
+        assert_eq!((counted.steps_stalled, counted.actions_stalled), (1, 1), "stalled, with the grab dropped");
+        assert!(!sim.actors.get(actor).expect("the actor stays").state.grab_pending, "the waiting grab ended");
+    }
+
+    /// The header tells what the actors' record has no room for, so that the player's replay can go on from it: a
+    /// grab that waits for a ladder, which a key held on keeps waiting.
+    #[test]
+    fn a_header_tells_the_grab_the_player_waits_with() {
+        use mork_core::protocol::{Tag, actors_in};
+
+        let options = test_options(|_| {});
+        let seed = options.content.world.terrain_seed;
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        assert!(shared.gates[0].claim(Fingerprint([7; 32])));
+        let mut generator = Generator::new();
+        let mut tick = 0;
+        let mut step = |sim: &mut Sim| -> ActorsHeader {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            let mut actors = None;
+            while let Some(datagram) = shared.lanes[0].outbox.pop() {
+                let bytes = datagram.as_slice();
+                if bytes.first().copied().and_then(Tag::from_byte) == Some(Tag::Actors) {
+                    actors = Some(actors_in(bytes).expect("valid Actors datagram").0);
+                }
+            }
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut generator, test_worldgen(), seed, &options.blocks);
+            }
+            actors.expect("seated player receives an Actors datagram each tick")
+        };
+        for _ in 0..JOIN_TICKS {
+            step(&mut sim);
+        }
+        assert!(!step(&mut sim).grab_pending, "a player that has grabbed nothing waits for nothing");
+        let grab = MoveInput { action: Action::Grab, grabbing: true, ..MoveInput::neutral() };
+        let next = JOIN_TICKS + 2;
+        assert!(shared.lanes[0].inputs.push(Input {
+            seq: 1,
+            placement: 0,
+            tick: next,
+            input: grab,
+            hand: None,
+            build: None,
+            mode: None,
+        }));
+        let header = step(&mut sim);
+        assert_eq!((header.applied_seq, header.grab_pending, header.ladder), (1, true, None), "no ladder is near");
+        assert!(header.held.grabbing, "and the key is held on");
+    }
+
     /// A late input applies at the very next tick boundary the sim runs, is counted as late, and
     /// its `Actors` datagram tells that exact tick; an input stamped past the lead window is
     /// refused and counted without applying.
@@ -2259,8 +2381,7 @@ mod tests {
     fn a_late_input_applies_at_the_next_tick_and_one_too_far_ahead_is_refused() {
         use mork_core::protocol::{Tag, actors_in};
 
-        const FORWARD: MoveInput =
-            MoveInput { forward: 127, strafe: 0, yaw: 12_345, pitch: 0, jump: false, descend: false };
+        const FORWARD: MoveInput = MoveInput { forward: 127, yaw: 12_345, ..MoveInput::neutral() };
         let options = test_options(|_| {});
         let lead = u64::from(options.content.players.input_lead_ticks);
         let seed = options.content.world.terrain_seed;

@@ -25,6 +25,8 @@ pub struct RolesContent {
     pub subsoil: String,
     pub rock: String,
     pub slab: String,
+    /// The key of a ladder entry, which has no id of its own: worldgen places its +z facing.
+    pub ladder: String,
     pub window: String,
     pub lamp: String,
     pub walls: Vec<String>,
@@ -33,7 +35,7 @@ pub struct RolesContent {
 impl RolesContent {
     /// The roles that name one block each, by the role's name.
     fn single(&self) -> [(&'static str, &str); 6] {
-        let Self { surface, subsoil, rock, slab, window, lamp, walls: _ } = self;
+        let Self { surface, subsoil, rock, slab, ladder: _, window, lamp, walls: _ } = self;
         [("surface", surface), ("subsoil", subsoil), ("rock", rock), ("slab", slab), ("window", window), ("lamp", lamp)]
     }
 }
@@ -42,6 +44,7 @@ impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
         let Self { roles, shape } = self;
         roles.single().iter().for_each(|(_, name)| into.text(name));
+        into.text(&roles.ladder);
         into.texts(roles.walls.iter().map(String::as_str));
         let MorkShape { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *shape;
         for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height] {

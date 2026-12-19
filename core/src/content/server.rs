@@ -1054,11 +1054,11 @@ mod tests {
             server(30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
         assert!(told(16, 1536).is_ok() && told(29, 2000).is_ok());
-        assert_eq!(told(16, 1536).map(|content| content.config().told_budget().class_bytes()), Ok(775));
+        assert_eq!(told(16, 1536).map(|content| content.config().told_budget().class_bytes()), Ok(746));
         let refused = told(30, 2000).expect_err("part 0 holds the own actor and 29 others");
         assert!(refused.contains("world.told") && refused.contains("30 others"), "{refused}");
-        let refused = told(16, 600).expect_err("the every-tick records alone are 699 bytes");
-        assert!(refused.contains("world.told") && refused.contains("699"), "{refused}");
+        let refused = told(16, 600).expect_err("the every-tick records alone are 728 bytes");
+        assert!(refused.contains("world.told") && refused.contains("728"), "{refused}");
     }
 
     #[test]

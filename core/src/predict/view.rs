@@ -17,11 +17,11 @@ use super::{Crowd, Other, Rules, Terrain};
 use crate::actors::position::MorkPosition;
 use crate::build::{self, Aim, Build, Denied, Look};
 use crate::content::MorkHabitus;
-use crate::movement::{ActorState, Solids};
+use crate::movement::{ActorState, Ladders, Solids};
 use crate::protocol::told_position;
 use crate::replica::Collision;
 use crate::world::VoxelPos;
-use crate::world::block::MorkBlockId;
+use crate::world::block::{Facing, MorkBlockId};
 
 /// The replica's world as `terrain` reads it, with the entries of `builds` that write laid over it.
 pub(super) struct Overlaid<'a, T> {
@@ -61,6 +61,19 @@ impl<T: Terrain> Solids for Overlaid<'_, T> {
             Collision::Outside => true,
             // Record the gap on `terrain` so the replay gives up over an unready chunk.
             Collision::Unready => self.terrain.solid(voxel),
+        }
+    }
+}
+
+impl<T: Terrain> Ladders for Overlaid<'_, T> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        if self.builds.is_empty() {
+            return self.terrain.ladder(voxel);
+        }
+        match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
+            Collision::Block(block) => self.terrain.table().ladder(block),
+            Collision::Outside => None,
+            Collision::Unready => self.terrain.ladder(voxel),
         }
     }
 }

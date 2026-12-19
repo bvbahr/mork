@@ -208,6 +208,9 @@ struct DollState {
     stage_seconds: f64,
     airborne: f64,
     lower_body_turn: f64,
+    /// The heading the body is drawn at while it is turned apart from the look, easing to a climber's wall or back
+    /// from it; `None` while it faces the look.
+    body_heading: Option<f64>,
     /// Whether travel is behind the facing, so the gait plays backwards; it flips only `REVERSE_SLACK` past a
     /// quarter turn either way, so a sideways move does not flicker between the two.
     reversed: bool,
@@ -241,6 +244,12 @@ fn toward(from: f64, to: f64, step: f64) -> f64 {
     from + (to - from).clamp(-step, step)
 }
 
+/// The heading `from` turned toward `to` the shorter way round by at most `step` radians: `to` itself once within it.
+fn turned_toward(from: f64, to: f64, step: f64) -> f64 {
+    let off = wrapped(to - from);
+    if off.abs() <= step { to } else { from + step.copysign(off) }
+}
+
 impl FigureState {
     fn of(figure: &Figure<'_>) -> Self {
         match figure {
@@ -251,6 +260,16 @@ impl FigureState {
 }
 
 impl Actor {
+    /// The heading its body is drawn at (`MorkPlacement::yaw`): a doll's own, which a climber turns to its wall; a
+    /// mob's look, as no mob climbs.
+    #[allow(clippy::cast_possible_truncation)] // a heading within a turn or so of 0
+    fn body_heading(&self) -> f32 {
+        match &self.figure {
+            FigureState::Doll(doll) => doll.body_heading(self.motion) as f32,
+            FigureState::Mob(_) => self.motion.heading,
+        }
+    }
+
     fn input(&self, kind: &Kind<'_>) -> ActorInput {
         let figure = match (&kind.figure, &self.figure) {
             (Figure::Mob { humanoid, .. }, FigureState::Mob(mob)) => {
@@ -337,15 +356,23 @@ impl DollState {
             stage_seconds: self.stage_seconds,
             airborne: self.airborne,
             lower_body_turn: self.lower_body_turn,
+            head_yaw: wrapped(f64::from(motion.heading) - self.body_heading(motion)),
             pitch: f64::from(motion.pitch),
             action: self.action,
         }
     }
 
-    /// Fades toward the airborne pose off the ground and back on it, turns the lower body toward travel, and
-    /// moves the gait phase by `travelled` metres over the blended stride, backwards when travel is behind the
-    /// facing; in the air the phase holds. A doll that stops plays its next move forward until travel says not. A
-    /// build plays on until its clip ends.
+    /// The heading the body is drawn at: the look's, unless it is turned apart from it.
+    fn body_heading(&self, motion: Motion) -> f64 {
+        self.body_heading.unwrap_or_else(|| f64::from(motion.heading))
+    }
+
+    /// Fades toward the airborne pose off the ground and back on it, turns the body toward the heading `motion` has
+    /// it at and the lower body toward travel, and moves the gait phase by `travelled` metres over the blended
+    /// stride, backwards when travel is behind the facing; in the air the phase holds. A doll that stops plays its
+    /// next move forward until travel says not. A build plays on until its clip ends. A climber's body eases to its
+    /// wall and back at the lower body's rate, so that taking hold of a ladder or letting go turns it rather than
+    /// snapping it round, and its legs keep straight under it: a climber's travel is up and down its wall.
     fn advance(&mut self, doll: &Doll<'_>, motion: Motion, travelled: f64, dt: f64) {
         self.action = self
             .action
@@ -360,11 +387,21 @@ impl DollState {
         }
         let airborne = if motion.grounded { 0.0 } else { 1.0 };
         self.airborne = toward(self.airborne, airborne, dt / doll.airborne_fade.seconds);
+        let step = doll.lower_body.turn_rate * dt;
+        let look = f64::from(motion.heading);
+        let body = self.body_heading(motion);
+        self.body_heading = match motion.body_heading {
+            Some(wall) => Some(turned_toward(body, f64::from(wall), step)),
+            None => (wrapped(look - body).abs() > step).then(|| turned_toward(body, look, step)),
+        };
+        let body = self.body_heading(motion);
         let speed = motion.speed();
         let mut turn = 0.0;
-        if speed > 0.0 {
+        if motion.climbing {
+            self.reversed = false;
+        } else if speed > 0.0 {
             let [x, _, z] = motion.velocity.map(f64::from);
-            let off = wrapped(x.atan2(z) - f64::from(motion.heading));
+            let off = wrapped(x.atan2(z) - body);
             if off.abs() > FRAC_PI_2 + REVERSE_SLACK {
                 self.reversed = true;
             } else if off.abs() < FRAC_PI_2 - REVERSE_SLACK {
@@ -375,7 +412,7 @@ impl DollState {
         } else {
             self.reversed = false;
         }
-        self.lower_body_turn = toward(self.lower_body_turn, turn, doll.lower_body.turn_rate * dt);
+        self.lower_body_turn = toward(self.lower_body_turn, turn, step);
         if motion.grounded {
             let stride = doll.clips.gait_blend(speed).stride_metres();
             // Reduce distance first: a positive subnormal authored stride must not overflow phase.
@@ -543,6 +580,16 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
+    /// Turns the actor's body to the heading its motion has it at, at once rather than eased: the wall of the ladder it
+    /// climbs, or its look. One put somewhere new is not seen turning from where it was.
+    pub fn face_at_once(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
+        let actor = self.actor_mut(handle)?;
+        if let FigureState::Doll(doll) = &mut actor.figure {
+            doll.body_heading = actor.motion.body_heading.map(f64::from);
+        }
+        Ok(())
+    }
+
     /// The build the actor plays, `seconds` into it, from here on advanced by each pump; `None` stops any. A mob
     /// ignores it: it plays the crowd's attacks.
     pub fn set_action(&mut self, handle: MorkActorHandle, action: Option<Action>) -> Result<(), ActorError> {
@@ -636,12 +683,13 @@ impl<'a> Table<'a> {
     }
 
     /// Advances every actor by `dt` seconds, composes it, and writes the view relative to `camera`. The actor of
-    /// `first_person` faces the eye's yaw, looks along its pitch and stands where it was last placed, as the eye does
-    /// over it. If it is a doll, it is drawn as seen from its eye: its row shifted level so that its posed eye lies
-    /// straight below or above the eye, and the bones its first person hides collapsed. A kind whose content names
-    /// nothing to hide from its eyes, a mob's, has no row: the eye is somewhere inside its body, which drawn whole
-    /// would block the view. Any other actor, and that one without an eye, is drawn whole where it walks. A
-    /// `first_person` whose actor is gone is a `StaleHandle`, and nothing moves.
+    /// `first_person` looks along the eye's yaw and pitch and stands where it was last placed, as the eye does over
+    /// it; its body faces the yaw unless it climbs. If it is a doll, it is drawn as seen from its eye: its row, turned
+    /// by its body's heading, shifted level so that its posed eye lies straight below or above the eye, and the bones
+    /// its first person hides collapsed. A kind whose content names nothing to hide from its eyes, a mob's, has no
+    /// row: the eye is somewhere inside its body, which drawn whole would block the view. Any other actor, and that one
+    /// without an eye, is drawn whole where it walks. A `first_person` whose actor is gone is a `StaleHandle`, and
+    /// nothing moves.
     ///
     /// An actor far from the camera (`Rigs::is_far`) is posed in one pump of `Rigs::pose_every` and drawn as last
     /// posed in the others, its placement and clocks following every pump. Each takes its pump, a phase, on entering
@@ -726,7 +774,7 @@ impl<'a> Table<'a> {
                     if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
                         let [x, _, z] = doll.posed_eye(xforms);
                         doll.hide_for_first_person(xforms);
-                        let (sin, cos) = f64::from(actor.motion.heading).sin_cos();
+                        let (sin, cos) = f64::from(actor.body_heading()).sin_cos();
                         // The posed eye turned into the world as the renderer turns the row (`MorkPlacement::yaw`).
                         let (eye_x, eye_z) = (cos * x + sin * z, cos * z - sin * x);
                         let [to_x, _, to_z] = camera.to(&eye.position);
@@ -749,7 +797,7 @@ impl<'a> Table<'a> {
                     }
                     posed += 1;
                 }
-                self.placements[row] = MorkPlacement { offset, yaw: actor.motion.heading };
+                self.placements[row] = MorkPlacement { offset, yaw: actor.body_heading() };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation };
                 self.wielded[row] = actor.wielded;
                 self.lights[row] = actor.light;

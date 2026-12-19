@@ -40,7 +40,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   the world. A click in the world hands the window the pointer, which the mouse then turns you by, and the click does
   nothing else; Escape, or leaving the window, hands it back, as does a screen with buttons. The kit slots' keys and
   the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.ts`); the
-  walking keys are mapped in `client/src/window_main.c`.
+  walking keys are mapped in `client/src/walk.c`. On a ladder, hold F, looking at it, to climb it; press F to let
+  go, or jump to leave onto a floor once your feet are about at it. How long F is held for is
+  `controls.hold_ms`.
 - **The horde.** A server of the `demo-horde` set (`content/sets/demo-horde.content.ts`) starts a new world in the
   morning with 48 zombies standing 3 to 11 m about the spawn, which is moved to open ground of the base terrain, so
   that the whole horde is within the server's reach of the first player to join, and hunts whoever it sees. Players

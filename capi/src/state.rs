@@ -45,8 +45,8 @@ use mork_core::replica::{
     MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError,
 };
 use mork_core::session::{
-    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
-    SECTOR_CHUNKS, Session,
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_LADDERS, PAGE_QUADS,
+    RUN_QUADS, SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -186,7 +186,8 @@ impl MorkConfig {
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
-/// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
+/// facings, the facings each run has a bit for and the bit of a page of ladders' faces
+/// (`session::page_header`), the words of one quad
 /// (`world::mesh::Quad`), a chunk's edge in voxels and in metres, which place a quad's chunk-local
 /// corners, and the world's height in metres, past which no distance content gives reaches: named
 /// again here as literals because the header takes constants from this crate alone.
@@ -194,6 +195,7 @@ pub const MORK_PAGE_QUADS: usize = 64;
 pub const MORK_RUN_QUADS: usize = 16;
 pub const MORK_PAGE_COUNT_BITS: u32 = 7;
 pub const MORK_FACES: u32 = 6;
+pub const MORK_PAGE_LADDERS: u32 = 0x8000_0000;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
@@ -202,11 +204,16 @@ pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
 pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
 pub const MORK_MAX_PITCH: i16 = 16384;
+/// What a player does with a ladder on one tick, the `action` of an input: nothing, a grab of the ladder looked at,
+/// or a let-go of the one held.
+pub const MORK_ACTION_NONE: u8 = 0;
+pub const MORK_ACTION_GRAB: u8 = 1;
+pub const MORK_ACTION_LET_GO: u8 = 2;
 /// How many movement modes there are, and so the entries of a table indexed by a mode's value.
-pub const MORK_MOVEMENT_MODES: usize = 3;
+pub const MORK_MOVEMENT_MODES: usize = 4;
 /// How many admissions of a mode there are, and so the entries of a table indexed by an admission's
 /// value: a reason the wire appends makes it grow.
-pub const MORK_MODE_ADMISSIONS: usize = 3;
+pub const MORK_MODE_ADMISSIONS: usize = 4;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
@@ -217,6 +224,7 @@ const _: () = {
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
     assert!(MORK_FACES as usize == FACES);
+    assert!(MORK_PAGE_LADDERS == PAGE_LADDERS);
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
@@ -644,10 +652,12 @@ pub struct MorkPlayer {
     /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     /// Where the player is shown: where the core predicts the server will say it stands by the tick of the input
-    /// last sent, and `told_position` where it cannot (a world not held whole, an input lost). The camera and the
-    /// player's own body are of it. Not an acknowledgement, which the fields below are.
+    /// last sent, and where the server holds it as of `tick`, exactly and not rounded to the told grid, where it
+    /// cannot (a world not held whole, an input lost). The camera and the player's own body are of it. Not an
+    /// acknowledgement, which the fields below are.
     pub position: MorkPosition,
-    /// Where the server last said the player stands, as of `tick`.
+    /// Where the server last said the player stands, as of `tick`, rounded to the grid the wire tells in: the place
+    /// the server judges builds from, which aiming is from.
     pub told_position: MorkPosition,
     /// Metres the player, seen from its eyes, is drawn below `position` while it rises up a step the server lifted
     /// it up at once: the camera's eye is lowered by as much, as its own body is. 0 when it stands where told.
@@ -828,6 +838,9 @@ pub struct CoreApi {
     /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
     /// shown at is made from.
     own_word: Option<(ActorsHeader, ActorState)>,
+    /// Where the newest word of the server holds the player, exactly: what is shown where no replay is, which a
+    /// session's end returns to (`MorkPlayer::position`).
+    held_position: MorkPosition,
     /// Whether a newly seen pending refusal fenced the predictor during the current pump's events.
     outcome_fenced: bool,
     /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
@@ -1027,6 +1040,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             walking: Walking::new(config.input_lead_margin_ticks),
             walk_report: WalkReport::new(),
             own_word: None,
+            held_position: MorkPosition::default(),
             outcome_fenced: false,
             skipping: 0,
             told: None,
@@ -1346,7 +1360,7 @@ impl CoreApi {
         self.walking.end_world();
         self.own_word = None;
         self.outcome_fenced = false;
-        self.view.player.position = self.view.player.told_position;
+        self.view.player.position = self.held_position;
         if let Some(replica) = &mut self.replica {
             replica.begin_end();
             self.view.session = MorkSessionState::Ending;
@@ -2051,6 +2065,7 @@ impl CoreApi {
         self.forget_actors();
         self.walking.end_session();
         self.own_word = None;
+        self.held_position = MorkPosition::default();
         self.outcome_fenced = false;
     }
 
@@ -2102,11 +2117,16 @@ impl CoreApi {
         }
         let (Some(state), Some(commit)) = (self.actors.on_actor(wire, own), commit) else { return };
         let (player, header) = (&mut self.view.player, commit.header);
+        // Shown where the server holds the body until a replay says otherwise, as a replay's fallback shows it.
+        self.held_position = MorkPosition { offset: header.exact.offset, ..state.position };
         (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
-            (header.tick, state.position, state.velocity, u8::from(state.grounded), state.yaw, wire.wielded);
+            (header.tick, self.held_position, state.velocity, u8::from(state.grounded), state.yaw, wire.wielded);
         player.told_position = state.position;
-        // The pose it is shown at is made once for the pump, from the newest word (`show_own_word`).
-        self.own_word = Some((header, state));
+        // The pose it is shown at is made once for the pump, from the newest word (`show_own_word`), but each word's
+        // stall is the replay's to take, as the next word may apply past what the stall dropped.
+        if let Some((previous, _)) = self.own_word.replace((header, state)) {
+            self.walking.stalled(&previous);
+        }
         self.walking.hear_kind(wire.kind);
         player.pitch = state.pitch;
         player.mode = state.mode;
@@ -2244,7 +2264,13 @@ impl CoreApi {
         self.drawn_times = Some(told.shown_times());
         let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
         let (newest, actors) = told.told();
-        self.actors.follow(actors, newest, own);
+        // A climber's ladder is read from the world held around it, while one is held.
+        let content = self.actors.content();
+        let bystanders = content.map(|content| Bystanders::of(Some(told), &content.habitus, self.view.player_actor));
+        let terrain = (self.replica.as_ref().filter(|replica| !replica.is_ending()).zip(content))
+            .zip(bystanders.as_ref())
+            .map(|((replica, content), bystanders)| ReplicaTerrain::new(replica, &content.blocks, bystanders));
+        self.actors.follow(actors, newest, own, terrain.as_ref());
     }
 
     /// Reconciles the light slots with the told set when it has changed since: the nearest lit actors of it hold
@@ -2374,7 +2400,7 @@ impl MorkView {
 #[cfg(test)]
 mod tests {
     use mork_core::actors::arena::OwnedBlock;
-    use mork_core::protocol::{Departure, ToldFlags};
+    use mork_core::protocol::{Departure, ExactBody, ToldFlags};
 
     use super::*;
 
@@ -2581,7 +2607,7 @@ mod tests {
         let (origin, far) = (ChunkPos::new(0, 0, 0), ChunkPos::new(10, 0, 0));
         assert_eq!((api.want_chunk(origin), api.want_chunk(far)), (MorkResult::Ok, MorkResult::Ok));
         let look = Look::new([0, 0, 1]).expect("a look");
-        let input = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+        let input = MoveInput::default();
         let at = |x| Some(Build::Break { at: VoxelPos::new(x, 0, 0), look });
         api.walking.record(Sent { seq: 1, stamp: 1, input, build: at(0) });
         assert!(api.walking.land(1, 5));
@@ -2811,10 +2837,8 @@ mod tests {
         }
 
         fn queue_actors_at(&mut self, tick: u64, applied_seq: u32, refused_seq: u32, position: MorkPosition, kind: u8) {
-            use mork_core::movement::ActorState;
-            use mork_core::protocol::{ActorWire, ActorsHeader};
+            use mork_core::protocol::ActorsHeader;
 
-            let api = self.api();
             let header = ActorsHeader {
                 tick,
                 placement: 1,
@@ -2823,6 +2847,15 @@ mod tests {
                 refused_seq,
                 ..ActorsHeader::default()
             };
+            self.queue_actors_of(header, position, kind);
+        }
+
+        /// The own actor of a frame with `header`, standing at `position`, heard as the reader queues it.
+        fn queue_actors_of(&mut self, header: mork_core::protocol::ActorsHeader, position: MorkPosition, kind: u8) {
+            use mork_core::movement::ActorState;
+            use mork_core::protocol::{ActorWire, ExactBody};
+
+            let api = self.api();
             let wire = ActorWire {
                 id: 1,
                 incarnation: 1,
@@ -2832,6 +2865,9 @@ mod tests {
                 chasing: false,
                 last_build: None,
             };
+            // A header that tells no exact base of its own tells the actor's.
+            let exact = if header.exact == ExactBody::default() { ExactBody::of(&wire.state) } else { header.exact };
+            let header = ActorsHeader { exact, ..header };
             api.apply(part_zero(header, 1));
             api.apply(Event::Actor(wire));
         }
@@ -3294,6 +3330,105 @@ mod tests {
         }
     }
 
+    /// The grab the walk predicts turns the player's own body to the wall of the ladder it takes, before the server's
+    /// word on the grab: a run is put up before the player in the world it holds, the grab is walked looking a little
+    /// aside of the wall, and with the server's word still of the player walking, the body drawn from its eyes turns
+    /// from the look to the wall.
+    #[test]
+    fn the_own_body_turns_to_the_wall_of_a_grab_the_walk_predicts_before_the_server_s_word() {
+        use mork_core::actors::table::MorkFirstPersonEye;
+        use mork_core::movement::{Action, MorkMovementMode, MoveInput, heading_radians};
+        use mork_core::replica::ChunkHeld;
+        use mork_core::world::VoxelPos;
+        use mork_core::world::block::Facing;
+        use mork_core::world::store::EditEvent;
+
+        const FRAME: f32 = 1.0 / 60.0;
+        let mut fx = StateFixture::start(4);
+        let player_kind = fx.shared.actors().player_kind();
+        let table = fx.shared.table();
+        let toward_z = Facing::all().next().expect("a ladder facing");
+        let rung = (1..table.kinds)
+            .map(|id| mork_core::world::block::MorkBlockId::try_from(id).expect("block id fits"))
+            .find(|&id| table.ladder(id) == Some(toward_z))
+            .expect("base content has a ladder facing +z");
+        // The player stands on the ground of the voxel column (4, 4), within reach of a run of six put up in the column
+        // (4, 5) before it.
+        let surface = fx.surface_y;
+        let ground = {
+            let replica = fx.api().replica.as_ref().expect("open");
+            (surface - 16..=surface)
+                .rev()
+                .find(|&y| replica.block(VoxelPos::new(4, y, 4)).is_some_and(|block| table.solid(block)))
+                .expect("ground under the player")
+        };
+        let rows = ground + 1..=ground + 6;
+        let worldgen = fx.shared.worldgen();
+        let mut generator = mork_core::world::worldgen::Generator::new();
+        let mut edited = std::collections::HashMap::new();
+        for row in rows.clone() {
+            let at = VoxelPos::new(4, row, 5);
+            let (version, blocks) = edited.entry(at.chunk()).or_insert_with(|| {
+                let mut blocks = mork_core::world::chunk::air();
+                generator.generate_chunk(&worldgen, 0, at.chunk(), &mut blocks);
+                (0, blocks)
+            });
+            blocks[at.index()] = rung;
+            *version += 1;
+            let hash = mork_core::world::codec::chunk_hash(blocks.iter().copied());
+            let index = u16::try_from(at.index()).expect("a voxel index");
+            fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: *version, index, block: rung, hash }));
+        }
+        let built = |api: &mut CoreApi| {
+            let replica = api.replica.as_ref().expect("open");
+            edited.iter().all(
+                |(&pos, (version, _))| matches!(replica.chunk_held(pos), ChunkHeld::Resident(held) if held == *version),
+            )
+        };
+        for _ in 0..500 {
+            fx.api().pump_untimed();
+            if built(fx.api()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2)); // wall: pace
+        }
+        assert!(built(fx.api()), "the run is built into the chunks held");
+        let feet = f64::from(ground + 1) * 0.5;
+        let before = MorkPosition::at_metres([2.25, feet, 2.4]).expect("in world");
+        fx.queue_actors_at(110, 0, 0, before, player_kind);
+        fx.api().pump_untimed();
+
+        // Looking level a little to the right of the wall, as a player who grabs a ladder is never square to it.
+        let yaw = 0x0800;
+        let grab = MoveInput { action: Action::Grab, grabbing: true, yaw, ..MoveInput::neutral() };
+        fx.api().clock.hear(111);
+        fx.api().pump_untimed();
+        fx.api().walk(Controls { input: grab, hand: None, build: None, mode: None }).expect("walked");
+        let (_, told) = fx.api().told_actors();
+        assert_eq!(told[0].wire.state.mode, MorkMovementMode::Walk, "the server's word is of the player walking");
+        let look = heading_radians(yaw);
+        let mut bodies = Vec::new();
+        for _ in 0..10 {
+            let api = fx.api();
+            let at = api.view().player.position;
+            let eye = MorkFirstPersonEye { position: at, yaw: look, pitch: 0.0 };
+            assert_eq!(api.pump_actors(FRAME, at, Some(eye)), MorkResult::Ok);
+            let view = api.actors.view().expect("actors view");
+            // SAFETY: the view is valid until the next actors call.
+            let (handles, placements) = unsafe {
+                (
+                    std::slice::from_raw_parts(view.handles, view.rows as usize),
+                    std::slice::from_raw_parts(view.placements, view.rows as usize),
+                )
+            };
+            let row = handles.iter().position(|h| Some(*h) == api.actors.own()).expect("own row");
+            bodies.push(placements[row].yaw);
+        }
+        println!("the own body's heading, frame by frame, from a look at {look}: {bodies:?}");
+        assert!(bodies[0] < look, "it turns from the look at once: {bodies:?}");
+        assert_eq!(bodies[bodies.len() - 1], heading_radians(toward_z.yaw()), "and is on the wall: {bodies:?}");
+    }
+
     /// The actors' script is counted only where the crowd has an actor to script, so that an empty crowd, which the
     /// windowed client stands whenever remotes are drawn, does not satisfy a gate on the script being charged.
     #[test]
@@ -3354,6 +3489,57 @@ mod tests {
         assert_eq!(counts.unmatched_unshown, 0, "shown was not wiped before rebase: {counts:?}");
     }
 
+    /// A stall the server tells in one snapshot, and an apply past the stalled inputs in the next, heard in one pump:
+    /// the replay of the newest drops what the older said was dropped, so that a build the replay judged landed does
+    /// not collide again before its `Dropped` outcome comes.
+    #[test]
+    fn a_stall_told_in_one_snapshot_is_dropped_though_the_next_of_the_pump_applies_past_it() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::predict::State;
+        use mork_core::protocol::{ActorsHeader, BuildOutcome};
+
+        let mut fx = StateFixture::start(2);
+        let stone = fx.stone();
+        let player_kind = fx.shared.actors().player_kind();
+        let still = MoveInput::default();
+        let standing = fx.standing;
+
+        fx.feed_actors(100, 0, 0);
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        fx.api().walk(Controls { input: still, hand: None, build: None, mode: None }).expect("walk 0");
+        fx.api().clock.hear(102);
+        fx.api().pump_untimed();
+        let built =
+            fx.api().walk(Controls { input: still, hand: None, build: Some(place), mode: None }).expect("walk 1");
+        fx.api().clock.hear(103);
+        fx.api().pump_untimed();
+        let next = fx.api().walk(Controls { input: still, hand: None, build: None, mode: None }).expect("walk 2");
+        assert_eq!((built.outcome, next.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
+        fx.api().pump_untimed();
+
+        let at = |tick, applied_seq| ActorsHeader {
+            tick,
+            placement: 1,
+            applied_seq,
+            applied_tick: tick,
+            stalled_seq: built.seq,
+            ..ActorsHeader::default()
+        };
+        fx.queue_actors_of(at(102, 0), standing, player_kind);
+        fx.queue_actors_of(at(103, next.seq), standing, player_kind);
+        fx.api().pump_untimed();
+
+        let stalled = fx.api().walking.entry(built.seq).expect("tracked until its outcome");
+        assert_eq!(stalled.state, State::Stalled, "{stalled:?}");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Dropped { first: built.seq, last: built.seq }));
+        assert_eq!(fx.api().walking.entry(built.seq), None);
+    }
+
     #[test]
     fn actor_then_refused_with_early_return_keeps_told_position() {
         use mork_core::build::Build;
@@ -3385,6 +3571,84 @@ mod tests {
         let player = fx.api().view().player;
         assert_eq!(player.told_position, t1_pos);
         assert_eq!(player.position, player.told_position, "Refused must not overwrite T1 back to stale T0");
+    }
+
+    /// The server's exact word of a body a hair off the grid the wire rounds to, as a header carries it.
+    fn off_grid(fx: &StateFixture) -> mork_core::protocol::ExactBody {
+        mork_core::protocol::ExactBody { offset: fx.standing.offset.map(|metre| metre + 0.000_031), velocity: [0.0; 3] }
+    }
+
+    #[test]
+    fn a_player_without_a_replay_is_shown_where_the_server_holds_it_and_aims_from_where_it_told() {
+        use mork_core::protocol::ActorsHeader;
+
+        let mut fx = StateFixture::start(4);
+        let exact = off_grid(&fx);
+        let told = fx.standing;
+        // An unknown kind has no habitus to replay by, so the word is shown as heard.
+        fx.queue_actors_of(ActorsHeader { tick: 100, placement: 1, exact, ..ActorsHeader::default() }, told, u8::MAX);
+        fx.api().pump_untimed();
+        let player = fx.api().view().player;
+        assert_eq!(player.told_position, told, "aims from the told grid's place");
+        assert_eq!(player.position, MorkPosition { offset: exact.offset, ..told }, "and is shown where it is held");
+    }
+
+    #[test]
+    fn ending_the_world_keeps_an_off_grid_player_where_the_server_holds_it() {
+        use mork_core::protocol::ActorsHeader;
+
+        let mut fx = StateFixture::start(4);
+        let exact = off_grid(&fx);
+        let told = fx.standing;
+        let player_kind = fx.shared.actors().player_kind();
+        fx.queue_actors_of(
+            ActorsHeader { tick: 100, placement: 1, exact, ..ActorsHeader::default() },
+            told,
+            player_kind,
+        );
+        fx.api().pump_untimed();
+        fx.api().end_session();
+        let player = fx.api().view().player;
+        assert_eq!(player.position, MorkPosition { offset: exact.offset, ..told }, "still where it is held");
+        assert_eq!(player.told_position, told);
+    }
+
+    #[test]
+    fn a_refusal_that_fences_the_replay_shows_an_off_grid_player_where_the_server_holds_it() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::{ActorsHeader, BuildOutcome};
+
+        let mut fx = StateFixture::start(4);
+        let stone = fx.stone();
+        let exact = off_grid(&fx);
+        let told = fx.standing;
+        let player_kind = fx.shared.actors().player_kind();
+        fx.queue_actors_of(
+            ActorsHeader { tick: 100, placement: 1, exact, ..ActorsHeader::default() },
+            told,
+            player_kind,
+        );
+        fx.api().pump_untimed();
+        let down_dir = fx.placeable_dir();
+        let aim = fx.api().aim(down_dir).expect("aim ok").expect("aims at floor");
+        let place = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        let walked = fx
+            .api()
+            .walk(Controls { input: MoveInput::neutral(), hand: None, build: Some(place), mode: None })
+            .expect("walk");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: walked.seq, last: walked.seq }));
+        fx.api().pump_untimed();
+        let view = fx.api().view();
+        assert_eq!(
+            view.player.position,
+            MorkPosition { offset: exact.offset, ..told },
+            "the fallback is where it is held"
+        );
+        assert_eq!(view.player.told_position, told, "and aiming stays on the told grid");
+        assert_eq!(view.prediction.counts.fallbacks_entered, 1);
     }
 
     #[test]
@@ -3484,7 +3748,8 @@ mod tests {
             let mut actor = wire(1, player_kind, 0.0);
             actor.state.position = pos;
             actor.state.velocity = [0.0, 0.0, 2.0];
-            let header = ActorsHeader { tick, placement: 1, ..ActorsHeader::default() };
+            let header =
+                ActorsHeader { tick, placement: 1, exact: ExactBody::of(&actor.state), ..ActorsHeader::default() };
             let api = fx.api();
             api.runtime.as_ref().expect("running").block_on(async {
                 api.shared.emit(part_zero(header, 1)).await;
@@ -3639,7 +3904,9 @@ mod tests {
         let queue_part = |api: &CoreApi, tick: u64, part: Part, actors: &[ActorWire], departures: &[Departure]| {
             let (count, gone) =
                 (u8::try_from(actors.len()).expect("few"), u8::try_from(departures.len()).expect("few"));
-            let header = (part.index == 0).then_some(ActorsHeader { tick, placement: 1, ..ActorsHeader::default() });
+            let exact = actors.first().map_or_else(ExactBody::default, |own| ExactBody::of(&own.state));
+            let header =
+                (part.index == 0).then_some(ActorsHeader { tick, placement: 1, exact, ..ActorsHeader::default() });
             api.runtime.as_ref().expect("running").block_on(async {
                 api.shared.emit(Event::ActorsPart { tick, part, header, actors: count, departures: gone }).await;
                 for &actor in actors {

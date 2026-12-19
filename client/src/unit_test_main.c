@@ -14,9 +14,11 @@ int main(void)
     devtools_keys_checks();
     figures_checks();
     mouse_checks();
+    press_hold_checks();
     walk_checks();
     terrain_cull_checks();
     beam_exposure_checks();
     settle_checks();
+    shader_discards_checks();
     return check_summary("unit-test", "");
 }

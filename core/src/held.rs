@@ -4,7 +4,7 @@
 //! replay of the step share this one rule, so that a client that continues from a snapshot goes on
 //! as the server will (D-276Z5EFVMZJ73CIW).
 
-use crate::movement::MoveInput;
+use crate::movement::{Action, MoveInput};
 use crate::protocol::HeldIntent;
 
 /// A held intent and how many steps it has gone with no input.
@@ -18,7 +18,7 @@ impl Held {
     /// Neutral keys, facing as given: what a player starts from, so that the first step before any input
     /// leaves its restored facing as it was.
     pub const fn facing(yaw: u16, pitch: i16) -> Self {
-        Self { intent: MoveInput { forward: 0, strafe: 0, yaw, pitch, jump: false, descend: false }, quiet_ticks: 0 }
+        Self { intent: MoveInput { yaw, pitch, ..MoveInput::neutral() }, quiet_ticks: 0 }
     }
 
     /// The intent the next step takes when no input applies.
@@ -26,10 +26,12 @@ impl Held {
         self.intent
     }
 
-    /// An input applies: it is the intent from now on.
-    pub fn apply(&mut self, input: MoveInput) {
-        self.intent = input;
+    /// An input applies: its levels are the intent from now on, and it is returned as the step takes it, with its
+    /// action, which acts on this tick alone and is no part of the intent.
+    pub fn apply(&mut self, input: MoveInput) -> MoveInput {
+        self.intent = MoveInput { action: Action::None, ..input };
         self.quiet_ticks = 0;
+        input
     }
 
     /// A step with no input to apply: one more quiet step, and past `stale_after` of them the keys turn
@@ -47,13 +49,14 @@ impl Held {
         stale_after.saturating_sub(self.quiet_ticks)
     }
 
-    /// What a client needs to continue the intent: its keys and its steps left.
+    /// What a client needs to continue the intent: its keys, grabbing among them, and its steps left.
     pub fn to_wire(&self, stale_after: u32) -> HeldIntent {
         HeldIntent {
             forward: self.intent.forward,
             strafe: self.intent.strafe,
             jump: self.intent.jump,
             descend: self.intent.descend,
+            grabbing: self.intent.grabbing,
             remaining_ticks: u16::try_from(self.remaining(stale_after)).expect("an intent lasts a few hundred steps"),
         }
     }
@@ -68,23 +71,26 @@ impl Held {
             pitch,
             jump: held.jump,
             descend: held.descend,
+            grabbing: held.grabbing,
+            ..MoveInput::neutral()
         };
         Self { intent, quiet_ticks: stale_after.saturating_sub(u32::from(held.remaining_ticks)) }
     }
 }
 
 /// How many of the inputs waiting a step takes at `tick`, each given as the tick it is stamped for and whether it
-/// builds, the oldest first: those stamped for `tick` or before it, through the first that builds, the rest
-/// waiting for the next step, as a player builds once a step. The server's pilot and a client's replay take their
-/// inputs by this one rule. It looks at no input it does not take, nor the one after.
+/// keeps its place, the oldest first: those stamped for `tick` or before it, through the first that does, the rest
+/// waiting for the next step. An input that builds or acts on a ladder keeps its place, as a player builds and acts
+/// once a step, and no step has to fold one into another. The server's pilot and a client's replay take their inputs
+/// by this one rule. It looks at no input it does not take, nor the one after.
 pub fn applied_at(waiting: impl IntoIterator<Item = (u64, bool)>, tick: u64) -> usize {
     let mut taken = 0;
-    for (stamp, builds) in waiting {
+    for (stamp, keeps_place) in waiting {
         if stamp > tick {
             break;
         }
         taken += 1;
-        if builds {
+        if keeps_place {
             break;
         }
     }
@@ -98,7 +104,7 @@ mod tests {
     const STALE: u32 = 3;
 
     #[test]
-    fn a_step_takes_the_inputs_due_through_the_first_that_builds_and_no_more() {
+    fn a_step_takes_the_inputs_due_through_the_first_that_keeps_its_place_and_no_more() {
         let waiting = [(4, false), (5, false), (5, true), (5, false), (9, false)];
         assert_eq!(applied_at(waiting, 3), 0, "none is due yet");
         assert_eq!(applied_at(waiting, 4), 1);
@@ -117,7 +123,7 @@ mod tests {
     }
 
     fn forward() -> MoveInput {
-        MoveInput { forward: 127, yaw: 900, pitch: -5, jump: true, ..MoveInput::default() }
+        MoveInput { forward: 127, yaw: 900, pitch: -5, jump: true, grabbing: true, ..MoveInput::default() }
     }
 
     fn held_after(quiet: u32) -> Held {
@@ -158,5 +164,32 @@ mod tests {
                 server.go_quiet(STALE);
             }
         }
+    }
+
+    #[test]
+    fn an_action_acts_on_its_tick_alone_and_the_level_beside_it_is_held_on() {
+        let mut held = Held::facing(0, 0);
+        let grab = MoveInput { action: Action::Grab, grabbing: true, ..forward() };
+        assert_eq!(held.apply(grab), grab, "the step takes the input with its action");
+        assert_eq!(
+            held.intent(),
+            MoveInput { action: Action::None, ..grab },
+            "the intent keeps the level and no action"
+        );
+        held.go_quiet(STALE);
+        assert!(held.intent().grabbing && held.intent().action == Action::None, "the hold resumes with no new action");
+    }
+
+    #[test]
+    fn a_quiet_player_s_grab_ends_with_its_keys() {
+        let mut held = Held::facing(0, 0);
+        held.apply(MoveInput { action: Action::Grab, grabbing: true, ..forward() });
+        (0..=STALE).for_each(|_| held.go_quiet(STALE));
+        assert_eq!(held.intent(), MoveInput { yaw: 900, pitch: -5, ..MoveInput::default() });
+    }
+
+    #[test]
+    fn an_action_keeps_its_place_as_a_build_does() {
+        assert_eq!(applied_at([(1, false), (2, true), (2, false)], 5), 2);
     }
 }

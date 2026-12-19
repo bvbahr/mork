@@ -16,10 +16,10 @@ use crate::actors::position::MorkPosition;
 use crate::build::{Aim, Build, BuildKind, Look};
 use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
-use crate::movement::{ActorState, MoveInput, Solids, step};
+use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
 use crate::protocol::{BuildOutcome, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkHeld, Collision, Replica};
-use crate::world::block::{MorkBlockId, MorkBlockTable};
+use crate::world::block::{Facing, MorkBlockId, MorkBlockTable};
 use crate::world::{ChunkPos, VoxelPos};
 
 mod builds;
@@ -134,7 +134,7 @@ impl Schedule {
 }
 
 /// Keys that move nothing, at no facing: what the ring holds before it holds an input.
-const NO_INPUT: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+const NO_INPUT: MoveInput = MoveInput::neutral();
 
 /// An input as sent, kept until the server says it applied it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,9 +147,10 @@ pub struct Sent {
 }
 
 impl Sent {
-    /// Whether it carries a build.
-    pub const fn builds(&self) -> bool {
-        self.build.is_some()
+    /// Whether it carries a build or a ladder action, either of which the server applies to a tick of its own: the
+    /// inputs behind it wait.
+    pub fn keeps_place(&self) -> bool {
+        self.build.is_some() || self.input.action != Action::None
     }
 }
 
@@ -158,11 +159,15 @@ impl Sent {
 pub struct Base {
     /// The tick the state is after.
     pub tick: u64,
+    /// The body's exact state (`ActorsHeader::exact`), not the told grid's rounding of it, so that the replay steps the
+    /// numbers the server stepped.
     pub state: ActorState,
     /// The intent the player goes on with while no input applies.
     pub held: Held,
     pub applied_seq: u32,
     pub refused_seq: u32,
+    /// The newest input a stall of the server's dropped the build and the action of (`ActorsHeader::stalled_seq`).
+    pub stalled_seq: u32,
 }
 
 /// The step's rules, which the content and the server's tick rate make.
@@ -176,7 +181,7 @@ pub struct Rules<'a> {
 /// What the replay may read of the world, and whether it was asked for what it cannot: the blocks as the
 /// server's word and the edits heard make them, which the steps collide with, the judge reads and the aim
 /// looks along.
-pub trait Terrain: Solids {
+pub trait Terrain: Solids + Ladders {
     /// Whether any query since the last `clear_gap` was of data the client cannot vouch for, which was
     /// answered as solid.
     fn gap(&self) -> bool;
@@ -240,6 +245,20 @@ impl<C: Crowd> Solids for ReplicaTerrain<'_, C> {
             Collision::Unready => {
                 self.gap.set(true);
                 true
+            }
+        }
+    }
+}
+
+impl<C: Crowd> Ladders for ReplicaTerrain<'_, C> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
+            Collision::Block(block) => self.table.ladder(block),
+            Collision::Outside => None,
+            // As `solid` does, so a replay that read what it cannot vouch for gives up.
+            Collision::Unready => {
+                self.gap.set(true);
+                None
             }
         }
     }
@@ -886,6 +905,7 @@ impl Predictor {
     /// base is replayed once; `extend` takes a later target on the same base.
     pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
         self.note_refusal(base.refused_seq);
+        self.strip_stalled(base.applied_seq, base.stalled_seq);
         while self.len > 0 && self.ring[self.first].seq <= base.applied_seq {
             self.first = (self.first + 1) % REPLAY_RING;
             self.len -= 1;
@@ -960,6 +980,26 @@ impl Predictor {
         self.show(cursor.state, target)
     }
 
+    /// The server's stalls dropped the action and the build of every input they took, and a stall takes a prefix of
+    /// the queue: so every kept input past `applied_seq` through `stalled_seq` loses both here, keeping its levels,
+    /// for the replay to fold what the server did, and its pending build entry stops writing.
+    ///
+    /// A client that hears several words of the server before it replays takes each one's stall through here, for a
+    /// later word's applying past an input must not take from the replay that the server's stall dropped it.
+    pub fn strip_stalled(&mut self, applied_seq: u32, stalled_seq: u32) {
+        if stalled_seq <= applied_seq {
+            return;
+        }
+        for at in 0..self.len {
+            let sent = &mut self.ring[(self.first + at) % REPLAY_RING];
+            if sent.seq > applied_seq && sent.seq <= stalled_seq {
+                sent.build = None;
+                sent.input.action = Action::None;
+            }
+        }
+        self.builds.stall(applied_seq, stalled_seq);
+    }
+
     /// Takes the same base on to a later `target`, with the inputs sent since; no new base, so nothing
     /// is compared. `None` for no replay to go on from, whose pose is the server's.
     pub fn extend<T: Terrain + Crowd>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
@@ -997,7 +1037,7 @@ impl Predictor {
     }
 
     /// Steps `cursor` to `to`, each tick taking the inputs due as the server's pilot does: the newest
-    /// intent up to and including the first that builds, the rest waiting for the next tick. The
+    /// intent up to and including the first that builds or acts on a ladder, the rest waiting for the next tick. The
     /// inputs stay kept, for the next base to retire by the server's word. A build taken is judged, by
     /// the rules the server judges it by, in the world the entries before it make, and writes that world from
     /// then on if it lands. `None` where a step asked for what the client cannot vouch for, whose steps are to be
@@ -1012,21 +1052,23 @@ impl Predictor {
         let mut steps = 0;
         while cursor.tick < to {
             let tick = cursor.tick + 1;
-            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.builds()));
+            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.keeps_place()));
             let taken = applied_at(waiting, tick);
-            if taken > 0 {
+            let intent = if taken > 0 {
                 let last = *self.kept(cursor.taken + taken - 1);
-                cursor.held.apply(last.input);
+                let applied = cursor.held.apply(last.input);
                 cursor.taken += taken;
                 if let Some(build) = last.build {
                     self.judge(last.seq, build, tick, &cursor.state, rules, terrain);
                 }
+                applied
             } else {
                 cursor.held.go_quiet(rules.stale_after_ticks);
-            }
+                cursor.held.intent()
+            };
             terrain.clear_gap();
             let world = Overlaid { terrain, builds: &self.builds };
-            cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, cursor.held.intent(), &world);
+            cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, intent, &world);
             // A step that reads no voxel (flying through blocks) raises no gap, so what the box touches is
             // held, whatever the mode, as the server waits for the chunks around the actor.
             if terrain.gap() || !holds_box(rules.habitus, &cursor.state, terrain) {
@@ -1148,7 +1190,7 @@ mod tests {
     use super::*;
     use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
     use crate::movement::MorkMovementMode;
-    use crate::world::block::AIR;
+    use crate::world::block::{AIR, MORK_SHAPE_LADDER_FIRST};
 
     const DT: f32 = 1.0 / 30.0;
     const STALE: u32 = 8;
@@ -1163,6 +1205,8 @@ mod tests {
         gap: Cell<bool>,
         table: MorkBlockTable,
         stone: MorkBlockId,
+        /// Whether a run of ladder stands in the voxel column (8, 8), facing +z, from the floor up eight voxels.
+        ladder: bool,
     }
 
     impl Scene {
@@ -1173,7 +1217,12 @@ mod tests {
                 gap: Cell::new(false),
                 table: crate::content::tests_support::test_shared().table(),
                 stone: crate::content::tests_support::test_block("stone"),
+                ladder: false,
             }
+        }
+
+        fn with_ladder() -> Self {
+            Self { ladder: true, ..Self::new() }
         }
 
         fn unready(&self, voxel: [i32; 3]) -> bool {
@@ -1188,6 +1237,13 @@ mod tests {
                 return true;
             }
             voxel[1] < 8
+        }
+    }
+
+    impl Ladders for Scene {
+        fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+            let on_the_run = voxel[0] == 8 && voxel[2] == 8 && (8..16).contains(&voxel[1]);
+            (self.ladder && on_the_run).then(|| Facing::of_shape(MORK_SHAPE_LADDER_FIRST)).flatten()
         }
     }
 
@@ -1258,7 +1314,7 @@ mod tests {
     }
 
     fn base(tick: u64, state: ActorState, applied_seq: u32) -> Base {
-        Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0 }
+        Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0, stalled_seq: 0 }
     }
 
     /// What `ticks` steps of `intents` come to, one a tick, then the last one on.
@@ -1454,6 +1510,68 @@ mod tests {
         assert_eq!(predicted(shown), stepped(standing(), &[turned], 3));
     }
 
+    /// A body on the floor 0.5 m before the panel of the scene's ladder, which it looks at.
+    fn before_the_ladder() -> ActorState {
+        let position = MorkPosition { chunk: [0, 0, 0], offset: [4.25, 4.0, 3.9] };
+        ActorState { position, grounded: true, ..ActorState::default() }
+    }
+
+    const GRAB: MoveInput = MoveInput { action: Action::Grab, grabbing: true, ..NO_INPUT };
+    const LET_GO: MoveInput = MoveInput { action: Action::LetGo, grabbing: true, ..NO_INPUT };
+
+    #[test]
+    fn a_replay_takes_a_ladder_action_at_its_tick_alone_and_each_of_two_overdue_ones_in_order() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::with_ladder());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let by_hand = |intents: &[MoveInput]| {
+            intents.iter().fold(before_the_ladder(), |state, &input| step(&habitus, DT, &state, input, &scene))
+        };
+        let mode_after = |inputs: &[(u64, MoveInput)], ticks: u64| {
+            let mut predictor = Predictor::new();
+            for (seq, &(stamp, input)) in (1..).zip(inputs) {
+                predictor.record(sent(seq, stamp, input));
+            }
+            predicted(predictor.rebase(&base(S, before_the_ladder(), 0), S + ticks, &rules, &scene))
+        };
+        let held = MoveInput { action: Action::None, ..GRAB };
+
+        // A grab at its tick climbs on, and the key that stays down grabs nothing again once the body has let go.
+        let attached = mode_after(&[(S + 1, GRAB)], 4);
+        assert_eq!(attached.mode, MorkMovementMode::Climb);
+        assert_eq!(attached, by_hand(&[GRAB, held, held, held]), "the key resumes with no new action");
+        let released = mode_after(&[(S + 1, GRAB), (S + 3, LET_GO)], 6);
+        assert_eq!(released.mode, MorkMovementMode::Walk, "the press let go, and the key held on takes no new hold");
+        assert_eq!(released, by_hand(&[GRAB, held, LET_GO, held, held, held]));
+
+        // A hold and a tap overdue together each act once, in the order they were made.
+        for (first, second, mode) in [(GRAB, LET_GO, MorkMovementMode::Walk), (LET_GO, GRAB, MorkMovementMode::Climb)] {
+            let both = mode_after(&[(S - 9, first), (S - 9, second)], 2);
+            assert_eq!(both.mode, mode, "{first:?} then {second:?}");
+            assert_eq!(both, by_hand(&[first, second]));
+        }
+    }
+
+    #[test]
+    fn a_replay_of_a_jump_from_a_ladder_that_an_edit_removed_lets_go_without_its_impulse() {
+        let habitus = crate::content::tests_support::test_habitus();
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let (ladder, removed) = (Scene::with_ladder(), Scene::new());
+        let held = step(&habitus, DT, &before_the_ladder(), GRAB, &ladder);
+        assert_eq!(held.mode, MorkMovementMode::Climb);
+        let jump = MoveInput { jump: true, ..NO_INPUT };
+        let replayed = |scene: &Scene| {
+            let mut predictor = Predictor::new();
+            predictor.record(sent(1, S + 1, jump));
+            predicted(predictor.rebase(&base(S, held, 0), S + 1, &rules, scene))
+        };
+        let hop = replayed(&ladder);
+        let dropped = replayed(&removed);
+        assert_eq!(hop, step(&habitus, DT, &held, jump, &ladder));
+        assert_eq!(dropped, step(&habitus, DT, &held, jump, &removed));
+        assert!(hop.velocity[1] > 0.0, "the ladder gives its jump");
+        assert!(dropped.mode == MorkMovementMode::Walk && dropped.velocity[1] <= 0.0, "the removed one gives none");
+    }
+
     #[test]
     fn the_applied_prefix_is_retired_by_sequence_whatever_its_stamp() {
         let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
@@ -1570,7 +1688,8 @@ mod tests {
         let after_one = stepped(standing(), &[FORWARD], 1);
         let mut applied = Held::facing(0, 0);
         applied.apply(FORWARD);
-        let caught_up = Base { tick: S + 1, state: after_one, held: applied, applied_seq: 1, refused_seq: 0 };
+        let caught_up =
+            Base { tick: S + 1, state: after_one, held: applied, applied_seq: 1, refused_seq: 0, stalled_seq: 0 };
         let shown = predictor.rebase(&caught_up, S + 1, &rules, &scene);
         assert_eq!(shown, Shown::Predicted(after_one), "the pose told is the replay of no steps");
         assert_eq!((predictor.counts().comparable, predictor.counts().corrections), (1, 0));
@@ -1593,7 +1712,8 @@ mod tests {
         let held = Held::facing(0, 0);
         let mut applied = held;
         applied.apply(FORWARD);
-        let agreed = Base { tick: S + 2, state: after_two, held: applied, applied_seq: 1, refused_seq: 0 };
+        let agreed =
+            Base { tick: S + 2, state: after_two, held: applied, applied_seq: 1, refused_seq: 0, stalled_seq: 0 };
         predictor.rebase(&agreed, S + 7, &rules, &scene);
         assert_eq!((predictor.counts().comparable, predictor.counts().corrections), (1, 0), "it went as said");
         // A server that stalled, and says the player is a hand behind: a correction of that size.
@@ -1620,6 +1740,7 @@ mod tests {
             held,
             applied_seq: 1,
             refused_seq: 0,
+            stalled_seq: 0,
         }
     }
 

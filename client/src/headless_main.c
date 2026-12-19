@@ -72,7 +72,7 @@ int main(int argc, char **argv)
        it and it stands (walk_script). A player given builds makes them from where it stands, looking
        down at the ground ahead unless given a pitch, which a builder aims along. */
     Walk walk;
-    walk_init(&walk, settings.turn_rate);
+    walk_init(&walk, settings.turn_rate, settings.hold_ms);
     Dig dig = {};
     dig_script(&dig, &walk, options.break_every, options.place_every);
     bool builds = options.break_every != 0 || options.place_every != 0;
@@ -112,7 +112,7 @@ int main(int argc, char **argv)
                 break;
             }
             /* No mouse: the keys held are all that turn a scripted player. */
-            bool stepped = walk_step(&walk, host.core, view, host.content, (Turn){}, dt);
+            bool stepped = walk_step(&walk, host.core, view, host.content, (Turn){}, dt, now_ms());
             cpu_scope_end(host.core, MorkTiming_ActorsScript, walking);
             if (!stepped) {
                 walked = false;

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "mork_core.h"
+#include "press_hold.h"
 #include "turn.h"
 
 /* The player's walking, from the keys held to the inputs the server is told: one for each server
@@ -30,6 +31,22 @@ typedef enum {
     WALK_DESCEND,
     WALK_KEYS
 } WalkKey;
+
+/* What a key asks of the player once, in the core's words (MORK_ACTION_*): a press of F lets go of a
+   ladder and a hold of it grabs one. */
+typedef enum {
+    WALK_NO_ACTION = MORK_ACTION_NONE,
+    WALK_GRAB = MORK_ACTION_GRAB,
+    WALK_LET_GO = MORK_ACTION_LET_GO,
+} WalkAction;
+
+/* How many keys the walk binds (KEYS in walk.c): every key the client holds but the one that frees the
+   pointer. */
+constexpr size_t WALK_BINDS = 11;
+
+/* The actions a player has asked for and not yet sent, each in an input of its own. Four is far more
+   than the frames a send can be skipped for hold, since each needs a press. */
+constexpr size_t WALK_FIRINGS = 4;
 
 typedef struct Walk {
     bool held[WALK_KEYS];
@@ -68,11 +85,20 @@ typedef struct Walk {
     /* The movement mode the next input asks for, while `switching`. */
     MorkMovementMode mode;
     bool switching;
+    /* How each key that pairs a press with a hold is resolved, by its row in KEYS. */
+    PressHold binds[WALK_BINDS];
+    /* The actions the keys fired and the inputs have not yet carried, oldest first; one goes with each
+       input, and is taken off once it is sent. A firing that finds the queue full is lost, and
+       counted. */
+    WalkAction firings[WALK_FIRINGS];
+    uint8_t firings_queued;
+    uint32_t firings_dropped;
 } Walk;
 
 /* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
-   pushing the movement keys all the way. */
-void walk_init(Walk *walk, float turn_rate);
+   pushing the movement keys all the way. A key that pairs a press with a hold fires the hold once held
+   for `hold_ms` milliseconds. */
+void walk_init(Walk *walk, float turn_rate, uint32_t hold_ms);
 
 /* A key event for the walk: an OS key repeat is no new press, so a key whose first press the walk
    never saw (the devtools panel took it) does not start moving once the panel lets go. Releases
@@ -86,14 +112,23 @@ static inline void walk_key_event(Walk *walk, WalkKey key, bool down, bool repea
 
 /* Lets go of every key the keyboard holds, as a window that lost its focus must: no release of a key
    held through the loss ever arrives, and the key would walk on. A scripted player's keys are not the
-   keyboard's: an active script keeps them held, and a script still waiting stays gated. */
-static inline void walk_release_keys(Walk *walk)
-{
-    for (size_t key = 0; key < WALK_KEYS; key++) {
-        bool scripted = !walk->script_waits && (walk->scripted_keys & (1u << key)) != 0;
-        walk->held[key] = scripted;
-    }
-}
+   keyboard's: an active script keeps them held, and a script still waiting stays gated. The keys that
+   pair a press with a hold fire nothing. */
+void walk_release_keys(Walk *walk);
+
+/* A key's event at `now_ms`, the frame's monotonic time in milliseconds, by the code the client holds it
+   under (MorkHeldKey): the key's row in KEYS takes it, and a key with no row, a window's own, is
+   ignored. A repeat is no new press, as walk_key_event has it. */
+void walk_code_event(Walk *walk, uint32_t code, bool down, bool repeat, uint64_t now_ms);
+
+/* Lets go of the presses the keys that pair a press with a hold have under way, and of the holds they
+   fired, and fires nothing: the press took place where the player was not, as under the devtools panel,
+   and its release must not count. */
+void walk_cancel_presses(Walk *walk);
+
+/* How many of the walk's rows name the key `code`. A key the pointer holds has none, and every other key
+   the client holds has one. */
+size_t walk_key_rows(uint32_t code);
 
 /* The key a name names, as a scripted player's keys are given: forward, back, left, right,
    turn-left, turn-right, pitch-up, pitch-down, jump, descend. False when it names none. */
@@ -134,18 +169,19 @@ void walk_hand(Walk *walk, uint8_t slot);
 void walk_mode(Walk *walk, MorkMovementMode mode);
 
 /* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
-   over `dt` seconds, and offers the core what the player wants (mork_core_walk), which stamps and sends
-   it when the frame has an attempt left, and holds the build, the hand and the mode asked for until an
-   input goes with them. Nothing until the server has said where the player is. A
-   choice of hand past the kit of `content`, the joined world's, is dropped, said on stderr: a key, a
-   script or a choice made before the join named a slot this world's kit does not have, and the hand
-   stays as it was. When the server has put the player somewhere or faced it (the view's player
-   counts a reset), the walk starts over before anything else: the facing and the pitch are the
-   server's, the turn asked since and the build, the hand and the mode waiting are dropped, and a
-   scripted player waits for its first input of the new placement to be applied as it did at its
-   join. While the view's player is barred, a newer placement heard and not yet published, the turn
-   is spent and nothing is sent or gated. False, after saying why on stderr, when the core gives an
-   error. */
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt);
+   over `dt` seconds, fires the holds that have been held until `now_ms`, and offers the core what the
+   player wants (mork_core_walk), which stamps and sends it when the frame has an attempt left, and holds
+   the build, the hand, the mode and the oldest action fired asked for until an input goes with them.
+   Nothing until the server has said where the player is. A choice of hand past the kit of `content`, the
+   joined world's, is dropped, said on stderr: a key, a script or a choice made before the join named a
+   slot this world's kit does not have, and the hand stays as it was. When the server has put the player
+   somewhere or faced it (the view's player counts a reset), the walk starts over before anything else:
+   the facing and the pitch are the server's, the turn asked since and the build, the hand, the mode and
+   the actions waiting are dropped, with the presses under way, and a scripted player waits for its first
+   input of the new placement to be applied as it did at its join. While the view's player is barred, a
+   newer placement heard and not yet published, the turn is spent and nothing is sent or gated. False,
+   after saying why on stderr, when the core gives an error. */
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt,
+               uint64_t now_ms);
 
 #endif

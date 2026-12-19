@@ -14,6 +14,11 @@
 //! which would jolt the view, so the own actor and the eye with it are drawn lagging below it and
 //! rise to it over the content's time (`StepLag`). The others' easing smooths their steps already.
 //!
+//! A climber's body faces its ladder whichever way it looks. The wire tells that an actor climbs and not which way
+//! its ladder faces, so the others' is read from the world held around them (`movement::ladder_seen`), and where it
+//! cannot be read their bodies face the look; the player's own is the one the core shows it holding, from its replay
+//! of its own steps, so that it turns on a predicted grab before the server's word on it.
+//!
 //! The others are told by the told set (`told::Told`), not by the frame of a tick: a tick's parts, and the floor's
 //! turns between its words, come in any order and a tick apart, so what a frame names is no measure of who is gone.
 //! The remote table follows the set (`Remotes::follow`): an actor it holds a word of is drawn, by that word's tick;
@@ -29,8 +34,9 @@ use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
-use mork_core::movement::{ActorState, heading_radians};
+use mork_core::movement::{ActorState, Ladders, Solids, heading_radians, ladder_seen};
 use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
+use mork_core::world::block::Facing;
 use mork_core::world::light::ActorLight;
 
 use crate::told::ToldActor;
@@ -122,14 +128,35 @@ struct Remote {
     /// How far below `told` it is drawn from its eyes, if it is the player's own.
     step: StepLag,
     /// Where the player's own is shown once the core predicts it (`Remotes::show_own`); `told` until then. The step
-    /// lag follows this pose, not the server's word, which comes after the climb was shown.
+    /// lag and the body's motion follow this pose, not the server's word, which comes after the climb was shown.
     shown: Option<ActorState>,
+    /// Whether it chases, as last told.
+    chasing: bool,
+    /// The ladder its body faces while it climbs: the player's own, the one it is shown holding; another's, the one
+    /// read around it when it was last told. `None` faces the body the way it looks.
+    ladder: Option<Facing>,
+}
+
+/// Whose word `Remotes::tell` hears.
+#[derive(Clone, Copy)]
+enum Word {
+    /// The player's own: its build is not heard, its step lag follows the move, and its ladder is the one shown.
+    Own,
+    /// Another's, `age` seconds old, climbing `ladder` as read around it.
+    Other { age: f32, ladder: Option<Facing> },
 }
 
 impl Remote {
     /// Whether `wire` tells of the actor this entry shows, not of another that was given its id.
     const fn is_the_actor_of(&self, wire: &ActorWire) -> bool {
         self.incarnation == wire.incarnation && self.kind == wire.kind
+    }
+
+    /// What the table is told of its motion: the pose the player's own is shown at, or the last word's, its body
+    /// turned to its ladder. The own is shown ahead of the server's word, so a grab it predicts climbs at once.
+    fn motion(&self) -> Motion {
+        let state = self.shown.unwrap_or(self.told);
+        Motion { chasing: self.chasing, ..Motion::from_state(&ActorState { ladder: self.ladder, ..state }) }
     }
 
     /// Hears the own actor, of `habitus`, move from `from` to `to` `seconds` after it was there, which the step lag
@@ -244,14 +271,23 @@ impl<'a> Remotes<'a> {
         if wire.id != own {
             return None;
         }
-        self.tell(rigs, table, wire, self.heard.tick, 0.0, true);
+        self.tell(rigs, table, wire, self.heard.tick, Word::Own);
         Some(wire.state)
     }
 
     /// Draws the others as the told set `told` says, as of its `newest` tick: each actor in it, by the word of its
     /// tick; none that is not, which the server's silence or its departure has let go. The player's own is the frame's,
-    /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing.
-    pub fn follow(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, told: &[ToldActor], newest: u64, own: u16) {
+    /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing. A climber's ladder is
+    /// read from `terrain` as its word is heard, where a world is held.
+    pub fn follow<S: Solids + Ladders>(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        told: &[ToldActor],
+        newest: u64,
+        own: u16,
+        terrain: Option<&S>,
+    ) {
         self.round += 1;
         let tick_seconds = self.tick_seconds;
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
@@ -263,7 +299,10 @@ impl<'a> Remotes<'a> {
                 // Ticks silent, a few dozen at most.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
                 let age = (actor.silent as f64 * tick_seconds) as f32;
-                self.tell(rigs, table, wire, tick, age, false);
+                let habitus = self.habitus.of(wire.kind);
+                let ladder =
+                    terrain.zip(habitus).and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
+                self.tell(rigs, table, wire, tick, Word::Other { age, ladder });
             }
             if let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id)) {
                 remote.followed = self.round;
@@ -291,14 +330,23 @@ impl<'a> Remotes<'a> {
 
     /// The player's own actor is shown at `pose`, which `seconds` have passed since the last shown: the core's
     /// prediction of where the server has it by the tick it is stamped for, or the server's word where it
-    /// cannot. The step lag follows it (`Remote::hear_step`), so that a climb is lagged once, as it is shown.
-    pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
+    /// cannot. The step lag follows it (`Remote::hear_step`), so that a climb is lagged once, as it is shown, and its
+    /// body turns to the ladder it holds.
+    pub fn show_own(&mut self, table: &mut Table<'_>, pose: &ActorState, seconds: f32) {
         let step_seconds = self.easing.step_seconds;
         let Some(remote) = self.entries[..self.reach].iter_mut().flatten().find(|remote| remote.own) else { return };
         let Some(habitus) = self.habitus.of(remote.kind) else { return };
+        let placed = remote.shown.is_none();
         let from = remote.shown.unwrap_or(remote.told);
         remote.hear_step(habitus, &from, pose, seconds, step_seconds);
         remote.shown = Some(*pose);
+        remote.ladder = pose.ladder;
+        // The handle is the table's own and the numbers are finite: the wire and the step made them.
+        let _ = table.set_motion(remote.handle, remote.motion());
+        if placed {
+            // The first pose shown since it was put somewhere: it stands there as it faces, not turning to it.
+            let _ = table.face_at_once(remote.handle);
+        }
     }
 
     /// The player's own actor in the table, once the server has told of it and it has room there.
@@ -349,12 +397,17 @@ impl<'a> Remotes<'a> {
 
     /// The server put the player's own actor somewhere or faced it, so that what the player was doing is of a place it
     /// has left: its build that plays from the click, waiting to be told whether it took effect, is dropped and
-    /// its strike cut short, and a step it was rising is let go.
+    /// its strike cut short, a step it was rising is let go, and its body faces as it is put, not turning from a ladder
+    /// it held.
     pub fn reset_own(&mut self, table: &mut Table<'_>) {
         let striking = self.own_build.take().is_some();
         if let Some(remote) = self.own_remote() {
             remote.step = StepLag::default();
             remote.shown = None;
+            remote.ladder = None;
+            // The handle is the table's own, and the numbers are the wire's.
+            let _ = table.set_motion(remote.handle, remote.motion());
+            let _ = table.face_at_once(remote.handle);
             if striking {
                 // The handle is the table's own.
                 let _ = table.cut_action(remote.handle);
@@ -381,7 +434,7 @@ impl<'a> Remotes<'a> {
         let heading = heading_radians(wire.state.yaw);
         let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
         let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
-        let (told, step, shown) = (wire.state, StepLag::default(), None);
+        let (told, step, shown, chasing, ladder) = (wire.state, StepLag::default(), None, wire.chasing, None);
         self.entries[at] = Some(Remote {
             id,
             incarnation,
@@ -394,14 +447,15 @@ impl<'a> Remotes<'a> {
             own: false,
             step,
             shown,
+            chasing,
+            ladder,
         });
         self.reach = self.reach.max(at + 1);
         Some(at)
     }
 
-    /// What `wire` tells of its actor, as of `tick`, when `age` seconds ago, which is the player's own when `own`
-    /// says so: its build is not heard, and its step lag follows the move.
-    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64, age: f32, own: bool) {
+    /// What `wire` tells of its actor, as of `tick`, in the `word` of whose it is.
+    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64, word: Word) {
         let Some(at) = self.entry_for(rigs, table, wire, tick) else { return };
         let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
         let remote = self.entries[at].as_mut().expect("`entry_for` made the entry");
@@ -411,6 +465,7 @@ impl<'a> Remotes<'a> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
         let seconds = (elapsed as f64 * tick_seconds) as f32;
         let from = remote.told;
+        let own = matches!(word, Word::Own);
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
@@ -426,11 +481,18 @@ impl<'a> Remotes<'a> {
         }
         remote.told = wire.state;
         remote.told_tick = tick;
-        remote.age = age;
         remote.own = own;
-        let motion = Motion { chasing: wire.chasing, ..Motion::from_state(&wire.state) };
+        remote.chasing = wire.chasing;
+        let age = match word {
+            Word::Own => 0.0,
+            Word::Other { age, ladder } => {
+                remote.ladder = ladder;
+                age
+            }
+        };
+        remote.age = age;
         // The handle is the table's own and the numbers are finite: the wire decoded them.
-        let _ = table.set_motion(remote.handle, motion);
+        let _ = table.set_motion(remote.handle, remote.motion());
         if own {
             return;
         }

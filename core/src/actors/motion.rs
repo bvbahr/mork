@@ -1,7 +1,8 @@
 //! Presentation motion derived from replicated movement, independent of a figure's clip choices.
-//! Facing and travel are distinct: a player can strafe or retreat without turning its whole body.
+//! Facing and travel are distinct: a player can strafe or retreat without turning its whole body, and the body is
+//! distinct from the look: a climber faces its wall whichever way it looks.
 
-use crate::movement::{ActorState, heading_radians, pitch_radians};
+use crate::movement::{ActorState, MorkMovementMode, heading_radians, pitch_radians};
 
 /// The instantaneous support state. Landing transitions belong to the figure's playback state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,8 +17,13 @@ pub enum Support {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     pub velocity: [f32; 3],
-    /// Radians about +y, from +z toward +x, independent of the velocity.
+    /// Radians about +y, from +z toward +x, independent of the velocity: the way the actor looks.
     pub heading: f32,
+    /// The heading the body turns to apart from the look, in the same radians: a climber's wall. `None` while the
+    /// body faces the way it looks, as a climber does whose wall is not known.
+    pub body_heading: Option<f32>,
+    /// Whether it climbs: its travel is up and down its wall, which its legs do not turn to.
+    pub climbing: bool,
     /// Radians above level the actor looks, at most a quarter turn either way; level for the crowd.
     pub pitch: f32,
     pub grounded: bool,
@@ -30,6 +36,8 @@ impl Motion {
         Self {
             velocity: state.velocity,
             heading: heading_radians(state.yaw),
+            body_heading: state.ladder.map(|facing| heading_radians(facing.yaw())),
+            climbing: state.mode == MorkMovementMode::Climb,
             pitch: pitch_radians(state.pitch),
             grounded: state.grounded,
             chasing: false,
@@ -42,11 +50,20 @@ impl Motion {
             return None;
         }
         let (sin, cos) = heading.sin_cos();
-        Some(Self { velocity: [speed * sin, 0.0, speed * cos], heading, pitch: 0.0, grounded: true, chasing })
+        Some(Self {
+            velocity: [speed * sin, 0.0, speed * cos],
+            heading,
+            body_heading: None,
+            climbing: false,
+            pitch: 0.0,
+            grounded: true,
+            chasing,
+        })
     }
 
     pub fn is_valid(self) -> bool {
         self.heading.is_finite()
+            && self.body_heading.is_none_or(f32::is_finite)
             && self.pitch.abs() <= std::f32::consts::FRAC_PI_2
             && self.velocity.iter().all(|value| value.is_finite())
     }
@@ -92,6 +109,27 @@ mod tests {
         assert_eq!(Motion::walking(1.0, 0.0, false).expect("valid crowd input").pitch, 0.0);
         assert!(!Motion { pitch: f32::NAN, ..up }.is_valid());
         assert!(!Motion { pitch: 2.0, ..up }.is_valid());
+    }
+
+    #[test]
+    fn a_climber_s_body_turns_to_its_ladder_where_known_and_any_other_s_to_its_look() {
+        use crate::world::block::Facing;
+
+        for facing in Facing::all() {
+            let state =
+                ActorState { mode: MorkMovementMode::Climb, ladder: Some(facing), yaw: 0, ..ActorState::default() };
+            let motion = Motion::from_state(&state);
+            assert_eq!(motion.body_heading, Some(heading_radians(facing.yaw())));
+            assert_eq!(motion.heading, 0.0, "the look is the yaw's");
+            assert!(motion.climbing && motion.is_valid());
+        }
+        let unknown = Motion::from_state(&ActorState { mode: MorkMovementMode::Climb, ..ActorState::default() });
+        assert_eq!((unknown.body_heading, unknown.climbing), (None, true), "a wall not known, faced to the look");
+        let walker = Motion::from_state(&ActorState::default());
+        assert_eq!((walker.body_heading, walker.climbing), (None, false));
+        let crowd = Motion::walking(1.0, 0.5, false).expect("valid crowd input");
+        assert_eq!((crowd.body_heading, crowd.climbing), (None, false));
+        assert!(!Motion { body_heading: Some(f32::NAN), ..Motion::from_state(&ActorState::default()) }.is_valid());
     }
 
     #[test]

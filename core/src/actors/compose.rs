@@ -11,6 +11,7 @@ use super::arena::{Arena, Full};
 use super::doll::Doll;
 use super::layers::{
     FitScratch, GROUND_SMOOTHING, apply_bend, apply_head_yaw, apply_motion, apply_overlay, ground_offset, held,
+    joint_angles,
 };
 use super::math::{IDENTITY, Mat3, Vec3, clamp, mat_to_quat, mul_mm, quat_to_mat, rot_x, rot_y, slerp, transpose};
 use super::motion::Support;
@@ -63,7 +64,8 @@ pub struct MobInput {
     pub head_yaw: f64,
 }
 
-/// A doll's gait phase, airborne fade, lower-body turn and pitch; the default is a doll standing as it spawns.
+/// A doll's gait phase, airborne fade, lower-body turn, head turn and pitch; the default is a doll standing as it
+/// spawns.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DollInput {
     /// Radians of the gaits' one normalised phase, a turn over a gait clip's span.
@@ -75,6 +77,9 @@ pub struct DollInput {
     pub airborne: f64,
     /// Radians the lower body is turned from the facing, toward travel.
     pub lower_body_turn: f64,
+    /// Radians the head is turned from the body toward where the player looks, held to the head's joint: the look
+    /// less the body's heading, which differ while a climber faces its wall.
+    pub head_yaw: f64,
     /// Radians above level the player looks, the server's (`Motion::pitch`).
     pub pitch: f64,
     /// The build it plays, if one is under way.
@@ -237,9 +242,10 @@ impl Doll<'_> {
     /// The doll's pose: its idle and speed-authored gaits sampled at one normalised phase, the lowest gait's
     /// authored speed being where its blend from the idle completes; faded toward the airborne pose by
     /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body faded to the strike of
-    /// `doll.action`; bent by `doll.pitch`, each pitch bone its share of looking up or down and no further than its
-    /// joint allows; and the strike's shoulder turned by what of the pitch, up to the strike's upward limit, the bones
-    /// below it did not take. A mob's attack, flinch and head yaw do not reach the doll.
+    /// `doll.action`; its head turned by `doll.head_yaw`, no further than its joint allows, before the pitch bends it
+    /// so that it looks up and down the way it faces; bent by `doll.pitch`, each pitch bone its share of looking up or
+    /// down and no further than its joint allows; and the strike's shoulder turned by what of the pitch, up to the
+    /// strike's upward limit, the bones below it did not take. A mob's attack and flinch do not reach the doll.
     ///
     /// # Panics
     /// If the rig is larger than `scratch` was placed for.
@@ -282,6 +288,8 @@ impl Doll<'_> {
             let shoulder = self.action.aim(action.kind);
             (shoulder, frame_turn(&self.rig.body, pose.rot, shoulder), weight)
         });
+        let head_yaw = self.head_turn(&pose, doll.head_yaw);
+        apply_head_yaw(&self.rig.body, &mut pose, head_yaw);
         for share in self.pitch.shares(doll.pitch) {
             apply_bend(&self.rig.body, &mut pose, share.bone, doll.pitch * share.share);
         }
@@ -290,6 +298,16 @@ impl Doll<'_> {
         }
         *root = pose.root;
         PoseRef { root: *root, rot: pose.rot }
+    }
+
+    /// `head_yaw` held to what is left of the head's twist in `pose`: a turn far past it, a look behind the body,
+    /// would be read back from the turned head as a flip over its other axes, which its limits would then hold to a
+    /// head tipped sideways.
+    fn head_turn(&self, pose: &Pose<'_>, head_yaw: f64) -> f64 {
+        let body = &self.rig.body;
+        let Some(joint) = &body.bones[body.head].joint else { return head_yaw };
+        let [_, twist, _] = joint_angles(joint, &pose.rot[body.head]);
+        head_yaw.clamp((joint.twist[0] - twist).to_radians(), (joint.twist[1] - twist).to_radians())
     }
 
     /// Composes the actor and writes every bone's rigid transform, in body order, to `out`.

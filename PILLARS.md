@@ -68,7 +68,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | Asset packs and stamp ↔ `tools/harness/src/layout.rs` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
 | `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
 | `content/ui/base.luau` and `content/local/{declines,start_failures,client}.ts` ↔ `content/local/en.ts` | `core/src/content/player_text.rs` (`every_player_text_in_base_is_an_id_in_the_base_language`, `the_shipped_script_keeps_the_display_type_boundary`); `core/src/content/player_text/script.rs`; `client/tests/ui-rejects/*.luau` via `scripts/ui-analyze.sh` |
-| `core/src/content/keys.rs` ↔ `client/src/window_main.c` ↔ sokol | `every_key_the_client_holds_is_listed_once` and `static_assert` |
+| `core/src/content/keys.rs` ↔ `client/src/walk.c` ↔ `client/src/window_main.c` ↔ sokol | `every_key_the_client_holds_is_listed_once`, `walk_test.c`'s row coverage of the held keys, and `static_assert`s (`walk.c`'s count, `window_main.c`'s sokol codes) |
 | `core/src/world/cone.rs` ↔ `capi/src/beams.rs` ↔ `client/src/beams.h` | `const` assertions in `beams.rs`; `the_shader_finds_each_voxel_and_block_in_the_published_words` |
 | `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
 | `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |

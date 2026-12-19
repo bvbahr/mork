@@ -50,14 +50,14 @@ before sending any part, so each part can name the last index.
 
 | Part | Tag | Header | Bytes |
 |---|---|---|---|
-| 0 | `Actors` | tag 1, tick 8, applied seq 4, applied tick 8, refused seq 4, placement 4, held 4, part 1, told flags 1, actor count 1, departure count 1 | 37 |
+| 0 | `Actors` | tag 1, tick 8, applied seq 4, applied tick 8, refused seq 4, placement 4, held 4, part 1, told flags 1, stalled seq 4, climb 1, own exact offset and velocity 24, actor count 1, departure count 1 | 66 |
 | 1.. | `ActorsPart` | tag 1, tick 8, part 1, actor count 1, departure count 1 | 12 |
 
 - **The part byte:** the low nibble is this part's index, the high nibble the tick's last index. A decoder refuses an
   index above the last, an `Actors` whose index is not 0, and an `ActorsPart` whose index is 0.
 - **Part 0** carries the client's own state (acknowledgements, placement, held intent), the own actor as its first
   record and the K others after it, so header and own actor stay one sample (as today) and every every-tick record is
-  in one datagram. Its body holds 1,150 − 37 = 1,113 B; a later part's 1,150 − 12 = 1,138 B.
+  in one datagram. Its body holds 1,150 − 66 = 1,084 B; a later part's 1,150 − 12 = 1,138 B.
 - **Records** follow the header: within each part, the actor records (36 B, unchanged) first, then the departure
   records. A slot appears at most once in a tick, across all its parts. A part carries at most 255 of each (the counts
   are bytes).
@@ -92,7 +92,7 @@ assigned when it enters that state and kept while it stays (the rule); a departu
 first.
 
 **Reservations.** For the part count P (Packing):
-- H(P) = (37 + 50) + (P − 1) × (12 + 50), the headers and transport of every part;
+- H(P) = (66 + 50) + (P − 1) × (12 + 50), the headers and transport of every part;
 - R = H(P) + 36 × (1 + K): own and K seats every tick, charged in full whether a seat is filled or vacant;
 - the class budget Q = B − R.
 
@@ -170,7 +170,7 @@ most C − 1 (one per slot, C the physical capacity), so whenever one is placed 
 3 × floor((C − 1) / N), and it fits there. **Load refuses a configuration with 3 × floor((C − 1) / N) > Q − 36**: then a K
 candidate's search is never exhausted, and it is accepted the tick it arises (its record and a demotion's are
 mandatory bytes, so the packed tick takes them by Packing; a departure's send in the tick it arises is optional and
-never blocks). At the defaults that is 3 × floor((C − 1) / 15) ≤ 739, any C up to 3,705; it is what refuses astra's
+never blocks). At the defaults that is 3 × floor((C − 1) / 15) ≤ 710, any C up to 3,555; it is what refuses astra's
 Q = 36 example. Exhaustion remains possible for floor candidates; that is call 4's outcome, and they wait untold.
 
 **Packing.** The sender packs a tick in this order, and encodes each part's actors before its departures:
@@ -188,26 +188,26 @@ departure's send in the tick it arises) are checked against the actual packing o
 bound.
 
 **At the defaults the bound is proved, not only checked.** P = 1 cannot hold the own actor, K and a full class
-(R(1) = 87 + 612 = 699, Q(1) = 837, which allows 23 floor records: 37 + 36 × 40 = 1,477 > 1,150). At P = 2:
-H = 149, R = 761, Q = 775. Part 0 has at least 1,113 − 612 = 501 B after own and K, so it takes min(d, 167)
-departures; d ≤ floor(775 / 3) = 258, so part 1 takes at most 91, under its 255. What is left for floor records is at
-least (501 + 1,138) − 3d bytes over two parts, of which at most 35 per part is lost to whole records, so f records fit
-whenever 36f + 3d ≤ 1,639 − 70 = 1,569. Since 36f + 3d ≤ Q = 775, two parts always hold a mandatory tick, with 794 B
+(R(1) = 116 + 612 = 728, Q(1) = 808, which allows 22 floor records: 66 + 36 × 39 = 1,470 > 1,150). At P = 2:
+H = 178, R = 790, Q = 746. Part 0 has at least 1,084 − 612 = 472 B after own and K, so it takes min(d, 157)
+departures; d ≤ floor(746 / 3) = 248, so part 1 takes at most 91, under its 255. What is left for floor records is at
+least (472 + 1,138) − 3d bytes over two parts, of which at most 35 per part is lost to whole records, so f records fit
+whenever 36f + 3d ≤ 1,610 − 70 = 1,540. Since 36f + 3d ≤ Q = 746, two parts always hold a mandatory tick, with 794 B
 to spare, and its bytes are at most R + Q = 1,536.
 
 **Where shedding cannot happen** (a sufficient bound, not the tightest). An admission always finds room when the
 least-charged class is at most Q − 36.
 - With K full: every slot but own and K charges a class at most 36, so the least charge is at most
-  floor(36 × (C − 1 − K) / N). At the defaults floor(36 × 308 / 15) = 739 ≤ 739 and floor(36 × 309 / 15) = 741, so
-  C ≤ 325 suffices.
+  floor(36 × (C − 1 − K) / N). At the defaults floor(36 × 296 / 15) = 710 ≤ 710 and floor(36 × 297 / 15) = 712, so
+  C ≤ 313 suffices.
 - With vacant K seats: no slot is floor (a floor member would be promoted), so classes hold only departures, the
   least-charged at most 3 × floor((C − 1) / N) ≤ Q − 36, the condition load already holds for the K guarantee. This
   covers C = 16, where C − 1 − K is negative.
-So a table of at most 325 slots, held ones included, never sheds a told actor at the defaults, whatever the churn.
+So a table of at most 313 slots, held ones included, never sheds a told actor at the defaults, whatever the churn.
 
 ## Budget
 
-Constants: an actor record 36 B, a departure 3 B, part 0's header 37, a later part's 12, T = 50 a datagram.
+Constants: an actor record 36 B, a departure 3 B, part 0's header 66, a later part's 12, T = 50 a datagram.
 At 30 Hz, 500 kbit/s is 500,000 / 8 / 30 = 2,083 B a tick.
 
 **The other datagrams a client is sent a tick** (content: `digests_per_tick` 8, `column_digests_per_tick` 2;
@@ -218,26 +218,26 @@ At 30 Hz, 500 kbit/s is 500,000 / 8 / 30 = 2,083 B a tick.
 - `Builds`, only while building: 2 + 8 × 9 = 74, + 50 = 124.
 - Standing: 59 + 244 = 303 B a tick. Worst, building beside edited columns: 519.
 
-So B ≤ 2,083 − 519 = 1,564, and B = 1,536: P = 2, H = 149, R = 761, Q = 775 (Packing), at most 1,536 B every tick.
+So B ≤ 2,083 − 519 = 1,564, and B = 1,536: P = 2, H = 178, R = 790, Q = 746 (Packing), at most 1,536 B every tick.
 
 **Capacities.**
 
 | | Formula | Defaults |
 |---|---|---|
-| Shed-free physical capacity (sufficient) | K full: the largest C with floor(36 × (C − 1 − K) / N) ≤ Q − 36; vacant seats: the exhaustion condition | **C ≤ 325** |
-| Stable, departure-free told set | 1 + K + N × floor(Q / 36), with classes full and balanced and no departures pending | 1 + 16 + 15 × 21 = **332** |
-| K never exhausted (load refuses past it) | 3 × floor((C − 1) / N) ≤ Q − 36 | C ≤ 3,705 |
+| Shed-free physical capacity (sufficient) | K full: the largest C with floor(36 × (C − 1 − K) / N) ≤ Q − 36; vacant seats: the exhaustion condition | **C ≤ 313** |
+| Stable, departure-free told set | 1 + K + N × floor(Q / 36), with classes full and balanced and no departures pending | 1 + 16 + 15 × 20 = **317** |
+| K never exhausted (load refuses past it) | 3 × floor((C − 1) / N) ≤ Q − 36 | C ≤ 3,555 |
 
-332 is the most a client can be told at once, not an overload threshold: departures pending take class bytes, and an
+317 is the most a client can be told at once, not an overload threshold: departures pending take class bytes, and an
 unbalanced class can refuse an admission below it.
 
-**At the scenarios' and targets' capacities**, all at or under 325, so no shedding:
+**At the scenarios' and targets' capacities**, all at or under 313, so no shedding:
 
 | Capacity C (physical) | Where | Floor members at full fill | Their class charge, balanced | Sent a tick, full fill |
 |---|---|---|---|---|
-| 16 | `content/local/server.ts` | 0 (all 15 others in K) | 0 | 37 + 16 × 36 + 50 = 663 (one part) |
-| 152 (8 players + 128 hunters + 16 held slots) | R128 (scenario): 128 live actors | 111 (128 − 1 − 16) | 8 × 36 = 288 in the six classes of 8; 7 × 36 = 252 in the other nine | 37 + 25 × 36 + 50 = 987 (one part), 951 from a class of 7 |
-| 256 + headroom ≤ 325 | R256, D256 (256 live) | 239 | 16 × 36 = 576 | (37 + 30 × 36) + (12 + 3 × 36) + 100 = 1,337 |
+| 16 | `content/local/server.ts` | 0 (all 15 others in K) | 0 | 66 + 16 × 36 + 50 = 692 (one part) |
+| 152 (8 players + 128 hunters + 16 held slots) | R128 (scenario): 128 live actors | 111 (128 − 1 − 16) | 8 × 36 = 288 in the six classes of 8; 7 × 36 = 252 in the other nine | 66 + 25 × 36 + 50 = 1,016 (one part), 980 from a class of 7 |
+| 256 live plus at most 57 headroom ≤ 313 | R256, D256 (256 live) | 239 | 16 × 36 = 576 | (66 + 30 × 36) + (12 + 3 × 36) + 100 = 1,366 |
 
 **The datagram envelope.** Charged as above, the datagrams a client is sent come to at most (1,536 + 519) × 240 =
 **493.2 kbit/s**, 441.4 standing. That is a model of the datagrams' own bytes, not a bound on the connection: quinn's
@@ -255,7 +255,7 @@ plus E_t, so the receiver retires the old actor on arrival.
 
 - **Physical against live capacity.** Held slots are table slots: capacity.actors counts them, and the sender's
   departure state (one per slot), the client's watermarks and the shed-free bound are all sized by it. D256 and R256
-  are 256 *live* actors; their tables are 256 plus headroom, at most 325 to stay shed-free.
+  are 256 *live* actors; their tables are 256 plus headroom, at most 313 to stay shed-free.
 - **A spawn that finds only held slots free** is refused with a reason of its own (held, not full), counted apart. A
   caller that must place an actor retries it on later ticks. E_t + 1 ticks bounds the time to the earliest release,
   not success: competing spawns may take that slot first.
@@ -396,10 +396,10 @@ eager refreshes from spare bytes):
 - **Exhaustion:** a floor candidate whose search sheds its whole order and still finds no room (the classes full of
   members that outrank it) stays untold, counted, with nothing shed; a K candidate at the load bound is accepted, its
   unmatched change placed after its search; a configuration past the bound is refused at load.
-- **Shedding takes the globally lowest:** at Q = 775, class A holds 21 floor members and 6 departures (774), class B
-  21 floor members (756), every other class is full of members that outrank the candidate, and the three lowest
-  priorities are in A, B and A in that order. The search sheds the lowest (A, 741: no room) and then the second (B,
-  723: room) and stops; the candidate goes to B. Both sheds and the admission are accepted together, or, failing the
+- **Shedding takes the globally lowest:** at Q = 746, class A holds 20 floor members and 8 departures (744), class B
+  20 floor members (720), every other class is full of members that outrank the candidate, and the three lowest
+  priorities are in A, B and A in that order. The search sheds the lowest (A, 711: no room) and then the second (B,
+  687: room) and stops; the candidate goes to B. Both sheds and the admission are accepted together, or, failing the
   packed-tick check, none.
 - **Shedding an unplaced demotion:** N = 2, K = 3, Q = 48, C = 7 (load passes: 3 × 3 = 9 ≤ 12), three starting K
   members and an empty floor, and three candidates that outrank all three. The first two candidates each place a

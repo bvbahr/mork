@@ -6,9 +6,11 @@ use std::iter;
 
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on_solid, stand};
+use mork_core::movement::{
+    ActorState, Ladders, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on, stand,
+};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild};
-use mork_core::world::block::MorkBlockTable;
+use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
@@ -341,6 +343,12 @@ impl Solids for WorldSolids<'_> {
     }
 }
 
+impl Ladders for WorldSolids<'_> {
+    fn ladder(&self, [x, y, z]: [i32; 3]) -> Option<Facing> {
+        (MIN_Y..MAX_Y).contains(&y).then(|| self.table.ladder(self.world.block(VoxelPos::new(x, y, z)))).flatten()
+    }
+}
+
 /// Where a character that `left` enters the world: as it left, unless its box overlaps solid voxels
 /// there, as it does after a flight through blocks or a build over it while it was away, where
 /// walking would hold it fast (D-O6BDOCIVQ4Z5N5CU). It then stands on the highest place of its
@@ -355,9 +363,10 @@ pub(crate) fn rejoin_state(
     world: &ChunkStore,
     table: &MorkBlockTable,
 ) -> ActorState {
+    let left = left.unattached();
     let solids = WorldSolids { world, table };
     if !overlaps_solid(habitus, &left.position, &solids) {
-        return ActorState { grounded: rests_on_solid(habitus, &left.position, &solids), ..left };
+        return ActorState { grounded: rests_on(habitus, &left.position, &solids), ..left };
     }
     let [x, _, z] = left.position.voxel();
     spawn_state_at(x, z, 0, Ground::Whole, habitus, world, table).0.map_or(left, |stood| ActorState {
@@ -505,8 +514,8 @@ mod tests {
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
-    use mork_core::movement::MorkMovementMode;
-    use mork_core::world::block::{AIR, MorkBlockId};
+    use mork_core::movement::{MorkMovementMode, MoveInput, SKIN, step, step_seconds};
+    use mork_core::world::block::{AIR, Facing, MorkBlockId};
     use mork_core::world::coords::VOXEL_METRES;
     use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::surface_height;
@@ -897,6 +906,23 @@ mod tests {
         assert!(state.grounded);
     }
 
+    /// A character that left holding a ladder, or waiting to grab one, comes back walking and holding nothing.
+    #[test]
+    fn a_character_rejoins_holding_no_ladder_and_waiting_for_none() {
+        let options = test_options(|_| {});
+        let (players, habitus, table) =
+            (&options.content.players, options.habitus_table.player(), test_shared().table());
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
+        for left in [
+            ActorState { grab_pending: true, ..ground },
+            ActorState { mode: MorkMovementMode::Climb, ladder: Facing::of_shape(2), grounded: false, ..ground },
+        ] {
+            let back = rejoin_state(left, habitus, &unbuilt, &table);
+            assert_eq!((back.mode, back.grab_pending, back.ladder), (MorkMovementMode::Walk, false, None));
+        }
+    }
+
     /// A character left standing on the ground comes back as it left; one left with its box in a
     /// block built over the spot, as a flight through blocks leaves it, comes back standing on the
     /// block's top, facing as it did, at rest and walking; and one whose column is rock from the
@@ -937,6 +963,19 @@ mod tests {
         assert!(stands_clear(habitus, &stood, &world, &table), "on what its box covers, clear");
         assert_eq!((stood.yaw, stood.mode, stood.grounded), (1234, MorkMovementMode::Walk, true));
         assert_eq!(stood.velocity, [0.0; 3], "at rest");
+
+        // A character left standing on a ladder's top comes back grounded, so that its first step lands nothing.
+        let ladder = test_shared().blocks().facing_id("mork.test:ladder", 0).expect("the test set has a ladder");
+        let (_, laid) = edited(covered(habitus, x, z).map(|(x, z)| (VoxelPos::new(x, feet + 2, z), ladder)));
+        let mut aloft = ActorState { mode: MorkMovementMode::Walk, ..saved };
+        aloft.position = MorkPosition::of_voxel_centre([x, feet + 3, z])
+            .moved([0.0, SKIN - VOXEL_METRES / 2.0, 0.0])
+            .expect("a place");
+        let stood = rejoin_state(aloft, habitus, &laid, &table);
+        assert!(stood.grounded, "on the top of a run of ladder");
+        let world_solids = WorldSolids { world: &laid, table: &table };
+        let next = step(habitus, step_seconds(30), &stood, MoveInput::default(), &world_solids);
+        assert!(next.grounded, "and its first step is no landing");
 
         let (_, pillared) =
             built(covered(habitus, x, z).flat_map(|(x, z)| (MIN_Y..MAX_Y).map(move |y| VoxelPos::new(x, y, z))));

@@ -460,8 +460,9 @@ impl PerceptionScratch {
 #[cfg(test)]
 mod tests {
     use mork_core::content::MAX_TICK_HZ;
-    use mork_core::movement::{ActorState, Solids, step};
+    use mork_core::movement::{ActorState, Ladders, Solids, step};
     use mork_core::protocol::INCARNATIONS;
+    use mork_core::world::block::Facing;
 
     use super::*;
 
@@ -503,6 +504,12 @@ mod tests {
         }
     }
 
+    impl Ladders for FlatFloor {
+        fn ladder(&self, _voxel: [i32; 3]) -> Option<Facing> {
+            None
+        }
+    }
+
     #[test]
     fn open_ground_wander_at_max_tick_hz_does_not_false_stall_and_blocked_leg_still_stalls() {
         let tick_hz = MAX_TICK_HZ;
@@ -521,6 +528,7 @@ mod tests {
             reach: 1.5,
             flight: mork_core::content::MorkFlight::default(),
             fly_through: mork_core::content::MorkFlight::default(),
+            climbing: mork_core::content::MorkClimbing::default(),
         };
         let wander = WanderContent { pace_m_per_s: 0.9, pause_min_s: 0.2, pause_max_s: 0.3, radius_m: 6.0 };
         assert_eq!(wander.validate(), Ok(()));

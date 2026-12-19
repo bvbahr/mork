@@ -1,4 +1,4 @@
-use super::{BlockContent, BlocksContent};
+use super::{BlockContent, BlocksContent, ExpandedBlock};
 use crate::world::block::{AIR, MorkBlock, MorkBlockTable};
 
 impl BlocksContent {
@@ -15,10 +15,10 @@ impl BlocksContent {
     }
 }
 
-/// The block as the world holds it: its flags and emission; its colour is the client's.
-impl From<&BlockContent> for MorkBlock {
-    fn from(block: &BlockContent) -> Self {
-        let BlockContent { opaque, emission, solid, colour: _ } = *block;
-        Self { opaque: u8::from(opaque), emission, solid: u8::from(solid) }
+/// The block as the world holds it: its flags, emission and shape; its colour is the client's.
+impl From<&ExpandedBlock> for MorkBlock {
+    fn from(expanded: &ExpandedBlock) -> Self {
+        let ExpandedBlock { block: BlockContent { opaque, emission, solid, shape: _, colour: _ }, shape } = *expanded;
+        Self { opaque: u8::from(opaque), emission, solid: u8::from(solid), shape }
     }
 }

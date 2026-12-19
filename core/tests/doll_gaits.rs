@@ -372,3 +372,62 @@ fn same_bones(actual: &[BoneXform], expected: &[BoneXform]) {
         }
     }
 }
+
+/// A climber's head turns toward the look by the look less the body (`DollInput::head_yaw`), about its own vertical
+/// and no further than its joint allows: a look past the joint's twist, behind the body included, holds the head
+/// twisted as far as it goes that way, and nothing but the head turns.
+#[test]
+fn the_head_turns_to_the_look_no_further_than_its_joint() {
+    with_doll(|doll| {
+        let body = &doll.rig.body;
+        let joint = body.bones[body.head].joint.as_ref().expect("the head is a framed joint");
+        let [low, high] = joint.twist;
+        assert!(low > -90.0 && high < 90.0, "the head turns short of a quarter turn: {low}..{high}");
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), body.bones.len(), body.extents.len()).expect("scratch");
+        let still = CommonInput::default();
+        let climbing = DollInput { support: Support::Rising, airborne: 1.0, ..DollInput::default() };
+        let mut turned = |degrees: f64| {
+            let head_yaw = degrees.to_radians();
+            posed(&doll, &still, &DollInput { head_yaw, ..climbing.clone() }, &mut scratch)
+        };
+        // Where the head faces, as a heading about the vertical from +z toward +x.
+        let heading = |pose: &[BoneXform]| {
+            let [x, _, z] = mul_mv(&pose[body.head].r, &[0.0, 0.0, 1.0]);
+            x.atan2(z).to_degrees()
+        };
+        let straight = turned(0.0);
+        let local = |pose: &[BoneXform]| {
+            let parent = body.bones[body.head].parent.expect("the head has a parent");
+            mul_mm(&transpose(&pose[parent].r), &pose[body.head].r)
+        };
+        for degrees in [-170.0, -90.0, -30.0, -10.0, 10.0, 30.0, 90.0, 170.0] {
+            let pose = turned(degrees);
+            let [flex, twist, abduct] = joint_angles(joint, &local(&pose));
+            let within = |angle: f64, [low, high]: [f64; 2]| angle >= low - 1e-9 && angle <= high + 1e-9;
+            assert!(
+                within(flex, joint.flex) && within(twist, joint.twist) && within(abduct, joint.abduct),
+                "looking {degrees} degrees off the body, the head is held to its joint: {flex}, {twist}, {abduct}"
+            );
+            let turn = heading(&pose) - heading(&straight);
+            if (low..=high).contains(&degrees) {
+                assert!((turn - degrees).abs() < 1.0, "looking {degrees} degrees off the body turns the head {turn}");
+            } else {
+                let limit = if degrees > 0.0 { high } else { low };
+                assert!((twist - limit).abs() < 1e-6, "looking {degrees} degrees off the body twists the head {twist}");
+                assert!(turn * degrees > 0.0, "looking {degrees} degrees off the body turns the head {turn}");
+            }
+            for bone in (0..body.bones.len()).filter(|&bone| bone != body.head) {
+                assert_eq!(
+                    (pose[bone].r, pose[bone].t),
+                    (straight[bone].r, straight[bone].t),
+                    "{} stays as it was",
+                    body.names[bone]
+                );
+            }
+        }
+        let mut past = |degrees: f64| turned(degrees)[body.head].r;
+        assert_eq!(past(90.0), past(170.0), "a look past the joint holds the head at its twist");
+        assert_eq!(past(-90.0), past(-170.0), "the other way too");
+    });
+}

@@ -18,7 +18,7 @@ use super::trust::{Credential, Fingerprint};
 use super::{Failure, MorkFailure, close, read_frame_if, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
-use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
+use crate::movement::{Action, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, Tag, encode_shared_content_header};
 
 pub struct Listener {
@@ -409,6 +409,14 @@ pub struct Input {
     /// The movement mode the player asks to move in from that tick on, if it chose one; the sim
     /// grants it or denies it.
     pub mode: Option<MorkMovementMode>,
+}
+
+impl Input {
+    /// Whether it carries a build or a ladder action, which the sim applies to a tick of its own: the inputs behind
+    /// it wait.
+    pub fn keeps_place(&self) -> bool {
+        self.build.is_some() || self.input.action != Action::None
+    }
 }
 
 /// Sends datagrams to one client, and can say what the connection has carried.

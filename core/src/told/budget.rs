@@ -133,7 +133,7 @@ impl Budget {
     }
 
     /// R for `parts`: every part's header and envelope, and the own actor and K others, whether seated or not.
-    fn reservation_of(parts: usize, others: usize) -> usize {
+    pub fn reservation_of(parts: usize, others: usize) -> usize {
         (0..parts).map(charged_header).sum::<usize>() + ACTOR_BYTES * (1 + others)
     }
 
@@ -230,11 +230,11 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_take_two_parts_reserve_761_bytes_and_leave_a_class_775() {
+    fn the_defaults_take_two_parts_reserve_790_bytes_and_leave_a_class_746() {
         let budget = defaults();
         assert_eq!((budget.interval(), budget.parts(), budget.others(), budget.bytes()), (15, 2, 16, 1536));
-        assert_eq!(budget.class_bytes(), 775, "B less 87 + 62 of headers and envelopes and 17 records");
-        assert_eq!(Budget::reservation_of(1, 16), 87 + 17 * 36, "one part cannot hold a full class (837)");
+        assert_eq!(budget.class_bytes(), 746, "B less 116 + 62 of headers and envelopes and 17 records");
+        assert_eq!(Budget::reservation_of(1, 16), 116 + 17 * 36, "one part cannot hold a full class (728)");
     }
 
     #[test]
@@ -252,19 +252,20 @@ mod tests {
                 }
             }
         }
-        let fullest = budget.layout(first, first + 21, 6).expect("lies in the parts");
-        assert_eq!(fullest.bytes, 87 + 62 + 17 * 36 + 21 * 36 + 18, "a full class: 21 records and 6 departures");
+        let fullest = budget.layout(first, first + 20, 8).expect("lies in the parts");
+        assert_eq!(fullest.bytes, 116 + 62 + 17 * 36 + 20 * 36 + 24, "a full class: 20 records and 8 departures");
+        assert!(fullest.bytes <= budget.bytes(), "and the tick is within the budget");
     }
 
     #[test]
     fn departures_take_the_parts_before_the_floor_records_and_a_part_holds_actors_before_departures() {
         let budget = defaults();
         let layout = budget.layout(17, 17 + 5, 198).expect("lies in two parts");
-        // Part 0 holds 1,113 - 612 = 501 bytes beside the 17: 167 departures, and no room for a floor record.
-        assert_eq!(layout.parts[0], PartFill { actors: 17, departures: 167 });
-        assert_eq!(layout.parts[1], PartFill { actors: 5, departures: 31 });
+        // Part 0 holds 1,108 - 636 = 472 bytes beside the 17: 157 departures, and no room for a floor record.
+        assert_eq!(layout.parts[0], PartFill { actors: 17, departures: 157 });
+        assert_eq!(layout.parts[1], PartFill { actors: 5, departures: 41 });
         assert_eq!(layout.used, 2);
-        assert_eq!(budget.layout(1, 1, 0).map(|one| (one.used, one.bytes)), Some((1, 87 + 36)), "an own actor alone");
+        assert_eq!(budget.layout(1, 1, 0).map(|one| (one.used, one.bytes)), Some((1, 116 + 36)), "an own actor alone");
         assert_eq!(budget.layout(17, 17, 0).map(|one| one.used), Some(1), "a part a record lies in is the only one");
     }
 
@@ -282,9 +283,9 @@ mod tests {
         assert!(more.parts() > 2 && more.parts() <= MAX_PARTS, "{more:?}");
         assert_eq!(more.class_bytes(), 4000 - Budget::reservation_of(more.parts(), 16));
         assert_eq!(Budget::derive(30, 136, 16, 100_000), Err(BudgetFault::NoLayout { bytes: 100_000 }));
-        assert!(Budget::derive(30, 136, 0, 200).is_ok(), "the own actor alone, and a class of two floor records");
+        assert!(Budget::derive(30, 136, 0, 240).is_ok(), "the own actor alone, and a class of two floor records");
         let tiny = Budget::derive(30, 136, 16, 600);
-        assert_eq!(tiny, Err(BudgetFault::BytesBelowReservation { bytes: 600, reservation: 87 + 17 * 36 }));
+        assert_eq!(tiny, Err(BudgetFault::BytesBelowReservation { bytes: 600, reservation: 116 + 17 * 36 }));
     }
 
     #[test]
@@ -294,12 +295,12 @@ mod tests {
     }
 
     #[test]
-    fn a_departing_every_tick_actor_finds_room_up_to_a_table_of_3705_slots_at_the_defaults() {
-        assert!(Budget::derive(30, 3705, 16, 1536).is_ok(), "3 x floor(3704 / 15) = 738 <= 739");
+    fn a_departing_every_tick_actor_finds_room_up_to_a_table_of_3555_slots_at_the_defaults() {
+        assert!(Budget::derive(30, 3555, 16, 1536).is_ok(), "3 x floor(3554 / 15) = 708 <= 710");
         assert_eq!(
-            Budget::derive(30, 3706, 16, 1536),
-            Err(BudgetFault::EveryNotKept { capacity: 3706, interval: 15, class_bytes: 775 }),
-            "3 x floor(3705 / 15) = 741"
+            Budget::derive(30, 3556, 16, 1536),
+            Err(BudgetFault::EveryNotKept { capacity: 3556, interval: 15, class_bytes: 746 }),
+            "3 x floor(3555 / 15) = 711"
         );
     }
 

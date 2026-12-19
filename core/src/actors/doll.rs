@@ -391,7 +391,7 @@ fn resolve_rig<'a>(
     };
     Ok(DollRig {
         // A doll's frames stand it on the ground, so it has no extents to fit; it bends to its pitch
-        // (`Doll::pitch`), not by the mob's head yaw.
+        // (`Doll::pitch`) and turns its head to the look (`DollInput::head_yaw`), not by the mob's look.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
         binds,
     })

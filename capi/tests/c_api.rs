@@ -61,7 +61,7 @@ use mork_core::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMov
 use mork_core::net::MorkFailure;
 use mork_core::net::server::{Input, Listener, SessionEnd, Ticker, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
-use mork_core::protocol::{ActorWire, ActorsHeader, Message};
+use mork_core::protocol::{ActorWire, ActorsHeader, ExactBody, Message};
 use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
@@ -444,8 +444,13 @@ impl StubServer {
         self.reading.send_replace(reading);
     }
 
-    /// Sends the client welcomed last an actors frame of `header` and `actors`, as the server's tick would.
+    /// Sends the client welcomed last an actors frame of `header` and `actors`, as the server's tick would: with the
+    /// exact base of the first actor, which is the client's own.
     fn send_actors(&self, header: ActorsHeader, actors: Vec<ActorWire>) {
+        let header = ActorsHeader {
+            exact: actors.first().map_or_else(ExactBody::default, |own| ExactBody::of(&own.state)),
+            ..header
+        };
         let datagram = bytes::Bytes::from(Message::Actors { header, actors, departures: Vec::new() }.encode());
         let ticker = self.ticker.lock().expect("no test thread panics holding the lock");
         assert!(ticker.as_ref().expect("a client welcomed").send(datagram), "the connection is up");
@@ -877,7 +882,8 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
     let send = |tick| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        let sent = unsafe { mork_core_send_input(core, tick, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
+        let sent =
+            unsafe { mork_core_send_input(core, tick, 0, 0, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
         (sent, seq)
     };
     let wire = |id, yaw, pitch| ActorWire {
@@ -983,7 +989,8 @@ fn send_until_the_queue_stays_full(core: *mut MorkCore) -> u32 {
         assert!(sent_count < 5_000_000, "the link never backed up");
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        let sent = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
+        let sent =
+            unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
         if sent == MorkResult::QueueFull {
             refused_in_a_row += 1;
         } else {
@@ -1013,13 +1020,14 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
         unsafe { &*mork_core_view(core) }
     };
     let untouched = MorkWalked { outcome: MorkWalkOutcome::Full, seq: 99, tick: 99 };
-    let walk_with = |yaw: u16, jump: u8, hand: *const u8, build: *const MorkBuild, out: *mut MorkWalked| {
-        // SAFETY: the handle is live; the pointers are null or references.
-        unsafe { mork_core_walk(core, 127, 0, yaw, 0, jump, 0, hand, build, null(), out) }
-    };
+    let walk_with =
+        |yaw: u16, jump: u8, hand: *const u8, build: *const MorkBuild, mode: *const u32, out: *mut MorkWalked| {
+            // SAFETY: the handle is live; the pointers are null or references.
+            unsafe { mork_core_walk(core, 127, 0, yaw, 0, jump, 0, 0, 0, hand, build, mode, out) }
+        };
     let walk = |yaw: u16, hand: *const u8, build: *const MorkBuild| {
         let mut out = untouched;
-        (walk_with(yaw, 0, hand, build, &raw mut out), out)
+        (walk_with(yaw, 0, hand, build, null(), &raw mut out), out)
     };
     let frame = |tick: u64| {
         let own = ActorWire::default();
@@ -1046,8 +1054,8 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     assert_eq!(begun, MorkResult::Ok);
 
     let mut out = untouched;
-    assert_eq!(walk_with(0, 2, null(), null(), &raw mut out), MorkResult::BadArgument, "a jump is 1 or 0");
-    assert_eq!(walk_with(0, 0, null(), null(), null_mut()), MorkResult::BadArgument, "nowhere to write");
+    assert_eq!(walk_with(0, 2, null(), null(), null(), &raw mut out), MorkResult::BadArgument, "a jump is 1 or 0");
+    assert_eq!(walk_with(0, 0, null(), null(), null(), null_mut()), MorkResult::BadArgument, "nowhere to write");
     let clock = current().clock_tick;
     let (result, first) = walk(100, null(), null());
     assert_eq!(result, MorkResult::Ok);
@@ -1096,10 +1104,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     frame(8);
     let fly = MorkMovementMode::Fly as u32;
     let mut third = untouched;
-    // SAFETY: the handle is live; the pointers are references.
-    let result = unsafe {
-        mork_core_walk(core, 127, 0, 4000, 0, 0, 0, &raw const hand, &raw const build, &raw const fly, &raw mut third)
-    };
+    let result = walk_with(4000, 0, &raw const hand, &raw const build, &raw const fly, &raw mut third);
     assert_eq!((result, third.outcome, third.seq), (MorkResult::Ok, MorkWalkOutcome::Sent, 3 + flooded));
     let heard = arrived(3 + flooded as usize);
     let last = heard.last().expect("an input");
@@ -1200,7 +1205,8 @@ fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole
     let send = |tick: u64| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        let sent = unsafe { mork_core_send_input(core, tick, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
+        let sent =
+            unsafe { mork_core_send_input(core, tick, 0, 0, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
         (sent, seq)
     };
 
@@ -1644,12 +1650,18 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let send_moving = |descend: u8, mode: *const u32| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, descend, null(), null(), mode, &raw mut seq) }, seq)
+        (
+            unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, descend, 0, 0, null(), null(), mode, &raw mut seq) },
+            seq,
+        )
     };
     let send_input = |pitch: i16, jump: u8, hand: *const u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, 0, hand, build, null(), &raw mut seq) }, seq)
+        (
+            unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, 0, 0, 0, hand, build, null(), &raw mut seq) },
+            seq,
+        )
     };
     let send_pitched = |pitch: i16, jump: u8, build: *const MorkBuild| send_input(pitch, jump, null(), build);
     let send_choosing = |slot: u8| send_input(0, 0, &raw const slot, null());
@@ -1706,7 +1718,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(send_moving(0, &raw const unknown), (MorkResult::BadArgument, 0), "no mode has the value");
     assert_eq!(send_moving(2, null()), (MorkResult::BadArgument, 0), "a flag is 0 or 1");
     // SAFETY: the handle is live; the pointers are references but for the null `seq`.
-    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, null(), null(), null(), null_mut()) };
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, 0, 0, null(), null(), null(), null_mut()) };
     assert_eq!(no_seq, MorkResult::BadArgument);
 
     // SAFETY: the handle is live.
@@ -2555,9 +2567,16 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
     assert_eq!(content.place_block, references.place_block);
     assert_eq!(content.actor_kind, references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from));
     assert_eq!(content.actor_counts, references.actor_counts);
-    let colour = shared.blocks().in_id_order().next().expect("a block").1.colour;
+    let colour = shared.blocks().in_id_order().next().expect("a block").1.block.colour;
     let [r, g, b] = colour.map(|channel| f32::from(channel) / 255.0);
     assert_eq!(content.block_colours[1], [r, g, b, 1.0], "block 1's colour, opaque");
+    let ladder =
+        shared.blocks().in_id_order().find(|(name, _)| name.starts_with("mork.test:ladder_")).expect("a ladder").1;
+    let [r, g, b] = ladder.block.colour.map(|channel| f32::from(channel) / 255.0);
+    for facing in 0..4 {
+        let id = shared.blocks().facing_id("mork.test:ladder", facing).expect("a facing has an id");
+        assert_eq!(content.block_colours[usize::from(id)], [r, g, b, 1.0], "facing {facing}'s colour");
+    }
 
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.

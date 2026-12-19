@@ -10,9 +10,10 @@ mod separation;
 mod sizing;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MorkFlight, MorkHabitus, SharedContent};
-use mork_core::movement::Solids;
+use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, SharedContent};
+use mork_core::movement::{Ladders, Solids};
 use mork_core::world::ChunkPos;
+use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
 
 use super::{BodyClass, Cell, CellRef, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
@@ -35,6 +36,12 @@ impl Solids for Scene {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         !self.holes.contains(&voxel)
             && self.boxes.iter().any(|(low, high)| (0..3).all(|axis| (low[axis]..=high[axis]).contains(&voxel[axis])))
+    }
+}
+
+impl Ladders for Scene {
+    fn ladder(&self, _voxel: [i32; 3]) -> Option<Facing> {
+        None
     }
 }
 
@@ -85,6 +92,7 @@ pub(super) fn habitus_of(radius: f32, height: f32, step_height: f32) -> MorkHabi
         step_height,
         flight: MorkFlight::default(),
         fly_through: MorkFlight::default(),
+        climbing: MorkClimbing::default(),
         ..zombie()
     }
 }

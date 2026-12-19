@@ -41,7 +41,7 @@ use mork_core::protocol::Message;
 use mork_core::replica::{DrawnChecks, MorkViewDistance};
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::thread_cpu;
-use mork_core::world::block::{AIR, MorkBlockId};
+use mork_core::world::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId};
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::day::Day;
 use mork_core::world::light::sky;
@@ -118,6 +118,16 @@ pub fn placed_block() -> MorkBlockId {
 /// on: the generator's own, so that no scenario names a block of the content.
 pub fn lamp() -> MorkBlockId {
     shared().worldgen().lamp
+}
+
+/// The block of the content's ladders that has the one facing the movement tests build their runs for: the way the
+/// core's step reads a run from the side it is grabbed from.
+pub fn ladder() -> MorkBlockId {
+    let table = shared().table();
+    (1..table.kinds)
+        .map(|id| MorkBlockId::try_from(id).expect("a block id fits"))
+        .find(|&id| table.ladder(id) == Facing::of_shape(MORK_SHAPE_LADDER_FIRST))
+        .expect("the content has a ladder of the first facing")
 }
 
 pub fn rock() -> MorkBlockId {

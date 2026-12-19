@@ -56,7 +56,7 @@ use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
     NEIGHBOURS, NO_TOP,
 };
-use crate::world::mesh::Quad;
+use crate::world::mesh::{MAX_QUADS, Quad};
 use crate::world::sky::Heights;
 use crate::world::worldgen::MorkWorldgen;
 use crate::world::{ChunkPos, VoxelWidth};
@@ -81,10 +81,16 @@ pub const SECTOR_CHUNKS: i32 = 4;
 pub const FACES: usize = 6;
 /// The bits of a page header's last word below its runs' faces: its quad count, at most `PAGE_QUADS`.
 pub const PAGE_COUNT_BITS: u32 = 7;
+/// The bit of a page header's last word, above its runs' faces, that says the page holds ladders'
+/// faces (`paged`).
+pub const PAGE_LADDERS: u32 = 1 << 31;
 const _: () = {
     assert!(PAGE_QUADS.is_multiple_of(RUN_QUADS));
     assert!(PAGE_QUADS < 1 << PAGE_COUNT_BITS);
-    assert!(PAGE_COUNT_BITS as usize + PAGE_RUNS * FACES < 32, "the header's word holds the count and the faces");
+    assert!(
+        PAGE_COUNT_BITS as usize + PAGE_RUNS * FACES <= PAGE_LADDERS.trailing_zeros() as usize,
+        "the header's word holds the count, the faces and the ladders' bit"
+    );
 };
 /// The most mesh pages a session holds; page and quad numbers stay well inside what the client's
 /// shader indexes with.
@@ -542,19 +548,40 @@ const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
 
 /// A mesh page's header: the chunk's position, and a word of how many of the page's quads are its,
-/// `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run.
+/// `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run,
+/// and above those `PAGE_LADDERS`.
 pub type PageHeader = [i32; 4];
 
-/// The header of a page of the chunk at `pos` holding `quads`.
+/// The header of a page of the chunk at `pos` holding `quads`, which are all ladders' faces or none.
 pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
     assert!(quads.len() <= PAGE_QUADS, "a page holds {PAGE_QUADS} quads");
+    let ladders = quads.first().is_some_and(|quad| quad.is_ladder());
+    assert!(quads.iter().all(|quad| quad.is_ladder() == ladders), "a page holds ladders' faces alone or none");
     let count = u32::try_from(quads.len()).expect("a page's quads");
     let word = quads.chunks(RUN_QUADS).enumerate().fold(count, |word, (run, quads)| {
         let facings = quads.iter().fold(0u32, |facings, quad| facings | 1 << quad.face());
         word | facings << (PAGE_COUNT_BITS as usize + run * FACES)
     });
+    let word = if ladders { word | PAGE_LADDERS } else { word };
     [pos.x, pos.y, pos.z, word.cast_signed()]
 }
+
+/// The quads of each page a mesh of `quads` takes, in order: its ladders' faces, which the mesher
+/// puts after every other quad, start a page of their own. The client cuts a ladder's rails and
+/// rungs out of its face with a `discard`, and a fragment stage that can discard keeps the GPU from
+/// writing depth before it shades, for every fragment it draws, ladder or not: drawn with the rest,
+/// it cost all terrain 11 to 16 % at p99 on the reference machine with no ladder in sight. Pages
+/// apart let the client draw the rest without it, for at most one page more a chunk with ladders.
+pub fn paged(quads: &[Quad]) -> impl Iterator<Item = &[Quad]> {
+    debug_assert!(quads.len() <= MAX_QUADS, "a chunk's mesh");
+    let (others, ladders) = quads.split_at(quads.iter().position(|quad| quad.is_ladder()).unwrap_or(quads.len()));
+    others.chunks(PAGE_QUADS).chain(ladders.chunks(PAGE_QUADS))
+}
+
+/// The most pages a chunk's mesh takes (`paged`), which a worker's scratch is sized to once
+/// (D-PSG42SGCEEZ762OS): its other quads and its ladders' faces each end on a page of their own
+/// that may be part full, so one more than the most quads fill.
+pub const MAX_PAGES_PER_MESH: usize = MAX_QUADS.div_ceil(PAGE_QUADS) + 1;
 
 #[repr(C, align(64))]
 pub struct Session {
@@ -1345,10 +1372,11 @@ impl WorkerSide<'_> {
         unsafe { &*self.session.tops(column) }
     }
 
-    /// Writes `quads` of the chunk at `pos` into free pages and makes them mesh slot `mesh`'s
-    /// output; false, with nothing taken, when there are not enough. `pages` is scratch.
+    /// Writes `quads` of the chunk at `pos` into free pages (`paged`) and makes them mesh slot `mesh`'s
+    /// output; false, with nothing taken, when there are not enough. `pages` is scratch, which never
+    /// grows past `MAX_PAGES_PER_MESH`.
     pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], pages: &mut Vec<u32>) -> bool {
-        let needed = quads.len().div_ceil(PAGE_QUADS);
+        let needed = paged(quads).count();
         pages.clear();
         {
             let mut free = self.session.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
@@ -1357,7 +1385,7 @@ impl WorkerSide<'_> {
             pages.extend((left..*free as usize).rev().map(|at| unsafe { self.session.free_stack().add(at).read() }));
             *free = u32::try_from(left).expect("below the page count");
         }
-        for (at, (&page, chunk)) in pages.iter().zip(quads.chunks(PAGE_QUADS)).enumerate() {
+        for (at, (&page, chunk)) in pages.iter().zip(paged(quads)).enumerate() {
             // SAFETY: the pages were just taken from the free stack, so they are this worker's
             // alone until its mesh is delivered and later retired.
             unsafe {
@@ -1399,10 +1427,56 @@ impl WorkerSide<'_> {
     }
 }
 
+/// What the core's other tests use of a session.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+    use std::alloc::{Layout, alloc_zeroed};
+
+    /// A session of `spec` in a block of its own, and the block's layout to free it with.
+    pub fn session_of(spec: &MorkSessionSpec) -> (ApiSide, *mut u8, Layout) {
+        let world = crate::content::tests_support::test_shared();
+        let table = world.table();
+        let size = footprint(spec, &table).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
+        // SAFETY: a non-zero size.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
+        let session = unsafe { Session::init(block, size, spec, &table, &world.worldgen()) };
+        // SAFETY: the one handle, and the block outlives it.
+        (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
+    }
+
+    /// Stores `quads` as a worker does, with `pages` its scratch, as the one mesh of a session of
+    /// `MAX_PAGES_PER_MESH` pages; whether they fit.
+    pub fn store_alone(quads: &[Quad], pages: &mut Vec<u32>) -> bool {
+        let spec = MorkSessionSpec {
+            resident_chunks: 1,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 1,
+            mesh_pages: u32::try_from(MAX_PAGES_PER_MESH).expect("a session's pages"),
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let (api, block, memory) = session_of(&spec);
+        // SAFETY: the caller plays the worker, holding the one mesh slot it writes.
+        let worker = unsafe { api.worker_side(Task::Mesh(0)) };
+        let stored = worker.store_mesh(0, ChunkPos::new(0, 0, 0), quads, pages);
+        worker.finish(Outcome::Built);
+        // SAFETY: allocated by `session_of` with this layout, and nothing reads the session after.
+        unsafe { std::alloc::dealloc(block, memory) };
+        stored
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::tests_support::session_of;
     use super::*;
-    use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
+    use crate::world::mesh::LADDER_BIT;
+    use std::alloc::{Layout as AllocLayout, dealloc};
 
     /// A palette of `kinds` blocks, for the footprint, which reads nothing else of it.
     fn palette(kinds: u32) -> MorkBlockTable {
@@ -1422,16 +1496,7 @@ mod tests {
 
     /// A session of `SPEC` in a block of its own, and the block's layout to free it with.
     fn session() -> (ApiSide, *mut u8, AllocLayout) {
-        let world = crate::content::tests_support::test_shared();
-        let table = world.table();
-        let size = footprint(&SPEC, &table).expect("accepted");
-        let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
-        // SAFETY: a non-zero size.
-        let block = unsafe { alloc_zeroed(memory) };
-        // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
-        let session = unsafe { Session::init(block, size, &SPEC, &table, &world.worldgen()) };
-        // SAFETY: the one handle, and the block outlives it.
-        (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
+        session_of(&SPEC)
     }
 
     #[test]
@@ -1575,7 +1640,52 @@ mod tests {
         let count = u32::try_from(quads.len()).expect("a page's quads");
         assert_eq!((x, y, z, word & ((1 << PAGE_COUNT_BITS) - 1)), (-1, 2, -3, count));
         assert_eq!(runs, [0b1, 0b1, 0b1001, 0b10_0000]);
+        assert_eq!(word & PAGE_LADDERS, 0, "a page of no ladder");
         assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
+        // A page of ladders' faces says so, above its count and its runs' facings, which stay as they were.
+        let ladders: Vec<_> = quads.iter().map(|quad| Quad([quad.0[0] | LADDER_BIT, 0, 0])).collect();
+        let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
+        assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
+    }
+
+    #[test]
+    #[should_panic(expected = "a page holds ladders' faces alone or none")]
+    fn a_page_of_ladders_and_other_faces_is_refused() {
+        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([LADDER_BIT, 0, 0])]);
+    }
+
+    #[test]
+    fn a_mesh_s_ladders_take_pages_of_their_own_flagged_as_such() {
+        let (api, block, memory) = session();
+        let (other, ladder) = (Quad([1, 2, 3]), Quad([LADDER_BIT | 1, 2, 3]));
+        // Other quads that fill their last page and that do not, each before ladders that fill
+        // theirs and that do not, and a mesh of ladders alone.
+        let meshes = [(PAGE_QUADS + 6, 5), (PAGE_QUADS, PAGE_QUADS + 1), (0, 3)];
+        for (mesh, (others, ladders)) in (0u32..).zip(meshes) {
+            let quads: Vec<_> = [other].repeat(others).into_iter().chain([ladder].repeat(ladders)).collect();
+            // SAFETY: the test plays the worker, holding the mesh slot it writes.
+            let worker = unsafe { api.worker_side(Task::Mesh(mesh)) };
+            let mut pages = Vec::new();
+            assert!(worker.store_mesh(mesh, ChunkPos::new(0, 0, 0), &quads, &mut pages));
+            worker.finish(Outcome::Built);
+            let (headers, stored) = api.page_regions();
+            let (mut seen_others, mut seen_ladders) = (0, 0);
+            for &page in &pages {
+                // SAFETY: the pages were written above.
+                let word = unsafe { headers.add(page as usize).read() }[3].cast_unsigned();
+                let count = (word & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+                // SAFETY: as above; a page holds `PAGE_QUADS` quads, its header's count of them its own.
+                let held = unsafe { std::slice::from_raw_parts(stored.add(page as usize * PAGE_QUADS), count) };
+                let flagged = word & PAGE_LADDERS != 0;
+                assert!(held.iter().all(|quad| quad.is_ladder() == flagged), "mesh {mesh} page {page}: {held:?}");
+                *if flagged { &mut seen_ladders } else { &mut seen_others } += count;
+            }
+            assert_eq!((seen_others, seen_ladders), (others, ladders), "mesh {mesh}: every quad is paged once");
+            let fewest = others.div_ceil(PAGE_QUADS) + ladders.div_ceil(PAGE_QUADS);
+            assert_eq!(pages.len(), fewest, "mesh {mesh}: no page more than the two kinds apart take");
+        }
+        // SAFETY: allocated by `session` with this layout.
+        unsafe { dealloc(block, memory) };
     }
 
     #[test]

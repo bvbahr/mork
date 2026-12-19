@@ -5,8 +5,9 @@
 use super::*;
 use crate::told::Told;
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::compose::{Action, FigureInput};
+use mork_core::actors::compose::{Action, DollInput, FigureInput};
 use mork_core::actors::manifest::Manifest;
+use mork_core::actors::motion::Support;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
@@ -77,9 +78,41 @@ fn told(header: ActorsHeader, actors: &[ActorWire]) -> Vec<u8> {
     bytes
 }
 
+/// The voxels about the actors told, as far as a climber's ladder is read from them: the ladders `ladders` places and
+/// air about them, or, while their chunks are not held, what the replica answers for a chunk it lacks: solid, and no
+/// ladder.
+struct Voxels {
+    ladders: Vec<([i32; 3], Facing)>,
+    held: bool,
+}
+
+impl Solids for Voxels {
+    fn solid(&self, _: [i32; 3]) -> bool {
+        !self.held
+    }
+}
+
+impl Ladders for Voxels {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        let found = self.ladders.iter().find(|(at, _)| *at == voxel).map(|&(_, facing)| facing);
+        found.filter(|_| self.held)
+    }
+}
+
 /// A snapshot as the client takes it: the own actor of its frame, and the others as a told set of it alone, every one
 /// told at its tick.
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
+    receive_in(remotes, rigs, table, bytes, None)
+}
+
+/// As `receive`, a climber's ladder read from `voxels` where they are given.
+fn receive_in(
+    remotes: &mut Remotes,
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    bytes: &[u8],
+    voxels: Option<&Voxels>,
+) -> Option<ActorState> {
     let (header, records) = actors_in(bytes).expect("valid snapshot");
     let actors = records.actors();
     remotes.begin_frame(header, u8::try_from(actors.len()).expect("wire count"));
@@ -90,7 +123,7 @@ fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes:
         }
     }
     let told: Vec<_> = records.actors().map(|wire| ToldActor { wire, silent: 0 }).collect();
-    remotes.follow(rigs, table, &told, header.tick, OWN);
+    remotes.follow(rigs, table, &told, header.tick, OWN, voxels);
     own
 }
 
@@ -440,19 +473,19 @@ fn a_climb_shown_ahead_of_the_word_lags_the_eye_once(rigs: &Rigs<'_>, table: &mu
     let up = [0.0, VOXEL_METRES, 0.2];
     receive(&mut remotes, rigs, table, &word(8, [0.0; 3]));
     assert_eq!(remotes.own_step_lag(), 0.0);
-    remotes.show_own(&at(up), 0.1);
+    remotes.show_own(table, &at(up), 0.1);
     assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "the climb shown is lagged");
     receive(&mut remotes, rigs, table, &word(9, up));
-    remotes.show_own(&at(up), 0.05);
+    remotes.show_own(table, &at(up), 0.05);
     assert_eq!(remotes.own_step_lag(), VOXEL_METRES, "its echo adds none");
     // A second climb before the first is risen adds its own lag, once, and so does the word that tells of it.
     let up_again = [0.0, 2.0 * VOXEL_METRES, 0.4];
-    remotes.show_own(&at(up_again), 0.05);
+    remotes.show_own(table, &at(up_again), 0.05);
     assert_eq!(remotes.own_step_lag(), 2.0 * VOXEL_METRES, "the second climb is lagged by its own rise");
     receive(&mut remotes, rigs, table, &word(10, up_again));
-    remotes.show_own(&at(up_again), 0.05);
+    remotes.show_own(table, &at(up_again), 0.05);
     assert_eq!(remotes.own_step_lag(), 2.0 * VOXEL_METRES, "neither word adds more");
-    remotes.show_own(&at([0.0, 3.0 * VOXEL_METRES, 20.0]), 0.05);
+    remotes.show_own(table, &at([0.0, 3.0 * VOXEL_METRES, 20.0]), 0.05);
     assert_eq!(remotes.own_step_lag(), 0.0, "a teleport is not a climb");
 
     remotes.reset_own(table);
@@ -784,7 +817,7 @@ impl<'a> Trace<'a> {
         let remotes = &mut self.remotes;
         self.told.drain_retired(|id| remotes.retire(table, id));
         let (newest, told) = self.told.told();
-        remotes.follow(rigs, table, told, newest, OWN);
+        remotes.follow(rigs, table, told, newest, OWN, None::<&Voxels>);
     }
 
     fn drawn(&self) -> Vec<u16> {
@@ -1060,5 +1093,161 @@ fn drawing_the_told_set_through_arrivals_expiries_retirements_and_departures_all
         assert_eq!(thread_allocations(), allocations, "no word, expiry, retirement or departure allocates");
         assert_eq!(thread_live_bytes(), live, "and none grows the heap");
         assert_eq!(trace.remotes.made().count(), 1, "the own actor alone is left");
+    });
+}
+
+/// Each facing a ladder has, in quarter turns from +z: +z, +x, -z, -x.
+fn facings() -> Vec<Facing> {
+    Facing::all().collect()
+}
+
+/// The heading the row of `handle` is turned by, and what its doll is composed of.
+fn body_and_doll(rigs: &Rigs<'_>, table: &Table<'_>, handle: MorkActorHandle) -> (f32, DollInput) {
+    let yaw = table.placements()[row_of(table, handle)].yaw;
+    match table.input_of(rigs, handle).expect("a live doll").figure {
+        FigureInput::Doll(doll) => (yaw, doll),
+        FigureInput::Mob(_) => unreachable!("a doll"),
+    }
+}
+
+/// The heading the row of `handle` is turned by, and the head's turn from it toward the look.
+fn body_and_head(rigs: &Rigs<'_>, table: &Table<'_>, handle: MorkActorHandle) -> (f32, f64) {
+    let (yaw, doll) = body_and_doll(rigs, table, handle);
+    (yaw, doll.head_yaw)
+}
+
+/// Another player climbing at a corner of two runs, `CAMERA` at its feet: one facing +x in its feet's column and one
+/// facing +z beside it, four rows high.
+fn corner() -> Voxels {
+    let [x, y, z] = CAMERA.voxel();
+    let [toward_z, toward_x, ..] = facings()[..] else { unreachable!("four facings") };
+    let ladders = (y..y + 4).flat_map(|row| [([x, row, z], toward_x), ([x - 1, row, z], toward_z)]).collect();
+    Voxels { ladders, held: true }
+}
+
+/// Another player climbs where the voxels about it say: its body turns to the wall of the run it holds and its head
+/// toward its look; at a corner of two runs, to the run facing nearer its look; and where no chunk about it is held,
+/// or no world at all, its body faces its look, as one that does not climb does. Pulled sideways along its wall, its
+/// legs stay straight under it whether its wall is known or not.
+#[test]
+fn another_climber_faces_the_ladder_read_about_it_and_its_look_where_none_can_be_read() {
+    with_tables(|rigs, table, _, kind| {
+        let mut remotes = eased(TICK_HZ);
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let unheld = Voxels { held: false, ..corner() };
+        // The look's yaw, the voxels, and the heading its body turns to.
+        let cases: [(u16, Option<&Voxels>, f32); 5] = [
+            (0x3000, Some(&corner()), quarter),
+            (0x1000, Some(&corner()), 0.0),
+            (0x8000, Some(&corner()), quarter),
+            (0x3000, Some(&unheld), heading_radians(0x3000)),
+            (0x3000, None, heading_radians(0x3000)),
+        ];
+        for (id, (yaw, voxels, body)) in (1..).zip(cases) {
+            let mode = MorkMovementMode::Climb;
+            let state = ActorState { position: CAMERA, mode, yaw, velocity: [1.5, 0.0, 0.0], ..ActorState::default() };
+            let climber = ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() };
+            receive_in(&mut remotes, rigs, table, &snapshot(u64::from(id), &[climber]), voxels);
+            for _ in 0..10 {
+                advance(&mut remotes, rigs, table, 0.1);
+            }
+            let (drawn, doll) = body_and_doll(rigs, table, entry(&remotes, id).handle);
+            let head = doll.head_yaw;
+            assert_eq!(doll.lower_body_turn, 0.0, "looking at yaw {yaw:#x}, the legs straight under it");
+            let look = f64::from(heading_radians(yaw));
+            assert!((drawn - body).abs() < 1e-6, "looking at yaw {yaw:#x}, the body faces {drawn}, not {body}");
+            let turn = (look - f64::from(body) + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            assert!((head - turn).abs() < 1e-6, "looking at yaw {yaw:#x}, the head turns {head}, not {turn}");
+        }
+    });
+}
+
+/// The player's own body turns to the ladder the core shows it holding, from the replay of its own grab, before the
+/// server's word tells of the grab: the word that comes after, of the tick before it, leaves it on the wall, and the
+/// pose shown letting go turns it back to the look. So it is seen from its eyes and from outside alike.
+#[test]
+fn the_own_body_turns_to_a_predicted_capture_before_the_server_tells_of_it() {
+    with_tables(|rigs, table, _, kind| {
+        let toward_x = facings()[1];
+        let wall = heading_radians(toward_x.yaw());
+        let state = ActorState { position: CAMERA, grounded: true, velocity: [0.0, 0.0, 3.0], ..ActorState::default() };
+        let own = ActorWire { id: OWN, incarnation: 0, kind, state, ..ActorWire::default() };
+        let climbing = ActorState {
+            mode: MorkMovementMode::Climb,
+            ladder: Some(toward_x),
+            grounded: false,
+            velocity: [0.0, 1.5, 0.0],
+            ..state
+        };
+        let eye = MorkFirstPersonEye { position: CAMERA, yaw: 0.0, pitch: 0.0 };
+        for seen_from_its_eyes in [true, false] {
+            let mut remotes = eased(TICK_HZ);
+            let frame = |remotes: &mut Remotes, table: &mut Table<'_>| {
+                let dt = 0.05;
+                remotes.advance(table, dt, seen_from_its_eyes);
+                let first_person = remotes.own().filter(|_| seen_from_its_eyes).map(|actor| FirstPerson { actor, eye });
+                table.pump(rigs, dt, CAMERA, first_person).expect("pump");
+            };
+            receive(&mut remotes, rigs, table, &snapshot(1, &[own]));
+            let handle = remotes.own().expect("the own actor has an entry");
+            remotes.show_own(table, &state, 0.05);
+            frame(&mut remotes, table);
+            assert_eq!(body_and_head(rigs, table, handle).0, 0.0, "walking, the body faces the look");
+            remotes.show_own(table, &climbing, 0.05);
+            frame(&mut remotes, table);
+            let (turning, _) = body_and_head(rigs, table, handle);
+            assert!(turning > 0.0 && turning < wall, "it turns toward the wall at once: {turning}");
+            // The server's word of the tick before the grab, walking still.
+            receive(&mut remotes, rigs, table, &snapshot(2, &[own]));
+            remotes.show_own(table, &climbing, 0.05);
+            let gait = body_and_doll(rigs, table, handle).1.gait_phase;
+            for _ in 0..10 {
+                frame(&mut remotes, table);
+            }
+            let (on_the_wall, doll) = body_and_doll(rigs, table, handle);
+            assert_eq!(on_the_wall, wall, "seen from its eyes {seen_from_its_eyes}: on the wall before the word");
+            assert!((doll.head_yaw + f64::from(wall)).abs() < 1e-6, "its head on the look: {doll:?}");
+            assert_eq!(doll.support, Support::Rising, "off the ground as the climb is shown, not as told walking");
+            assert_eq!(doll.airborne, 1.0, "in the airborne pose: {doll:?}");
+            assert_eq!(doll.gait_phase, gait, "its walking gait held: {doll:?}");
+            remotes.show_own(table, &state, 0.05);
+            for _ in 0..10 {
+                frame(&mut remotes, table);
+            }
+            assert_eq!(body_and_head(rigs, table, handle), (0.0, 0.0), "let go, back on the look");
+            table.despawn(handle).expect("a live doll");
+        }
+    });
+}
+
+/// The server puts the player's own actor somewhere while its body faces the wall of a ladder it was shown holding,
+/// apart from its look: put there, the body faces its look at once rather than turning to it from the old wall, and the
+/// first pose shown at the new place stands on that place's wall at once.
+#[test]
+fn a_relocated_climber_faces_as_it_is_put_not_turning_from_its_old_wall() {
+    with_tables(|rigs, table, _, kind| {
+        let [toward_z, toward_x, ..] = facings()[..] else { unreachable!("four facings") };
+        let look = heading_radians(0x8000);
+        let state = ActorState { position: CAMERA, yaw: 0x8000, grounded: true, ..ActorState::default() };
+        let own = ActorWire { id: OWN, incarnation: 0, kind, state, ..ActorWire::default() };
+        let climbing =
+            |ladder| ActorState { mode: MorkMovementMode::Climb, ladder: Some(ladder), grounded: false, ..state };
+        let mut remotes = eased(TICK_HZ);
+        let frame = |remotes: &mut Remotes, table: &mut Table<'_>| {
+            remotes.advance(table, 0.05, false);
+            table.pump(rigs, 0.05, CAMERA, None).expect("pump");
+        };
+        receive(&mut remotes, rigs, table, &snapshot(1, &[own]));
+        let handle = remotes.own().expect("the own actor has an entry");
+        remotes.show_own(table, &climbing(toward_x), 0.05);
+        frame(&mut remotes, table);
+        assert_eq!(body_and_head(rigs, table, handle).0, heading_radians(toward_x.yaw()), "on the wall shown at once");
+        remotes.reset_own(table);
+        frame(&mut remotes, table);
+        assert_eq!(body_and_head(rigs, table, handle), (look, 0.0), "put somewhere, it faces its look");
+        remotes.show_own(table, &climbing(toward_z), 0.05);
+        frame(&mut remotes, table);
+        assert_eq!(body_and_head(rigs, table, handle).0, heading_radians(toward_z.yaw()), "and the new wall at once");
     });
 }

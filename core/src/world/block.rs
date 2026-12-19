@@ -17,6 +17,50 @@ pub const AIR: MorkBlockId = 0;
 /// own, which the terrain shader holds an array of.
 pub const MORK_BLOCK_KINDS: usize = 64;
 
+/// `MorkBlock::shape` of a cube.
+pub const MORK_SHAPE_CUBE: u8 = 0;
+
+/// `MorkBlock::shape` of a ladder facing 0; the other facings follow, to `MORK_SHAPE_LADDER_LAST`.
+pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
+
+/// `MorkBlock::shape` of a ladder facing 3.
+pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
+
+/// A ladder's facing: the way a climber on it faces, toward its wall, in quarter turns of yaw from +z toward +x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facing(u8);
+
+impl Facing {
+    /// The facing of a block of shape `shape` (`MorkBlock::shape`), if it is a ladder.
+    pub const fn of_shape(shape: u8) -> Option<Self> {
+        if shape >= MORK_SHAPE_LADDER_FIRST && shape <= MORK_SHAPE_LADDER_LAST {
+            Some(Self(shape - MORK_SHAPE_LADDER_FIRST))
+        } else {
+            None
+        }
+    }
+
+    /// The shape of a ladder block of this facing (`MorkBlock::shape`).
+    pub const fn shape(self) -> u8 {
+        MORK_SHAPE_LADDER_FIRST + self.0
+    }
+
+    /// The axis the facing lies along, x 0 or z 2, and whether it points the axis's positive way.
+    pub const fn direction(self) -> (usize, bool) {
+        (if self.0.is_multiple_of(2) { 2 } else { 0 }, self.0 < 2)
+    }
+
+    /// The yaw a climber on it faces (`ActorState::yaw`).
+    pub const fn yaw(self) -> u16 {
+        (self.0 as u16) << (u16::BITS - 2)
+    }
+
+    /// Every facing a ladder has.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (MORK_SHAPE_LADDER_FIRST..=MORK_SHAPE_LADDER_LAST).filter_map(Self::of_shape)
+    }
+}
+
 /// What one block is, as content says (`content::BlocksContent`). The flags are 0 or 1, as no
 /// `bool` crosses the C API; `MorkBlock::validate` refuses any other value.
 #[repr(C)]
@@ -28,20 +72,35 @@ pub struct MorkBlock {
     pub emission: u8,
     /// 1 when it stops an actor walking and is what a placed block rests against, else 0.
     pub solid: u8,
+    /// `MORK_SHAPE_CUBE`, or a ladder's `MORK_SHAPE_LADDER_FIRST` to `MORK_SHAPE_LADDER_LAST`, which is the facing
+    /// the climber takes, in quarter turns of yaw from +z, plus one.
+    pub shape: u8,
 }
 
 impl MorkBlock {
+    /// Whether the block is a ladder, whatever its facing.
+    pub fn is_ladder(&self) -> bool {
+        Facing::of_shape(self.shape).is_some()
+    }
+
     /// Fails with the reason when the block cannot be in a world: a flag that is neither 0 nor 1,
-    /// a level past the brightest, or light shut inside an opaque block. The reason names the
+    /// a level past the brightest, light shut inside an opaque block, a shape that is none, or a ladder
+    /// that is solid or opaque, as the climber has to enter its voxel and light and sight pass through it. The reason names the
     /// block's fields alone; the caller names the block, by its id or by its content key.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { opaque, emission, solid } = *self;
+        let Self { opaque, emission, solid, shape } = *self;
         if opaque > 1 || solid > 1 {
             return Err(format!("flags are opaque {opaque} and solid {solid}, where each is 0 or 1"));
         }
         between("emission", emission, 0, MAX_LIGHT)?;
         if opaque != 0 && emission > 0 {
             return Err(format!("emission {emission} would never leave it, as it is opaque"));
+        }
+        between("shape", shape, MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_LAST)?;
+        if self.is_ladder() && (opaque != 0 || solid != 0) {
+            return Err(format!(
+                "a ladder must be neither opaque nor solid, and this is opaque {opaque}, solid {solid}"
+            ));
         }
         Ok(())
     }
@@ -71,6 +130,16 @@ impl MorkBlockTable {
 
     pub fn emission(&self, id: MorkBlockId) -> u8 {
         self.blocks[usize::from(id)].emission
+    }
+
+    /// `MorkBlock::shape`.
+    pub fn shape(&self, id: MorkBlockId) -> u8 {
+        self.blocks[usize::from(id)].shape
+    }
+
+    /// The facing of the block if it is a ladder; an id past the palette is no block and no ladder.
+    pub fn ladder(&self, id: MorkBlockId) -> Option<Facing> {
+        self.knows(id).then(|| Facing::of_shape(self.shape(id))).flatten()
     }
 
     /// Whether the block stops an actor; an id past the palette is no block and stops nothing.
@@ -113,7 +182,7 @@ mod tests {
     /// A palette of air and one stone, which `change` alters.
     fn with_stone(change: impl Fn(&mut MorkBlock)) -> Result<(), String> {
         let mut table = MorkBlockTable { kinds: 2, ..MorkBlockTable::default() };
-        table.blocks[1] = MorkBlock { opaque: 1, emission: 0, solid: 1 };
+        table.blocks[1] = MorkBlock { opaque: 1, emission: 0, solid: 1, shape: MORK_SHAPE_CUBE };
         change(&mut table.blocks[1]);
         table.validate()
     }
