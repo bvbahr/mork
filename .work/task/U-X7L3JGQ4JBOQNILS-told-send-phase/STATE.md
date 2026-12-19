@@ -28,7 +28,7 @@ Out: Veloren's distance-banded rates in place of told's guarantees; hysteresis a
 
 
 ## Next
-Agree the rule with the lead driving slice/told, then write it into told's PLAN.md step 4a and have it reviewed.
+The rule is agreed (revision 4: a class assigned at admission replaces the slot phase) and built and reviewed in told's step 4a (core/src/told/budget.rs, server/src/told.rs, its module courses). Write the admission-class rule into told's PLAN.md step 4a with that evidence, then finalize this task before told's documents close (review 70, low 4).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -57,6 +57,7 @@ Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then g
 - [ ] backlog: stairs connect most floors and ladders only the top one or two
 - [ ] backlog: the pursuer follows sounds through floors
 - [ ] decision: press-and-hold grab (F attaches on a 0.5 s hold, a press lets go) as a general rule for a key's press and hold
+- [ ] decision: bring the movement and input records forward with the press-and-hold decision (review 70, low 3): D-WVI7RZ4E2DOVIKAN (all four mode values taken, Climb = 3), D-WOOMKLKSYA4SIZUH (ladder actions keep their order like builds, and a stalled pilot strips and counts them), D-NTKW5HHXYHUXCDWG (grab in the held intent: the level continues, the action fires once), D-Q444HUINPIEZKE4O (tap-against-hold timing exists and binds the ladder), and B-5KNTTHYPVXJ4CNQU's premise of a spare mode value
 
 ## Log
 - 2026-12-18 initialized
