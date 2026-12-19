@@ -103,6 +103,7 @@ export default {
       storey: 8,
       foundation: 6,
       door_height: 4,
+      roof_wall_rise: 2,
     },
   },
   'actors.json': {

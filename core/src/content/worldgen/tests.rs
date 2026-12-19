@@ -30,6 +30,12 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     let through = WorldgenContent { shape: MorkShape { door_height: storey, ..base.shape }, ..base.clone() };
     let ceiling = format!("shape.door_height {storey} is outside 1..={}", storey - 1);
     assert_eq!(through.validate(), Err(ceiling), "a door through the ground floor's ceiling");
+    let step = WorldgenContent { shape: MorkShape { roof_wall_rise: 1, ..base.shape }, ..base.clone() };
+    assert_eq!(
+        step.validate(),
+        Err("shape.roof_wall_rise 1 is outside 2..=16".to_owned()),
+        "a wall of one voxel is a step the climber walks off"
+    );
     let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base.clone() };
     assert!(open.validate().is_err_and(|why| why.starts_with("shape.cave_skin -1 ")));
     let not_a_ladder = MorkWorldgen { ladder: resolved.slab, ..resolved };

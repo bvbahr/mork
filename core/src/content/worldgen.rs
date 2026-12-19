@@ -46,8 +46,18 @@ impl Structural for WorldgenContent {
         roles.single().iter().for_each(|(_, name)| into.text(name));
         into.text(&roles.ladder);
         into.texts(roles.walls.iter().map(String::as_str));
-        let MorkShape { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *shape;
-        for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height] {
+        let MorkShape {
+            overhang,
+            cave_skin,
+            subsoil_depth,
+            plot_margin,
+            storey,
+            foundation,
+            door_height,
+            roof_wall_rise,
+        } = *shape;
+        for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise]
+        {
             into.u32(number.cast_unsigned());
         }
     }

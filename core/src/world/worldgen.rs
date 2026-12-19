@@ -75,13 +75,16 @@ pub struct MorkShape {
     pub foundation: i32,
     /// The height of the door in a building's ground floor, above its slab.
     pub door_height: i32,
+    /// How far the wall behind a roof's hatch rises above the roof: a wall to a climber walking off the shaft.
+    pub roof_wall_rise: i32,
 }
 
 impl MorkShape {
     /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height } = *self;
+        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise } =
+            *self;
         within("overhang", overhang, 64)?;
         within("cave_skin", cave_skin, 64)?;
         within("subsoil_depth", subsoil_depth, 16)?;
@@ -91,7 +94,9 @@ impl MorkShape {
         between("storey", storey, 7, 32)?;
         between("foundation", foundation, 0, 32)?;
         // The door stays under the ground floor's ceiling, the next storey's slab.
-        within("door_height", door_height, storey - 1)
+        within("door_height", door_height, storey - 1)?;
+        // One voxel is a step a walker takes (D-4DJW22T654YXHX4K), so the climber meets a wall from two.
+        between("roof_wall_rise", roof_wall_rise, 2, 16)
     }
 }
 
@@ -126,9 +131,6 @@ const SALT_TUNNEL_B: u64 = 7;
 const SALT_CAVERN: u64 = 8;
 const SALT_PLOT: u64 = 9;
 const SALT_LAMP: u64 = 10;
-
-/// How far the wall behind the roof's hatch rises above the roof: 1 m, a wall to a climber walking off the shaft.
-const ROOF_WALL_RISE: i32 = 2;
 
 /// 3D fields and their lattice cell sizes (log2, in voxels).
 const OVERHANG_SHIFT: u32 = 4;
@@ -271,6 +273,8 @@ pub struct Building {
     /// The roof slab's y.
     pub roof: i32,
     pub storeys: i32,
+    /// The highest y the building puts anything at: the roof, and the wall that rises behind its hatch.
+    pub top: i32,
     wall: MorkBlockId,
     plot_hash: u64,
 }
@@ -278,11 +282,6 @@ pub struct Building {
 impl Building {
     pub fn contains_column(&self, x: i32, z: i32) -> bool {
         (self.min_x..self.max_x).contains(&x) && (self.min_z..self.max_z).contains(&z)
-    }
-
-    /// The highest y the building puts anything at: the roof, and the wall that rises behind its hatch.
-    pub fn top(&self) -> i32 {
-        self.roof + ROOF_WALL_RISE
     }
 
     /// Whether the column is in the shaft's hatch, the corner away from the door.
@@ -307,7 +306,7 @@ impl Building {
         let &MorkWorldgen {
             slab, ladder, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, ..
         } = worldgen;
-        if v.y < self.base - foundation || v.y > self.top() {
+        if v.y < self.base - foundation || v.y > self.top {
             return None;
         }
         if v.y > self.roof {
@@ -348,7 +347,8 @@ impl Building {
 /// The building on plot (`px`, `pz`), if any: about half the plots have one, a quarter of those a
 /// tower.
 pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Option<Building> {
-    let &MorkWorldgen { walls, wall_kinds, shape: MorkShape { plot_margin, storey, .. }, .. } = worldgen;
+    let &MorkWorldgen { walls, wall_kinds, shape: MorkShape { plot_margin, storey, roof_wall_rise, .. }, .. } =
+        worldgen;
     let h = mix(seed, SALT_PLOT, px, 0, pz);
     if h % 100 >= 50 {
         return None;
@@ -360,13 +360,15 @@ pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Op
     let min_x = (px << PLOT_SHIFT) + plot_margin + ((h >> 36) % (plot - 2 * plot_margin - width) as u64) as i32;
     let min_z = (pz << PLOT_SHIFT) + plot_margin + ((h >> 46) % (plot - 2 * plot_margin - depth) as u64) as i32;
     let base = surface_height(seed, min_x + width / 2, min_z + depth / 2);
+    let roof = base + storeys * storey;
     Some(Building {
         min_x,
         min_z,
         max_x: min_x + width,
         max_z: min_z + depth,
         base,
-        roof: base + storeys * storey,
+        roof,
+        top: roof + roof_wall_rise,
         storeys,
         wall: walls[((h >> 56) % u64::from(wall_kinds)) as usize],
         plot_hash: h,
@@ -438,7 +440,7 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
 /// The highest y anything can generate at in column (`x`, `z`).
 fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building>) -> i32 {
     let ground = surface + worldgen.shape.overhang;
-    building.map_or(ground, |b| b.top().max(ground))
+    building.map_or(ground, |b| b.top.max(ground))
 }
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
@@ -656,8 +658,8 @@ mod tests {
                 }
             }
             // The wall rises 1 m behind the roof's hatch and nowhere else.
-            assert_eq!(b.top(), b.roof + 2);
-            for y in b.roof + 1..=b.top() {
+            assert_eq!(b.top, b.roof + worldgen.shape.roof_wall_rise);
+            for y in b.roof + 1..=b.top {
                 for x in hatch_x.start..b.max_x {
                     assert_eq!(at(x, y, wall_z), b.wall, "wall at {x} {y}");
                 }
@@ -666,7 +668,7 @@ mod tests {
                 }
                 assert_ne!(at(b.min_x, y, b.min_z), b.wall, "the far corner stays low");
             }
-            assert_ne!(at(b.max_x - 1, b.top() + 1, wall_z), b.wall, "the wall stops at the top");
+            assert_ne!(at(b.max_x - 1, b.top + 1, wall_z), b.wall, "the wall stops at the top");
         }
     }
 
@@ -685,13 +687,13 @@ mod tests {
         {
             let tops = generator.column_tops(worldgen, seed, cx, cz, &table, &mut scratch);
             for &(x, z) in columns.iter().filter(|&&(x, z)| (x >> SHIFT, z >> SHIFT) == (cx, cz)) {
-                let expected = if b.in_roof_wall(x, z) { b.top() } else { b.base };
+                let expected = if b.in_roof_wall(x, z) { b.top } else { b.base };
                 let scan = column_top(worldgen, seed, x, z, |block| table.opaque(block));
                 let chunks = tops[column_index((x & (edge - 1)) as usize, (z & (edge - 1)) as usize)];
                 assert_eq!((scan, chunks), (expected, expected), "column tops at {x} {z}");
             }
         }
-        for pos in [b.roof + 1, b.top()].map(|y| VoxelPos::new(b.max_x - 1, y, b.max_z - 1).chunk()) {
+        for pos in [b.roof + 1, b.top].map(|y| VoxelPos::new(b.max_x - 1, y, b.max_z - 1).chunk()) {
             let blocks = chunk(worldgen, seed, pos);
             for (i, &block) in blocks.iter().enumerate() {
                 assert_eq!(block, block_at(worldgen, seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
@@ -735,7 +737,7 @@ mod tests {
     fn a_raised_roof_wall_agrees_when_the_roof_is_under_a_chunk_edge() {
         let worldgen = base_shared().worldgen();
         let (seed, b) = find_tall_building(&worldgen, |b| (b.roof + 1) % EDGE as i32 == 0);
-        assert_ne!(b.roof >> SHIFT, b.top() >> SHIFT);
+        assert_ne!(b.roof >> SHIFT, b.top >> SHIFT);
         assert_shaft_corner_agrees(&worldgen, seed, &b);
     }
 

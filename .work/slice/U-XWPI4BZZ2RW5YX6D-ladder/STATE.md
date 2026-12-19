@@ -99,3 +99,4 @@ Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then g
 - 2026-12-19 astra's re-check: the proof's rounded counterfactual keeps the climb and its facing, so rounding is shown to disagree on some starts; the player is shown where the server holds it (the header's exact offset) from the word on, with or without a replay, and `told_position` stays the grid's for aiming
 - 2026-12-19 astra's second re-check: ending a world session returns the player to the exact position the server's newest word held, and not to the grid's `told_position`
 - 2026-12-19 phase initialize → execute
+- 2026-12-19 review 70's finding 1 moved the roof wall's rise into shape content (`roof_wall_rise`, 2..=16, in the structural identity), and `Building` holds its `top`
