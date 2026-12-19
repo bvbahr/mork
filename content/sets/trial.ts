@@ -86,14 +86,18 @@ export function told(zombies: number) {
 }
 
 // The view trial's rung of `metres` on the ground: the client sees that far and the server lets it, 48 m up and
-// down throughout (D-CBCY4M2MH23FPM7A's, stated here so that the base set's view distance moves no rung), the
-// coarse rings and the fog scaled with it as the base set's are to its 128 m; no crowd, so the frame is the
-// terrain's. The viewpoint stands over the visit's centre and looks along the horizon.
-export function view(metres: number) {
+// down unless `verticalM` says otherwise (D-CBCY4M2MH23FPM7A's, stated here so that the base set's view distance
+// moves no rung), the coarse rings from `coarseShares` of the distance (the base set's before its default moved)
+// and the fog from 5/8 of it, the base set's; no crowd, so the frame is the terrain's. The viewpoint stands over the
+// visit's centre and looks along the horizon.
+export function view(
+  metres: number,
+  { verticalM = 48, coarseShares = [3 / 8, 3 / 4] as [number, number] } = {},
+) {
   const { server, client, fog } = viewDistance({
     horizontal_m: metres,
-    vertical_m: 48,
-    coarse_beyond_m: [(metres * 3) / 8, (metres * 3) / 4],
+    vertical_m: verticalM,
+    coarse_beyond_m: [metres * coarseShares[0], metres * coarseShares[1]],
     fog_start_m: (metres * 5) / 8,
   });
   return trialSet({ name: 'horizon', eye_m: [8, 30, 8], target_m: [8 + 200, 22, 8] }, {

@@ -263,9 +263,9 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
-    /// The view distance: how far a client sees (D-CBCY4M2MH23FPM7A sets 128 m on the ground and 48 m
-    /// up and down). Each client may follow every chunk within it, and one that asks for more is
-    /// refused the extra ones and stays connected.
+    /// The view distance: how far a client sees (the base set states it in `content/local/view_distance.ts`;
+    /// D-CBCY4M2MH23FPM7A budgets the frame at 128 m by 48 m). Each client may follow every chunk within it,
+    /// and one that asks for more is refused the extra ones and stays connected.
     pub view_distance: ExtentContent,
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
@@ -944,9 +944,22 @@ mod tests {
     #[test]
     fn the_base_view_distance_is_followed_whole() {
         let base = ServerContent::load(&base()).expect("the base server content loads");
-        // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
-        assert_eq!(base.world.max_subscriptions(), 35 * 35 * 13);
+        // The base set is followed whole at whichever view the run reads: the shipped default, 128 m out and 96 m up
+        // and down, is 16 chunks out and 12, so 33 by 33 by 25 chunks and a ring kept around them; the measured
+        // view (scripts/test.sh selects it), 48 m up and down, is 6, so 33 by 33 by 13.
+        let (horizontal, vertical, subscriptions) = match mork_test_support::content::measured_view().as_deref() {
+            None => (128, 96, 35 * 35 * 25),
+            Some("reference-machine") => (128, 48, 35 * 35 * 13),
+            Some(other) => panic!("no capacity is pinned for the measured view {other}"),
+        };
+        assert_eq!(base.world.view_distance, ExtentContent { horizontal_m: horizontal, vertical_m: vertical });
+        assert_eq!(base.world.max_subscriptions(), subscriptions);
         assert_eq!(base.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
+        for (vertical_m, chunks) in [(48, 13), (96, 25)] {
+            let view_distance = ExtentContent { horizontal_m: 128, vertical_m };
+            let world = ServerWorldContent { view_distance, ..base.world.clone() };
+            assert_eq!(world.max_subscriptions(), 35 * 35 * chunks, "128 m by {vertical_m} m, whichever view is read");
+        }
         let near = ServerWorldContent { view_distance: ExtentContent { horizontal_m: 1, vertical_m: 0 }, ..base.world };
         assert_eq!(near.max_subscriptions(), 25, "a view distance reaches whole chunks, and 1 m reaches into the next");
     }

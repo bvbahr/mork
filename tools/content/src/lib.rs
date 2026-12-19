@@ -85,7 +85,7 @@ pub fn compile(set: Set<'_>) -> Result<Files, String> {
         }
         Set::Given { name, source } => (name, EvalRequest::Given { name, source }),
     };
-    let mut results = evaluate(Path::new("node"), &[(name, &request)], None)?;
+    let mut results = evaluate(Evaluator::shipped(), &[(name, &request)])?;
     results.pop().ok_or_else(|| "evaluator returned no result".to_string())?
 }
 
@@ -97,7 +97,7 @@ pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>
     let requests: Vec<EvalRequest<'_>> =
         sets.iter().map(|(name, source)| EvalRequest::Given { name, source }).collect();
     let named: Vec<(&str, &EvalRequest<'_>)> = sets.iter().map(|(name, _)| *name).zip(&requests).collect();
-    evaluate(Path::new("node"), &named, None)
+    evaluate(Evaluator::shipped(), &named)
 }
 
 /// Compiles every set in `sets` into `out/<set>`, puts each in place once it is validated (`place`),
@@ -108,7 +108,21 @@ pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>
 /// nothing. A folder in `out` without the marker is left as it is. The run holds an exclusive lock
 /// on `<out>.lock` throughout (`mork_tool_support::placing`). Answers how many sets it compiled.
 pub fn compile_sets(sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
-    compile_sets_inner(sets, out, Path::new("node"), None)
+    compile_sets_inner(Evaluator::shipped(), sets, out)
+}
+
+/// `compile_sets` for a tree of its own, where the measured view statement `content/measured/<view>.ts`
+/// stands in for the shipped one, `content/local/view_distance.ts`, where content/local imports it (a set that
+/// imports the shipped statement itself keeps it). A name with no
+/// statement fails the run before anything is evaluated or placed.
+pub fn compile_measured_sets(view: &str, sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
+    let statement = repo_root().join("content/measured").join(format!("{view}.ts"));
+    let is_name =
+        !view.is_empty() && view.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !is_name || !statement.is_file() {
+        return Err(format!("no measured view {view}: content/measured/{view}.ts is not a statement"));
+    }
+    compile_sets_inner(Evaluator { view: Some(view), ..Evaluator::shipped() }, sets, out)
 }
 
 /// Internal seam for tests: `compile_sets` with a caller-chosen `node` binary and optional per-Worker
@@ -121,10 +135,10 @@ pub fn compile_sets_with_node(
     node: &Path,
     timeout_ms: Option<u64>,
 ) -> Result<usize, String> {
-    compile_sets_inner(sets, out, node, timeout_ms)
+    compile_sets_inner(Evaluator { node, timeout_ms, view: None }, sets, out)
 }
 
-fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Option<u64>) -> Result<usize, String> {
+fn compile_sets_inner(evaluator: Evaluator<'_>, sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
     let _lock = placing::lock(out).map_err(|error| error.to_string())?;
 
     let mut requests: BTreeMap<String, EvalRequest<'_>> = BTreeMap::new();
@@ -162,7 +176,7 @@ fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Opti
     // the run before touching any folder.
     let named: Vec<(&str, &EvalRequest<'_>)> =
         requests.iter().map(|(name, request)| (name.as_str(), request)).collect();
-    let outcomes = evaluate(node, &named, timeout_ms)?;
+    let outcomes = evaluate(evaluator, &named)?;
 
     let mut compiled = BTreeSet::new();
     for ((name, _), outcome) in named.iter().zip(outcomes) {
@@ -179,18 +193,30 @@ fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Opti
     Ok(named.len())
 }
 
+/// How one `evaluate.mjs` run is made: with which `node`, under what per-Worker timeout, and whether a
+/// measured view statement stands in for the shipped one.
+#[derive(Clone, Copy)]
+struct Evaluator<'a> {
+    node: &'a Path,
+    timeout_ms: Option<u64>,
+    view: Option<&'a str>,
+}
+
+impl Evaluator<'static> {
+    /// The shipped tree's: the real `node`, the evaluator's own timeout, the shipped view statement.
+    fn shipped() -> Self {
+        Self { node: Path::new("node"), timeout_ms: None, view: None }
+    }
+}
+
 /// Evaluates a batch of sets in one `evaluate.mjs` run, converting each succeeding document into its
 /// `Files` map. Returns `Err` only on a whole-evaluator failure; each set's own error is an inner `Err`.
-fn evaluate(
-    node: &Path,
-    sets: &[(&str, &EvalRequest<'_>)],
-    timeout_ms: Option<u64>,
-) -> Result<Vec<Result<Files, String>>, String> {
+fn evaluate(evaluator: Evaluator<'_>, sets: &[(&str, &EvalRequest<'_>)]) -> Result<Vec<Result<Files, String>>, String> {
     if sets.is_empty() {
         return Ok(Vec::new());
     }
     let requests: Vec<&EvalRequest<'_>> = sets.iter().map(|(_, request)| *request).collect();
-    let outcomes = run_evaluator(node, &requests, timeout_ms)?;
+    let outcomes = run_evaluator(evaluator, &requests)?;
     Ok(sets
         .iter()
         .zip(outcomes)
@@ -202,9 +228,8 @@ fn evaluate(
 /// Returns `Err` only on a failure of the evaluator as a whole, always attaching any stderr from
 /// Node; a per-set error is an inner `Err`.
 fn run_evaluator(
-    node: &Path,
+    Evaluator { node, timeout_ms, view }: Evaluator<'_>,
     requests: &[&EvalRequest<'_>],
-    timeout_ms: Option<u64>,
 ) -> Result<Vec<Result<serde_json::Value, String>>, String> {
     let repo = repo_root();
     let script = repo.join("tools/content/evaluate.mjs");
@@ -215,6 +240,9 @@ fn run_evaluator(
         .arg(&repo);
     if let Some(ms) = timeout_ms {
         cmd.arg("--timeout-ms").arg(ms.to_string());
+    }
+    if let Some(view) = view {
+        cmd.arg("--view").arg(view);
     }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -399,7 +427,8 @@ mod tests {
         // Larger than a pipe buffer so stdin.write_all hits EPIPE once the child has exited.
         let large = " ".repeat(512 * 1024);
         let req = EvalRequest::Given { name: "big", source: &large };
-        let err = run_evaluator(&node, &[&req], None).expect_err("a failed write fails");
+        let err = run_evaluator(Evaluator { node: &node, ..Evaluator::shipped() }, &[&req])
+            .expect_err("a failed write fails");
         assert!(err.contains("failed to write to evaluator stdin"), "{err}");
         assert!(err.contains("early-exit-diagnostic"), "stderr lost on a failed write: {err}");
     }
@@ -413,7 +442,8 @@ mod tests {
             "cat > /dev/null; echo 'protocol-stderr-diagnostic' >&2; echo 'not-json'",
         );
         let req = EvalRequest::Given { name: "one", source: "export default {};" };
-        let err = run_evaluator(&node, &[&req], None).expect_err("invalid JSON fails");
+        let err =
+            run_evaluator(Evaluator { node: &node, ..Evaluator::shipped() }, &[&req]).expect_err("invalid JSON fails");
         assert!(err.contains("was not valid JSON"), "{err}");
         assert!(err.contains("protocol-stderr-diagnostic"), "stderr lost on invalid JSON line: {err}");
     }

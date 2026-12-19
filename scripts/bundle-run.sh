@@ -6,6 +6,7 @@
 # these lists and whether a run measures in its environment (budget.sh's budget_run_measures).
 # A run that draws with no display to draw on is refused (exit 2) before anything else
 # (budget_run_display): a refusal, unlike a void, is not mended by a quieter machine, so it waits for none.
+# So is a run that measures under MORK_DEPLOY_TARGET from a bundle of any content tree but the measured view's, below.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
 # into its logs first (budget_run_tell), by which deploy holds them: a run that measures must bring
 # back a complete stamp (`harness logs-hold`), one that measures nothing need not.
@@ -18,6 +19,8 @@
 set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
+# The bundle carries the one content tree it was made from, as its own out/content, whatever the caller selected.
+unset MORK_MEASURED_VIEW
 
 case "${1:-}" in
     --list | --measurements | --drawn | --recorded)
@@ -53,6 +56,20 @@ shift
 
 budget_run_listed --list "$run" \
     || { echo "bundle-run: unknown run '$run'; bundle-run.sh --list names the runs" >&2; exit 2; }
+
+# A run that measures under MORK_DEPLOY_TARGET, which deploy.sh sets, is the reference machine's evidence, and its
+# budgets are judged at the measured view (`reference_view`, env.sh): from a bundle of any other tree, the shipped
+# one or one whose provenance says none or another, it is refused, as nothing it printed would be that view's. A run that measures nothing judges no budget, and a run on another machine, an archive's,
+# carries no MORK_DEPLOY_TARGET: neither is refused.
+if [ -n "${MORK_DEPLOY_TARGET:-}" ] && budget_run_measures "$run"; then
+    tree=$(harness stamp part "$here/provenance" content) \
+        || { echo "bundle-run: $here/provenance names no content tree, so the bundle's view is unknown" >&2; exit 2; }
+    [ "$tree" = "$reference_view" ] || {
+        echo "bundle-run: $run measures on $MORK_DEPLOY_TARGET from a bundle of the content tree '$tree', not of the" \
+            "measured view '$reference_view' the budgets are judged at, which deploy.sh makes the bundle of" >&2
+        exit 2
+    }
+fi
 
 no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" >&2; exit 2; }; }
 

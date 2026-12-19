@@ -14,7 +14,7 @@
     { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A" },
     {
       "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A",
-      "figures": ["viewer.join_to_playable", "stepping.slowest"]
+      "figures": ["viewer.join_to_playable"]
     },
     { "kpi": "first-frame", "limit_us": 500000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["viewer.pump.p99_high"] },

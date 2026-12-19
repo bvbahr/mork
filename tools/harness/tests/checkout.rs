@@ -3,6 +3,9 @@
 #[allow(dead_code)] // checkout.rs checks only the path derivations and wine runner against env.sh.
 #[path = "../src/layout.rs"]
 mod layout;
+#[allow(dead_code)] // checkout.rs reads only the content root, as the suite's tests do through `compiled`.
+#[path = "../../../test-support/src/content.rs"]
+mod test_support_content;
 #[path = "checkout/uniforms.rs"]
 mod uniforms;
 #[path = "checkout/view.rs"]
@@ -192,6 +195,21 @@ fn bundle_run_handles_every_run_in_the_harness_table() {
     assert_eq!(dispatched, table, "bundle-run.sh's case arms and tools/harness/src/runs.rs differ");
 }
 
+/// Names the file `content_readers_probe` writes its answer to: the test binary runs itself with it, as the process
+/// whose environment the readers read, so that no test of this binary's own environment is changed. A file, not the
+/// probe's output, which libtest's own lines (the test's name under one test thread) mix into.
+const PROBE: &str = "MORK_CONTENT_READERS_PROBE";
+
+/// Writes, a line each, the content root the harness's layout and test-support's reader make of this process's
+/// environment, to the file `PROBE` names; a plain test run, without `PROBE`, writes nothing.
+#[test]
+fn content_readers_probe() {
+    let Some(answer) = std::env::var_os(PROBE) else { return };
+    let harness = layout::Layout::from_env().expect("the layout's environment").content_root();
+    let text = format!("{}\n{}\n", harness.display(), test_support_content::root().display());
+    std::fs::write(answer, text).expect("the probe's answer is written");
+}
+
 /// The harness's layout (binaries, compiled content, wine runner, log-exclusion suffixes) agrees
 /// with `scripts/env.sh`, `scripts/deploy.sh` and `scripts/trial.sh` (PILLARS.md, Agreements).
 #[test]
@@ -199,7 +217,12 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
     let out = Path::new("/tmp/mork-layout-out");
     let cargo = Path::new("/tmp/mork-layout-cargo");
     let run_dir = Path::new("/tmp/mork-layout-run");
-    let layout = layout::Layout { out: out.to_path_buf(), cargo: cargo.to_path_buf(), run_dir: run_dir.to_path_buf() };
+    let layout = layout::Layout {
+        out: out.to_path_buf(),
+        cargo: cargo.to_path_buf(),
+        run_dir: run_dir.to_path_buf(),
+        measured_view: None,
+    };
     let script = r#"
         set -euo pipefail
         . scripts/env.sh
@@ -220,6 +243,7 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
         .env("MORK_OUT", out)
         .env("CARGO_TARGET_DIR", cargo)
         .env("MORK_RUN_DIR", run_dir)
+        .env_remove("MORK_MEASURED_VIEW")
         .args(["-c", script, "scripts/env.sh"])
         .output()
         .expect("bash runs");
@@ -253,6 +277,37 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
     assert_eq!(seen["assets"], layout.assets_dir().to_str().unwrap());
     assert_eq!(seen["window"], layout.window_client_binary().to_str().unwrap());
     assert_eq!(seen["wine"], layout::wine_runner_line());
+
+    // The checkout's shipped tree is the content root when no view is selected, and the selected view's when one
+    // is, for env.sh and for the two readers of the environment, the harness's `Layout::from_env` and
+    // test-support's `root`, each run as they are in a process of its own with that environment.
+    let selected = |selection: Option<&str>, mut command: Command| {
+        command.current_dir(root()).env("MORK_ROOT", root()).env("MORK_OUT", out).env("CARGO_TARGET_DIR", cargo);
+        command.env("MORK_RUN_DIR", run_dir);
+        match selection {
+            Some(view) => command.env("MORK_MEASURED_VIEW", view),
+            None => command.env_remove("MORK_MEASURED_VIEW"),
+        };
+        let output = command.output().expect("the process runs");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).expect("utf8")
+    };
+    for (selection, tree) in [(None, "shipped"), (Some("reference-machine"), "reference-machine")] {
+        let mut bash = Command::new("bash");
+        bash.args(["-c", r#". scripts/env.sh; printf '%s %s' "$content_root" "$content_tree""#, "scripts/env.sh"]);
+        let shell = selected(selection, bash);
+        let mut probe = Command::new(std::env::current_exe().expect("this test binary"));
+        let answer = std::env::temp_dir().join(format!("mork-content-readers-{}-{tree}", std::process::id()));
+        probe.args(["--exact", "content_readers_probe"]).env(PROBE, &answer);
+        selected(selection, probe);
+        let probed = std::fs::read_to_string(&answer).expect("the probe wrote its answer");
+        std::fs::remove_file(&answer).expect("the answer goes");
+        let root_of_shell =
+            shell.strip_suffix(&format!(" {tree}")).unwrap_or_else(|| panic!("{shell} is not of {tree}"));
+        let readers: Vec<&str> = probed.lines().collect();
+        let [harness, test_support] = readers[..] else { panic!("the probe wrote {probed}") };
+        assert_eq!((harness, test_support), (root_of_shell, root_of_shell), "env.sh, the harness and test-support");
+    }
 
     let data_exclude = format!("--exclude='*{}'", layout::DATA_SUFFIX);
     let player_exclude = format!("--exclude='*{}'", layout::PLAYER_SUFFIX);

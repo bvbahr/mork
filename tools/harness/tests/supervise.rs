@@ -217,6 +217,7 @@ fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes
             .args(["run", "client-test", "linux"])
             .env("MORK_ROOT", &work.folder)
             .env("MORK_OUT", &out)
+            .env_remove("MORK_MEASURED_VIEW")
             .env("CARGO_TARGET_DIR", &cargo)
             .env("MORK_RUN_DIR", &run_dir)
             .stdout(Stdio::piped())
@@ -273,6 +274,7 @@ fn a_failed_server_start_says_why_with_its_log() {
         .args(["run", "client-test", "linux"])
         .env("MORK_ROOT", &work.folder)
         .env("MORK_OUT", &out)
+        .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", &cargo)
         .env("MORK_RUN_DIR", &run_dir)
         .output()
@@ -338,6 +340,7 @@ fn frame_run_command(run: &str, work: &Work, out: &Path, cargo: &Path, run_dir: 
         .env_remove("MORK_MEASURE_LOCK")
         .env("MORK_ROOT", &work.folder)
         .env("MORK_OUT", out)
+        .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", cargo)
         .env("MORK_RUN_DIR", run_dir)
         .env("MORK_STAMP_SYS", stamp_sys);

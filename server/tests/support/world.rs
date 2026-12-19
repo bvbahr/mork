@@ -1526,7 +1526,8 @@ impl Viewer {
     /// shows and never flags: flagged, a run whose join holds would need a confirming run over the
     /// account alone.
     pub fn joined(&mut self) {
-        let (spec, ..) = self.view;
+        let (spec, _, view_distance) = self.view;
+        println!("viewer view distance: {view_distance:?} chunks");
         let client = &mut self.client;
         let latency = client.take_input_latency();
         if !latency.is_empty() {

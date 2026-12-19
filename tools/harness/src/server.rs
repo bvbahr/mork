@@ -262,7 +262,7 @@ mod tests {
         fs::write(&server_bin, "#!/bin/sh\necho 'listening 127.0.0.1:4444'\nexec sleep 60\n").unwrap();
         fs::set_permissions(&server_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone() };
+        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone(), measured_view: None };
         let log = run_dir.join("server-temp.log");
         let server = Server::start(
             &layout,
@@ -303,7 +303,7 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&server_bin, fs::Permissions::from_mode(0o755)).unwrap();
-        (Layout { out, cargo, run_dir: run_dir.clone() }, run_dir.join("gated.log"))
+        (Layout { out, cargo, run_dir: run_dir.clone(), measured_view: None }, run_dir.join("gated.log"))
     }
 
     fn start_gated(layout: &Layout, log: &Path) -> Server {
@@ -349,7 +349,12 @@ mod tests {
 
     #[test]
     fn extra_args_follow_the_built_arguments() {
-        let layout = Layout { out: PathBuf::from("out"), cargo: PathBuf::from("cargo"), run_dir: PathBuf::from("run") };
+        let layout = Layout {
+            out: PathBuf::from("out"),
+            cargo: PathBuf::from("cargo"),
+            run_dir: PathBuf::from("run"),
+            measured_view: None,
+        };
         let command = Server::command(
             &layout,
             &ServerOptions {
@@ -405,7 +410,7 @@ mod tests {
             .unwrap();
         fs::set_permissions(&client_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone() };
+        let layout = Layout { out: out.clone(), cargo, run_dir: run_dir.clone(), measured_view: None };
         let log = run_dir.join("seat-1.log");
         let player_dir = Layout::player_folder(&log);
         let mut player = Player::join(

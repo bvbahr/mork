@@ -43,7 +43,22 @@ run_dir=${MORK_RUN_DIR:-$out/run}
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
 # holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
-content_root=$out/content
+# The shipped tree is the default. A caller that measures selects a tree of its own, named by a view
+# statement in content/measured (select_content_tree, which MORK_MEASURED_VIEW does at the start): the
+# statement stands in for content/local/view_distance.ts where content/local imports it, so the sets that
+# inherit the view take it and one that imports the shipped statement itself keeps it. Every reader of
+# compiled content follows the selection: here, in test-support's `compiled` and in the harness's
+# layout (tools/harness/tests/checkout.rs holds them together), all by MORK_MEASURED_VIEW. A bundle
+# carries the tree it was made from as its `out/content`, so a bundle's own scripts select none.
+# select_content_tree [<view>]: selects the tree of that view's statement, the shipped tree with none.
+select_content_tree() {
+    content_tree=${1:-shipped}
+    content_root=$out/content${1:+-$1}
+    if [ -n "${1:-}" ]; then export MORK_MEASURED_VIEW=$1; else unset MORK_MEASURED_VIEW; fi
+}
+select_content_tree "${MORK_MEASURED_VIEW:-}"
+# The view the reference machine measures at, which deploy.sh's bundle and the suite select (D-CBCY4M2MH23FPM7A).
+reference_view=reference-machine
 
 # glibc floor for the Linux build: Debian 11 / Ubuntu 20.04. The binary runs on any glibc at least
 # that new, while cargo builds against the host's Rust std. The build checks the floor held.

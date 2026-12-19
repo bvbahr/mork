@@ -8,11 +8,9 @@ use mork_core::content::{ClientContent, Local, ServerContent};
 /// The most the base client draws of a server's actors: the milestone's target, ruled by the owner on 2026-12-17.
 const BASE_MOST: u32 = 256;
 
-/// The compiled folder of every set under the checkout's `MORK_OUT`, base and `content/sets/*` alike.
+/// The compiled folder of every set of the tree the run reads, base and `content/sets/*` alike.
 fn shipped_sets() -> Vec<PathBuf> {
-    let out =
-        std::env::var_os("MORK_OUT").expect("MORK_OUT names the checkout's build folder: run the tests under mise");
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(PathBuf::from(out).join("content"))
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(mork_test_support::content::root())
         .expect("the sets are compiled")
         .map(|entry| entry.expect("a readable entry").path())
         .filter(|path| path.join("server.json").is_file())

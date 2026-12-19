@@ -664,8 +664,12 @@ DP-1 connected 2560x1440+1920+0
         use std::ffi::OsStr;
 
         let work = Work::new("command");
-        let layout =
-            Layout { out: work.path().join("out"), cargo: work.path().join("cargo"), run_dir: work.path().join("run") };
+        let layout = Layout {
+            out: work.path().join("out"),
+            cargo: work.path().join("cargo"),
+            run_dir: work.path().join("run"),
+            measured_view: None,
+        };
         let log = work.path().join("client.log");
         let vblank_mode = |sync| {
             let command = WindowClient::command(
@@ -694,8 +698,12 @@ DP-1 connected 2560x1440+1920+0
         use std::ffi::OsStr;
 
         let work = Work::new("player");
-        let layout =
-            Layout { out: work.path().join("out"), cargo: work.path().join("cargo"), run_dir: work.path().join("run") };
+        let layout = Layout {
+            out: work.path().join("out"),
+            cargo: work.path().join("cargo"),
+            run_dir: work.path().join("run"),
+            measured_view: None,
+        };
         let log = work.path().join("client.log");
         let kept = work.path().join("kept-player");
         let beside_log = Layout::player_folder(&log);

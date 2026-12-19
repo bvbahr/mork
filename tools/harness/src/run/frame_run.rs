@@ -588,7 +588,7 @@ pub const FRAME_BEAM_NIGHT: FrameRun =
 // The beam runs are `FRAME_EYES` on the frame-eyes set, in which the windowed client wields the kit's
 // flashlight, its beam over the roof it builds at beside the seven's glowsticks, or the glowstick as
 // they do, which rounds interleave to judge what a beam costs the terrain. The `-near` ones have
-// coarse terrain from 32 m out, the base set's from 48 m; the `beams` have the seven wield their
+// coarse terrain from 32 m out, the base set's from where content/local/view_distance.ts puts it; the `beams` have the seven wield their
 // flashlights too, the most beams a set carries, and `beams-coarse` that over terrain coarse from 8 m
 // out, so that the seven's beams, watched, reach coarse faces.
 pub const FRAME_BEAM: FrameRun = FrameRun {

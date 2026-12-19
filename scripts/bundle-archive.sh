@@ -15,6 +15,9 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
+# An archive is of the shipped tree, whatever the caller selected: the owner and every other machine get the
+# default the game ships with, never the view the reference machine measures at (deploy.sh).
+select_content_tree
 usage="usage: bundle-archive.sh [--content <set>]"
 content_set=base
 case $# in

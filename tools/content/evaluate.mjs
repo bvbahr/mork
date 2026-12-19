@@ -2,6 +2,10 @@
 // JSON-representability rules (DESIGN.md sections 1 and 3).
 //
 // Usage: node --disallow-code-generation-from-strings tools/content/evaluate.mjs <repository> [--timeout-ms <ms>]
+//   [--view <name>]
+// With a view, the statement `content/measured/<name>.ts` stands in for `content/local/view_distance.ts` where
+// content/local imports it, so the sets that inherit the view take it; a set that imports the shipped statement
+// itself keeps it. That is the measured tree's whole difference from the shipped one.
 // Stdin: JSON array of `{ kind: 'file', path: string }` or `{ kind: 'given', name: string, source: string }`.
 // Stdout: one JSON line per set, in order: `{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`.
 
@@ -21,9 +25,9 @@ const WORKER_TIMEOUT_MS = 10_000;
  * @typedef {{ kind: 'file', path: string } | { kind: 'given', name: string, source: string }} SetRequest
  * @typedef {{ code: string } | { failure: string }} Stripped A module's JavaScript, or why it could
  *   not be read or its types not be stripped, which is the error of each set that imports it.
- * @typedef {{ repoRoot: string, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null }} WorkerInput
+ * @typedef {{ repoRoot: string, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null, view: string | null }} WorkerInput
  *   `modules` holds every TypeScript module of `content/` by its absolute path, `given` the source
- *   of a given set.
+ *   of a given set, `view` the name of the measured statement that stands in for the shipped one.
  */
 
 /**
@@ -356,9 +360,12 @@ async function runWorker() {
     throw new Error('worker started without parentPort');
   }
   const port = parentPort;
-  const { repoRoot, request, modules, given } = /** @type {WorkerInput} */ (workerData);
+  const { repoRoot, request, modules, given, view } = /** @type {WorkerInput} */ (workerData);
   const realRepo = fs.realpathSync(repoRoot);
   const contentDir = path.join(realRepo, 'content');
+  const localDir = path.join(contentDir, 'local');
+  const shippedView = path.join(localDir, 'view_distance.ts');
+  const measuredView = view === null ? null : path.join(contentDir, 'measured', `${view}.ts`);
   const assetsDir = path.join(realRepo, 'assets');
   const uiDir = path.join(contentDir, 'ui');
   const selfUrl = import.meta.url;
@@ -396,6 +403,16 @@ async function runWorker() {
           throw new Error(`import refused: ${specifier}`);
         }
         const filePath = path.resolve(fileURLToPath(resolvedUrl));
+        // Only content/local's own import of the statement is replaced, so that a set stating the shipped view
+        // by a direct import of it (trial-view-shipped) keeps the shipped one under a measured tree.
+        if (
+          measuredView !== null &&
+          filePath === shippedView &&
+          context.parentURL !== undefined &&
+          path.dirname(fileURLToPath(context.parentURL)) === localDir
+        ) {
+          return { url: pathToFileURL(measuredView).href, shortCircuit: true };
+        }
         let checkPath = filePath;
         try {
           checkPath = fs.realpathSync(filePath);
@@ -476,9 +493,10 @@ async function runWorker() {
  * @param {SetRequest} request
  * @param {Map<string, Stripped>} modules
  * @param {number} timeoutMs
+ * @param {string | null} view
  * @returns {Promise<string>}
  */
-function evaluateInWorker(repoRoot, request, modules, timeoutMs) {
+function evaluateInWorker(repoRoot, request, modules, timeoutMs, view) {
   return new Promise((resolve) => {
     const displayName =
       request.kind === 'file'
@@ -490,6 +508,7 @@ function evaluateInWorker(repoRoot, request, modules, timeoutMs) {
         request,
         modules,
         given: request.kind === 'given' ? strip(request.source) : null,
+        view,
       }),
       stdout: true,
       stderr: true,
@@ -580,14 +599,18 @@ async function runMain() {
   const args = process.argv.slice(2);
   const repoArg = args[0];
   if (repoArg === undefined || repoArg.startsWith('-')) {
-    process.stderr.write('usage: evaluate.mjs <repository> [--timeout-ms <ms>]\n');
+    process.stderr.write('usage: evaluate.mjs <repository> [--timeout-ms <ms>] [--view <name>]\n');
     process.exitCode = 2;
     return;
   }
 
   let timeoutMs = WORKER_TIMEOUT_MS;
+  /** @type {string | null} */
+  let view = null;
   for (let i = 1; i < args.length; i += 2) {
-    if (args[i] === '--timeout-ms' && args[i + 1] !== undefined) {
+    if (args[i] === '--view' && args[i + 1] !== undefined) {
+      view = String(args[i + 1]);
+    } else if (args[i] === '--timeout-ms' && args[i + 1] !== undefined) {
       const parsed = Number(args[i + 1]);
       if (!Number.isFinite(parsed) || parsed <= 0) {
         process.stderr.write(`evaluate.mjs: invalid --timeout-ms: ${args[i + 1]}\n`);
@@ -624,7 +647,7 @@ async function runMain() {
   const modules = new Map();
   stripTree(path.join(fs.realpathSync(repoRoot), 'content'), modules);
   const lines = await Promise.all(
-    requests.map((request) => evaluateInWorker(repoRoot, request, modules, timeoutMs)),
+    requests.map((request) => evaluateInWorker(repoRoot, request, modules, timeoutMs, view)),
   );
 
   const output = lines.length === 0 ? '' : `${lines.join('\n')}\n`;

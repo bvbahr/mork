@@ -6,6 +6,8 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
+# On the suite's view (test.sh), whose workload their times are held to.
+select_content_tree "$reference_view"
 cd "$here"
 
 # The tests, as nextest names them. A rename that left one out would pass the others in silence, so

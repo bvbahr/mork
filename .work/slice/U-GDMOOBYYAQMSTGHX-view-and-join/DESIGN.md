@@ -1,9 +1,19 @@
 # Design
 
-This covers tasks 4 (largest-view, B-QQYOWTSUQFIPT4P3) and 5 (view-settings, B-DEKQMUPFJOOSGY5I). Tasks 1 to 3
-need no design.
+This covers task 3's measured view (default-view, B-B7RWPX6ZUJP6KEZQ), tasks 4 (largest-view, B-QQYOWTSUQFIPT4P3)
+and 5 (view-settings, B-DEKQMUPFJOOSGY5I), and a new task 6 (interest-view). Tasks 1 and 2 need no design.
 
 ## Problem
+
+### Task 3: the view the reference machine measures at
+Task 3 ships the default at 128×96, which joins in 5.7 s on the reference machine against the 5 s join budget
+(task 3's Evidence). Every measured run takes its view distance from the content it runs: the frame runs and the
+measured scenarios run the base set (`tools/harness/src/run/frame_run.rs`'s `set: "base"`), and the world scenario's
+viewer reads the base set's client view distance (`server/tests/support/mod.rs#client_view_distance`, under the
+`MORK_CONTENT` that `scripts/world.sh` sets). So the new default would fail every measured run on the join, main's
+daily run included. The owner ruled that the reference machine keeps measuring at the settings it used before,
+128×48, as its own host's configuration, while the default ships at 128×96 (2026-12-18). Nothing today sets a view
+distance per host.
 
 ### Task 4: the largest view distance that fits
 D-VJ4AJBXXRDPTBKNA and D-CBCY4M2MH23FPM7A promise that a client whose budget cannot hold the server's view distance
@@ -35,6 +45,14 @@ Nothing records a player's choice, and no screen offers one. Pools are frozen pe
 choice larger than the session was sized for cannot be taken into the open block. That includes finer coarse steps,
 which need more mesh pages (`ClientWorldContent::mesh_pages`).
 
+### Task 6: zombies told within the view distance
+The server tells a client the actors within one box per server, `world.interest`, 96 m each way on the ground and
+48 m up and down (`content/local/server.ts`), ranked by `server/src/actors.rs#Interest::rank` for each client in
+`server/src/sim.rs#tell`. The view reaches 128 m by 96 m at the default and up to 184 m by 96 m, so a zombie standing
+on drawn ground past the box is not shown until it comes within it. The owner ruled that the interest follows each
+session's view distance (2026-12-18). The server does not know it: no message of the join carries it (`Join` has no
+fields, `core/src/protocol.rs`).
+
 ## Approach
 
 Both tasks rest on the owner's ruling (sheet view-and-join, 2026-12-18). **The session is sized for the player's view
@@ -62,6 +80,109 @@ D-VJ4AJBXXRDPTBKNA holds as it stands: the session is sized from the player's vi
 cap. D-CBCY4M2MH23FPM7A gains the share the owner named for its memory budget, 1/8 of system memory (Client C: the
 budget), which the lead records with its consequence: the formula holds on every machine, so the reference machine's
 32 GiB give it 4 GiB where the record says 2 GiB, as the owner meant (2026-12-18).
+
+The owner's later rulings on the same sheet (2026-12-18, after task 3's runs) set what the budgets judge and what the
+server tells:
+- **default-join**: the default ships at 128×96, and the reference machine keeps measuring at 128×48, the view it
+  used before, as host configuration (Task 3: the measured view).
+- **rejoin-wait**: the rejoin stays, and the join budget holds for the first join at the configured view only. A
+  first join at a longer kept choice, and a rejoin to a longer pick, are the player's choice and unbudgeted: at
+  160×96 about 9 to 10 s and at 184×96 about 11 to 13 s, estimated, not measured.
+- **actor-interest**: the actors told to a client follow its session's view distance (Task 6: interest-view).
+
+So D-CBCY4M2MH23FPM7A changes in two lines, which the lead records on main:
+- its view distance line: 128 m by 48 m, coarse from 48 and 96 m, is the view the reference machine measures at,
+  a tracked statement that deploy and the suite select (Task 3), and not the shipped default (128×96); every budget is
+  still measured at it, and the suite's pinned targets too;
+- its join line: "join to a playable view within 5 s on a LAN" judges the first join at the configured view only.
+D-JVZKFAZKHJMQBQBJ's tiers stay "by distance within a player's interest", and that interest is now the session's
+view distance rather than one server-wide box, which the lead notes on it.
+
+### Task 3: the measured view
+
+Task 3 carries it, as its own merge is what would fail the measured runs; it merges with the default's change, not
+after it.
+
+**What "the settings" are.** The base set's view is one statement, `content/local/view_distance.ts`, from which its
+server's view distance, its client's view distance and coarse steps, and its fog all come (`content/local/server.ts`,
+`client.ts`, `view.ts`), and every other set inherits it unless it overrides a part. Before task 3 it said 128×48,
+coarse from 48 and 96 m, fog from 80 m; task 3 makes it 128×96, coarse from 72 and 96 m. "The same settings as before"
+is that whole statement as it was, so the reference machine measures the old mesh workload too (the coarse steps
+decide the mesh pages, `ClientWorldContent::mesh_pages`), and its server sees 128×48, as before. That reading
+settles the earlier question of the server: the files hold one statement, not a client part and a server part.
+
+**The mechanism: a measured view statement, compiled.** The old statement is kept, tracked, as
+`content/measured/reference-machine.ts`, beside the shipped one, so it is reviewed like any content and the two are
+told apart by name. The content compiler (`tools/content`, its evaluator `tools/content/evaluate.mjs`) takes a
+statement's name and resolves `content/local`'s import of its own statement to it, compiling every set into a tree
+of that name beside the shipped one (`content_root`, `scripts/env.sh`), never into the shipped tree. Every set that
+inherits the default takes the measured view, and a set that states its own keeps it: the view trial's rungs
+(`content/sets/trial.ts`), `trial-view-128-up-96`, `frame-eyes-near`, `pitch` and the rest. Nothing a run starts
+reads a view of its own, so no launcher changes: `frame_run.rs`'s runs, the measured visits of `visit_run.rs`
+(`ui-screen`, `shot`), and the world scenario's viewer and scripted clients all read the compiled sets. After task 4
+the statement offers exactly 128×48, as a measured set offers exactly its rung, and after task 5 the pane shows it
+alone. This replaces the launch flag and the support's own reading of the view that 656a6553 proposed, which every
+launcher and scripted client had to carry and each could miss.
+
+**Who selects it.** Two callers, each explicitly and in tracked code, and no host-wide setting, since one would
+reach every bundle the host makes:
+- `scripts/deploy.sh`, whose bundles are the reference machine's runs: it asks `scripts/bundle.sh` for the
+  `reference-machine` tree, and AGENTS.md's reference machine line says so, in task 3's branch. Every other bundle,
+  `scripts/bundle-archive.sh`'s (playtests, `trial-actors` and `trial-players` archives on other machines, and
+  `mise run sizes`'s), keeps the shipped tree, so the owner never receives the measured view and `sizes.jsonl`'s
+  `kind` and `commit` key names one tree only (`tools/harness/src/sizes.rs`).
+- `scripts/test.sh`, the suite's parent, which selects the tree before its steps, so that `scripts/fixtures.sh`'s
+  compile, nextest and every lookup read it (below).
+
+**It fails closed.** The bundle's stamp records the tree its content came from, shipped or named, so each run's
+provenance names the view it measured. A reference deployment is marked by `MORK_DEPLOY_TARGET`, which
+`scripts/deploy.sh` sets for every run it ships there (a trial report records it as its machine's provenance,
+`tools/harness/src/trial/report.rs`). `scripts/bundle-run.sh` refuses, before it starts, a run that measures
+(`budget_run_measures`) under `MORK_DEPLOY_TARGET` from a bundle of the shipped tree, naming the selection. A run
+that measures nothing judges no budget and is not refused. An archive run on another machine carries no
+`MORK_DEPLOY_TARGET` and is not refused either: `scripts/scenarios.sh` still judges it against the budgets whenever
+it measures, but its results are that machine's, not the reference machine's evidence, so its view decides no
+budget. A name
+with no statement fails the compile on the build host.
+
+**CI's suite.** `scripts/test.sh` runs `scripts/fixtures.sh` as a child, so the suite's tests read no variable that
+script exports: `server/tests/support/mod.rs#content_folder` falls back to the `test` set, through
+`test-support/src/content.rs#compiled`, which reads `$MORK_OUT/content/<set>`. The `test` set inherits the base
+set's statement, so at the shipped 128×96 `world::viewer` would open 1.92 times its chunks against its pinned 19.8 s
+(`.config/test-targets.txt`, 1.5 times its 13.2 s at 128×48). `scripts/test.sh` exports the selection itself, and
+every reader of the compiled content takes the selected tree from it: `scripts/env.sh`'s `content_root`,
+`test-support/src/content.rs#compiled` for the Rust tests, and the harness's
+`tools/harness/src/layout.rs#content_root`, through which the suite's headless C tests and the runs read their
+sets. So the suite keeps the `test` set and its workload, and no target moves. `tools/harness/tests/checkout.rs`'s
+layout agreement test, which holds the harness's content root to `env.sh`'s, covers both trees, the shipped and a
+selected one. The effective view is tested: the world scenario's viewer reports its session view distance
+and coarse steps, and the suite's viewer asserts the measured statement's. Task 3's Evidence carries CI's
+`world::viewer` time against the 19.8 s. The shipped default stays covered: `scripts/content.sh` compiles and
+validates its tree in every suite run, and the offers and the pane (tasks 4 and 5) are tested in their modules on
+stated values.
+
+**The shipped default's evidence.** The view trial does not measure it: every rung is 48 m up and down with coarse
+steps at 3/8 and 3/4 (`content/sets/trial.ts#view`), so `trial-view-128` is 128×48 with steps at 48 and 96 m. Its
+figures come from `trial-view-128-up-96`, a set that states 128×96 with coarse from 72 and 96 m on the trial's
+viewpoint, run as `mise run deploy <unit> frame-unsynced trial-view-128-up-96` (task 3's Evidence). It states its
+own view, so the measured tree leaves it as it is and it repeats under any deploy.
+
+**Which joins the budget judges.** The owner ruled that the join budget holds for the first join at the configured
+view. Of the join figures `tools/harness/trials.json` judges in the world scenario, `viewer.join_to_playable` is the
+configured viewer's first join; `join.strangers.stepping.slowest` and `join.known.stepping.slowest` are the crowd's
+two joins, which are neither at the configured view nor, the second, a first join. The owner chose the viewer's
+join alone (join-gate, 2026-12-18): the crowd's two stay printed and compared with earlier runs but fail nothing. The view
+trial's `join` at each rung is the trial's finding, which rungs join within 5 s, and not a standing budget: a trial
+reports its rungs and fails no main-line run.
+
+**Tests.** `tools/harness`: a bundle stamped with the shipped tree is refused for a measuring run under
+`MORK_DEPLOY_TARGET`, and not for a run that measures nothing nor for one without the marker, as an archive's on
+another machine; the stamp names the tree. `scripts/bundle-archive.sh` makes a bundle of the shipped tree while
+`scripts/deploy.sh`'s is of the measured one. `tools/content/tests`: under the measured statement the base and test
+sets' server and client have 128×48, coarse from 48 and 96 m, fog from 80 m, `trial-view-*` sets keep their own,
+and a name with no statement fails the compile. `test-support`: `compiled` reads the selected tree.
+`tools/harness/tests/checkout.rs`: the harness's content root agrees with `env.sh`'s for the shipped tree and for a
+selected one.
 
 ### Task 4: largest-view
 
@@ -129,6 +250,8 @@ Every set that overrides the client's view distance or its coarse steps states i
 - a set a measured run uses offers exactly its rung, one view distance at one coarse option, so that its session and
   the memory it measures stay those of the rung: `trial.ts`'s rungs, `frame-eyes-near`, `frame-eyes-coarse`,
   `glow-beam-coarse`, and `coarse-look.ts` with its sets;
+- `trial-view-shipped` keeps the shipped offers and coarse options whole, since what it measures is the session the
+  shipped offers size;
 - `short-view-distance.content.ts`, the base the window runs and CI's `windows-run` use, offers at least two short
   view distances and every coarse and fog option, so that the window UI test has choices to press while its session
   stays small;
@@ -310,11 +433,11 @@ and the session's, as view-once has them name the view distance.
   gains the `no_view_distance_fits` decline, its detail read in the server's log line as its worldgen case reads it,
   and counted. The scripted client sets its allowance directly, so no test fakes system memory.
 - The server tests' `server/tests/support/mod.rs#client_view_distance`, which `world.rs#viewer` and the world
-  scenario's `full8` use, takes the shipped default offer, as a player who picked nothing is sized under the ruling.
-  Their clients grow with task 3's default (15,925 to 30,625 chunks, 1.92 times, moving the suite's time and the
-  world's baselines), and by this design's sizing at the finest coarse option too: about 16.5k pages more, some
-  13 MB a session at 128×96 and about 100 MB over `full8`'s eight clients. The base server now sees 184×96, so its per-seat follow tables grow with it (Performance
-  surface), whatever the clients pick.
+  scenario's `full8` use, takes the content's default offer, as a player who picked nothing is sized under the ruling.
+  The suite and the measured scenarios read the measured tree (Task 3), whose statement offers exactly 128×48 with
+  one coarse option and whose server sees 128×48, so their workloads and baselines stay where they were pinned: a
+  figure that grows there is a regression, not this design's growth. The growth below is the shipped
+  configuration's alone.
 - Then a window UI shot: `tools/harness/src/run/window_ui.rs` gains a shot of the memory notice, taken against a
   client whose budget is short through a fixture set. A player-facing option for the budget would be a test hook the
   player could reach.
@@ -333,19 +456,29 @@ and the session's, as view-once has them name the view distance.
   | 160×96 | ≈ 270 MB | ≈ 60 to 145 ms |
   | 184×96 | ≈ 360 MB | ≈ 80 to 190 ms |
 
-  All rest on 128×96 holding task 3's frame run, or the owner's ruling on its miss (B-B7RWPX6ZUJP6KEZQ).
+  128×96 holds the frame budgets on the view trial's viewpoint but joins in 5.7 s, and ships as the default while the
+  reference machine measures at 128×48 (owner, 2026-12-18; Task 3: the measured view).
 - The terrain store is now made at the join, which adds GPU buffer creation to the join.
 - The server's per-seat cost at 184×96, the base and demo servers' view distance under the ruling: each seat's follow
   table holds 60,025 chunks (`server/src/sim.rs#Client::bytes`: a 32-byte subscription each and a position table of
   131,072 slots), about 4.5 MB a seat and 36 MB over 8 seats, against about 2 MB a seat at 128×96. It is in the
-  server's block, sized at start, so it costs memory, not ticks; the ticks and sends grow only with what clients
-  follow. The world scenario (`scenario::world`) and the measured scenarios state the server block at freeze, so their
-  baselines move once; that is what measures it.
-- No frame run covers 184×96, nor 160×96: the frame budget is judged at the default, and the view trial's rungs stop
-  there. A player who picks farther plays outside what is measured, which the `perf:` line records as a gap, with a
-  trial rung at 184×96 as the backlog item that would close it.
-- Both the block and the store are measured on the smallest existing run that shows them: the view trial's join and
-  frame run at the default. The `perf:` line records what grows.
+  server's block, sized at start. While a seat follows, the ticks and sends grow only with what its client follows.
+  Releasing a seat does not: `Sim::release` calls `Client::vacate` in the tick, which clears both position tables
+  whole (`PosTable::clear`, `entries.fill(None)`), so a leave or a rejoin's release costs the tick in proportion to
+  the tables, about 2.6 MB of writes a seat at 184×96 (131,072 entries of 20 bytes, `core/src/world/table.rs#Entry`),
+  once per leave. The measured scenarios run their server at the measured view (Task 3), so neither the block nor
+  the release is on the reference machine's figures; the `perf:` line names them as a gap, for a backlog item to
+  measure on a 184×96 server.
+- The shipped configuration's block and store are read on a set with the shipped offers, not on task 3's
+  `trial-view-128-up-96`, which states one view with one coarse option: a shipped session is sized at the finest
+  coarse option offered, not the chosen one, about 16,544 pages more, so that set understates the shipped memory and
+  the init work. Task 4 adds `trial-view-shipped`, the trial's viewpoint with the shipped statement's offers and
+  coarse options whole, the default picked. It imports `content/local/view_distance.ts` itself, and the measured
+  tree resolves only `content/local`'s own import of it (Task 3), so the set keeps the shipped offers under any
+  deploy. It runs as `mise run deploy <unit> frame-unsynced trial-view-shipped`, its session block, store and join
+  in task 4's Evidence beside task 3's `trial-view-128-up-96` figures. No run covers 160×96 or 184×96: a player who
+  picks farther plays outside what is measured, which the `perf:` line records as a gap, with rungs like that set's
+  as the backlog item that would close it.
 
 ### Task 5: view-settings
 
@@ -455,8 +588,10 @@ What is new is in the client:
   `Connected` the world streams in, as at a first join.
 
 So the world goes when the session ends, the joining screen shows through the leave and the join, and the world
-streams back in at the new view distance where the character stood. The join budget is 5 s to a playable view on a
-LAN (D-CBCY4M2MH23FPM7A); at 184×96 that is unmeasured. Other players see the character leave and return.
+streams back in at the new view distance where the character stood. The join budget does not judge it: it holds for
+the first join at the configured view only (owner, 2026-12-18, rejoin-wait). The wait is the leave, the seat's drain
+and a join at the longer view, about 9 to 10 s at 160×96 and 11 to 13 s at 184×96, estimated. Other players see the
+character leave and return.
 
 The estimate: about 250 to 350 lines of C, core and content beyond the pane without a rejoin, with their tests; no
 wire, server or protocol change. That fits within task 5.
@@ -548,6 +683,78 @@ is the script's, so all of it is moddable.
   a larger block, against one sized for it, shows that cost. If the run cannot be had in this task, it goes in the
   `perf:` line as backlog.
 
+### Task 6: interest-view
+
+**Why here and not in slice told.** Its input is the session's view distance, which task 4 makes, and its wire change
+is in the join this slice already reshapes. Told owns the interest's mechanism, and it is closing on its R128 run;
+this task changes one input of that mechanism, not the ranking or the told wire, so told's records only take a note,
+which the lead makes on main. Order: after task 4, which gives the session's view distance, and after slice told's
+gate has closed on today's interest (Measurement); beside task 5 and before or after it, as neither reads the other,
+and a rejoin carries the new view in its own `Join` with nothing added.
+
+**Wire.** `Join` gains the session's view distance in metres, horizontal and vertical, as the announcement carries
+the server's (task 4) and for the same reasons: content states metres, and both peers turn them into chunks by one
+rule. The client sends the plan's session view distance (`client/src/visit.c`'s join, through `mork_core_join`). A
+choice within the open block does not change it, as the owner ruled the interest follows the session's view
+distance, and a longer one is a new session and a new `Join`. The cost: `Join` grows from no fields to 8 bytes,
+once per join; `PROTOCOL_DIGEST` moves and the golden pin is re-pinned, as at task 4, and the two digest moves can
+land in one re-pin if the tasks merge together. `Join`'s decode bounds the extent as the announcement's does, its
+case named by value in `core/src/protocol.rs` (D-4Y4EBIKXBMFBDA77).
+
+**Server.** `server/src/session.rs` reads the view distance from `Join`, clamps it on each axis to the server's own
+(`ServerWorldContent::view_distance`), and keeps it on the seat's `Client` in `server/src/sim.rs`. A client stating
+more than the server's is clamped rather than refused, as a client past its follow limit is refused the extra chunks
+and stays (`server/tests/world.rs`'s past-its-limit scenario). `Sim::tell` ranks with the seat's box instead of
+`world.interest`. `world.interest` goes from server content (`core/src/content/server.rs`,
+`content/local/server.ts`), since a second statement of how far a player sees would disagree with the first.
+`Interest` stays sized by the actor capacity (`server/src/sim.rs`, `Interest::new(content.capacity.actors)`), so no
+pool changes with the view (D-PSG42SGCEEZ762OS).
+
+**Scripted clients.** The test support's clients join before they begin a world: `ScriptedClient` holds its content
+and calls the core's join (`server/tests/support/mod.rs#ScriptedClient::start_as`), and `begin_world` takes the spec
+only after. So each scripted client is given its session view distance when it is started, and its `Join` carries
+exactly that, before admission: the crowd's short seats `CROWD_VIEW_M` (40×24), the full-view seats and the viewer
+the content's, and every seat that never begins a world (the players trial's seats, a replacement after a leave) the
+view it declares, as the server tells it by that and not by what it draws. A seat's later `begin_world` takes the same
+view, held by an assertion in the support, so the told interest and the followed chunks cannot disagree. The
+layouts read the declared views, clamped to the server's as the server clamps them: the R128 spread horde stands
+over the full-view seats' interest (`server/tests/support/world.rs`, `Layout::Spread`, which read
+`world.interest`), and the circle of players in `server/tests/world.rs` that must see one another is sized by its
+seats' declared view.
+
+**What it moves.**
+- The told byte ceiling holds: each client is told at most `told.bytes_per_tick` (1,536 B) a tick whatever its
+  interest (D-PLHL4VJV6T22U665, `server/src/told.rs#plan`). Only the ceiling is invariant: told packs records and
+  parts of varying size, so a tick that left bytes unused under today's interest can fill them with the added
+  candidates, and a larger box ranks, tells, leaves untold or sheds more each tick. What the wire carries is judged by
+  the busiest downlink of the measured run, not assumed.
+- The server ranks more actors per client: `rank` already scans every actor each tick per client, so the added cost
+  is the sort and the admission over more candidates. At the measured 128×48 the box grows on the ground from 96 to
+  128 m each way, about 1.8 times the area. A player at 64×48 is told within less than today's 96 m.
+- The crowd's phases at its short view (40×24) are now told within it.
+- D-JVZKFAZKHJMQBQBJ's activity tiers, which do not exist in code yet, will follow each session's interest.
+
+**Tests.**
+- `core/src/protocol.rs`: `Join`'s round trip with the view distance, and its bound named by value.
+- `server/src/sim.rs` or `server/src/session.rs`'s module tests: a `Join` past the server's view distance is
+  clamped; the seat's box is what `tell` ranks with.
+- The world scenario: the server keeps the short crowd's seats at 40×24, read through its per-seat view distance as
+  the support reads the server's other stats.
+- The horde scenario (`server/tests/horde.rs`): its two players at the spawn keep their proof as it is, both told the
+  identical complete horde. A new phase on the same server follows it: the two players stand with different declared
+  views, and one zombie, placed by the test between the two reaches and held there, is told to the farther-seeing
+  player and not to the other. No new server is started.
+
+**Measurement.** `mise run deploy <unit> scenario-world` on the reference machine, the smallest existing run that
+answers it: `world.tick`, the R128 phases' busiest downlink and their untold and shed counts at the measured view's
+interest, beside the last main-line runs, recorded apart: the downlinks, the sending policy's untold and shed, and
+R128's concentrated tick, which already breaches its 8 ms and has moved to the horde milestone's scale-gate slice 5
+(B-IZCKTFB64LTVZQRD). The told phases' baselines move once with the interest. The anchor stays where it is: a run
+outside any budget cannot be pinned (`tools/harness/src/scenarios/store.rs#pin`), and while R128's tick breaches no
+run of this task is eligible, so the anchor moves only when an eligible main-line run exists, the lead's call then.
+Slice told's gate closes on today's interest, at its next due `scenario-world` run, as its records require; task 3's
+measured scenario comes before task 6, which measures the new interest by itself.
+
 ## Alternatives considered
 
 - **Size every session for the largest view distance allowed,** so that every pick is taken at once. The owner ruled
@@ -597,11 +804,25 @@ is the script's, so all of it is moddable.
 The owner's calls are settled (sheet view-and-join, 2026-12-18): a longer pick rejoins; the memory budget is the
 larger of 2 GiB and 1/8 of system memory; the base set's server sees the largest offer; the offers are 64×48, 96×64,
 128×96 (the default), 160×96 and 184×96. The rejoin's caveat, that it be revised if unfeasible, is met: the rejoin
-needs no wire, server or protocol change, and its client work fits within task 5 (task 5, "The rejoin").
+needs no wire, server or protocol change, and its client work fits within task 5 (task 5, "The rejoin"). The later
+calls on the same sheet are settled too: the default ships at 128×96 and the reference machine measures at 128×48 as
+host configuration; the join budget judges the first join at the configured view only; the interest follows each
+session's view distance (Approach).
 
 For the lead to record on main: D-CBCY4M2MH23FPM7A's memory share as 1/8, with its consequence on the reference
-machine, 4 GiB there where it said 2 GiB, as the owner meant (2026-12-18); D-KFVSEX4SLQPSYIIH's amendment (the C
-API's look states only the chunk).
+machine, 4 GiB there where it said 2 GiB, as the owner meant (2026-12-18), and its view distance and join lines
+(Approach); D-KFVSEX4SLQPSYIIH's amendment (the C API's look states only the chunk); a note on D-JVZKFAZKHJMQBQBJ
+that interest is the session's view distance; a note in slice told's records that `world.interest` goes with task 6,
+which merges after told's gate has closed on today's interest; a backlog item, performance work, to measure a seat's
+release on a 184×96 server (Task 4, Performance surface);
+the slice's criterion and B-B7RWPX6ZUJP6KEZQ already name 128×96, so neither changes.
+
+"The settings it used before (128×48)" is read as the base set's one view statement as it was, server, clients,
+coarse steps and fog alike, as the files hold no other (Task 3). Its cost: the shipped server's 184×96 block and its
+seat release are on no reference-machine figure (Task 4, Performance surface).
+
+The standing join budget judges the viewer's join alone in the world scenario (the owner, join-gate; Task 3, "Which
+joins the budget judges").
 
 Risks:
 - A rejoin on a full server can lose the seat in the gap; the visit then fails with the full server's line and Retry,
@@ -611,13 +832,17 @@ Risks:
 - The rejoin's line on the joining screen is a placeholder until the owner words it.
 - 184×96 and 160×96 are outside every frame run; a player who picks them plays unmeasured until a trial rung covers
   them.
-- All figures rest on the default of 128×96 holding task 3's frame run, or the owner's ruling on its miss
-  (B-B7RWPX6ZUJP6KEZQ).
+- The default the owner plays, 128×96, is measured by no standing run: the measured runs judge 128×48. Its frame
+  figures are task 3's runs (`trial-view-128-up-96`, and gpu-terrain at 96 % of its budget on the base visit before
+  the measured tree existed), and its join of 5.7 s is past the budget, which no longer judges it.
+- A deploy path that forgot the selection ships a bundle of the shipped view; its measuring runs are refused on the
+  reference machine (Task 3), so the slip costs a run, not a wrong figure.
 - The digest moves with the announcement and the new decline. Every older build declines the newer one, including the
   owner's client against a demo server built from another commit. That is expected, but the demo and the client must
   be built from the same commit.
-- The server's block grows with its view distance of 184×96, and the clients' sessions with task 3's default, so the
-  base set's memory baselines move, and the first main-line run after it is flagged until it is confirmed.
+- The shipped server's block grows with its view distance of 184×96 and the shipped clients' sessions with task 3's
+  default; the measured runs read the measured tree, so their memory baselines do not move with either, and a move
+  there is a regression to chase.
 - The `no_view_distance_fits` decline's words are a placeholder until the owner words it, with the other declines
   (`content/local/declines.ts`).
 - Whether a smaller choice should let chunks past it go at once, rather than keeping them as hysteresis, depends on

@@ -11,7 +11,9 @@
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
 # takes it without the wait (budget_lock_exclusive); that deploy and bundle-archive bundle the build
 # they made, by the identity it handed
-# them, and that bundle-archive names the set it was asked for or refuses it before building; and that
+# them, deploy's of the measured view's content tree and bundle-archive's of the shipped one, and that a
+# run that measures under a deploy's target is refused from a bundle of the shipped tree (bundle-run.sh),
+# and that bundle-archive names the set it was asked for or refuses it before building; and that
 # deploy holds a run's logs to its stamp by the answer the run wrote into them
 # (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they do not come
 # back whole, keeping what arrived (deploy.sh, run against a stand-in target), that the suite's run
@@ -417,12 +419,13 @@ cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh
 : > "$refusing/measure.env"
 # shellcheck disable=SC2016 # the stand-in expands its own arguments
 printf '%s\n' '#!/usr/bin/env bash' \
-    'if [ "$1" = runs ]; then' \
+    'if [ "$1" = runs ] || [ "$1 $2" = "stamp part" ]; then' \
     '    [ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
     "    CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
     'fi' \
     "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
 chmod +x "$refusing/out/linux/mork-harness"
+printf '%s\n' "name refusing-test" "content reference-machine" > "$refusing/provenance"
 for bundled in frame shot pitch; do
     status=0
     MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_MEASURE_LOCK="$lock" "$refusing/scripts/bundle-run.sh" "$bundled" > "$work/out" 2>&1 || status=$?
@@ -433,6 +436,48 @@ for bundled in frame shot pitch; do
         failed=1
     fi
 done
+# A run that measures on a deploy's target (MORK_DEPLOY_TARGET) is refused from a bundle of any content tree but
+# the measured view's (the shipped one, an unexpected one, an empty or no `content` line), before anything else is told or waited for, as the reference machine's budgets are judged at the measured
+# view. Not refused for it: a bundle of the measured view's tree, a run that measures nothing, and a run with no
+# deploy target, an archive's on another machine. Those go on to the stand-in's post-check calls, so the stand-in
+# harness is called, and none of them says the tree.
+# tree_refusal <refused|goes on> <what> <the bundle's content line> <MORK_DEPLOY_TARGET> <run>
+tree_refusal() {
+    rm -f "$work/refusing-harness"
+    rm -rf "$refusing/out/run"
+    printf '%s\n' "name refusing-test" > "$refusing/provenance"
+    [ "$3" = ABSENT ] || printf 'content %s\n' "$3" >> "$refusing/provenance"
+    status=0
+    MORK_DISPLAY=:0 MORK_SOFTWARE_RENDER="" MORK_DEPLOY_TARGET="$4" MORK_MEASURE_LOCK="$lock" \
+        "$refusing/scripts/bundle-run.sh" "$5" > "$work/out" 2>&1 || status=$?
+    said=$(grep -c "^bundle-run: .*content tree" "$work/out" || true)
+    case $1 in
+        refused)
+            if ! { [ "$status" -eq 2 ] && [ "$said" -eq 1 ] && [ ! -e "$work/refusing-harness" ] \
+                && [ ! -e "$refusing/out/run" ]; }; then
+                echo "measure-test: $2 was not refused before it began (exit $status):" >&2
+                cat "$work/out" >&2
+                failed=1
+            fi
+            ;;
+        *)
+            if [ "$said" -ne 0 ] || [ ! -e "$work/refusing-harness" ]; then
+                echo "measure-test: $2 was refused for its content tree, or did not go on (exit $status):" >&2
+                cat "$work/out" >&2
+                failed=1
+            fi
+            ;;
+    esac
+}
+tree_refusal refused "a measuring frame from a bundle of the shipped tree on a deploy's target" shipped target frame
+tree_refusal refused "a measuring shot from a bundle of the shipped tree on a deploy's target" shipped target shot
+tree_refusal refused "a measuring frame from a bundle whose provenance names no tree" ABSENT target frame
+tree_refusal refused "a measuring frame from a bundle whose provenance names an empty tree" "" target frame
+tree_refusal refused "a measuring frame from a bundle of a tree other than the measured view's" other-view target frame
+tree_refusal "goes on" "a measuring frame from a bundle of the measured view's tree" reference-machine target frame
+tree_refusal "goes on" "a pitch, which measures nothing, from a bundle of the shipped tree" shipped target pitch
+tree_refusal "goes on" "a measuring frame from a bundle of the shipped tree with no deploy target" shipped "" frame
+rm -f "$work/refusing-harness"
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;
@@ -612,7 +657,7 @@ cp "$here/scripts/deploy.sh" "$here/scripts/bundle-archive.sh" "$here/scripts/en
     "$here/scripts/bundle-run.sh" "$checkout/scripts/"
 cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$template/scripts/"
 : > "$template/measure.env"
-echo "name deploy-test" > "$template/provenance"
+printf '%s\n' "name deploy-test" "content reference-machine" > "$template/provenance"
 # The harness the stand-ins run, chosen as env.sh's `harness` chooses, when they run: the one the suite
 # built, named in MORK_HARNESS, or else through cargo, as a deploy from a checkout runs it.
 # shellcheck disable=SC2016 # the stand-ins expand their own arguments
@@ -636,7 +681,7 @@ echo "name deploy-test" > "$template/provenance"
         'echo build >> "$out/build-calls"' > "$checkout/scripts/build.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
         '[ "$1" = "name deploy-test" ] || { echo "bundle: given <$1>, not the identity the build handed over" >&2; exit 1; }' \
-        'echo "${2:-}" >> "$MORK_OUT/bundle-sets"' \
+        'echo "${2:-}" >> "$MORK_OUT/bundle-sets"' 'echo "${MORK_MEASURED_VIEW:-shipped}" >> "$MORK_OUT/bundle-trees"' \
         'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' \
         > "$checkout/scripts/bundle.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'stdin=keep' \
@@ -706,10 +751,22 @@ archive_run() {
 }
 mkdir -p "$checkout/content/sets"
 : > "$checkout/content/sets/base.content.ts"
-archive_run
+# An archive is of the shipped tree, even when the caller's environment selects a measured view, and a deploy's
+# bundle is of the measured view's: the two are made apart, each from the one selection (env.sh).
+if [ "$(tail -n 1 "$deploying/out/bundle-trees")" != reference-machine ]; then
+    echo "measure-test: deploy.sh did not bundle the measured view's content tree:" >&2
+    cat "$deploying/out/bundle-trees" >&2
+    failed=1
+fi
+MORK_MEASURED_VIEW=reference-machine archive_run
 if [ "$status" -ne 0 ] || [ ! -f "$archive" ] || [ -n "$(tail -n 1 "$deploying/out/bundle-sets")" ]; then
     echo "measure-test: bundle-archive.sh did not archive the bundle of its own build, as the base set's:" >&2
     cat "$work/out" >&2
+    failed=1
+fi
+if [ "$(tail -n 1 "$deploying/out/bundle-trees")" != shipped ]; then
+    echo "measure-test: bundle-archive.sh bundled a content tree other than the shipped one:" >&2
+    cat "$deploying/out/bundle-trees" >&2
     failed=1
 fi
 # A named set, which the checkout holds, is the bundle's default content: its archive is named for it, so

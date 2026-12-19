@@ -1027,11 +1027,22 @@ fn crowd() {
 
 /// The viewer (`support::world`): one client at the client's own view distance joins to playable,
 /// walks six chunks in a straight line, and draws an edit within a few frames of its arrival. The
-/// tick budget holds over the whole run.
+/// tick budget holds over the whole run. Where the suite selects the measured view, 128 m by 48 m with
+/// coarse steps from 48 and 96 m (`content/measured/reference-machine.ts`), the viewer follows 16 by 6 chunks with
+/// steps from 6 and 12, which its pinned target is of and a shipped default of another size must not move; a run
+/// that selects none, an archive's, reads the shipped view and pins nothing.
 #[test]
 fn viewer() {
     let server = world::start_world_server();
     let (mut checks, mut viewer) = (Checks::default(), Viewer::start());
+    let (.., view_distance) = viewer.view;
+    if mork_test_support::content::measured_view().as_deref() == Some("reference-machine") {
+        assert_eq!(
+            view_distance,
+            MorkViewDistance { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] },
+            "the suite runs the measured view (scripts/test.sh selects it)"
+        );
+    }
     phase("join", || viewer.join(&server));
     phase("walk", || viewer.walk(&server, &mut checks, || {}));
     phase("edit_drawn", || viewer.edit_drawn(&server, &mut checks));

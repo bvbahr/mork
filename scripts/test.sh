@@ -32,10 +32,16 @@
 #   steps by more than a budget could tell from growth, and one that trips on that blocks merges
 #   without saying anything about the suite. The pinned suite tests are held each to their own
 #   target (.config/test-targets.txt).
+# The suite runs on the measured view, 128 m by 48 m, as the reference machine does, so that the tests
+# pinned to its workload (`world::viewer` against .config/test-targets.txt) keep it whatever the shipped
+# default is. It is selected here, and every reader of compiled content follows (env.sh's content_root,
+# test-support's `compiled`, the harness's layout). The shipped tree is compiled and validated beside
+# it below, so its default is covered too.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
+select_content_tree "$reference_view"
 cd "$here"
 
 die() { echo "test: $*" >&2; exit 2; }
@@ -66,8 +72,10 @@ elif [ -n "$measure_lock" ]; then
     esac
 fi
 
-# The actor fixtures compile the content first (content.sh), the suite's one compile, which every
-# later step reads.
+# The shipped tree, compiled and validated, which no step of the suite reads.
+prepare "shipped content" env -u MORK_MEASURED_VIEW scripts/content.sh
+# The actor fixtures compile the measured tree first (content.sh), the suite's one compile of what its
+# steps read.
 prepare "content and actor fixtures" scripts/fixtures.sh
 # The tests read the unpacked release (the dolls', the C API's), which fixtures.sh unpacks only when
 # it makes a set.

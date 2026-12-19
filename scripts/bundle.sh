@@ -8,8 +8,12 @@
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
 # out/ (bundle-run.sh points MORK_OUT there). A machine with a shell and a GPU driver can run it;
 # it needs no toolchain.
-# `provenance` is the identity the build recorded (`harness stamp`) and the binaries' checksums; the
-# stamps of the bundle's runs take the identity from the same file.
+# `provenance` is the identity the build recorded (`harness stamp`), the content tree the bundle's
+# content was compiled from (`content`: shipped, or the name of a measured view, as the caller selected
+# it, env.sh's select_content_tree) and the binaries' checksums; the stamps of the bundle's runs take the
+# identity from the same file. The tree is the caller's explicit choice: deploy.sh selects the measured
+# view for the reference machine's runs, and any other bundle is of the shipped tree (bundle-run.sh
+# refuses a run that measures there from a bundle of the shipped one).
 # A bundle offers only runs it can make: it ships every script and every file the linux build made,
 # as a built checkout holds them, not a list kept per run (D-PWALBU6IOERJVPIA).
 set -euo pipefail
@@ -72,6 +76,7 @@ cp "$here/tools/harness/trials.json" "$bundle/tools/harness/"
 harness stamp unmoved "$identity"
 {
     echo "$identity"
+    echo "content $content_tree"
     cd "$bundle"
     sha256sum out/linux/* out/cargo/release/*
 } > "$bundle/provenance"

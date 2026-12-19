@@ -84,7 +84,8 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/predict/builds.rs#BuildReportLine` ↔ `tools/harness/src/report.rs#parse_builds_predicted` and `tools/harness/src/frame_gates.rs#build` (`builds predicted:`) | `capi/src/walk_report.rs#builds_report_line_matches_frames_judge` and `builds_report_line_satisfies_the_build_gate` |
 | `scripts/{test,budget,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,runs,stamp,verdict,wait}.rs` | `scripts/measure-test.sh`; `bundle_run_handles_every_run_in_the_harness_table`; `a_client_and_a_server_built_from_different_code_name_nothing` |
 | `test-support/src/wall.rs#figure_line` (the `figure` lines tests print) ↔ `tools/harness/src/figures.rs#world_figures` | `test-support/src/wall.rs#a_figure_line_is_read_by_the_measured_runs_reader` |
-| `tools/harness/src/layout.rs` ↔ `scripts/{env,deploy,trial}.sh` | `tools/harness/tests/checkout.rs` (`the_harness_layout_agrees_with_env_deploy_and_trial`) |
+| `tools/harness/src/layout.rs` ↔ `scripts/{env,deploy,trial}.sh` | `tools/harness/tests/checkout.rs` (`the_harness_layout_agrees_with_env_deploy_and_trial`, which covers the shipped and the measured content tree) |
+| `scripts/{env,test,deploy,bundle,bundle-archive,bundle-run}.sh` ↔ `test-support/src/content.rs#root`, `tools/content` (the measured view's tree) | `tools/content/tests/measured.rs`; `scripts/measure-test.sh` (a deploy's bundle is of the measured tree, an archive's of the shipped one, and a measuring run from a shipped one under a deploy is refused); `mork-server::world viewer` (the suite runs the measured view) |
 
 ## The core's C API is a contract
 

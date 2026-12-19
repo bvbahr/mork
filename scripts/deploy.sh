@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a measurement or check on the reference machine from a bundle built here, on the build host:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
-# Builds, ships the bundle to a folder named after the unit, the bundle's name (`harness stamp`) and the
+# Builds, ships the bundle, of the measured view's content tree (content/measured, `reference_view` in
+# env.sh), to a folder named after the unit, the bundle's name (`harness stamp`) and the
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that logs that
@@ -132,7 +133,8 @@ began=$(date +%s)
 handed=$(mktemp)
 "$here/scripts/build.sh" linux --bundle "$handed"
 built=$(cat "$handed")
-bundle=$("$here/scripts/bundle.sh" "$built")
+# Of the measured view's tree, which the reference machine's budgets are judged at, not the shipped one.
+bundle=$(MORK_MEASURED_VIEW=$reference_view "$here/scripts/bundle.sh" "$built")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(harness stamp part "$bundle/provenance" name)

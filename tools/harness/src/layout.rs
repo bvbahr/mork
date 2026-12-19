@@ -56,6 +56,9 @@ pub struct Layout {
     pub out: PathBuf,
     pub cargo: PathBuf,
     pub run_dir: PathBuf,
+    /// The measured view whose content tree the run reads (`MORK_MEASURED_VIEW`, env.sh's `content_root`);
+    /// none for the shipped tree.
+    pub measured_view: Option<String>,
 }
 
 fn require_env(name: &str) -> Result<PathBuf, String> {
@@ -72,6 +75,7 @@ impl Layout {
             out: require_env("MORK_OUT")?,
             cargo: require_env("CARGO_TARGET_DIR")?,
             run_dir: require_env("MORK_RUN_DIR")?,
+            measured_view: std::env::var("MORK_MEASURED_VIEW").ok().filter(|view| !view.is_empty()),
         })
     }
 
@@ -136,7 +140,10 @@ impl Layout {
     }
 
     pub fn content_root(&self) -> PathBuf {
-        self.out.join("content")
+        match &self.measured_view {
+            Some(view) => self.out.join(format!("content-{view}")),
+            None => self.out.join("content"),
+        }
     }
 
     pub fn content_dir(&self, set: &str) -> Result<PathBuf, String> {
