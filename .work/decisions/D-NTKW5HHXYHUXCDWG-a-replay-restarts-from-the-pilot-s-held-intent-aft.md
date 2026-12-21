@@ -30,5 +30,7 @@ A replay starts from the server's post-step state of the own actor and steps the
 - The eight bytes this costs ride part zero's header alone, once a tick, where per actor they would cost every part's capacity and the told budget.
 
 ## Consequences
+- A key held to grab is held intent and goes on through ticks without an input; the grab it fires is not, and acts on its own input's tick only (D-OEGZ4WQCFBBA256A). What a stall dropped is told in the header too, so that the replay drops the same.
+- The header also carries the own body's exact place and speed since slice/ladder. A replay from the grid's rounded place disagreed with the server where a climb decides its stops.
 - Part zero's capacity is what its header leaves; since the told wire (D-PLHL4VJV6T22U665) a later field is judged against the current protocol bounds (L-LV4XWVD3MPHJB3NI), not a single datagram's floor, and a field more in the header costs part zero alone.
 - A session that has used every generation ends rather than reusing one.
