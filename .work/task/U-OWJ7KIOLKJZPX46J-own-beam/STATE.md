@@ -22,8 +22,9 @@ In: the hand, look and place the player's own carried light is drawn by, on the 
 Out: what others see, what zombies judge, the protocol, `core/src/predict`, the shaders, a kit that changes in play, and the item shown in a hand.
 
 ## Context & constraints
-- The picture may be brighter than the sim, never darker (D-DN5S2O3ILYK6OQWP).
+- The picture may be brighter than the sim, never darker (D-DN5S2O3ILYK6OQWP). This unit reads that at the tick an input is for, not at the same instant, which narrows the decision and is the owner's to accept.
 - The shown pose, its fallback and its bounds are the walk's prediction (D-HAFDQYA55JPRKLSW); this unit follows them and adds none.
+- A restored character's kit may differ from the spawn kit, and the wire tells only the item in the hand.
 - `task/ramp-modes` is being built and changes `capi/src/state.rs` and `core/src/replica.rs` as well.
 
 ### Origin
@@ -42,12 +43,12 @@ On the impaired server the owner found looking and walking good, "other than the
 - Reads: capi/src/remotes.rs `show_own`, core/src/predict.rs, client/src/carried.c, client/src/beams.c, D-TKTNTXRXZDPJEZTA (how a hand choice travels).
 
 ## Next
-DESIGN.md is ready for its review. No code before it; then the four commits of its order of work.
+DESIGN.md answers its first review and waits for the check of those fixes. Then parts 1 to 3 of its order of work may start; part 4, and part 5 after it, wait for the owner's answer on a light put away.
 
 ## Evidence
 - The delay, by a throwaway probe on the impaired link's settings, 2026-12-22: the table in DESIGN.md. The probe is not kept; the scenario phase in the design replaces it.
 
 ## Harvest
-- [ ] decision: the own carried light is drawn from the shown pose, the frame's look and the chosen hand; a glow put away stays until the server puts it away; replaces the own-light point of D-HAFDQYA55JPRKLSW, once the owner has judged it
+- [ ] decision: the own carried light is drawn from the shown pose, the frame's look and the newest hand chosen, a pure time shift; replaces the own-light point of D-HAFDQYA55JPRKLSW and narrows D-DN5S2O3ILYK6OQWP to the tick an input is for, once the owner has answered and judged it
 - [ ] learning: on the 100 ms, 2 % link the own light trailed the look by 149 ms and the switch by 168 ms, against 36 and 56 on loopback; at half a turn a second that is a whole half angle of the beam
-- [ ] backlog: the unit that lets a kit change in play tells the kit on the wire, as the own light reads slots from the spawn kit
+- [ ] backlog: the unit that lets a kit change in play tells the kit on the wire, as the own light starts from the spawn kit and learns a slot only from an answered choice

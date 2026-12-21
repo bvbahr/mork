@@ -1,108 +1,138 @@
 # Design
 
 ## Problem
-The view and the walk are shown ahead of the server's word; the player's own light is not. `light_told` (`capi/src/state.rs`) makes every light from the actors' word, the own among them: which item is in the hand, where the eye is and where it looks. So everything about the own light is one lead plus the wait for an attempt behind the player.
+The view and the walk are shown ahead of the server's word; the player's own light is not. `light_told` (`capi/src/state.rs`) makes every light from the actors' word, the own among them, so its hand, look and place all trail by the link.
 
-Measured with a throwaway probe: a scripted client at 60 frames a second against a real server, over loopback and over the owner's link (50 ms and 2 % loss each way; the core reported 104 ms round trip and a lead of 4 ticks). Written down first: the link is not the cause if the two differ by less than 70 ms, or if the impaired switch falls outside 100 to 250 ms. The machine was loaded, so the milliseconds judge no budget; the ticks and the difference carry the claim.
+Measured with a throwaway probe: a scripted client at 60 frames a second against a real server, over loopback and over the owner's link (50 ms and 2 % loss each way; 104 ms round trip, lead 4 ticks). The machine was loaded, so the milliseconds judge no budget.
 
 | Part | Loopback, median (p90) | Impaired, median (p90, most) |
 | --- | --- | --- |
 | Switch, key to the server's word | 34 ms (51), 1 tick | 138 ms (169, 288), 4 ticks |
-| of which key to input sent | 0 ms (17) | 0 ms (17, 86) |
 | Flashlight, key to drawn | 56 ms (67) | 168 ms (186, 305) |
 | Glowstick, key to drawn | 51 ms (68) | 153 ms (172, 268) |
 | Beam behind the look, turning steadily | 36 ms (51) | 149 ms (189, 289) |
-| Beam's eye behind the shown eye, walking at the test set's pace | 0.17 m | 0.67 m (0.67, 0.83) |
+| Beam's eye behind the shown eye, walking | 0.17 m | 0.67 m (0.67, 0.83) |
 | Glow's centre from the shown eye, walking | 0.18 m (0.35) | 0.61 m (0.83, 0.94) |
 
-- **The link is the cause of all four**, and adds about 100 to 115 ms to each. What it does not add is the box or grid job, about two frames, and the wait for the next tick heard.
-- **The trailing beam is the worse of the two things the owner may have meant.** At half a turn a second the beam is 27 degrees behind, and its half angle is 30: the middle of the view is at the cone's edge. The switch happens once a press; this happens at every turn. We need not know which he meant, as one change answers both.
+The link adds 100 to 115 ms to each delay. At half a turn a second the beam is 27 degrees behind, and its half angle is 30, so the trailing beam likely shows more than the switch. One change answers both.
 
 ## Approach
-**Recommended: the own light is made from what the player is shown.** The hand is the one chosen, the look the frame's own, the place the shown pose. All of it lives in the C API crate with one new call in the replica. No protocol, C API, shader or client change.
+**The own light is a pure time shift, like the walk**: the newest hand chosen, the frame's look and the shown place, with nothing kept from the server's older word. It lives in the C API crate, with one new call in the replica. The protocol, the C calls, the shaders and the client's code stay as they are.
 
-### What is predicted
-- **The look** is the one given to `walk`, taken every frame, also a frame that sends nothing. The core already gets it at the frame's rate, so the beam turns in the frame the view does. Taking it only with a sent input would leave it stepping at the tick's rate.
-- **The place** is `view.player.position`, whatever put it there: a replay, or the server's pose when the replay gives up. It has no rule of its own, so light and camera cannot part.
-- **The hand** is the newest slot offered to `walk`, read through the content's spawn kit, which both peers hold. It shows from the first frame it is offered. An offer not sent shows only while it is repeated, as the C walk repeats it until it goes; a sent one is kept with its input's sequence number.
+### What the light is made of
+- **Look**: the one given to `walk`, taken every frame, also a frame that sends nothing.
+- **Place**: the pose last given to `show`, whichever of the replay or its fallback made it.
+- **Hand**: the newest slot offered to `walk`, read through the kit below. An offer not sent shows only while it is repeated, as the C walk repeats it. A sent one is kept with its input's number.
 
-A new file, `capi/src/own_light.rs`, holds these three and says what the own actor is lit as. `walk` tells it to the replica before it returns, sent or skipped. `light_told` uses it in place of the own actor's word: **a word that put the server's pose back for one pump would ask for a box at the wrong voxel and make the light jump every tick**. The replica's new call moves only the own actor's slot, and does nothing if that actor holds none. Because a `walk` can now change what the frame draws, it refreshes the view's settled word as the pump does.
+Before a `walk` or a `show`, while barred, and with no world held, each part is the server's, as today. A new placement, session or world forgets all three. `send_input` predicts no light.
 
-Until a `walk` has been called, while barred, and with no world held, the own light is the server's word as today. An input sent by an explicit stamp (`send_input`) predicts no light either.
+### When it is told to the replica
+`capi/src/own_light.rs` keeps the three parts. It never reads `view.player.position`: `hear_actor` puts the header's pose there for part of the pump, and a box asked for from that pose is at the wrong voxel.
 
-### Taking a choice back
-A sent choice ends when:
+1. **While events are heard**, the own word and refusals settle the hand. The place stays the last one shown.
+2. **`light_told`**, when the told set has changed, takes the own actor's light from `own_light.rs`, never from its wire state. `advance` then asks for jobs from the last shown place.
+3. **After `show_own_word`**, the own slot is refreshed in every pump. This is outside the told set's version gate, as a refusal, an acknowledgement or a fallback can come with no changed actor.
+4. **Before `walk` returns**, sent, skipped or full, the own slot is refreshed again.
 
-- the own word says an input at or past its own was applied: the server's hand is then the answer, whatever it is
-- the refused input is that very one
-- the placement changes, the session starts afresh or the world ends
+`show` is called only within steps 3 and 4, so no pose is published without its light. A refresh that changes nothing costs a comparison. The view's settled word is taken after each refresh.
 
-Until then a word with the old hand changes nothing, so there is no flicker. A newer refusal does not say what became of an older choice, so that one waits for the next input applied. A refused choice is seen for about one round trip and then goes out once. A newer choice replaces an older one; only the newest is kept.
+**The replica's call** changes the own actor's slot alone, and does nothing if that actor holds none. Before it returns it merges the carried grids again if one was withdrawn (`merge_lights`, which returns at once when nothing changed). Without that, another player's light that the own grid was drawing would vanish for a frame. The slots and beams are therefore borrowed until the next pump *or walk*; the window reads them after both, and their docs must say so.
 
-### What stays the server's
-- **Everything others see and everything the sim judges.** The input sent is byte for byte today's. Zombies judge the light on the body from the server's hand, place and look.
-- **`view.player.wielded`** stays the server's word, as its doc says.
-- **A point light being put away stays lit until the server has put it away.** The glow drawn is the brighter of the server's hand's and the chosen one's; the beam is the chosen one's alone. For that round trip a zombie still sees the glow on the player, and D-DN5S2O3ILYK6OQWP forbids a picture darker than the sim, or hiding becomes a lie. So from glowstick to flashlight the beam is there at once, and the glow fades from the picture when it does from the game.
+### When a choice ends
+Only the newest choice is kept. It ends, and the server's hand is shown, at the first of these:
 
-What the player sees that a zombie does not yet: the new light, and the light a step ahead. Both err toward a picture brighter than the game, the safe side. A beam points away from its carrier, so putting it away early hides nothing about the player's own body.
+- **Answered**: a committed own header says an input at or past it was applied.
+- **Refused**: a committed own header names it in `refused_seq`, or a `BuildOutcome::Refused` span covers it. A span holds only refused inputs, as an accepted one closes it. Every header of the pump is read, not the last alone.
 
-### D-HAFDQYA55JPRKLSW's reason
-It held that a predicted light would light terrain the server has not yet put the player near. True, and since then the camera stands there too. What a predicted light can show beyond the server's word is bounded:
+A stall is no refusal: the hand waits with the input. A later refusal proves nothing about an earlier choice. **What stays uncertain** is a choice refused without a build whose number a later refusal overwrote before a word arrived. It stays shown until an input at or past it is applied, or the placement or session ends. That has no bound in time if every later input is refused too.
 
-- **No new knowledge reaches the client.** Light falls only on chunks the server already sent, and other actors are told whether lit or not. The light sends nothing and has no effect in the sim.
-- **The distance is the shown pose's.** At most the actor's highest speed times how far the replay runs ahead: 0.67 m measured here, 2.5 m walking at the most lead the server takes (15 ticks), and the replay gives up at 30 ticks past the last word, 5 m. Flight doubles these, and flight through blocks doubles them again.
-- **What is wrong is wrong only by the correction**, not by the lead. The probe saw 7 corrections in 1,370 words, 0.18 m at the most. The light goes back in the frame the camera does.
+### The kit
+The held content keeps the spawn kit beside the items' lights, in the measured content block. A session starts its own copy from it, and **each answered choice writes the hand the server told into the slot chosen**. A restored character whose kit differs is then wrong for one round trip per slot, once a session. If the uncertain refusal above is taken for an answer, that slot is wrong once more and then right. Stopping the prediction on a mismatch instead would let one such refusal bring the delay back for the session.
 
-The decision's other half, that nobody had asked for more, ended with the owner's comment.
+### Quick switching
+Flashlight, glowstick, flashlight, each in its own input: the picture shows the three in the order pressed. The server holds the same three at the ticks they were stamped for. Its word of the glowstick arrives while the second flashlight is still unanswered and changes nothing, so there is no flicker.
 
-### Cost
-| What moves | When | Against today |
-| --- | --- | --- |
-| The own actor's pose, a few numbers | each frame | new; no job, no allocation |
-| Beam pose | each frame | the uniforms are already sent every frame |
-| Beam box, 75 kB, one job | each voxel the eye enters | the same number, asked for a round trip earlier |
-| Glow grid, 28 kB, one job | each voxel the eye or body enters | the same number, as above |
-| Terrain draw | each frame | the same light and the same walk |
+Two cases are not an exact shift, and neither flickers. Late inputs may fold, so the server never holds the glowstick the picture showed. A key replaced before its input was sent shows for a frame or two and never reaches the server.
 
-A correction can cost one box and one grid more. In a switch from glow to beam the terrain draws both for a round trip: a grid over the view costs about 2 ms (L-QT67UVKE6JXLTGUE) and the own beam 2.2 to 2.4 ms (L-PHS43FAQOWGSQ7D2). That is a few frames a press, and no budget run presses keys. The budgets this could move are `pump`, `actors-script` and `terrain-upload` (3 ms each) and `gpu-terrain` (7 ms). `frame-walk` (a walking glowstick) and `frame-beam` (a standing flashlight) on the measuring host, against main, settle it; more is not needed.
+## What the player sees that the sim does not yet
+Others see, and zombies judge, only the server's word; the input sent is byte for byte today's, and `view.player.wielded` stays the server's.
 
-### Tests
+D-DN5S2O3ILYK6OQWP says the picture is never darker than the sim, or hiding becomes a lie. **Here that is owed between the picture and the sim at the tick the input is for, not at the same instant.** The shown walk already lives so: a player shown stepping into shadow is still judged in the light for the lead.
+
+The cost is real. Looking down with the flashlight lights the player's own legs, in the picture and in the sim. Look up, or put it away, and the legs go dark at once, while a zombie may still judge them lit until the input applies. The probe's 138 ms (169, 288) from key to word is a ceiling on that for the links it saw, as the word's way back is in it; a late or refused input takes longer. A sighting made in that time stands. A glow moved ahead leaves its old place dark in the same way, 0.67 m behind here.
+
+The never-darker check judges the picture against the sim's rules for the light *shown*. It stays green and does not measure this shift.
+
+### The owner's question
+**When you put a light away on a slow link, should it go dark on your screen at once?**
+
+- **Recommended: at once.** Everything of your own answers together. For about a seventh of a second on the 100 ms link a zombie can still see you by a light you no longer see, such as the flashlight you were pointing at your feet.
+- **Rival: it stays until the server has put it away.** The screen does not call you hidden before you are, as far as switching goes. Pressing 2 brings the beam at once, but the glow lingers for that time, and both are drawn meanwhile. Turning and walking still shift.
+
+Turning and walking ahead are in both, as a beam that follows the view cannot also stay where the server has it. Only leaving the light as it is keeps the old rule whole.
+
+**If the rival is chosen**, only the Hand part changes. It keeps every sent choice not yet ended, not the newest alone, and draws the brightest point light among them and the server's hand, and the newest cone. Its test and the scenario's put-away step turn round.
+
+## D-HAFDQYA55JPRKLSW's reason
+It held that a predicted light would light terrain the server has not yet put the player near. That is so, and **wherever the camera stands, the light does too: its distance from the server's word is bounded by the walk's prediction alone**, with no bound of its own.
+
+- **Measured** on this link: 0.67 m walking. The corrections, which are what was wrong rather than early, were 7 in 1,370 words, 0.18 m at most.
+- **Usual**: the lead grows with the round trip up to the server's allowance, 15 ticks as shipped. Walking level at 5 m/s that is 2.5 m; flight and falls go further.
+- **Hard limit**: a replay ends when its target is more than `REPLAY_RING_TICKS` past the newest own word. That is 512 ticks, 17 s at 30 Hz, twice the 256 that `MAX_INPUT_LEAD_TICKS` lets any content allow. A refusal or a chunk not held ends it sooner, but neither is certain to. So if ticks arrive and own words do not, player and light can be shown far from the server's word.
+
+What the light can reveal does not grow with that distance. It falls only on chunks the server has sent, other actors are told whether lit or not, and it has no effect in the sim.
+
+## Cost
+New each pump and walk: the own pose, a few numbers. A walk that withdraws the glow also merges grids again, work that moves from `pump` to `actors-script`. The beam's box (75 kB) and the glow's grid (28 kB) are asked for by what they are today, a voxel entered or a chunk changed, only earlier; a correction or a step back can ask for one more of each. The terrain draws the same light.
+
+`frame-walk` (a walking glowstick) and `frame-beam` (a standing flashlight), on the reference machine against main, judge it.
+
+## Tests
 | Name | Place | What breaks it |
 | --- | --- | --- |
-| `the_own_light_told_alone_moves_its_own_slot_and_no_other` | `core/src/replica.rs`, beside the beam tests | telling it takes a slot, moves another's, or lights another incarnation |
-| `a_choice_shows_until_the_server_answers_its_input` | `capi/src/own_light.rs` | an older word ending it, an applied one not ending it, its own refusal not ending it, a later refusal ending it |
-| `an_offer_not_sent_shows_only_while_it_is_repeated` | same | a choice nobody sent left lit |
-| `a_glow_put_away_stays_until_the_server_puts_it_away` | same | a picture darker than the sim |
-| `the_own_beam_turns_in_a_frame_that_sends_nothing` | `capi/src/state.rs` | the look taken only with a sent input |
-| `a_word_heard_leaves_the_own_light_where_the_player_is_shown` | same | `light_told` using the server's pose or look for the own actor; also asserts no box is asked for |
-| `a_replay_that_gives_up_takes_the_own_light_back_with_the_player` | same | a light with a place of its own |
-| `a_new_placement_takes_the_look_and_the_hand_from_the_server` | same | a choice or a look carried across a reset |
-| `another_players_light_is_the_servers_word` | same | the prediction reaching past the own actor |
-| `the_own_light_answers_without_the_servers_word`, a phase | the impaired walk scenario in `server/tests/scenarios/walk.rs` | any part still waiting for the link |
+| `the_own_light_told_alone_moves_its_own_slot_and_no_other` | `core/src/replica.rs` | taking a slot, moving another's, lighting another incarnation |
+| `a_merged_leader_put_away_leaves_the_others_drawn` | same | no merge before the call returns |
+| `a_merged_member_put_away_leaves_the_leaders_grid` | same | a stale merged grid |
+| `the_own_beam_turns_in_a_walk_that_sends_nothing` | `capi/src/state.rs` | the look taken only with a sent input |
+| `a_word_heard_asks_for_no_box_at_the_servers_place` | same | the header's pose or the wire state used mid-pump |
+| `a_refusal_with_no_actor_word_takes_the_own_light_back_in_that_pump` | same | a refresh behind the version gate, or only in `walk` |
+| `the_word_of_the_tick_shown_changes_nothing` | same | anything but a pure shift |
+| `a_new_placement_forgets_the_look_the_place_and_the_hand` | same | a part carried across a reset |
+| `another_players_light_is_the_servers_word` | same | prediction past the own actor |
+| `a_choice_ends_by_its_answer_or_its_own_refusal` | `capi/src/own_light.rs` | an older word or a later refusal ending it; a refusal span or an earlier header of the pump missed; a stall taken for a refusal |
+| `an_offer_not_sent_shows_only_while_it_is_repeated` | same | an unsent choice left lit |
+| `an_answer_teaches_the_slot_what_it_holds` | same | a restored character wrong twice |
+| `a_light_put_away_is_dark_at_once_and_older_words_do_not_bring_it_back` | same | flicker in flashlight, glowstick, flashlight, on separate ticks and folded. **Waits for the owner** |
 
-The phase stops hearing actors (`ignore_actors`, which that file uses already), chooses the flashlight and turns. The beam must show, along the look, while the server's hand in the view is still the old one. It then hears actors again and must settle on the server's hand. So it judges order, not time, and holds on a loaded host. It needs no new server.
+**The scenario phase**, `the_own_light_answers_without_the_servers_word`, joins the impaired walk scenario in `server/tests/scenarios/walk.rs`. The support client gets a public way to `play_controls` with a hand. With actors ignored throughout, so the told hand and place stay the old ones:
 
-The `glow-beam-own` check run already holds the own beam's picture to the sim's walk, and must stay green.
+1. Offer the flashlight until it is sent, and keep its number. The own beam is published.
+2. Walk again at once with another look. The outcome is skipped, and the beam has the new look with no pump between.
+3. Walk until the shown eye is in another voxel, then stand. The published beam's eye is the shown eye, and its box is centred there.
+4. Offer the candle, not the glowstick the player spawned with. Its grid is published around the shown eye, by its own level, and the beam is gone.
+5. Hear actors again. An own word covers the candle's number, its hand is the candle, and the light settles as shown.
 
-**The owner judges it** on the impaired demo server with a client given the same 50 ms and 2 %: press 1 and 2 standing still, flick the view with the flashlight, walk past a corner with it, then with the glowstick. The question to put: does the light keep up, and does the glow that stays a moment after pressing 2 bother him.
+It judges order and place, never time. The `glow-beam-own` check run stays green.
 
-### Order of work
-1. **Replica**: the call that tells the own light alone, with its test. Nothing uses it yet.
-2. **Place and look**: `own_light.rs`, `walk` and `light_told`, their tests. The beam now follows the view.
-3. **Hand**: the choice, its end and the brighter-glow rule, their tests.
-4. **The scenario phase**, and the docs that say the own light is the server's: the module doc of `core/src/replica/beams.rs`, `LitActor`, `light_told`.
+**The owner judges it** on the impaired demo server with a client given the same link: press 1 and 2, flick the view, walk past a corner, look at the feet and put the light away.
 
-Then `glow-beam-own`, the two frame runs, and the owner. `task/ramp-modes` changes `capi/src/state.rs` and `core/src/replica.rs` too, in chunk and test code away from these functions. Both units touch no function in common today; whichever merges second rebases. This unit edits nothing under `core/src/predict` or in `core/src/protocol.rs`.
+## Order of work
+Each part is a commit that builds and passes.
+
+1. **Replica**: the call, its merging and its three tests.
+2. **Look and place**: `own_light.rs`, the pump's order, the borrow docs, their tests. The beam now follows the view.
+3. **Kit**: the spawn kit in the held content.
+4. **Hand**: the choice, its end and the learned slots. *Waits for the owner's answer.*
+5. **Scenario**, and the docs that call the own light the server's (`core/src/replica/beams.rs`, `LitActor`, `light_told`). *After 4.*
+
+Parts 1 to 3 are the same under both answers. `task/ramp-modes` also changes `capi/src/state.rs` and `core/src/replica.rs`, in chunk and test code away from these functions; whichever merges second rebases. Nothing under `core/src/predict` or in `core/src/protocol.rs` changes.
 
 ## Alternatives considered
-- **Turn the look alone, in the C client.** The smallest change: overwrite the beam's look before the uniforms are sent. It leaves the switch at 168 ms. The never-darker check judges the core's look, so it would then judge a beam that was not drawn.
-- **Hand and look, the light left at the server's place.** This answers the complaint as worded and is the real rival. It keeps the decision as written, but saves only one field: the same file, call and tests are needed. In exchange the beam starts 0.67 m behind the eye, so a player walking past a corner sees shadows on walls in plain view. With the look now exact, that is what would show next.
-- **Switch the glow off at once.** Snappier, and a round trip in which the player looks hidden and is not.
-- **Tell the kit on the wire.** Needed once a kit can change in play. Today every character's kit is the spawn kit, so it would be protocol for nothing.
-- **Shorten the lead.** The delay is the link's; no lead goes below the round trip.
+- **Turn the look alone, in the C client**: leaves the switch as slow as it is, and the never-darker check would judge a beam that was not drawn.
+- **Hand and look, the place left the server's**: nearly the same code, and the beam starts 0.67 m behind the eye, so corners throw shadows in plain view.
+- **Tell the kit on the wire**: right once a kit can change in play; until then learned slots cost no protocol.
 
 ## Risks & open questions
-- **The spawn kit stands in for the player's.** A character saved under a content with another spawn kit may show the wrong item for a round trip. The unit that lets a kit change must tell the kit and replace this reading.
-- **Walking, the beam's eye still waits for its box** at each new voxel, about two frames. That is today's behaviour and keeps the walk inside its box; at 5 m/s it is under 0.2 m.
-- **On a step up, the eye is lowered smoothly and the beam's eye is not**, as today. Left alone until seen.
-- **For the owner, on the running build**: whether the glow may stay the round trip after it is put away. The recommendation is yes.
+- **The owner's question above.** If he takes neither answer, parts 2 to 5 fall.
+- **Walking, the beam's eye waits for its box** at each new voxel, as today. The probe saw about two frames; that is no guarantee, as a job can wait for chunks, column tops or room in the queue.
+- **On a step up, the eye is lowered smoothly and the beam's eye is not**, as today.
