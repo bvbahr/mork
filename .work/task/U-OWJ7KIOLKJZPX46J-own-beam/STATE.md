@@ -15,14 +15,16 @@ success_criteria:
 # task/own-beam
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+On a slow link the player's own light is the one thing that still waits for the server, so it reads as broken beside a view and a walk that do not.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the hand, look and place the player's own carried light is drawn by, on the player's own screen.
+Out: what others see, what zombies judge, the protocol, `core/src/predict`, the shaders, a kit that changes in play, and the item shown in a hand.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The picture may be brighter than the sim, never darker (D-DN5S2O3ILYK6OQWP).
+- The shown pose, its fallback and its bounds are the walk's prediction (D-HAFDQYA55JPRKLSW); this unit follows them and adds none.
+- `task/ramp-modes` is being built and changes `capi/src/state.rs` and `core/src/replica.rs` as well.
 
 ### Origin
 Promoted from backlog: B-PHRXRN2O2TTOZLF6 Your flashlight answers at once on a slow link
@@ -36,21 +38,16 @@ On the impaired server the owner found looking and walking good, "other than the
 - the owner judges it on the impaired server
 
 ### Notes
-- D-HAFDQYA55JPRKLSW leaves a predicted light as a question for the owner, who has now raised it. That decision's reason stands to be answered in the design: a predicted light must not light ground the server has not put the player near.
+- D-HAFDQYA55JPRKLSW leaves a predicted light as a question for the owner, who has now raised it. DESIGN.md answers that decision's reason.
 - Reads: capi/src/remotes.rs `show_own`, core/src/predict.rs, client/src/carried.c, client/src/beams.c, D-TKTNTXRXZDPJEZTA (how a hand choice travels).
 
-
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+DESIGN.md is ready for its review. No code before it; then the four commits of its order of work.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The delay, by a throwaway probe on the impaired link's settings, 2026-12-22: the table in DESIGN.md. The probe is not kept; the scenario phase in the design replaces it.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: the own carried light is drawn from the shown pose, the frame's look and the chosen hand; a glow put away stays until the server puts it away; replaces the own-light point of D-HAFDQYA55JPRKLSW, once the owner has judged it
+- [ ] learning: on the 100 ms, 2 % link the own light trailed the look by 149 ms and the switch by 168 ms, against 36 and 56 on loopback; at half a turn a second that is a whole half angle of the beam
+- [ ] backlog: the unit that lets a kit change in play tells the kit on the wire, as the own light reads slots from the spawn kit
