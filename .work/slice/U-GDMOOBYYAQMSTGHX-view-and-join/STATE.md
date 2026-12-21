@@ -3,7 +3,7 @@ phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
-  - claude (agent2)
+  - claude
 created: 2026-12-17
 success_criteria:
   - A settings pane in the client changes the view distance, coarse steps and fog while playing, within the server's announced view distance; the choice is kept in the player's folder and survives a restart (B-DEKQMUPFJOOSGY5I)

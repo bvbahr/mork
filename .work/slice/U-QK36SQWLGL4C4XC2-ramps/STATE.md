@@ -3,7 +3,7 @@ phase: execute
 parent: U-PCVPSGR2BQ3ZLP6E
 owner:
   - BR
-  - mork1ag2
+  - claude
 created: 2026-12-15
 success_criteria:
   - A slope forms only where both blocks ease, the ground accepts the raised block's slopes and the shorter run governs; a rise of two or more stays a wall, the residual step where a rise meets a drop is allowed, fine boundaries are crack-free across chunk edges and corners, and the seam to a coarse stepped mesh shows no hole

@@ -3,7 +3,7 @@ phase: execute
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
-  - claude (agent2)
+  - claude
 created: 2026-12-17
 success_criteria:
   - content/local states its view distance once, every number in metres; the server's and client's view distances, the coarse steps and the fog derive from it, and trial's view sets state theirs through the same function

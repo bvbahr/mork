@@ -3,7 +3,7 @@ phase: execute
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
-  - claude (agent2)
+  - claude
 created: 2026-12-17
 success_criteria:
   - '`mise run run` never asks to trust the server its harness started'

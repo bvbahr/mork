@@ -3,7 +3,7 @@ phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
-  - mork1ag2
+  - claude
 created: 2026-12-15
 success_criteria:
   - Natural ground eases its one-block rises into slopes that drawing, movement, rays and sight meet as one surface, and a player can set a block's ramp mode

@@ -3,7 +3,7 @@ phase: execute
 parent: U-QK36SQWLGL4C4XC2
 owner:
   - BR
-  - mork1ag2
+  - claude
 created: 2026-12-16
 success_criteria:
   - A pure core module derives sloped cells (four fixed-point corner rises and a diagonal) from blocks per the slice's DESIGN.md model, with unit tests of eligibility, shared corners, terraces, residual steps, two-block walls and maximum length across chunk edges and corners

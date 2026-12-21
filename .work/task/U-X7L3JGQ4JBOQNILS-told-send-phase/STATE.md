@@ -3,7 +3,7 @@ phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
-  - mork2ag2
+  - claude
 created: 2026-12-16
 success_criteria:
   - 'slice/told''s PLAN.md step 4a states how refreshes are spread over the ticks: id-phased sends as a scheduling preference, or a reasoned rejection, with the interval derived from the content''s tick rate'

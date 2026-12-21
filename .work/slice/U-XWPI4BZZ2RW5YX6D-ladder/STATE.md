@@ -3,7 +3,7 @@ phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
-  - mork-2-c
+  - claude
 created: 2026-12-18
 success_criteria:
   - A ladder block from content is climbable by a body with the climbing ability, and a player climbs it with their own prediction holding.
