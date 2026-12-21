@@ -100,6 +100,38 @@ pub fn records(text: &str) -> Vec<&str> {
     found
 }
 
+/// The file with the saved `record`, dated, after the last line of its Log section that is not blank.
+/// Refused whenever git would see more than that one line added, as `tree` and `log-commit` take no
+/// other change: a last line without its newline cannot be added after.
+pub fn insert(text: &str, date: &str, record: &str) -> Result<String, &'static str> {
+    let record = record.trim_end_matches('\n');
+    if record.is_empty() || record.contains(['\n', '\r']) {
+        return Err("the saved record is not one line");
+    }
+    if dated(&format!("- {date} ")) != Some("") {
+        return Err("the record's date is not YYYY-MM-DD");
+    }
+    let (mut at, mut end, mut in_log) = (0, None, false);
+    for whole in text.split_inclusive('\n') {
+        at += whole.len();
+        let line = whole.trim_end_matches(['\n', '\r']);
+        if line.starts_with("## ") {
+            if end.is_some() {
+                break;
+            }
+            in_log = line == "## Log";
+        }
+        if in_log && !line.trim().is_empty() {
+            end = Some(at);
+        }
+    }
+    let (before, after) = text.split_at(end.ok_or("the project log has no ## Log section")?);
+    if !before.ends_with('\n') {
+        return Err("the project log ends without a newline");
+    }
+    Ok(format!("{before}- {date} {record}\n{after}"))
+}
+
 /// The text after the date of `- YYYY-MM-DD <text>`.
 pub fn dated(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("- ")?;
@@ -936,6 +968,30 @@ mod tests {
         );
         assert_eq!(due(Mode::ReviewFix, 3, "abcdef01"), None);
         assert_eq!(due(Mode::Records, 4, "abcdef01"), None);
+    }
+
+    #[test]
+    fn a_record_is_inserted_as_one_line_at_the_end_of_the_log() {
+        let written = |text: &str| insert(text, "2026-12-21", "new\n");
+        for (before, after) in [
+            ("# p\n## Log\n- a\n", "# p\n## Log\n- a\n- 2026-12-21 new\n"),
+            ("## Log\n- a\n\n## Notes\n- b", "## Log\n- a\n- 2026-12-21 new\n\n## Notes\n- b"),
+            ("## Log\n- a\n## Notes\n", "## Log\n- a\n- 2026-12-21 new\n## Notes\n"),
+            ("## Log\n## Notes\n", "## Log\n- 2026-12-21 new\n## Notes\n"),
+            ("## Log\n- a\n\n", "## Log\n- a\n- 2026-12-21 new\n\n"),
+        ] {
+            assert_eq!(written(before).as_deref(), Ok(after), "{before:?}");
+        }
+    }
+
+    #[test]
+    fn a_record_is_refused_where_it_would_not_be_one_added_line() {
+        for text in ["", "# p\n## Notes\n- a\n", "## Logs\n", "## Log\n- a", "## Log"] {
+            assert!(insert(text, "2026-12-21", "new").is_err(), "{text:?}");
+        }
+        for (date, record) in [("2026-12-21", ""), ("2026-12-21", "\n"), ("2026-12-21", "a\nb"), ("today", "new")] {
+            assert!(insert("## Log\n", date, record).is_err(), "{date:?} {record:?}");
+        }
     }
 
     #[test]

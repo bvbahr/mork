@@ -20,10 +20,11 @@
 #      when CI ended green, its tip is unmoved since the first run and its changes are exactly the
 #      integration commit's, with its agent worktrees first; what is kept is reported;
 #   4. prune builds: `mise run prune-builds --remove`, on a green run too;
-#   5. log: one record on the project unit (`harness integrate log-line`), committed and that commit
-#      pushed, whatever CI ended as: a pushed code revision counts (or, named by `--review-fix`, is
-#      exempt) with its run and outcome, and the branch run it reused, if it did, and the command then fails if the run was not green, its
-#      repair a merge of its own;
+#   5. log: one record on the project unit (`harness integrate log-line`, put into its Log by
+#      `log-insert`), committed and that commit pushed, whatever CI ended as: a pushed code revision
+#      counts (or, named by `--review-fix`, is exempt) with its run and outcome, and the branch run it
+#      reused, if it did, and the command then fails if the run was not green, its repair a merge of its
+#      own;
 #   6. review due: after the third counted merge it says so, and a fourth is refused until the
 #      lead has performed the review and logged its reset record.
 # It never forces: the pushes are plain, the remote branch is deleted only against its expected
@@ -265,7 +266,8 @@ if [ "$logged" = no ]; then
     gate_logged=""
     [ ! -f "$state/gate" ] || gate_logged=$(< "$state/gate")
     harness integrate log-line "$mode" "$unit" "$short" "$ci" "$count" "$review" "$review_fix" "$gate_logged" > "$state/log-line"
-    dp note "$project_id" log "$(< "$state/log-line")"
+    today=$(date +%F)
+    harness integrate log-insert "$project_state" "$state/log-line" "$today"
 fi
 if [ -z "$log_commit" ]; then
     read_tree

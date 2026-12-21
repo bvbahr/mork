@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proves that integrate.sh, run in throwaway clones with a bare repository for origin and stand-ins
-# for gh, mise, dp and sleep on PATH, does what only real git can show: pushes, pruning, protecting
+# for gh, mise and sleep on PATH, does what only real git can show: pushes, pruning, protecting
 # worktrees, and finishing after an interruption. What it reads and judges (the log's records and
 # counts, what a patch inserts, the worktrees' listing, CI's state) is the harness's, and its cases
 # are the Rust tests of tools/harness/src/integrate. Here:
@@ -19,8 +19,8 @@
 #   caller's environment names;
 # - pushes main at the merge commit, takes the CI run of main's push, waits 120 s between polls,
 #   logs a counted merge, a review fix and a records merge in the lines AGENTS.md's cadence names;
-# - is run again after each stop (a failed sizes, a red CI run, a failed log commit, a failed push of
-#   the log) to the end, with one size record and one log record, and refuses once the branch's tip
+# - is run again after each stop (a failed sizes, a red CI run, a log write cut short, which leaves the
+#   log as it was, a failed log commit, a failed push of the log) to the end, with one size record and one log record, and refuses once the branch's tip
 #   moved, whether between runs or during CI;
 # - it prunes a branch only when its merge into the squash's parent is exactly the squash's tree (not
 #   a whitespace's difference, not an extra change, not the parent itself), with a clean agent
@@ -45,7 +45,7 @@ export MORK_HARNESS
 # Each of the thousands of processes a run starts searches PATH for its command; the run's PATH holds
 # only the folders of the tools it uses, a long one costs more than the rest of a call.
 tool_path=""
-for tool in bash git cp grep sed sha256sum; do
+for tool in bash git cp date grep sed sha256sum; do
     tool_dir=$(dirname "$(command -v "$tool")")
     case :$tool_path: in *:"$tool_dir":*) ;; *) tool_path=${tool_path:+$tool_path:}$tool_dir ;; esac
 done
@@ -84,9 +84,13 @@ if [ "$*" = "run sizes" ]; then
     echo "sizes recorded" >> "$STUB_DIR/calls"
 fi'
 stub sleep 'echo "sleep $*" >> "$STUB_DIR/calls"'
-stub dp 'echo "dp $*" >> "$STUB_DIR/calls"
-[ ! -x "$STUB_DIR/dp.hook" ] || "$STUB_DIR/dp.hook"
-[ -e "$STUB_DIR/dp.written" ] || echo "- 2026-12-16 $4" >> .work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md'
+# The harness, around its write of the record: while $STUB_DIR/write-fails is there it can write no byte
+# to a file, and is killed as it tries; after it, before the commit, $STUB_DIR/written.hook runs, what
+# another process does meanwhile. Only the runs of a case with either go through it.
+stub harness-hooked '[ "$1 $2" = "integrate log-insert" ] || exec "$HARNESS_UNHOOKED" "$@"
+[ ! -e "$STUB_DIR/write-fails" ] || ulimit -f 0
+"$HARNESS_UNHOOKED" "$@" || exit
+[ ! -x "$STUB_DIR/written.hook" ] || "$STUB_DIR/written.hook"'
 
 git_in() { local at=$1; shift; git -C "$at" -c user.name=t -c user.email=t@localhost "$@"; }
 
@@ -197,6 +201,7 @@ run() {
     output=$(
         cd "$at/repo"
         [ -z "${alt_index:-}" ] || export GIT_INDEX_FILE=$alt_index
+        { [ ! -e "$at/write-fails" ] && [ ! -x "$at/written.hook" ]; } || export HARNESS_UNHOOKED="$MORK_HARNESS" MORK_HARNESS="$work/bin/harness-hooked"
         STUB_DIR=$at MORK_OUT=$at/out PATH=$work/bin:$PATH "$integrate" "$@" "${gate_args[@]}" 2>&1
     ) || status=$?
 }
@@ -205,6 +210,8 @@ origin_main() { git -C "$work/$1/origin.git" rev-parse main; }
 head_of() { git -C "$work/$1/repo" rev-parse "${2:-HEAD}"; }
 state_file() { printf '%s\n' "$work/$1/repo/.work/project/U-AAAAAAAAAAAAAAAA-test/STATE.md"; }
 log_of() { cat "$(state_file "$1")"; }
+# written <case>: how many records of the case's own merges the project log holds.
+written() { grep -c "drive: u merged" "$(state_file "$1")" || true; }
 branch_in() { git -C "$work/$1/$2" rev-parse -q --verify refs/heads/task/x > /dev/null; }
 
 # ends_whole <case> <log records wanted>: the run ended with its one log commit pushed.
@@ -213,7 +220,7 @@ ends_whole() {
     [ "$status" = 0 ] || fail "$case: failed ($status): $output"
     [ "$(origin_main "$case")" = "$(head_of "$case")" ] || fail "$case: origin's main is not the log commit"
     [ "$(git -C "$work/$case/repo" status --porcelain --untracked-files=all | wc -l)" = 0 ] || fail "$case: the checkout is not clean"
-    [ "$(grep -c "drive: u merged" "$(state_file "$case")")" = "$records" ] || fail "$case: the log has not $records records of the merge"
+    [ "$(written "$case")" = "$records" ] || fail "$case: the log has not $records records of the merge"
 }
 
 # refused <case> <what the output holds> <args>...: nothing pushed, nothing logged, the head kept.
@@ -222,13 +229,13 @@ refused() {
     shift 2
     head=$(head_of "$case")
     pushed=$(origin_main "$case")
-    logged=$(calls "$case" 'dp ')
+    logged=$(log_of "$case")
     run "$case" "$@"
     [ "$status" != 0 ] || fail "$case: it did not refuse"
     [[ $output == *"$holds"* ]] || fail "$case: it did not say '$holds': $output"
     [ "$(head_of "$case")" = "$head" ] || fail "$case: it committed"
     [ "$(origin_main "$case")" = "$pushed" ] || fail "$case: it pushed"
-    [ "$(calls "$case" 'dp ')" = "$logged" ] || fail "$case: it wrote a log line"
+    [ "$(log_of "$case")" = "$logged" ] || fail "$case: it wrote a log line"
 }
 # refused_early <case> <what the output holds> <args>...: and it wrote no checkpoint, ran no size, CI or
 # prune, and moved neither the branch locally nor on origin.
@@ -385,7 +392,7 @@ refused_early ahead "origin's main" u task/x
 # --- recovery: a failed sizes, then a red CI run, then the run again with the tip unmoved
 stopped retry code sizes-fails
 [ "$(origin_main retry)" = "$(head_of retry)" ] || fail "retry: main was not pushed before sizes"
-[ "$(calls retry 'dp ')" = 0 ] || fail "retry: it logged before sizes"
+[ "$(written retry)" = 0 ] || fail "retry: it logged before sizes"
 # A red run is a counted merge all the same: pushed, so logged with its run and outcome, its log commit
 # pushed, its branch kept for the repair and the command failed; run again it writes nothing twice.
 red_short=$(head_of retry | cut -c1-8)
@@ -400,7 +407,7 @@ branch_in retry repo || fail "retry: it pruned the branch of a red run"
 [ "$(calls retry 'mise run prune-builds')" = 0 ] || fail "retry: it pruned builds after a red run"
 run retry u task/x
 [[ $status != 0 && $output == *"did not end green"* ]] || fail "retry: run again, the red merge passed: $output"
-[ "$(calls retry 'dp ')" = 1 ] || fail "retry: the red run's log was written $(calls retry 'dp ') times"
+[ "$(written retry)" = 1 ] || fail "retry: the red run's log was written $(written retry) times"
 [ "$(calls retry 'sizes recorded')" = 1 ] || fail "retry: sizes recorded $(calls retry 'sizes recorded') times"
 # Its repair is a merge of its own, the third counted one, beside the red one; a green run finishes it.
 git_in "$work/retry/repo" switch --quiet -c task/y
@@ -496,7 +503,7 @@ run during u task/x
 [[ $status != 0 && $output == *"moved since the first run"* ]] || fail "during: it did not stop on the moved tip: $output"
 branch_in during repo || fail "during: the local branch was deleted"
 git -C "$work/during/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/null || fail "during: the remote branch was deleted"
-[ "$(calls during 'dp ')" = 0 ] || fail "during: it logged"
+[ "$(written during)" = 0 ] || fail "during: it logged"
 # Origin's main advancing during CI stops it before it prunes or logs.
 fixture ahead-ci code
 printf '%s\n' '#!/usr/bin/env bash' \
@@ -507,11 +514,11 @@ run ahead-ci u task/x
 [[ $status != 0 && $output == *"origin's main is"* ]] || fail "ahead-ci: it did not stop on origin's moved main: $output"
 branch_in ahead-ci repo || fail "ahead-ci: the local branch was deleted"
 git -C "$work/ahead-ci/origin.git" rev-parse -q --verify refs/heads/task/x > /dev/null || fail "ahead-ci: the remote branch was deleted"
-[ "$(calls ahead-ci 'dp ')" = 0 ] || fail "ahead-ci: it logged"
+[ "$(written ahead-ci)" = 0 ] || fail "ahead-ci: it logged"
 
 # --- a failed log commit is finished by the run again, without a second record; so is a failed push
 stopped hook code commit-fails
-[ "$(calls hook 'dp ')" = 1 ] || fail "hook: the log was not written once"
+[ "$(written hook)" = 1 ] || fail "hook: the log was not written once"
 echo stray > "$work/hook/repo/stray.txt"
 refused hook "not clean" u task/x
 rm -f "$work/hook/repo/stray.txt"
@@ -523,7 +530,13 @@ run hook u task/x
 rm -f "$work/hook/push-fails"
 run hook u task/x
 ends_whole hook 1
-[ "$(calls hook 'dp ')" = 1 ] || fail "hook: the retries wrote the log again"
+
+# --- a write of the record that is cut short leaves the log as it was, and the run again finishes
+stopped torn code write-fails
+git -C "$work/torn/repo" diff --quiet || fail "torn: the cut write changed the log"
+run torn u task/x
+ends_whole torn 1
+[ "$(git -C "$work/torn/repo" diff --summary HEAD~1)" = "" ] || fail "torn: the written log changed its mode"
 
 # --- what it cannot prove is kept and reported, the merge logged
 fixture extra squash-extra
@@ -676,8 +689,8 @@ gate_args=()
 # is the gated merge's own child, or nothing more is pushed
 fixture intruder code
 merge=$(head_of intruder)
-printf '%s\n' "#!$BASH" 'echo intruder > intruder.txt' 'git add intruder.txt' 'git commit --quiet -m intruder' > "$work/intruder/dp.hook"
-chmod +x "$work/intruder/dp.hook"
+printf '%s\n' "#!$BASH" 'echo intruder > intruder.txt' 'git add intruder.txt' 'git commit --quiet -m intruder' > "$work/intruder/written.hook"
+chmod +x "$work/intruder/written.hook"
 gate_args=(--local-gate)
 run intruder u task/x
 [ "$status" != 0 ] || fail "intruder: it did not refuse"
@@ -696,13 +709,10 @@ printf '%s\n' "#!$BASH" \
     'echo intruder > intruder.txt; git add intruder.txt' \
     'side=$(git commit-tree -p "$head" -m code "$(git write-tree)")' \
     'git rm -q --cached intruder.txt; rm intruder.txt' \
-    "echo \"- 2026-12-16 \$(< \"\$MORK_OUT/integrate/\$head/log-line\")\" >> $state_rel" \
     "git add $state_rel" \
     'git reset -q --soft "$(git commit-tree -p "$head" -p "$side" -m "drive: u merged ${head:0:8}" "$(git write-tree)")"' \
-    > "$work/intruder-merge/dp.hook"
-chmod +x "$work/intruder-merge/dp.hook"
-# (the hook has written the record itself, as the commit's own, so the stand-in writes none)
-: > "$work/intruder-merge/dp.written"
+    > "$work/intruder-merge/written.hook"
+chmod +x "$work/intruder-merge/written.hook"
 run intruder-merge u task/x
 [ "$status" != 0 ] || fail "intruder-merge: it did not refuse"
 [[ $output == *"is not the child of ${merge:0:8}"* ]] || fail "intruder-merge: it did not say so: $output"

@@ -46,6 +46,18 @@ fn git_text(args: &[&str]) -> Option<String> {
     git_out(args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Writes a tracked file whole or not at all, keeping its mode: the text goes to a file in the git dir,
+/// which is renamed over it. Beside it, what a stop leaves would be an untracked file, and the run again
+/// refuses a checkout that holds one.
+fn replace(path: &Path, text: &str) -> Done {
+    let part = git_text(&["rev-parse", "--git-path", "integrate-part"])
+        .ok_or_else(|| fail("git does not say where its folder is"))?;
+    let part = Path::new(part.trim_end_matches('\n'));
+    fs::write(part, text)?;
+    fs::set_permissions(part, fs::metadata(path)?.permissions())?;
+    Ok(fs::rename(part, path)?)
+}
+
 /// The record that a change inserts into the project's STATE.md: git's diff of the working tree against
 /// the base, or of the commit against it.
 fn inserted(path: &str, base: &str, commit: Option<&str>) -> Option<String> {
@@ -114,6 +126,10 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             }
             Ok(writeln!(out, "{}", log::line(mode, unit, commit, &with_gate(ci, gate)?, count, review, fix))?)
         }
+        ["log-insert", path, saved, date] => {
+            let written = log::insert(&fs::read_to_string(path)?, date, &fs::read_to_string(saved)?).map_err(fail)?;
+            replace(Path::new(path), &written)
+        }
         ["reuse", merge, runs] => match reuse_in(&git_text, merge, runs) {
             Ok(found) => Ok(writeln!(out, "{found}")?),
             Err(why) => Err(fail(why)),
@@ -167,21 +183,7 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
                 _ => Err(Exit::status(1)),
             }
         }
-        ["ci-verdict", line] => {
-            let mut fields = line.split_whitespace();
-            let (run, status, conclusion) = (fields.next(), fields.next(), fields.next().unwrap_or(""));
-            match (run, status) {
-                (Some(run), Some("completed")) if conclusion == "success" => Ok(writeln!(out, "{run}")?),
-                (Some(run), Some("completed")) => {
-                    // The record's outcome word: gh's own conclusion, or `unknown` when it has none.
-                    let known = !conclusion.is_empty()
-                        && conclusion.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_');
-                    writeln!(out, "{run} {}", if known { conclusion } else { "unknown" })?;
-                    Err(Exit::status(CI_RED))
-                }
-                _ => Err(Exit::status(CI_PENDING)),
-            }
-        }
+        ["ci-verdict", line] => ci_verdict(line, out),
         ["integrated", integration, tip] => {
             // A squash: merging the tip into the integration commit's parent is clean and gives the
             // integration commit's own tree. A tip that is the parent's own, or any ancestor, merges to
@@ -195,6 +197,23 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         }
         ["worktrees", repository, branch] => worktrees(Path::new(repository), branch, out),
         _ => Err(Exit::usage()),
+    }
+}
+
+/// `gh`'s line of a CI run, `<run> <status> <conclusion>`, as the script's answer and status.
+fn ci_verdict(line: &str, out: &mut dyn Write) -> Done {
+    let mut fields = line.split_whitespace();
+    let (run, status, conclusion) = (fields.next(), fields.next(), fields.next().unwrap_or(""));
+    match (run, status) {
+        (Some(run), Some("completed")) if conclusion == "success" => Ok(writeln!(out, "{run}")?),
+        (Some(run), Some("completed")) => {
+            // The record's outcome word: gh's own conclusion, or `unknown` when it has none.
+            let known =
+                !conclusion.is_empty() && conclusion.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+            writeln!(out, "{run} {}", if known { conclusion } else { "unknown" })?;
+            Err(Exit::status(CI_RED))
+        }
+        _ => Err(Exit::status(CI_PENDING)),
     }
 }
 
