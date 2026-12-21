@@ -3635,6 +3635,77 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
+    /// Who holds each light slot, and as what.
+    fn slot_actors(replica: &Replica) -> Vec<Option<LitActor>> {
+        replica.tables.lights.iter().map(|slot| slot.actor).collect()
+    }
+
+    #[test]
+    fn the_own_light_told_alone_moves_its_own_slot_and_no_other() {
+        let (mut replica, _pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let along = |dx: i32| VoxelPos::new(far.x + dx, far.y, far.z);
+        let (own, other) = (carrier(3, 1, far, 8), carrier(8, 1, along(40), 8));
+        replica.light_own(3);
+        frame(&mut replica, &[own, other]);
+
+        let moved = carrier(3, 1, along(1), 8);
+        replica.tell_own_light(moved);
+        let told = slot_actors(&replica);
+        assert_eq!(told[..3], [Some(moved), Some(other), None]);
+
+        replica.tell_own_light(carrier(8, 1, along(41), 8));
+        assert_eq!(slot_actors(&replica), told, "another's light is the told set's");
+        replica.tell_own_light(carrier(3, 2, along(2), 8));
+        assert_eq!(slot_actors(&replica), told, "another incarnation is not the actor lit");
+        replica.light_own(5);
+        replica.tell_own_light(carrier(5, 1, along(2), 8));
+        assert_eq!(slot_actors(&replica), told, "an actor that holds no slot takes none");
+    }
+
+    /// Lit carriers in open air `apart` voxels from each other along x, the player's own `own` of them, drawn in one
+    /// grid.
+    fn merged_carriers(own: u16, apart: &[(u16, i32)]) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let actors: Vec<_> =
+            apart.iter().map(|&(id, dx)| carrier(id, 1, VoxelPos::new(100 + dx, 20, -100), 8)).collect();
+        replica.light_own(u32::from(own));
+        frame(&mut replica, &actors);
+        advance_until(&mut replica, "the lights published", |replica| published(replica).len() == actors.len());
+        assert_eq!(replica.drawn_lights().count(), 1, "drawn as one");
+        (replica, pool, worker)
+    }
+
+    /// The carrier `id` of `merged_carriers` with its light put away, told alone.
+    fn put_away(replica: &mut Replica, id: u16) {
+        let held = replica.tables.lights.iter().find_map(|slot| slot.actor.filter(|actor| actor.id == id));
+        replica.tell_own_light(LitActor { level: 0, ..held.expect("holds a slot") });
+    }
+
+    #[test]
+    fn a_merged_leader_put_away_leaves_the_others_drawn() {
+        let (mut replica, pool, worker) = merged_carriers(3, &[(3, 0), (8, 3)]);
+        assert_eq!(replica.drawn_lights().next().expect("merged").id, 3, "the player's own leads");
+        put_away(&mut replica, 3);
+        let drawn: Vec<_> = replica.drawn_lights().map(|view| (view.id, view.merges)).collect();
+        assert_eq!(drawn, [(8, 0)]);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_merged_member_put_away_leaves_the_leaders_grid() {
+        // The player's own between two others, one of which leads.
+        let (mut replica, pool, worker) = merged_carriers(3, &[(3, 3), (8, 0), (9, 6)]);
+        assert_ne!(replica.drawn_lights().next().expect("merged").id, 3, "the player's own is a member");
+        put_away(&mut replica, 3);
+        drawn_merged(&replica, Some(1));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
     #[test]
     fn a_block_placed_beside_a_carried_light_casts_its_shadow() {
         let (mut replica, pool, worker) = drawing_the_ground(256);

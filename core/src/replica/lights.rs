@@ -94,6 +94,12 @@ impl LitActor {
     fn is(&self, id: u16, incarnation: u8) -> bool {
         (self.id, self.incarnation) == (id, incarnation)
     }
+
+    /// What the client tells is checked as the server's records are: a body too big for a box,
+    /// an eye outside it or a level past the brightest is no actor to light.
+    fn can_be_lit(&self) -> bool {
+        self.body.fits() && self.body.holds(self.eye) && self.level <= MAX_LIGHT
+    }
 }
 
 /// A carried light as published: what the client mirrors of a slot.
@@ -163,7 +169,8 @@ pub struct LightSlotView {
     pub id: u16,
     pub incarnation: u8,
     pub carried: Carried,
-    /// Its bytes: the grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the next pump.
+    /// Its bytes: the grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the replica next
+    /// advances or is told a light.
     pub bytes: *const u8,
     /// The slots whose lights it draws too, merged into its bytes, a bit each; none for one drawn alone.
     pub merges: u64,
@@ -387,10 +394,7 @@ impl Replica {
     /// withdrawn, and the slots it frees go to the nearest of the rest, which the set still has: no word of them is
     /// waited for. The rest take the slotless fallback.
     pub fn light_told(&mut self, actors: impl Iterator<Item = LitActor> + Clone) {
-        // What the client tells is checked as the server's records are: a body too big for a box,
-        // an eye outside it or a level past the brightest is no actor to light.
-        let actors =
-            actors.filter(|actor| actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT);
+        let actors = actors.filter(LitActor::can_be_lit);
         let own = self.lights.own;
         self.lights.eye = actors.clone().find(|actor| u32::from(actor.id) == own).map(|actor| actor.eye);
         let mut nearest = Nearest::default();
@@ -406,6 +410,20 @@ impl Replica {
             let at = self.light_slot_for(actor).expect("each of the nearest has a slot: no more are ranked than slots");
             self.tell_light(at, *actor);
         }
+    }
+
+    /// The player's own actor is now `actor`, told alone: its own slot is lit by it, no other changes, and no slot
+    /// is given or taken, so who holds one stays the told set's (`light_told`). The lights may be read with no
+    /// `advance` between, so they are merged again here: a grid withdrawn may have been drawing others' lights,
+    /// which would go dark until the next one.
+    pub fn tell_own_light(&mut self, actor: LitActor) {
+        if u32::from(actor.id) != self.lights.own || !actor.can_be_lit() {
+            return;
+        }
+        let held = |slot: &LightSlot| slot.actor.is_some_and(|held| held.is(actor.id, actor.incarnation));
+        let Some(at) = self.tables.lights.iter().position(held) else { return };
+        self.tell_light(at, actor);
+        self.merge_lights();
     }
 
     /// The actor `id` was retired: the word that told of it came past its horizon from its last, so it is no

@@ -69,7 +69,7 @@ pub struct BeamView {
     pub incarnation: u8,
     pub pose: BeamLight,
     pub held: BeamBox,
-    /// The box's words, `BEAM_BOX_WORDS` long, valid until the next pump.
+    /// The box's words, `BEAM_BOX_WORDS` long, valid until the replica next advances or is told a light.
     pub words: *const u32,
 }
 
