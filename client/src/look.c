@@ -67,7 +67,7 @@ static const char *const NAMES[LOOK_PARTS] = {
     [LOOK_RAMPS] = "ramps",   [LOOK_SUN] = "sun",     [LOOK_TEXTURE] = "texture", [LOOK_SHADOW] = "shadow",
     [LOOK_HAZE] = "haze",     [LOOK_SKY] = "sky",     [LOOK_BLOOM] = "bloom",     [LOOK_TONE] = "tone",
     [LOOK_GRASS] = "grass",   [LOOK_ACTOR] = "actor", [LOOK_WARM] = "warm",       [LOOK_COARSE_LIT] = "coarse-lit",
-    [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",
+    [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",   [LOOK_MUTED] = "muted",
 };
 
 static struct {
@@ -200,7 +200,15 @@ const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
     "  vec3 haze = look_sky(normalize(dir)) * mix(pow(brightness(curve, sky_light_level), 1.0 / GAMMA), 1.0, skyward);\n"
     "  return level > 0.0 ? mix(drawn, haze, hazed) : vec3(0.0);\n"
     "}\n"
+    /* The surface's mean, its coarsest level: what stands for it without the texture. */
+    "vec3 look_mean(float layer) { return textureLod(look_surface, vec3(0.5, 0.5, layer), 16.0).rgb; }\n"
+    /* The colours' slow drift over the ground at `xz`, in voxels. */
+    "float look_broad(vec2 xz) {\n"
+    "  if (look_parts[0].z < 0.0) { return look_mean(6.0).r; }\n"
+    "  return look_noise(xz / 128.0) * 0.65 + look_noise(xz.yx / 32.0 + 0.37) * 0.35;\n"
+    "}\n"
     "vec3 look_sample(vec3 p, uint axis, float layer) {\n"
+    "  if (look_parts[0].z < 0.0) { return look_mean(layer) * 2.0; }\n"
     "  vec2 uv = axis == 1u ? p.xz : axis == 0u ? vec2(p.z, -p.y) : vec2(p.x, -p.y);\n"
     "  return texture(look_surface, vec3(uv * 0.25, layer)).rgb * 2.0;\n"
     "}\n"
@@ -219,7 +227,7 @@ const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
        to earth where the ground is steep and on the walls of its blocks. */
     "vec3 look_albedo(vec3 base, float layer, vec3 p, uint axis, vec3 n, bool wall) {\n"
     "  if (look_parts[0].z == 0.0) { return base; }\n"
-    "  float broad = look_noise(p.xz / 128.0) * 0.65 + look_noise(p.zx / 32.0 + 0.37) * 0.35;\n"
+    "  float broad = look_broad(p.xz);\n"
     /* Brick, muted: content's is a flat colour that had to be told apart by its hue alone. */
     "  if (layer > 3.5 && layer < 4.5) { base = mix(base, vec3(0.20, 0.105, 0.075), 0.75); }\n"
     "  if (layer > 1.5) {\n"
@@ -229,7 +237,8 @@ const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
     "  if (layer > 0.5) { return earth; }\n"
     "  vec3 grass = LOOK_GRASS_COLOUR * look_sample(p, axis, 0.0);\n"
     /* The turf hangs over the top of a wall of earth by a ragged edge. */
-    "  float hang = wall ? 1.0 - smoothstep(0.16, 0.20, 1.0 - fract(p.y - 0.001) + (look_noise(vec2(p.x + p.z, 0.5) / 8.0) - 0.5) * 0.5) : 1.0;\n"
+    "  float ragged = look_parts[0].z < 0.0 ? 0.0 : (look_noise(vec2(p.x + p.z, 0.5) / 8.0) - 0.5) * 0.5;\n"
+    "  float hang = wall ? 1.0 - smoothstep(0.16, 0.20, 1.0 - fract(p.y - 0.001) + ragged) : 1.0;\n"
     "  float steep = wall ? 1.0 - hang : smoothstep(0.76, 0.58, n.y + (broad - 0.5) * 0.30);\n"
     "  return mix(grass, earth, steep);\n"
     "}\n";
@@ -330,7 +339,7 @@ static const char *const GRASS_FS = "uniform vec4 fog;\n"
                                     "out vec4 frag;\n"
                                     "void main() {\n"
                                     "  vec3 p = v_seen * 2.0 + look_eye.xyz;\n"
-                                    "  float broad = look_noise(p.xz / 128.0) * 0.65 + look_noise(p.zx / 32.0 + 0.37) * 0.35;\n"
+                                    "  float broad = look_broad(p.xz);\n"
                                     "  vec3 c = LOOK_GRASS_COLOUR;\n"
                                     "  c *= mix(0.62, 1.42, v_blade.x) * mix(0.80, 1.18, v_blade.y);\n"
                                     "  c += vec3(0.05, 0.035, 0.0) * v_blade.x * v_blade.y;\n"
@@ -1288,7 +1297,7 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
     *u = (LookUniforms){};
     const bool *on = look.parts;
     float parts[2][4] = {
-        { on[LOOK_RAMPS], on[LOOK_SUN], on[LOOK_TEXTURE], on[LOOK_SHADOW] },
+        { on[LOOK_RAMPS], on[LOOK_SUN], on[LOOK_TEXTURE] ? 1.0f : on[LOOK_MUTED] ? -1.0f : 0.0f, on[LOOK_SHADOW] },
         { on[LOOK_HAZE], on[LOOK_SKY], on[LOOK_COARSE_EASED] ? 2 : on[LOOK_COARSE_LIT], on[LOOK_WARM] },
     };
     memcpy(u->parts, parts, sizeof parts);

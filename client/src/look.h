@@ -38,6 +38,8 @@ typedef enum LookPart {
     LOOK_COARSE_EASED,
     /* The study's trees and rocks, placed by hand: content the world has none of, not a part of the look. */
     LOOK_TREES,
+    /* The surfaces' colours without their texture. */
+    LOOK_MUTED,
     LOOK_PARTS,
 } LookPart;
 
@@ -50,7 +52,7 @@ constexpr int LOOK_GPU_BUFFERS = 4;
 #define LOOK_GROUND_FS 6
 
 typedef struct LookUniforms {
-    /* ramps, sun, texture, shadow; haze, sky, coarse (1 lit, 2 eased), warm. */
+    /* ramps, sun, texture (-1: its colours alone), shadow; haze, sky, coarse (1 lit, 2 eased), warm. */
     float parts[2][4];
     /* Toward the sun, and how much of it is day. */
     float sun[4];

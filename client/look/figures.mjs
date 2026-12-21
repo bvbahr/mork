@@ -1,6 +1,5 @@
 // The look study's figures (task/look-study, never merged), built from this source alone: a survivor, a
-// zombie, a pine, a bare tree and a rock, as low-poly meshes in vertex colours, each vertex on two bones at
-// most. The people are built on the bones of Quaternius' Universal Animation Library (CC0) and stand in
+// zombie, a pine, a bare tree and a rock, as low-poly meshes in vertex colours, each face on one bone. The people are built on the bones of Quaternius' Universal Animation Library (CC0) and stand in
 // poses sampled from its clips; its file is read from the path given and is not part of the repository.
 //
 //   node client/look/figures.mjs <UAL1_Standard.glb> <out.bin>
@@ -134,8 +133,38 @@ function surface(triangles, colour, layer, round) {
   }
 }
 
-/** A closed tube through `rings`: { at, u, v, bones: [a, b, share of a], colour? }, u and v its half axes. */
-function tube(rings, sides, colour, layer = CLOTH, round = 0.75, turn = 0.5) {
+/** The end of a piece past its joint, so that a bend leaves no gap: `joint` moved along `way`, narrowed. */
+function knob(joint, way) {
+  const reach = 0.6 * Math.min(Math.hypot(...joint.u), Math.hypot(...joint.v));
+  return { ...joint, at: add(joint.at, scale(unit(way), reach)), u: scale(joint.u, 0.72), v: scale(joint.v, 0.72) };
+}
+
+/** Tubes through `rings`: { at, u, v, bones: [a, b, share of a], colour? }, u and v its half axes. Each
+    piece hangs on one bone, as mork draws its mobs: where the bone with the larger share changes, one
+    piece ends and the next begins, a little into each other. */
+function tube(rings, ...rest) {
+  const main = ({ bones: [a, b, share] }) => share >= 0.5 ? a : b;
+  const mixed = ({ bones: [a, b, share] }) => a !== b && share < 1;
+  const piece = (own, id) => closed(own.map((ring) => ({ ...ring, bones: [id, id, 1] })), ...rest);
+  let own = [rings[0]];
+  for (let r = 1; r < rings.length; r++) {
+    const before = rings[r - 1], after = rings[r];
+    if (main(before) === main(after)) {
+      own.push(after);
+      continue;
+    }
+    const way = sub(after.at, before.at);
+    const joint = mixed(before) ? before : mixed(after) ? after : {
+      ...before,
+      ...Object.fromEntries(['at', 'u', 'v'].map((key) => [key, scale(add(before[key], after[key]), 0.5)])),
+    };
+    piece([...own, ...(joint === before ? [] : [joint]), knob(joint, way)], main(before));
+    own = [knob(joint, scale(way, -1)), joint, ...(joint === after ? [] : [after])];
+  }
+  piece(own, main(rings.at(-1)));
+}
+
+function closed(rings, sides, colour, layer = CLOTH, round = 0.75, turn = 0.5) {
   const points = rings.map(({ at, u, v, bones, colour: own }) =>
     Array.from({ length: sides }, (_, k) => {
       const angle = (k + turn) / sides * 2 * Math.PI;
