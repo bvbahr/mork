@@ -9,6 +9,7 @@ mod crowd;
 mod ffi;
 pub mod lights;
 mod own;
+mod own_light;
 pub mod profile;
 mod remotes;
 pub mod settings;

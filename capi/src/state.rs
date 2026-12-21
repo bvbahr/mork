@@ -22,7 +22,7 @@ use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
     CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_INPUT_LEAD_TICKS, MAX_THREADS,
     MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitusTable, MorkProfiling, MorkPumpLimits,
-    MorkRemoteEasing, SharedContent, between, within,
+    MorkRemoteEasing, SharedContent, WieldedLights, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -1481,6 +1481,18 @@ impl CoreApi {
         if self.replica.as_ref().is_none_or(Replica::is_ending) {
             return Ok(MorkWalked::skipped());
         }
+        self.walking.own_light_mut().looked(&input);
+        let walked = self.send_walk(Controls { input, hand, build, mode });
+        // Whether or not an input went, as the frame's look is the light's from this frame on.
+        self.light_own_actor();
+        self.read_settled();
+        walked
+    }
+
+    /// The input of a walk whose controls hold, stamped and sent if the clock's attempt is not spent, and the player
+    /// shown for it.
+    fn send_walk(&mut self, controls: Controls) -> Result<MorkWalked, MorkResult> {
+        let Controls { input, hand, build, mode } = controls;
         let (clock, allowed, tick_hz) = (self.view.clock_tick, self.view.input_lead_ticks, self.view.server_tick_hz);
         let Stamp::At(tick) = self.walking.claim(clock, allowed, tick_hz, self.shared.rtt_ns()) else {
             return Ok(MorkWalked::skipped());
@@ -1593,13 +1605,13 @@ impl CoreApi {
         replica.check_light(storage, frame, samples, sky, *light_exponent).map_err(|BadSamples| MorkResult::BadArgument)
     }
 
-    /// The light slots, until the next pump.
+    /// The light slots, until the next pump or walk.
     pub fn light_slots(&self) -> Result<MorkLightSlots, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(MorkLightSlots::of(replica))
     }
 
-    /// The beams, until the next pump.
+    /// The beams, until the next pump or walk.
     pub fn beams(&self) -> Result<MorkBeams, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(MorkBeams::of(replica))
@@ -2004,13 +2016,12 @@ impl CoreApi {
         }
         // After the replica took what the server sent, which the replay reads.
         self.show_own_word();
+        self.light_own_actor();
         self.sync_overlays();
         if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
             self.view.world = replica.stats();
-            (self.view.settle_epoch, self.view.settled) = (replica.settle_epoch(), u8::from(replica.settled()));
-        } else {
-            (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
+        self.read_settled();
         self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
         self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         self.view.workers = self.pool.stats();
@@ -2023,6 +2034,15 @@ impl CoreApi {
         if let Some(link) = &self.link {
             self.view.link = link.snapshot();
         }
+    }
+
+    /// The view's word on whether a frame drawn now is the replica's state, taken after whatever last changed it.
+    fn read_settled(&mut self) {
+        (self.view.settle_epoch, self.view.settled) = self
+            .replica
+            .as_ref()
+            .filter(|replica| !replica.is_ending())
+            .map_or((0, 0), |replica| (replica.settle_epoch(), u8::from(replica.settled())));
     }
 
     /// The sky of the clock's tick, once a server has welcomed the client; the start of the held
@@ -2275,8 +2295,8 @@ impl CoreApi {
     }
 
     /// Reconciles the light slots with the told set when it has changed since: the nearest lit actors of it hold
-    /// them. An actor is lit by its body from its kind's habitus, standing at the pose the server says, and the light
-    /// of what it wields; one of a kind the client has no habitus for is not lit (D-SQ2DTK2XMIEMFHXM).
+    /// them. Another actor is lit standing at the pose the server says, the player's own at the pose `OwnLight`
+    /// makes of it, as the server's trails what the player is shown.
     fn light_told(&mut self) {
         let (Some(replica), Some(told)) = (self.replica.as_mut().filter(|replica| !replica.is_ending()), &self.told)
         else {
@@ -2289,12 +2309,32 @@ impl CoreApi {
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
         let lights = self.actors.wielded_lights().expect("a session holds its content");
-        replica.light_own(self.view.player_actor);
+        let (own, own_light, barred) = (self.view.player_actor, self.walking.own_light(), self.own.barred());
+        replica.light_own(own);
         replica.light_told(told.told().1.iter().filter_map(|told| {
             let wire = &told.wire;
-            let habitus = content.habitus.of(wire.kind)?;
-            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded))
+            let pose = if u32::from(wire.id) == own { own_light.pose(&wire.state, barred) } else { wire.state };
+            lit_actor(content, lights, wire, &pose)
         }));
+    }
+
+    /// Tells the replica the own actor's light alone, as the frame's look and the shown place now make it: either
+    /// can move with no word that changes the told set, which is all `light_told` tells by.
+    fn light_own_actor(&mut self) {
+        let (Some(replica), Some(told)) = (self.replica.as_mut().filter(|replica| !replica.is_ending()), &self.told)
+        else {
+            return;
+        };
+        let own = self.view.player_actor;
+        let Some(wire) = told.told().1.iter().map(|told| &told.wire).find(|wire| u32::from(wire.id) == own) else {
+            return;
+        };
+        let content = self.actors.content().expect("a session holds its content");
+        let lights = self.actors.wielded_lights().expect("a session holds its content");
+        let pose = self.walking.own_light().pose(&wire.state, self.own.barred());
+        if let Some(actor) = lit_actor(content, lights, wire, &pose) {
+            replica.tell_own_light(actor);
+        }
     }
 
     /// Matches a server build outcome against tracked builds, starts/keeps/cuts the own strike
@@ -2360,9 +2400,17 @@ impl CoreApi {
     /// The player is shown at `showing`: by the camera and by its own body.
     fn show(&mut self, showing: &Showing) {
         self.view.player.position = showing.pose.position;
+        self.walking.own_light_mut().shown(showing.pose.position);
         self.actors.show_own(&showing.pose, showing.seconds);
         self.view.player.step_lag = self.actors.own_step_lag();
     }
+}
+
+/// The light of `wire`'s actor posed as `pose`: its body from its kind's habitus, and the light of what it wields.
+/// One of a kind the client has no habitus for is not lit (D-SQ2DTK2XMIEMFHXM).
+fn lit_actor(content: &MorkContent, lights: &WieldedLights, wire: &ActorWire, pose: &ActorState) -> Option<LitActor> {
+    let habitus = content.habitus.of(wire.kind)?;
+    LitActor::of(wire.id, wire.incarnation, habitus, pose, lights.of(wire.wielded))
 }
 
 impl MorkView {
@@ -3066,6 +3114,260 @@ mod tests {
         let last = drawn(&mut fx);
         assert_ne!(last.0, third.0, "a new body");
         assert_ne!(last.1, third.1, "and a new tenancy of the light");
+    }
+
+    /// The player's own light, told of by the server and drawn: the own actor wields the flashlight.
+    impl StateFixture {
+        /// A fixture whose columns are known, so that lights and boxes are built, with the server's first word of
+        /// the player standing on the ground with the flashlight in its hand, everything settled.
+        fn lit() -> Self {
+            use mork_core::world::VoxelPos;
+            use mork_core::world::sky::ColumnState;
+
+            let mut fx = Self::start(4);
+            // On the ground, so that a replay from a tick later comes to the same pose: a fall would not.
+            let (table, surface) = (fx.shared.table(), fx.surface_y);
+            let replica = fx.api().replica.as_ref().expect("a world is held");
+            let ground = (surface - 16..=surface)
+                .rev()
+                .find(|&y| replica.block(VoxelPos::new(4, y, 4)).is_some_and(|block| table.solid(block)))
+                .expect("ground under the player");
+            let feet = f64::from(ground + 1) * 0.5;
+            fx.standing = MorkPosition::at_metres([2.0, feet, 2.0]).expect("in world");
+            for x in -1..=2 {
+                for z in -1..=2 {
+                    let column = ColumnPos::new(x, z);
+                    let state = ColumnState { version: 0, hash: 0 };
+                    fx.api().apply(Event::ColumnState { column, state, parcel: None });
+                }
+            }
+            let own = fx.wielding_flashlight(fx.own_wire(fx.standing));
+            fx.hear_posed(100, 1, 0, own, &[]);
+            fx.settle();
+            fx
+        }
+
+        /// `wire` with the spawn kit's flashlight in its hand.
+        fn wielding_flashlight(&self, wire: mork_core::protocol::ActorWire) -> mork_core::protocol::ActorWire {
+            let wielded = self.shared.items().spawn_kit().items()[1];
+            mork_core::protocol::ActorWire { wielded, ..wire }
+        }
+
+        /// A tick's word of the own actor as `own` says, in `placement`, with `others` beside it; no pump after.
+        fn hear_posed(
+            &mut self,
+            tick: u64,
+            placement: u32,
+            applied_seq: u32,
+            own: mork_core::protocol::ActorWire,
+            others: &[mork_core::protocol::ActorWire],
+        ) {
+            use mork_core::protocol::{ActorsHeader, ExactBody};
+
+            let exact = ExactBody::of(&own.state);
+            let header =
+                ActorsHeader { tick, placement, applied_seq, applied_tick: tick, exact, ..ActorsHeader::default() };
+            let actors = u8::try_from(others.len() + 1).expect("few");
+            let api = self.api();
+            api.apply(Event::ActorsPart {
+                tick,
+                part: Part { index: 0, last: 0 },
+                header: Some(header),
+                actors,
+                departures: 0,
+            });
+            api.apply(Event::Actor(own));
+            for &other in others {
+                api.apply(Event::Actor(other));
+            }
+        }
+
+        /// Pumps until a frame drawn is the replica's state.
+        fn settle(&mut self) {
+            let guard = mork_test_support::wall::HangGuard::start();
+            loop {
+                self.api().pump_untimed();
+                if self.api().view().settled == 1 {
+                    return;
+                }
+                guard.check("the lights to settle");
+                std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
+            }
+        }
+
+        /// A frame's walk of `input`.
+        fn walk_frame(&mut self, input: mork_core::movement::MoveInput) -> MorkWalked {
+            self.api().walk(Controls { input, hand: None, build: None, mode: None }).expect("walked")
+        }
+
+        /// Walks ahead looking as `input` does, an input a tick, until the player is shown a voxel or more ahead of
+        /// the server's word, and settles. The last input's walk.
+        fn walk_ahead(&mut self, input: mork_core::movement::MoveInput) -> MorkWalked {
+            let mut last = None;
+            for tick in 101..=112 {
+                self.api().clock.hear(tick);
+                self.api().pump_untimed();
+                let walked = self.walk_frame(input);
+                assert_eq!(walked.outcome, MorkWalkOutcome::Sent);
+                last = Some(walked);
+            }
+            self.settle();
+            let shown = self.api().view().player.position;
+            assert_ne!(shown.voxel(), self.standing.voxel(), "shown ahead of the server's word");
+            last.expect("walked")
+        }
+
+        /// The beam actor `id` draws, as the client reads it.
+        fn beam_of(&mut self, id: u32) -> crate::beams::MorkBeam {
+            let beams = self.api().beams().expect("a world is held");
+            *beams.beams.iter().find(|beam| beam.actor == id && beam.level > 0).expect("a beam drawn")
+        }
+
+        /// The beam the sim would give `wire`'s actor where and as it says.
+        fn beam_as(&mut self, wire: &mork_core::protocol::ActorWire) -> mork_core::world::cone::Beam {
+            let api = self.api();
+            let content = api.actors.content().expect("held");
+            let lights = api.actors.wielded_lights().expect("held");
+            let actor = lit_actor(content, lights, wire, &wire.state).expect("inside the world");
+            actor.beam.expect("a cone light").beam
+        }
+
+        /// The own actor's wire posed where the player is shown, looking as `input` does.
+        fn own_shown(&mut self, input: mork_core::movement::MoveInput) -> mork_core::protocol::ActorWire {
+            let position = self.api().view().player.position;
+            let mut own = self.wielding_flashlight(self.own_wire(position));
+            (own.state.yaw, own.state.pitch) = (input.yaw, input.pitch);
+            own
+        }
+    }
+
+    /// The beam's eye and look as drawn, to hold against the sim's.
+    fn eye_and_look(beam: &crate::beams::MorkBeam) -> ([i32; 3], [f32; 3], [f32; 3]) {
+        (beam.frame, beam.eye, beam.look)
+    }
+
+    fn sim_eye_and_look(beam: &mork_core::world::cone::Beam) -> ([i32; 3], [f32; 3], [f32; 3]) {
+        ([beam.frame.x, beam.frame.y, beam.frame.z], beam.eye, beam.look)
+    }
+
+    /// The voxel the drawn beam's box is centred on.
+    fn box_centre(beam: &crate::beams::MorkBeam) -> [i32; 3] {
+        beam.origin.map(|low| low + i32::try_from(crate::beams::MORK_BEAM_REACH).expect("a few voxels"))
+    }
+
+    fn eye_voxel(beam: &mork_core::world::cone::Beam) -> [i32; 3] {
+        let eye = beam.eye_voxel();
+        [eye.x, eye.y, eye.z]
+    }
+
+    /// Looking ahead, a little aside and down, and walking.
+    const AHEAD: mork_core::movement::MoveInput = mork_core::movement::MoveInput {
+        forward: 127,
+        yaw: 0x0400,
+        pitch: -600,
+        ..mork_core::movement::MoveInput::neutral()
+    };
+
+    #[test]
+    fn the_own_beam_turns_in_a_walk_that_sends_nothing() {
+        use mork_core::movement::MoveInput;
+
+        let mut fx = StateFixture::lit();
+        fx.api().clock.hear(101);
+        fx.api().pump_untimed();
+        assert_eq!(fx.walk_frame(MoveInput::neutral()).outcome, MorkWalkOutcome::Sent);
+        let turned = MoveInput { yaw: 0x4000, pitch: -900, ..MoveInput::neutral() };
+        assert_eq!(fx.walk_frame(turned).outcome, MorkWalkOutcome::Skipped);
+        let shown = fx.own_shown(turned);
+        assert_eq!(fx.beam_of(1).look, fx.beam_as(&shown).look, "with no pump between");
+    }
+
+    #[test]
+    fn a_word_heard_asks_for_no_box_at_the_servers_place() {
+        let mut fx = StateFixture::lit();
+        fx.walk_ahead(AHEAD);
+        let shown = fx.own_shown(AHEAD);
+        let ahead = fx.beam_of(1);
+        assert_eq!(box_centre(&ahead), eye_voxel(&fx.beam_as(&shown)), "the box is at the shown eye");
+
+        // The server's word, ticks behind: it still has the player standing, before any of its inputs.
+        let standing = fx.wielding_flashlight(fx.own_wire(fx.standing));
+        fx.hear_posed(101, 1, 0, standing, &[]);
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().view().settled, 1, "nothing is asked for, at the server's place or another");
+        assert_eq!(fx.beam_of(1), ahead);
+    }
+
+    #[test]
+    fn a_refusal_with_no_actor_word_takes_the_own_light_back_in_that_pump() {
+        use mork_core::protocol::BuildOutcome;
+
+        let mut fx = StateFixture::lit();
+        let sent = fx.walk_ahead(AHEAD);
+        let standing = fx.wielding_flashlight(fx.own_wire(fx.standing));
+        let told = eye_voxel(&fx.beam_as(&standing));
+        assert_ne!(box_centre(&fx.beam_of(1)), told);
+
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Refused { first: sent.seq, last: sent.seq }));
+        fx.api().pump_untimed();
+        let back = fx.api().view().player.position;
+        assert_eq!(back, fx.standing, "the pose is back");
+        assert_eq!(fx.api().view().settled, 0, "and the light's box is due for it in the same pump");
+        fx.settle();
+        assert_eq!(box_centre(&fx.beam_of(1)), told);
+    }
+
+    #[test]
+    fn the_word_of_the_tick_shown_changes_nothing() {
+        let mut fx = StateFixture::lit();
+        let sent = fx.walk_ahead(AHEAD);
+        let shown = fx.own_shown(AHEAD);
+        let (drawn, changes) = (fx.beam_of(1), fx.api().light_slots().expect("held").sequence);
+
+        fx.hear_posed(sent.tick, 1, sent.seq, shown, &[]);
+        fx.api().pump_untimed();
+        assert_eq!(eye_and_look(&drawn), sim_eye_and_look(&fx.beam_as(&shown)), "drawn as the sim would light it");
+        assert_eq!(fx.beam_of(1), drawn);
+        assert_eq!((fx.api().light_slots().expect("held").sequence, fx.api().view().settled), (changes, 1));
+    }
+
+    #[test]
+    fn a_new_placement_forgets_the_look_the_place_and_the_hand() {
+        let mut fx = StateFixture::lit();
+        fx.walk_ahead(AHEAD);
+
+        // Put somewhere else, facing another way.
+        let mut placed = fx.wielding_flashlight(fx.own_wire(fx.along(-1.5)));
+        placed.state.yaw = 0x8000;
+        fx.hear_posed(200, 2, 0, placed, &[]);
+        // Lit as the pump lights it from the told set, before any pose of the new placement is shown.
+        fx.api().light_told();
+        let guard = mork_test_support::wall::HangGuard::start();
+        while !fx.api().replica.as_ref().expect("held").settled() {
+            guard.check("the lights to settle");
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
+            fx.api().replica.as_mut().expect("held").advance();
+        }
+        let (drawn, told) = (fx.beam_of(1), fx.beam_as(&placed));
+        assert_eq!(eye_and_look(&drawn), sim_eye_and_look(&told));
+        assert_eq!(box_centre(&drawn), eye_voxel(&told));
+    }
+
+    #[test]
+    fn another_players_light_is_the_servers_word() {
+        let mut fx = StateFixture::lit();
+        let own = fx.wielding_flashlight(fx.own_wire(fx.standing));
+        let mut other = fx.wielding_flashlight(fx.bystander(9, -1.0));
+        other.state.yaw = 0x6000;
+        fx.walk_ahead(AHEAD);
+        // Told after the walk, so that the lights of the whole set are told with a look and a place shown.
+        fx.hear_posed(101, 1, 0, own, &[other]);
+        fx.settle();
+        let (drawn, told) = (fx.beam_of(9), fx.beam_as(&other));
+        assert_eq!(eye_and_look(&drawn), sim_eye_and_look(&told));
+        assert_eq!(box_centre(&drawn), eye_voxel(&told));
+        let predicted = fx.own_shown(AHEAD);
+        assert_eq!(fx.beam_of(1).look, fx.beam_as(&predicted).look, "while the player's own is not");
     }
 
     #[test]

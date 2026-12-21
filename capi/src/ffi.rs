@@ -1522,7 +1522,7 @@ pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkRes
 
 /// The light slots (`MorkLightSlots`), stored in `out`: each actor's published carried light and
 /// which slots changed since `mork_core_light_slots_taken` last said they were copied. It names the
-/// same changes again at every call until then. Valid until the next pump.
+/// same changes again at every call until then. Valid until the next pump or walk.
 /// `MorkResult_BadState` while no session's world is held.
 ///
 /// # Safety
@@ -1539,7 +1539,7 @@ pub unsafe extern "C" fn mork_core_light_slots(core: *mut MorkCore, out: *mut Mo
 
 /// The beams (`MorkBeams`), stored in `out`: each light slot's cone light, its pose this pump and its
 /// box. A slot's box is new where `mork_core_light_slots` names the slot among its changes. Valid
-/// until the next pump. `MorkResult_BadState` while no session's world is held.
+/// until the next pump or walk. `MorkResult_BadState` while no session's world is held.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.

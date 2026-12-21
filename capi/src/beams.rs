@@ -57,7 +57,7 @@ pub struct MorkBeam {
     /// The world voxel of the box's lowest corner, `MORK_BEAM_REACH` short of its centre on each axis,
     /// which the eye is in.
     pub origin: [i32; 3],
-    /// Its `MORK_BEAM_BOX_WORDS` words, borrowed from the session block until the next pump.
+    /// Its `MORK_BEAM_BOX_WORDS` words, borrowed from the session block until the next pump or walk.
     pub words: *const u32,
 }
 
@@ -77,7 +77,7 @@ impl MorkBeam {
     };
 }
 
-/// The beams, valid until the next pump (`mork_core_beams`).
+/// The beams, valid until the next pump or walk (`mork_core_beams`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkBeams {

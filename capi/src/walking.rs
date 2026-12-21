@@ -16,6 +16,8 @@ use mork_core::protocol::{ActorsHeader, BuildOutcome};
 use mork_core::replica::{ChunkHeld, Replica};
 use mork_core::world::ChunkPos;
 
+use crate::own_light::OwnLight;
+
 /// What the walk's inputs and predicted builds came to, as the view shows it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -58,6 +60,8 @@ pub struct Walking {
     heard: Option<ActorState>,
     /// The tick the pose shown last is for.
     shown_tick: Option<u64>,
+    /// Kept with the walk, as it follows the same frames and is let go by the same placement, session and world.
+    own_light: OwnLight,
     /// Last shown-slot wait, overlay and remesh totals read from the current world's `Replica`, for delta syncing.
     replica_shown_waits: u64,
     replica_shown_wait_ns_total: u64,
@@ -75,11 +79,20 @@ impl Walking {
             kind: None,
             heard: None,
             shown_tick: None,
+            own_light: OwnLight::new(),
             replica_shown_waits: 0,
             replica_shown_wait_ns_total: 0,
             replica_overlay_jobs: 0,
             replica_shown_remeshes: 0,
         }
+    }
+
+    pub const fn own_light(&self) -> &OwnLight {
+        &self.own_light
+    }
+
+    pub const fn own_light_mut(&mut self) -> &mut OwnLight {
+        &mut self.own_light
     }
 
     /// A join, whose server lets an intent go on for `stale_after_ticks` steps: nothing of the last session is kept
@@ -95,6 +108,7 @@ impl Walking {
         self.schedule.restart();
         self.heard = None;
         self.shown_tick = None;
+        self.own_light = OwnLight::new();
     }
 
     /// A world is held, in which the player's builds are predicted up to `predicted_builds` at once
@@ -113,6 +127,7 @@ impl Walking {
         self.predictor.end_world();
         self.heard = None;
         self.shown_tick = None;
+        self.own_light = OwnLight::new();
         self.replica_shown_waits = 0;
         self.replica_shown_wait_ns_total = 0;
         self.replica_overlay_jobs = 0;

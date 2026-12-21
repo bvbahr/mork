@@ -60,7 +60,7 @@ pub struct MorkLightSlot {
     pub colour: [f32; 3],
     /// The world voxel of its grid's lowest corner, as a page header's chunk is a world chunk.
     pub corner: [i32; 3],
-    /// Its `MORK_CARRIED_LIGHT_BYTES` bytes, borrowed from the session block until the next pump.
+    /// Its `MORK_CARRIED_LIGHT_BYTES` bytes, borrowed from the session block until the next pump or walk.
     pub bytes: *const u8,
     /// The other slots whose lights its bytes hold too, merged, a bit each; 0 for its own alone.
     pub merges: u64,
@@ -78,7 +78,7 @@ impl MorkLightSlot {
     };
 }
 
-/// The light slots, valid until the next pump (`mork_core_light_slots`).
+/// The light slots, valid until the next pump or walk (`mork_core_light_slots`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkLightSlots {
