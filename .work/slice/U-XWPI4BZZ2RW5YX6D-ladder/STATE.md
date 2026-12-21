@@ -45,6 +45,7 @@ Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then g
   released (main 0): to look at with step 10's zombie_1 proof. The first try, at 907e3bd0, aborted on
   B-4OAHGWGOWVWDGMBR, not on the shafts.
 - The exact own base (the header carries the player's offset and velocity as six f32) was reviewed MERGEABLE by astra after three re-checks (/scratch/agent2/mork/ladder/exact-base-recheck3.md). The local route ran with 0 unexplained corrections. The reference-machine route run at 4400b007 (0.0 % other load) passed with 0 unexplained corrections (logs: deploy/U-XWPI4BZZ2RW5YX6D-4400b007c4/world on gpc21). The R128 downlink re-taken on the 66 B header in the same run (20261219T033241Z-scenario-world): 303 and 309 kbit/s of 500, told's Evidence holds the figures.
+- The owner's play on the demo (ladder-play, 2026-12-21): the climb feels right on both servers and another climber looks right; the shaft was found, but its two-wide ladder read as "two adjacent, thin, ladders". task/ladder-rails draws ladders side by side as one, and the owner approved that look from the before and after pictures (shelf, ladder-play/rails, 2026-12-21).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
