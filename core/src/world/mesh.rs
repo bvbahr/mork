@@ -29,7 +29,7 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 /// One quad, packed into three words the client's shader unpacks:
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
 ///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each; then
-///   `LADDER_BIT` and `RUNGS_ALONG_Z_BIT`.
+///   `LADDER_BIT`, `RUNGS_ALONG_Z_BIT`, `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`.
 /// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open),
 ///   then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every voxel), by
 ///   which the shader lights a coarse face from the cells a carried light is pooled at.
@@ -49,6 +49,12 @@ pub(crate) const LADDER_BIT: u32 = 1 << 26;
 /// Says a ladder face's rungs lie along z, else along x: across the ladder, which a top's own axes
 /// do not tell.
 const RUNGS_ALONG_Z_BIT: u32 = 1 << 27;
+
+/// Say a ladder of this face's facing adjoins its voxel across the ladder, toward the lower and the
+/// higher coordinate: no rail is drawn on that side, so that ladders side by side read as one wide
+/// ladder.
+const JOINED_LOW_BIT: u32 = 1 << 28;
+const JOINED_HIGH_BIT: u32 = 1 << 29;
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
 pub const AXES: [(usize, usize, usize); 3] = [(0, 1, 2), (1, 2, 0), (2, 0, 1)];
@@ -75,10 +81,13 @@ impl Quad {
         Self([(position | shape) as u32, u32::from(block) | ao << 16 | grid.edge.trailing_zeros() << 24, light])
     }
 
-    /// The quad as a face of a ladder facing `facing`.
-    fn of_ladder(self, facing: Facing) -> Self {
+    /// The quad as a face of a ladder facing `facing`, joined to a ladder across it on the sides
+    /// `joined` says, the lower coordinate's first.
+    fn of_ladder(self, facing: Facing, joined: [bool; 2]) -> Self {
         let along_z = if rungs_axis(facing) == 2 { RUNGS_ALONG_Z_BIT } else { 0 };
-        Self([self.0[0] | LADDER_BIT | along_z, self.0[1], self.0[2]])
+        let low = if joined[0] { JOINED_LOW_BIT } else { 0 };
+        let high = if joined[1] { JOINED_HIGH_BIT } else { 0 };
+        Self([self.0[0] | LADDER_BIT | along_z | low | high, self.0[1], self.0[2]])
     }
 
     /// Whether the quad is a ladder's face, which the client draws apart (`session::page_header`).
@@ -210,7 +219,8 @@ impl Mesher {
     /// The centre chunk's ladders. Each draws a panel where the face of the wall it faces would be,
     /// seen from the ladder's own voxel, so that it is lit and shaded as that face is. A run's top,
     /// the voxel with no ladder of its facing above it, also draws its top face, which shows where it
-    /// bears a walker.
+    /// bears a walker. Each face asks its own voxel's row for ladders to join, so columns of unlike
+    /// heights join where both stand.
     fn ladders(volume: &LightVolume, out: &mut Vec<Quad>) {
         for i in 0..VOLUME {
             let (x, y, z) = local_xyz(i);
@@ -225,13 +235,15 @@ impl Mesher {
             let origin = Grid::FINE.origin(axis, at[axis] + usize::from(toward_wall), (ua, at[ua]), (va, at[va]));
             let face = 2 * axis + usize::from(!toward_wall);
             let lit = corners(volume, voxel, (STEP[ua], STEP[va]));
-            out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, lit).of_ladder(facing));
+            let across = STEP[rungs_axis(facing)];
+            let joined = [-across, across].map(|step| volume.ladder(voxel.wrapping_add_signed(step)) == Some(facing));
+            out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, lit).of_ladder(facing, joined));
             let above = voxel.wrapping_add_signed(STEP[1]);
             if volume.ladder(above) != Some(facing) && !volume.opaque(above) {
                 let (axis, ua, va) = AXES[1];
                 let origin = Grid::FINE.origin(axis, y + 1, (ua, at[ua]), (va, at[va]));
                 let lit = corners(volume, above, (STEP[ua], STEP[va]));
-                out.push(Quad::new(Grid::FINE, origin, 2 * axis + 1, (1, 1), block, lit).of_ladder(facing));
+                out.push(Quad::new(Grid::FINE, origin, 2 * axis + 1, (1, 1), block, lit).of_ladder(facing, joined));
             }
         }
     }
@@ -1302,16 +1314,19 @@ mod tests {
 
         /// `terrain.c`'s ladder: its vertex stage's pull of a panel off its wall, and its fragment stage's
         /// cut of all of a ladder's face but its rails and rungs, at the point it lights.
-        const LADDER_GLSL: [&str; 12] = [
+        const LADDER_GLSL: [&str; 15] = [
             "const float PANEL_GAP = 1.0 / 16.0;",
             "uint axis = face >> 1;",
             "if (axis != 1u) {",
             "v_seen[axis] += ((face & 1u) == 1u ? PANEL_GAP : -PANEL_GAP) * VOXEL_METRES;",
             "uint across = (block & RUNGS_ALONG_Z) != 0u ? 2u : 0u;",
             "uint climb = 3u - (face >> 1) - across;",
-            "float from_middle = abs(fract(p[across]) - 0.5);",
-            "bool rail = from_middle > 0.32 && from_middle < 0.44;",
-            "bool rung = from_middle < 0.44 && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;",
+            "float parity = (block & ODD_ACROSS) != 0u ? 1.0 : 0.0;",
+            "float off_middle = mod(p[across] - parity + 0.5, 2.0) - 1.0;",
+            "bool joined = (block & (off_middle < 0.0 ? JOINED_LOW : JOINED_HIGH)) != 0u;",
+            "float from_middle = abs(off_middle);",
+            "bool rail = !joined && from_middle > 0.32 && from_middle < 0.44;",
+            "bool rung = (joined || from_middle < 0.44) && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;",
             "return !rail && !rung;",
             "if (cut(v_seen / VOXEL_METRES + carried_eye.xyz, v_block, v_face)) {",
             "beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face)",
@@ -1333,9 +1348,12 @@ mod tests {
                 return false;
             };
             let climb = 3 - quad.face() / 2 - across;
-            let from_middle = (p[across].rem_euclid(1.0) - 0.5).abs();
-            let rail = from_middle > 0.32 && from_middle < 0.44;
-            let rung = from_middle < 0.44 && ((p[climb] * 2.0).rem_euclid(1.0) - 0.5).abs() < 0.1;
+            let parity = (quad.origin()[across] & 1) as f32;
+            let off_middle = (p[across] - parity + 0.5).rem_euclid(2.0) - 1.0;
+            let joined = quad.0[0] & if off_middle < 0.0 { JOINED_LOW_BIT } else { JOINED_HIGH_BIT } != 0;
+            let from_middle = off_middle.abs();
+            let rail = !joined && from_middle > 0.32 && from_middle < 0.44;
+            let rung = (joined || from_middle < 0.44) && ((p[climb] * 2.0).rem_euclid(1.0) - 0.5).abs() < 0.1;
             !rail && !rung
         }
 
@@ -1414,12 +1432,90 @@ mod tests {
                 assert!((0..SAMPLES).all(|i| drawn(0.12, at(i)) && drawn(0.88, at(i))), "{seen}: rails all the way up");
                 assert!(
                     (0..SAMPLES).all(|i| !drawn(0.02, at(i)) && !drawn(0.98, at(i))),
-                    "{seen}: a gap to the next ladder"
+                    "{seen}: a gap at a lone ladder's sides"
                 );
                 assert_eq!(bands(&|c| drawn(0.5, c)), 2, "{seen}: two rungs a voxel");
                 assert_eq!(bands(&|a| drawn(a, 0.0)), 2, "{seen}: two rails between rungs");
             }
             assert_eq!(tops, FACINGS.len(), "each facing's run has its top");
+        }
+
+        /// A ladder voxel for `ladders_side_by_side_are_drawn_as_one`: its place across the ladder and its
+        /// row, from the chunk's origin (`usize::MAX` is the chunk before), its facing, and whether a
+        /// ladder is to be joined to it on its lower side and its higher.
+        type Placed = (usize, usize, usize, [bool; 2]);
+
+        #[test]
+        fn ladders_side_by_side_are_drawn_as_one() {
+            for (facing, axis, toward_wall) in FACINGS {
+                let (opposite, turned) = ((facing + 2) % 4, (facing + 1) % 4);
+                // Columns of unlike heights: three wide at row 4, two at row 5, one at row 6, with a ladder
+                // of another facing at either end, which joins nothing. Then a pair across each of the
+                // chunk's sides.
+                let placed: [Placed; 12] = [
+                    (3, 4, facing, [false, true]),
+                    (4, 4, facing, [true, true]),
+                    (5, 4, facing, [true, false]),
+                    (6, 4, opposite, [false, false]),
+                    (3, 5, facing, [false, true]),
+                    (4, 5, facing, [true, false]),
+                    (2, 5, turned, [false, false]),
+                    (3, 6, facing, [false, false]),
+                    (0, 8, facing, [true, false]),
+                    (usize::MAX, 8, facing, [false, true]),
+                    (EDGE - 1, 10, facing, [false, true]),
+                    (EDGE, 10, facing, [true, false]),
+                ];
+                let across = across(axis);
+                let layer = if toward_wall { WALL - 1 } else { WALL + 1 };
+                let volume = laid(|at| {
+                    let local = at.map(|c| c.wrapping_sub(crate::world::light::CENTRE));
+                    let here = placed.iter().find(|p| local[axis] == layer && (local[across], local[1]) == (p.0, p.1));
+                    here.map_or(AIR, |p| test_ladder(p.2))
+                });
+                let quads = meshed(&volume, 0);
+                let mut seen_at = Vec::new();
+                for quad in quads.iter().filter(|quad| quad.is_ladder()) {
+                    if quad.block() != test_ladder(facing) {
+                        assert_eq!(quad.0[0] & (JOINED_LOW_BIT | JOINED_HIGH_BIT), 0, "facing {facing}: {quad:?}");
+                        continue;
+                    }
+                    let row = quad.origin()[1] - usize::from(quad.face() == 3);
+                    let &(column, _, _, joined) = placed
+                        .iter()
+                        .find(|p| (p.0, p.1) == (quad.origin()[across], row))
+                        .expect("a face of a ladder placed");
+                    seen_at.push((column, row, quad.face() == 3));
+                    let climb = if quad.face() == 3 { axis } else { 1 };
+                    let drawn = |a: f32, c: f32| {
+                        let mut p = quad.origin().map(|c| c as f32);
+                        p[across] += a;
+                        p[climb] += c;
+                        !cut(*quad, drawn_at(*quad, p))
+                    };
+                    let seen = format!("facing {facing}, the ladder at {column} {row}: {quad:?}");
+                    // Between rungs, and on a rung.
+                    let (between, rung) = (0.0, 0.25);
+                    for (side, rail_at, edge) in [(1, 0.88, 0.98), (0, 0.12, 0.02)] {
+                        assert_eq!(drawn(rail_at, between), !joined[side], "{seen}: side {side}'s rail");
+                        assert_eq!(drawn(edge, rung), joined[side], "{seen}: side {side}'s rung to the edge");
+                        assert!(drawn(rail_at, rung), "{seen}: side {side}'s rung");
+                        // At the edge itself and a hair past it, where rounding can put a fragment.
+                        let (at_edge, outward) = if side == 0 { (0.0, -1e-4) } else { (1.0, 1e-4) };
+                        for a in [at_edge, at_edge + outward] {
+                            assert_eq!(drawn(a, rung), joined[side], "{seen}: side {side}'s rung at {a}");
+                        }
+                    }
+                    assert!(drawn(0.5, rung) && !drawn(0.5, between), "{seen}: the rungs' middle");
+                }
+                // The chunk before and the one after hold their own ladders' faces.
+                for &(column, row, ..) in placed.iter().filter(|p| p.0 < EDGE && p.2 == facing) {
+                    assert!(seen_at.contains(&(column, row, false)), "facing {facing}: a panel at {column} {row}");
+                }
+                for (column, row) in [(3, 6), (4, 5), (5, 4), (0, 8), (EDGE - 1, 10)] {
+                    assert!(seen_at.contains(&(column, row, true)), "facing {facing}: a top at {column} {row}");
+                }
+            }
         }
 
         const CARRIED_AT_POINT_GLSL: [&str; 8] = [
@@ -1839,10 +1935,15 @@ mod tests {
             "uint lit = light >> (8u * k);",
             "float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u)",
             "v_block = look & 0xffffu | (look >> 24) << 16;",
-            "v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;",
+            "v_block |= (shape & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) >> 3;",
+            "v_block |= (shape >> ((shape & RUNGS_ALONG_Z_BIT) != 0u ? 10u : 0u) & 1u) << 27u;",
+            "const uint ODD_ACROSS = 1u << 27u;",
             "return int(block >> 16 & 255u);",
             "const uint RUNGS_ALONG_Z = 1u << 24u;",
             &format!("const uint RUNGS_ALONG_Z_BIT = 1u << {}u;", RUNGS_ALONG_Z_BIT.trailing_zeros()),
+            &format!("const uint JOINED_BITS = 3u << {}u;", JOINED_LOW_BIT.trailing_zeros()),
+            &format!("const uint JOINED_LOW = 1u << {}u;", JOINED_LOW_BIT.trailing_zeros() - 3),
+            &format!("const uint JOINED_HIGH = 1u << {}u;", JOINED_HIGH_BIT.trailing_zeros() - 3),
         ] {
             assert!(shader.contains(read), "terrain.c no longer reads `{read}`");
         }
@@ -1857,8 +1958,12 @@ mod tests {
         let plain = Quad::new(Grid::FINE, [16, 0, 7], 5, (1, 1), 300, corners);
         assert_eq!(plain.rungs_along(), None);
         for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 1 << 26), (MORK_SHAPE_LADDER_FIRST + 1, 2, 3 << 26)] {
-            let ladder = plain.of_ladder(Facing::of_shape(shape).expect("a ladder's shape"));
+            let facing = Facing::of_shape(shape).expect("a ladder's shape");
+            let ladder = plain.of_ladder(facing, [false; 2]);
             assert_eq!(ladder.0, [plain.0[0] | bits, plain.0[1], plain.0[2]]);
+            for (joined, joined_bits) in [([true, false], 1 << 28), ([false, true], 1 << 29)] {
+                assert_eq!(plain.of_ladder(facing, joined).0[0], plain.0[0] | bits | joined_bits);
+            }
             assert_eq!(ladder.rungs_along(), Some(along));
             assert_eq!((ladder.origin(), ladder.face(), ladder.size()), ([16, 0, 7], 5, (1, 1)));
         }
