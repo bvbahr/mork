@@ -1,0 +1,33 @@
+---
+status: accepted
+importance: structural
+date: 2026-12-21
+read_if:
+  - you add, choose or commission a model, a texture, a clip or a block's surface
+  - you change how terrain, actors or the sky are drawn
+  - you move to a new skelly-assets release or ask skelly-assets for something
+refs:
+  - assets/skelly-release.json
+  - content/shared/assets.ts
+  - client/src/terrain.c
+  - client/src/actors_render.c
+---
+
+# D-CY5FH4CY3BX7P2ZV mork makes its own art, toward the feel of Valheim on voxel ground smoothed by ramps; skelly-assets' models are placeholders until it does
+
+## Context
+mork drew its actors from skelly-assets, whose models are voxels, beside flat-coloured half-metre blocks. The owner, 2026-12-21, first asked for "an asset pipeline inside mork for mork's own stylistic approach", then named the look: "valheim graphics feel. Keep voxel terrain, but make it ramps (like deadvox in skelly) so the terrain becomes 'smoothed'", and then: "i think that makes it so we can't use skelly-assets - it simply doesn't lead to the feel of Valheim".
+
+## Decision
+- The look aims at Valheim's feel. The feel is the reference: no file, texture or model of Valheim's is used or copied.
+- The world stays voxels. Ramps (slice/ramps) smooth its ground, for the picture and for play alike.
+- mork builds its own models, through a pipeline in this repository. The models of skelly-assets are not part of the look.
+- Until a model of mork's own replaces it, the pinned release's model is drawn as a placeholder, so that play is not held for art.
+
+## Why
+- skelly-assets' mobs and doll are voxels by construction, and a smooth copy of them is not offered, so no palette or light over them reaches the look the owner wants.
+- Ramps were already wanted for vehicles; as the look's ground they serve every player at once.
+
+## Consequences
+- Whether the rigs, clips and the composer's fixtures (D-BRIC4XEFD4VCJ7SO, D-L5Z3CAXLHO5IQNRE) outlive the models is open: they carry motion, not look. milestone/own-art settles it with the owner, and those decisions hold until then.
+- New asks to skelly-assets are weighed against the placeholder's short life.

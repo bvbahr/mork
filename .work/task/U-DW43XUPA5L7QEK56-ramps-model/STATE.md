@@ -27,7 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Coding on branch task/ramps-model in .claude/worktrees/ramps-model (coder role), then the reviewer role's review.
+The hold is lifted (owner, 2026-12-21). The coder role brings task/ramps-model (3756f743) up to main and derives the cap from the loaded content, movement and aim guaranteed (the reach sheet's answers, in the slice's Context), the gate still closed; then the reviewer's verify of the second-round proof fixes and of the cap, and the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
