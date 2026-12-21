@@ -29,5 +29,5 @@ task/devtools-tracer added a movement mode to the actor's state, which every act
 
 ## Consequences
 - The flags byte is full: grounded, mode, incarnation (1 + 2 + 5).
-- Three modes take three of the four values (walk, fly and, since task/devtools-noclip, fly_through); one more fits.
+- All four values are taken: walk, fly, fly_through and climb. The next mode, a vault perhaps (B-5KNTTHYPVXJ4CNQU), needs this decision again.
 - The wire's incarnation wraps four times sooner than it would at seven bits; the server's identity is unaffected.

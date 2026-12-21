@@ -69,7 +69,7 @@ Flow's records are never edited here.
     - jumping up through one from below;
     - `slide` and `walk` passing through a column of isolated tops, so the graph's probes see none.
 
-- [ ] 4. **Worldgen v3: a shaft in every building.** Size M. Implemented; the owner's play check is pending. Flow has merged, so there is no timing to wait for.
+- [x] 4. **Worldgen v3: a shaft in every building.** Size M.
   - Every slab above the ground floor gets a 2×2 hatch in the corner away from the door, and a two-wide ladder runs
     unbroken up the wall-side row from base+1 to the roof's level. The wall rises two voxels behind the roof's hatch.
   - The `ladder` role is added and validated, in the base set and in the test pack. It names the entry, and worldgen
@@ -158,7 +158,7 @@ Flow's records are never edited here.
     - the own actor's doll facing for a capture the server has not acknowledged is step 9's, which draws it from the
       shown state's `ladder`: the replay tests here show the pose and the climb it carries.
 
-- [ ] 8. **Press and hold on the client.** Size M. Implemented; the owner's climb in play is pending. After this step the ladder is playable.
+- [x] 8. **Press and hold on the client.** Size M. After this step the ladder is playable.
   - `controls.hold_ms` is added to content and validated.
   - F is added to `MorkHeldKey`. `KEYS` moves into the walk module, with F as one row pairing a press and a hold
     target. The code assertion gains F.
@@ -181,7 +181,7 @@ Flow's records are never edited here.
 
     and, once step 4 has landed, the owner climbs in play.
 
-- [ ] 9. **The doll on a ladder.** Size S. Implemented; the owner's look at another player climbing on the demo is pending.
+- [x] 9. **The doll on a ladder.** Size S.
   - `Motion` gets `body_heading`. It turns the placement and the posed eye's offset; the look keeps `heading`.
   - In Climb the body eases to the wall at the lower body's turn rate, and the legs' travel turn is held at zero.
   - `DollInput` gets `head_yaw`, the look less the body, applied through `apply_head_yaw`.
@@ -192,12 +192,12 @@ Flow's records are never edited here.
     capture before the server acknowledges it. The owner sees another player climb on
     the demo.
 
-- [ ] 10. **The proof.** Size M. Implemented, awaiting the reference-machine run.
+- [x] 10. **The proof.** Size M.
   - `predicted_walk`'s climb leg is added, with `Manoeuvres::CLIMB`.
   - The `sim/ladder.rs` course is added, with a single pursuer, and its assertions are as in the DESIGN.
   - Done when both pass, and the route is measured once on the reference machine (Verification).
 
-- [ ] 11. **Close.** Size S.
+- [x] 11. **Close.** Size S.
   - The lead files the decision record drafted in the DESIGN.
   - The lead reconciles criterion 3 on main, in STATE, in the milestone's section 4 and in flow's reference.
   - Backlog items:

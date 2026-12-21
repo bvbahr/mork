@@ -7,8 +7,8 @@ owner:
 created: 2026-12-18
 success_criteria:
   - A ladder block from content is climbable by a body with the climbing ability, and a player climbs it with their own prediction holding.
-  - zombie_1's body class has no ladder edge, so a pursuer whose player climbed a ladder never routes up it.
-  - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder edges per body class.
+  - zombie_1's body cannot climb, so a pursuer whose player climbed a ladder stays below.
+  - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended). Climb edges per body class left the slice (owner, 2026-12-18) for B-LONXPTJ2CS4VMFVE.
 awaiting: owner
 awaiting_since: 2026-12-21
 ---
@@ -35,7 +35,7 @@ pools are static (D-PSG42SGCEEZ762OS). The wire's mode field has a spare value t
 ## Next
 Hold: Waits on the owner's play of the climb: sheet ladder-play on the mork shelf (3 questions; servers 7784 clean, 7785 impaired). Then step 11 closes the slice.
 
-Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then goes on the demo. The owner's play checks of steps 4, 8 and 9 are pending, and step 11 (close) waits on them. The lead files the press-and-hold decision drafted in DESIGN, amends D-ZS43UVPNS5JBWJAV (terrain in one draw) for the second draw of ladder pages, and reconciles criterion 3 in the frontmatter.
+All steps are done and the owner has played and approved it. The slice closes when main's CI has passed on the joined ladder.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,7 +45,9 @@ Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then g
   released (main 0): to look at with step 10's zombie_1 proof. The first try, at 907e3bd0, aborted on
   B-4OAHGWGOWVWDGMBR, not on the shafts.
 - The exact own base (the header carries the player's offset and velocity as six f32) was reviewed MERGEABLE by astra after three re-checks (/scratch/agent2/mork/ladder/exact-base-recheck3.md). The local route ran with 0 unexplained corrections. The reference-machine route run at 4400b007 (0.0 % other load) passed with 0 unexplained corrections (logs: deploy/U-XWPI4BZZ2RW5YX6D-4400b007c4/world on gpc21). The R128 downlink re-taken on the 66 B header in the same run (20261219T033241Z-scenario-world): 303 and 309 kbit/s of 500, told's Evidence holds the figures.
-- The owner's play on the demo (ladder-play, 2026-12-21): the climb feels right on both servers and another climber looks right; the shaft was found, but its two-wide ladder read as "two adjacent, thin, ladders". task/ladder-rails draws ladders side by side as one, and the owner approved that look from the before and after pictures (shelf, ladder-play/rails, 2026-12-21).
+- The owner's play on the demo (ladder-play, 2026-12-21): the climb feels right on both servers and another climber looks right; the shaft was found, but its two-wide ladder read as "two adjacent, thin, ladders". task/ladder-rails draws ladders side by side as one, and the owner approved that look from the before and after pictures (shelf, ladder-play/rails, 2026-12-21) and again once merged. The play was on the demo-doorway set; the answers do not mention its zombie, so that none follows rests on the course.
+- The joined ladder (task/ladder-rails, merged as 41299d9e): the frame run on the reference machine at the measured view reads gpu-terrain p99 4.29 to 4.35 ms on the branch (510f0a94) and on main (6ea2727f) alike, means 3.60 and 3.60, gpu p99 6.66 to 6.72 both; no ladder was near the eye, so a close ladder's own cost is unmeasured. The merged tree passed check, analysis and the whole suite; astra found nothing.
+- Criterion 1: `core/src/movement.rs` and the replay's tests, `predicted_walk::route` with its climb leg (0 unexplained corrections on the reference machine), and the owner's climb on both servers. Criterion 2: `sim/ladder.rs`, where the pursuer of a player who climbed stays below. Criterion 3: the mode's pins and the wire's round trip; no graph knows a ladder, which the owner took as the scope, and B-LONXPTJ2CS4VMFVE carries the edges.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,15 +56,15 @@ Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then g
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-ZS43UVPNS5JBWJAV: ladder pages are drawn in a second draw with a discarding pipeline, so that
-  the one terrain draw never discards
-- [ ] process: measure gpu-terrain on the reference machine for a change to the terrain shader before it merges (the
-  ladder cut's discard cost all terrain 11 to 16 % at p99, found only after step 2 was in)
-- [ ] backlog: per-class climb edges in the walkability graph, with a climb_cost, so that a body class that climbs routes up ladders
-- [ ] backlog: stairs connect most floors and ladders only the top one or two
-- [ ] backlog: the pursuer follows sounds through floors
-- [ ] decision: press-and-hold grab (F attaches on a 0.5 s hold, a press lets go) as a general rule for a key's press and hold
-- [ ] decision: bring the movement and input records forward with the press-and-hold decision (review 70, low 3): D-WVI7RZ4E2DOVIKAN (all four mode values taken, Climb = 3), D-WOOMKLKSYA4SIZUH (ladder actions keep their order like builds, and a stalled pilot strips and counts them), D-NTKW5HHXYHUXCDWG (grab in the held intent: the level continues, the action fires once), D-Q444HUINPIEZKE4O (tap-against-hold timing exists and binds the ladder), and B-5KNTTHYPVXJ4CNQU's premise of a spare mode value
+- [x] decision: the second draw of ladder pages → D-ZS43UVPNS5JBWJAV
+- [x] process: a change to the terrain shader is measured on the reference machine before it merges → D-ZS43UVPNS5JBWJAV
+- [x] backlog: climb edges per body class, with a climb_cost → B-LONXPTJ2CS4VMFVE
+- [x] backlog: stairs connect most floors and ladders only the top one or two → B-4DLQXVVWARCWELCG
+- [x] backlog: the pursuer follows sounds through floors → B-W2JVE44F2Y6DECXO
+- [x] decision: a key's press and hold exclude each other → D-OEGZ4WQCFBBA256A
+- [x] decision: the movement and input records brought forward → D-WVI7RZ4E2DOVIKAN, D-WOOMKLKSYA4SIZUH, D-NTKW5HHXYHUXCDWG, D-Q444HUINPIEZKE4O, B-5KNTTHYPVXJ4CNQU
+- [x] backlog: step 4's run with 128 hunters held a route 142 ticks → a note on B-IZCKTFB64LTVZQRD
+- [x] learning: a close software shot of a building needs a temporary viewpoint and a shorter view → dropped, the next such shot finds it out in one try
 
 ## Log
 - 2026-12-18 initialized
