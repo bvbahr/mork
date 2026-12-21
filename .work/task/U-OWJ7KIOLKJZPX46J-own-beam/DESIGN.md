@@ -133,6 +133,6 @@ Parts 1 to 3 are the same under both answers. `task/ramp-modes` also changes `ca
 - **Tell the kit on the wire**: right once a kit can change in play; until then learned slots cost no protocol.
 
 ## Risks & open questions
-- **The owner's question above.** If he takes neither answer, parts 2 to 5 fall.
+- **The owner's question above.** If neither answer is taken, parts 2 to 5 fall.
 - **Walking, the beam's eye waits for its box** at each new voxel, as today. The probe saw about two frames; that is no guarantee, as a job can wait for chunks, column tops or room in the queue.
 - **On a step up, the eye is lowered smoothly and the beam's eye is not**, as today.
