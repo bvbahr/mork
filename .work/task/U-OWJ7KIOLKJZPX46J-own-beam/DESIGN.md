@@ -44,10 +44,10 @@ Only the newest choice is kept. It ends, and the server's hand is shown, at the 
 - **Answered**: a committed own header says an input at or past it was applied.
 - **Refused**: a committed own header names it in `refused_seq`, or a `BuildOutcome::Refused` span covers it. A span holds only refused inputs, as an accepted one closes it. Every header of the pump is read, not the last alone.
 
-A stall is no refusal: the hand waits with the input. A later refusal proves nothing about an earlier choice. **What stays uncertain** is a choice refused without a build whose number a later refusal overwrote before a word arrived. It stays shown until an input at or past it is applied, or the placement or session ends. That has no bound in time if every later input is refused too.
+A stall is no refusal: the hand waits with the input. A later refusal proves nothing about an earlier choice. **What stays uncertain** is any refusal neither proof of which arrives: a later refusal overwrote its number before a word came, or it had a build and every one of the few unreliable repeats of its outcome was lost. The choice stays shown until an input at or past it is applied, or the placement or session ends. That has no bound in time if every later input is refused too.
 
 ### The kit
-The held content keeps the spawn kit beside the items' lights, in the measured content block. A session starts its own copy from it, and **each answered choice writes the hand the server told into the slot chosen**. A restored character whose kit differs is then wrong for one round trip per slot, once a session. If the uncertain refusal above is taken for an answer, that slot is wrong once more and then right. Stopping the prediction on a mismatch instead would let one such refusal bring the delay back for the session.
+The held content keeps the spawn kit beside the items' lights, in the measured content block. A session starts its own copy from it, and **each answered choice writes the hand the server told into the slot chosen**. A restored character whose kit differs is then wrong in a slot until a choice of that slot is itself answered, usually one round trip. A choice replaced before its answer teaches nothing, so a slot always pressed in passing stays unlearned. The uncertain refusal above, taken for an answer, teaches the slot the wrong item until its next answer. Stopping the prediction on a mismatch instead would let one such refusal bring the delay back for the session.
 
 ### Quick switching
 Flashlight, glowstick, flashlight, each in its own input: the picture shows the three in the order pressed. The server holds the same three at the ticks they were stamped for. Its word of the glowstick arrives while the second flashlight is still unanswered and changes nothing, so there is no flicker.
@@ -64,14 +64,13 @@ The cost is real. Looking down with the flashlight lights the player's own legs,
 The never-darker check judges the picture against the sim's rules for the light *shown*. It stays green and does not measure this shift.
 
 ### The owner's question
-**When you put a light away on a slow link, should it go dark on your screen at once?**
+**On a slow link, should your light follow what you do at once, even before the server has caught up?**
 
-- **Recommended: at once.** Everything of your own answers together. For about a seventh of a second on the 100 ms link a zombie can still see you by a light you no longer see, such as the flashlight you were pointing at your feet.
-- **Rival: it stays until the server has put it away.** The screen does not call you hidden before you are, as far as switching goes. Pressing 2 brings the beam at once, but the glow lingers for that time, and both are drawn meanwhile. Turning and walking still shift.
+- **Recommended: at once.** View, movement and switching answer together. For a moment a zombie may still see you by a light you no longer see, a flashlight pointed at your feet among them, and what it spotted counts.
+- **Rival: the glow a little longer.** The same, but a glow put away stays drawn until the server has put it away. It guards against a glow gone too soon and nothing else: a flashlight put away, a turn and a step can each still leave the player more visible than shown.
+- **As today.** The own light waits for the server, and the old rule stays whole.
 
-Turning and walking ahead are in both, as a beam that follows the view cannot also stay where the server has it. Only leaving the light as it is keeps the old rule whole.
-
-**If the rival is chosen**, only the Hand part changes. It keeps every sent choice not yet ended, not the newest alone, and draws the brightest point light among them and the server's hand, and the newest cone. Its test and the scenario's put-away step turn round.
+**If the rival is chosen**, only the Hand part changes. It keeps every sent choice not yet ended, not the newest alone, and draws the brightest point light among them and the server's hand, and the newest cone. Its put-away test turns round, and the scenario's candle is drawn only once the brighter glowstick has ended.
 
 ## D-HAFDQYA55JPRKLSW's reason
 It held that a predicted light would light terrain the server has not yet put the player near. That is so, and **wherever the camera stands, the light does too: its distance from the server's word is bounded by the walk's prediction alone**, with no bound of its own.
@@ -101,13 +100,13 @@ New each pump and walk: the own pose, a few numbers. A walk that withdraws the g
 | `another_players_light_is_the_servers_word` | same | prediction past the own actor |
 | `a_choice_ends_by_its_answer_or_its_own_refusal` | `capi/src/own_light.rs` | an older word or a later refusal ending it; a refusal span or an earlier header of the pump missed; a stall taken for a refusal |
 | `an_offer_not_sent_shows_only_while_it_is_repeated` | same | an unsent choice left lit |
-| `an_answer_teaches_the_slot_what_it_holds` | same | a restored character wrong twice |
+| `an_answer_teaches_the_slot_what_it_holds` | same | a restored character wrong after its slot's own answer; a replaced choice teaching a slot; a slot taught wrongly by a missed refusal not set right by its next answer |
 | `a_light_put_away_is_dark_at_once_and_older_words_do_not_bring_it_back` | same | flicker in flashlight, glowstick, flashlight, on separate ticks and folded. **Waits for the owner** |
 
 **The scenario phase**, `the_own_light_answers_without_the_servers_word`, joins the impaired walk scenario in `server/tests/scenarios/walk.rs`. The support client gets a public way to `play_controls` with a hand. With actors ignored throughout, so the told hand and place stay the old ones:
 
 1. Offer the flashlight until it is sent, and keep its number. The own beam is published.
-2. Walk again at once with another look. The outcome is skipped, and the beam has the new look with no pump between.
+2. Walk until the clock's tick is claimed, then walk again at once with another look. That outcome is skipped, asserted, and the beam read from the replica without a pump has the new look. The support client's `beams()` pumps, so it is not the one read here.
 3. Walk until the shown eye is in another voxel, then stand. The published beam's eye is the shown eye, and its box is centred there.
 4. Offer the candle, not the glowstick the player spawned with. Its grid is published around the shown eye, by its own level, and the beam is gone.
 5. Hear actors again. An own word covers the candle's number, its hand is the candle, and the light settles as shown.
@@ -125,7 +124,7 @@ Each part is a commit that builds and passes.
 4. **Hand**: the choice, its end and the learned slots. *Waits for the owner's answer.*
 5. **Scenario**, and the docs that call the own light the server's (`core/src/replica/beams.rs`, `LitActor`, `light_told`). *After 4.*
 
-Parts 1 to 3 are the same under both answers. `task/ramp-modes` also changes `capi/src/state.rs` and `core/src/replica.rs`, in chunk and test code away from these functions; whichever merges second rebases. Nothing under `core/src/predict` or in `core/src/protocol.rs` changes.
+Parts 1 to 3 are the same under the first two answers; parts 2 and 3 merge only once one of them is given. `task/ramp-modes` also changes `capi/src/state.rs` and `core/src/replica.rs`, in chunk and test code away from these functions; whichever merges second rebases. Nothing under `core/src/predict` or in `core/src/protocol.rs` changes.
 
 ## Alternatives considered
 - **Turn the look alone, in the C client**: leaves the switch as slow as it is, and the never-darker check would judge a beam that was not drawn.
@@ -133,6 +132,6 @@ Parts 1 to 3 are the same under both answers. `task/ramp-modes` also changes `ca
 - **Tell the kit on the wire**: right once a kit can change in play; until then learned slots cost no protocol.
 
 ## Risks & open questions
-- **The owner's question above.** If neither answer is taken, parts 2 to 5 fall.
+- **The owner's question above.** If the light stays as today, parts 2 to 5 fall.
 - **Walking, the beam's eye waits for its box** at each new voxel, as today. The probe saw about two frames; that is no guarantee, as a job can wait for chunks, column tops or room in the queue.
 - **On a step up, the eye is lowered smoothly and the beam's eye is not**, as today.
