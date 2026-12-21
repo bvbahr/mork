@@ -268,7 +268,8 @@ static void forget_step(Visit *visit, const MorkView *view)
 {
     if (view->state == MorkConnState_Forgotten) {
         visit->forgotten = true;
-        visit_log_show(&visit->log, "forgot the key trusted at %s: the next join asks afresh", visit->address);
+        visit_log_show(&visit->log, "forgot the key trusted at %s: the next join asks afresh, unless --trust-key vouches",
+                       visit->address);
         visit->stage = VISIT_DONE;
     } else if (view->state == MorkConnState_Failed) {
         unforgotten(visit, "");

@@ -94,7 +94,8 @@ pub async fn drive(shared: &'static Shared, link: Link) {
     }
 }
 
-/// Forgets the key pinned to `address`, so that the next join there asks the player afresh.
+/// Forgets the key pinned to `address`, so that the next join there is judged as on first use. The
+/// launcher's vouch is no pin and outlasts it.
 async fn forget(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
     link.pins.forget(address).map_err(|_| Failure(MorkFailure::Pins))?;
     shared.emit(Event::Forgotten).await;
@@ -1680,6 +1681,14 @@ mod tests {
             assert!(shared.send_command(Command::Connect { address: addr }));
             assert!(matches!(next_event(shared).await, Event::Trust(Verdict::Changed)), "a pin judges first");
             assert_eq!(shared.offered(), Offer { offered: server_key.fingerprint(), pinned: Some(pinned) });
+
+            assert!(shared.send_command(Command::Forget(addr)));
+            assert!(matches!(next_event(shared).await, Event::Forgotten));
+            assert!(shared.send_command(Command::Connect { address: addr }));
+            assert!(matches!(next_event(shared).await, Event::AwaitingContent), "forgetting a pin keeps the vouch");
+            assert!(shared.send_command(Command::Disconnect));
+            assert!(matches!(next_event(shared).await, Event::Closed));
+            assert_eq!(pins.judge(addr, server_key.fingerprint()).expect("pins"), Judgement::Unknown, "nothing pinned");
 
             driver.abort();
             server_task.abort();

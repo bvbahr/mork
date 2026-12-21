@@ -64,7 +64,7 @@ The owner presses "Trust" at every `mise run run`: play starts its server on a r
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Reviewed, fixed and merged at 361b0984 (local squash gate, 107 s unmeasured; shelf own-server-trust). Open: review 67 finding 3 (Forget keeps a launcher's vouch, so Retry joins without asking; the decision, the C API docs and the player text promise a fresh question; extend the vouched-key test through Forget and Retry), then the owner's `mise run run` (the first criterion), then finalize.
+Finding 3 of review 67 is fixed; left is the owner's `mise run run` (the first criterion), then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -77,6 +77,10 @@ Reviewed, fixed and merged at 361b0984 (local squash gate, 107 s unmeasured; she
 - `client_test` step 8 passes `--trust-key` with the changed key and still expects the refusal (client asan run in the
   gate: "changed key refused").
 - `play_keeps_its_world_its_player_and_the_persons_display` (`tools/harness/src/run/play.rs`) checks the client's args.
+- Review 67 finding 3: `a_vouched_key_joins_unasked_and_unpinned_unless_another_is_pinned` goes on through Forget and a
+  retry, which joins with no `Event::Trust` and writes no pin; unvouched,
+  `a_server_is_trusted_refused_and_told_apart_through_the_c_api` (`capi/tests/c_api.rs`) asks to trust again after
+  `mork_core_forget_server`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -22,7 +22,7 @@ typedef enum : uint8_t {
        trust at its address, which they may forget */
     UI_STAGE_KNOWN_SERVER,
     UI_STAGE_FORGETTING, /* that key is being forgotten */
-    UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join asks them afresh */
+    UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join is judged as on first use */
     /* the player's `known_servers` file could not be read or written, so no server could be judged */
     UI_STAGE_KNOWN_SERVERS_UNUSABLE,
     /* the client's content cache could not be written or read during the join; its output says which

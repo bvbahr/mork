@@ -19,12 +19,13 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 -- whether to trust its key ("trust"); a server whose key is not the one they trusted at its address
 -- is refused ("changed"), as is one they would not trust ("untrusted"). From a changed key the
 -- player may turn to what their known servers say of the server ("known-server"), and forget the
--- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh. No server can be
--- judged while the player's known servers file cannot be read or written ("known-servers-unusable"),
--- and no key forgotten. A join ends too when the game cannot use its content cache to hold the
--- server's content ("cache-unusable"). One that began ends when the player joins again from another
--- client, which plays on ("replaced"), or when the content the game holds is not that of the world the
--- server announced ("other-content"). Before any of it, the game may not start ("not-started").
+-- key they trusted there ("forgetting", then "forgotten"), so that the next join asks them afresh,
+-- unless their launcher vouches for the key offered. No server can be judged while the player's known
+-- servers file cannot be read or written ("known-servers-unusable"), and no key forgotten. A join ends
+-- too when the game cannot use its content cache to hold the server's content ("cache-unusable"). One
+-- that began ends when the player joins again from another client, which plays on ("replaced"), or
+-- when the content the game holds is not that of the world the server announced ("other-content").
+-- Before any of it, the game may not start ("not-started").
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "replaced" | "other-content" | "not-started" | "playing"
 export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors"
 -- Why the game did not start; each is the cause the player is told in content's own words.

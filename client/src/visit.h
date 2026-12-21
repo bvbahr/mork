@@ -108,7 +108,7 @@ typedef struct Visit {
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;
     /* Whether the player forgot the key they trusted at the address after it changed, so that the
-       next join asks them afresh. */
+       next join judges the server as on first use. */
     bool forgotten;
     /* Why the join failed without the server's word; MorkFailure_None when it did not. */
     MorkFailure failure;
@@ -136,9 +136,9 @@ void visit_trust(Visit *visit, bool trusted);
 bool visit_can_forget(const Visit *visit);
 /* Starts forgetting the key the player trusted at the address, which they do on their operator's
    word that it changed: the next join asks them whether to trust the key the server offers, as on
-   first use. Only when visit_can_forget. The visit is at VISIT_FORGET until the core is done, or for
-   as long as it would wait on a server, then done again: `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left
-   as it was. */
+   first use, unless their launcher vouches for that key. Only when visit_can_forget. The visit is at
+   VISIT_FORGET until the core is done, or for as long as it would wait on a server, then done again:
+   `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left as it was. */
 void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
    while the visit holds no session. An error fails the visit. */

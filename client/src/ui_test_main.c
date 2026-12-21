@@ -1377,7 +1377,7 @@ static void test_base_mod(void)
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "forgetting names the server and has no button");
     check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
-    /* Once forgotten, the key is gone, and the player tries again to be asked afresh. */
+    /* Once forgotten, the screen offers a retry and no longer shows the old key. */
     view = stage_view(UI_STAGE_FORGOTTEN, MorkDecline_None, revision++);
     check_ended(&view, view.address);
     check(!holds(&rig_list, UI_DRAW_TEXT, PINNED_KEY), "a forgotten key is not shown");

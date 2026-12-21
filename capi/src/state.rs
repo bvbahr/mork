@@ -446,8 +446,9 @@ pub enum MorkConnState {
     /// `Forgotten`, or `Failed` with `MorkFailure_Pins` when the known servers file could not be
     /// read or written, which is then left as it was.
     Forgetting = 10,
-    /// The key pinned to the address is forgotten: the next join there asks the player whether to
-    /// trust the key the server offers, as on first use. The client may connect again.
+    /// The key pinned to the address is forgotten: the next join there is judged as on first use,
+    /// asking the player whether to trust the key the server offers unless `MorkConfig`'s
+    /// `trust_key` vouches for it. The client may connect again.
     Forgotten = 11,
     /// The join's content stage: the content the view's `announcement` names is in the content
     /// cache, and the join waits for the client to hold it. When the view's `held_content_matches`
@@ -1848,8 +1849,8 @@ impl CoreApi {
         self.pins.as_deref().map(Pins::path)
     }
 
-    /// Asks the runtime to forget the key pinned to `address`, so that the next join there asks the
-    /// player afresh, as on first use: the view is `Forgetting`, then `Forgotten`, or `Failed` with
+    /// Asks the runtime to forget the key pinned to `address`, so that the next join there is judged
+    /// as on first use: the view is `Forgetting`, then `Forgotten`, or `Failed` with
     /// `MorkFailure::Pins`. An address with no key pinned has nothing to forget, which is no
     /// failure. Only between sessions, as a join, which judges the server by the pins, is.
     pub fn forget_server(&mut self, address: SocketAddr) -> MorkResult {

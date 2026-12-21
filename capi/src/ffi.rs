@@ -492,9 +492,10 @@ pub unsafe extern "C" fn mork_core_trust(core: *mut MorkCore, trusted: u8) -> Mo
 }
 
 /// Starts forgetting the key the player trusted at `address`, "ip:port", so that the next join
-/// there asks them whether to trust the key the server offers, as on first use. It is for a player
-/// who has heard from the server's operator that its key changed: a changed key is refused, never
-/// asked about. The known servers file is read and written on the core's runtime, never on the
+/// there is judged as on first use: it asks them whether to trust the key the server offers, unless
+/// `MorkConfig`'s `trust_key` vouches for it, as forgetting a pin withdraws no vouch. It is for a
+/// player who has heard from the server's operator that its key changed: a changed key is refused,
+/// never asked about. The known servers file is read and written on the core's runtime, never on the
 /// calling thread: the view is `MorkConnState_Forgetting`, and after pumps `MorkConnState_Forgotten`,
 /// or `MorkConnState_Failed` with `MorkFailure_Pins` when the file could not be read or written,
 /// which then is left as it was. An address with no key pinned has none to forget, and ends
