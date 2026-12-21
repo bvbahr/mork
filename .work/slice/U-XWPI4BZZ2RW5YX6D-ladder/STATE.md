@@ -9,6 +9,8 @@ success_criteria:
   - A ladder block from content is climbable by a body with the climbing ability, and a player climbs it with their own prediction holding.
   - zombie_1's body class has no ladder edge, so a pursuer whose player climbed a ladder never routes up it.
   - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended), and the walkability graph carries ladder edges per body class.
+awaiting: owner
+awaiting_since: 2026-12-21
 ---
 
 # slice/ladder
@@ -31,6 +33,8 @@ pools are static (D-PSG42SGCEEZ762OS). The wire's mode field has a spare value t
 
 
 ## Next
+Hold: Waits on the owner's play of the climb: sheet ladder-play on the mork shelf (3 questions; servers 7784 clean, 7785 impaired). Then step 11 closes the slice.
+
 Steps 1 to 10 are implemented and reviewed. The tracer merges to main and then goes on the demo. The owner's play checks of steps 4, 8 and 9 are pending, and step 11 (close) waits on them. The lead files the press-and-hold decision drafted in DESIGN, amends D-ZS43UVPNS5JBWJAV (terrain in one draw) for the second draw of ladder pages, and reconciles criterion 3 in the frontmatter.
 
 ## Evidence

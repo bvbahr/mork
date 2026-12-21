@@ -8,6 +8,8 @@ created: 2026-12-16
 success_criteria:
   - 'The cause is found and named: mouse-look and the own walk, each on its own path, at the owner''s link.'
   - On that link, the owner judges mouse-look smooth and the own walk acceptable.
+awaiting: owner
+awaiting_since: 2026-12-21
 ---
 
 # task/impaired-own-feel
@@ -45,7 +47,9 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-The owner turned BBR with the tick first on for everyone (drive-calls/2026-12-17-bbr-default, bbr-now): base content now sends that way, and the trial set horde-tick-bbr is gone, being the default. The conditioner's slots are a recorded exception to static allocation (D-5GE36AMQMQJWMP4R; review-63 sheet, conditioner-footprint = exception). Left: the owner's judgement of mouse-look and the own walk on the impaired link with the new default (criterion 2), then finalize; the adaptive lead stays a depth unit under told.
+Hold: Waits on the owner's judgement of mouse-look and the own walk on the impaired link with the new default (criterion 2), then finalize.
+
+Asked on the mork shelf's sheet ladder-play, question own-feel (the impaired server, 7785). Then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

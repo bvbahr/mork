@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -59,7 +59,7 @@ it ran with.
 
 
 ## Next
-Merged at ddbb7404 (merge 1 of 3 since the review at 76eff9ff, CI 50182621761); waits on the owner's play, then finalize.
+Every criterion is met by the Evidence, none of them the owner's play; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
