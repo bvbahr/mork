@@ -12,3 +12,4 @@ When 2 % upstream loss meets a key change (rtt-100), the predicted walk is corre
 
 ## Notes
 owner (review57 sheet, 2026-12-15): accept; "we might look into improving it later".
+- Likely the same cause as B-Y7L5E74JZGJ66FLW (inputs held behind a lost packet, folded late). Keep it open until the key-change case itself shows no visible correction under its own impairment, key changes at full pace included.

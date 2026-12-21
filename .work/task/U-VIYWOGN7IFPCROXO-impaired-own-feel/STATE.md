@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -8,8 +8,6 @@ created: 2026-12-16
 success_criteria:
   - 'The cause is found and named: mouse-look and the own walk, each on its own path, at the owner''s link.'
   - On that link, the owner judges mouse-look smooth and the own walk acceptable.
-awaiting: owner
-awaiting_since: 2026-12-21
 ---
 
 # task/impaired-own-feel
@@ -47,9 +45,7 @@ The owner played the horde demo (8ebe72a6) on the impaired server (50 ms and 20 
 
 
 ## Next
-Hold: Waits on the owner's judgement of mouse-look and the own walk on the impaired link with the new default (criterion 2), then finalize.
-
-Asked on the mork shelf's sheet ladder-play, question own-feel (the impaired server, 7785). Then finalize.
+Close. The harvest went to D-Z4AIKCIBDDLYYIDM, L-TM5M76X5BZ65WDGS, B-Y7L5E74JZGJ66FLW, B-RJRVREGPFBDCRUZN and B-465AZOBX6NWB6ERN; the lead stays as D-3DHMLFXBHQKGS7FD has it; the study's rank 6 and the late-input medians are dropped, since the gaps they were for are gone.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -445,68 +441,69 @@ the table also has Cubic with the tick first, and the verdict reads both baselin
   the clock starving rather than losing).
 - *The second client's share is not established* (above), and the queue's depth is a choice: 100 ms and 250 ms were
   run, with the long gaps and the waste at both; no per-client limit and no joint sampling of both clients.
+- Criterion 2: the owner played the impaired server (7785, 50 ms and 20 permille at each end, c006e6b0) and answered "Yes, both" to whether looking is smooth and the own walk acceptable (ladder-play, own-feel, 2026-12-21). The flashlight's latency they named is the server's own light, not the walk: B-PHRXRN2O2TTOZLF6.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
+     - [x] decision: …   → record decision
+     - [x] learning: …   → record learning
+     - [x] backlog: …    → record backlog
+     - [x] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: on a reliable ordered input stream, upstream loss holds later inputs behind the missing bytes past a
+- [x] learning: on a reliable ordered input stream, upstream loss holds later inputs behind the missing bytes past a
   one-round-trip lead, and a facing that changes every input makes the resulting folds show as corrections
-- [ ] backlog: the predicted-walk route turns the facing only at leg changes; a leg that turns it every tick, as a
+- [x] backlog: the predicted-walk route turns the facing only at leg changes; a leg that turns it every tick, as a
   mouse does, is what shows fold corrections (the measure for Proposal A)
-- [ ] backlog: the headless client's visit never looks from the player (`visit_look_from` is the windowed client's
+- [x] backlog: the headless client's visit never looks from the player (`visit_look_from` is the windowed client's
   alone), so a scripted walk that leaves the spawn's chunks stalls on every base in the server's pose (1300–1700
   stalls a minute in a shaft some 40 m below the spawn, clean and impaired alike), which spoils a headless walk's figures
-- [ ] backlog: B-2SFODPHMAM4DUM7V may share this mechanism. Keep it open until the key-change case itself shows no
+- [x] backlog: B-2SFODPHMAM4DUM7V may share this mechanism. Keep it open until the key-change case itself shows no
   visible correction under its specified impairment. Compare repeated clean and impaired runs of the existing route
   with a continuously turning leg, recording actual RTT and lead, late arrivals, correction counts and maxima, replay
   work and fallbacks. Include full pace and the original key changes. The owner's judgement remains the acceptance
   test for feel.
-- [ ] decision: when the owner settles a permanent input-lead rule, D-3DHMLFXBHQKGS7FD changes to name the rule and
+- [x] decision: when the owner settles a permanent input-lead rule, D-3DHMLFXBHQKGS7FD changes to name the rule and
   `input_lead_margin_ticks` as its knob, or the margin leaves content for a derived rule; the trial lives in
   `client.json` and the set `horde-lead-trial`
-- [ ] decision: the server's congestion control (quinn's default Cubic) and the Tick's early send, decided together:
+- [x] decision: the server's congestion control (quinn's default Cubic) and the Tick's early send, decided together:
   only both together consistently gave 0–6 clock gaps on the owner's link (see the evidence); no decision names either
-- [ ] decision: the lead stays derived, margin 0 by default, until the measurements decide
-- [ ] learning: reliable ordered input delivery can hold complete, otherwise timely inputs behind a missing earlier
+- [x] decision: the lead stays derived, margin 0 by default, until the measurements decide
+- [x] learning: reliable ordered input delivery can hold complete, otherwise timely inputs behind a missing earlier
   byte; extra lead absorbs much of the recovery delay without removing the blocking. Cue: impaired-own-feel
   head-of-line evidence, quinn stream-frame offsets and stamped-tick takes
-- [ ] backlog: consider redundant input datagrams if the owner's accepted lead is insufficient or its added
+- [x] backlog: consider redundant input datagrams if the owner's accepted lead is insufficient or its added
   application delay is unacceptable; revisit D-NQZOY45L24TQMRQ7 and D-Y44D3GMEBBFV7MLS
-- [ ] backlog: investigate early-visit enqueue-to-write delay, reproducible without imposed loss
-- [ ] process: the temporary measurement method (quinn stream-frame subscriber, probes at the client's stamp and
+- [x] backlog: investigate early-visit enqueue-to-write delay, reproducible without imposed loss
+- [x] process: the temporary measurement method (quinn stream-frame subscriber, probes at the client's stamp and
   write and the server's read, push and take) is a cue if another comparison needs it
-- [ ] learning: early Tick announcement reduced coincident losses; under Cubic, other gaps increased. Additional
+- [x] learning: early Tick announcement reduced coincident losses; under Cubic, other gaps increased. Additional
   packets and congestion-window effects are hypotheses.
-- [ ] learning: on the owner's link Cubic's window sits at 3 to 6 kB; the tick sent first (about 41 % more packets
+- [x] learning: on the owner's link Cubic's window sits at 3 to 6 kB; the tick sent first (about 41 % more packets
   under Cubic) roughly doubled its congestion events (33-44 to 65-74) and the heard clock's gaps over 50 ms (36-50 to
   71-98); with BBR, which kept a much larger observed window on this unconstrained link, the same change leaves 0-2.
   The early wake offers separate packets, which the transport need not make. Cue: impaired-own-feel, the tick first
   and BBR
-- [ ] decision: the server's `sending` content (`congestion`, `tick_first`) is default off; whether the base turns both
+- [x] decision: the server's `sending` content (`congestion`, `tick_first`) is default off; whether the base turns both
   on waits for the owner's play of `horde-tick-bbr` (steadier) and for BBR on a constrained path (measured: steadier in
   the typical gap, longer worst gaps when two clients saturate the limit, more loss; the owner decides)
 - [x] backlog: measure BBR against Cubic on a path with a bandwidth limit and other traffic, with chunk bursts: done
   (Evidence, "BBR on a constrained path")
 - [x] backlog: a deeper queue (250 ms): run with B at 500 and 300 kbit/s, 30 runs; BBR's long gaps and waste remain
   (Evidence)
-- [ ] backlog: two clients' progress over the same interval (bytes and playable state of each, sampled together) is
+- [x] backlog: two clients' progress over the same interval (bytes and playable state of each, sampled together) is
   unmeasured; and, if the owner wants it, one limit per client rather than one on the server's whole sending path
-- [ ] backlog: late inputs at the server rise 3 to 12 times under a downlink limit with Cubic (153 unlimited, 509 at
+- [x] backlog: late inputs at the server rise 3 to 12 times under a downlink limit with Cubic (153 unlimited, 509 at
   500, 1851 at 300 alone) and much less under BBR (188, 419); the lead follows a stale heard clock, so the adaptive
   lead depth unit should be run on a limited link too
-- [ ] learning: the link conditioner's rate limit applies to the server's whole send path, so a second client shares
+- [x] learning: the link conditioner's rate limit applies to the server's whole send path, so a second client shares
   it; one client's own link with other flows is not what it models. Cue: impaired-own-feel, BBR on a constrained path
-- [ ] backlog: study rank 6 (an `ActorsPart` advancing the heard clock) is not trialled; the tick first already leaves
+- [x] backlog: study rank 6 (an `ActorsPart` advancing the heard clock) is not trialled; the tick first already leaves
   0-2 gaps
-- [ ] backlog: median late inputs per run were higher in the three trial variants than under Cubic, 198 / 176 / 194
+- [x] backlog: median late inputs per run were higher in the three trial variants than under Cubic, 198 / 176 / 194
   against 148 at pace 0.3 and 220 / 190 / 159 against 143 at full pace (early Tick, BBR, both); too few rounds to
   establish a cause
-- [ ] backlog: BBR alone sent 10 % more bytes than Cubic over a run on the impaired link; unexamined
-- [ ] process: the temporary trace of the measured run (datagram arrivals, replay corrections and stalls, the server's
+- [x] backlog: BBR alone sent 10 % more bytes than Cubic over a run on the impaired link; unexamined
+- [x] process: the temporary trace of the measured run (datagram arrivals, replay corrections and stalls, the server's
   quinn path statistics every 100 ms) found the clock gaps and the congestion figures; the headless client prints no
   heard-clock gap or correction size itself, so a repeat rebuilds the trace
 - perf: compared (diagnostically, not a measured result) the downlink cost of the tick first (about 41 % more packets under Cubic, 1.5 to 3 % more bytes) and
