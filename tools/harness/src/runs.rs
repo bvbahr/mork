@@ -132,6 +132,8 @@ pub const TABLE: &[Run] = &[
     Run::frames("glow-beam-own", &frame_run::GLOW_BEAM_OWN),
     Run::frames("glow-beam-coarse", &frame_run::GLOW_BEAM_COARSE),
     Run::frames("glow-beam-own-coarse", &frame_run::GLOW_BEAM_OWN_COARSE),
+    Run::frames("look-day", &frame_run::LOOK_DAY),
+    Run::frames("look-night", &frame_run::LOOK_NIGHT),
     Run::frames("coarse-look-48", &frame_run::COARSE_LOOK_48),
     Run::frames("coarse-look-32", &frame_run::COARSE_LOOK_32),
     Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),

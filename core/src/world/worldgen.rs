@@ -259,7 +259,18 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
     let hills = noise2(seed, SALT_HILLS, x, z, 5) as i32 - 128;
     let bumps = noise2(seed, SALT_BUMPS, x, z, 3) as i32 - 128;
     let mountain = (noise2(seed, SALT_MOUNTAIN, x, z, 8) as i32 - 150).max(0);
+    if gentle() {
+        return broad / 4 + hills / 7 + bumps / 20 + mountain * 3 / 2;
+    }
     broad * 3 / 4 + hills / 4 + bumps / 16 + mountain * 3
+}
+
+/// The look study's stand-in for a calmer world: MORK_LOOK_GENTLE in the environment of the server and the
+/// client alike lowers the relief and leaves the overhangs out.
+fn gentle() -> bool {
+    static GENTLE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_GENTLE").is_some());
+    *GENTLE
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,7 +409,11 @@ fn terrain(
     if v.y > surface + band {
         return AIR;
     }
-    if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
+    if gentle() {
+        if v.y > surface {
+            return AIR;
+        }
+    } else if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
         return AIR;
     }
     if v.y < surface - cave_skin {

@@ -1,0 +1,1464 @@
+#include "look.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#pragma clang diagnostic ignored "-Woverlength-strings"
+
+/* The ground map's side, in voxels: columns around the eye, by their place modulo it. */
+#define LOOK_SIDE 512
+constexpr int SIDE = LOOK_SIDE;
+constexpr int MASK = SIDE - 1;
+/* How far from the eye columns are kept, short of the side's half so that none lands on another's. */
+constexpr int REACH = SIDE / 2 - 20;
+constexpr int NOTHING = -100000;
+/* How far a rise is eased over, in cells. */
+constexpr int EASE = 4;
+
+#define TEXT(x) #x
+#define VALUE(x) TEXT(x)
+
+/* A column of the map as the shaders read it: each corner's rise (8 bits, of a cell) and the ground's
+   slope there (two signed bytes in 32nds), and whether something stands over it; then the top's height,
+   the height the sun is hidden below, what the top is, and the mean slope. */
+typedef struct Column {
+    uint32_t corner[4];
+    float top;
+    float hidden;
+    uint32_t what;
+    uint32_t spare;
+} Column;
+static_assert(sizeof(Column) == 32, "a column is two uvec4");
+
+enum { LEVEL_MASK = 3, NATURAL_BIT = 4, GRASS_BIT = 8 };
+
+typedef struct FigureVertex {
+    float position[3];
+    float normal[3];
+    float colour[4];
+    float bones[4];
+} FigureVertex;
+
+typedef struct Figure {
+    float first, count, pose;
+    float x, z, yaw, lift, height;
+} Figure;
+
+typedef struct Draw {
+    float view_proj[16];
+    float place[4];
+    float pose[4];
+} Draw;
+
+typedef struct Surroundings {
+    float fog[4];
+    float curve[4];
+} Surroundings;
+
+typedef struct SkyView {
+    float right[4];
+    float up[4];
+    float forward[4];
+} SkyView;
+
+static const char *const NAMES[LOOK_PARTS] = {
+    [LOOK_RAMPS] = "ramps",   [LOOK_SUN] = "sun",     [LOOK_TEXTURE] = "texture", [LOOK_SHADOW] = "shadow",
+    [LOOK_HAZE] = "haze",     [LOOK_SKY] = "sky",     [LOOK_BLOOM] = "bloom",     [LOOK_TONE] = "tone",
+    [LOOK_GRASS] = "grass",   [LOOK_ACTOR] = "actor", [LOOK_WARM] = "warm",       [LOOK_COARSE_LIT] = "coarse-lit",
+    [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",
+};
+
+static struct {
+    bool read;
+    bool on;
+    bool parts[LOOK_PARTS];
+    LookUniforms uniforms;
+    /* The map: what the columns are, and as uploaded. */
+    uint8_t kinds[MORK_BLOCK_KINDS];
+    int *tops;
+    int *tops_before;
+    uint8_t *whats;
+    float *hidden;
+    Column *columns;
+    int32_t eye_chunk[3];
+    bool built;
+    sg_buffer ground;
+    sg_buffer ground_staging;
+    sg_view ground_view;
+    sg_image surface;
+    sg_view surface_view;
+    sg_sampler surface_sampler;
+    sg_sampler linear;
+    sg_sampler nearest;
+    sg_pipeline sky;
+    sg_pipeline grass;
+    sg_pipeline figures;
+    sg_buffer figure_vertices;
+    sg_image poses;
+    sg_view poses_view;
+    Figure *placed;
+    int placed_count;
+    /* The post passes. */
+    sg_image shown;
+    sg_view shown_attachment;
+    sg_view shown_texture;
+    sg_image glow[2];
+    sg_view glow_attachment[2];
+    sg_view glow_texture[2];
+    sg_pipeline bright;
+    sg_pipeline blur;
+    sg_pipeline compose;
+} look;
+
+#define LOOK_COMMON(binding)                                                                                           \
+    "uniform vec4 look_parts[2];\n"                                                                                    \
+    "uniform vec4 look_sun;\n"                                                                                         \
+    "uniform vec4 look_eye;\n"                                                                                         \
+    "uniform vec4 look_bodies[" VALUE(LOOK_BODIES) "];\n"                                                              \
+    "uniform vec4 look_torch;\n"                                                                                       \
+    /* Named apart in each stage, as its binding is. */                                                               \
+    "#define look_columns look_columns_" VALUE(binding) "\n"                                                           \
+    "layout(std430, binding = " VALUE(binding) ") readonly buffer Ground" VALUE(binding) " { uvec4 look_columns[]; };\n" \
+    "int look_at(ivec2 c) { return ((c.y & 511) * 512 + (c.x & 511)) * 2; }\n"                                         \
+    "float look_rise(uint corner) { return float(corner & 255u) / 255.0; }\n"                                          \
+    "vec2 look_slope(uint corner) {\n"                                                                                 \
+    "  return vec2(float(int(corner << 16) >> 24), float(int(corner << 8) >> 24)) / 32.0;\n"                           \
+    "}\n"                                                                                                              \
+    "vec3 look_normal(vec2 slope) { return normalize(vec3(-slope.x, 1.0, -slope.y)); }\n"
+
+const char *const LOOK_VS_GLSL = LOOK_COMMON(LOOK_GROUND_VS);
+
+const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
+    "uniform sampler2DArray look_surface;\n"
+    /* A meadow's: straw where the broad noise is low, a dull green where it is high. */
+    "#define LOOK_GRASS_COLOUR mix(vec3(0.275, 0.215, 0.066), vec3(0.124, 0.138, 0.044), smoothstep(0.30, 0.66, broad))\n"
+    /* How much of the sun reaches the point `seen` of a face looking along `n`. */
+    "float look_sunlit(vec3 seen, vec3 n) {\n"
+    "  if (look_parts[0].w == 0.0) { return 1.0; }\n"
+    "  vec3 p = seen * 2.0 + look_eye.xyz + n * 0.6;\n"
+    "  vec2 q = p.xz - 0.5;\n"
+    "  ivec2 b = ivec2(floor(q));\n"
+    "  vec2 f = q - vec2(b);\n"
+    "  float h00 = uintBitsToFloat(look_columns[look_at(b) + 1].y);\n"
+    "  float h10 = uintBitsToFloat(look_columns[look_at(b + ivec2(1, 0)) + 1].y);\n"
+    "  float h01 = uintBitsToFloat(look_columns[look_at(b + ivec2(0, 1)) + 1].y);\n"
+    "  float h11 = uintBitsToFloat(look_columns[look_at(b + ivec2(1, 1)) + 1].y);\n"
+    "  float hidden = mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);\n"
+    "  float lit = smoothstep(-0.3, 0.9, p.y - hidden);\n"
+    "  for (int i = 0; i < " VALUE(LOOK_BODIES) "; i++) {\n"
+    "    vec4 body = look_bodies[i];\n"
+    "    if (body.w <= 0.0) { break; }\n"
+    "    vec3 squash = vec3(1.0, 0.66 / body.w, 1.0);\n"
+    "    vec3 o = (seen - body.xyz - vec3(0.0, 0.5 * body.w, 0.0)) * squash;\n"
+    "    vec3 d = normalize(look_sun.xyz * squash);\n"
+    "    float along = dot(o, d);\n"
+    "    float off = sqrt(max(dot(o, o) - along * along, 0.0));\n"
+    "    lit *= along < 0.0 ? smoothstep(0.17, 0.36, off) : 1.0;\n"
+    "  }\n"
+    "  return lit;\n"
+    "}\n"
+    /* The share of the light a face looking along `n` gives back: by day a warm sun over a cool sky, by
+       night the moon's own, and never less than the darkest of content's face shares. */
+    "vec3 look_shade(vec3 n, float flat_share, float sunlit, float open_sky) {\n"
+    "  if (look_parts[0].y == 0.0) {\n"
+    "    return vec3(flat_share) * mix(1.0, mix(0.62, 1.0, sunlit), open_sky * look_sun.w);\n"
+    "  }\n"
+    "  float to_sun = max(dot(n, look_sun.xyz), 0.0) * sunlit;\n"
+    "  float up = 0.5 + 0.5 * n.y;\n"
+    "  vec3 day = mix(vec3(0.52, 0.50, 0.50), vec3(0.56, 0.62, 0.72), up) + vec3(1.02, 0.82, 0.54) * to_sun;\n"
+    "  vec3 night = vec3(mix(0.55, 0.78, up)) + 0.5 * to_sun;\n"
+    "  return mix(vec3(flat_share), mix(night, day, look_sun.w), open_sky);\n"
+    "}\n"
+    /* Smooth, though the surface is sampled by the point. */
+    "float look_noise(vec2 p) {\n"
+    "  vec2 q = p * 64.0 - 0.5, f = fract(q);\n"
+    "  vec4 g = textureGather(look_surface, vec3((floor(q) + 1.0) / 64.0, 6.0));\n"
+    "  return mix(mix(g.w, g.z, f.x), mix(g.x, g.y, f.x), f.y);\n"
+    "}\n"
+    /* The sky's colour, encoded, along `dir`. */
+    "vec3 look_sky(vec3 dir) {\n"
+    "  if (look_parts[1].y == 0.0) { return sky.rgb; }\n"
+    "  float up = clamp(dir.y, 0.0, 1.0);\n"
+    "  float to_sun = max(dot(dir, look_sun.xyz), 0.0);\n"
+    "  vec3 day = mix(vec3(0.80, 0.83, 0.80), vec3(0.36, 0.53, 0.74), pow(up, 0.6));\n"
+    "  day += vec3(0.32, 0.20, 0.04) * pow(to_sun, 5.0) * (1.0 - 0.5 * up);\n"
+    "  vec3 night = mix(vec3(0.085, 0.115, 0.165), vec3(0.03, 0.042, 0.075), pow(up, 0.5));\n"
+    "  night += vec3(0.05, 0.065, 0.09) * pow(to_sun, 12.0);\n"
+    "  return mix(night, day, look_sun.w);\n"
+    "}\n"
+    /* SKY_GLSL's `fade` with a haze that starts near and takes the sky's colour along the look. */
+    "vec3 look_fade(vec4 curve, vec4 fog, vec3 drawn, float level, float sky_light_level, vec3 seen) {\n"
+    "  float metres = length(seen);\n"
+    "  if (look_parts[1].x == 0.0) { return fade(curve, fog, drawn, level, sky_light_level, metres); }\n"
+    "  float fogged = clamp((metres - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
+    "  float skyward = clamp(1.0 - (1.0 - fogged) / fog.z, 0.0, 1.0) * min(sky_light_level, 1.0);\n"
+    "  float hazed = 1.0 - (1.0 - fogged) * exp(-pow(max(metres - 8.0, 0.0) / 92.0, 1.25));\n"
+    "  vec3 dir = seen / metres;\n"
+    "  dir.y = max(dir.y, 0.0);\n"
+    "  vec3 haze = look_sky(normalize(dir)) * mix(pow(brightness(curve, sky_light_level), 1.0 / GAMMA), 1.0, skyward);\n"
+    "  return level > 0.0 ? mix(drawn, haze, hazed) : vec3(0.0);\n"
+    "}\n"
+    "vec3 look_sample(vec3 p, uint axis, float layer) {\n"
+    "  vec2 uv = axis == 1u ? p.xz : axis == 0u ? vec2(p.z, -p.y) : vec2(p.x, -p.y);\n"
+    "  return texture(look_surface, vec3(uv * 0.25, layer)).rgb * 2.0;\n"
+    "}\n"
+    /* What a surface of linear colour `c` under the open sky and the study's torch is drawn as, encoded. */
+    "vec3 look_lit(vec4 curve, vec3 c, vec3 shade, vec3 n, vec3 seen) {\n"
+    "  vec3 lit = pow(c * shade * brightness(curve, sky_lit(15.0)), vec3(1.0 / GAMMA)) * sky_light.rgb;\n"
+    "  if (look_torch.w > 0.0) {\n"
+    "    vec3 to = look_torch.xyz - seen;\n"
+    "    float level = max(look_torch.w - 2.3 * length(to), 0.0);\n"
+    "    float share = 0.55 + 0.45 * max(dot(n, normalize(to)), 0.0);\n"
+    "    lit = max(lit, pow(c * share * brightness(curve, level), vec3(1.0 / GAMMA)) * vec3(1.0, 0.74, 0.42));\n"
+    "  }\n"
+    "  return lit;\n"
+    "}\n"
+    /* The colour, linear, of a surface of `base` and texture `layer` at `p`, in voxels: grass gives way
+       to earth where the ground is steep and on the walls of its blocks. */
+    "vec3 look_albedo(vec3 base, float layer, vec3 p, uint axis, vec3 n, bool wall) {\n"
+    "  if (look_parts[0].z == 0.0) { return base; }\n"
+    "  float broad = look_noise(p.xz / 128.0) * 0.65 + look_noise(p.zx / 32.0 + 0.37) * 0.35;\n"
+    /* Brick, muted: content's is a flat colour that had to be told apart by its hue alone. */
+    "  if (layer > 3.5 && layer < 4.5) { base = mix(base, vec3(0.20, 0.105, 0.075), 0.75); }\n"
+    "  if (layer > 1.5) {\n"
+    "    return base * look_sample(p, axis, layer) * (0.80 + 0.36 * broad);\n"
+    "  }\n"
+    "  vec3 earth = mix(vec3(0.150, 0.098, 0.056), vec3(0.165, 0.130, 0.092), broad) * look_sample(p, axis, 1.0);\n"
+    "  if (layer > 0.5) { return earth; }\n"
+    "  vec3 grass = LOOK_GRASS_COLOUR * look_sample(p, axis, 0.0);\n"
+    /* The turf hangs over the top of a wall of earth by a ragged edge. */
+    "  float hang = wall ? 1.0 - smoothstep(0.16, 0.20, 1.0 - fract(p.y - 0.001) + (look_noise(vec2(p.x + p.z, 0.5) / 8.0) - 0.5) * 0.5) : 1.0;\n"
+    "  float steep = wall ? 1.0 - hang : smoothstep(0.76, 0.58, n.y + (broad - 0.5) * 0.30);\n"
+    "  return mix(grass, earth, steep);\n"
+    "}\n";
+
+static const char *const SCREEN_VS = "#version 430\n"
+                                     "out vec2 v_uv;\n"
+                                     "void main() {\n"
+                                     "  v_uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
+                                     "  gl_Position = vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);\n"
+                                     "}\n";
+
+static const char *const SKY_FS = "uniform vec4 right;\n"
+                                  "uniform vec4 up;\n"
+                                  "uniform vec4 forward;\n"
+                                  "in vec2 v_uv;\n"
+                                  "out vec4 frag;\n"
+                                  "void main() {\n"
+                                  "  vec2 s = v_uv * 2.0 - 1.0;\n"
+                                  "  vec3 dir = normalize(forward.xyz + right.xyz * s.x + up.xyz * s.y);\n"
+                                  "  vec3 c = look_sky(dir);\n"
+                                  "  float to_sun = dot(dir, look_sun.xyz);\n"
+                                  "  vec2 star = dir.xz / (abs(dir.y) + 0.35) * 90.0;\n"
+                                  "  float twinkle = fract(sin(dot(floor(star), vec2(127.1, 311.7))) * 43758.5);\n"
+                                  "  float dot_of = smoothstep(0.35, 0.10, length(fract(star) - 0.5));\n"
+                                  "  c += vec3(0.55, 0.62, 0.75) * step(0.988, twinkle) * dot_of * smoothstep(0.02, 0.25, dir.y) * (1.0 - look_sun.w);\n"
+                                  "  if (dir.y > 0.0) {\n"
+                                  "    vec2 q = dir.xz / (dir.y + 0.12);\n"
+                                  "    float n = look_noise(q * vec2(0.10, 0.17)) * 0.62 + look_noise(q.yx * 0.31 + 0.21) * 0.38;\n"
+                                  "    float cloud = smoothstep(0.50, 0.72, n) * smoothstep(0.02, 0.22, dir.y);\n"
+                                  "    vec3 day = mix(vec3(0.74, 0.77, 0.80), vec3(1.0, 0.95, 0.85), 0.5 + 0.5 * to_sun);\n"
+                                  "    c = mix(c, mix(vec3(0.075, 0.09, 0.12), day, look_sun.w), cloud * 0.62);\n"
+                                  "    c += vec3(1.0, 0.9, 0.7) * smoothstep(0.9990, 0.9996, to_sun) * mix(0.25, 1.0, look_sun.w);\n"
+                                  "  }\n"
+                                  "  frag = vec4(c, 1.0);\n"
+                                  "}\n";
+
+/* Tufts of three blades on the grass around the eye: no texture and nothing cut out, so no fragment is
+   discarded. */
+#define GRASS_CELLS 88
+#define GRASS_TUFTS 5
+constexpr int GRASS_VERTICES = 9;
+static const char *const GRASS_VS =
+    "uniform mat4 view_proj;\n"
+    "uniform vec4 place;\n"
+    "uniform vec4 pose;\n"
+    "out vec3 v_seen;\n"
+    "out vec3 v_normal;\n"
+    "out vec2 v_blade;\n"
+    "uint hashed(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }\n"
+    "float unit(uint h) { return float(h & 65535u) / 65535.0; }\n"
+    "float patchy(vec2 p) {\n"
+    "  ivec2 b = ivec2(floor(p)); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);\n"
+    "  float v[4];\n"
+    "  for (int i = 0; i < 4; i++) { ivec2 c = b + ivec2(i & 1, i >> 1) & 63; v[i] = unit(hashed(uint(c.x + 64 * c.y) + 77u)); }\n"
+    "  return mix(mix(v[0], v[1], f.x), mix(v[2], v[3], f.x), f.y);\n"
+    "}\n"
+    "void main() {\n"
+    "  gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "  v_seen = vec3(0.0); v_normal = vec3(0.0, 1.0, 0.0); v_blade = vec2(0.0);\n"
+    "  int tuft = gl_InstanceID % " VALUE(GRASS_TUFTS) ";\n"
+    "  int at = gl_InstanceID / " VALUE(GRASS_TUFTS) ";\n"
+    "  ivec2 cell = ivec2(floor(look_eye.xz)) - " VALUE(GRASS_CELLS) " / 2 + ivec2(at % " VALUE(GRASS_CELLS) ", at / " VALUE(GRASS_CELLS) ");\n"
+    "  int column = look_at(cell);\n"
+    "  uvec4 corners = look_columns[column];\n"
+    "  uvec4 rest = look_columns[column + 1];\n"
+    "  if ((rest.z & 8u) == 0u || (rest.z & 3u) != 0u) { return; }\n"
+    "  uint h = hashed(uint(cell.x & 511) + 512u * uint(cell.y & 511) + 262144u * uint(tuft));\n"
+    "  vec2 in_cell = vec2(unit(h), unit(h >> 11));\n"
+    "  vec2 at_xz = vec2(cell) + in_cell;\n"
+    "  uint h2 = hashed(h + 1u);\n"
+    "  float away = length(at_xz - look_eye.xz) / (0.5 * float(" VALUE(GRASS_CELLS) "));\n"
+    "  float thick = patchy(at_xz / 7.0) * 0.75 + patchy(at_xz / 2.5) * 0.35;\n"
+    "  if (thick < 0.28 + 0.6 * unit(h2) || unit(h2 >> 9) < away * away) { return; }\n"
+    /* Corners 0 to 3 lie at (z, x) 00, 10, 11, 01. */
+    "  float rise = mix(mix(look_rise(corners.x), look_rise(corners.w), in_cell.x), mix(look_rise(corners.y), look_rise(corners.z), in_cell.x), in_cell.y);\n"
+    "  vec2 slope = mix(mix(look_slope(corners.x), look_slope(corners.w), in_cell.x), mix(look_slope(corners.y), look_slope(corners.z), in_cell.x), in_cell.y);\n"
+    "  v_normal = look_normal(slope);\n"
+    "  if (v_normal.y < 0.74) { return; }\n"
+    "  vec3 foot = (vec3(at_xz.x, uintBitsToFloat(rest.x) + (look_parts[0].x > 0.0 ? rise : 0.0), at_xz.y) - look_eye.xyz) * 0.5;\n"
+    "  int blade = gl_VertexID / 3, corner = gl_VertexID % 3;\n"
+    "  uint h3 = hashed(h2 + uint(blade));\n"
+    "  float turn = unit(h3) * 6.2832;\n"
+    "  vec3 across = vec3(cos(turn), 0.0, sin(turn));\n"
+    "  vec3 lean = vec3(-across.z, 0.0, across.x) * (0.05 + 0.16 * unit(h3 >> 7)) + across * (unit(h3 >> 12) - 0.5) * 0.16;\n"
+    "  float tall = (0.16 + 0.30 * thick * (0.6 + 0.6 * unit(h3 >> 3))) * smoothstep(1.0, 0.7, away);\n"
+    "  vec3 spread = vec3(unit(h3 >> 5) - 0.5, 0.0, unit(h3 >> 10) - 0.5) * 0.16;\n"
+    "  v_seen = foot + spread - vec3(0.0, 0.03, 0.0);\n"
+    "  v_seen += corner == 0 ? across * -0.022 : corner == 1 ? across * 0.022 : lean + vec3(0.0, tall, 0.0);\n"
+    "  v_blade = vec2(corner == 2 ? 1.0 : 0.0, unit(h3 >> 2));\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n";
+
+static const char *const GRASS_FS = "uniform vec4 fog;\n"
+                                    "uniform vec4 curve;\n"
+                                    "in vec3 v_seen;\n"
+                                    "in vec3 v_normal;\n"
+                                    "in vec2 v_blade;\n"
+                                    "out vec4 frag;\n"
+                                    "void main() {\n"
+                                    "  vec3 p = v_seen * 2.0 + look_eye.xyz;\n"
+                                    "  float broad = look_noise(p.xz / 128.0) * 0.65 + look_noise(p.zx / 32.0 + 0.37) * 0.35;\n"
+                                    "  vec3 c = LOOK_GRASS_COLOUR;\n"
+                                    "  c *= mix(0.62, 1.42, v_blade.x) * mix(0.80, 1.18, v_blade.y);\n"
+                                    "  c += vec3(0.05, 0.035, 0.0) * v_blade.x * v_blade.y;\n"
+                                    "  vec3 shade = look_shade(normalize(v_normal), 1.0, look_sunlit(v_seen, vec3(0.0, 0.5, 0.0)), 1.0);\n"
+                                    "  float level = sky_lit(15.0);\n"
+                                    "  vec3 lit = look_lit(curve, c, shade, normalize(v_normal), v_seen);\n"
+                                    "  frag = vec4(look_fade(curve, fog, lit, level, 15.0, v_seen), 1.0);\n"
+                                    "}\n";
+
+/* A figure of the study: two bones a vertex, its texture laid by its place in the rest pose. */
+static const char *const FIGURE_VS =
+    "uniform mat4 view_proj;\n"
+    "uniform vec4 place;\n"
+    "uniform vec4 pose;\n"
+    "uniform sampler2D poses;\n"
+    "layout(location = 0) in vec3 position;\n"
+    "layout(location = 1) in vec3 normal;\n"
+    "layout(location = 2) in vec4 colour;\n"
+    "layout(location = 3) in vec4 bones;\n"
+    "out vec3 v_seen;\n"
+    "out vec3 v_normal;\n"
+    "out vec4 v_colour;\n"
+    "out vec3 v_rest;\n"
+    "vec4 row(float bone, int k) { return texelFetch(poses, ivec2(int(bone) * 3 + k, int(pose.x)), 0); }\n"
+    "void main() {\n"
+    "  vec4 r[3];\n"
+    "  for (int k = 0; k < 3; k++) { r[k] = mix(row(bones.y, k), row(bones.x, k), bones.z); }\n"
+    "  vec4 p = vec4(position, 1.0);\n"
+    "  vec3 body = vec3(dot(r[0], p), dot(r[1], p), dot(r[2], p));\n"
+    "  vec3 n = vec3(dot(r[0].xyz, normal), dot(r[1].xyz, normal), dot(r[2].xyz, normal));\n"
+    "  float c = cos(place.w), s = sin(place.w);\n"
+    "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
+    "  v_seen = yaw * body + place.xyz;\n"
+    "  v_normal = yaw * n;\n"
+    "  v_colour = colour;\n"
+    "  v_rest = position;\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n";
+
+static const char *const FIGURE_FS =
+    "uniform vec4 fog;\n"
+    "uniform vec4 curve;\n"
+    "in vec3 v_seen;\n"
+    "in vec3 v_normal;\n"
+    "in vec4 v_colour;\n"
+    "in vec3 v_rest;\n"
+    "out vec4 frag;\n"
+    "void main() {\n"
+    "  vec3 n = normalize(v_normal);\n"
+    "  vec3 c = v_colour.rgb;\n"
+    "  if (look_parts[0].z > 0.0 && v_colour.a > 0.0) {\n"
+    "    vec3 facing = abs(cross(dFdx(v_rest), dFdy(v_rest)));\n"
+    "    vec2 uv = facing.x > max(facing.y, facing.z) ? v_rest.zy : facing.y > facing.z ? v_rest.xz : v_rest.xy;\n"
+    "    c *= texture(look_surface, vec3(uv * 1.1, v_colour.a)).rgb * 2.0;\n"
+    "  }\n"
+    /* The height map's shadow is taken at the figure's own column's edge toward the sun. */
+    "  float sunlit = 1.0;\n"
+    "  if (look_parts[0].w > 0.0) {\n"
+    "    vec3 q = v_seen * 2.0 + look_eye.xyz + vec3(0.0, 0.5, 0.0);\n"
+    "    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 1].y);\n"
+    "    sunlit = smoothstep(-0.3, 0.9, q.y - hidden);\n"
+    "  }\n"
+    "  vec3 shade = look_shade(n, 0.38 + 0.6 * max(dot(n, look_sun.xyz), 0.0), sunlit, 1.0);\n"
+    "  float level = sky_lit(15.0);\n"
+    "  vec3 lit = v_colour.a < 0.0 ? pow(v_colour.rgb, vec3(1.0 / GAMMA)) : look_lit(curve, c, shade, n, v_seen);\n"
+    "  frag = vec4(look_fade(curve, fog, lit, level, 15.0, v_seen), 1.0);\n"
+    "}\n";
+
+static const char *const BRIGHT_FS = "#version 430\n"
+                                     "uniform sampler2D from;\n"
+                                     "in vec2 v_uv;\n"
+                                     "out vec4 frag;\n"
+                                     "void main() {\n"
+                                     "  vec2 t = 1.0 / vec2(textureSize(from, 0));\n"
+                                     "  vec3 c = vec3(0.0);\n"
+                                     "  for (int i = 0; i < 4; i++) {\n"
+                                     "    c += pow(texture(from, v_uv + t * (vec2(i & 1, i >> 1) * 2.0 - 1.0)).rgb, vec3(2.2)) * 0.25;\n"
+                                     "  }\n"
+                                     "  float bright = max(c.r, max(c.g, c.b));\n"
+                                     "  frag = vec4(c * smoothstep(0.30, 0.85, bright), 1.0);\n"
+                                     "}\n";
+
+static const char *const BLUR_FS = "#version 430\n"
+                                   "uniform sampler2D from;\n"
+                                   "uniform vec4 step_by;\n"
+                                   "in vec2 v_uv;\n"
+                                   "out vec4 frag;\n"
+                                   "void main() {\n"
+                                   "  vec3 c = texture(from, v_uv).rgb * 0.196;\n"
+                                   "  const float w[4] = float[4](0.175, 0.121, 0.066, 0.040);\n"
+                                   "  for (int i = 0; i < 4; i++) {\n"
+                                   "    vec2 o = step_by.xy * (float(i) * 1.8 + 1.4);\n"
+                                   "    c += (texture(from, v_uv + o).rgb + texture(from, v_uv - o).rgb) * w[i];\n"
+                                   "  }\n"
+                                   "  frag = vec4(c, 1.0);\n"
+                                   "}\n";
+
+/* The tone never takes a dark place darker: it fades in above the dark. */
+static const char *const COMPOSE_FS = "#version 430\n"
+                                      "uniform sampler2D from;\n"
+                                      "uniform sampler2D glow;\n"
+                                      "uniform vec4 step_by;\n"
+                                      "in vec2 v_uv;\n"
+                                      "out vec4 frag;\n"
+                                      "void main() {\n"
+                                      "  vec3 e = texture(from, v_uv).rgb;\n"
+                                      "  if (step_by.x > 0.0) {\n"
+                                      "    e = pow(pow(e, vec3(2.2)) + texture(glow, v_uv).rgb * 0.42, vec3(1.0 / 2.2));\n"
+                                      "  }\n"
+                                      "  if (step_by.y > 0.0) {\n"
+                                      "    float l = dot(e, vec3(0.30, 0.59, 0.11));\n"
+                                      "    vec3 s = mix(vec3(l), e, 1.06);\n"
+                                      "    vec3 curved = s * s * (3.0 - 2.0 * s);\n"
+                                      "    s = mix(s, curved, 0.34) * vec3(1.035, 1.0, 0.945);\n"
+                                      "    e = mix(e, s, smoothstep(0.16, 0.42, l));\n"
+                                      "  }\n"
+                                      "  frag = vec4(e, 1.0);\n"
+                                      "}\n";
+
+bool look_on(void)
+{
+    if (!look.read) {
+        look.read = true;
+        const char *name = getenv("MORK_LOOK");
+        while (name != nullptr && *name != '\0') {
+            size_t length = strcspn(name, ",");
+            bool known = false;
+            for (int part = 0; part < LOOK_PARTS; part++) {
+                if (strlen(NAMES[part]) == length && memcmp(name, NAMES[part], length) == 0) {
+                    look.parts[part] = known = look.on = true;
+                }
+            }
+            if (!known) {
+                fprintf(stderr, "look: no part is named %.*s\n", (int)length, name);
+            }
+            name += length;
+            name += *name == ',';
+        }
+    }
+    return look.on;
+}
+
+bool look_has(LookPart part)
+{
+    return look_on() && look.parts[part];
+}
+
+float look_layer(const float colour[4])
+{
+    static const struct {
+        float rgb[3];
+        float layer;
+    } LAYERS[] = {
+        { { 96, 140, 64 }, 0 }, { { 121, 85, 58 }, 1 }, { { 128, 128, 132 }, 2 },
+        { { 170, 170, 165 }, 3 }, { { 150, 70, 55 }, 4 },
+    };
+    for (size_t i = 0; i < sizeof LAYERS / sizeof *LAYERS; i++) {
+        float off = 0;
+        for (int c = 0; c < 3; c++) {
+            off += fabsf(colour[c] * 255.0f - LAYERS[i].rgb[c]);
+        }
+        if (off < 4.0f) {
+            return LAYERS[i].layer;
+        }
+    }
+    return 5;
+}
+
+void look_take_kinds(const MorkContent *content)
+{
+    for (size_t kind = 1; kind < MORK_BLOCK_KINDS; kind++) {
+        float layer = look_layer(content->block_colours[kind]);
+        look.kinds[kind] = (uint8_t)((layer < 2.5f ? NATURAL_BIT : 0) | (layer < 0.5f ? GRASS_BIT : 0));
+    }
+}
+
+/* --- The surface texture, made here: 64 texels a side over two metres, a layer each. --- */
+
+enum { TEXELS = 64, LAYERS = 9, MIPS = 7 };
+
+static uint32_t hashed(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ x >> 16;
+}
+
+static float unit(uint32_t h)
+{
+    return (float)(h & 0xffff) / 65535.0f;
+}
+
+/* Smooth noise that repeats every `period` lattice cells of `cell` texels. */
+static float noise(float x, float y, int period, uint32_t salt)
+{
+    int bx = (int)floorf(x), by = (int)floorf(y);
+    float fx = x - (float)bx, fy = y - (float)by;
+    fx = fx * fx * (3 - 2 * fx);
+    fy = fy * fy * (3 - 2 * fy);
+    float v[4];
+    for (int i = 0; i < 4; i++) {
+        uint32_t cx = (uint32_t)(((bx + (i & 1)) % period + period) % period);
+        uint32_t cy = (uint32_t)(((by + (i >> 1)) % period + period) % period);
+        v[i] = unit(hashed(cx + cy * 977 + salt * 7919));
+    }
+    return (v[0] * (1 - fx) + v[1] * fx) * (1 - fy) + (v[2] * (1 - fx) + v[3] * fx) * fy;
+}
+
+static void paint_layer(float (*out)[4], int layer)
+{
+    for (int y = 0; y < TEXELS; y++) {
+        for (int x = 0; x < TEXELS; x++) {
+            float fx = (float)x, fy = (float)y;
+            uint32_t at = (uint32_t)(x + y * TEXELS);
+            float grain = unit(hashed(at + 100000u * (uint32_t)(layer + 1))) - 0.5f;
+            float a = noise(fx / 8, fy / 8, 8, (uint32_t)layer * 10 + 1) - 0.5f;
+            float b = noise(fx / 4, fy / 4, 16, (uint32_t)layer * 10 + 2) - 0.5f;
+            float c = noise(fx / 2, fy / 2, 32, (uint32_t)layer * 10 + 3) - 0.5f;
+            float v = 1, r = 1, g = 1, bl = 1;
+            switch (layer) {
+            case 0: { /* grass: painted strokes, light over dark */
+                float stroke = noise(fx / 1.4f, fy / 5, 13, 91);
+                v = 1 + 0.55f * a + 0.38f * b + 0.35f * grain + (stroke > 0.72f ? 0.22f : 0);
+                r = 1 + 0.25f * b;
+                bl = 1 - 0.3f * a;
+                break;
+            }
+            case 1: { /* earth: clods and pebbles */
+                float pebble = noise(fx / 3, fy / 3, 21, 92);
+                v = 1 + 0.5f * a + 0.45f * b + 0.3f * grain + (pebble > 0.80f ? 0.35f : 0);
+                break;
+            }
+            case 2: { /* stone: cracks along a noise's middle */
+                float crack = fabsf(noise(fx / 11, fy / 6.4f, 6, 93) - 0.5f);
+                v = 1 + 0.45f * a + 0.35f * b + 0.22f * c + 0.16f * grain - (crack < 0.035f ? 0.42f : 0);
+                r = 1 + 0.06f * a;
+                bl = 1 - 0.06f * a;
+                break;
+            }
+            case 3: { /* concrete: stains, and a form's joint every metre */
+                v = 1 + 0.18f * a + 0.12f * b + 0.10f * grain - (x % 32 == 0 || y % 32 == 0 ? 0.16f : 0);
+                break;
+            }
+            case 4: { /* brick */
+                int course = y / 6 % 11 + (y >= 60 ? 1 : 0);
+                int along = (x + course % 2 * 8) % TEXELS;
+                bool mortar = y % 6 == 0 || along % 16 == 0;
+                float brick = unit(hashed((uint32_t)(along / 16 + course * 64) + 555));
+                v = mortar ? 0.92f : 0.80f + 0.42f * brick + 0.2f * grain + 0.2f * a;
+                if (mortar) {
+                    g = 1.55f;
+                    bl = 1.7f;
+                }
+                break;
+            }
+            case 6: { /* the broad noise */
+                v = 0.5f * noise(fx / 16, fy / 16, 4, 61) + 0.3f * noise(fx / 8, fy / 8, 8, 62)
+                  + 0.2f * noise(fx / 4, fy / 4, 16, 63);
+                v = (v - 0.5f) * 1.6f + 0.5f;
+                v *= 0.5f; /* stored as a share, not a doubled factor */
+                v *= 2.0f;
+                out[at][0] = out[at][1] = out[at][2] = v;
+                continue;
+            }
+            case 7: /* cloth: a weave */
+                v = 1 + 0.35f * b + 0.30f * a + ((x + y) % 2 == 0 ? 0.09f : -0.09f) + 0.16f * grain;
+                break;
+            case 8: /* skin, leather and bark: soft blotches */
+                v = 1 + 0.40f * a + 0.35f * b + 0.14f * grain;
+                break;
+            default:
+                v = 1 + 0.12f * a + 0.08f * grain;
+                break;
+            }
+            out[at][0] = 0.5f * v * r;
+            out[at][1] = 0.5f * v * g;
+            out[at][2] = 0.5f * v * bl;
+        }
+    }
+}
+
+static bool make_surface(void)
+{
+    size_t bytes = 0;
+    for (int mip = 0; mip < MIPS; mip++) {
+        bytes += (size_t)(TEXELS >> mip) * (size_t)(TEXELS >> mip) * 4 * LAYERS;
+    }
+    uint8_t *data = malloc(bytes);
+    static float layers[LAYERS][TEXELS * TEXELS][4];
+    if (data == nullptr) {
+        return false;
+    }
+    for (int layer = 0; layer < LAYERS; layer++) {
+        paint_layer(layers[layer], layer);
+    }
+    uint8_t *to = data;
+    for (int mip = 0; mip < MIPS; mip++) {
+        int side = TEXELS >> mip;
+        for (int layer = 0; layer < LAYERS; layer++) {
+            for (int at = 0; at < side * side; at++) {
+                for (int c = 0; c < 4; c++) {
+                    float v = c == 3 ? 1.0f : layers[layer][at][c];
+                    *to++ = (uint8_t)lroundf(fminf(fmaxf(v, 0), 1) * 255);
+                }
+            }
+            /* Halved in place for the next mip. */
+            for (int y = 0; y < side / 2; y++) {
+                for (int x = 0; x < side / 2; x++) {
+                    for (int c = 0; c < 3; c++) {
+                        const float(*l)[4] = layers[layer];
+                        int from = 2 * x + 2 * y * side;
+                        layers[layer][x + y * (side / 2)][c] =
+                            (l[from][c] + l[from + 1][c] + l[from + side][c] + l[from + side + 1][c]) / 4;
+                    }
+                }
+            }
+        }
+    }
+    look.surface = sg_make_image(&(sg_image_desc){
+        .type = SG_IMAGETYPE_ARRAY,
+        .width = TEXELS,
+        .height = TEXELS,
+        .num_slices = LAYERS,
+        .num_mipmaps = MIPS,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data = { data, bytes },
+        .label = "look surface",
+    });
+    free(data);
+    look.surface_view = sg_make_view(&(sg_view_desc){ .texture.image = look.surface });
+    look.surface_sampler = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_LINEAR,
+        .mag_filter = SG_FILTER_NEAREST,
+        .mipmap_filter = SG_FILTER_LINEAR,
+        .wrap_u = SG_WRAP_REPEAT,
+        .wrap_v = SG_WRAP_REPEAT,
+    });
+    return sg_query_image_state(look.surface) == SG_RESOURCESTATE_VALID;
+}
+
+/* --- Pipelines. --- */
+
+static const char *joined(char *out, size_t capacity, const char *const *parts, size_t count)
+{
+    size_t at = 0;
+    for (size_t i = 0; i < count; i++) {
+        int wrote = snprintf(out + at, capacity - at, "%s", parts[i]);
+        if (wrote < 0 || (size_t)wrote >= capacity - at) {
+            fprintf(stderr, "look: a shader's source does not fit\n");
+            return nullptr;
+        }
+        at += (size_t)wrote;
+    }
+    return out;
+}
+
+#define SOURCE(out, ...)                                                                                               \
+    joined(out, sizeof out, (const char *const[]){ __VA_ARGS__ }, sizeof((const char *const[]){ __VA_ARGS__ }) / sizeof(char *))
+
+enum { SOURCE_BYTES = 32768 };
+
+#define SKY_BLOCK                                                                                                      \
+    {                                                                                                                  \
+        .stage = SG_SHADERSTAGE_FRAGMENT, .size = sizeof(SkyUniforms),                                                 \
+        .glsl_uniforms = {                                                                                             \
+            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },                                               \
+            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },                                         \
+        },                                                                                                             \
+    }
+#define SURROUNDINGS_BLOCK                                                                                             \
+    {                                                                                                                  \
+        .stage = SG_SHADERSTAGE_FRAGMENT, .size = sizeof(Surroundings),                                                \
+        .glsl_uniforms = {                                                                                             \
+            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },                                               \
+            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },                                             \
+        },                                                                                                             \
+    }
+#define DRAW_BLOCK                                                                                                     \
+    {                                                                                                                  \
+        .stage = SG_SHADERSTAGE_VERTEX, .size = sizeof(Draw),                                                          \
+        .glsl_uniforms = {                                                                                             \
+            [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },                                           \
+            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "place" },                                             \
+            [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "pose" },                                              \
+        },                                                                                                             \
+    }
+#define LOOK_BLOCK(in_stage) { .stage = (in_stage), .size = sizeof(LookUniforms), .glsl_uniforms = { LOOK_UNIFORMS } }
+#define GROUND_VIEW(in_stage, binding)                                                                                 \
+    { .storage_buffer = { .stage = (in_stage), .readonly = true, .glsl_binding_n = (binding) } }
+#define SURFACE_VIEW                                                                                                   \
+    { .texture = { .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_ARRAY, .sample_type = SG_IMAGESAMPLETYPE_FLOAT } }
+
+static bool make_world_pipelines(void)
+{
+    static char fragment[SOURCE_BYTES], vertex[SOURCE_BYTES];
+    const char *fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, SKY_FS);
+    if (fs == nullptr) {
+        return false;
+    }
+    sg_shader_desc sky = {
+        .vertex_func.source = SCREEN_VS,
+        .fragment_func.source = fs,
+        .uniform_blocks = {
+            [0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .size = sizeof(SkyView),
+                    .glsl_uniforms = {
+                        [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "right" },
+                        [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "up" },
+                        [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "forward" },
+                    } },
+            [1] = SKY_BLOCK,
+            [2] = LOOK_BLOCK(SG_SHADERSTAGE_FRAGMENT),
+        },
+        .views = { [0] = SURFACE_VIEW, [1] = GROUND_VIEW(SG_SHADERSTAGE_FRAGMENT, LOOK_GROUND_FS) },
+        .samplers[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING },
+        .texture_sampler_pairs[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 0, .sampler_slot = 0,
+                                      .glsl_name = "look_surface" },
+        .label = "look sky shader",
+    };
+    look.sky = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&sky),
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL },
+        .label = "look sky pipeline",
+    });
+    const char *vs = SOURCE(vertex, "#version 430\n", LOOK_VS_GLSL, GRASS_VS);
+    fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, GRASS_FS);
+    if (vs == nullptr || fs == nullptr) {
+        return false;
+    }
+    sg_shader_desc grass = {
+        .vertex_func.source = vs,
+        .fragment_func.source = fs,
+        .uniform_blocks = {
+            [0] = DRAW_BLOCK,
+            [1] = SKY_BLOCK,
+            [2] = SURROUNDINGS_BLOCK,
+            [3] = LOOK_BLOCK(SG_SHADERSTAGE_FRAGMENT),
+            [4] = LOOK_BLOCK(SG_SHADERSTAGE_VERTEX),
+        },
+        .views = {
+            [0] = SURFACE_VIEW,
+            [1] = GROUND_VIEW(SG_SHADERSTAGE_FRAGMENT, LOOK_GROUND_FS),
+            [2] = GROUND_VIEW(SG_SHADERSTAGE_VERTEX, LOOK_GROUND_VS),
+        },
+        .samplers[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING },
+        .texture_sampler_pairs[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 0, .sampler_slot = 0,
+                                      .glsl_name = "look_surface" },
+        .label = "look grass shader",
+    };
+    look.grass = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&grass),
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
+        .label = "look grass pipeline",
+    });
+    vs = SOURCE(vertex, "#version 430\n", FIGURE_VS);
+    fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, FIGURE_FS);
+    if (vs == nullptr || fs == nullptr) {
+        return false;
+    }
+    sg_shader_desc figures = {
+        .vertex_func.source = vs,
+        .fragment_func.source = fs,
+        .attrs = {
+            [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position" },
+            [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "normal" },
+            [2] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "colour" },
+            [3] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "bones" },
+        },
+        .uniform_blocks = {
+            [0] = DRAW_BLOCK,
+            [1] = SKY_BLOCK,
+            [2] = SURROUNDINGS_BLOCK,
+            [3] = LOOK_BLOCK(SG_SHADERSTAGE_FRAGMENT),
+        },
+        .views = {
+            [0] = SURFACE_VIEW,
+            [1] = GROUND_VIEW(SG_SHADERSTAGE_FRAGMENT, LOOK_GROUND_FS),
+            [2].texture = { .stage = SG_SHADERSTAGE_VERTEX, .image_type = SG_IMAGETYPE_2D,
+                            .sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT },
+        },
+        .samplers = {
+            [0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING },
+            [1] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
+        },
+        .texture_sampler_pairs = {
+            [0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 0, .sampler_slot = 0, .glsl_name = "look_surface" },
+            [1] = { .stage = SG_SHADERSTAGE_VERTEX, .view_slot = 2, .sampler_slot = 1, .glsl_name = "poses" },
+        },
+        .label = "look figure shader",
+    };
+    look.figures = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&figures),
+        .layout.attrs = {
+            [0] = { .offset = offsetof(FigureVertex, position), .format = SG_VERTEXFORMAT_FLOAT3 },
+            [1] = { .offset = offsetof(FigureVertex, normal), .format = SG_VERTEXFORMAT_FLOAT3 },
+            [2] = { .offset = offsetof(FigureVertex, colour), .format = SG_VERTEXFORMAT_FLOAT4 },
+            [3] = { .offset = offsetof(FigureVertex, bones), .format = SG_VERTEXFORMAT_FLOAT4 },
+        },
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .cull_mode = SG_CULLMODE_BACK,
+        .face_winding = SG_FACEWINDING_CCW,
+        .label = "look figure pipeline",
+    });
+    return sg_query_pipeline_state(look.sky) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.grass) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.figures) == SG_RESOURCESTATE_VALID;
+}
+
+static sg_pipeline make_post(const char *fragment, int textures, sg_pixel_format format, const char *label)
+{
+    sg_shader_desc description = {
+        .vertex_func.source = SCREEN_VS,
+        .fragment_func.source = fragment,
+        .samplers[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING },
+        .label = label,
+    };
+    static const char *const FROM[2] = { "from", "glow" };
+    for (int i = 0; i < textures; i++) {
+        description.views[i].texture = (sg_shader_texture_view){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_2D, .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+        };
+        description.texture_sampler_pairs[i] = (sg_shader_texture_sampler_pair){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = (uint8_t)i, .sampler_slot = 0, .glsl_name = FROM[i],
+        };
+    }
+    if (fragment != BRIGHT_FS) {
+        description.uniform_blocks[0] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .size = 16,
+            .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "step_by" },
+        };
+    }
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&description),
+        .colors[0].pixel_format = format,
+        .depth.pixel_format = SG_PIXELFORMAT_NONE,
+        .label = label,
+    });
+}
+
+static sg_image make_target(int width, int height, sg_pixel_format format, const char *label)
+{
+    return sg_make_image(&(sg_image_desc){
+        .usage.color_attachment = true,
+        .width = width,
+        .height = height,
+        .pixel_format = format,
+        .label = label,
+    });
+}
+
+static bool make_post_passes(int width, int height)
+{
+    look.shown = make_target(width, height, WORLD_COLOUR_FORMAT, "look shown");
+    look.shown_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.shown });
+    look.shown_texture = sg_make_view(&(sg_view_desc){ .texture.image = look.shown });
+    for (int i = 0; i < 2; i++) {
+        look.glow[i] = make_target(width / 4, height / 4, SG_PIXELFORMAT_RGBA16F, "look glow");
+        look.glow_attachment[i] = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.glow[i] });
+        look.glow_texture[i] = sg_make_view(&(sg_view_desc){ .texture.image = look.glow[i] });
+    }
+    look.bright = make_post(BRIGHT_FS, 1, SG_PIXELFORMAT_RGBA16F, "look bright");
+    look.blur = make_post(BLUR_FS, 1, SG_PIXELFORMAT_RGBA16F, "look blur");
+    look.compose = make_post(COMPOSE_FS, 2, WORLD_COLOUR_FORMAT, "look compose");
+    return sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.blur) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID;
+}
+
+/* The study's figures from MORK_LOOK_FIGURES: a header of six counts as floats, then the vertices, the
+   poses' bone rows and the placed figures (tools of the study write it, none is committed). */
+static bool load_figures(void)
+{
+    const char *path = getenv("MORK_LOOK_FIGURES");
+    if (path == nullptr) {
+        return true;
+    }
+    FILE *file = fopen(path, "rb");
+    float head[4] = {};
+    if (file == nullptr || fread(head, sizeof head, 1, file) != 1) {
+        fprintf(stderr, "look: cannot read the figures at MORK_LOOK_FIGURES\n");
+        if (file != nullptr) {
+            fclose(file);
+        }
+        return false;
+    }
+    size_t vertices = (size_t)head[0], bones = (size_t)head[1], poses = (size_t)head[2], placed = (size_t)head[3];
+    size_t vertex_bytes = vertices * sizeof(FigureVertex), pose_bytes = bones * poses * 12 * sizeof(float);
+    void *mesh = malloc(vertex_bytes), *rows = malloc(pose_bytes);
+    look.placed = calloc(placed, sizeof *look.placed);
+    bool whole = mesh != nullptr && rows != nullptr && look.placed != nullptr
+              && fread(mesh, vertex_bytes, 1, file) == 1 && fread(rows, pose_bytes, 1, file) == 1
+              && fread(look.placed, placed * sizeof *look.placed, 1, file) == 1;
+    fclose(file);
+    if (whole) {
+        look.placed_count = (int)placed;
+        look.figure_vertices = sg_make_buffer(&(sg_buffer_desc){ .data = { mesh, vertex_bytes }, .label = "look figures" });
+        look.poses = sg_make_image(&(sg_image_desc){
+            .width = (int)bones * 3,
+            .height = (int)poses,
+            .pixel_format = SG_PIXELFORMAT_RGBA32F,
+            .data = { rows, pose_bytes },
+            .label = "look poses",
+        });
+        look.poses_view = sg_make_view(&(sg_view_desc){ .texture.image = look.poses });
+    } else {
+        fprintf(stderr, "look: the figures' file is short\n");
+    }
+    free(mesh);
+    free(rows);
+    return whole;
+}
+
+bool look_init(int width, int height)
+{
+    if (!look_on()) {
+        return true;
+    }
+    constexpr size_t COLUMNS = (size_t)SIDE * SIDE;
+    look.tops = malloc(COLUMNS * sizeof *look.tops);
+    look.tops_before = malloc(COLUMNS * sizeof *look.tops);
+    look.whats = calloc(COLUMNS, 1);
+    look.hidden = calloc(COLUMNS, sizeof *look.hidden);
+    look.columns = calloc(COLUMNS, sizeof *look.columns);
+    if (look.tops == nullptr || look.tops_before == nullptr || look.whats == nullptr || look.hidden == nullptr
+        || look.columns == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; i < COLUMNS; i++) {
+        look.tops_before[i] = NOTHING;
+        look.columns[i].top = look.columns[i].hidden = (float)NOTHING;
+    }
+    look.ground = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .storage_buffer = true, .copy_dst = true },
+        .size = COLUMNS * sizeof(Column),
+        .label = "look ground",
+    });
+    look.ground_staging = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true },
+        .size = COLUMNS * sizeof(Column),
+        .label = "look ground staging",
+    });
+    look.ground_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = look.ground });
+    look.linear = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_LINEAR, .mag_filter = SG_FILTER_LINEAR,
+        .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
+    });
+    look.nearest = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_NEAREST, .mag_filter = SG_FILTER_NEAREST,
+        .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
+    });
+    bool made = make_surface() && make_world_pipelines() && make_post_passes(width, height)
+             && (!(look_has(LOOK_ACTOR) || look_has(LOOK_TREES)) || load_figures());
+    if (!made) {
+        fprintf(stderr, "look: the study's parts could not be made\n");
+    }
+    return made;
+}
+
+void look_shutdown(void)
+{
+    free(look.tops);
+    free(look.tops_before);
+    free(look.whats);
+    free(look.hidden);
+    free(look.columns);
+    free(look.placed);
+}
+
+/* --- The ground map. --- */
+
+static int at_column(int x, int z)
+{
+    return (z & MASK) * SIDE + (x & MASK);
+}
+
+/* A low sun, off the stage's axes, so that slopes and walls tell apart. */
+static void sun_toward(float out[3])
+{
+    const float sun[3] = { -0.68f, 0.56f, 0.22f };
+    float length = sqrtf(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
+    for (int i = 0; i < 3; i++) {
+        out[i] = sun[i] / length;
+    }
+}
+
+/* Takes every live page's faces that look up: the topmost of each column. */
+static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
+{
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.tops[i] = NOTHING;
+        look.whats[i] = 0;
+    }
+    for (uint32_t s = 0; s < terrain->sector_count; s++) {
+        uint32_t page = terrain->sectors[s].first;
+        for (uint32_t n = 0; n < terrain->sectors[s].pages; n++, page = terrain->next_live[page]) {
+            const int32_t *header = &terrain->page_headers[page * 4];
+            int bx = header[0] * MORK_CHUNK_EDGE_VOXELS, by = header[1] * MORK_CHUNK_EDGE_VOXELS,
+                bz = header[2] * MORK_CHUNK_EDGE_VOXELS;
+            if (abs(bx - eye_x) > REACH || abs(bz - eye_z) > REACH) {
+                continue;
+            }
+            uint32_t count = (uint32_t)header[3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
+            const uint32_t *quads = &terrain->pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS];
+            for (uint32_t q = 0; q < count; q++, quads += MORK_QUAD_WORDS) {
+                if ((quads[0] >> 15 & 7) != 3 || quads[0] >> 26 & 1) {
+                    continue;
+                }
+                int level = (int)(quads[1] >> 24), side = 1 << level;
+                int x = bx + (int)(quads[0] & 31), y = by + (int)(quads[0] >> 5 & 31), z = bz + (int)(quads[0] >> 10 & 31);
+                uint8_t what = (uint8_t)level | look.kinds[quads[1] & 0xffff];
+                for (int dz = 0; dz < side; dz++) {
+                    for (int dx = 0; dx < side; dx++) {
+                        int c = at_column(x + dx, z + dz);
+                        if (y > look.tops[c]) {
+                            look.tops[c] = y;
+                            look.whats[c] = what;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* The distance from the corner (`x`, `z`) to the square of `side` whose lowest corner is given. */
+static float to_square(int x, int z, int low_x, int low_z, int side)
+{
+    int dx = x < low_x ? low_x - x : x > low_x + side ? x - low_x - side : 0;
+    int dz = z < low_z ? low_z - z : z > low_z + side ? z - low_z - side : 0;
+    return sqrtf((float)(dx * dx + dz * dz));
+}
+
+/* How far the ground at the corner (`x`, `z`) of a cell of top `top` has risen toward a neighbour one cell
+   higher: a drop or a wall's top holds it down, so that cells which share a corner share its height. */
+static float rise_at(int x, int z, int top, int side)
+{
+    float rise = 1e9f, drop = 1e9f;
+    for (int cz = -EASE; cz < EASE; cz++) {
+        for (int cx = -EASE; cx < EASE; cx++) {
+            int low_x = x + cx * side, low_z = z + cz * side;
+            int c = at_column(low_x, low_z);
+            int other = look.tops[c];
+            if (other == top || other == NOTHING) {
+                continue;
+            }
+            float far = to_square(x, z, low_x, low_z, side);
+            bool natural = look.whats[c] & NATURAL_BIT;
+            if (other > top && other <= top + side && natural) {
+                rise = fminf(rise, far);
+            } else if (other < top) {
+                drop = fminf(drop, far);
+            }
+        }
+    }
+    if (drop <= 0 || rise >= 1e8f) {
+        return 0;
+    }
+    float over = fminf((float)(EASE * side), rise + drop);
+    return fmaxf(0, 1 - rise / over);
+}
+
+/* The ground's slope at a corner from the tops around it, each held near the corner's own. */
+static void broad_slope(int x, int z, int top, int side, int reach, float out[2])
+{
+    float sums[2][2] = {};
+    float limit = 2.5f * (float)side;
+    for (int cz = -reach; cz < reach; cz++) {
+        for (int cx = -reach; cx < reach; cx++) {
+            int other = look.tops[at_column(x + cx * side, z + cz * side)];
+            float over = other == NOTHING ? 0 : (float)(other - top);
+            over = fminf(fmaxf(over, -limit), limit);
+            sums[0][cx >= 0] += over;
+            sums[1][cz >= 0] += over;
+        }
+    }
+    float half = 2.0f * (float)(reach * reach), run = (float)(reach * side);
+    out[0] = (sums[0][1] - sums[0][0]) / half / run;
+    out[1] = (sums[1][1] - sums[1][0]) / half / run;
+}
+
+static uint32_t packed_slope(float slope)
+{
+    return (uint32_t)(int32_t)lroundf(fminf(fmaxf(slope * 32, -127), 127)) & 255;
+}
+
+/* Corner k's place in its cell, as the mesher goes round a face that looks up: u is z, v is x. */
+static const int CORNER_X[4] = { 0, 0, 1, 1 }, CORNER_Z[4] = { 0, 1, 1, 0 };
+
+static void ease_cell(int x, int z, int side)
+{
+    int c = at_column(x, z), top = look.tops[c];
+    Column *column = &look.columns[c];
+    column->top = (float)top;
+    column->what = look.whats[c];
+    if (top == NOTHING) {
+        return;
+    }
+    bool natural = look.whats[c] & NATURAL_BIT;
+    bool eased = natural && (side == 1 ? look.parts[LOOK_RAMPS] : look.parts[LOOK_COARSE_EASED]);
+    for (int k = 0; k < 4; k++) {
+        int cx = x + CORNER_X[k] * side, cz = z + CORNER_Z[k] * side;
+        float rise = eased ? rise_at(cx, cz, top, side) : 0;
+        float slope[2] = {};
+        if (natural) {
+            broad_slope(cx, cz, top, side, side == 1 ? 3 : 2, slope);
+        }
+        /* What stands over the corner: only a wall, once the ground is eased. */
+        uint32_t over = 0;
+        for (int i = 0; i < 4; i++) {
+            int o = look.tops[at_column(cx - (i & 1) * side, cz - (i >> 1) * side)];
+            over += o > top + side;
+        }
+        column->corner[k] = (uint32_t)lroundf(rise * 255) | packed_slope(slope[0]) << 8 | packed_slope(slope[1]) << 16
+                          | (3 - (over > 3 ? 3 : over)) << 24;
+    }
+}
+
+/* The height below which the sun is hidden in each column: its neighbour toward the sun's, top or
+   hidden, less what the sun climbs between them. */
+static void sweep_shadows(int eye_x, int eye_z)
+{
+    float sun[3];
+    sun_toward(sun);
+    float major = fmaxf(fabsf(sun[0]), fabsf(sun[2]));
+    float dx = sun[0] / major, dz = sun[2] / major, climb = sun[1] / major;
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.hidden[i] = (float)NOTHING;
+    }
+    /* The trees cast as cones of columns, which carry the ground's own height where there are none. */
+    static float casts[LOOK_SIDE * LOOK_SIDE];
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        casts[i] = (float)look.tops[i];
+    }
+    for (int i = 0; look.parts[LOOK_TREES] && i < look.placed_count; i++) {
+        const Figure *tree = &look.placed[i];
+        float tall = -tree->height * 2, wide = tall * 0.2f;
+        int mx = (int)floorf(tree->x * 2), mz = (int)floorf(tree->z * 2), foot = look.tops[at_column(mx, mz)];
+        if (tall < 1 || foot == NOTHING) {
+            continue;
+        }
+        for (int z = -(int)wide; z <= (int)wide; z++) {
+            for (int x = -(int)wide; x <= (int)wide; x++) {
+                float off = sqrtf((float)(x * x + z * z)) / wide;
+                float *cast = &casts[at_column(mx + x, mz + z)];
+                if (off < 1) {
+                    *cast = fmaxf(*cast, (float)foot + tall * (1 - 0.75f * off));
+                }
+            }
+        }
+    }
+    /* The sun lies along x more than z: columns go from the side of the map toward it back. */
+    int step_x = (int)lroundf(dx);
+    for (int n = 2; n < 2 * REACH - 2; n++) {
+        int x = eye_x + step_x * (REACH - n);
+        for (int z = eye_z - REACH + 2; z < eye_z + REACH - 2; z++) {
+            float toward = (float)z + dz;
+            int z0 = (int)floorf(toward);
+            float f = toward - (float)z0;
+            int a = at_column(x + step_x, z0), b = at_column(x + step_x, z0 + 1);
+            float ha = fmaxf(casts[a], look.hidden[a]), hb = fmaxf(casts[b], look.hidden[b]);
+            float over = fminf(ha, hb) < (float)NOTHING / 2 ? fmaxf(ha, hb) : ha * (1 - f) + hb * f;
+            look.hidden[at_column(x, z)] = over - climb;
+        }
+    }
+}
+
+void look_ground(const MorkTerrain *terrain, const Camera *camera)
+{
+    const int32_t *chunk = camera->eye.chunk;
+    bool moved = !look.built || chunk[0] != look.eye_chunk[0] || chunk[2] != look.eye_chunk[2];
+    if (!look_on() || (terrain->dirty_count == 0 && !moved)) {
+        return;
+    }
+    look.built = true;
+    memcpy(look.eye_chunk, chunk, sizeof look.eye_chunk);
+    int eye_x = chunk[0] * MORK_CHUNK_EDGE_VOXELS + 8, eye_z = chunk[2] * MORK_CHUNK_EDGE_VOXELS + 8;
+    take_tops(terrain, eye_x, eye_z);
+    /* The chunks whose tops changed, and those beside them, are eased anew. */
+    enum { CHUNKS = LOOK_SIDE / 16 };
+    static bool changed[CHUNKS][CHUNKS];
+    memset(changed, 0, sizeof changed);
+    for (int c = 0; c < SIDE * SIDE; c++) {
+        if (look.tops[c] != look.tops_before[c] || look.columns[c].what != look.whats[c]) {
+            int cz = c / SIDE / 16, cx = c % SIDE / 16;
+            for (int i = 0; i < 9; i++) {
+                changed[(cz + i / 3 - 1 + CHUNKS) % CHUNKS][(cx + i % 3 - 1 + CHUNKS) % CHUNKS] = true;
+            }
+        }
+    }
+    memcpy(look.tops_before, look.tops, (size_t)SIDE * SIDE * sizeof *look.tops);
+    for (int cz = 0; cz < CHUNKS; cz++) {
+        for (int cx = 0; cx < CHUNKS; cx++) {
+            if (!changed[cz][cx]) {
+                continue;
+            }
+            for (int z = cz * 16; z < cz * 16 + 16; z++) {
+                for (int x = cx * 16; x < cx * 16 + 16; x++) {
+                    int side = 1 << (look.whats[at_column(x, z)] & LEVEL_MASK);
+                    if ((x | z) % side == 0) {
+                        ease_cell(x, z, side);
+                        continue;
+                    }
+                    Column *column = &look.columns[at_column(x, z)];
+                    column->top = (float)look.tops[at_column(x, z)];
+                    column->what = look.whats[at_column(x, z)];
+                }
+            }
+        }
+    }
+    sweep_shadows(eye_x, eye_z);
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.columns[i].hidden = look.hidden[i];
+    }
+    size_t bytes = (size_t)SIDE * SIDE * sizeof *look.columns;
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data = { look.columns, bytes }, .dst.buffer = look.ground_staging, .size = bytes,
+    });
+    sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+        .src.buffer = look.ground_staging, .dst.buffer = look.ground, .size = bytes,
+    });
+}
+
+/* --- The frame. --- */
+
+/* Where a figure stands, from the eye, in metres: on the drawn ground of its column. */
+static void figure_place(const Figure *figure, const Camera *camera, float out[3])
+{
+    float vx = figure->x * 2, vz = figure->z * 2;
+    int x = (int)floorf(vx), z = (int)floorf(vz);
+    const Column *column = &look.columns[at_column(x, z)];
+    float rise = 0;
+    if (look.parts[LOOK_RAMPS]) {
+        float fx = vx - (float)x, fz = vz - (float)z, r[4];
+        for (int k = 0; k < 4; k++) {
+            r[k] = (float)(column->corner[k] & 255) / 255;
+        }
+        rise = (r[0] * (1 - fx) + r[3] * fx) * (1 - fz) + (r[1] * (1 - fx) + r[2] * fx) * fz;
+    }
+    const float at[3] = { figure->x, (column->top + rise) / 2 + figure->lift, figure->z };
+    for (int i = 0; i < 3; i++) {
+        out[i] = at[i] - (float)camera->eye.chunk[i] * MORK_CHUNK_EDGE_METRES - camera->eye.offset[i];
+    }
+}
+
+void look_frame(const Camera *camera, const SkyUniforms *sky)
+{
+    if (!look_on()) {
+        return;
+    }
+    LookUniforms *u = &look.uniforms;
+    *u = (LookUniforms){};
+    const bool *on = look.parts;
+    float parts[2][4] = {
+        { on[LOOK_RAMPS], on[LOOK_SUN], on[LOOK_TEXTURE], on[LOOK_SHADOW] },
+        { on[LOOK_HAZE], on[LOOK_SKY], on[LOOK_COARSE_EASED] ? 2 : on[LOOK_COARSE_LIT], on[LOOK_WARM] },
+    };
+    memcpy(u->parts, parts, sizeof parts);
+    sun_toward(u->sun);
+    u->sun[3] = fminf(fmaxf((sky->sky[3] - 0.35f) / 0.5f, 0), 1);
+    for (int i = 0; i < 3; i++) {
+        int chunk = i == 1 ? camera->eye.chunk[i] : camera->eye.chunk[i] & (SIDE / MORK_CHUNK_EDGE_VOXELS - 1);
+        u->eye[i] = (float)chunk * MORK_CHUNK_EDGE_VOXELS + camera->eye.offset[i] * 2;
+    }
+    int bodies = 0;
+    for (int i = 0; on[LOOK_ACTOR] && i < look.placed_count && bodies < LOOK_BODIES; i++) {
+        if (look.placed[i].height > 0) {
+            figure_place(&look.placed[i], camera, u->bodies[bodies]);
+            if (i == 0) {
+                memcpy(u->torch, u->bodies[0], sizeof u->torch);
+                u->torch[0] += 0.6f * sinf(look.placed[0].yaw + 0.4f);
+                u->torch[1] += 1.55f;
+                u->torch[2] += 0.6f * cosf(look.placed[0].yaw + 0.4f);
+                u->torch[3] = 13;
+            }
+            u->bodies[bodies++][3] = look.placed[i].height;
+        }
+    }
+}
+
+const LookUniforms *look_uniforms(void)
+{
+    return &look.uniforms;
+}
+
+sg_view look_ground_view(void)
+{
+    return look.ground_view;
+}
+
+sg_view look_surface_view(void)
+{
+    return look.surface_view;
+}
+
+sg_sampler look_surface_sampler(void)
+{
+    return look.surface_sampler;
+}
+
+static Surroundings surroundings_of(const Fog *fog, const LightCurve *curve)
+{
+    Surroundings around = {};
+    memcpy(around.fog, fog->fog, sizeof around.fog);
+    memcpy(around.curve, curve->curve, sizeof around.curve);
+    return around;
+}
+
+void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
+                       const LightCurve *curve)
+{
+    if (look.placed_count == 0) {
+        return;
+    }
+    Draw draw = {};
+    camera_view_projection(camera, aspect, draw.view_proj);
+    Surroundings around = surroundings_of(fog, curve);
+    sg_apply_pipeline(look.figures);
+    sg_apply_bindings(&(sg_bindings){
+        .vertex_buffers[0] = look.figure_vertices,
+        .views = { look.surface_view, look.ground_view, look.poses_view },
+        .samplers = { look.surface_sampler, look.nearest },
+    });
+    sg_apply_uniforms(1, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(2, &SG_RANGE(around));
+    sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
+    for (int i = 0; i < look.placed_count; i++) {
+        const Figure *figure = &look.placed[i];
+        if (!look.parts[figure->height > 0 ? LOOK_ACTOR : LOOK_TREES]) {
+            continue;
+        }
+        figure_place(figure, camera, draw.place);
+        draw.place[3] = figure->yaw;
+        draw.pose[0] = figure->pose;
+        sg_apply_uniforms(0, &SG_RANGE(draw));
+        sg_draw((int)figure->first, (int)figure->count, 1);
+    }
+}
+
+void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
+                     const LightCurve *curve)
+{
+    if (look_has(LOOK_GRASS)) {
+        Draw draw = {};
+        camera_view_projection(camera, aspect, draw.view_proj);
+        Surroundings around = surroundings_of(fog, curve);
+        sg_apply_pipeline(look.grass);
+        sg_apply_bindings(&(sg_bindings){
+            .views = { look.surface_view, look.ground_view, look.ground_view },
+            .samplers[0] = look.surface_sampler,
+        });
+        sg_apply_uniforms(0, &SG_RANGE(draw));
+        sg_apply_uniforms(1, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(2, &SG_RANGE(around));
+        sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
+        sg_apply_uniforms(4, &SG_RANGE(look.uniforms));
+        sg_draw(0, GRASS_VERTICES, GRASS_CELLS * GRASS_CELLS * GRASS_TUFTS);
+    }
+    if (look_has(LOOK_SKY)) {
+        const float *f = camera->forward;
+        float length = sqrtf(f[0] * f[0] + f[2] * f[2]);
+        float right[3] = { -f[2] / length, 0, f[0] / length };
+        float up[3] = { right[1] * f[2] - right[2] * f[1], right[2] * f[0] - right[0] * f[2],
+                        right[0] * f[1] - right[1] * f[0] };
+        float tall = tanf(camera->fov_y / 2);
+        SkyView view = {};
+        for (int i = 0; i < 3; i++) {
+            view.right[i] = right[i] * tall * aspect;
+            view.up[i] = up[i] * tall;
+            view.forward[i] = f[i];
+        }
+        sg_apply_pipeline(look.sky);
+        sg_apply_bindings(&(sg_bindings){
+            .views = { look.surface_view, look.ground_view },
+            .samplers[0] = look.surface_sampler,
+        });
+        sg_apply_uniforms(0, &SG_RANGE(view));
+        sg_apply_uniforms(1, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(2, &SG_RANGE(look.uniforms));
+        sg_draw(0, 3, 1);
+    }
+}
+
+static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view glow, const float step_by[4])
+{
+    sg_begin_pass(&(sg_pass){
+        .action.colors[0].load_action = SG_LOADACTION_DONTCARE,
+        .attachments.colors[0] = to,
+        .label = "look post",
+    });
+    sg_apply_pipeline(pipeline);
+    sg_apply_bindings(&(sg_bindings){ .views = { from, glow }, .samplers[0] = look.linear });
+    if (step_by != nullptr) {
+        sg_apply_uniforms(0, &(sg_range){ step_by, 16 });
+    }
+    sg_draw(0, 3, 1);
+    sg_end_pass();
+}
+
+void look_post(const WorldTarget *target)
+{
+    if (!look_has(LOOK_BLOOM) && !look_has(LOOK_TONE)) {
+        return;
+    }
+    if (look.parts[LOOK_BLOOM]) {
+        float across = 4.0f / (float)target->width, down = 4.0f / (float)target->height;
+        post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr);
+        for (int round = 0; round < 2; round++) {
+            float wide = round == 0 ? 1.0f : 2.4f;
+            post_pass(look.blur, look.glow_attachment[1], look.glow_texture[0], (sg_view){},
+                      (float[4]){ across * wide, 0, 0, 0 });
+            post_pass(look.blur, look.glow_attachment[0], look.glow_texture[1], (sg_view){},
+                      (float[4]){ 0, down * wide, 0, 0 });
+        }
+    }
+    post_pass(look.compose, look.shown_attachment, target->colour_texture, look.glow_texture[0],
+              (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 0, 0 });
+}
+
+sg_image look_shown(const WorldTarget *target)
+{
+    return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown : target->colour;
+}
+
+sg_view look_shown_texture(const WorldTarget *target)
+{
+    return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown_texture : target->colour_texture;
+}

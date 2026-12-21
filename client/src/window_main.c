@@ -31,6 +31,7 @@
 #include "kit_keys.h"
 #include "launch.h"
 #include "light_check.h"
+#include "look.h"
 #include "measure.h"
 #include "mork_core.h"
 #include "mouse.h"
@@ -202,6 +203,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
+        && look_init(app.target.width, app.target.height)
         && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams)
@@ -237,7 +239,7 @@ constexpr int UI_GPU_BUFFERS = 3;
 /* The GPU buffer pool the client's renderers need at most, which sokol's default of 128 does not hold
    once the actors have all their kinds at all their levels. */
 constexpr int GPU_BUFFER_POOL = ACTORS_GPU_BUFFERS + TERRAIN_GPU_BUFFERS + BEAMS_GPU_BUFFERS + CARRIED_GPU_BUFFERS
-                              + UI_GPU_BUFFERS;
+                              + UI_GPU_BUFFERS + LOOK_GPU_BUFFERS;
 
 static void init(void)
 {
@@ -714,7 +716,7 @@ static bool upload_world(MorkCore *core)
     CpuScope terrain = cpu_scope_begin();
     if (app.visit.stage == VISIT_LISTEN) {
         CpuScope pages = cpu_scope_begin();
-        uploaded = terrain_upload(&app.terrain, core);
+        uploaded = terrain_upload(&app.terrain, core, &app.camera);
         cpu_scope_end(core, MorkTiming_TerrainPages, pages);
         uploaded = uploaded && carried_upload(&app.carried, &app.beams, core);
     }
@@ -740,12 +742,18 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
+    look_frame(&app.camera, &sky);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    look_draw_figures(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
+    if (!look_has(LOOK_ACTOR)) {
+        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    }
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
+    look_draw_after(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
     sg_end_pass();
+    look_post(&app.target);
 }
 
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
@@ -775,7 +783,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
     int written = snprintf(path, sizeof path, "%s/%s.png", app.options.viewpoint_shots_dir,
                            app.settings.view.viewpoints[viewpoint].name);
     if (written < 0 || (size_t)written >= sizeof path
-        || !shot_save_image(path, app.target.colour, app.target.width, app.target.height)) {
+        || !shot_save_image(path, look_shown(&app.target),app.target.width, app.target.height)) {
         fprintf(stderr, "the shot of viewpoint %s failed\n", app.settings.view.viewpoints[viewpoint].name);
         return false;
     }
@@ -935,7 +943,7 @@ static bool eyes_shot_due(void)
 static bool save_eyes_shot(void)
 {
     if (!terrain_culled_for(&app.terrain, &app.camera, world_aspect())
-        || !shot_save_image(app.options.eyes_shot_path, app.target.colour, app.target.width, app.target.height)) {
+        || !shot_save_image(app.options.eyes_shot_path, look_shown(&app.target),app.target.width, app.target.height)) {
         fprintf(stderr, "the shot from the eyes failed\n");
         return false;
     }
@@ -1492,6 +1500,7 @@ static void cleanup(void)
         actors_scene_release(&app.actors);
     }
     ui_window_close(&app.ui);
+    look_shutdown();
     terrain_shutdown(&app.terrain);
     light_check_shutdown(&app.check.readback);
     sg_shutdown();

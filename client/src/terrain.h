@@ -86,7 +86,7 @@ void terrain_shutdown(TerrainRenderer *renderer);
    the core says changed, keeps the live pages by sector, and tells the core the pages are taken.
    They stay drawn after the session ends. False, after saying why on stderr, when the core gives
    an error or a view the cull was not made for (terrain_cull_take). */
-bool terrain_upload(TerrainRenderer *renderer, MorkCore *core);
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *camera);
 
 /* Among the frame's uploads, after any terrain_upload, every frame, session or not: copies to the
    GPU the runs of the live pages `camera` may see in a picture `aspect` times as wide as it is tall,

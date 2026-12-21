@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "look.h"
 #include "shader_discards.h"
 #include "world_target.h"
 
@@ -76,6 +77,12 @@ static const char *const TERRAIN_VS =
        a ladder's RUNGS_ALONG_Z, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
+    "#ifdef LOOK\n"
+    "LOOK_HERE\n"
+    "out vec3 v_normal;\n"
+    /* Whether the quad is the riser of a step no higher than its cell. */
+    "flat out uint v_riser;\n"
+    "#endif\n"
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
     "  uint run = drawn[quad / RUN_QUADS];\n"
@@ -121,6 +128,38 @@ static const char *const TERRAIN_VS =
     "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
     "#endif\n"
     "  v_face = face;\n"
+    "#ifdef LOOK\n"
+    "  v_normal = vec3(0.0);\n"
+    "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
+    "  v_riser = 0u;\n"
+    "  int edge = 1 << int(look >> 24);\n"
+    "  ivec3 low = header.xyz * 16 + ivec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
+    "  bool lit_by_slope = edge > 1 ? look_parts[1].z > 0.0 : look_parts[0].x > 0.0;\n"
+    "  if (lit_by_slope && face != 2u) {\n"
+    /* The column the face is of: a side that looks up an axis lies on its block's far plane. */
+    "    ivec2 own = low.xz;\n"
+    "    if (face == 1u) { own.x -= edge; }\n"
+    "    if (face == 5u) { own.y -= edge; }\n"
+    "    uvec4 corners = look_columns[look_at(own)];\n"
+    "    uvec4 rest = look_columns[look_at(own) + 1];\n"
+    "    int top = int(uintBitsToFloat(rest.x));\n"
+    "    bool natural = (rest.z & 4u) != 0u;\n"
+    "    if (face == 3u && top == low.y && natural) {\n"
+    "      v_normal = look_normal(look_slope(corners[k]));\n"
+    "      v_seen.y += look_rise(corners[k]) * VOXEL_METRES * float(edge);\n"
+    "      if (edge == 1 || look_parts[1].z > 1.0) { v_light.z = float(corners[k] >> 24 & 3u); }\n"
+    "    } else if (axis != 1u && natural && top == low.y + edge) {\n"
+    "      ivec2 front = own;\n"
+    "      if (axis == 0u) { front.x += face == 1u ? edge : -edge; } else { front.y += face == 5u ? edge : -edge; }\n"
+    "      if (int(uintBitsToFloat(look_columns[look_at(front) + 1].x)) >= top - edge) {\n"
+    "        uint near = corners.x;\n"
+    "        v_normal = look_normal(look_slope(near));\n"
+    "        v_riser = 1u;\n"
+    "        v_light.z = 3.0;\n"
+    "      }\n"
+    "    }\n"
+    "  }\n"
+    "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
 
@@ -203,12 +242,18 @@ static const char *const TERRAIN_FS_HEAD =
     "  return normal;\n"
     "}\n"
     SKY_GLSL;
+#pragma clang diagnostic ignored "-Woverlength-strings"
 static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
     "uniform vec4 colours[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
+    "#ifdef LOOK\n"
+    "LOOK_HERE\n"
+    "in vec3 v_normal;\n"
+    "flat in uint v_riser;\n"
+    "#endif\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
     "  uint axis = v_face >> 1;\n"
@@ -301,18 +346,39 @@ static const char *const TERRAIN_FS =
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
+    "#ifdef LOOK\n"
+    "  vec3 place = v_seen / VOXEL_METRES + look_eye.xyz;\n"
+    "  vec3 n = normalize(v_normal);\n"
+    "  uint axis = v_face >> 1;\n"
+    "  albedo = look_albedo(albedo, colours[min(v_block & 0xffffu, KINDS - 1u)].a, place, axis, n, axis != 1u && v_riser == 0u);\n"
+    "  float sunlit = look_sunlit(v_seen, v_riser == 1u ? vec3(0.0, 1.0, 0.0) : n);\n"
+    /* Only where the sky lights the place, and as much as it does. */
+    "  float open_sky = smoothstep(9.0, 15.0, v_light.x) * clamp(sky_level / max(level, 0.001), 0.0, 1.0);\n"
+    "  albedo *= look_shade(n, v_riser == 1u && look_parts[0].y == 0.0 ? 1.0 : face, sunlit, open_sky);\n"
+    "  face = 1.0;\n"
+    "  vec3 fire = look_parts[1].w > 0.0 ? vec3(1.0, 0.74, 0.42) : vec3(1.0);\n"
+    "#else\n"
+    "  const vec3 fire = vec3(1.0);\n"
+    "#endif\n"
     "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
-    "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
+    "    carried_tint(tint, most, curve, v_light.y, fire);\n"
     "    lit = lit_hue(lit, tint / most);\n"
     "  } else if (v_light.y < sky_level) {\n"
     "    vec3 hue = sky_light.rgb;\n"
     "    if (v_light.y > 0.0) {\n"
-    "      hue = max(hue, vec3(pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA)));\n"
+    "      hue = max(hue, fire * pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA));\n"
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
+    "#ifdef LOOK\n"
+    "  else if (v_light.y > 0.0) {\n"
+    "    lit = lit_hue(lit, max(fire, sky_light.rgb * pow(brightness(curve, sky_level) / bright, 1.0 / GAMMA)));\n"
+    "  }\n"
+    "  frag = vec4(look_fade(curve, fog, lit, level, v_light.x, v_seen), 1.0);\n"
+    "  return;\n"
+    "#endif\n"
     "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
@@ -324,18 +390,31 @@ typedef struct TerrainPlacement {
 } TerrainPlacement;
 
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
-constexpr size_t TERRAIN_SOURCE_CAPACITY = 16384;
+constexpr size_t TERRAIN_SOURCE_CAPACITY = 65536;
 
 /* `source` after the version line and, for the ladders' pipeline, LADDERS' definition, written into
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
 static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
 {
-    int written = snprintf(out, capacity, "#version 430\n%s%s", ladders ? "#define LADDERS\n" : "", source);
+    int written = snprintf(out, capacity, "#version 430\n%s%s%s", look_on() ? "#define LOOK\n" : "",
+                           ladders ? "#define LADDERS\n" : "", source);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
     }
     return out;
+}
+
+/* `source` with the study's shared GLSL where it says LOOK_HERE, into `out`. */
+static const char *with_look(char *out, size_t capacity, const char *source, const char *shared)
+{
+    const char *here = source == nullptr ? nullptr : strstr(source, "LOOK_HERE\n");
+    if (here == nullptr) {
+        return source;
+    }
+    int written = snprintf(out, capacity, "%.*s%s%s", (int)(here - source), source, look_on() ? shared : "",
+                           here + strlen("LOOK_HERE\n"));
+    return written < 0 || (size_t)written >= capacity ? nullptr : out;
 }
 
 /* The pipeline of the pages of ladders' faces when `ladders` is set, else of every other page, and
@@ -354,6 +433,9 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
+    static char vertex_look[TERRAIN_SOURCE_CAPACITY], fragment_look[TERRAIN_SOURCE_CAPACITY];
+    vertex_source = with_look(vertex_look, sizeof vertex_look, vertex_source, LOOK_VS_GLSL);
+    source = with_look(fragment_look, sizeof fragment_look, source, LOOK_FS_GLSL);
     if (vertex_source == nullptr || source == nullptr) {
         return (sg_pipeline){};
     }
@@ -411,6 +493,30 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         },
         .label = ladders ? "terrain ladders shader" : "terrain shader",
     };
+    if (look_on()) {
+        description.uniform_blocks[5] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_VERTEX, .size = sizeof(LookUniforms), .glsl_uniforms = { LOOK_UNIFORMS },
+        };
+        description.uniform_blocks[6] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .size = sizeof(LookUniforms), .glsl_uniforms = { LOOK_UNIFORMS },
+        };
+        description.views[5].storage_buffer = (sg_shader_storage_buffer_view){
+            .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = LOOK_GROUND_VS,
+        };
+        description.views[6].storage_buffer = (sg_shader_storage_buffer_view){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = LOOK_GROUND_FS,
+        };
+        description.views[7].texture = (sg_shader_texture_view){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_ARRAY,
+            .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+        };
+        description.samplers[0] = (sg_shader_sampler){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING,
+        };
+        description.texture_sampler_pairs[0] = (sg_shader_texture_sampler_pair){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 7, .sampler_slot = 0, .glsl_name = "look_surface",
+        };
+    }
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. */
@@ -459,8 +565,9 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
         for (size_t channel = 0; channel < 3; channel++) {
             light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
         }
-        light.colours[kind][3] = content->block_colours[kind][3];
+        light.colours[kind][3] = look_on() ? look_layer(content->block_colours[kind]) : content->block_colours[kind][3];
     }
+    look_take_kinds(content);
     return light;
 }
 
@@ -583,7 +690,7 @@ static void copy_staged(sg_buffer staging, sg_buffer storage, size_t offset, siz
     });
 }
 
-bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
+bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *camera)
 {
     MorkTerrain terrain = {};
     MorkResult got = mork_core_terrain(core, &terrain);
@@ -596,6 +703,7 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
     if (!terrain_cull_take(&renderer->cull, &terrain)) {
         return false;
     }
+    look_ground(&terrain, camera);
     uint32_t count = terrain.dirty_count;
     if (count > 0) {
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
@@ -672,10 +780,20 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
             continue;
         }
         sg_apply_pipeline(passes[pass].pipeline);
-        sg_apply_bindings(&(sg_bindings){
+        sg_bindings bindings = {
             .views = { renderer->quads_view, renderer->headers_view, passes[pass].drawn, carried->grids_view,
                        beams->boxes_view },
-        });
+        };
+        if (look_on()) {
+            bindings.views[5] = bindings.views[6] = look_ground_view();
+            bindings.views[7] = look_surface_view();
+            bindings.samplers[0] = look_surface_sampler();
+        }
+        sg_apply_bindings(&bindings);
+        if (look_on()) {
+            sg_apply_uniforms(5, &(sg_range){ look_uniforms(), sizeof(LookUniforms) });
+            sg_apply_uniforms(6, &(sg_range){ look_uniforms(), sizeof(LookUniforms) });
+        }
         sg_apply_uniforms(0, &SG_RANGE(placement));
         sg_apply_uniforms(1, &SG_RANGE(renderer->light));
         sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
