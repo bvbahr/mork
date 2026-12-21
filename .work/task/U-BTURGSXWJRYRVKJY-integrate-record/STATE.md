@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -41,12 +41,11 @@ dev-proc no longer has `note <unit> log`, so `mise run integrate` ends every mer
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Being implemented on task/integrate-record; then astra reviews it and it merges, writing its own record.
+Merged; the unit closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 175a1966 on main (2026-12-22): the run that merged it wrote its own record, committed it as 9fc12ea9 and ended `integrate exit 0` with CI run 50922505770 green, the first run since c65ec1eb that needed no second one. `scripts/integrate-test.sh` covers the write without a `dp` stand-in, and its intruder cases still fail the run. The whole suite, check and analysis passed on the merged tree; astra's review is addressed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
