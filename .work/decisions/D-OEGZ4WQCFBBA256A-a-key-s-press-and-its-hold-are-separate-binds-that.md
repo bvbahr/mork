@@ -10,7 +10,7 @@ refs:
   - client/src/press_hold.h
   - client/src/walk.c#KEYS
   - server/src/pilot.rs#Pilot::stall
-  - core/src/content/view.rs#hold_ms
+  - core/src/content/client.rs#ControlsContent
 ---
 
 # D-OEGZ4WQCFBBA256A A key's press and its hold are separate binds that exclude each other, and the client says which one fired
