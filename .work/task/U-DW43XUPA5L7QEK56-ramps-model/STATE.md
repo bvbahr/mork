@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-QK36SQWLGL4C4XC2
 owner:
   - BR
@@ -28,7 +28,7 @@ Out: any consumer of the module (drawing, movement, rays, sight, meshing), the p
 - `MorkBlockTable` is 388 bytes (the two ramp fields are two of a block's six), past clippy's limit for passing by value, so `Residency::new` and `Sim::new` take it by reference.
 
 ## Next
-The reviewer's verify of the second-round proof fixes and of the content-derived cap, then the merge.
+Close.
 
 ## Evidence
 - The cap follows the loaded content (success criterion 4; the reach sheet's `reach-rule`), and shipped content leaves 5 cells, bound by the player's 5 m aim. No residency, wait set or settled bound changed. A step holds `STEP_REACH_CHUNKS * 16 = 16` voxels past the faces of the actor's own chunk (D-4CXQJOFPTWSCCYRH). A slope needs `run` more beside a read (Chebyshev, diagonals too) and `READS_ABOVE_GROUND = 2` above it, so a consumer leaves `min(16 - beside, MAX_RUN)` cells if `16 - above >= 2`, else 0; the cap is the least over every consumer of every loaded kind (`slope/reach.rs`, `ActorsContent::ramp_cap`). `MAX_RUN = 16 - SIDE_TRIM (1) = 15` is what a chunk's mesh holds, and is all that `MorkBlock::validate` checks.
@@ -56,6 +56,7 @@ The reviewer's verify of the second-round proof fixes and of the content-derived
 - Gameplay sight binds no cap, because nothing guarantees it held: its range is 3D from the eye, validation ties it to the sim's horizontal reach only, and a mob is guaranteed its step's chunks, not a full sim ring. A slope it needs and does not hold is unheld ground, which is opaque already (`Residency::opaque`).
 - Digests against main (computed from the files' bytes; `identity.rs` and `protocol.rs` both list `content/blocks.rs`, the only source of either that differs): `STRUCTURAL_SCHEMA_DIGEST` fbb73c554679ce5f to 6746d776c233dca9; `PROTOCOL_DIGEST` 570dabf4920e65d0 to bfc4e47f8f3400ba. The new fields are tunable, so no stored data changes meaning; the content's full digest moves for every set, as it holds the new fields.
 - On be01778e (the code as handed over): `mise run check` and `mise run analysis` pass, and `timeout 10m mise run test` passes, 1826 tests with 21 skipped, nextest 78 s, whole suite 187 s against a budget of 151 s at a load of 32 to 51, on the build host, which is unmeasured and whose time is judged only by `mise run test --measured`. The 40 tests the task adds (35 in `world::slope::tests`, 1 in `world::block`, 3 in `content::blocks`, 1 in the server's `sim`) run in well under a second together and start no server.
+- Merged as d6086c04: the reviewer's last word is that nothing is open, the merged tree's CI run 50914566002 (Linux, Windows, and the run on Windows) is green, and so is main's, 50917354730.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -64,11 +65,12 @@ The reviewer's verify of the second-round proof fixes and of the content-derived
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: pre-existing defect, to file: `MorkHabitus::validate_against_tick` charges one `step_height` of vertical reach, but a grounded walker lifts on both x and z in a tick (`movement.rs` `walk`, `step`) and a jump does not stop them, so a legal actor (4 m tall, 1.5 m step, 60 m/s jump) can put its head in the seventeenth voxel above its chunk, outside what a step holds. The cap's derivation counts the second lift itself, so the validation is not changed by this task.
-- [ ] backlog: the reads the cap counts are those of today's consumers. Navigation probes the ground too and is not among them, and movement, rays and sight change when they meet slopes: each slice step that does so re-derives its row in `slope/reach.rs`, and the activation plan's navigation gate covers navigation.
-- [ ] backlog: `RampMode` and `Voxel` are the model's own types until task 2 stores modes; task 2 confirms where they live and what the default rule is (`Off` in the air over a cell with no mark of its own keeps it square).
-- [ ] backlog: `SIDE_TRIM = 1` is assumed for the mesh's side-face trims; step 3 (meshing) confirms or changes it, and with it `MAX_RUN`.
-- [ ] learning: `MorkBlockTable` passes clippy's 256-byte `large_types_passed_by_value` limit at 5 bytes a block, so a further block field is no longer free in the server's signatures.
+- [x] decision: the longest ramp follows the loaded kinds' own reads (D-QZISIUP3SJF32466)
+- [x] backlog (B-WWIQH6MH24QLKADM): pre-existing defect: `MorkHabitus::validate_against_tick` charges one `step_height` of vertical reach, but a grounded walker lifts on both x and z in a tick (`movement.rs` `walk`, `step`) and a jump does not stop them, so a legal actor (4 m tall, 1.5 m step, 60 m/s jump) can put its head in the seventeenth voxel above its chunk, outside what a step holds. The cap's derivation counts the second lift itself, so the validation is not changed by this task.
+- [x] backlog (the slice's PLAN, after its steps): the reads the cap counts are those of today's consumers. Navigation probes the ground too and is not among them, and movement, rays and sight change when they meet slopes: each slice step that does so re-derives its row in `slope/reach.rs`, and the activation plan's navigation gate covers navigation.
+- [x] backlog (settled in task/ramp-modes' contract): `RampMode` and `Voxel` are the model's own types until task 2 stores modes; task 2 confirms where they live and what the default rule is (`Off` in the air over a cell with no mark of its own keeps it square).
+- [x] backlog (the slice's PLAN, step 3): `SIDE_TRIM = 1` is assumed for the mesh's side-face trims; step 3 (meshing) confirms or changes it, and with it `MAX_RUN`.
+- [x] learning (dropped into the closing commit, as clippy says it to whoever meets it): `MorkBlockTable` passes clippy's 256-byte `large_types_passed_by_value` limit at 5 bytes a block, so a further block field is no longer free in the server's signatures.
 - perf: the module is not used yet. A cell's slope classifies its own column and the (2 * longest + 1)^2 columns of its window, up to three voxel reads each (the ground, the one above it and the one over that), and derives its four corners and the cell's middle, which picks the diagonal, with a scan of that window each, with no caching and no allocation (fixed arrays on the stack); a consumer that asks per frame or per probe needs a batch or a field builder, which is for tasks 3 and 4 to measure. The cap is derived once, at content load. No measurement was taken, as nothing runs the module.
 
 ## Log

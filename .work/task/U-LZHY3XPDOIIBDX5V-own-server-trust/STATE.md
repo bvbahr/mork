@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -81,6 +81,7 @@ Finding 3 of review 67 is fixed; left is the owner's `mise run run` (the first c
   retry, which joins with no `Event::Trust` and writes no pin; unvouched,
   `a_server_is_trusted_refused_and_told_apart_through_the_c_api` (`capi/tests/c_api.rs`) asks to trust again after
   `mork_core_forget_server`.
+- - Criterion 1, on 2026-12-21 at d6086c04: the real `mise run run` on a virtual display with a fresh player folder. The harness's server was on a new loopback port (44661), no click was given, and the client joined 38 ms after connecting and was playable after 28.2 s (software rendering). Its log holds no trust question, and the player folder holds no pin. A join that waits on the question never reaches playable. Criterion 2 is the tests above and window_ui's trust phases
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
