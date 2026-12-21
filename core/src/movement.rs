@@ -38,7 +38,7 @@ pub const FULL_INPUT: i8 = 127;
 /// residency does not guarantee held.
 #[allow(clippy::cast_sign_loss, reason = "STEP_REACH_CHUNKS is a small positive chunk count")]
 #[allow(clippy::cast_precision_loss, reason = "a few chunk edges in metres are exact in f32")]
-const MAX_JUMP_NEIGHBOURHOOD_M: f32 = ((STEP_REACH_CHUNKS as u32 + 1) * CHUNK_EDGE_METRES) as f32;
+pub(crate) const MAX_JUMP_NEIGHBOURHOOD_M: f32 = ((STEP_REACH_CHUNKS as u32 + 1) * CHUNK_EDGE_METRES) as f32;
 
 /// Most discrete ticks simulated when finding a jump's apex in `jump_clears_step`: covers normal
 /// jumps up to `MAX_TICK_HZ` in exact tick arithmetic, and past it the remaining rise is bounded
@@ -485,6 +485,30 @@ fn wanted_velocity(speed: f32, input: MoveInput) -> [f32; 2] {
     [(sin * forward + cos * strafe) * speed, (cos * forward - sin * strafe) * speed]
 }
 
+/// The fastest an actor of `habitus` takes itself along a horizontal axis. Every mode counts, as a change of
+/// mode carries the velocity over.
+pub fn fastest_across(habitus: &MorkHabitus) -> f32 {
+    let (flight, fly_through, climbing) = (habitus.flight, habitus.fly_through, habitus.climbing);
+    habitus.walk_speed.max(flight.speed).max(fly_through.speed).max(climbing.speed)
+}
+
+/// The fastest an actor of `habitus` takes itself upward, by a jump or a mode's climb.
+pub fn fastest_up(habitus: &MorkHabitus) -> f32 {
+    let (flight, fly_through, climbing) = (habitus.flight, habitus.fly_through, habitus.climbing);
+    habitus.jump_speed.max(flight.climb_speed).max(fly_through.climb_speed).max(climbing.climb_speed)
+}
+
+/// `velocity` held, axis by axis, to the speeds of `habitus`, one already within them unchanged: for a
+/// velocity that another habitus may have made, as a saved one is after a retune. A step only approaches the
+/// speeds it is asked for, so a faster body would keep going past the reads a ramp's cap counts
+/// (`world::slope::reach`). A mode descends at its climb's speed, which may pass a fall's.
+pub fn held_to_speeds(habitus: &MorkHabitus, velocity: [f32; 3]) -> [f32; 3] {
+    let (across, up) = (fastest_across(habitus), fastest_up(habitus));
+    let down = habitus.terminal_speed.max(up);
+    let [x, y, z] = velocity;
+    [x.clamp(-across, across), y.clamp(-down, up), z.clamp(-across, across)]
+}
+
 /// The velocity a walker of `habitus` takes on toward what `input` asks over `dt` seconds, under gravity.
 fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
     let mut velocity = state.velocity;
@@ -664,7 +688,7 @@ pub fn step<S: Solids + Ladders>(
 /// Finds a jump's apex height from `start_y`, capped at `max_y` and bounded to at most
 /// `MAX_JUMP_APEX_STEPS` discrete tick iterations (falling back to the exact arithmetic-series
 /// sum of the remaining upward ticks when gravity is very low). Returns `(apex_y, steps_taken)`.
-fn jump_apex_y(start_y: f32, max_y: f32, habitus: &MorkHabitus, dt: f32) -> (f32, u32) {
+pub(crate) fn jump_apex_y(start_y: f32, max_y: f32, habitus: &MorkHabitus, dt: f32) -> (f32, u32) {
     let mut apex_y = start_y;
     let mut vy = habitus.jump_speed;
     let drop = habitus.gravity * dt;

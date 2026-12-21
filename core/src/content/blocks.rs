@@ -40,6 +40,23 @@ pub struct BlockContent {
     pub shape: BlockShape,
     /// sRGB, what a client draws the block's faces in.
     pub colour: [u8; 3],
+    /// How many cells a one-block rise eases into a slope over this block, 0 for a hard edge
+    /// (`world::slope`). Required, as is `slopes_from`, so that a block that stays square says so.
+    /// Tuning, not structural (D-4LRBHAGACUTIZZP6): no stored data depends on it, since a player's
+    /// ramp marks are kept apart from it.
+    pub ramp_length: u8,
+    /// Whose slopes the block takes when it is the ground under one.
+    pub slopes_from: SlopesFrom,
+}
+
+/// Which raised blocks' slopes a block takes as ground.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SlopesFrom {
+    /// Any raised block's: a neighbour's slope may lie across it.
+    Any,
+    /// Only its own block's: ground of another block raised beside it leaves it square.
+    Own,
 }
 
 /// A block that has an id: one of a cube's kind, or one facing of a ladder's.
@@ -111,7 +128,8 @@ impl Structural for BlocksContent {
         // light starts and so what a column's heights mean, and its shape, which the mesh, the stored
         // light and collision follow, as a save is to keep them.
         for (name, ExpandedBlock { block, shape }) in self.in_id_order() {
-            let BlockContent { opaque, emission: _, solid: _, shape: _, colour: _ } = block;
+            let BlockContent { opaque, emission: _, solid: _, shape: _, colour: _, ramp_length: _, slopes_from: _ } =
+                block;
             into.text(name);
             into.u32(u32::from(*opaque));
             into.u32(u32::from(*shape));
@@ -122,12 +140,17 @@ impl Structural for BlocksContent {
 impl Identified for BlocksContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         for (_, ExpandedBlock { block, shape: _ }) in self.in_id_order() {
-            let BlockContent { opaque: _, emission, solid, shape: _, colour } = block;
+            let BlockContent { opaque: _, emission, solid, shape: _, colour, ramp_length, slopes_from } = block;
             into.u32(u32::from(*emission));
             into.u32(u32::from(*solid));
             for channel in colour {
                 into.u32(u32::from(*channel));
             }
+            into.u32(u32::from(*ramp_length));
+            into.u32(match slopes_from {
+                SlopesFrom::Any => 0,
+                SlopesFrom::Own => 1,
+            });
         }
     }
 }

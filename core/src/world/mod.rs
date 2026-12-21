@@ -26,6 +26,7 @@ pub mod light;
 pub mod mesh;
 pub mod perception;
 pub mod sky;
+pub mod slope;
 pub mod store;
 pub mod table;
 pub mod worldgen;

@@ -9,6 +9,7 @@ use crate::content::{
 };
 use crate::movement::duration_ticks;
 use crate::world::light::MAX_LIGHT;
+use crate::world::slope::reach::{RampCap, run_allowed};
 
 impl std::fmt::Display for KindModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -216,6 +217,19 @@ impl ActorsContent {
             }
             Ok(())
         })
+    }
+
+    /// The longest a ramp may run with these kinds on a server ticking at `tick_hz`
+    /// (`world::slope::reach`).
+    pub(crate) fn ramp_cap(&self, tick_hz: u32) -> RampCap<'_> {
+        self.kinds
+            .iter()
+            .map(|(key, kind)| {
+                let (cells, consumer) = run_allowed(&kind.habitus, tick_hz);
+                RampCap { cells, kind: key, consumer }
+            })
+            .min_by_key(|cap| cap.cells)
+            .expect("validation found the player's kind among the kinds")
     }
 
     /// Fails with the reason when a kind's sight reaches beyond the server's `sim_reach.horizontal_m`;

@@ -42,12 +42,16 @@ pub struct ServerLocal {
 
 impl ServerLocal {
     /// Loads the server's local files from `folder` and holds them to `shared`: every kind's
-    /// habitus, hunt and wander fit the server's tick, every kind's sight fits
-    /// `sim_reach.horizontal_m`, every mob spawn resolves to a hunting kind, and navigation is sized where a
-    /// kind navigates.
+    /// habitus, hunt and wander fit the server's tick, no block's ramp runs further than the kinds' reads
+    /// at that tick leave, every kind's sight fits `sim_reach.horizontal_m`, every mob spawn resolves to
+    /// a hunting kind, and navigation is sized where a kind navigates.
     pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
         let server = ServerContent::load(folder)?;
         shared.actors().validate_against_tick(server.tick_hz).map_err(|why| broken(folder, &why))?;
+        shared
+            .blocks()
+            .validate_against_ramp_cap(&shared.actors().ramp_cap(server.tick_hz))
+            .map_err(|why| broken(folder, &why))?;
         shared
             .actors()
             .validate_against_sim_reach(server.world.sim_reach.horizontal_m)

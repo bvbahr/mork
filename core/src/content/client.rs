@@ -1080,7 +1080,15 @@ mod tests {
     #[test]
     fn the_block_a_player_places_is_one_of_the_worlds_and_solid() {
         let base = ClientContent::load(&base()).expect("the base client content loads");
-        let solid = BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3] };
+        let solid = BlockContent {
+            opaque: true,
+            emission: 0,
+            solid: true,
+            shape: BlockShape::Cube,
+            colour: [0; 3],
+            ramp_length: 0,
+            slopes_from: super::super::SlopesFrom::Any,
+        };
         let blocks = BlocksContent::try_from(
             [("t:brick", solid), ("t:mist", BlockContent { solid: false, opaque: false, ..solid })]
                 .into_iter()

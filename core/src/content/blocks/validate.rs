@@ -1,6 +1,30 @@
 use super::BlocksContent;
 use crate::content::{Content, SharedFile, between, validate_entry_key};
 use crate::world::block::{MORK_BLOCK_KINDS, MorkBlock};
+use crate::world::slope::reach::RampCap;
+
+/// Whether content may give a block a ramp. Closed until the slice's tracer, which opens it once
+/// every consumer of the ground (drawing, movement, rays, sight) meets slopes: a slope that is drawn
+/// but not walked is worse than none, so neither content nor a mod may draw one before then.
+/// Fixtures that exercise the model build their blocks directly and are not held to it.
+const RAMPS_OPEN: bool = false;
+
+impl BlocksContent {
+    /// Fails with the reason when a block's ramp runs further than the loaded actor kinds leave
+    /// (`ActorsContent::ramp_cap`); the first such block is named by its key.
+    pub(crate) fn validate_against_ramp_cap(&self, cap: &RampCap<'_>) -> Result<(), String> {
+        let RampCap { cells, kind, consumer } = *cap;
+        self.in_id_order().try_for_each(|(name, block)| {
+            let ramp_length = block.block.ramp_length;
+            if ramp_length > cells {
+                return Err(format!(
+                    "block {name}: ramp_length {ramp_length} is past the cap of {cells} cells, which the {consumer} of actor kind {kind} binds"
+                ));
+            }
+            Ok(())
+        })
+    }
+}
 
 impl Content for BlocksContent {
     const FILE: &'static str = "blocks.json";
@@ -14,6 +38,12 @@ impl Content for BlocksContent {
         // Of the table's checks, air is the mechanism's and the count is held above; what is left
         // is each block's, named by its key, which for a ladder's is that of the facing.
         self.in_id_order().try_for_each(|(name, block)| {
+            let ramp_length = block.block.ramp_length;
+            if ramp_length > 0 && !RAMPS_OPEN {
+                return Err(format!(
+                    "block {name}: ramp_length {ramp_length} is not open yet, as no slope is drawn before every consumer meets it",
+                ));
+            }
             MorkBlock::from(block).validate().map_err(|why| format!("block {name}: {why}"))
         })
     }

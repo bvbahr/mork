@@ -3,6 +3,7 @@
 //! mechanism keeps for empty space. `MorkBlockTable` is the palette by id.
 
 use super::light::MAX_LIGHT;
+use super::slope::MAX_RUN;
 use crate::content::{between, within};
 
 /// A block as the world holds it: an index into the palette (`MorkBlockTable::blocks`) and the
@@ -75,6 +76,12 @@ pub struct MorkBlock {
     /// `MORK_SHAPE_CUBE`, or a ladder's `MORK_SHAPE_LADDER_FIRST` to `MORK_SHAPE_LADDER_LAST`, which is the facing
     /// the climber takes, in quarter turns of yaw from +z, plus one.
     pub shape: u8,
+    /// How many cells a one-block rise eases into a slope over this block, and over the block that
+    /// is raised on it; 0 for a hard edge (`world::slope`).
+    pub ramp_length: u8,
+    /// 1 when, as ground, it takes the slopes of its own block alone, else 0 for any raised
+    /// block's.
+    pub own_slopes: u8,
 }
 
 impl MorkBlock {
@@ -84,13 +91,17 @@ impl MorkBlock {
     }
 
     /// Fails with the reason when the block cannot be in a world: a flag that is neither 0 nor 1,
-    /// a level past the brightest, light shut inside an opaque block, a shape that is none, or a ladder
-    /// that is solid or opaque, as the climber has to enter its voxel and light and sight pass through it. The reason names the
-    /// block's fields alone; the caller names the block, by its id or by its content key.
+    /// a level past the brightest, light shut inside an opaque block, a shape that is none, a ladder
+    /// that is solid or opaque, as the climber has to enter its voxel and light and sight pass through it, or a ramp
+    /// that is longer than a chunk's mesh holds or is on a block that is not solid. The cap the loaded actor kinds
+    /// leave is tighter, and content's to check (`content::local`). The reason names the block's fields alone; the
+    /// caller names the block, by its id or by its content key.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { opaque, emission, solid, shape } = *self;
-        if opaque > 1 || solid > 1 {
-            return Err(format!("flags are opaque {opaque} and solid {solid}, where each is 0 or 1"));
+        let Self { opaque, emission, solid, shape, ramp_length, own_slopes } = *self;
+        if opaque > 1 || solid > 1 || own_slopes > 1 {
+            return Err(format!(
+                "flags are opaque {opaque}, solid {solid} and own_slopes {own_slopes}, where each is 0 or 1"
+            ));
         }
         between("emission", emission, 0, MAX_LIGHT)?;
         if opaque != 0 && emission > 0 {
@@ -102,6 +113,10 @@ impl MorkBlock {
                 "a ladder must be neither opaque nor solid, and this is opaque {opaque}, solid {solid}"
             ));
         }
+        if ramp_length > 0 && solid == 0 {
+            return Err(format!("ramp_length {ramp_length} on a block that is not solid, which no ground lies on"));
+        }
+        between("ramp_length", ramp_length, 0, MAX_RUN)?;
         Ok(())
     }
 }
@@ -182,7 +197,8 @@ mod tests {
     /// A palette of air and one stone, which `change` alters.
     fn with_stone(change: impl Fn(&mut MorkBlock)) -> Result<(), String> {
         let mut table = MorkBlockTable { kinds: 2, ..MorkBlockTable::default() };
-        table.blocks[1] = MorkBlock { opaque: 1, emission: 0, solid: 1, shape: MORK_SHAPE_CUBE };
+        table.blocks[1] =
+            MorkBlock { opaque: 1, emission: 0, solid: 1, shape: MORK_SHAPE_CUBE, ramp_length: 0, own_slopes: 0 };
         change(&mut table.blocks[1]);
         table.validate()
     }
@@ -215,5 +231,24 @@ mod tests {
             stone.emission = MAX_LIGHT + 1;
         });
         assert_eq!(brighter, Err(format!("block 1: emission {} is outside 0..={MAX_LIGHT}", MAX_LIGHT + 1)));
+    }
+
+    #[test]
+    fn a_ramp_is_a_solid_blocks_and_no_longer_than_a_mesh_holds() {
+        let longest = MAX_RUN;
+        assert_eq!(with_stone(|stone| stone.ramp_length = longest), Ok(()));
+        assert_eq!(with_stone(|stone| stone.own_slopes = 1), Ok(()));
+        let past = longest + 1;
+        assert_eq!(
+            with_stone(|stone| stone.ramp_length = past),
+            Err(format!("block 1: ramp_length {past} is outside 0..={longest}"))
+        );
+        let loose = with_stone(|stone| {
+            stone.solid = 0;
+            stone.opaque = 0;
+            stone.ramp_length = 1;
+        });
+        assert!(loose.expect_err("a ramp on a block that is not solid").contains("not solid"));
+        assert!(with_stone(|stone| stone.own_slopes = 2).is_err(), "a flag is 0 or 1");
     }
 }

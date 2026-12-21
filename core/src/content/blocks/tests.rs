@@ -1,15 +1,23 @@
 use super::*;
 use crate::content::Content;
 use crate::content::shared::parse_alone;
-use crate::content::tests_support::base;
+use crate::content::tests_support::{base, test_shared};
 use crate::world::block::MORK_BLOCK_KINDS;
 use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST};
 use crate::world::light::MAX_LIGHT;
+use crate::world::slope::reach::RampCap;
 
 type Blocks = serde_json::Map<String, serde_json::Value>;
 
-const CUBE: BlockContent =
-    BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3] };
+const CUBE: BlockContent = BlockContent {
+    opaque: true,
+    emission: 0,
+    solid: true,
+    shape: BlockShape::Cube,
+    colour: [0; 3],
+    ramp_length: 0,
+    slopes_from: SlopesFrom::Any,
+};
 const LADDER: BlockContent = BlockContent { opaque: false, solid: false, shape: BlockShape::Ladder, ..CUBE };
 
 fn expanded(entries: impl IntoIterator<Item = (&'static str, BlockContent)>) -> Result<BlocksContent, String> {
@@ -86,6 +94,51 @@ fn ids_follow_the_names_in_bytewise_order_after_air() {
     assert_eq!(ids, [Some(1), Some(2), Some(3), Some(4)]);
     assert_eq!(blocks.id("c:none"), None);
     assert_eq!(blocks.table().kinds, 5);
+}
+
+#[test]
+fn a_ramp_is_refused_in_content_until_the_gate_opens() {
+    assert!(with_one_more(|block| block["ramp_length"] = 0.into()).is_ok());
+    let refused = with_one_more(|block| block["ramp_length"] = 1.into()).expect_err("a ramp before the gate opens");
+    assert!(refused.starts_with("block t:added: ramp_length 1 is not open yet"), "{refused}");
+}
+
+#[test]
+fn a_ramp_past_what_the_loaded_kinds_reads_leave_is_refused_naming_the_kind_that_binds() {
+    let mut actors = test_shared().actors.clone();
+    let ramp = |ramp_length| expanded([("t:slope", BlockContent { ramp_length, ..CUBE })]).expect("expands");
+    let cap = actors.ramp_cap(30);
+    assert_eq!(cap, RampCap { cells: 5, kind: "mork.test:player", consumer: "aim" });
+    assert_eq!(ramp(5).validate_against_ramp_cap(&cap), Ok(()));
+    assert_eq!(
+        ramp(6).validate_against_ramp_cap(&cap),
+        Err("block t:slope: ramp_length 6 is past the cap of 5 cells, which the aim of actor kind \
+             mork.test:player binds"
+            .to_owned())
+    );
+    // A content whose kinds reach less runs further.
+    actors.kinds.get_mut("mork.test:player").expect("the player").habitus.reach = 3.0;
+    assert_eq!(actors.ramp_cap(30), RampCap { cells: 9, kind: "mork.test:player", consumer: "aim" });
+}
+
+#[test]
+fn a_block_states_its_ramp_and_whose_slopes_it_takes() {
+    assert!(
+        with_one_more(|block| {
+            block.as_object_mut().expect("an object").remove("ramp_length");
+        })
+        .is_err()
+    );
+    assert!(
+        with_one_more(|block| {
+            block.as_object_mut().expect("an object").remove("slopes_from");
+        })
+        .is_err()
+    );
+    assert!(with_one_more(|block| block["slopes_from"] = "own".into()).is_ok());
+    assert!(with_one_more(|block| block["slopes_from"] = "some".into()).is_err());
+    let own = with_one_more(|block| block["slopes_from"] = "own".into()).expect("own slopes");
+    assert_eq!(own.table().blocks[usize::from(own.id("t:added").expect("the block"))].own_slopes, 1);
 }
 
 #[test]

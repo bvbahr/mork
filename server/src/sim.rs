@@ -21,7 +21,7 @@ use mork_core::content::{
     HuntTable, LightContent, LightShape, MAX_PLAYERS, MorkHabitus, MorkHabitusTable, ServerConfig, SpawnKit,
 };
 use mork_core::movement::{
-    ActorState, MorkModeAdmission, MoveInput, jump_clears_step, step, step_seconds, stepping_mode,
+    ActorState, MorkModeAdmission, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds, stepping_mode,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -597,7 +597,10 @@ impl Sim {
         }
         self.characters.restore(&image.characters);
         for mob in &image.mobs {
-            self.register_mob(shared, mob.kind, |_, _| Ok(mob.state)).map_err(|why| {
+            let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
+                Ok(ActorState { velocity: held_to_speeds(habitus, mob.state.velocity), ..mob.state })
+            };
+            self.register_mob(shared, mob.kind, restored).map_err(|why| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("Cannot restore mob kind {}: {why:?}. Check content and actor capacity.", mob.kind),
@@ -3748,6 +3751,55 @@ mod tests {
                 sim.despawn_mob(sim.actors.occupant(id).expect("live").0).expect("remove");
             }
         }
+    }
+
+    #[test]
+    fn a_restored_velocity_is_held_to_what_the_retuned_kind_reaches() {
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        use mork_test_support::Scratch;
+        let folder = Scratch::new("retuned-mobs");
+        let mut options = test_options(|content| {
+            content.capacity.players = 2;
+            content.capacity.actors = 6;
+        });
+        let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
+        let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
+        let open = |options: &crate::ServerOptions| {
+            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+                terrain: options.content.world.terrain_seed,
+                secret: options.secret_seed,
+            })
+            .expect("open");
+            let block = Block::from_world(options, &[], &spawns, store, (!file.created).then_some(&file.image))
+                .expect("restore");
+            (file, block)
+        };
+        let (mut file, Block { mut sim, .. }) = open(&options);
+        // Past the retuned speeds one way, the other way, and within them: a flier's descent, faster than its fall.
+        let saved = [[60.0, 60.0, -60.0], [-60.0, -60.0, 60.0], [0.5, -2.5, -0.0]];
+        for (id, velocity) in (0..).zip(saved) {
+            let handle = sim.actors.occupant(id).expect("spawned from content").0;
+            let state = &mut sim.actors.get_mut(handle).expect("mob").state;
+            (state.mode, state.velocity) = (MorkMovementMode::Fly, velocity);
+        }
+        sim.capture(&mut file, 0, Cut::default());
+        file.publish().expect("save");
+        drop(file);
+
+        customize_hunter(&mut options, |hunter| {
+            hunter.habitus.walk_speed = 1.0;
+            hunter.habitus.jump_speed = 2.0;
+            hunter.habitus.terminal_speed = 1.5;
+            hunter.habitus.flight =
+                mork_core::content::MorkFlight { able: 1, speed: 1.0, climb_speed: 3.0, acceleration: 10.0 };
+            hunter.habitus.fly_through = mork_core::content::MorkFlight::default();
+        });
+        let (_file, Block { sim, .. }) = open(&options);
+        let bits = sim.actors.iter().map(|(_, actor)| actor.state.velocity.map(f32::to_bits)).collect::<Vec<_>>();
+        let held = [[1.0, 3.0, -1.0], [-1.0, -3.0, 1.0], saved[2]];
+        assert_eq!(bits, held.map(|velocity| velocity.map(f32::to_bits)));
     }
 
     #[test]

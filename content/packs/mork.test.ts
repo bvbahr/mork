@@ -2,16 +2,23 @@
 // tuning the base set moves no pinned test, and public CI has content should the base set's content
 // packs stay private. It depends on no other content pack.
 import { ids } from '../packs.ts';
+import type { Block } from '../lib/blocks.ts';
 import { keyed } from '../lib/pack.ts';
 
 const test = (name: string) => `${ids.test}:${name}`;
-const block = (colour: number[], { opaque = true, emission = 0, solid = true, shape = 'cube' } = {}) => ({
+const block = (
+  colour: number[],
+  { opaque = true, emission = 0, solid = true, shape = 'cube' as Block['shape'] } = {},
+): Block => ({
   opaque,
   emission,
   solid,
   shape,
   colour,
+  ramp_length: 0,
+  slopes_from: 'any',
 });
+
 
 const habitus = {
   walk_speed: 5.0,

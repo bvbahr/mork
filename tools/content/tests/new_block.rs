@@ -11,7 +11,7 @@ fn a_block_an_overlay_adds_is_one_of_the_world_s() {
     let scratch = Scratch::new("new-block");
     let changes = "{
       'blocks.json': {
-        'mork.test:marble': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [240, 240, 235] }),
+        'mork.test:marble': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [240, 240, 235], ramp_length: 0, slopes_from: 'any' }),
       },
     }";
     let folder = support::overlaid(scratch.path(), "marble", changes).expect("the set is content a peer can run");
