@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -9,8 +9,6 @@ success_criteria:
   - A ladder block from content is climbable by a body with the climbing ability, and a player climbs it with their own prediction holding.
   - zombie_1's body cannot climb, so a pursuer whose player climbed a ladder stays below.
   - The climb movement mode takes the spare value of the mode's two wire bits (D-WVI7RZ4E2DOVIKAN amended). Climb edges per body class left the slice (owner, 2026-12-18) for B-LONXPTJ2CS4VMFVE.
-awaiting: owner
-awaiting_since: 2026-12-21
 ---
 
 # slice/ladder
@@ -33,9 +31,7 @@ pools are static (D-PSG42SGCEEZ762OS). The wire's mode field has a spare value t
 
 
 ## Next
-Hold: Waits on the owner's play of the climb: sheet ladder-play on the mork shelf (3 questions; servers 7784 clean, 7785 impaired). Then step 11 closes the slice.
-
-All steps are done and the owner has played and approved it. The slice closes when main's CI has passed on the joined ladder.
+Closes now: the joined ladder is on main as 41299d9e with its CI green.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
