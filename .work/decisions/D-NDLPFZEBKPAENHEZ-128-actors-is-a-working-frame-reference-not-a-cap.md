@@ -21,4 +21,4 @@ The owner (2026-12-12, limits-set and actors-limit) kept 128 as a working refere
 At 8fc9e5ef97 only 128 held all five frame runs. Both 192 and 256 broke once on actors-pump, too few breaks to settle either pair. At 256 the GPU share held five times at 3.95 of 4 ms; the earlier trial broke at 384. Counts name rungs, not exact draws: the runs drew one extra actor.
 
 ## Consequences
-Neither the mixed horde nor a hard engine limit follows from these counts. B-Y2USTBOURUFGQ3NX carries the spike investigation and the reruns at 192 and 256 before revisiting the reference.
+Neither the mixed horde nor a hard engine limit follows from these counts. Since the distance levels and the held far poses, one run held the frame at 256 and two of three broke at 512, all on actors-pump (7124927f10, slice/crowd-draw); those figures are of other geometry and do not compare with the ones above (D-SMS3YQGY5HXLLELU). Moving the reference stays the owner's call.
