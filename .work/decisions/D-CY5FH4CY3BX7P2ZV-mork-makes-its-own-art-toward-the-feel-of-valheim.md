@@ -29,5 +29,5 @@ mork drew its actors from skelly-assets, whose models are voxels, beside flat-co
 - Ramps were already wanted for vehicles; as the look's ground they serve every player at once.
 
 ## Consequences
-- Whether the rigs, clips and the composer's fixtures (D-BRIC4XEFD4VCJ7SO, D-L5Z3CAXLHO5IQNRE) outlive the models is open: they carry motion, not look. milestone/own-art settles it with the owner, and those decisions hold until then.
+- Whether the rigs, clips and the composer's fixtures (D-BRIC4XEFD4VCJ7SO, D-L5Z3CAXLHO5IQNRE) outlive the models is open: they carry motion, not look. milestone/own-art settles it with the owner, and those decisions hold until then. The owner's lead (2026-12-21): "we might want to use the UAL's model's rigging, though? Because that rig has many animations already", UAL being Quaternius' Universal Animation Library (CC0). D-L5Z3CAXLHO5IQNRE turned it down for skelly's doll, which the look no longer uses; task/look-study weighs it first.
 - New asks to skelly-assets are weighed against the placeholder's short life.

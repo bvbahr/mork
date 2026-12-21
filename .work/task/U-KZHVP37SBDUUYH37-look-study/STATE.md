@@ -30,6 +30,7 @@ Out:
 - Direction: D-CY5FH4CY3BX7P2ZV. The origin below was written before it, so where the two differ the decision holds: the models of skelly-assets are not part of the look.
 - Slopes are not drawn on main yet (slice/ramps), so the study may fake them for its frames, and says so on the sheet.
 - Milestone/own-art's constraints hold for whatever the study recommends.
+- The owner's lead for the models (2026-12-21) is UAL's rig, "because that rig has many animations already": the leading candidate, tested rather than assumed. The Standard file skelly-assets vendors has one skin of 65 joints and 43 clips, CC0 by its README. mork reads neither glTF skeletons nor glTF clips today, and D-L5Z3CAXLHO5IQNRE's refusal of UAL rested on skelly's doll, so it is open again.
 
 ### Origin
 Promoted from backlog: B-MDD5BEPLW3XSQSLL mork's own look: choose a style, then a style stage of our own over the skelly-assets source

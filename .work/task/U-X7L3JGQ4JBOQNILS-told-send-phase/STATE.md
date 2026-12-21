@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -28,11 +28,12 @@ Out: Veloren's distance-banded rates in place of told's guarantees; hysteresis a
 
 
 ## Next
-The rule is agreed (revision 4: a class assigned at admission replaces the slot phase) and built and reviewed in told's step 4a (core/src/told/budget.rs, server/src/told.rs, its module courses). Write the admission-class rule into told's PLAN.md step 4a with that evidence, then finalize this task before told's documents close (review 70, low 4).
+Finalize: every criterion is met.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The told lead agreed the rule at revision 4 of research/told-send-phase-lead.md on the mork shelf (2026-12-16): a class assigned at admission replaces the slot phase. Revision 4's text is astra's, from the review of told's wire design (step 3a). astra checked the wire design against it through rounds 3-5, ending in adopt (9dbd1594). Step 4a can be written into told's PLAN from revision 4.
+- PLAN.md step 4a of slice/told states the rule: refreshes are spread by class, a slot phase rejected, N derived from the content's tick rate. Independent review: astra's rounds 3 to 5 on the wire design (above), then its review of step 4a's code (told's Evidence, seven rounds, merged at CI 49780442810). The burst course is server/src/told/tests.rs the_own_actor_and_the_best_are_told_every_tick_and_each_other_in_its_class_s_turn: 24 floor actors admitted together lie at most 2 to a class over 15 classes, and the_guarantees_hold_through_arrivals_departures_and_a_shrinking_interest holds every tick's bytes and every member's interval.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

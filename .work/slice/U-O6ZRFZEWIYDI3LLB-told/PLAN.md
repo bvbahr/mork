@@ -56,7 +56,11 @@ Nothing waits on the owner; every step after 3a builds on it.
   E_t came with 3b, and the hold with 4b). A static per-seat priority table over `capacity.actors` (nearness, in front of the eye,
   hunting this player); the byte budget a tick from content; parts of a tick; the own actor and K others every tick,
   every other told actor within 0.5 s; departures repeated with their own tick until re-told or E_t ends; overload
-  by the owner's policy (call 4), counted. Evidence: module tests of each class guarantee and of overload, and a scenario
+  by the owner's policy (call 4), counted. Refreshes are spread by class, not by slot (task/told-send-phase, a slot
+  phase rejected): the sender serves one of N classes an issued tick, N the ticks of half a second at the content's
+  tick rate, and an actor joining the floor takes the least-charged class that fits and keeps it for its stay, since
+  slots sharing a residue could overload one tick while a class assigned at admission holds every tick to its byte
+  limit. Evidence: module tests of each class guarantee and of overload, and a scenario
   test of the wire.
 - [x] 4b. **Slot hold-back.** The actor table holds a freed slot back from reuse for more than E_t ticks, its
   headroom stated in the footprint. Evidence: a module test of the hold; the footprint at freeze.

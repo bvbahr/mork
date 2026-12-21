@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -123,28 +123,28 @@ Step 6a's R128 downlink holds on the 66 B actors header (Evidence, 2026-12-19): 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [x] learning: once 4a's parts land, L-LV4XWVD3MPHJB3NI and D-NTKW5HHXYHUXCDWG's "the datagram has no slack" stop binding: a field more on the actor record costs told budget, not one datagram's floor; amend or retire them then
-- [ ] backlog: the per-tick `Tick` datagram (59 B a tick with transport, 14 kbit/s) says nothing part 0 of `Actors` does not, once a client has an actor; drop or fold it if the downlink needs room
-- [ ] backlog: placement's near-actor flag, (b) in DESIGN.md, only with a proved geometric envelope, a conservative fallback and the owner's approval to narrow the criterion; only if the impaired demo shows the window rule withholding too often
-- [ ] decision: D-PLHL4VJV6T22U665 is accepted (after five review rounds); nothing to record
-- [ ] process: the scripted-client adapter (`server/tests/support`'s `told_actors`, fresh actors only) assumes the server tells every actor each tick; 4a's landing replaces that freshness assumption. The multipart sender must not ship without the consumer (3c, 3e) and watermark (4c) changes
-- [ ] learning: the wire's receive half (tags, part byte, headers, departures, `expiry_ticks` and the shared bound) is 3b's, so 4a is the sender and the content values K and B alone; `world.told` (L and the delay) came with 3b because the `Welcome` carries E_t
-- [ ] learning: a told tick's part 0 now holds 30 actors (header 66 B), one fewer than the old frame's 31; the replica's light slots are 31 on their own (`LIGHT_SLOTS`), 3e sizes them apart from `MAX_ACTORS`
+- [x] backlog: the per-tick `Tick` datagram (59 B a tick with transport, 14 kbit/s) says nothing part 0 of `Actors` does not, once a client has an actor; drop or fold it if the downlink needs room (B-3AVPWBMCRCS2POSZ)
+- [x] backlog: placement's near-actor flag, (b) in DESIGN.md, only with a proved geometric envelope, a conservative fallback and the owner's approval to narrow the criterion; only if the impaired demo shows the window rule withholding too often (dropped: the owner judged placing near the horde acceptable, 2026-12-16)
+- [x] decision: D-PLHL4VJV6T22U665 is accepted (after five review rounds); nothing to record
+- [x] process: the scripted-client adapter (`server/tests/support`'s `told_actors`, fresh actors only) assumes the server tells every actor each tick; 4a's landing replaces that freshness assumption. The multipart sender must not ship without the consumer (3c, 3e) and watermark (4c) changes
+- [x] learning: the wire's receive half (tags, part byte, headers, departures, `expiry_ticks` and the shared bound) is 3b's, so 4a is the sender and the content values K and B alone; `world.told` (L and the delay) came with 3b because the `Welcome` carries E_t (dropped: how the steps were cut, spent)
+- [x] learning: a told tick's part 0 now holds 30 actors (header 66 B), one fewer than the old frame's 31; the replica's light slots are 31 on their own (`LIGHT_SLOTS`), 3e sizes them apart from `MAX_ACTORS` (in L-LV4XWVD3MPHJB3NI)
 - [x] backlog: the client dropped a part of an older tick whole; done in 4c: the receive path holds a ring of 256 ticks of heard masks, and the told set's per-slot watermarks order the words
 - [x] decision: D-SQ2DTK2XMIEMFHXM's "each frame's count of slots taken must close" no longer holds: since 3e the light slots are reconciled against the told set, not closed per frame; amend it
 - [x] backlog: the told set is sized from the announced actor capacity (done in 4c); the replica's light membership follows `Told` through `light_told` and `retire_light`, but is still its own table of light slots, not one structure with the told set (the lights are the nearest of the set, a different bound than its slots)
 - [x] backlog: 4a's sender sends departures, and the remotes follow the told set, so an actor the server lets go leaves the table and its light at once
-- [ ] backlog: `Cause::FullFrame` and its report text name "told set incomplete or overloaded"; rename them (4c left them)
-- [ ] backlog: the sender and the told set scan every slot (O(C)) each tick; measure at 1,024 slots before a server declares that many
-- [ ] backlog: `Told::pops` is test-visible only; DESIGN counts a pop, so expose it as a stat when the tracer (step 5) wants it
-- [ ] learning: a scripted trace must mirror the pump (hear every tick, then reconcile once) and lose whole packets as the sender packs them; a helper that reconciles per part, or drops one record of a packet, hides same-pump bugs and proves impossible schedules
-- [ ] process: the `timings` test races under plain `cargo test`; test helpers that build a `MorkAnnouncement` must set `actors`, or the welcome check refuses them
-- [ ] learning: the told set lives in the session block, so a scripted client that reads told actors must begin a world first
-- [ ] backlog: the client draws `client.json world.remote_actors` remotes (16 in the base set), local content outside the announced capacity, so a base-set client joining a horde server is told every zombie but draws 15; size the drawn table from the announced capacity (crowd-draw's), and its doc's "players' actors" is stale
-- [ ] learning: the sim's 16 m reach is held a chunk at a time about the player's chunk and a mob steps only with every chunk about its own held, so a mob within 16 m but two chunks off stands still; content placing a horde keeps it within the chunks next to the player's (slice 5, tiers, owns the stepping)
-- [ ] backlog: the base spawn stands on a cliff, its ground 16 m down within 14 m; content placing mobs about it finds them out of reach
-- [ ] learning: a content set whose client files differ (a place block the test set lacks) needs its own test binary through `choose_content`; the scenarios binary's clients load the test set's local files
-- [ ] learning: on a lossy link a build judgement is only owed with a complete told window; a scenario asserting one waits for completeness without pumping between the check and the send, and retries only an abstention for an incomplete set
-- [ ] learning: a replay can rejudge a pending build Denied(Occupied) and drop its overlay; only the first judgement is counted and the server's later denial adds no rollback, so a vanished guess is proved by "answered not landed or rolled back", not by rollbacks alone
+- [x] backlog: `Cause::FullFrame` and its report text name "told set incomplete or overloaded"; rename them (4c left them) (B-3AVPWBMCRCS2POSZ)
+- [x] backlog: the sender and the told set scan every slot (O(C)) each tick; measure at 1,024 slots before a server declares that many (B-3AVPWBMCRCS2POSZ)
+- [x] backlog: `Told::pops` is test-visible only; DESIGN counts a pop, so expose it as a stat when the tracer (step 5) wants it (B-3AVPWBMCRCS2POSZ)
+- [x] learning: a scripted trace must mirror the pump (hear every tick, then reconcile once) and lose whole packets as the sender packs them; a helper that reconciles per part, or drops one record of a packet, hides same-pump bugs and proves impossible schedules (L-IHCLNRIF6PKGSQUA)
+- [x] process: the `timings` test races under plain `cargo test`; test helpers that build a `MorkAnnouncement` must set `actors`, or the welcome check refuses them (dropped: the suite runs under nextest, and the refusal names itself)
+- [x] learning: the told set lives in the session block, so a scripted client that reads told actors must begin a world first (dropped: the test panics at once and says so)
+- [x] backlog: the client draws `client.json world.remote_actors` remotes (16 in the base set), local content outside the announced capacity, so a base-set client joining a horde server is told every zombie but draws 15; size the drawn table from the announced capacity (crowd-draw's), and its doc's "players' actors" is stale (done in crowd-draw's step 7: the base client draws 256 and a server past it is refused at join)
+- [x] learning: the sim's 16 m reach is held a chunk at a time about the player's chunk and a mob steps only with every chunk about its own held, so a mob within 16 m but two chunks off stands still; content placing a horde keeps it within the chunks next to the player's (slice 5, tiers, owns the stepping) (L-EGNTXGUIBVJQPXUD)
+- [x] backlog: the base spawn stands on a cliff, its ground 16 m down within 14 m; content placing mobs about it finds them out of reach (B-EAJESWNMZCM4CU7F)
+- [x] learning: a content set whose client files differ (a place block the test set lacks) needs its own test binary through `choose_content`; the scenarios binary's clients load the test set's local files (dropped: `server/tests/servers.txt` gives it as the horde test's reason)
+- [x] learning: on a lossy link a build judgement is only owed with a complete told window; a scenario asserting one waits for completeness without pumping between the check and the send, and retries only an abstention for an incomplete set (L-IDKAYGUX57VIQFC4)
+- [x] learning: a replay can rejudge a pending build Denied(Occupied) and drop its overlay; only the first judgement is counted and the server's later denial adds no rollback, so a vanished guess is proved by "answered not landed or rolled back", not by rollbacks alone (L-IDKAYGUX57VIQFC4)
 
 ## Log
 - 2026-12-15 initialized
