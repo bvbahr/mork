@@ -16,7 +16,7 @@ export function lookStudy(startHour: number) {
       players: { spawn_x: 104, spawn_z: 379 },
       world: {
         mobs: {
-          'look:zombie': added({ kind: 'mork.bestiary:zombie_1', x: 51.4, z: 185.6, heading_deg: 160 }),
+          'look:zombie': added({ kind: 'mork.bestiary:zombie_1', x: 51, z: 185, heading_deg: 160 }),
         },
       },
     },
