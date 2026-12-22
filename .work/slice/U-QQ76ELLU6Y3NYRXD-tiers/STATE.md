@@ -31,7 +31,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Steps 3 and 4 are finished as they stand. The hunts on calm ground (Evidence) show that both 3b and 5 are needed however steep it is made, so neither waits for that answer. 3b is being built on task/tiers-followers-code, from task/tiers-lookup, and the two merge together; its round selects the fixtures again first (PLAN.md, 3).
+The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Step 4 is on main and step 3 is finished as it stands. The hunts on calm ground (Evidence) show that both 3b and 5 are needed however steep it is made, so neither waits for that answer. 3b is being built on task/tiers-followers-code, from task/tiers-lookup, and the two merge together; its round selects the fixtures again first (PLAN.md, 3).
 
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
@@ -39,7 +39,7 @@ Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is
 
 Step 3 is built (task/tiers-lookup, 92e60f42) and its hunts stay open on one measure, routed and not hunted (+9.98 ± 7.87 ticks over 48 worlds, where +15 with its error is the most), so it waits for 3b. Its review closed all but one finding, which 3b's round takes first, with a test: `step_class` releases the slots nobody follows before `follow_goals` has given this tick's goals their routes, and a pursuer that changes target is reset, its route too. So a field whose last follower turns to another player is cleared on the tick another hunter turns to it, and is built again. Main has the same order.
 
-Step 4 is built and reviewed (task/tiers-looks, dbbf005c) and merges next.
+Step 4 is on main (61a20025). The owner has said yes to its looks, to 4,000 units with 6,000 if step 7 leaves room, to a long way round losing its turn, to real ground for the reduced tier and to the 500's spread start (the sheets below, 2026-12-22). The answers are worked into the documents once 3b's worker is done with the unit.
 
 What waits for the owner, and what waits on the answer:
 - **Whether mobs may look at a player every fourth tick**, on zombie-looks/zombie-looks.ask.json of the shelf. Step 4's code.
@@ -144,6 +144,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 
 **Step 6, a mob steps where its own step's ground is held** (task/tiers-held-step): astra's code review asked for one fix round over three findings, and its verification closed them and found nothing new. On the reference machine (6ef24704, 20261222T074711Z-scenario-world) the horde is raised in full, none waits for its ground or goes unwanted, and as many hunt as before: 31.39 of 32, 119.60 of 128 and 116.51 of 120, against 30.91 to 31.23, 119.97 to 123.72 and 113.41 to 116.10 in the runs before it. The same budgets break as on main. A first run (527351cd, 20261222T063624Z-scenario-world) had 109.98 of 128: the wider rule let the scenario place hunters two chunks above the players, past their 12 m sight, so a concentrated hunter now stands at most a chunk from some player's own.
 
+**Step 4, a look every fourth tick** (task/tiers-looks, 61a20025 on main): reviewed by astra and verified, the named suite 3 of 3 with main merged in, CI 51091509909 green on the squash's own tree.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -172,3 +174,6 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] learning: what is staggered by the tick's number starves some ids for good when the sim skips periods, since a skipped period keeps its number: on a server that misses every other tick, half the phases never come. Stagger by a count of the ticks that ran
 - [ ] decision: a hunt's stage figures are kept tick by tick only while someone has asked for them, and reading them never makes the sim wait (with step 1)
 - [ ] decision: a goal's cell is kept until ground it could have come from changes, and is looked up again after a build that failed (with step 1)
+- [ ] learning: a course that stages sight waits for the player's first look and tells a fresh sight by the look's tick, and a staged occlusion leaves room for up to three ticks of walking (step 4)
+- [ ] backlog: the `allocation` binary without `mise run assets` aborts with "is not unpacked", where it should say what to run
+- [ ] backlog: for the owner in play, step 4: a mob may notice or lose a player up to three ticks later, stand a moment where its prey left, go for whoever was nearer a moment ago, and miss a glimpse under four ticks

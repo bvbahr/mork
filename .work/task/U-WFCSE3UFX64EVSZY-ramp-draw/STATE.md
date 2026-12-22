@@ -38,11 +38,9 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commits 1 and 3 to 6 of DESIGN.md's order are on main, or go there with this line. Commit 7, the evidence, is what is left:
-  - the loop that lays a mesh job's chunks goes back to the form it had before commit 5, and the reference machine's `frame` says whether that was the slowdown (Evidence): it was if the jobs' p99 is within 5 % of a0f60f12's in two of the three scenarios, and it explains the late chunks if `frames_behind` is at most 14 in both runs
-  - the reference machine's runs on sloped ground, `mesh_job::bench` among them, from the branch that never merges
-  - two of the pinhole views again with longer holds, where far ground had not arrived when the picture was taken
-  - the Agreements row of `page_header` and `RISE_ONE` with the culler merges with the loop
+- Commits 1 and 3 to 6 of DESIGN.md's order are on main, and the mesh job's loop is mended (4ad66e97). What is left is the last criterion: the eyes scene's terrain costs more with the slopes' code than without (Evidence, the paired runs), so "no measurable rise" is not met, though both budgets are.
+  - nine runs of three builds in turn say whether the shader is the cause and which of its stages (rule in U-WFCSE3UFX64EVSZY-stages.sh, fixed before the runs): 25bb9de1, its parent, and 25bb9de1 with the slope's branches out of the fragment stage
+  - then the cheaper form of that stage, judged by the same scene; or, if none is found, the owner's word on the rise
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
@@ -56,6 +54,18 @@ Out:
 - Both rises, on the build host: every commit makes the same 14,157 jobs for a join and 23,415 with the walk, none twice, so the jobs themselves are slower. Over ten paired runs commit 5 is 17 % slower on the mean, always between 13 and 22; with the lay loop it replaced put back it is as before (374 us against 368, and 460 without). `mesh_job::bench` never showed it, as it lays its chunks with a loop of its own. That the slower jobs also explain the late chunks is likely and not proven
 - Pinholes at the level borders, sloped against square, in day views 52 and 100 m round and along a ridge: none and none, none and none, 13 and 14, and none in a sloped picture that the square one lacks. Two views at 100 m have clear pixels at the skyline that look like far ground not yet arrived; they are taken again
 - The culler's row holds: with either side of it changed alone, one of its two tests fails
+- 2026-12-22 the mended loop (4ad66e97): the jobs' p99 is within 5 % of a0f60f12's in two of the three frame scenarios (players +2.7 and +4.1 %, unsynced +2.2 and +12.1, eyes +5.6 and +2.8), and `frames_behind` is 6 and 5, where 14 was the most allowed and the slow loop had 20: both parts of the rule are met, though the means stay 3 to 11 % higher. On sloped ground `mesh_job::bench` takes 1448 us in the mean against 783, p99 3344 against 1098, with 4.6 % fewer quads. The pinhole views held for 30 s show none that only slopes have
+- 2026-12-22 paired runs in turn on the reference machine, d3f2ead5 (before slopes could be drawn) against 4ad66e97, by a rule fixed before them: a rise counts if every run after is worse than every run before. GPU p99 in us, terrain then whole frame:
+
+  | Scene | Before | After |
+  |---|---|---|
+  | frame-eyes, terrain | 5055, 5055, 5027 | 5119, 5631, 5631 |
+  | frame-eyes, whole | 7935, 7871, 7871 | 7935, 8447, 8447 |
+  | frame-players, terrain | 5695, 5695, 5887 | 5439, 5375, 5439 |
+  | frame-players, whole | 8703, 8831, 8959 | 8447, 8447, 8447 |
+
+  So terrain's rise in the eyes scene counts, the whole frame's there does not (one tie), and players in view cost less. Both budgets hold. One run of the seven of eyes was left out, as it exited 1 without the mark `connect-to-near-meshed`; it is not known why
+- 2026-12-22 25bb9de1, the shader's sloped forms with nothing making one, against its parent in frame-eyes, by a rule on terrain's mean: 4067, 3800 and 4119 us with it, 3694, 3624 and 3841 without. **The rule failed**, as 3800 is under 3841. The p99 does part them (6015, 5951, 5695 against 5055 three times), but was not the measure named, so it is only what the next runs' rule was made from
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -81,3 +91,5 @@ Out:
 - [ ] backlog: which of a block's turf and earth a slope's top shows by its steepness is in DESIGN.md but in no commit of its order; it belongs with the look's materials
 - [ ] backlog: `beam` in the light check asks the sim 1/256 of a voxel out for a triangle on the lattice, and from the point itself inside a slope; the Agreements row names neither
 - [ ] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
+- [ ] backlog: a frame-eyes run ended without `connect-to-near-meshed` though the join ended (`client/src/visit.c` reports it only if a pump sees every near chunk meshed at once): find out why, as it costs a run
+- [ ] learning: two runs of a frame scenario cannot show a 5 % rise in a p99; builds run in turn, three each, under a rule fixed first, could
