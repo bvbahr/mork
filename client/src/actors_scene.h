@@ -39,6 +39,8 @@ typedef struct ActorsScene {
     ActorsSpread window_drawn;
     ActorsSpread window_levels[MORK_MAX_ACTOR_LEVELS];
     ActorsSpread window_posed;
+    /* The crowd's actors at the nearest level that a beam lit in each of those frames. */
+    ActorsSpread window_beamed;
     /* The rows the frame's pump posed afresh, as of its upload: none when the frame made no pump. */
     uint32_t posed;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
@@ -78,9 +80,10 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 void actors_scene_upload(ActorsScene *scene);
 
 /* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, in all
-   and at each level, and those the pump posed afresh, so that the report says the fewest and the most over the window
-   and not only the last frame's. */
-void actors_scene_window_frame(ActorsScene *scene);
+   and at each level, those the pump posed afresh, and those of the crowd at the nearest level that a beam lights as
+   seen from `eye`, so that the report says the fewest and the most over the window and not only the last frame's.
+   False, after saying why on stderr, when the core gives an error. */
+bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
 
 /* Inside the world's pass: the actors last uploaded, once there are any, lit by the carried lights
    `seen` lists from `carried` and the beams `beamed` lists from `beams`. */
@@ -92,7 +95,8 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    <b> bones`, then `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each
    level with any drawn, when the scene has started; then, when a measured window counted any,
    `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
-   each level drawn in any of them and `actors: window posed <fewest> to <most>`. */
+   each level drawn in any of them, `actors: window posed <fewest> to <most>` and
+   `actors: window beamed <fewest> to <most>`. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

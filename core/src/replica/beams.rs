@@ -16,11 +16,12 @@
 // is exact.
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
+use crate::actors::position::MorkPosition;
 use crate::clock;
 use crate::session::{ConeJob, LIGHT_SLOTS, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::{
-    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, Beam, beam_box_chunk_offset,
-    beam_box_origin,
+    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, OpacityBox,
+    beam_box_chunk_offset, beam_box_origin,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -274,6 +275,18 @@ impl Replica {
                 held,
                 words: self.api.beam_buffer(light, held.buffer),
             })
+        })
+    }
+
+    /// Whether a published beam lights `at`, walked through the box it is drawn with.
+    #[allow(unsafe_code)] // the published boxes, read as the client reads them
+    pub fn beam_lit(&self, at: &MorkPosition) -> bool {
+        self.beams().any(|view| {
+            // SAFETY: a published box's buffer is written again only by a job asked for after another was
+            // published in a pump, and `self` is borrowed here.
+            let words = unsafe { std::slice::from_raw_parts(view.words, BEAM_BOX_WORDS) };
+            let beam = view.pose.beam;
+            OpacityBox { words, centre: view.held.centre }.light_at(&beam, beam.point(at)) > 0
         })
     }
 

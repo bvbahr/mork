@@ -300,6 +300,9 @@ struct Held<'a> {
     framing: Option<CrowdFraming>,
 }
 
+/// Metres over an actor's feet that its middle, where a beam is judged to light it, stands.
+const MIDDLE_M: f32 = 1.0;
+
 /// The actors a session draws: the client's own crowd and the server's actors up to the client's most, laid from two
 /// declared bounds and the server's announcement (D-PSG42SGCEEZ762OS), never resized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -590,6 +593,24 @@ impl Actors {
         }
         crowd.script(table, dt)?;
         Ok(true)
+    }
+
+    /// How many of the crowd the last pump drew at the nearest level of detail, relative to `camera`, have their
+    /// middle where `lit` says a beam lights.
+    pub fn near_crowd_lit(&self, camera: &MorkPosition, lit: impl Fn(&MorkPosition) -> bool) -> u32 {
+        let (Some(crowd), Some(table)) = (self.crowd.as_ref(), self.table.as_ref()) else { return 0 };
+        let levels = table.view().level_count as usize;
+        let near = table.ranges().iter().step_by(levels);
+        let rows = near.flat_map(|range| range.first_row as usize..(range.first_row + range.rows) as usize);
+        let count = rows
+            .filter(|&row| crowd.is_ours(table.row_handles()[row]))
+            .filter_map(|row| {
+                let [x, y, z] = table.placements()[row].offset;
+                camera.moved([x, y + MIDDLE_M, z])
+            })
+            .filter(|at| lit(at))
+            .count();
+        u32::try_from(count).expect("the table's rows are a u32")
     }
 
     /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given.

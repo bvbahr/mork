@@ -1559,6 +1559,34 @@ pub unsafe extern "C" fn mork_core_beams(core: *mut MorkCore, out: *mut MorkBeam
     unsafe { enter(core, |api| deliver(out, api.beams())) }
 }
 
+/// How many of the crowd the last pump drew at the nearest level of detail relative to `camera` a beam lights, by
+/// the box it is drawn with, stored in `out`: what a bench shows its beam fell on. Bounded synchronous work, a walk
+/// for each such actor inside a beam, which allocates nothing. `MorkResult_BadState` while no session's world is
+/// held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_near_crowd_beamed(
+    core: *mut MorkCore,
+    camera: *const MorkPosition,
+    out: *mut u32,
+) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, `camera` null or valid and `out` valid for a write.
+    unsafe {
+        enter(core, |api| {
+            let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
+                return MorkResult::BadArgument;
+            };
+            deliver(out, api.near_crowd_beamed(camera))
+        })
+    }
+}
+
 /// Says the client has copied the light slots' changes through `through`, a `sequence` that
 /// `mork_core_light_slots` gave. One past the latest is `MorkResult_BadArgument` and takes nothing.
 ///

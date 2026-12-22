@@ -328,7 +328,7 @@ impl<'a> Crowd<'a> {
     }
 
     /// Whether the actor is one of the crowd's: the table also holds the server's, who are not the crowd's to turn.
-    fn is_ours(&self, handle: MorkActorHandle) -> bool {
+    pub(crate) fn is_ours(&self, handle: MorkActorHandle) -> bool {
         let actors = self.actors();
         actors
             .binary_search_by_key(&handle.slot, |placed| placed.handle.slot)

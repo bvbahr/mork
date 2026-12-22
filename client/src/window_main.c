@@ -741,7 +741,7 @@ static bool upload_world(MorkCore *core)
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
     actors_scene_upload(&app.actors);
     if (app.measure.stage == MEASURE_OPEN) {
-        actors_scene_window_frame(&app.actors);
+        uploaded = actors_scene_window_frame(&app.actors, &app.camera.eye) && uploaded;
     }
     gpu_span_end(GPU_SPAN_UPLOAD);
     return uploaded;
