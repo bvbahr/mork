@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1 to 4 and 6 are settled and can be built, step 4 once the owner has accepted its trade. Steps 5 and 7 follow 3 and 4. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
+Steps 1 and 2 are built. Step 3 is settled and comes next, once its section has passed its review; 4 and 6 are settled too and wait for neither, 4 for the owner to accept its trade. Step 5 follows 3. How it builds graphs is settled, but not how its hunts are served in time on cold ground in worlds beyond the sixteen (DESIGN.md, Risks), which the owner's two numbers and their word on regions bear on. Step 7 follows 4 and 5. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -33,7 +33,9 @@ Steps 1 to 4 and 6 are settled and can be built, step 4 once the owner has accep
     - one that cannot be reached has the box searched whole once, and asks no more until the ground changes (whole builds without end);
     - the goal whose hunters have together gone longest without a route is built first, a lone one's comes though packs go on losing theirs, and marked slots come after (a pack that waits for an old place, a lone hunter passed over for ever);
     - one whose cell the build has settled is headed on that tick as the placed field heads it, and goes by its older field when the build restarts (a tentative cost, a route lost);
-    - an uncovered follower who asks every tick restarts nothing, and its slot is built again once though every other follower leaves meanwhile; one whose marked slot is evicted has a heading once its goal's turn comes; one on a slot that is not its goal's marks nothing (a restart at every read, a turn lost, an old place built again).
+    - an uncovered follower who asks every tick restarts nothing, and its slot is built again once though every other follower leaves meanwhile; one whose marked slot is evicted has a heading once its goal's turn comes; one on a slot that is not its goal's marks nothing (a restart at every read, a turn lost, an old place built again);
+    - looks for followers nobody can reach use up the budget they are given, and the build stops where it does with more (looks nobody pays for);
+    - the sizing test counts the stop with its bounds, the mark and the wait of each actor, and the longer queue (memory the freeze never granted).
   - Twelve courses of the sim stage a slow first route or read the first route anybody has: `doorway.rs`, two in `hearing.rs`, five in `pursuit.rs`, three in `staircase.rs`, one in `replan.rs`. They are staged anew and keep their outcomes and time bounds. `pursuit.rs#an_edit_during_a_build_restarts_it` stays as it is.
 - [ ] 4. **Mobs look by the player's id** (1.2). DESIGN.md, 4. After the owner accepts the trade it names; they judge it at close quarters on the demo servers.
   - Before its code: section 4 as settled has passed a review.
