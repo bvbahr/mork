@@ -25,10 +25,8 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 - A diff against worldgen cannot tell a same-material replacement, or a removal by something other than the player, from untouched ground, so modes are real state
 
 ### Storing ramp modes
-- mork keeps one block id per voxel and nothing beside it: the store, the codecs, the chunk hash, the save format and the protocol have no per-voxel channel, and the store discards an edit that leaves the block id unchanged
-- Task 2 designs the channel before any code, and its design is reviewed: a bounded representation with its allocated and encoded worst cases and its common case, a chunk with no modes costing nothing, and the mode-only edit with its version and hash semantics. Whole edited chunks keep travelling whole (D-XKHGXTMKAA3T5NQO) and allocation stays static (D-PSG42SGCEEZ762OS), with capacities declared and counted
-- For scale: a dense plane of one byte per voxel adds 4 KiB to each copy of a 16³ chunk, 50 % of the server's block payload and 100 % of a one-byte client slot, across the store, the capture image, resident copies, worker buffers and predicted overlays. A sparse table bounded by a declared capacity per chunk is the other candidate
-- The save format, the protocol digest and their Agreements rows change on purpose; old saves are refused as any format change refuses them
+- Block and mode are one word, the same in every copy (D-WAOXUGTAMGD2HA2M). So an edit of the mode alone is an edit, and two ends agree on a chunk only when its modes agree too. A reader that compares blocks alone misses a mark
+- A mark longer than the cap keeps its word, and its reader shortens it (D-VRK6YNZQP772FXA3)
 
 ### Read radius
 - Task 1 establishes one combined bound: slope classification (vertical and diagonal reach included) and side trims, added to the farthest any consumer already reads: actor boxes and jump probes at the largest legal habitus, aim and sight rays
@@ -38,8 +36,8 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 ### Drawing
 - The encoding is task/ramp-draw's DESIGN.md, reviewed before code: the rises packed in the quad's three words, and the page header as it is
 - A slope is of its ground's voxel for the model and its block, and is drawn by the chunk that holds the air voxel it lies in, so every chunk draws inside its own box and the bounds stay. Culling never rejects a visible incline. Tested with slopes at frustum and sector edges
-- The terrain stays one paged draw (D-ZS43UVPNS5JBWJAV); if no encoding fits it, a decision change goes to the owner before anything is built
-- Lighting and AO on slopes follow the ground top's corners
+- Slopes are in the terrain's ordinary paged draw, never in the ladders' (D-ZS43UVPNS5JBWJAV)
+- Lighting and AO on slopes follow the ground top's corners, but for a corner lifted the whole way, which meets the raised top: ramp-draw's DESIGN.md has the rule, under Light
 - Coarse meshes keep plain steps (owner). Where a fine sloped mesh meets a coarse stepped one, the seam shows no hole. That is required and tested on the actual adjoining meshes, after an edit and across a level transition. The change of shape at distance is allowed
 - The Agreements rows the encoding touches (mesh.rs ↔ terrain.c and its shader-copy test, the culler, the uniforms) are extended in the same change
 
@@ -70,7 +68,7 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 - Beams that see slopes: exact, but it changes a structural decision, the shader and the terrain budget for a sub-voxel error at grazing angles (owner: not now)
 
 ## Risks & open questions
-- The draw encoding and the mode storage are the largest unknowns; each has a reviewed contract before its code
+- The largest unknown left is one geometry under every reader: movement, standing, rays and sight over views that each keep their own uncertainty
 - The combined read radius may force a ramp-length cap below skelly's 8 cells, or a change to residency or habitus bounds
 - Two backlog items may shrink or close once slopes exist: B-KISFOVBG2CZ3RQO7 (the doll stutters downhill) and B-F72HWL3DLI2HOHJE (aim trails the eye on a step). Each is judged when the tracer runs, not assumed
 - The ramp tool's interaction (which item, which input, how a length is chosen) is designed in its task, with the owner for anything felt in play

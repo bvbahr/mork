@@ -31,7 +31,7 @@ In:
 Out:
 - vehicles, rapier bodies and prone stance: sibling slices of milestone/vehicles, which consume this slice's surface
 - beam lighting: keeps its opaque-voxel walk (owner, 2026-12-15: revisited if it looks bad in play)
-- manufactured blocks, asphalt among them (eased by default when added), and stair blocks (B-H2OKIPFGUELPROWL)
+- manufactured blocks, asphalt among them (eased by default when added), and stair blocks (B-M2JZ2DIJE4SPQOWB)
 - pathing (milestone/horde)
 
 ## Context & constraints
