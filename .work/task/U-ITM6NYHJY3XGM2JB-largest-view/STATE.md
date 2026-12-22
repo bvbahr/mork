@@ -51,6 +51,7 @@ Task/view-told: the decline sends the need and the limit's name only; criterion 
   - join: joined 147 ms after connecting, the first chunk at 255 ms, meshed near the player at 3.75 s, playable at 5.89 s. The stall of the block's init has no mark of its own, so the design's 78 to 187 ms stays an estimate;
   - 136.4 frames a second over 20 s with sync off; GPU p99 6.85 ms, terrain 5.25 ms, frame CPU p99 2.5 ms; 27,225 chunks held, 28,229 pages in use.
 - The owner, 2026-12-22 (sheet view-and-gates): view-words = keep; what-the-server-hears = needs-only: a decline tells the server what the world needs and which limit it passed, nothing of the player's computer.
+- task/view-told c1539be4, 122c88ee, 3e527a9b: the server is told the need and the limit's name, for the view distance and for the content; every text a decline sends was audited; check, analysis and the suite (2008) pass.
 
 ## Harvest
 - [ ] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)
