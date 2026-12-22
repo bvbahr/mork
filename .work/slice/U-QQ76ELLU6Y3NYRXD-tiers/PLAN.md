@@ -5,7 +5,7 @@ Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the
 Steps 1, 2, 4 and 6 are settled and can be built, step 4 once the owner has accepted its trade. Step 3 begins by settling what DESIGN.md leaves open in its section, and its code starts once a review has passed that. Steps 5 and 7 follow 3 and 4. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
 
 ## Steps
-- [ ] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
+- [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
   - Why first: about 9 ms of the slowest ticks at the idle clock, for the smallest change. The report comes with it because every later step claims a stage, no two phases compare without the clock, and steps 3 and 5 are judged by first routes.
   - Done when: many pursuers of one place cost one lookup until ground that can change the answer changes; and the report gives, at hunt32 and hunt128, each stage's mean in the ticks at or over the p99 beside its own p99, a fixed spin timed outside the counted CPU, the tick each hunter first has a route, the hunters still without one, the age of routes, and steps without a route apart from stalls (B-IZCKTFB64LTVZQRD asks for these).
   - Tests, in the nav module: 60 pursuers of one place cost one lookup, and of several old places of one player one each; a change far off costs none; `none` becomes an answer when its chunk arrives, and an answer becomes `none` when it leaves; a nearer column that gains a cell, and a lower floor, are taken; over a few hundred random edits and chunks that come and go, the kept answer is the one a fresh lookup finds.
