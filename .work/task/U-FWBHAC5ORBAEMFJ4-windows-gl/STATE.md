@@ -51,5 +51,5 @@ On main as b9bc1c95. The steps for the PC were given in chat on 2026-12-22. Then
 
 ## Harvest
 - [x] decision: Windows draws with sokol's OpenGL and asks the machine first (D-W3SPMXD4LR43EUIB, for D-URTLLUTTZOJWYH3K)
-- [ ] backlog: `windows-stage.sh` stages no windowed client, content or assets, and CI never runs the windowed client
-- [ ] backlog: on Windows GPU memory reads `unknown`, and thread CPU times come in steps of about 10 ms (GetThreadTimes)
+- [x] backlog: `windows-stage.sh` stages no windowed client, content or assets, and CI never runs the windowed client (B-XOPKH7ERIAGL75NX)
+- [x] backlog: on Windows GPU memory reads `unknown`, and thread CPU times come in steps of about 10 ms (GetThreadTimes) (B-PWIWH7OMNACCARXN)
