@@ -38,13 +38,14 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commits 1, 3 and 4 of DESIGN.md's order are on main. Commit 5, the mesh job's own view of the ground, is reviewed (MERGE, two lows in its tests) and merges from `task/ramp-draw-ground` when its gates pass; 6 and 7 follow it.
+- Commits 1, 3, 4 and 5 of DESIGN.md's order are on main. Commit 6, the mesher's tops, risers and hidden sides, is built on `task/ramp-draw-mesher`; 7, the evidence, follows it.
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
 - 2026-12-22 the count in DESIGN.md: a throwaway test over three generated places at both views, never committed. Runs of 5 against today: quads -2.8 to -3.9 %, listed runs -0.7 to +2.2 %. Counted again after the review, with each slope drawn by the chunk that holds it. Counts only; nothing was timed
 - Commit 1, the quad's new layout: an ordinary quad's decoded vertices keep the digest taken before the layout moved. On the reference machine at the measured view, commit 27740562bf against main's 6ea2727f79: GPU frame p99 6.66 to 6.72 ms on both (14 allowed), terrain p99 4.35 to 4.41 against 4.29 to 4.35 ms (7 allowed).
 - Commits 3 and 4, the interior's light and the sloped forms: astra's code review said MERGE after one fix round. At 9b37d007 terrain cost 5 % more on the reference machine with no slope drawn (mean 3795 us against 3604 and 3620), so they were held back. b8aa2095: 3600 and 3585 us in two runs, against a bound of 3656 set before the work, p99 4352..4415 (7000 allowed). astra's review of that fix: MERGE, with one low for the tests, put into commit 6's order
+- Commit 5, the mesh job's own view of the ground: astra's code review said MERGE, with two lows in its tests, both fixed; the named suite passed 3 of 3
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,6 +62,7 @@ Out:
 - [ ] decision: the server's longest run bounds the runs content names as well as the marks, where a client derives a slope, so what it draws cannot reach past what a job holds
 - [ ] learning: easing one-block rises costs the terrain no quads, as the sides the slopes hide outnumber the risers they add (-3 to -4 % on generated ground)
 - [ ] learning: a sloped top can be seen from under its chunk's floor, so a run's facing mask needs the sides it tilts toward, not +y alone
+- [ ] learning: a quad whose form is a slope's top counts as sloped even with all four rises at 0, so "does this chunk hold a slope" has to be asked of the rises
 - [ ] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
 - [ ] backlog: content refuses a cube that is opaque and can be entered, as every face of the ground beside it is left out and an eye inside it looks through the world
 - [ ] backlog: B-M2JZ2DIJE4SPQOWB's draft names the old bit places; its seven bits are now the field's 6 to 12, and a cell beside a stair must stay square
