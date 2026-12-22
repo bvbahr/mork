@@ -1627,7 +1627,7 @@ mod tests {
 
     #[test]
     fn a_page_header_holds_the_count_and_each_runs_facings() {
-        let facing = |face: u32| Quad([face << 15, 0, 0]);
+        let facing = |face: u32| Quad([0, face << 28, 0]);
         // Two runs of -x faces, then one that turns to +y, and a last run of one +z face.
         let quads: Vec<_> = (0..2 * RUN_QUADS)
             .map(|_| facing(0))
@@ -1643,7 +1643,7 @@ mod tests {
         assert_eq!(word & PAGE_LADDERS, 0, "a page of no ladder");
         assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
         // A page of ladders' faces says so, above its count and its runs' facings, which stay as they were.
-        let ladders: Vec<_> = quads.iter().map(|quad| Quad([quad.0[0] | LADDER_BIT, 0, 0])).collect();
+        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0])).collect();
         let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
         assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
     }
@@ -1651,13 +1651,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "a page holds ladders' faces alone or none")]
     fn a_page_of_ladders_and_other_faces_is_refused() {
-        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([LADDER_BIT, 0, 0])]);
+        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([0, LADDER_BIT, 0])]);
     }
 
     #[test]
     fn a_mesh_s_ladders_take_pages_of_their_own_flagged_as_such() {
         let (api, block, memory) = session();
-        let (other, ladder) = (Quad([1, 2, 3]), Quad([LADDER_BIT | 1, 2, 3]));
+        let (other, ladder) = (Quad([1, 2, 3]), Quad([1, LADDER_BIT | 2, 3]));
         // Other quads that fill their last page and that do not, each before ladders that fill
         // theirs and that do not, and a mesh of ladders alone.
         let meshes = [(PAGE_QUADS + 6, 5), (PAGE_QUADS, PAGE_QUADS + 1), (0, 3)];

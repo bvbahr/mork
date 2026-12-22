@@ -13,7 +13,7 @@
 
 use std::ops::Range;
 
-use super::block::{AIR, Facing, MorkBlockId};
+use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
@@ -27,34 +27,57 @@ use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 pub const MAX_QUADS: usize = VOLUME * 6;
 
 /// One quad, packed into three words the client's shader unpacks:
-/// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
-///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each; then
-///   `LADDER_BIT`, `RUNGS_ALONG_Z_BIT`, `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`.
-/// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open),
-///   then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every voxel), by
-///   which the shader lights a coarse face from the cells a carried light is pooled at.
+/// - `0`: the voxel it is a face of, a coarse cell's low one, x, y and z 4 bits each; the block,
+///   11 bits; each corner's ambient occlusion, 2 bits each (0 darkest, 3 open); then a bit left
+///   clear for a slope's diagonal.
+/// - `1`: the field, 28 bits; the face, 3 bits (in `-x, +x, -y, +y, -z, +z` order); then `SLOPED`.
 /// - `2`: each corner's light, a byte each (`light::Light`).
 ///
-/// Corners go round the face counter-clockwise in its (u, v) plane, u × v along the axis: (0, 0),
-/// (w, 0), (w, h), (0, h). The axes are (y, z) for an x face, (z, x) for y and (x, y) for z.
+/// The field is a slope's rises where `SLOPED` is set. Elsewhere it is the steps coarser than every
+/// voxel its mesh was made at, 2 bits (0 for every voxel), by which the shader lights a coarse face
+/// from the cells a carried light is pooled at; then `LADDER_BIT`, `RUNGS_ALONG_Z_BIT`,
+/// `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`. A slope's rises set those bits too, so the field is read
+/// only through `Quad::field`.
+///
+/// A quad is one cell wide, so its size is its level's, and it lies on the side of its voxel that
+/// its face points to, a ladder's panel on the opposite one. Corners go round the face
+/// counter-clockwise in its (u, v) plane, u × v along the axis: (0, 0), (w, 0), (w, h), (0, h). The
+/// axes are (y, z) for an x face, (z, x) for y and (x, y) for z.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quad(pub [u32; 3]);
 
+const BLOCK_SHIFT: u32 = 12;
+const BLOCK_MASK: u32 = (1 << 11) - 1;
+const AO_SHIFT: u32 = 23;
+const FACE_SHIFT: u32 = 28;
+const SLOPED: u32 = 1 << 31;
+const LEVEL_MASK: u32 = 3;
+
+const _: () = assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a quad holds any block's id");
+
 /// Marks a ladder's face, its panel or its run's top, which is paged apart (`session::paged`) for
 /// the client's ladders' pipeline: it cuts the rungs, and draws a panel, which lies on its wall's
 /// plane, a gap off the wall.
-pub(crate) const LADDER_BIT: u32 = 1 << 26;
+pub(crate) const LADDER_BIT: u32 = 1 << 2;
 
 /// Says a ladder face's rungs lie along z, else along x: across the ladder, which a top's own axes
 /// do not tell.
-const RUNGS_ALONG_Z_BIT: u32 = 1 << 27;
+const RUNGS_ALONG_Z_BIT: u32 = 1 << 3;
 
 /// Say a ladder of this face's facing adjoins its voxel across the ladder, toward the lower and the
 /// higher coordinate: no rail is drawn on that side, so that ladders side by side read as one wide
 /// ladder.
-const JOINED_LOW_BIT: u32 = 1 << 28;
-const JOINED_HIGH_BIT: u32 = 1 << 29;
+const JOINED_LOW_BIT: u32 = 1 << 4;
+const JOINED_HIGH_BIT: u32 = 1 << 5;
+
+/// What a quad's field says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Face { level: usize },
+    Ladder { rungs_along: usize },
+    Slope,
+}
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
 pub const AXES: [(usize, usize, usize); 3] = [(0, 1, 2), (1, 2, 0), (2, 0, 1)];
@@ -66,19 +89,12 @@ pub struct Corner {
 }
 
 impl Quad {
-    fn new(
-        grid: Grid,
-        origin: [usize; 3],
-        face: usize,
-        (w, h): (usize, usize),
-        block: MorkBlockId,
-        corners: [Corner; 4],
-    ) -> Self {
-        let position = origin[0] | origin[1] << 5 | origin[2] << 10;
-        let shape = face << 15 | (w - 1) << 18 | (h - 1) << 22;
+    fn new(grid: Grid, voxel: [usize; 3], face: usize, block: MorkBlockId, corners: [Corner; 4]) -> Self {
+        let position = (voxel[0] | voxel[1] << 4 | voxel[2] << 8) as u32;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
         let light = corners.iter().enumerate().fold(0, |light, (k, c)| light | u32::from(c.light) << (8 * k));
-        Self([(position | shape) as u32, u32::from(block) | ao << 16 | grid.edge.trailing_zeros() << 24, light])
+        let shape = position | u32::from(block) << BLOCK_SHIFT | ao << AO_SHIFT;
+        Self([shape, grid.edge.trailing_zeros() | (face as u32) << FACE_SHIFT, light])
     }
 
     /// The quad as a face of a ladder facing `facing`, joined to a ladder across it on the sides
@@ -87,43 +103,68 @@ impl Quad {
         let along_z = if rungs_axis(facing) == 2 { RUNGS_ALONG_Z_BIT } else { 0 };
         let low = if joined[0] { JOINED_LOW_BIT } else { 0 };
         let high = if joined[1] { JOINED_HIGH_BIT } else { 0 };
-        Self([self.0[0] | LADDER_BIT | along_z | low | high, self.0[1], self.0[2]])
+        Self([self.0[0], self.0[1] | LADDER_BIT | along_z | low | high, self.0[2]])
+    }
+
+    fn field(self) -> Field {
+        let bits = self.0[1];
+        if bits & SLOPED != 0 {
+            Field::Slope
+        } else if bits & LADDER_BIT != 0 {
+            Field::Ladder { rungs_along: if bits & RUNGS_ALONG_Z_BIT != 0 { 2 } else { 0 } }
+        } else {
+            Field::Face { level: (bits & LEVEL_MASK) as usize }
+        }
     }
 
     /// Whether the quad is a ladder's face, which the client draws apart (`session::page_header`).
     pub fn is_ladder(self) -> bool {
-        self.0[0] & LADDER_BIT != 0
+        matches!(self.field(), Field::Ladder { .. })
     }
 
     /// The axis the rungs lie along, if the quad is a ladder's face.
     pub fn rungs_along(self) -> Option<usize> {
-        self.is_ladder().then_some(if self.0[0] & RUNGS_ALONG_Z_BIT != 0 { 2 } else { 0 })
+        match self.field() {
+            Field::Ladder { rungs_along } => Some(rungs_along),
+            Field::Face { .. } | Field::Slope => None,
+        }
     }
 
+    /// Corner 0's chunk-local position.
     pub fn origin(self) -> [usize; 3] {
-        let w = self.0[0] as usize;
-        [w & 31, w >> 5 & 31, w >> 10 & 31]
+        let bits = self.0[0] as usize;
+        let mut origin = [bits & 15, bits >> 4 & 15, bits >> 8 & 15];
+        let (axis, positive) = (self.face() / 2, self.face() % 2 == 1);
+        let panel = self.is_ladder() && axis != 1;
+        if positive != panel {
+            origin[axis] += self.size().0;
+        }
+        origin
     }
 
     pub fn face(self) -> usize {
-        (self.0[0] >> 15 & 7) as usize
+        (self.0[1] >> FACE_SHIFT & 7) as usize
     }
 
     pub fn size(self) -> (usize, usize) {
-        ((self.0[0] >> 18 & 15) as usize + 1, (self.0[0] >> 22 & 15) as usize + 1)
+        let edge = 1 << self.level();
+        (edge, edge)
     }
 
     pub fn block(self) -> MorkBlockId {
-        (self.0[1] & 0xffff) as MorkBlockId
+        (self.0[0] >> BLOCK_SHIFT & BLOCK_MASK) as MorkBlockId
     }
 
     /// The steps coarser than every voxel its mesh was made at (`Mesher::mesh_coarse`), 0 for every voxel.
     pub fn level(self) -> usize {
-        (self.0[1] >> 24) as usize
+        match self.field() {
+            Field::Face { level } => level,
+            Field::Ladder { .. } | Field::Slope => 0,
+        }
     }
 
     pub fn corner(self, k: usize) -> Corner {
-        Corner { light: (self.0[2] >> (8 * k)) as u8, ao: (self.0[1] >> (16 + 2 * k) & 3) as u8 }
+        Corner { light: (self.0[2] >> (8 * k)) as u8, ao: (self.0[0] >> (AO_SHIFT + 2 * k as u32) & 3) as u8 }
     }
 }
 
@@ -229,21 +270,18 @@ impl Mesher {
                 continue;
             };
             let block = volume.id(voxel);
-            let at = [x, y, z];
             let (axis, toward_wall) = facing.direction();
             let (_, ua, va) = AXES[axis];
-            let origin = Grid::FINE.origin(axis, at[axis] + usize::from(toward_wall), (ua, at[ua]), (va, at[va]));
             let face = 2 * axis + usize::from(!toward_wall);
             let lit = corners(volume, voxel, (STEP[ua], STEP[va]));
             let across = STEP[rungs_axis(facing)];
             let joined = [-across, across].map(|step| volume.ladder(voxel.wrapping_add_signed(step)) == Some(facing));
-            out.push(Quad::new(Grid::FINE, origin, face, (1, 1), block, lit).of_ladder(facing, joined));
+            out.push(Quad::new(Grid::FINE, [x, y, z], face, block, lit).of_ladder(facing, joined));
             let above = voxel.wrapping_add_signed(STEP[1]);
             if volume.ladder(above) != Some(facing) && !volume.opaque(above) {
                 let (axis, ua, va) = AXES[1];
-                let origin = Grid::FINE.origin(axis, y + 1, (ua, at[ua]), (va, at[va]));
                 let lit = corners(volume, above, (STEP[ua], STEP[va]));
-                out.push(Quad::new(Grid::FINE, origin, 2 * axis + 1, (1, 1), block, lit).of_ladder(facing, joined));
+                out.push(Quad::new(Grid::FINE, [x, y, z], 2 * axis + 1, block, lit).of_ladder(facing, joined));
             }
         }
     }
@@ -269,8 +307,8 @@ impl Mesher {
                     continue;
                 }
                 let lit = corners(volume, front, (STEP[ua], STEP[va]));
-                let origin = Grid::FINE.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                out.push(Quad::new(Grid::FINE, origin, face, (1, 1), volume.id(voxel), lit));
+                let at = Grid::FINE.cell_low(axis, layer, (ua, u), (va, v));
+                out.push(Quad::new(Grid::FINE, at, face, volume.id(voxel), lit));
             }
         }
     }
@@ -359,8 +397,8 @@ impl Mesher {
                     Corner { light, ao }
                 };
                 let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
-                let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                out.push(Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners));
+                let at = grid.cell_low(axis, layer, (ua, u), (va, v));
+                out.push(Quad::new(grid, at, face, own.block, corners));
             }
         }
     }
@@ -417,14 +455,14 @@ impl Grid {
         Self { edge: 1 << level, cells: EDGE >> level }
     }
 
-    /// Where a quad starts, in voxels: at `layer` along `axis` and at cells `u` and `v` along the
-    /// two axes its face spans.
-    fn origin(self, axis: usize, layer: usize, (ua, u): (usize, usize), (va, v): (usize, usize)) -> [usize; 3] {
-        let mut origin = [0; 3];
-        origin[axis] = layer * self.edge;
-        origin[ua] = u * self.edge;
-        origin[va] = v * self.edge;
-        origin
+    /// The low voxel of the cell at `layer` along `axis` and at `u` and `v` along the two axes a
+    /// face across it spans.
+    fn cell_low(self, axis: usize, layer: usize, (ua, u): (usize, usize), (va, v): (usize, usize)) -> [usize; 3] {
+        let mut low = [0; 3];
+        low[axis] = layer * self.edge;
+        low[ua] = u * self.edge;
+        low[va] = v * self.edge;
+        low
     }
 }
 
@@ -1333,6 +1371,212 @@ mod tests {
         ];
         const PANEL_GAP: f32 = 1.0 / 16.0;
 
+        /// `terrain.c`'s vertex stage, and the level its fragment stage takes from `v_block`.
+        pub(super) const VERTEX_GLSL: [&str; 25] = [
+            "const uint RUNGS_ALONG_Z = 1u << 24u;",
+            "const uint JOINED_LOW = 1u << 25u;",
+            "const uint JOINED_HIGH = 1u << 26u;",
+            "const uint CORNERS[4] = uint[4](1u, 2u, 0u, 3u);",
+            "const uint SLOPED = 1u << 31u;",
+            "const uint RUNGS_ALONG_Z_BIT = 1u << 3u;",
+            "const uint JOINED_BITS = 3u << 4u;",
+            "uint shape = quads[at];",
+            "uint look = quads[at + 1u];",
+            "uint light = quads[at + 2u];",
+            "uint face = look >> 28 & 7u;",
+            "uint axis = face >> 1;",
+            "uint plain = (look & SLOPED) == 0u ? look : 0u;",
+            "uint level = plain & 3u;",
+            "uint size = 1u << level;",
+            "uint k = CORNERS[gl_VertexID];",
+            "uvec3 corner = uvec3(shape & 15u, shape >> 4 & 15u, shape >> 8 & 15u);",
+            "corner[axis] += side * size;",
+            "corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? size : 0u;",
+            "corner[(axis + 2u) % 3u] += k >= 2u ? size : 0u;",
+            "uint lit = light >> (8u * k);",
+            "v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(shape >> (23u + 2u * k) & 3u));",
+            "const uint ODD_ACROSS = 1u << 27u;",
+            "v_face = face;",
+            "return int(block >> 16 & 3u);",
+        ];
+
+        /// The vertex stage's lines that stand under a condition, each with it, as `shader_text`
+        /// spells them: a line found on its own says nothing of when it runs.
+        const VERTEX_BLOCKS_GLSL: [&str; 4] = [
+            "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n    k = 4u - k;\n  }\n",
+            "  uint side = face & 1u;\n#ifdef LADDERS\n  if (axis != 1u) {\n    side ^= 1u;\n  }\n#endif\n",
+            "#ifdef LADDERS\n  if (axis != 1u) {\n    \
+             v_seen[axis] += ((face & 1u) == 1u ? PANEL_GAP : -PANEL_GAP) * VOXEL_METRES;\n  }\n#endif\n",
+            "  v_block = shape >> 12 & 2047u | level << 16;\n#ifdef LADDERS\n  \
+             v_block |= (plain & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) << 21;\n  \
+             v_block |= (shape >> ((plain & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n#endif\n",
+        ];
+
+        /// The text a C source's string literals spell, its comments and the C between them left
+        /// out, so that the shaders' lines are found in the order they are compiled in.
+        fn shader_text(source: &str) -> String {
+            let mut text = String::new();
+            let mut rest = source;
+            while let Some(at) = rest.find(['"', '/']) {
+                rest = &rest[at..];
+                if let Some(comment) = rest.strip_prefix("/*") {
+                    rest = comment.split_once("*/").map_or("", |(_, after)| after);
+                } else if let Some(comment) = rest.strip_prefix("//") {
+                    rest = comment.split_once('\n').map_or("", |(_, after)| after);
+                } else if let Some(literal) = rest.strip_prefix('"') {
+                    let (body, after) = literal.split_once('"').unwrap_or((literal, ""));
+                    text.push_str(&body.replace("\\n", "\n"));
+                    rest = after;
+                } else {
+                    rest = &rest[1..];
+                }
+            }
+            text
+        }
+
+        /// What the vertex stage hands on for one vertex of a quad's strip.
+        pub(super) struct Vertex {
+            /// Chunk-local, in sixteenths of a voxel, which a panel's gap off its wall is one of.
+            pub at: [u32; 3],
+            /// Sky light, block light and ambient occlusion.
+            pub light: [u32; 3],
+            pub block: u32,
+            pub face: u32,
+        }
+
+        /// The vertex `id` of `quad`'s strip, drawn by the ladders' pipeline or the other.
+        pub(super) fn vertex(quad: Quad, id: usize, ladders: bool) -> Vertex {
+            let [shape, look, light] = quad.0;
+            let face = look >> 28 & 7;
+            let axis = (face >> 1) as usize;
+            let plain = if look & 1 << 31 == 0 { look } else { 0 };
+            let level = plain & 3;
+            let size = 1 << level;
+            let mut k = [1, 2, 0, 3][id];
+            if face & 1 == 0 && k & 1 == 1 {
+                k = 4 - k;
+            }
+            let mut corner = [shape & 15, shape >> 4 & 15, shape >> 8 & 15];
+            let mut far = face & 1;
+            if ladders && axis != 1 {
+                far ^= 1;
+            }
+            corner[axis] += far * size;
+            corner[(axis + 1) % 3] += if k == 1 || k == 2 { size } else { 0 };
+            corner[(axis + 2) % 3] += if k >= 2 { size } else { 0 };
+            let mut at = corner.map(|c| c * 16);
+            if ladders && axis != 1 {
+                at[axis] = if face & 1 == 1 { at[axis] + 1 } else { at[axis] - 1 };
+            }
+            let lit = light >> (8 * k);
+            let mut block = shape >> 12 & 2047 | level << 16;
+            if ladders {
+                let along_z = 1 << 3;
+                block |= (plain & (along_z | 3 << 4)) << 21;
+                block |= (shape >> if plain & along_z != 0 { 8 } else { 0 } & 1) << 27;
+            }
+            Vertex { at, light: [lit >> 4 & 15, lit & 15, shape >> (23 + 2 * k) & 3], block, face }
+        }
+
+        /// The fragment stage's `coarse_of`.
+        pub(super) fn coarse_of(block: u32) -> u32 {
+            block >> 16 & 3
+        }
+
+        /// Ground of stone and glass in steps under open air, with blocks and lamps scattered over it,
+        /// so that its faces are seen every way, lit and shaded unequally.
+        fn rough_ground() -> LightVolume {
+            let (stone, glass, lamp) = (test_block("stone"), test_block("glass"), test_block("lamp"));
+            laid(|at| {
+                let [x, y, z] = at.map(|c| c as u32);
+                let h = (x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca6b) ^ z.wrapping_mul(0xc2b2_ae35))
+                    .wrapping_mul(0x2545_f491)
+                    >> 24;
+                let ground = EDGE as u32 + 3 + (x / 3 + z / 5) % 9;
+                match (y < ground, h) {
+                    (true, 0..=15) | (false, 0..=5) => glass,
+                    (true, 16..=19) | (false, 6) => lamp,
+                    (true, 40..) | (false, 7..=20) => stone,
+                    _ => AIR,
+                }
+            })
+        }
+
+        /// Ladders of one facing side by side and alone, on either parity, their panels on the chunk's
+        /// side.
+        fn ladders_in_a_row((facing, axis, toward_wall): (usize, usize, bool)) -> LightVolume {
+            let layer = if toward_wall { EDGE - 1 } else { 0 };
+            laid(|at| {
+                let local = at.map(|c| c.wrapping_sub(crate::world::light::CENTRE));
+                if local[axis] == layer && local[1] == 4 && [2, 3, 4, 7, 10].contains(&local[across(axis)]) {
+                    test_ladder(facing)
+                } else {
+                    AIR
+                }
+            })
+        }
+
+        /// The layout of a quad's words may move, what the shader makes of an ordinary quad may not: the
+        /// digest of every vertex of a fine, a coarse and the ladders' meshes.
+        #[test]
+        fn an_ordinary_quad_decodes_to_what_it_did() {
+            // Blocks by their place here, so that the test pack's ids are no part of the digest.
+            let known: Vec<u32> = ["stone", "glass", "lamp"]
+                .map(test_block)
+                .into_iter()
+                .chain((0..4).map(test_ladder))
+                .map(u32::from)
+                .collect();
+            let ground = rough_ground();
+            let meshes = (0..=COARSE_LEVELS).map(|level| meshed(&ground, level)).chain(
+                FACINGS
+                    .into_iter()
+                    .flat_map(|facing| [meshed(&run_against_a_wall(facing), 0), meshed(&ladders_in_a_row(facing), 0)]),
+            );
+            // FNV-1a over every value.
+            let mut digest = 0xcbf2_9ce4_8422_2325u64;
+            for quads in meshes {
+                for quad in quads {
+                    let ladders = quad.is_ladder();
+                    for id in 0..4 {
+                        let v = vertex(quad, id, ladders);
+                        let block = known.iter().position(|&b| b == v.block & 0xffff).expect("a block laid");
+                        let bits = if ladders { v.block >> 24 & 15 } else { 0 };
+                        let values = [v.face, block as u32, coarse_of(v.block), bits];
+                        for value in v.at.into_iter().chain(v.light).chain(values) {
+                            digest = (digest ^ u64::from(value)).wrapping_mul(0x0100_0000_01b3);
+                        }
+                    }
+                }
+            }
+            assert_eq!(digest, 0x23ee_d27d_c20f_ae44, "a quad is drawn otherwise than it was");
+        }
+
+        /// A slope's rises set the bits that say a level or a ladder elsewhere, and are neither.
+        #[test]
+        fn every_rise_stays_a_slope() {
+            // The voxel (3, 2, 1), its face +y.
+            let (voxel, facing) = (0x123, 3 << FACE_SHIFT);
+            let face = Quad([voxel, facing, 0]);
+            let ladder = Quad([voxel, facing | LADDER_BIT, 0]);
+            for rises in (0..28).map(|bit| 1u32 << bit).chain([(1 << 28) - 1]) {
+                let slope = Quad([voxel, SLOPED | facing | rises, 0]);
+                let said = (slope.field(), slope.is_ladder(), slope.rungs_along(), slope.level());
+                assert_eq!(said, (Field::Slope, false, None, 0), "rises {rises:#x}");
+                assert_eq!((slope.origin(), slope.face(), slope.size()), ([3, 3, 1], 3, (1, 1)), "rises {rises:#x}");
+                let quads = [face, slope, ladder];
+                assert!(paged(&quads).eq([&quads[..2], &quads[2..]]), "rises {rises:#x}");
+                let header = page_header(ChunkPos::new(0, 0, 0), &[slope])[3].cast_unsigned();
+                assert_eq!(header, page_header(ChunkPos::new(0, 0, 0), &[face])[3].cast_unsigned(), "rises {rises:#x}");
+                for (ladders, id) in [false, true].into_iter().flat_map(|ladders| (0..4).map(move |id| (ladders, id))) {
+                    let (drawn, flat) = (vertex(slope, id, ladders), vertex(face, id, ladders));
+                    assert_eq!((drawn.at, drawn.face), (flat.at, flat.face), "rises {rises:#x}");
+                    // No level, and none of a ladder's rungs or joins.
+                    assert_eq!((coarse_of(drawn.block), drawn.block >> 24 & 7), (0, 0), "rises {rises:#x}");
+                }
+            }
+        }
+
         /// Where the point `p`, in voxels, of `quad` is drawn: a panel off its wall.
         fn drawn_at(quad: Quad, mut p: [f32; 3]) -> [f32; 3] {
             let axis = quad.face() / 2;
@@ -1344,13 +1588,16 @@ mod tests {
 
         /// Whether the point `p`, in voxels, drawn of `quad` is cut away.
         fn cut(quad: Quad, p: [f32; 3]) -> bool {
-            let Some(across) = quad.rungs_along() else {
+            if !quad.is_ladder() {
                 return false;
-            };
+            }
+            // `v_block`'s bits of a ladder, from 24: rungs along z, joined low, joined high, odd across.
+            let block = vertex(quad, 0, true).block;
+            let across = if block & 1 << 24 != 0 { 2 } else { 0 };
             let climb = 3 - quad.face() / 2 - across;
-            let parity = (quad.origin()[across] & 1) as f32;
+            let parity = (block >> 27 & 1) as f32;
             let off_middle = (p[across] - parity + 0.5).rem_euclid(2.0) - 1.0;
-            let joined = quad.0[0] & if off_middle < 0.0 { JOINED_LOW_BIT } else { JOINED_HIGH_BIT } != 0;
+            let joined = block & if off_middle < 0.0 { 1 << 25 } else { 1 << 26 } != 0;
             let from_middle = off_middle.abs();
             let rail = !joined && from_middle > 0.32 && from_middle < 0.44;
             let rung = (joined || from_middle < 0.44) && ((p[climb] * 2.0).rem_euclid(1.0) - 0.5).abs() < 0.1;
@@ -1477,7 +1724,7 @@ mod tests {
                 let mut seen_at = Vec::new();
                 for quad in quads.iter().filter(|quad| quad.is_ladder()) {
                     if quad.block() != test_ladder(facing) {
-                        assert_eq!(quad.0[0] & (JOINED_LOW_BIT | JOINED_HIGH_BIT), 0, "facing {facing}: {quad:?}");
+                        assert_eq!(quad.0[1] & (JOINED_LOW_BIT | JOINED_HIGH_BIT), 0, "facing {facing}: {quad:?}");
                         continue;
                     }
                     let row = quad.origin()[1] - usize::from(quad.face() == 3);
@@ -1616,7 +1863,8 @@ mod tests {
 
         #[test]
         fn the_copies_stand_for_the_shaders_as_they_are_written() {
-            let sources: [(&str, &str, &[&str]); 12] = [
+            let sources: [(&str, &str, &[&str]); 13] = [
+                ("terrain.c", TERRAIN_C, &VERTEX_GLSL),
                 ("sky.h", SKY_H, &SKY_LIT_GLSL),
                 ("sky.c", SKY_C, &SKY_FLOOR_C),
                 ("carried.h", CARRIED_H, &CARRIED_CELL_GLSL),
@@ -1634,6 +1882,10 @@ mod tests {
                 for line in lines {
                     assert!(source.contains(line), "client/src/{name} no longer says `{line}`: change its copy here");
                 }
+            }
+            let terrain = shader_text(TERRAIN_C);
+            for block in VERTEX_BLOCKS_GLSL {
+                assert!(terrain.contains(block), "client/src/terrain.c no longer says `{block}`: change its copy here");
             }
         }
 
@@ -1921,51 +2173,61 @@ mod tests {
             Corner { light: 0x7a, ao: 2 },
             Corner { light: 0, ao: 1 },
         ];
-        // A round trip alone would let both Rust sides move while the shader still reads the
-        // old layout. Pin its reads and the same three words with distinct corners and extents.
-        let shader = include_str!("../../../client/src/terrain.c");
-        for read in [
-            "uint shape = quads[at];",
-            "uint look = quads[at + 1u];",
-            "uint light = quads[at + 2u];",
-            "uint face = shape >> 15 & 7u;",
-            "uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u)",
-            "(shape >> 18 & 15u) + 1u",
-            "(shape >> 22 & 15u) + 1u",
-            "uint lit = light >> (8u * k);",
-            "float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u)",
-            "v_block = look & 0xffffu | (look >> 24) << 16;",
-            "v_block |= (shape & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) >> 3;",
-            "v_block |= (shape >> ((shape & RUNGS_ALONG_Z_BIT) != 0u ? 10u : 0u) & 1u) << 27u;",
-            "const uint ODD_ACROSS = 1u << 27u;",
-            "return int(block >> 16 & 255u);",
-            "const uint RUNGS_ALONG_Z = 1u << 24u;",
-            &format!("const uint RUNGS_ALONG_Z_BIT = 1u << {}u;", RUNGS_ALONG_Z_BIT.trailing_zeros()),
-            &format!("const uint JOINED_BITS = 3u << {}u;", JOINED_LOW_BIT.trailing_zeros()),
-            &format!("const uint JOINED_LOW = 1u << {}u;", JOINED_LOW_BIT.trailing_zeros() - 3),
-            &format!("const uint JOINED_HIGH = 1u << {}u;", JOINED_HIGH_BIT.trailing_zeros() - 3),
-        ] {
-            assert!(shader.contains(read), "terrain.c no longer reads `{read}`");
-        }
+        // A round trip alone would let both Rust sides move while the shader still reads the old
+        // layout: the words are pinned, and read back through the vertex stage's copy too.
+        let read =
+            |quad: Quad, ladders: bool| (0..4).map(|id| carried_picture::vertex(quad, id, ladders)).collect::<Vec<_>>();
+        // A face of every voxel and coarse ones, of +z: its strip's vertices are corners 1, 2, 0, 3.
         for level in 0..=COARSE_LEVELS {
-            let quad = Quad::new(Grid::coarse(level), [16, 0, 7], 5, (16, 3), 300, corners);
-            assert_eq!(quad.0, [0x00be_9c10, 0x0063_012c | (level as u32) << 24, 0x007a_01f3]);
+            let edge = 1 << level;
+            let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 1500, corners);
+            assert_eq!(quad.0, [0x31dd_c84c, 0x5000_0000 | level as u32, 0x007a_01f3]);
             let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
-            assert_eq!(made, ([16, 0, 7], 5, (16, 3), 300, level));
+            assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 1500, level));
             assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
-        }
-        // A ladder's face keeps the rest as it was, and says the axis its rungs lie along.
-        let plain = Quad::new(Grid::FINE, [16, 0, 7], 5, (1, 1), 300, corners);
-        assert_eq!(plain.rungs_along(), None);
-        for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 1 << 26), (MORK_SHAPE_LADDER_FIRST + 1, 2, 3 << 26)] {
-            let facing = Facing::of_shape(shape).expect("a ladder's shape");
-            let ladder = plain.of_ladder(facing, [false; 2]);
-            assert_eq!(ladder.0, [plain.0[0] | bits, plain.0[1], plain.0[2]]);
-            for (joined, joined_bits) in [([true, false], 1 << 28), ([false, true], 1 << 29)] {
-                assert_eq!(plain.of_ladder(facing, joined).0[0], plain.0[0] | bits | joined_bits);
+            assert_eq!(quad.rungs_along(), None);
+            for (vertex, k) in read(quad, false).into_iter().zip([1, 2, 0, 3]) {
+                let mut at = quad.origin();
+                at[0] += if k == 1 || k == 2 { edge } else { 0 };
+                at[1] += if k >= 2 { edge } else { 0 };
+                let corner = corners[k];
+                assert_eq!(vertex.at, at.map(|c| c as u32 * 16), "level {level} corner {k}");
+                let light = [sky(corner.light), block(corner.light), corner.ao].map(u32::from);
+                assert_eq!(vertex.light, light, "level {level} corner {k}");
+                let said = (vertex.face, vertex.block & 0xffff, carried_picture::coarse_of(vertex.block));
+                assert_eq!(said, (5, 1500, level as u32));
             }
-            assert_eq!(ladder.rungs_along(), Some(along));
-            assert_eq!((ladder.origin(), ladder.face(), ladder.size()), ([16, 0, 7], 5, (1, 1)));
+        }
+        // A ladder's face keeps the rest as it was, and says the axis its rungs lie along and the
+        // sides it is joined on. A panel, of -z or +z, lies on the side of its voxel opposite its
+        // face; a top, of +y, on its face's.
+        let voxel = [13, 4, 9];
+        for (face, origin) in [(4, [13, 4, 10]), (5, [13, 4, 9]), (3, [13, 5, 9])] {
+            let plain = Quad::new(Grid::FINE, voxel, face, 300, corners);
+            for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 0b0100), (MORK_SHAPE_LADDER_FIRST + 1, 2, 0b1100)]
+            {
+                let facing = Facing::of_shape(shape).expect("a ladder's shape");
+                for (joined, joined_bits) in [([false, false], 0), ([true, false], 0x10), ([false, true], 0x20)] {
+                    let ladder = plain.of_ladder(facing, joined);
+                    assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2]]);
+                    assert_eq!(ladder.rungs_along(), Some(along));
+                    let made = (ladder.origin(), ladder.face(), ladder.size(), ladder.block(), ladder.level());
+                    assert_eq!(made, (origin, face, (1, 1), 300, 0));
+                    for vertex in read(ladder, true) {
+                        let axis = face / 2;
+                        let gap = match (axis, face % 2) {
+                            (1, _) => 0,
+                            (_, 1) => 1,
+                            _ => -1,
+                        };
+                        assert_eq!(vertex.at[axis], (origin[axis] as u32 * 16).wrapping_add_signed(gap), "{ladder:?}");
+                        // Rungs along z, joined low, joined high, and the voxel's parity across.
+                        let told = [along == 2, joined[0], joined[1], true].map(u32::from);
+                        assert_eq!([24, 25, 26, 27].map(|bit| vertex.block >> bit & 1), told, "{ladder:?}");
+                        assert_eq!(carried_picture::coarse_of(vertex.block), 0);
+                    }
+                }
+            }
         }
     }
 }
