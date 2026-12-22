@@ -1998,6 +1998,9 @@ mod doorway;
 mod hearing;
 
 #[cfg(test)]
+mod hunt_floor;
+
+#[cfg(test)]
 mod ladder;
 
 #[cfg(test)]
@@ -3176,6 +3179,11 @@ mod tests {
         /// The world of the content set `set`, its own terrain and buildings as they generate and its mobs placed,
         /// no floor laid and no player yet.
         pub(super) fn generated(set: &str) -> Self {
+            Self::generated_with(set, |_| {})
+        }
+
+        /// `generated`, with the set's options as `customize` leaves them.
+        pub(super) fn generated_with(set: &str, customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
@@ -3183,7 +3191,8 @@ mod tests {
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
             let _ = mob_spawns;
-            let options = crate::block::options_of(&shared, server.config(), ramp_cap);
+            let mut options = crate::block::options_of(&shared, server.config(), ramp_cap);
+            customize(&mut options);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
             let seed = options.content.world.terrain_seed;
             let centre = (options.content.players.spawn_x, options.content.players.spawn_z);

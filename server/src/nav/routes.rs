@@ -221,6 +221,14 @@ struct Pursuer {
     bound_at: Option<u64>,
     /// The tick `separated` last left its push out because it was bound, the pack pushing it.
     spared_at: Option<u64>,
+    /// What the hunts' floor reads, which the server keeps nothing of: the ticks its heading was asked and gave a
+    /// way, and the tick and slot of the last field placed with it as a follower.
+    #[cfg(test)]
+    asked_at: u64,
+    #[cfg(test)]
+    headed_at: u64,
+    #[cfg(test)]
+    placed: Option<(u64, u8)>,
 }
 
 const IDLE: Pursuer = Pursuer {
@@ -235,7 +243,23 @@ const IDLE: Pursuer = Pursuer {
     in_cohort: false,
     bound_at: None,
     spared_at: None,
+    #[cfg(test)]
+    asked_at: 0,
+    #[cfg(test)]
+    headed_at: 0,
+    #[cfg(test)]
+    placed: None,
 };
+
+/// A field as it was placed, read against where its followers stood then.
+#[cfg(test)]
+pub(crate) struct Placed {
+    /// A follower has a cell in the field's box that the field gives no way from.
+    pub(crate) out_of_reach: bool,
+    /// The farthest follower's cost over the field's largest, where a follower has a cost and the field more than
+    /// its goal.
+    pub(crate) farthest_over_largest: Option<f64>,
+}
 
 /// Navigation's state for a block: the pools of the body classes, a record of each mob's route, and the places'
 /// chunks as last seen.
@@ -588,7 +612,73 @@ impl Routes {
         if heading == Heading::Lost {
             self.stats.pursuits_without_route += 1;
         }
+        #[cfg(test)]
+        {
+            let pursuer = &mut self.pursuers[id];
+            pursuer.asked_at = self.now;
+            if heading != Heading::Lost {
+                pursuer.headed_at = self.now;
+            }
+        }
         heading
+    }
+
+    /// Whether mob `id` asked for a heading this tick, and whether it was given one (`Arrived` is one).
+    #[cfg(test)]
+    pub(crate) fn headed(&self, id: usize) -> (bool, bool) {
+        let pursuer = &self.pursuers[id];
+        (pursuer.asked_at == self.now, pursuer.headed_at == self.now)
+    }
+
+    /// The fields placed this tick, by their followers as placed, each standing where `stood` says it did when
+    /// routing ran. A follower's cell is the one a lookup of its place finds in the blocks, within the box, so that
+    /// one on ground the build never reached counts as out of reach.
+    #[cfg(test)]
+    pub(crate) fn placed_fields<W: Held>(&self, world: &W, stood: impl Fn(usize) -> MorkPosition) -> Vec<Placed> {
+        let mut placed = Vec::new();
+        for (class, pool) in self.pools.iter().enumerate() {
+            for (number, slot) in pool.slots.iter().enumerate() {
+                let here = Some((self.now, slot_number(number)));
+                let mut followers = self
+                    .pursuers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pursuer)| usize::from(pursuer.class) == class && pursuer.placed == here)
+                    .peekable();
+                if followers.peek().is_none() {
+                    continue;
+                }
+                let field = &slot.field;
+                let area = field.area().expect("a placed field has its box");
+                let mut found = [Cell::default(); MOST_LEVELS];
+                let (mut out_of_reach, mut farthest) = (false, None);
+                for (id, _) in followers {
+                    let body = pool.graphs.class();
+                    let cell = find_cell(body, &stood(id), |chunk, column| {
+                        area.index(chunk)?;
+                        world.slot(chunk)?;
+                        let count = column_cells(body, chunk, column, world, &mut found[..body.levels()]);
+                        Some(rests_of(&found[..count]))
+                    });
+                    let Some((chunk, column, rest)) = cell else { continue };
+                    let cost = world
+                        .slot(chunk)
+                        .filter(|&place| pool.graphs.is_built(place, chunk))
+                        .and_then(|place| pool.graphs.level_of(place, column, rest))
+                        .map_or(UNREACHED, |level| field.cost(chunk, column, level));
+                    if cost == UNREACHED {
+                        out_of_reach = true;
+                    } else {
+                        farthest = farthest.max(Some(cost));
+                    }
+                }
+                let largest = field.costs().iter().copied().filter(|&cost| cost != UNREACHED).max().unwrap_or(0);
+                let farthest_over_largest =
+                    farthest.filter(|_| largest > 0).map(|cost| f64::from(cost) / f64::from(largest));
+                placed.push(Placed { out_of_reach, farthest_over_largest });
+            }
+        }
+        placed
     }
 
     fn read_heading<W: Held>(&mut self, id: usize, kind: u8, position: &MorkPosition, world: &W) -> Heading {
@@ -919,6 +1009,10 @@ fn place_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, tick: u64, 
         pursuer.route = Some(target_number);
         pursuer.route_since = tick;
         stats.routes_adopted += 1;
+    }
+    #[cfg(test)]
+    for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class) && pursuer.route == Some(target_number)) {
+        pursuer.placed = Some((tick, target_number));
     }
     pool.run = None;
 }
