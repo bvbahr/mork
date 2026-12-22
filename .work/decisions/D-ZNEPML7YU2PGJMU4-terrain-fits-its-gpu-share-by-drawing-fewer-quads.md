@@ -19,9 +19,9 @@ refs:
 The 128 m by 48 m view distance (D-CBCY4M2MH23FPM7A) drew terrain far over its 7 ms on rob1, where the cost is a fixed part plus a part per page drawn (L-GD2FKL5WRNUN7H5R): what is not drawn is the lever. Occlusion culling and coarse far meshes were the candidates (D-ZS43UVPNS5JBWJAV).
 
 ## Decision
-- Chunks past the content's distances (client world.view_distance.coarse_beyond_m) are meshed coarser, in cells of several voxels. A cell is drawn if any voxel in it is solid, and a face towards another chunk is left out only where that chunk's own voxels hide it, so chunks at any two levels meet without a crack.
+- Chunks past the coarse step in use are meshed in cells of several voxels. A step is content's shares of the view distance in use (client world.view_distance.coarse), so a session the server or the machine keeps short has its steps nearer. A cell is drawn if any voxel in it is solid, and a face towards another chunk is left out only where that chunk's own voxels hide it, so chunks at any two levels meet without a crack.
 - A page's quads are grouped in runs; the page header carries, for each run, the facings its quads have. The client lists for drawing only the runs of a seen chunk that hold a face that may point at the eye.
-- The session's mesh pages are derived from the view distance and content's pages per column at each level, not stated beside it.
+- The session's mesh pages are derived from the view distance, the finest coarse step offered and content's pages per column at each level, not stated beside it: a player may turn to that step without joining again.
 - No occlusion culling: with these the cave viewpoint, the worst flown, is within the share.
 
 ## Why
