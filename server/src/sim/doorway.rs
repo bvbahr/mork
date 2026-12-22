@@ -231,7 +231,8 @@ fn course(replay: Option<&Replay>) -> Course {
 #[test]
 fn a_zombie_stalled_on_the_doorway_frame_goes_through_it_to_a_player_it_lost_sight_of_beside_the_door() {
     let navigator = course(None);
-    let adopted = navigator.adopted.expect("a route is adopted while the player is in sight");
+    println!("kept doorway first route {:?} crossed {:?} lost {}", navigator.adopted, navigator.crossed, navigator.lost);
+    let adopted =navigator.adopted.expect("a route is adopted while the player is in sight");
     let tick = |ticks: u64| f32::from(u16::try_from(ticks).expect("a few ticks"));
     assert!(navigator.unseen_most > 0, "the player was out of its sight: {navigator:?}");
     assert!(

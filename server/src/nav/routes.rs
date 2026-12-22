@@ -23,7 +23,7 @@ use mork_core::world::ChunkPos;
 
 use super::class::{BodyClass, BodyClasses, EdgeCosts};
 use super::descent::{Standing, descend, narrow_within};
-use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Progress, UNREACHED, meets_read};
+use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Near, Progress, UNREACHED, meets_read};
 use super::graph::{Cell, GraphPool, Places, SlotState, column_cells, columns_near, standing_at};
 use super::proto::{Built, End, Order, SWITCHES, Stop, Trace};
 use super::separation::{Crowd, Spacing, moved};
@@ -117,7 +117,7 @@ impl Plan {
         }
         let side = |side: u32| i32::try_from(side).map_err(|_| SizingError::TooLarge);
         let field_box = [side(limits.field_box[0])?, side(limits.field_box[1])?, side(limits.field_box[2])?];
-        let fields = usize::try_from(limits.fields).map_err(|_| SizingError::TooLarge)?;
+        let fields = usize::try_from(SWITCHES.fields.unwrap_or(limits.fields)).map_err(|_| SizingError::TooLarge)?;
         let sizing = NavSizing::new(&classes, NavLimits { places, field_box, fields })?;
         if sizing.limits().fields > usize::from(u8::MAX) {
             return Err(SizingError::TooLarge);
@@ -281,12 +281,17 @@ pub(crate) struct Placed {
     pub(crate) costs: Vec<u32>,
     pub(crate) missed: Vec<(usize, CellRef)>,
     pub(crate) no_cell: usize,
+    pub(crate) slot: usize,
+    /// The cells of the followers it does reach.
+    pub(crate) near: Vec<CellRef>,
 }
 
 /// Prototype: why a cell does not reach a goal, from the blocks as they are.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Why {
+    /// The blocks where the least rise is.
+    pub(crate) shown: String,
     /// The cells a body that stands there can walk to within the box, and those the goal is reached from.
     pub(crate) from_here: usize,
     pub(crate) to_goal: usize,
@@ -363,11 +368,27 @@ pub(crate) fn why_not<W: Held>(
         columns.entry([at[0], at[2]]).or_default().push(at[1]);
     }
     let (mut rise, mut drop) = (None::<i32>, None::<i32>);
-    for at in &here {
+    // The blocks from two under the lower of the two cells to seven over it, in both columns, lowest first.
+    let mut shown = String::new();
+    let mut sorted: Vec<&At> = here.iter().collect();
+    sorted.sort_unstable();
+    for at in sorted {
         for [dx, dz] in super::DIRECTIONS {
             for &y in columns.get(&[at[0] + dx, at[2] + dz]).into_iter().flatten() {
                 let up = y - at[1];
                 if up >= 0 {
+                    if rise.is_none_or(|least| up < least) {
+                        let column = |x: i32, z: i32| -> String {
+                            (at[1] - 2..at[1] + 8).map(|y| if world.solid([x, y, z]) { '#' } else { '.' }).collect()
+                        };
+                        shown = format!(
+                            "at={at:?} way={dx},{dz} own={} next={} sides={},{}",
+                            column(at[0], at[2]),
+                            column(at[0] + dx, at[2] + dz),
+                            column(at[0] + dx, at[2]),
+                            column(at[0], at[2] + dz),
+                        );
+                    }
                     rise = Some(rise.map_or(up, |least| least.min(up)));
                 } else {
                     drop = Some(drop.map_or(-up, |least| least.min(-up)));
@@ -375,7 +396,7 @@ pub(crate) fn why_not<W: Held>(
             }
         }
     }
-    Why { from_here: here.len(), to_goal: there.len(), rise, drop }
+    Why { from_here: here.len(), to_goal: there.len(), rise, drop, shown }
 }
 
 /// Navigation's state for a block: the pools of the body classes, a record of each mob's route, and the places'
@@ -786,7 +807,7 @@ impl Routes {
                 let area = field.area().expect("a placed field has its box");
                 let mut found = [Cell::default(); MOST_LEVELS];
                 let (mut out_of_reach, mut farthest) = (false, None);
-                let (mut costs, mut missed, mut no_cell) = (Vec::new(), Vec::new(), 0);
+                let (mut costs, mut missed, mut near, mut no_cell) = (Vec::new(), Vec::new(), Vec::new(), 0);
                 for (id, _) in followers {
                     let body = pool.graphs.class();
                     let cell = find_cell(body, &stood(id), |chunk, column| {
@@ -810,11 +831,11 @@ impl Routes {
                     } else {
                         farthest = farthest.max(Some(cost));
                         costs.push(cost);
+                        near.push(CellRef { chunk, column: u8::try_from(column).expect("a column"), rest });
                     }
                 }
-                let answered = |&cost: &u32| cost < field.stopped_at;
-                let cells = field.costs().iter().copied().filter(answered).count();
-                let largest = field.costs().iter().copied().filter(answered).max().unwrap_or(0);
+                let cells = field.answered().count();
+                let largest = field.answered().map(|found| found.3).max().unwrap_or(0);
                 let farthest_over_largest =
                     farthest.filter(|_| largest > 0).map(|cost| f64::from(cost) / f64::from(largest));
                 placed.push(Placed {
@@ -827,6 +848,8 @@ impl Routes {
                     costs,
                     missed,
                     no_cell,
+                    slot: number,
+                    near,
                 });
             }
         }
@@ -1203,9 +1226,18 @@ fn step_class<W: Held>(
     }
     release_unfollowed(pool, pursuers, class, stats);
     rebuild_graphs(pool, world, budget, stats);
-    place_build(pool, pursuers, class, tick, stats);
-    resolve(pool, pursuers, class, tick, stats);
-    advance_build(pool, pursuers, class, world, tick, budget, stats);
+    loop {
+        place_build(pool, pursuers, class, tick, stats);
+        resolve(pool, pursuers, class, tick, stats);
+        advance_build(pool, pursuers, class, world, tick, budget, stats);
+        if !SWITCHES.carry || *budget == 0 || !pool.run.is_some_and(|run| run.done) {
+            break;
+        }
+    }
+    if *budget > 0 {
+        pool.trace.idle_ticks += 1;
+        pool.trace.idle_units += u64::from(*budget);
+    }
 }
 
 fn ours(pursuer: &Pursuer, class: u8) -> bool {
@@ -1388,14 +1420,18 @@ fn advance_build<W: Held>(
             pool.trace.open = Some(Built::started(run.goal, tick));
         }
     }
-    let waiting = pool.others_wait();
-    let Some(run) = pool.run.as_mut().filter(|run| !run.done) else {
-        if *budget > 0 {
-            pool.trace.idle_ticks += 1;
-            pool.trace.idle_units += u64::from(*budget);
-        }
-        return;
+    let ours_now = pool.run.map(|run| run.goal);
+    let waiting = match SWITCHES.stop {
+        Stop::Spare => pursuers.iter().any(|pursuer| {
+            ours(pursuer, class)
+                && !pursuer.in_cohort
+                && pursuer.route.is_none()
+                && pursuer.goal.is_some()
+                && pursuer.goal != ours_now
+        }),
+        _ => pool.others_wait(),
     };
+    let Some(run) = pool.run.as_mut().filter(|run| !run.done) else { return };
     let before = (*budget, pool.graphs.paid_units(), pool.graphs.graphs_done, pool.graphs.columns_done);
     let mut farthest = pool.farthest;
     let area = pool.build.area();
@@ -1419,7 +1455,7 @@ fn advance_build<W: Held>(
                     UNREACHED => missing = true,
                     cost => {
                         pursuer.found = true;
-                        farthest = farthest.max(Some(cost));
+                        farthest = farthest.max(Some(cost + build.least(from.chunk, from.column)));
                     }
                 },
             }
@@ -1431,7 +1467,7 @@ fn advance_build<W: Held>(
         match SWITCHES.stop {
             _ if !missing => past,
             Stop::Never | Stop::Followers => false,
-            Stop::Yield => past && waiting && farthest.is_some(),
+            Stop::Yield | Stop::Spare => past && waiting && farthest.is_some(),
             Stop::Bound { percent, least } => {
                 farthest.is_some_and(|farthest| now > farthest + margin.max(least).max(farthest * percent / 100))
             }
@@ -1446,13 +1482,7 @@ fn advance_build<W: Held>(
         open.columns += pool.graphs.columns_done - before.3;
     }
     match progress {
-        Progress::Done => {
-            run.done = true;
-            if *budget > 0 {
-                pool.trace.idle_ticks += 1;
-                pool.trace.idle_units += u64::from(*budget);
-            }
-        }
+        Progress::Done => run.done = true,
         Progress::NoGoal => {
             let goal = run.goal;
             pool.trace.close(tick, End::NoGoal, UNREACHED);
@@ -1530,7 +1560,18 @@ fn start_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, stats: &mut
         pursuer.in_cohort = pursuer.goal == Some(goal) || (replaced.is_some() && pursuer.route == replaced);
     }
     pool.build.start(pool.box_around(&goal), goal).expect("a box centred on the goal holds it");
-    pool.run = Some(Run { goal, done: false, dirty: false });
+    let mut near: Option<Near> = None;
+    for pursuer in pursuers.iter().filter(|pursuer| ours(pursuer, class) && pursuer.in_cohort) {
+        let [x, _, z] = pursuer.at.voxel();
+        let mut grown = near.unwrap_or(Near { low: [x, z], high: [x, z] });
+        for (axis, at) in [x, z].into_iter().enumerate() {
+            grown.low[axis] = grown.low[axis].min(at);
+            grown.high[axis] = grown.high[axis].max(at);
+        }
+        near = Some(grown);
+    }
+    pool.build.draw_to(near.filter(|_| SWITCHES.toward));
+    pool.run =Some(Run { goal, done: false, dirty: false });
     stats.builds_started += 1;
 }
 
@@ -1539,6 +1580,108 @@ const _: () = assert!(COLUMNS <= 256, "a column fits a byte");
 /// Prototype: graphs of a run's own to explain a miss by.
 #[cfg(test)]
 impl Routes {
+    /// Of `mobs`, each where it stands: whether the whole field of its goal reaches it; `None` for one without a goal.
+    pub(crate) fn have_a_way<W: Held>(
+        &self,
+        scratch: &mut GraphPool,
+        world: &W,
+        mobs: &[(usize, MorkPosition)],
+    ) -> Vec<Option<bool>> {
+        let pool = &self.pools[0];
+        for place in 0..world.places() {
+            scratch.release(place);
+        }
+        let mut whole: Vec<(CellRef, FieldBuild)> = Vec::new();
+        mobs.iter()
+            .map(|(id, position)| {
+                let goal = self.pursuers[*id].goal?;
+                let at = whole.iter().position(|(held, _)| *held == goal).unwrap_or_else(|| {
+                    let area = pool.box_around(&goal);
+                    let mut build = FieldBuild::new(scratch.class(), area.places().expect("a box"));
+                    build.all_layers = true;
+                    build.start(area, goal).expect("the goal is in its box");
+                    while !matches!(
+                        build.advance(scratch, world, world, &mut u32::MAX.clone()),
+                        Progress::Done | Progress::NoGoal
+                    ) {}
+                    whole.push((goal, build));
+                    whole.len() - 1
+                });
+                let from = standing_in(scratch, position, world, |_| true, &mut false);
+                Some(from.is_some_and(|from| whole[at].1.settled(from.chunk, from.column, from.level) != UNREACHED))
+            })
+            .collect()
+    }
+
+    /// How many goals its pursuers hold between them.
+    pub(crate) fn goals_alive(&self) -> usize {
+        let goals = self.pursuers.iter().filter(|pursuer| pursuer.active).filter_map(|pursuer| pursuer.goal);
+        goals.map(|goal| key(&goal)).collect::<std::collections::BTreeSet<_>>().len()
+    }
+
+    /// The field in `slot` beside the whole one of its goal, built by `scratch`: what each of `missed` costs in the
+    /// whole one, `None` where that does not reach it either; the cells the two give another cost; and of the cells
+    /// the field answers, how many a search drawn to `near` settles before the same stop.
+    pub(crate) fn beside_whole<W: Held>(
+        &self,
+        scratch: &mut GraphPool,
+        world: &W,
+        slot: usize,
+        missed: &[(usize, CellRef)],
+        near: &[CellRef],
+    ) -> (Vec<Option<u32>>, usize, usize) {
+        let pool = &self.pools[0];
+        let field = &pool.slots[slot].field;
+        let (area, goal) = (field.area().expect("a box"), field.goal().expect("a goal"));
+        for place in 0..world.places() {
+            scratch.release(place);
+        }
+        let mut whole = FieldBuild::new(scratch.class(), area.places().expect("a box"));
+        whole.all_layers = true;
+        whole.start(area, goal).expect("the goal is in its box");
+        for index in 0..area.places().expect("a box") {
+            let chunk = area.chunk_at(index);
+            if let Some(place) = world.slot(chunk).filter(|&place| !scratch.is_built(place, chunk)) {
+                scratch.assign(place, chunk);
+            }
+        }
+        while whole.advance(scratch, world, world, &mut u32::MAX.clone()) != Progress::Done {}
+        let costs = missed
+            .iter()
+            .map(|(_, cell)| {
+                let column = usize::from(cell.column);
+                let place = world.slot(cell.chunk).filter(|&place| scratch.ready(place, cell.chunk, column))?;
+                let level = scratch.level_of(place, column, cell.rest)?;
+                Some(whole.settled(cell.chunk, column, level)).filter(|&cost| cost != UNREACHED)
+            })
+            .collect();
+        let at = |cell: &CellRef| {
+            let column = i32::from(cell.column);
+            [cell.chunk.x * EDGE_I + column % EDGE_I, cell.chunk.z * EDGE_I + column / EDGE_I]
+        };
+        let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+        for cell in near.iter().map(at) {
+            for axis in 0..2 {
+                low[axis] = low[axis].min(cell[axis]);
+                high[axis] = high[axis].max(cell[axis]);
+            }
+        }
+        let (mut differing, mut toward) = (0, 0);
+        for (chunk, column, level, cost) in field.answered() {
+            differing += usize::from(whole.settled(chunk, column, level) != cost);
+            if near.is_empty() {
+                toward += 1;
+                continue;
+            }
+            let cell = at(&CellRef { chunk, column: u8::try_from(column).expect("a column"), rest: 0 });
+            let far: Vec<i32> =
+                (0..2).map(|axis| (low[axis] - cell[axis]).max(cell[axis] - high[axis]).max(0)).collect();
+            let (most, least) = (far[0].max(far[1]), far[0].min(far[1]));
+            toward += usize::from(cost + u32::try_from(10 * most + 4 * least).expect("a cost") < field.stopped_at);
+        }
+        (costs, differing, toward)
+    }
+
     pub(crate) fn scratch(&self) -> GraphPool {
         GraphPool::new(*self.pools[0].graphs.class(), self.mirror.len())
     }

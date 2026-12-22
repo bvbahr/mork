@@ -102,8 +102,27 @@ impl Dims {
     }
 }
 
+/// Prototype: the box of columns the followers stood in as their build started. A search drawn to them settles by cost
+/// and the least a walk from there to the cell can cost, so a cell away from them comes later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Near {
+    pub low: [i32; 2],
+    pub high: [i32; 2],
+}
+
+/// The least a walk from `near` to `column` of `chunk` can cost; 0 for a search that is not drawn.
+fn least_from(near: Option<Near>, chunk: ChunkPos, column: usize, walk: u32, diagonal: u32) -> u32 {
+    let Some(near) = near else { return 0 };
+    let column = i32::try_from(column).expect("a column");
+    let at = [chunk.x * EDGE_I + column % EDGE_I, chunk.z * EDGE_I + column / EDGE_I];
+    let far = |axis: usize| (near.low[axis] - at[axis]).max(at[axis] - near.high[axis]).max(0).unsigned_abs();
+    let (most, least) = (far(0).max(far(1)), far(0).min(far(1)));
+    walk * most + (diagonal - walk) * least
+}
+
 /// A complete field: what a pursuer reads.
 pub(crate) struct Field {
+    pub(crate) near: Option<Near>,
     dims: Dims,
     area: Option<FieldBox>,
     goal: Option<CellRef>,
@@ -148,6 +167,7 @@ impl Field {
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
         Self {
+            near: None,
             dims,
             area: None,
             goal: None,
@@ -173,6 +193,19 @@ impl Field {
         &self.cost
     }
 
+    /// Prototype: the cells it answers for, each with its cost.
+    #[cfg(test)]
+    pub(crate) fn answered(&self) -> impl Iterator<Item = (ChunkPos, usize, usize, u32)> + '_ {
+        let area = self.area.expect("a placed field has its box");
+        let (levels, per_place) = (self.dims.levels, self.dims.cells_per_place);
+        let held = area.places().expect("a box") * per_place;
+        self.cost[..held].iter().enumerate().filter(|(_, cost)| **cost != UNREACHED).filter_map(move |(index, _)| {
+            let (chunk, rest) = (area.chunk_at(index / per_place), index % per_place);
+            let (column, level) = (rest / levels, rest % levels);
+            Some((chunk, column, level, self.cost(chunk, column, level))).filter(|found| found.3 != UNREACHED)
+        })
+    }
+
     /// The goal the field was built for; `None` until a build has completed into it.
     pub(crate) fn goal(&self) -> Option<CellRef> {
         self.goal
@@ -195,7 +228,8 @@ impl Field {
         self.area
             .and_then(|area| area.index(chunk))
             .map(|place| self.cost[self.dims.index(place, column, level)])
-            .filter(|&cost| cost < self.stopped_at)
+            .filter(|&cost| cost != UNREACHED)
+            .filter(|&cost| cost + least_from(self.near, chunk, column, 10, 14) < self.stopped_at)
             .unwrap_or(UNREACHED)
     }
 }
@@ -262,6 +296,9 @@ pub(crate) struct FieldBuild {
     read: u128,
     stopped_at: u32,
     next_look: u32,
+    near: Option<Near>,
+    /// Looks for predecessors in all three layers whatever the switch: the whole field a stopped one is held to.
+    pub(crate) all_layers: bool,
 }
 
 /// Prototype: what the next cell to settle is, or that another plain step has passed.
@@ -281,8 +318,18 @@ impl FieldBuild {
         self.area
             .index(chunk)
             .map(|place| self.cost[self.dims.index(place, column, level)])
-            .filter(|&cost| whole || cost < self.now)
+            .filter(|&cost| whole || (cost != UNREACHED && cost + self.least(chunk, column) < self.now))
             .unwrap_or(UNREACHED)
+    }
+
+    /// Prototype: the least a walk from the followers to `column` of `chunk` can cost.
+    pub(crate) fn least(&self, chunk: ChunkPos, column: usize) -> u32 {
+        least_from(self.near, chunk, column, self.class.costs.walk.into(), self.class.costs.diagonal.into())
+    }
+
+    /// Prototype: draws the build just started to those who stood in `near`.
+    pub(crate) fn draw_to(&mut self, near: Option<Near>) {
+        self.near = near;
     }
 
     pub(crate) fn read(&self) -> u128 {
@@ -295,7 +342,8 @@ impl FieldBuild {
 
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
-        let ring = class.max_edge_cost() + 1;
+        // A drawn search's order grows by an edge's cost and by as much distance as its step can add.
+        let ring = class.max_edge_cost() + u32::from(class.costs.diagonal) + 1;
         let origin = ChunkPos::new(0, 0, 0);
         Self {
             dims,
@@ -314,6 +362,8 @@ impl FieldBuild {
             read: 0,
             stopped_at: UNREACHED,
             next_look: 0,
+            near: None,
+            all_layers: false,
         }
     }
 
@@ -374,6 +424,7 @@ impl FieldBuild {
         field.goal = Some(self.goal);
         field.stopped_at = self.stopped_at;
         field.read = self.read;
+        field.near = self.near;
         self.phase = Phase::Idle;
     }
 
@@ -456,7 +507,9 @@ impl FieldBuild {
         let place = self.area.index(goal.chunk).expect("start checked the goal's place");
         let at = self.dims.index(place, usize::from(goal.column), level);
         self.cost[at] = 0;
-        self.link(at, 0);
+        self.now = self.least(goal.chunk, usize::from(goal.column));
+        self.next_look = self.now + u32::from(self.class.costs.walk);
+        self.link(at, self.now);
         true
     }
 
@@ -481,7 +534,7 @@ impl FieldBuild {
             let chunk = self.area.chunk_at(place);
             let slot = places.slot(chunk).expect("a queued cell's place is held");
             let rest = graphs.column(slot, column)[level].rest;
-            return Popped::Cell(Settling { cost: self.now, chunk, column, rest, direction: 0 });
+            return Popped::Cell(Settling { cost: self.cost[at], chunk, column, rest, direction: 0 });
         }
         Popped::Empty
     }
@@ -509,7 +562,7 @@ impl FieldBuild {
             let layer = |dy: i32| ChunkPos::new(settling.chunk.x + fx, settling.chunk.y + dy, settling.chunk.z + fz);
             let rest = i32::from(settling.rest);
             // The layers a cell that steps up to this one, or drops to it, can rest in.
-            let layers = if SWITCHES.layers {
+            let layers = if SWITCHES.layers && !self.all_layers {
                 (rest - self.class.step_layers()).div_euclid(EDGE_I)..=(rest + self.class.drop_layers()).div_euclid(EDGE_I)
             } else {
                 -1..=1
@@ -543,11 +596,12 @@ impl FieldBuild {
                     let cost = settling.cost + self.class.edge_cost(direction, rise);
                     let at = self.dims.index(place, column, level);
                     if cost < self.cost[at] {
+                        let least = self.least(chunk, column);
                         if self.cost[at] != UNREACHED {
-                            self.unlink(u32::try_from(at).expect("cells fit"), self.cost[at]);
+                            self.unlink(u32::try_from(at).expect("cells fit"), self.cost[at] + least);
                         }
                         self.cost[at] = cost;
-                        self.link(at, cost);
+                        self.link(at, cost + least);
                     }
                 }
             }

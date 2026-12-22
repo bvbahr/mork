@@ -14,6 +14,8 @@ pub(crate) enum Stop {
     Followers,
     /// The same, but where another goal waits it ends six steps past the farthest found, missing ones or not.
     Yield,
+    /// The same, but only a goal of someone who has no route at all makes it end so.
+    Spare,
     /// The same, but it looks for a missing one only so far past the farthest found, in percent of that one's cost,
     /// and at least so many cost units.
     Bound { percent: u32, least: u32 },
@@ -28,12 +30,18 @@ pub(crate) struct Switches {
     pub stop: Stop,
     pub graph_unit: u32,
     pub budget: Option<u32>,
+    /// How many complete fields a class keeps.
+    pub fields: Option<u32>,
     /// A change marks only the fields and builds that read the places it reaches, not all whose box holds one.
     pub asked: bool,
     /// A follower reads the build in hand as soon as its cell is settled.
     pub early: bool,
     /// Which wanted goal is built next.
     pub order: Order,
+    /// What a tick has left when a build ends goes to the next one.
+    pub carry: bool,
+    /// The search settles the cells nearest a way to its followers first.
+    pub toward: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +67,7 @@ pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
         None | Some("never") => Stop::Never,
         Some("followers") => Stop::Followers,
         Some("yield") => Stop::Yield,
+        Some("spare") => Stop::Spare,
         Some("bound") => {
             Stop::Bound { percent: number("P_PERCENT").expect("a percent"), least: number("P_LEAST").unwrap_or(60) }
         }
@@ -66,8 +75,11 @@ pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
     },
     graph_unit: number("P_UNIT").unwrap_or(super::graph::GRAPH_UNIT),
     budget: number("P_BUDGET"),
+    fields: number("P_FIELDS"),
     asked: asked("P_ASKED").is_some(),
     early: asked("P_EARLY").is_some(),
+    carry: asked("P_CARRY").is_some(),
+    toward: asked("P_TOWARD").is_some(),
     order: match asked("P_ORDER").as_deref() {
         None | Some("since") => Order::Since,
         Some("routeless") => Order::Routeless,

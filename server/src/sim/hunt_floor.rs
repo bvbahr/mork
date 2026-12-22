@@ -104,6 +104,21 @@ struct Kept {
     /// Hunter ticks headed, by hundreds of ticks.
     by_hundred: [u64; 10],
     whys: Vec<String>,
+    /// Of the fields that stopped: the cells they settled, and those a search drawn to its followers would have; their
+    /// followers; and those a whole field reaches and they do not, by mob, cost and the farthest found.
+    settled: (usize, usize),
+    stopped_followers: usize,
+    detours: Vec<(usize, u32, u32)>,
+    /// How long each of those then went without a heading or its player within reach, and how many still did at the end.
+    waits: Vec<u64>,
+    waiting: usize,
+    /// Those of them who went so for longer than they remember.
+    let_down: std::collections::BTreeSet<u16>,
+    /// Of the hunters with no heading yet at `REMEMBERS`: those with a way, those without, those with no goal.
+    late: [usize; 3],
+    /// The goals held between them, tick by tick, and routes taken from their followers for want of a field.
+    goals: Vec<usize>,
+    evicted: u64,
 }
 
 impl World {
@@ -330,6 +345,7 @@ fn check_layout(
     let near = |actor: ActorHandle, site: usize, who: &str, n: usize| {
         let at = arena.sim.actors.get(actor).expect("actor").state.position;
         let [x, y, z] = middles[site].to(&at);
+        let y = if asked("P_ACROSS").is_some() { 0.0 } else { y };
         if [x, y, z].iter().all(|offset| offset.abs() <= SITE_BOUND_M) {
             Ok(())
         } else {
@@ -375,8 +391,11 @@ fn hunt(seed: u64) -> Result<World, String> {
     let mut stood = vec![MorkPosition::default(); arena.sim.actors.capacity()];
     let mut kept = Kept::default();
     let mut spell = vec![0u64; HUNTERS];
+    let mut pending: Vec<Option<u64>> = vec![None; arena.sim.actors.capacity()];
+    let mut ways = arena.sim.navigation.as_ref().expect("navigation").scratch();
     let explain = asked("P_WHY").is_some();
     let mut scratch = explain.then(|| arena.sim.navigation.as_ref().expect("navigation").scratch());
+    let mut beside = asked("P_LOST").map(|_| arena.sim.navigation.as_ref().expect("navigation").scratch());
     if asked("P_WARM").is_some() {
         for &player in &players {
             let at = arena.sim.actors.get(player).expect("player").state.position;
@@ -395,6 +414,20 @@ fn hunt(seed: u64) -> Result<World, String> {
                 out_of_reach += 1;
             } else {
                 ratios.extend(placed.farthest_over_largest);
+            }
+            if let Some(beside) = beside.as_mut().filter(|_| placed.stopped) {
+                let (costs, differing, toward) =
+                    routes.beside_whole(beside, &arena.sim.residency, placed.slot, &placed.missed, &placed.near);
+                assert_eq!(differing, 0, "seed {seed}: a stopped field gives the whole one's costs");
+                kept.settled.0 += placed.cells;
+                kept.settled.1 += toward;
+                kept.stopped_followers += placed.costs.len() + placed.missed.len();
+                let farthest = placed.costs.iter().copied().max().unwrap_or(0);
+                for (&(id, _), _) in placed.missed.iter().zip(&costs).filter(|(_, cost)| cost.is_some()) {
+                    pending[id].get_or_insert(u64::from(tick));
+                }
+                let ids = placed.missed.iter().map(|&(id, _)| id);
+                kept.detours.extend(ids.zip(costs).filter_map(|(id, cost)| cost.map(|cost| (id, cost, farthest))));
             }
             if let Some(scratch) = scratch.as_mut().filter(|_| !placed.missed.is_empty()) {
                 for place in 0..crate::nav::Held::places(&arena.sim.residency) {
@@ -415,7 +448,7 @@ fn hunt(seed: u64) -> Result<World, String> {
                         anchor(placed.goal).to(&anchor(from))
                     });
                     kept.whys.push(format!(
-                        "why seed={seed} tick={tick} mob={id} missed={} of={} stopped={} off={dx:.1},{dy:.1},{dz:.1} from_here={} to_goal={} rise={:?} drop={:?} goal={:?} from={from:?}",
+                        "why seed={seed} tick={tick} mob={id} missed={} of={} stopped={} off={dx:.1},{dy:.1},{dz:.1} from_here={} to_goal={} rise={:?} drop={:?} {} goal={:?} from={from:?}",
                         placed.missed.len(),
                         placed.missed.len() + placed.costs.len(),
                         placed.stopped,
@@ -423,6 +456,7 @@ fn hunt(seed: u64) -> Result<World, String> {
                         why.to_goal,
                         why.rise,
                         why.drop,
+                        why.shown,
                         placed.goal,
                     ));
                 }
@@ -454,6 +488,13 @@ fn hunt(seed: u64) -> Result<World, String> {
             kept.headed += u64::from(headed);
             kept.reached += u64::from(in_reach);
             kept.by_hundred[usize::try_from((tick - 1) / 100).expect("a hundred")] += u64::from(headed || in_reach);
+            if headed || in_reach {
+                let since = pending[usize::from(hunter.id)].take();
+                kept.waits.extend(since.map(|since| u64::from(tick) - since));
+                if since.is_some_and(|since| u64::from(tick) - since > REMEMBERS) {
+                    kept.let_down.insert(hunter.id);
+                }
+            }
             if headed || in_reach || !hunting {
                 if spell[n] > 0 {
                     kept.spells.push(spell[n]);
@@ -466,6 +507,19 @@ fn hunt(seed: u64) -> Result<World, String> {
                 fit[n] = fit[n] || sought(&arena, hunter);
             }
         }
+        kept.goals.push(routes.goals_alive());
+        if u64::from(tick) == REMEMBERS {
+            let late: Vec<(usize, MorkPosition)> = hunters
+                .iter()
+                .zip(&first)
+                .filter(|&(_, &first)| first > REMEMBERS)
+                .map(|(hunter, _)| usize::from(hunter.id))
+                .map(|id| (id, stood[id]))
+                .collect();
+            for way in routes.have_a_way(&mut ways, &arena.sim.residency, &late) {
+                kept.late[way.map_or(2, |way| usize::from(!way))] += 1;
+            }
+        }
         if tick == SIGHT_WITHIN_TICKS && fit.contains(&false) {
             let missed = fit.iter().filter(|&&fit| !fit).count();
             return Err(format!("{missed} hunters do not see a player and ask for a heading in time"));
@@ -474,7 +528,19 @@ fn hunt(seed: u64) -> Result<World, String> {
             .map_err(|why| format!("tick {tick}: {why}"))?;
     }
     let built = arena.stats().nav.builds_completed;
-    assert_eq!(u64::try_from(fields).expect("a count"), built, "seed {seed}: every field placed was read");
+    let read = u64::try_from(fields).expect("a count");
+    // A tick that goes on to the next build can fill a slot twice, and only the last is there to read.
+    let carries = crate::nav::proto::SWITCHES.carry && read <= built;
+    assert!(read == built || carries, "seed {seed}: every field placed was read");
+    kept.waiting = pending.iter().filter(|since| since.is_some()).count();
+    for (id, _) in pending
+        .iter()
+        .enumerate()
+        .filter(|(_, since)| since.is_some_and(|since| u64::from(HUNT_TICKS) - since > REMEMBERS))
+    {
+        kept.let_down.insert(u16::try_from(id).expect("an actor's id"));
+    }
+    kept.evicted = arena.stats().nav.routes_released_by_saturation;
     kept.first.clone_from(&first);
     kept.spells.extend(spell.into_iter().filter(|&ticks| ticks > 0));
     let routes = arena.sim.navigation.as_mut().expect("navigation");
@@ -631,6 +697,69 @@ fn print_kept(worlds: &[World]) {
             }
         }
         println!("kept bound {percent}% least {least}: loses {lost} of {} found, in {from} fields", costs.len());
+    }
+    let late = |at: usize| kept.iter().map(|kept| kept.late[at]).sum::<usize>();
+    let hunters = worlds.len() * HUNTERS;
+    let served: Vec<f64> = kept
+        .iter()
+        .map(|kept| (HUNTERS - kept.late.iter().sum::<usize>()) as f64 / (HUNTERS - kept.late[1]) as f64)
+        .collect();
+    let (mean, error) = mean_and_error(&served);
+    println!(
+        "kept late at {REMEMBERS}: of {hunters} hunters {} with a way, {} without, {} with no goal; of those with a way or a heading, headed {mean:.3} less 2 errors {:.3}, worst {:.3}",
+        late(0),
+        late(1),
+        late(2),
+        mean - 2.0 * error,
+        served.iter().copied().fold(1.0, f64::min),
+    );
+    let mut goals: Vec<f64> = kept.iter().flat_map(|kept| kept.goals.iter().map(|&goals| goals as f64)).collect();
+    goals.sort_by(f64::total_cmp);
+    println!(
+        "kept goals alive median {} p90 {} most {}; routes evicted {}; builds {}",
+        percentile(&goals, 0.5),
+        percentile(&goals, 0.9),
+        percentile(&goals, 1.0),
+        kept.iter().map(|kept| kept.evicted).sum::<u64>(),
+        builds.len(),
+    );
+    if asked("P_LOST").is_some() {
+        let mut waits: Vec<f64> =
+            kept.iter().flat_map(|kept| kept.waits.iter().map(|&ticks| ticks as f64)).collect();
+        waits.sort_by(f64::total_cmp);
+        if !waits.is_empty() {
+            println!(
+                "kept detours wait median {} p90 {} most {}, {} over {REMEMBERS} of {}; still waiting at the end {}; hunters let down {}",
+                percentile(&waits, 0.5),
+                percentile(&waits, 0.9),
+                percentile(&waits, 1.0),
+                waits.iter().filter(|&&ticks| ticks > REMEMBERS as f64).count(),
+                waits.len(),
+                kept.iter().map(|kept| kept.waiting).sum::<usize>(),
+                kept.iter().map(|kept| kept.let_down.len()).sum::<usize>(),
+            );
+        }
+        let (cells, toward) =
+            kept.iter().fold((0, 0), |sum, kept| (sum.0 + kept.settled.0, sum.1 + kept.settled.1));
+        println!("kept toward: {toward} of {cells} cells settled, {:.3}", toward as f64 / cells as f64);
+        let followers = kept.iter().map(|kept| kept.stopped_followers).sum::<usize>();
+        let detours: Vec<_> = kept.iter().flat_map(|kept| kept.detours.iter()).collect();
+        let hunters: usize = kept
+            .iter()
+            .map(|kept| kept.detours.iter().map(|detour| detour.0).collect::<std::collections::BTreeSet<_>>().len())
+            .sum();
+        let past = |percent: u32| detours.iter().filter(|(_, cost, far)| *cost > far + far * percent / 100).count();
+        println!(
+            "kept detours: {} of {followers} followers of stopped fields, {:.4}; {hunters} hunters of {}, in {} worlds; past the farthest by 50/100/200%: {} {} {}; fields with none found {}",
+            detours.len(),
+            detours.len() as f64 / followers as f64,
+            worlds.len() * HUNTERS,
+            kept.iter().filter(|kept| !kept.detours.is_empty()).count(),
+            past(50),
+            past(100),
+            past(200),
+            detours.iter().filter(|detour| detour.2 == 0).count(),
+        );
     }
     for why in kept.iter().flat_map(|kept| kept.whys.iter()) {
         println!("{why}");
