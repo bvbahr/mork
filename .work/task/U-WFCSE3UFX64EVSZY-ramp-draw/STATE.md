@@ -44,6 +44,7 @@ Out:
 ## Evidence
 - 2026-12-22 the count in DESIGN.md: a throwaway test over three generated places at both views, never committed. Runs of 5 against today: quads -2.8 to -3.9 %, listed runs -0.7 to +2.2 %. Counted again after the review, with each slope drawn by the chunk that holds it. Counts only; nothing was timed
 - Commit 1, the quad's new layout: an ordinary quad's decoded vertices keep the digest taken before the layout moved. On the reference machine at the measured view, commit 27740562bf against main's 6ea2727f79: GPU frame p99 6.66 to 6.72 ms on both (14 allowed), terrain p99 4.35 to 4.41 against 4.29 to 4.35 ms (7 allowed).
+- Commits 3 and 4, the interior's light and the sloped forms: astra's code review said MERGE after one fix round. At 9b37d007 terrain cost 5 % more on the reference machine with no slope drawn (mean 3795 us against 3604 and 3620), so they were held back. b8aa2095: 3600 and 3585 us in two runs, against a bound of 3656 set before the work, p99 4352..4415 (7000 allowed). astra's review of that fix: MERGE, with one low for the tests, put into commit 6's order
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

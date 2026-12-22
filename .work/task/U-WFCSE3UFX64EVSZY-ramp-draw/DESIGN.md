@@ -28,13 +28,13 @@ A slope's four rises need 28 bits. They fit because two things the quad says tod
 | | 6-12 | reserved for stair pieces: B-M2JZ2DIJE4SPQOWB's seven bits |
 | | 13-27 | free |
 
-**The field is a tagged union, and is read only as one.** Ordinary rises set the bit that is a ladder's tag elsewhere. So the core reads the field through one answer that is a face, a ladder or a slope, and the shader takes level and ladder bits only where `SLOPED` is clear. `is_ladder`, `paged` and `page_header` go through it.
+**The field is a tagged union, and is read only as one.** Ordinary rises set the bit that is a ladder's tag elsewhere. So the core reads the field through one answer that is a face, a ladder or a slope, and the shader drops the level inside its one branch on `SLOPED`. Its ladders' pipeline reads no slope at all, since no page of ladders holds one, which `page_header` asserts. `is_ladder`, `paged` and `page_header` go through it.
 
 **What navigation reserved.** The slice flow gave its claim up to stair blocks. A quad is sloped or a stair piece, never both, so a top whose edge a stair splits must stay square. The model gives that if it takes a stair's neighbours as hard ground.
 
 **The page header does not change.** Only what sets a facing's bit does (The culler).
 
-**No varying is added.** The flat `v_block` holds the block in bits 0-15 and the level in 16-17, always masked. For a slope it also says whether the triangle is an interior (Light) and the parity of its voxel along each axis. The ladders' bits stay at 24-27. The strip's two triangles end on different vertices, so each has flat bits of its own.
+**No varying is added.** The flat `v_block` holds the block in bits 0-15 and the level in 16-17, always masked. For a slope it also says whether the triangle is an interior (Light) and the parity of its voxel along each axis. The ladders' bits stay at 24-27. The flat `v_face` holds an interior's shade in the bits above its facing (Shading), so a reader of either masks. The strip's two triangles end on different vertices, so each has flat bits of its own.
 
 ### Two shapes are sloped
 
@@ -87,13 +87,13 @@ Runs of 1, 3 and 15 give the same within 0.6 points. For seed 5 at the shipped v
 | sides left out | -142,836 |
 | risers inside a chunk, at chunk sides | +71,409, +18,787 |
 
-**Slopes cost no slots.** The sides they hide pay for the risers. The listed runs do not fall with the quads because a run that holds a slope is also listed for the ways it tilts. What is left is arithmetic in a vertex stage whose cost is nearly all in being run at all, and the fragment work on sloped pixels. The reference machine judges both.
+**Slopes cost no slots.** The sides they hide pay for the risers. The listed runs do not fall with the quads because a run that holds a slope is also listed for the ways it tilts. What is left is arithmetic in the vertex stage, which every quad pays for, sloped or not, and the fragment work on sloped pixels. The reference machine judges both: the first cost 5 % of the terrain until the slope's part stood in one branch.
 
 ## Shading
 
-- **The normal, now.** An interior takes its triangle's own normal from the derivatives of `v_seen`. Content's shade by facing becomes the sum over the axes of the normal's square times that side's factor. Every other pixel keeps today's factor exactly. Without this a hillside would have one flat colour and its shape would not show.
+- **The normal, now.** An interior takes its triangle's own normal, from its rises and in the vertex stage, which hands on the finished shade. Derivatives in the fragment stage would do, but are inexact at a triangle's edge. Content's shade by facing becomes the sum over the axes of the normal's square times that side's factor. Every other pixel keeps today's factor exactly. Without this a hillside would have one flat colour and its shape would not show.
 - **The normal, later.** The look study shades by a slope smoothed over the columns around, which no triangle gives. That is a corner's own value, and takes **a fourth word**, a byte a corner. The first three words keep their bits. The quad's stride, the page's bytes, the storage limit and every upload change: a third more, 11.3 MB in the session block and again on the GPU at the shipped view's 44,248 pages. It costs no slots, and nothing reads it now.
-- **What a scalar can carry of it.** The vertex stage would fold the shade into the scalar the occlusion rides in, as a vector across the stage costs about 0.5 ms (L-Q3SNOLQFDSZW5XB5). The normal is gone after that. One more scalar, the steepness, still lets a fragment pick turf or earth by a threshold. A choice by direction, as moss on the north side, or a texture laid by the smoothed normal, would need the vector, the triangle's own normal, or to be made at the corners.
+- **What a scalar can carry of it.** Today's shade is one for the triangle, so flat bits carry it. A smoothed one varies, and the vertex stage would fold the shade into the scalar the occlusion rides in, as a vector across the stage costs about 0.5 ms (L-Q3SNOLQFDSZW5XB5). The normal is gone after that. One more scalar, the steepness, still lets a fragment pick turf or earth by a threshold. A choice by direction, as moss on the north side, or a texture laid by the smoothed normal, would need the vector, the triangle's own normal, or to be made at the corners.
 - **Corner shade.** Occlusion is what stands over the surface where the corner is. A corner lifted the whole way takes that of the layer above, where the raised block beside it is floor and no wall, unless the voxel over its cell there is shut; any other corner takes today's.
 - **Material, now.** The block names the pair, turf and earth, and the triangle's own steepness picks between them. No bit is spent.
 
@@ -208,7 +208,7 @@ Each commit builds and passes. Commits 1, 3 and 4 need nothing of step 2 (task/r
 3. The interior's light: beams, carried light and the check, with the flat bits.
 4. The sloped forms: `Quad`'s top and riser, the vertex stage's lift, turn and collapse, the normal's shade, `page_header`'s facings. Tested on quads made by hand.
 5. *After step 2 merges:* the mesh job's `Ground` over its slots, the cap, the model's answer by corner, the let-go rule, and the unknown-ground tests.
-6. The mesher draws tops, risers and hidden sides; the crack, seam and light tests; `NORMAL_RING`.
+6. The mesher draws tops, risers and hidden sides; the crack, seam and light tests; `NORMAL_RING`. First, in a commit of its own, `mesh.rs`'s tests move to a file of their own; the test of the shader's text then also holds the mask on `v_face` where carried light takes its axis, without which an interior would read outside its vectors, and the shade's test works out the factors by facing on its own.
 7. The evidence: `scenarios` against main with shipped content, one run on sloped ground, and the clear-pixel count of task/terrain-pinholes at the level borders, sloped against square.
 
 **The gate stays one constant.** While `RAMPS_OPEN` is false the replica gives every mesh job a cap of 0, so marks slope no more than content does. Fixtures give the mesher a cap themselves. There is no cargo feature: a release could be built with it.
