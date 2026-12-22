@@ -1,29 +1,28 @@
 ---
 phase: execute
-awaiting: owner
-awaiting_since: 2026-12-22
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
   - claude
 created: 2026-12-15
 success_criteria:
-  - The light job publishes each carried light's corner levels and the actor shader reads four values a light; merge and never-darker tests pass
-  - Walkers (seven carriers) terrain p99 on the reference machine measured against main, interleaved, with session-block and GPU byte costs
-  - Slab-edge spill shot for the owner before any merge
+  - The light job packs each carried light's levels, 4 bits each in blocks of 2x2x2 voxels, and the shader reads four words a light where it reads nine; the shown levels are the ones shown today, exactly, held by a test over generated scenes on both the core's and the shader's side
+  - The merge and never-darker tests pass, and shots of the roof edge by night differ in no pixel from before
+  - Walkers (seven carriers) and the eight players' scene, runs taken in turn with main on the reference machine under a rule fixed first, show what terrain's p99 gains; the bytes a light, of the session block and on the GPU, are stated
 ---
 
 # task/corner-grid
 
 ## Purpose
-Spike the corner grid of carried light: four reads a light, to win back terrain's margin with many carriers
+Draw carried light with four reads a light and exactly today's look, to win back terrain's margin with many carriers
 
 ## Scope
-In: TODO
-Out: TODO
+In: the levels' packing in the light job, the terrain's and the actors' shaders, their agreement tests, the measurement.
+Out: any change of the look; the corner grid at 070b8d67, which the owner turned down and which is not built on.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The look is ruled: the same levels, no brighter or wider fold (the owner, 2026-12-22).
+- A probe checked 646,866 patches of this packing, all exact, in about 17,390 bytes a light: packing-probe.patch in drive-calls/2026-12-22-light-round-corners of the shelf, against core/src/world/mesh/tests.rs.
 
 ### Origin
 Promoted from backlog: B-FTZBBZF4TODASCPB A corner grid of carried light, four reads a light, for when a judged scene has many carriers
@@ -39,14 +38,13 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
-Hold: the owner's look at the dim fold under a roof edge, and whether the faster light is parked (drive-calls/2026-12-22-light-round-corners of the shelf)
-
-On accept and park (both recommended): a backlog item for the packed levels with the shelf's packing-probe.patch, a decision on light round corners, then scrap; branch task/corner-grid (070b8d67) goes with it.
+Queued for a free slot: a plan from the probe, then a coder on a new branch off main. The old worktree and task/corner-grid are not built on.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The fold (2026-12-22, main 1b228539 against 070b8d67, a level 8 glowstick over the building's wall, no straight ray to any point on it): both have one. One voxel in from the rim main gives 2.99, 2.5, 2, 1, 0 at 0, 0.5, 1, 2 and 3 voxels below the edge, the grid 3.98, 3.0, then the same. The grid adds 14 to 22 % of the light on the wall, and a green light shows over moonlight only above about 3.3, so the owner saw the grid's and not main's. In 47 generated scenes 34 % of the faces main lights had no straight ray from the light at five points tested.
 - The need: walkers' terrain p99 on the reference machine was 6.21 to 6.85 ms on main and 4.80 to 4.99 with the grid (2026-12-15 and 16), against 7; frame-players 5.38 on 2026-12-22. No walkers run since the slopes. Another form, levels packed 4 bits each in 2x2x2 blocks, gives main's nine levels from 4 reads (646,866 patches checked, all exact) in about 17,390 bytes a light against 28,276; its speed is not measured.
+- The owner (sheet light-round-corners, 2026-12-22): light-round-corners = accept, faster-light = build, so the packed form is built now, against the recommendation to park it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

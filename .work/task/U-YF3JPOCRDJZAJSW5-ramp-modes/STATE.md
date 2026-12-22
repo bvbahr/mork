@@ -10,8 +10,6 @@ success_criteria:
   - A chunk without modes costs nothing on the wire and in the save, and every capacity is declared and counted in the permanent block
   - Dig and place write off, an explicit mode is kept as written, and round trips through save, codec, hash, rejoin and a refused predicted edit are tested
   - Play with shipped content is unchanged, and scenarios and scenario-world on the reference machine stay within the standing budgets
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/ramp-modes
@@ -30,9 +28,7 @@ Out: the player tool and its request (PLAN step 7), any read of slopes by drawin
 - Generated chunks keep their hashes: a worldgen pin that moves is a defect of this task
 
 ## Next
-Hold: desk-tick/desk-tick-2.ask.json on the shelf: what a tick full of admin edits may take, now that three runs came to 13.06, 13.06 and 13.18 ms against 13
-
-Merged. Open: whether a tick full of the desk's edits may be over its budget, or takes fewer edits (B-VVVVT2UG6OOZKN7A), is the owner's, and the last criterion waits on it. New worlds are needed: older saves and older builds are refused.
+Task/desk-tick (08b07268): main in, the content's 24 becomes 22, three measured runs on the reference machine, review, CI, counted merge. Then close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -46,6 +42,7 @@ Merged. Open: whether a tick full of the desk's edits may be over its budget, or
 - Gates on 6d5b4044 with main merged in: check, analysis and test pass, the suite 124 s of its 151 (not judged)
 - Reference machine, a0f60f12 (runs 20261222T011932Z-scenarios and 20261222T014125Z-scenario-world) against three stored runs of main (20261218T063854Z, 20261218T071131Z, 20261219T033241Z, all scenario-world): frame level with main (GPU p99 6592..6655 us, terrain p99 4352..4395). The horde's tick figures (`hunt*`, `r128.*`, `run.*`) are in main's spread or at most 5 % over it. The desk's are not: 340 and 346 us an edit against 174 to 181, a full tick 8177 and 8311 us against 4194 to 4357, p95 12159 and 12543 against 5439 to 5759, over the 8 ms budget. The horde's ticks are over it on main too (B-IZCKTFB64LTVZQRD)
 - The desk's figure is not this change's cost: 92 of the 288 blocks the scenario places are rock on rock, which main skips and a mark off makes real edits. Timed apart, a real edit that generates its chunk costs 2.3 % more than on main, with ground in the chunk (88.1 to 91.6 us) and without (42.3 to 43.6): the median of 100 pairs of runs on one core of the build host, judged against 5 %, set beforehand. What main's figure hides is B-VVVVT2UG6OOZKN7A
+- The owner (sheet desk-tick-2, 2026-12-22): admin-edit-limit = fewer: 13 ms stays and the desk takes 22 edits a tick instead of 24.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

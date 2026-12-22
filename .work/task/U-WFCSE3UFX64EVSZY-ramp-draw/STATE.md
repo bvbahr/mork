@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-QK36SQWLGL4C4XC2
 owner:
   - BR
@@ -38,7 +38,7 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-All commits of DESIGN.md's order are on main. On accept: harvest and close, with task/ramp-draw-open and the worktrees.
+Nothing: delivered.
 
 ## Evidence
 - 2026-12-22 the count in DESIGN.md: a throwaway test over three generated places at both views, never committed. Runs of 5 against today: quads -2.8 to -3.9 %, listed runs -0.7 to +2.2 %. Counted again after the review, with each slope drawn by the chunk that holds it. Counts only; nothing was timed
@@ -83,23 +83,23 @@ All commits of DESIGN.md's order are on main. On accept: harvest and close, with
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a slope's four corner rises are packed in the terrain's three-word quad, which drops its size and wide corner to hold them; a buffer a chunk and a finer split lost (DESIGN.md)
-- [ ] decision: a slope's lifted edge is closed by a riser quad of its own, drawn at every chunk side whatever the neighbour is meshed as, and no side face is stretched, so meshes of one snapshot have no T-junction
-- [ ] decision: a slope is drawn by the chunk that holds the air voxel it lies in, not by its ground's, so every chunk draws only inside its own volume: no mesh needs a neighbour's level, and no box or bound grows
-- [ ] decision: an interior of a slope is lit from the point itself in the voxel it lies in, a face on the lattice from the voxel in front; the vertex stage tells them apart in the triangle's flat bits
-- [ ] decision: ground that is not held keeps down the corners that need it, for every cell at the corner, where movement answers `Unknown`
-- [ ] decision: the server's longest run bounds the runs content names as well as the marks, where a client derives a slope, so what it draws cannot reach past what a job holds
-- [ ] learning: easing one-block rises costs the terrain no quads, as the sides the slopes hide outnumber the risers they add (-3 to -4 % on generated ground)
-- [ ] learning: a sloped top can be seen from under its chunk's floor, so a run's facing mask needs the sides it tilts toward, not +y alone
-- [ ] learning: a quad whose form is a slope's top counts as sloped even with all four rises at 0, so "does this chunk hold a slope" has to be asked of the rises
-- [ ] learning: a call per face in the mesher's inner loop showed as about 3 % of the whole mesh job, though it did nothing where no slope was
-- [ ] backlog: one derivation window shared between a chunk's cells, if meshing marked ground shows in play once content bears ramps: 1.6 to 1.75 times a flat job at a run of 5
-- [ ] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
-- [ ] backlog: content refuses a cube that is opaque and can be entered, as every face of the ground beside it is left out and an eye inside it looks through the world
-- [ ] backlog: B-M2JZ2DIJE4SPQOWB's draft names the old bit places; its seven bits are now the field's 6 to 12, and a cell beside a stair must stay square
-- [ ] backlog: which of a block's turf and earth a slope's top shows by its steepness is in DESIGN.md but in no commit of its order; it belongs with the look's materials
-- [ ] backlog: `beam` in the light check asks the sim 1/256 of a voxel out for a triangle on the lattice, and from the point itself inside a slope; the Agreements row names neither
-- [ ] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
-- [ ] backlog: a frame-eyes run ended without `connect-to-near-meshed` though the join ended (`client/src/visit.c` reports it only if a pump sees every near chunk meshed at once): find out why, as it costs a run
-- [ ] learning: two runs of a frame scenario cannot show a 5 % rise in a p99; builds run in turn, three each, under a rule fixed first, could
-- [ ] learning: one build's gpu-terrain p99 in frame-eyes spreads about 1 ms over five runs, so a cause picked from three runs a side may not be one
+- [x] decision: a slope's four corner rises are packed in the terrain's three-word quad, which drops its size and wide corner to hold them; a buffer a chunk and a finer split lost (DESIGN.md)
+- [x] decision: a slope's lifted edge is closed by a riser quad of its own, drawn at every chunk side whatever the neighbour is meshed as, and no side face is stretched, so meshes of one snapshot have no T-junction
+- [x] decision: a slope is drawn by the chunk that holds the air voxel it lies in, not by its ground's, so every chunk draws only inside its own volume: no mesh needs a neighbour's level, and no box or bound grows
+- [x] decision: an interior of a slope is lit from the point itself in the voxel it lies in, a face on the lattice from the voxel in front; the vertex stage tells them apart in the triangle's flat bits
+- [x] decision: ground that is not held keeps down the corners that need it, for every cell at the corner, where movement answers `Unknown`
+- [x] decision: the server's longest run bounds the runs content names as well as the marks, where a client derives a slope, so what it draws cannot reach past what a job holds
+- [x] learning: easing one-block rises costs the terrain no quads, as the sides the slopes hide outnumber the risers they add (-3 to -4 % on generated ground)
+- [x] learning: a sloped top can be seen from under its chunk's floor, so a run's facing mask needs the sides it tilts toward, not +y alone
+- [x] learning: a quad whose form is a slope's top counts as sloped even with all four rises at 0, so "does this chunk hold a slope" has to be asked of the rises
+- [x] learning: a call per face in the mesher's inner loop showed as about 3 % of the whole mesh job, though it did nothing where no slope was
+- [x] backlog: one derivation window shared between a chunk's cells, if meshing marked ground shows in play once content bears ramps: 1.6 to 1.75 times a flat job at a run of 5
+- [x] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
+- [x] backlog: content refuses a cube that is opaque and can be entered, as every face of the ground beside it is left out and an eye inside it looks through the world
+- [x] backlog: B-M2JZ2DIJE4SPQOWB's draft names the old bit places; its seven bits are now the field's 6 to 12, and a cell beside a stair must stay square
+- [x] backlog: which of a block's turf and earth a slope's top shows by its steepness is in DESIGN.md but in no commit of its order; it belongs with the look's materials
+- [x] backlog: `beam` in the light check asks the sim 1/256 of a voxel out for a triangle on the lattice, and from the point itself inside a slope; the Agreements row names neither
+- [x] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
+- [x] backlog: a frame-eyes run ended without `connect-to-near-meshed` though the join ended (`client/src/visit.c` reports it only if a pump sees every near chunk meshed at once): find out why, as it costs a run
+- [x] learning: two runs of a frame scenario cannot show a 5 % rise in a p99; builds run in turn, three each, under a rule fixed first, could
+- [x] learning: one build's gpu-terrain p99 in frame-eyes spreads about 1 ms over five runs, so a cause picked from three runs a side may not be one
