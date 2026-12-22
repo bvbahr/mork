@@ -7,9 +7,7 @@ owner:
 created: 2026-12-22
 success_criteria:
   - 'The world scenario measures an edit burst denser than the harness dig''s, apart from the steady figures: the server''s own tool at its cap and eight players building, each checked to have done its share.'
-  - The busiest player's rate in that burst is within 500 kbit/s, judged as the owner answers, by the fix they choose.
-awaiting: owner
-awaiting_since: 2026-12-22
+  - The busiest player's rate in that burst is within 500 kbit/s on average over the burst, by both steps of the fix; beside a horde far zombies give way, and only the server's own tool there may reach about 530 (the owner, 2026-12-22).
 ---
 
 # task/edit-burst
@@ -29,12 +27,11 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Hold: the owner's answers on fix-plan, beside-horde and how-judged, drive-calls/2026-12-22-edit-bursts of the shelf
-
-On the owner's answers: step 0 brings the burst's measurement over, with the stop guard first, then the steps they chose.
+Step 0 brings the burst's measurement over from task/link-budgets, the stop guard first; then step 1, step 2 and the zombies' yielding, by the design on the shelf.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The owner, 2026-12-22 (sheet edit-bursts): fix-plan = both-steps, beside-horde = zombies-yield, how-judged = average, with peaks and repairs reported beside it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

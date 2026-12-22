@@ -45,12 +45,11 @@ The owner (2026-12-17, laptop playtest at 192 m by 128 m) wants to feel out the 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Being built on task/view-settings.
+Main into task/view-settings (57b5aac0), CI, counted merge. Then the owner tries the pane (criterion 5).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The owner, 2026-12-22 (sheet view-and-gates): suite-time-gate = defer, so it merges and is owed a timed suite run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
