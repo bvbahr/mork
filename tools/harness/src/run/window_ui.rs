@@ -28,7 +28,26 @@ const VISIT_TICKS: u64 = 10;
 /// Scripted `--ui-clicks` for each joining scenario; shared between the client arguments and
 /// `Guards::derive` so a scenario's clicks and its attempt count cannot disagree.
 const DECLINED_CLICKS: &str = "trust,retry,quit";
-const TRUSTED_CLICKS: &str = "leave,retry,trust,key:devtools,key:F,key:F,key:N,key:N,key:devtools";
+/// The pane's runs see from the player's eyes, looking down at the ground about them, so that their shots show the
+/// world the choices change behind the pane.
+const LOOK_DOWN: &str = "-0.15";
+/// After the devtools' keys, the view settings pane: Tab to the nearer view distance, then to a finer coarse step and
+/// the nearest fog, each pressed with Space, and close it.
+const TRUSTED_CLICKS: &str = "leave,retry,trust,key:devtools,key:F,key:F,key:N,key:N,key:devtools,\
+     key:view,key:tab,key:space,key:tab,key:tab,key:space,key:tab,key:tab,key:tab,key:space,key:view";
+/// The restart on the same player folder, walking forward from the start: fly, look at the pane, take the default view
+/// distance, stand and close it, so that the client rejoins; then look at the pane again. Standing waits, so that the
+/// player is well away from where they were put first; the close waits for them to have stopped, so that where they
+/// leave is where the server has them; and the pane's next opening waits, so that the rejoined world has come in before
+/// the pane is over it.
+const RESTART_CLICKS: &str = "key:devtools,key:F,key:devtools,key:view,key:tab,key:tab,key:space,stand@60,\
+     key:view@120,key:view@60,key:escape";
+/// The least the restarted player has walked, in metres, when they rejoin.
+const RESTART_WALKED_METRES: f64 = 2.0;
+/// The most they go on, in metres, from standing to leaving: a flyer glides on to a stop.
+const RESTART_STOPPING_METRES: f64 = 2.0;
+/// The restart's joins of the server: the first, and the rejoin's leave and join.
+const RESTART_WAITS: u32 = 3;
 const CHANGED_CLICKS: &str = "quit";
 const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
 const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
@@ -45,6 +64,7 @@ struct Guards {
     declined_client: Duration,
     declined_server: Duration,
     trusted_client: Duration,
+    restart_client: Duration,
     trusted_server: Duration,
     short_memory_client: Duration,
     refused_store_client: Duration,
@@ -74,7 +94,11 @@ impl Guards {
         let trusted_stay = ticks_span(VISIT_TICKS, base_server.tick_hz);
         let trusted_span = visit_span(trusted_attempts, svd_client.visit_timeout, trusted_stay);
         let trusted_client = client_guard(trusted_attempts, svd_client.visit_timeout, trusted_stay);
-        // The trusted server serves the short and the refused joins after the trusted one.
+        // The restart's held keys are held at the slowest refresh.
+        let restart_stay = trusted_stay.saturating_add(ticks_span(held_frames(RESTART_CLICKS), SLOWEST_UI_REFRESH_HZ));
+        let restart_span = visit_span(RESTART_WAITS, svd_client.visit_timeout, restart_stay);
+        let restart_client = client_guard(RESTART_WAITS, svd_client.visit_timeout, restart_stay);
+        // The trusted server serves the restart, the short and the refused joins after the trusted one.
         let short_attempts = visit_attempts(SHORT_MEMORY_CLICKS);
         let short_span = visit_span(short_attempts, svd_client.visit_timeout, trusted_stay);
         let short_memory_client = client_guard(short_attempts, svd_client.visit_timeout, trusted_stay);
@@ -82,7 +106,8 @@ impl Guards {
         let refused_held = ticks_span(REFUSED_STORE_HOLD_FRAMES * 2, SLOWEST_UI_REFRESH_HZ);
         let refused_span = visit_span(refused_attempts, svd_client.visit_timeout, refused_held);
         let refused_store_client = client_guard(refused_attempts, svd_client.visit_timeout, refused_held);
-        let trusted_server = server_guard(&[trusted_span, short_span, refused_span], base_server.idle_timeout);
+        let trusted_server =
+            server_guard(&[trusted_span, restart_span, short_span, refused_span], base_server.idle_timeout);
 
         let changed_attempts = visit_attempts(CHANGED_CLICKS);
         let changed_span = visit_span(changed_attempts, base_client.visit_timeout, Duration::ZERO);
@@ -109,6 +134,7 @@ impl Guards {
             declined_client,
             declined_server,
             trusted_client,
+            restart_client,
             trusted_server,
             short_memory_client,
             refused_store_client,
@@ -164,6 +190,110 @@ fn check_report(log: &str, slots: u64) -> Result<(), String> {
     }
 }
 
+/// The trusted visit's pane took a nearer view distance, another coarse step and another fog, within the session it
+/// held, so it was kept and no rejoin happened.
+fn check_pane_choices(log: &str) -> Result<(), String> {
+    let chosen: Vec<&str> = log.lines().filter(|line| line.starts_with("view settings: chose ")).collect();
+    let expected = [
+        "view settings: chose distance offer 1",
+        "view settings: chose coarse offer 1",
+        "view settings: chose fog offer 1",
+    ];
+    if chosen != expected {
+        return Err(format!("the pane's keys did not choose as pressed: {}", chosen.join(";")));
+    }
+    if !log.lines().any(|line| line.starts_with("view settings: kept in ")) {
+        return Err("closing the pane did not keep the choice".into());
+    }
+    if log.lines().any(|line| line.starts_with("rejoin")) {
+        return Err("a choice within the session's view distance rejoined".into());
+    }
+    Ok(())
+}
+
+/// The restart's log: a join at the kept 8 m, a rejoin at the default 16 m with each session's figures, the walk's
+/// report and a profile written between them, and the player flying again where they left.
+fn check_rejoin(log: &str, slots: u64) -> Result<(), String> {
+    let held: Vec<(u64, &str)> = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("holding a session of "))
+        .filter_map(|rest| rest.split_once(" bytes").and_then(|(bytes, rest)| Some((bytes.parse().ok()?, rest))))
+        .collect();
+    let [(first, kept), (second, longer)] = held[..] else {
+        return Err(format!("the client held {} sessions, not two", held.len()));
+    };
+    if !kept.contains(": 8 m each way")
+        || !kept.contains("coarser from 3 m and 5 m")
+        || !kept.contains("fog from 4 m to 8 m")
+    {
+        return Err(format!("the restart did not join with the kept view distance, coarse steps and fog:{kept}"));
+    }
+    if !longer.contains(": 16 m each way") || !longer.contains("coarser from 6 m and 10 m") || second <= first {
+        return Err(format!("the rejoin's session is not the longer one's: {second} bytes after {first}:{longer}"));
+    }
+    let (before, after) = log
+        .split_once("\nrejoining the server for the view distance\n")
+        .ok_or("closing the pane on a longer view distance did not rejoin")?;
+    check_report(before, slots)?;
+    check_report(after, slots)?;
+    let ends = |prefix: &str| {
+        let line = log.lines().find_map(|line| line.strip_prefix(prefix))?;
+        let place: Vec<f64> = line.split(' ').filter_map(|metres| metres.parse().ok()).collect();
+        <[f64; 3]>::try_from(place).ok()
+    };
+    let started = ends("player: first placed at ").ok_or("the client did not say where it was first placed")?;
+    let left = ends("rejoin: left at ").ok_or("the client did not say where it left")?;
+    let placed = ends("rejoin: placed at ").ok_or("the client did not say where it was placed")?;
+    let stood = ends("player: stood at ").ok_or("the client did not say where it stood")?;
+    let went_on = (left[0] - stood[0]).hypot(left[2] - stood[2]);
+    if went_on > RESTART_STOPPING_METRES {
+        return Err(format!("the player went on {went_on:.2} m from standing at {stood:?} to leaving at {left:?}"));
+    }
+    let walked = (left[0] - started[0]).hypot(left[2] - started[2]);
+    if walked < RESTART_WALKED_METRES {
+        return Err(format!("the player walked {walked:.2} m from {started:?} before rejoining at {left:?}"));
+    }
+    // A voxel is half a metre.
+    if left.iter().zip(&placed).any(|(left, placed)| (left - placed).abs() > 0.5) {
+        return Err(format!("the player left at {left:?} and was placed at {placed:?}"));
+    }
+    let count = |text: &str, prefix: &str| text.lines().filter(|line| line.starts_with(prefix)).count();
+    if count(before, "movement: mode fly") != 1 || count(after, "movement: mode fly") != 1 {
+        return Err("the player did not fly before the rejoin and again after it".into());
+    }
+    if count(before, "profile written: ") != 1 || count(before, "walk ") == 0 {
+        return Err("the rejoin did not write the walk's report and a profile".into());
+    }
+    for mark in ["joined", "first-chunk", "playable"] {
+        if count(after, &format!("mark rejoin-to-{mark}: ")) != 1
+            || count(before, &format!("mark connect-to-{mark}: ")) != 1
+        {
+            return Err(format!("the rejoin's time to {mark} is not marked apart from the join's"));
+        }
+    }
+    Ok(())
+}
+
+/// The restart's profiles: the rejoin's, and the quit's counted anew for the view distance it ended at.
+fn check_profiles(folder: &Path) -> Result<(), String> {
+    let unreadable = |error: std::io::Error| format!("{}: {error}", folder.display());
+    let mut texts = Vec::new();
+    for entry in fs::read_dir(folder).map_err(unreadable)? {
+        texts.push(fs::read_to_string(entry.map_err(unreadable)?.path()).map_err(unreadable)?);
+    }
+    let made =
+        |cause: &str| texts.iter().find(|text| text.lines().any(|line| line.strip_prefix("cause ") == Some(cause)));
+    let (Some(rejoin), Some(quit), 2) = (made("rejoin"), made("quit"), texts.len()) else {
+        return Err(format!("the restart wrote {} profiles, not a rejoin's and a quit's", texts.len()));
+    };
+    crate::profile::check_counted_anew(rejoin, quit)
+}
+
+/// The frames `clicks` holds its steps for, the `@FRAMES` they end in summed.
+fn held_frames(clicks: &str) -> u64 {
+    clicks.split(',').filter_map(|step| step.split_once('@')?.1.parse::<u64>().ok()).sum()
+}
+
 fn require_shot(path: &Path, description: &str, log: &str) -> Done {
     if fs::metadata(path).is_ok_and(|meta| meta.len() > 0) { Ok(()) } else { Err(fail(description, log)) }
 }
@@ -199,6 +329,7 @@ struct Context<'a> {
     skewed: PathBuf,
     short_view_distance: PathBuf,
     memory_short: PathBuf,
+    view_choices: PathBuf,
     playtest: PathBuf,
     visit_ticks_arg: String,
     guards: Guards,
@@ -309,18 +440,30 @@ impl Context<'_> {
     /// the keyboard alone, switches flight and then noclip on and off, and closes it. Returns `(address,
     /// trusting_player)` for the changed-key phases.
     fn phase_trusted(&mut self) -> Result<(String, PathBuf), Exit> {
-        let server = self.serve("trusted", 3, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
+        let server = self.serve("trusted", 5, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
         let address = server.address().to_owned();
         let shot_path = self.layout.run_dir.join("window-ui-trusted.png");
         let shot_arg = shot_path.to_string_lossy().into_owned();
+        let eyes_arg = self.layout.run_dir.join("window-ui-trusted-eyes.png").to_string_lossy().into_owned();
         // Software rendering draws the base view distance a few frames a second, so in-world
         // visits use `short-view-distance` (L-BYCWSZLDV5GKW3NJ); `--shot` makes the client quit
         // after the visit (L-YRNJK3TXR3K7JSKU).
         let (log_path, log) = self.run_client(&ClientRun {
             name: "trusted",
-            content: &self.short_view_distance,
+            content: &self.view_choices,
             shots_dir: &self.shots,
-            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", TRUSTED_CLICKS, "--shot", &shot_arg],
+            extra_args: &[
+                "--ticks",
+                &self.visit_ticks_arg,
+                "--ui-clicks",
+                TRUSTED_CLICKS,
+                "--shot",
+                &shot_arg,
+                "--eyes",
+                &eyes_arg,
+                "--pitch",
+                LOOK_DOWN,
+            ],
             address: &address,
             guard: self.guards.trusted_client,
             expected_status: 0,
@@ -373,9 +516,11 @@ impl Context<'_> {
         if !log.lines().any(|line| line.starts_with("ui: devtools panel closed")) {
             return Err(fail("the devtools key did not close the panel", &log));
         }
+        check_pane_choices(&log).map_err(|why| fail(why, &log))?;
         if !read_log(server.log()).lines().any(|line| line == "devtools grant everyone") {
             return Err(fail("the base server did not say it grants its devtools to everyone", &log));
         }
+        self.check_restart(&address, &trusting_player)?;
         self.check_short_memory(&server)?;
         self.check_refused_store(server)?;
         for stage in ["trust", "untrusted"] {
@@ -391,9 +536,55 @@ impl Context<'_> {
         writeln!(self.out, "ok: window UI asked to trust, left, was asked again and trusted")?;
         writeln!(
             self.out,
+            "ok: window UI's view settings pane chose a nearer view, coarse steps and fog, and kept them"
+        )?;
+        writeln!(
+            self.out,
             "ok: window UI's devtools panel opened, switched flight and noclip on and off and closed, by the keyboard alone"
         )?;
         Ok((address, trusting_player))
+    }
+
+    /// The trusting player's next start: their kept choice is the session's from the join on. They fly, take the
+    /// default view distance, which is past that session, and close the pane, so that the client joins again where
+    /// they stood, flying as before.
+    fn check_restart(&mut self, address: &str, trusting_player: &Path) -> Done {
+        let shots = self.shots.join("restart");
+        fs::create_dir_all(&shots)?;
+        let shot_arg = self.layout.run_dir.join("window-ui-restart.png").to_string_lossy().into_owned();
+        let eyes_arg = self.layout.run_dir.join("window-ui-restart-eyes.png").to_string_lossy().into_owned();
+        let player_arg = trusting_player.to_string_lossy().into_owned();
+        let (_, log) = self.run_client(&ClientRun {
+            name: "restart",
+            content: &self.view_choices,
+            shots_dir: &shots,
+            extra_args: &[
+                "--ticks",
+                &self.visit_ticks_arg,
+                "--ui-clicks",
+                RESTART_CLICKS,
+                "--eyes",
+                &eyes_arg,
+                "--pitch",
+                LOOK_DOWN,
+                "--hold",
+                "forward",
+                "--player",
+                &player_arg,
+                "--shot",
+                &shot_arg,
+            ],
+            address,
+            guard: self.guards.restart_client,
+            expected_status: 0,
+        })?;
+        check_rejoin(&log, self.trusted_slots).map_err(|why| fail(why, &log))?;
+        check_profiles(&trusting_player.join("profiles")).map_err(|why| fail(why, &log))?;
+        writeln!(
+            self.out,
+            "ok: window UI restarted with the choice kept and rejoined for a longer view where it stood"
+        )?;
+        Ok(())
     }
 
     /// A client whose budget holds no session of the view distance it asks for joins at a shorter one, and is told
@@ -448,7 +639,7 @@ impl Context<'_> {
             expected_status: 0,
         };
         let (log_path, client) = self.start_client(&spec)?;
-        server.end(Some(Sessions { started: 3, clean: 3, declined: 0, lost: 0 }))?;
+        server.end(Some(Sessions { started: 5, clean: 5, declined: 0, lost: 0 }))?;
         let then = read_log(&log_path);
         if then.lines().any(|line| line.starts_with("ui: clicked quit")) {
             return Err(fail("the server's seat was free only once the player quit", &then));
@@ -752,6 +943,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let short_view_distance = layout.content_dir("short-view-distance").map_err(Exit::fail)?;
     let playtest = layout.content_dir("playtest").map_err(Exit::fail)?;
     let memory_short = layout.content_dir("memory-short").map_err(Exit::fail)?;
+    let view_choices = layout.content_dir("view-choices").map_err(Exit::fail)?;
 
     let base_client = ClientTiming::read(&base).map_err(Exit::fail)?;
     let base_server = ServerTiming::read(&base).map_err(Exit::fail)?;
@@ -769,6 +961,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
         skewed,
         short_view_distance,
         memory_short,
+        view_choices,
         playtest,
         visit_ticks_arg: VISIT_TICKS.to_string(),
         guards,
@@ -806,11 +999,15 @@ mod tests {
 
         // trusted: 2 attempts (join + retry) + 10 ticks at base_server's 20 Hz (500 ms).
         assert_eq!(guards.trusted_client, Duration::from_millis(50_000 + 500) + GUARD_MARGIN);
+        // restart: 3 waits (join, leave, rejoin), the stay, and 3 steps held 240 frames at 30 Hz (8 s).
+        assert_eq!(guards.restart_client, Duration::from_millis(75_000 + 500 + 8_000) + GUARD_MARGIN);
         // refused-store: 1 attempt, both its screens held 300 frames at the slowest refresh, 30 Hz.
         assert_eq!(guards.refused_store_client, Duration::from_secs(25 + 20) + GUARD_MARGIN);
         // memory-notice: 1 attempt, the trusted visit's stay.
         assert_eq!(guards.short_memory_client, Duration::from_millis(25_000 + 500) + GUARD_MARGIN);
-        let visits = Duration::from_millis(50_000 + 500) + Duration::from_millis(25_500) + Duration::from_secs(45);
+        let restart = Duration::from_millis(75_000 + 500 + 8_000);
+        let visits =
+            Duration::from_millis(50_000 + 500) + restart + Duration::from_millis(25_500) + Duration::from_secs(45);
         assert_eq!(guards.trusted_server, visits + Duration::from_secs(10) + GUARD_MARGIN);
 
         // changed server covers changed (1 attempt) + unforgotten (2 attempts: join + forget) +

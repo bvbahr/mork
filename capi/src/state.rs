@@ -24,6 +24,7 @@ use mork_core::content::{
     MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MIN_RENDERED_VIEW_METRES, MorkHabitusTable,
     MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between, within,
 };
+use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{
@@ -49,6 +50,7 @@ use mork_core::session::{
     PAGE_LADDERS, PAGE_QUADS, RUN_QUADS, SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
+use mork_core::view_choice::{KeptView, MorkViewSetting};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
@@ -62,7 +64,7 @@ use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::own::{Frame, Own};
-use crate::plan::{self, MorkSessionLimits, MorkSessionPlan, MorkViewBound, Unplanned};
+use crate::plan::{self, MorkSessionLimits, MorkSessionPlan, MorkViewBound, MorkViewChoices, Unplanned, Verdicts};
 use crate::profile::{self, MorkProfileCause, Profiles, ViewDistanceAndFog};
 use crate::remotes::Easing;
 use crate::settings::MorkText;
@@ -139,12 +141,9 @@ pub struct MorkConfig {
     pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
-    /// The player's view distance in metres, the one in use until a session opens with its plan's; from
-    /// `MorkSettings::view_distance_m`.
-    pub view_distance_m: MorkViewDistanceMetres,
-    /// Where the fog begins, as a share of the view distance in use, which a profile says the run had;
-    /// from `MorkViewSettings::fog_start`.
-    pub fog_start: f32,
+    /// What the player may choose of their view, which init reads their choice in the player's folder against; from
+    /// `MorkSettings::view_offers`.
+    pub view_offers: MorkViewOffers,
     /// The pixels of the render target a check run judges each frame of
     /// (`mork_core_check_light`), whose storage init lays in the process block; 0 for a client that
     /// runs no check.
@@ -178,6 +177,7 @@ impl MorkConfig {
         if self.check_pixels > 0 && !(exponent > 0.0 && exponent.is_finite()) {
             return Err(format!("check_light_exponent {exponent} is not a positive number"));
         }
+        self.view_offers.validate().map_err(|why| format!("view_offers.{why}"))?;
         between(
             "content_cache_entries",
             self.content_cache_entries,
@@ -344,6 +344,8 @@ pub enum MorkResult {
     PlayerKeyExposed = 20,
     /// The player's folder cannot keep a key private (`KeyError::NotPrivate`).
     PlayerFolderNotPrivate = 21,
+    /// The player's choice of view could not be written in their folder: no room, no permission.
+    ViewSettingsUnwritten = 22,
 }
 
 impl From<&KeyError> for MorkResult {
@@ -754,11 +756,19 @@ pub struct MorkView {
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.
     pub session: MorkSessionState,
-    /// The view distance in use: the player's before a session opens (`MorkConfig::view_distance_m`), then the
-    /// session's (`mork_core_session_begin`), kept until the next one opens, as what was last drawn is.
+    /// The view distance in use: the player's choice, no farther on either axis than the session's once one has
+    /// opened, the last one's until the next opens, as what was last drawn is. In metres, and in the chunks the
+    /// replica looks (`mork_core_look_from`).
     pub view_distance_m: MorkViewDistanceMetres,
+    pub view_chunks: MorkViewDistance,
+    /// Where the fog begins, in metres; it ends at the view distance in use on the ground.
+    pub fog_start_m: f32,
+    /// The view distance the session was sized for; zero before any has opened.
+    pub session_view_m: MorkExtent,
     /// What kept the session's view distance under the player's; `Nothing` before a session.
     pub view_bound: MorkViewBound,
+    /// The player's choice of view and what may be chosen.
+    pub choices: MorkViewChoices,
     pub world: MorkWorldStats,
     /// The replica's settle epoch, which every change to what a frame draws moves: a check run judges
     /// a frame drawn from a settled view at its epoch (`mork_core_check_light`). 0 while no session's
@@ -881,8 +891,12 @@ pub struct CoreApi {
     pump: MorkPumpLimits,
     /// Where the player's profiles go, and how many are kept there.
     profiles: Profiles,
-    /// What a profile says of the view distance the run had.
-    view_distance_and_fog: ViewDistanceAndFog,
+    /// The player's choice of view, what it is chosen from and the file of their folder that keeps it.
+    kept_view: KeptView,
+    /// What a join of the last planned server would make of each view distance offered.
+    verdicts: Verdicts,
+    /// The view distance the last session opened was sized for.
+    session_view: Option<ExtentContent>,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
     /// The content cache, every content load's source, until shutdown releases it as it does the pins.
@@ -1061,7 +1075,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             replica: None,
             runtime: Some(runtime),
             link: Some(link.clone()),
-            view: MorkView { view_distance_m: config.view_distance_m, ..MorkView::idle(0) },
+            view: MorkView::idle(0),
             planned: None,
             unfit: None,
             actors: Actors::new(Easing::new(config.remote_easing)),
@@ -1083,11 +1097,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
             pump: config.pump,
             profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
-            view_distance_and_fog: ViewDistanceAndFog {
-                view_distance_m: config.view_distance_m,
-                fog_start: config.fog_start,
-                bound: MorkViewBound::Nothing,
-            },
+            verdicts: plan::unplanned(&config.view_offers),
+            kept_view: KeptView::load(&player_dir, config.view_offers),
+            session_view: None,
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
             server: None,
@@ -1095,6 +1107,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             check,
         };
         addr_of_mut!((*at).api).write(api);
+        (*addr_of_mut!((*at).api)).show_view();
         handle.spawn(client::drive(
             shared,
             Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins, vouched, cache },
@@ -1169,6 +1182,7 @@ impl CoreApi {
         self.cache = None;
         // The folder's path is on the heap; the default holds none.
         self.profiles = Profiles::default();
+        self.kept_view.release();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
@@ -1193,7 +1207,9 @@ impl CoreApi {
         tuning: &MorkSessionTuning,
         limits: &MorkSessionLimits,
     ) -> Result<MorkSessionPlan, Unplanned> {
-        let views = self.actors.views().ok_or(Unplanned::Call(MorkResult::BadState))?;
+        if self.content().is_none() {
+            return Err(Unplanned::Call(MorkResult::BadState));
+        }
         if !matches!(self.view.state, MorkConnState::AwaitingContent | MorkConnState::Connected) {
             return Err(Unplanned::Call(MorkResult::BadState));
         }
@@ -1201,14 +1217,21 @@ impl CoreApi {
         if self.content().is_none_or(|held| held.identity != announcement.content) {
             return Err(Unplanned::Call(MorkResult::OtherContent));
         }
-        let planned = plan::plan(views, tuning, announcement.view_distance(), limits, |spec| {
-            self.session_footprint(spec, announcement).map(|footprint| footprint.bytes)
-        });
+        let (offers, choice) = (self.kept_view.offers(), self.kept_view.choice());
+        let server = announcement.view_distance();
+        let footprint =
+            |spec: &MorkSessionSpec| self.session_footprint(spec, announcement).map(|footprint| footprint.bytes);
+        let planned = plan::plan(offers, &choice, tuning, server, limits, footprint);
+        let verdicts = planned.is_ok().then(|| plan::verdicts(offers, &choice, tuning, server, limits, footprint));
         self.planned = planned.as_ref().ok().copied();
         self.unfit = match &planned {
-            Err(Unplanned::NothingFits(why)) => Some(*why),
+            Err(Unplanned::NothingFits(_, why)) => Some(*why),
             _ => None,
         };
+        if let Some(verdicts) = verdicts {
+            self.verdicts = verdicts;
+            self.show_view();
+        }
         planned
     }
 
@@ -1224,7 +1247,10 @@ impl CoreApi {
         // SAFETY: from the caller.
         let begun = unsafe { self.begin_session(block, len, &plan.spec) };
         if begun == MorkResult::Ok {
-            (self.view.view_distance_m, self.view.view_bound) = (plan.view, plan.bound);
+            self.session_view =
+                Some(ExtentContent { horizontal_m: plan.view.horizontal, vertical_m: plan.view.vertical });
+            self.view.view_bound = plan.bound;
+            self.show_view();
         }
         begun
     }
@@ -1491,8 +1517,63 @@ impl CoreApi {
         }
     }
 
+    /// Shows the player's choice and what it comes to in the view.
+    fn show_view(&mut self) {
+        let choice = self.kept_view.choice();
+        let seen = choice.view_in(self.session_view.unwrap_or(choice.distance));
+        self.view.view_distance_m = seen;
+        self.view.view_chunks = seen.in_chunks();
+        self.view.fog_start_m = choice.fog_start_m(seen.horizontal);
+        self.view.session_view_m = self.session_view.map_or_else(MorkExtent::default, |view| MorkExtent {
+            horizontal_m: view.horizontal_m,
+            vertical_m: view.vertical_m,
+        });
+        let offers = self.kept_view.offers();
+        self.view.choices = plan::choices(offers, &choice, &self.verdicts, self.session_view, &seen);
+    }
+
+    /// Takes the offer of `setting` at `index` as the player's choice, and looks as far as it has the session see:
+    /// a view distance past the session's is taken, and seen once the client has rejoined. `BadState` without an
+    /// open session; `BadArgument` for an index past the setting's list, and for a view distance that cannot be
+    /// had; `NoRoom` as `look_from`.
+    pub fn choose_view(&mut self, setting: MorkViewSetting, index: u32) -> MorkResult {
+        let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) else {
+            return MorkResult::BadState;
+        };
+        let centre = replica.looks_from();
+        let index = index as usize;
+        let had = setting != MorkViewSetting::Distance
+            || self.verdicts.get(index).is_some_and(|&(_, bound)| bound == MorkViewBound::Nothing);
+        let choice = self.kept_view.choice().choosing(self.kept_view.offers(), setting, index);
+        let Some(choice) = choice.filter(|_| had) else {
+            return MorkResult::BadArgument;
+        };
+        self.kept_view.choose(choice);
+        self.show_view();
+        centre.map_or(MorkResult::Ok, |centre| self.look_in_use(centre))
+    }
+
+    /// Writes the player's choice of view to their folder when it is not what the file there holds: true once
+    /// written.
+    pub fn keep_view_settings(&mut self) -> Result<bool, CallError> {
+        self.kept_view.keep().map_err(|error| CallError {
+            result: MorkResult::ViewSettingsUnwritten,
+            why: format!("{}: {error}", self.kept_view.file().display()),
+        })
+    }
+
+    /// Why the player's view settings file could not be read at init, naming it; empty when it could.
+    pub fn view_settings_fault(&self) -> &str {
+        self.kept_view.fault()
+    }
+
+    /// Says where the client looks from; it sees the view distance in use from there.
+    pub fn look_in_use(&mut self, centre: ChunkPos) -> MorkResult {
+        self.look_from(centre, self.view.view_chunks)
+    }
+
     /// Says where the client looks from and how far it sees; the chunks it holds follow, a part
-    /// of the way each pump.
+    /// of the way each pump. The C API's caller states no view distance (`look_in_use`); tests and tools do.
     pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) -> MorkResult {
         let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
             return MorkResult::BadState;
@@ -2057,8 +2138,9 @@ impl CoreApi {
         let content = self.actors.held().map(|(identity, _)| identity);
         let view_distance_and_fog = ViewDistanceAndFog {
             view_distance_m: self.view.view_distance_m,
+            fog_start_m: self.view.fog_start_m,
+            session_view_m: self.view.session_view_m,
             bound: self.view.view_bound,
-            ..self.view_distance_and_fog
         };
         let maker = profile::Maker { cause, gpu, gpu_trail, content, view_distance_and_fog, taken };
         profile::text(&maker, self.timings, self.pool)
@@ -2163,8 +2245,9 @@ impl CoreApi {
 
     /// Shows `state` with nothing of the session before: its server, decline, key and clock.
     fn start_view(&mut self, state: MorkConnState) {
-        let (view_distance_m, view_bound) = (self.view.view_distance_m, self.view.view_bound);
-        self.view = MorkView { state, view_distance_m, view_bound, ..MorkView::idle(self.view.pumps) };
+        let view_bound = self.view.view_bound;
+        self.view = MorkView { state, view_bound, ..MorkView::idle(self.view.pumps) };
+        self.show_view();
         self.clock = Clock::default();
         self.forget_actors();
         self.walking.end_session();
@@ -2495,7 +2578,11 @@ impl MorkView {
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             view_distance_m: MorkViewDistanceMetres::default(),
+            view_chunks: MorkViewDistance::cube(0),
+            fog_start_m: 0.0,
+            session_view_m: MorkExtent::default(),
             view_bound: MorkViewBound::Nothing,
+            choices: MorkViewChoices::default(),
             world: MorkWorldStats::default(),
             settle_epoch: 0,
             settled: 0,
@@ -2509,7 +2596,7 @@ impl MorkView {
 #[cfg(test)]
 mod tests {
     use mork_core::actors::arena::OwnedBlock;
-    use mork_core::content::{ExtentContent, HeldViews, ViewDistanceContent};
+    use mork_core::content::{ExtentContent, MorkViewOffers, ViewDistanceContent};
     use mork_core::protocol::{Departure, ExactBody, ToldFlags};
     use mork_core::world::voxel::Voxel;
 
@@ -2677,8 +2764,7 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.default_view(),
-            fog_start: 0.0,
+            view_offers: MorkViewOffers::of(&client.world.view_distance),
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
@@ -2768,7 +2854,7 @@ mod tests {
         content_layout: std::alloc::Layout,
         sess_mem: *mut u8,
         sess_layout: std::alloc::Layout,
-        _dirs: (mork_test_support::Scratch, mork_test_support::Scratch),
+        dirs: (mork_test_support::Scratch, mork_test_support::Scratch),
         shared: SharedContent,
         surface_y: i32,
         standing: MorkPosition,
@@ -2815,8 +2901,7 @@ mod tests {
                 pump: client.pump,
                 profiling: client.profiling,
                 content_cache_entries: client.content_cache_entries,
-                view_distance_m: client.world.view_distance.default_view(),
-                fog_start: 0.0,
+                view_offers: MorkViewOffers::of(&client.world.view_distance),
                 check_pixels: 0,
                 check_light_exponent: 0.0,
                 trust_key: null(),
@@ -2877,7 +2962,7 @@ mod tests {
                 content_layout,
                 sess_mem,
                 sess_layout,
-                _dirs: dirs,
+                dirs,
                 shared,
                 surface_y,
                 standing,
@@ -3104,7 +3189,7 @@ mod tests {
         let mut fx = StateFixture::start(4);
         let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client");
         let tuning = client.world.tuning();
-        let offered = HeldViews::of(&client.world.view_distance);
+        let offered = MorkViewOffers::of(&client.world.view_distance);
         let limits = MorkSessionLimits {
             allowance_bytes: u64::MAX,
             client_bytes_per_page: 0,
@@ -3116,12 +3201,15 @@ mod tests {
         let announcement = MorkAnnouncement::of_this_build(&fx.shared).with_actors(SLOTS);
         // Between the two, and no offer of the content's: what the server's view clamps an offer to.
         let middle = ExtentContent {
-            horizontal_m: offered.player.horizontal_m.midpoint(short.horizontal_m),
-            vertical_m: offered.player.vertical_m.midpoint(short.vertical_m),
+            horizontal_m: client.world.view_distance.default.horizontal_m.midpoint(short.horizontal_m),
+            vertical_m: client.world.view_distance.default.vertical_m.midpoint(short.vertical_m),
         };
-        assert!(short.horizontal_m < middle.horizontal_m && middle.horizontal_m < offered.player.horizontal_m);
+        assert!(
+            short.horizontal_m < middle.horizontal_m
+                && middle.horizontal_m < client.world.view_distance.default.horizontal_m
+        );
         for (server, seen, bound) in [
-            (offered.player, offered.player, MorkViewBound::Nothing),
+            (client.world.view_distance.default, client.world.view_distance.default, MorkViewBound::Nothing),
             (middle, middle, MorkViewBound::Server),
             (short, short, MorkViewBound::Server),
         ] {
@@ -3129,8 +3217,8 @@ mod tests {
             api.view.state = MorkConnState::AwaitingContent;
             api.view.announcement = announcement.with_view_distance(server);
             let plan = api.session_plan(&tuning, &limits).expect("fits");
-            assert_eq!(plan.spec, tuning.session(&ViewDistanceContent::at(seen, offered.finest_coarse)));
-            assert_eq!(plan.view, ViewDistanceContent::at(seen, offered.player_coarse));
+            assert_eq!(plan.spec, tuning.session(&ViewDistanceContent::at(seen, offered.finest_coarse())));
+            assert_eq!(plan.view, ViewDistanceContent::at(seen, client.world.view_distance.default_coarse));
             let sized = api.session_footprint(&plan.spec, &api.view.announcement).expect("valid session spec");
             let bare = MorkSessionSpec { actors: 0, remote_actors: 0, ..plan.spec };
             let bare = api.session_footprint(&bare, &api.view.announcement).expect("valid session spec");
@@ -3145,7 +3233,7 @@ mod tests {
         // would else find that nothing fits, and leave a decline of the view distance for a join that fails on
         // its content.
         let api = fx.api();
-        let mut other = announcement.with_view_distance(offered.player);
+        let mut other = announcement.with_view_distance(client.world.view_distance.default);
         other.content.full ^= 1;
         api.view.announcement = other;
         let tight = MorkSessionLimits { gpu_mesh_pages: 1, ..limits };
@@ -4092,8 +4180,7 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.default_view(),
-            fog_start: 0.0,
+            view_offers: MorkViewOffers::of(&client.world.view_distance),
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
@@ -4274,5 +4361,279 @@ mod tests {
             dealloc(content_mem, content_layout);
             dealloc(core_mem, core_layout);
         }
+    }
+
+    const fn extent(horizontal_m: u32, vertical_m: u32) -> ExtentContent {
+        ExtentContent { horizontal_m, vertical_m }
+    }
+
+    /// Offers small enough to hold many sessions of: 16, 24 and 32 m on the ground and 16 m up and down.
+    fn small_offers() -> MorkViewOffers {
+        MorkViewOffers::of(&ViewDistanceContent {
+            offers: vec![extent(16, 16), extent(24, 16), extent(32, 16)],
+            default: extent(24, 16),
+            coarse: vec![[0.5625, 0.75], [0.75, 0.875]],
+            default_coarse: [0.5625, 0.75],
+            fog_starts: vec![0.5, 0.625],
+            default_fog_start: 0.625,
+        })
+    }
+
+    fn base_client() -> mork_core::content::ClientContent {
+        use mork_core::content::{ClientContent, Local as _};
+
+        ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client")
+    }
+
+    /// The server of a choosing test sees past every offer.
+    const FAR: ExtentContent = extent(64, 64);
+
+    /// A machine that limits nothing.
+    const ROOMY: MorkSessionLimits = MorkSessionLimits {
+        allowance_bytes: u64::MAX,
+        client_bytes_per_page: 0,
+        client_bytes_per_chunk: 0,
+        gpu_mesh_pages: u32::MAX,
+        least_horizontal_m: 8,
+    };
+
+    /// Where a choosing test looks from.
+    const LOOKED_FROM: ChunkPos = ChunkPos::new(0, 8, 0);
+
+    impl StateFixture {
+        /// A player whose choice is among `small_offers`, none kept yet.
+        fn choosing() -> Self {
+            let mut fx = Self::start(4);
+            let folder = fx.dirs.0.path().to_path_buf();
+            let api = fx.api();
+            api.kept_view = KeptView::load(&folder, small_offers());
+            api.verdicts = crate::plan::unplanned(&small_offers());
+            api.show_view();
+            fx
+        }
+
+        fn end(&mut self) {
+            let api = self.api();
+            api.end_session();
+            let guard = mork_test_support::wall::HangGuard::start();
+            while api.view.session != MorkSessionState::Absent {
+                guard.check("the block to come back");
+                api.pump_untimed();
+                std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
+            }
+        }
+
+        /// Ends the session and opens the one planned for a server seeing `server` on a machine of `limits`.
+        fn rejoin(&mut self, server: ExtentContent, limits: &MorkSessionLimits) -> MorkSessionPlan {
+            use std::alloc::{Layout, alloc_zeroed, dealloc};
+
+            self.end();
+            let tuning = base_client().world.tuning();
+            let announcement = MorkAnnouncement::of_this_build(&self.shared).with_actors(SLOTS);
+            let api = self.api();
+            api.view.announcement = announcement.with_view_distance(server);
+            let plan = api.session_plan(&tuning, limits).expect("a session that fits");
+            let layout = Layout::from_size_align(plan.footprint.bytes, plan.footprint.alignment).expect("a layout");
+            // SAFETY: a session block is not of no bytes.
+            let block = unsafe { alloc_zeroed(layout) };
+            // SAFETY: the block is as planned and outlives its session, which is ended before it is freed.
+            assert_eq!(unsafe { api.begin_planned(block, plan.footprint.bytes) }, MorkResult::Ok);
+            // SAFETY: the session of the old block is over.
+            unsafe { dealloc(self.sess_mem, self.sess_layout) };
+            (self.sess_mem, self.sess_layout) = (block, layout);
+            plan
+        }
+
+        /// The chunks the replica holds the player's view distance to, after a pump.
+        fn chunks_in_view(&mut self) -> u32 {
+            let api = self.api();
+            api.pump_untimed();
+            api.view.world.view_distance_chunks
+        }
+    }
+
+    /// What of the view a choice moves: the view distance in use, its chunks, its fog and the choice's places.
+    fn shown(api: &CoreApi) -> (u32, u32, f32, [u32; 3], u8) {
+        let view = &api.view;
+        let choices = &view.choices;
+        (
+            view.view_distance_m.horizontal,
+            view.view_chunks.horizontal,
+            view.fog_start_m,
+            [choices.distance, choices.coarse, choices.fog],
+            choices.rejoin_owed,
+        )
+    }
+
+    #[test]
+    fn a_nearer_view_fog_and_coarse_steps_re_aim_the_replica_in_the_open_block() {
+        let mut fx = StateFixture::choosing();
+        fx.rejoin(FAR, &ROOMY);
+        let api = fx.api();
+        assert_eq!(api.look_in_use(LOOKED_FROM), MorkResult::Ok);
+        assert_eq!(shown(api), (24, 3, 15.0, [1, 0, 1], 0));
+        assert_eq!(api.view.choices.coarse_beyond[..2], [[14, 18], [18, 21]]);
+        assert_eq!(fx.chunks_in_view(), LOOKED_FROM.chunks_in_world_around(3, 2));
+
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Distance, 0), MorkResult::Ok);
+        assert_eq!(shown(fx.api()), (16, 2, 10.0, [0, 0, 1], 0));
+        assert_eq!(fx.chunks_in_view(), LOOKED_FROM.chunks_in_world_around(2, 2), "re-aimed where it looked from");
+        assert_eq!(fx.api().view.session, MorkSessionState::Open);
+        assert_eq!(fx.api().view.session_view_m, MorkExtent { horizontal_m: 24, vertical_m: 16 });
+
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Fog, 0), MorkResult::Ok);
+        assert_eq!(shown(fx.api()), (16, 2, 8.0, [0, 0, 0], 0));
+        assert_eq!(fx.api().view.choices.fog_from_m[..2], [8.0, 10.0]);
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Coarse, 1), MorkResult::Ok);
+        assert_eq!(fx.api().view.view_distance_m.coarse_beyond, [12, 14]);
+        assert_eq!(shown(fx.api()), (16, 2, 8.0, [0, 1, 0], 0));
+
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Distance, 1), MorkResult::Ok);
+        assert_eq!(fx.chunks_in_view(), LOOKED_FROM.chunks_in_world_around(3, 2), "back within the session's");
+
+        for setting in [MorkViewSetting::Distance, MorkViewSetting::Coarse, MorkViewSetting::Fog] {
+            assert_eq!(fx.api().choose_view(setting, 3), MorkResult::BadArgument, "{setting:?} past its list");
+        }
+        fx.end();
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Fog, 1), MorkResult::BadState, "no session is open");
+        assert_eq!(fx.api().look_in_use(LOOKED_FROM), MorkResult::BadState);
+    }
+
+    #[test]
+    fn a_view_past_the_sessions_is_taken_stays_clamped_and_is_owed_a_rejoin() {
+        let mut fx = StateFixture::choosing();
+        fx.rejoin(FAR, &ROOMY);
+        assert_eq!(fx.api().look_in_use(LOOKED_FROM), MorkResult::Ok);
+        let owing = |api: &CoreApi| api.view.choices.distances.map(|offer| offer.rejoin);
+        assert_eq!(owing(fx.api())[..3], [0, 0, 1]);
+
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Distance, 2), MorkResult::Ok);
+        assert_eq!(shown(fx.api()), (24, 3, 15.0, [2, 0, 1], 1));
+        assert_eq!(fx.chunks_in_view(), LOOKED_FROM.chunks_in_world_around(3, 2), "clamped to the session's");
+
+        // What the view says of the choice outlives the session and the connection begun after it.
+        fx.end();
+        fx.api().start_view(MorkConnState::Connecting);
+        assert_eq!(shown(fx.api()), (24, 3, 15.0, [2, 0, 1], 1));
+        assert_eq!(fx.api().view.session_view_m, MorkExtent { horizontal_m: 24, vertical_m: 16 });
+
+        fx.api().view.state = MorkConnState::Connected;
+        let plan = fx.rejoin(FAR, &ROOMY);
+        assert_eq!(plan.view.horizontal, 32);
+        assert_eq!(shown(fx.api()), (32, 4, 20.0, [2, 0, 1], 0));
+        assert_eq!(owing(fx.api())[..3], [0, 0, 0]);
+    }
+
+    #[test]
+    fn an_offer_the_server_the_memory_or_the_gpu_would_lower_cannot_be_had() {
+        let mut fx = StateFixture::choosing();
+        let default = fx.rejoin(FAR, &ROOMY);
+        let memory = MorkSessionLimits { allowance_bytes: default.footprint.bytes as u64, ..ROOMY };
+        let gpu = MorkSessionLimits { gpu_mesh_pages: default.spec.mesh_pages, ..ROOMY };
+        for (server, limits, bound) in [
+            (extent(24, 16), ROOMY, MorkViewBound::Server),
+            (FAR, memory, MorkViewBound::Memory),
+            (FAR, gpu, MorkViewBound::Gpu),
+        ] {
+            fx.rejoin(server, &limits);
+            let api = fx.api();
+            let farthest = api.view.choices.distances[2];
+            assert_eq!(
+                (farthest.asked, farthest.had, farthest.bound),
+                (
+                    MorkExtent { horizontal_m: 32, vertical_m: 16 },
+                    MorkExtent { horizontal_m: 24, vertical_m: 16 },
+                    bound
+                )
+            );
+            assert_eq!(api.view.choices.distances[1].bound, MorkViewBound::Nothing, "{bound:?}");
+            let before = shown(api);
+            assert_eq!(api.choose_view(MorkViewSetting::Distance, 2), MorkResult::BadArgument, "{bound:?}");
+            assert_eq!(shown(api), before);
+            assert_eq!(api.choose_view(MorkViewSetting::Distance, 0), MorkResult::Ok, "{bound:?}");
+            assert_eq!(api.choose_view(MorkViewSetting::Distance, 1), MorkResult::Ok, "{bound:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_shortened_at_the_join_owes_no_rejoin_for_the_same_choice() {
+        let mut fx = StateFixture::choosing();
+        fx.rejoin(FAR, &ROOMY);
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Distance, 0), MorkResult::Ok);
+        let nearest = fx.rejoin(FAR, &ROOMY);
+        assert_eq!(fx.api().choose_view(MorkViewSetting::Distance, 1), MorkResult::Ok);
+        let allowance = MorkSessionLimits { allowance_bytes: nearest.footprint.bytes as u64, ..ROOMY };
+        // The choice is the default's, 24 m, which the allowance and then the server shorten to 16 m.
+        for (server, limits, bound) in
+            [(FAR, allowance, MorkViewBound::Memory), (extent(16, 16), ROOMY, MorkViewBound::Server)]
+        {
+            let plan = fx.rejoin(server, &limits);
+            let api = fx.api();
+            assert_eq!((plan.view.horizontal, api.view.view_bound), (16, bound));
+            assert_eq!(shown(api), (16, 2, 10.0, [1, 0, 1], 0), "{bound:?}: nothing is owed");
+            assert_eq!(api.view.choices.distances[1].bound, bound, "shown as it cannot be had");
+            assert_eq!(api.choose_view(MorkViewSetting::Distance, 1), MorkResult::BadArgument);
+        }
+    }
+
+    #[test]
+    fn the_choice_is_kept_once_it_differs_from_what_the_file_holds() {
+        let mut fx = StateFixture::choosing();
+        let file = fx.dirs.0.path().join(mork_core::view_choice::VIEW_SETTINGS);
+        fx.rejoin(FAR, &ROOMY);
+        let api = fx.api();
+        assert!(!api.keep_view_settings().expect("nothing to write"));
+        assert!(!file.exists());
+        assert_eq!(api.choose_view(MorkViewSetting::Fog, 0), MorkResult::Ok);
+        assert!(!file.exists(), "a choice is not written as it is made");
+        assert!(api.keep_view_settings().expect("written"));
+        assert!(!api.keep_view_settings().expect("nothing to write"));
+        assert_eq!(api.view_settings_fault(), "");
+
+        std::fs::remove_file(&file).expect("removed");
+        std::fs::create_dir_all(file.join("in-the-way")).expect("made");
+        assert_eq!(api.choose_view(MorkViewSetting::Fog, 1), MorkResult::Ok);
+        let error = api.keep_view_settings().expect_err("a folder is in the way");
+        assert_eq!(error.result, MorkResult::ViewSettingsUnwritten);
+        assert!(error.why.starts_with(&format!("{}: ", file.display())), "{}", error.why);
+    }
+
+    #[test]
+    fn a_profile_names_the_view_distance_in_use_and_the_sessions() {
+        let mut fx = StateFixture::choosing();
+        fx.rejoin(FAR, &ROOMY);
+        let api = fx.api();
+        assert_eq!(api.choose_view(MorkViewSetting::Distance, 0), MorkResult::Ok);
+        let text = api.profile(MorkProfileCause::Key, "gpu", 0, std::time::Duration::ZERO);
+        let lines: Vec<&str> = text.lines().collect();
+        for line in ["view-distance-m 16 16 coarse 9 12", "session-view-distance-m 24 16 bound nothing", "fog-m 10 16"]
+        {
+            assert!(lines.contains(&line), "{line:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn a_config_whose_offers_no_content_states_is_refused() {
+        let client = base_client();
+        let offers = MorkViewOffers::of(&client.world.view_distance);
+        assert_eq!(offers.validate(), Ok(()));
+        let past = u32::try_from(offers.distances.len()).expect("few") + 1;
+        for broken in [
+            MorkViewOffers { distance_count: past, ..offers },
+            MorkViewOffers { coarse_count: 0, ..offers },
+            MorkViewOffers { fog_count: past, ..offers },
+            MorkViewOffers { default_distance: offers.distance_count, ..offers },
+            MorkViewOffers { default_coarse: offers.coarse_count, ..offers },
+            MorkViewOffers { default_fog: offers.fog_count, ..offers },
+        ] {
+            assert!(broken.validate().is_err(), "{broken:?}");
+        }
+        // Where no coarse share at all is an option, a default past the list is still none of it.
+        let mut zero = offers;
+        zero.coarse[0] = [0.0, 0.0];
+        zero.default_coarse = 0;
+        assert_eq!(zero.validate(), Ok(()));
+        zero.default_coarse = zero.coarse_count;
+        assert!(zero.validate().is_err(), "{zero:?}");
     }
 }

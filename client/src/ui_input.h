@@ -3,10 +3,10 @@
 
 #include <stdint.h>
 
-#include "devtools_keys.h"
+#include "panels.h"
 #include "mork_core.h"
 
-/* The UI's outer input gate: combines the live devtools panel state with the last rendered draw
+/* The UI's outer input gate: combines the live panel state with the last rendered draw
    list's panel state and interactivity to decide whether the UI holds the player's input, where
    each event goes, and when Dear ImGui's focus changes. Because the UI script renders
    asynchronously on its own thread, a draw list built for another panel state is stale and inert
@@ -15,7 +15,7 @@
 
 typedef enum : uint8_t {
     UI_EVENT_PASS,     /* the UI did not take it: the rest of the client (play) gets it */
-    UI_EVENT_DEVTOOLS, /* the devtools panel took it: neither Dear ImGui nor play sees it */
+    UI_EVENT_PANELS,   /* a panel's key, or a tool's: neither Dear ImGui nor play sees it */
     UI_EVENT_HELD,     /* the panel is live-open while the list is stale: held from play and Dear ImGui */
     UI_EVENT_IMGUI,    /* the list is current and holds input: Dear ImGui takes it, play does not */
 } UiEventRoute;
@@ -32,24 +32,24 @@ typedef struct UiInputAction {
 } UiInputAction;
 
 typedef struct UiInput {
-    DevtoolsKeys devtools;
+    Panels panels;
     /* The panel state the last rendered draw list was built for, and whether it was interactive. */
-    bool rendered_devtools_open;
+    Panel rendered_panel;
     bool rendered_interactive;
     /* Whether Dear ImGui last held input focus. */
     bool imgui_focused;
 } UiInput;
 
 /* Updates the gate's view of the last rendered draw list. */
-void ui_input_rendered(UiInput *input, bool devtools_open, bool interactive);
+void ui_input_rendered(UiInput *input, Panel panel, bool interactive);
 
-/* Whether a draw list built for `list_devtools_open` disagrees with the live panel state. */
-bool ui_input_list_stale(const UiInput *input, bool list_devtools_open);
+/* Whether a draw list built for `list_panel` disagrees with the live panel state. */
+bool ui_input_list_stale(const UiInput *input, Panel list_panel);
 
 /* Whether the last rendered draw list disagrees with the live panel state. */
 bool ui_input_stale(const UiInput *input);
 
-/* Whether the player's input is the UI's: while the devtools panel is live-open, or while the last
+/* Whether the player's input is the UI's: while a panel is live-open, or while the last
    rendered draw list is current and interactive. */
 bool ui_input_holds(const UiInput *input);
 
@@ -60,7 +60,7 @@ UiFocusChange ui_input_sync_focus(UiInput *input);
 /* Routes one event: `is_key` is true for key-down and key-up events, `key_code` its sokol code,
    `pressed` true for a non-repeat key-down. Non-key events pass `is_key = false`. Reports any live
    focus change caused by the event so the caller updates Dear ImGui immediately. */
-UiInputAction ui_input_event(UiInput *input, const MorkDevtools *devtools, uint32_t devtools_key, bool is_key,
+UiInputAction ui_input_event(UiInput *input, const MorkDevtools *devtools, PanelKeys keys, bool is_key,
                              uint32_t key_code, bool pressed);
 
 #endif

@@ -10,6 +10,7 @@ pub mod announcement;
 pub mod build;
 pub mod clock;
 pub mod content;
+mod draft;
 mod fifo;
 pub mod folders;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -34,6 +35,7 @@ pub mod shared;
 pub mod stack;
 pub mod thread_cpu;
 pub mod told;
+pub mod view_choice;
 pub mod workers;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod world;

@@ -16,5 +16,6 @@ export default viewDistance({
     [3 / 4, 7 / 8],
   ],
   default_coarse: [9 / 16, 3 / 4],
-  fog_start: 5 / 8,
+  fog_starts: [1 / 2, 5 / 8, 3 / 4],
+  default_fog_start: 5 / 8,
 });

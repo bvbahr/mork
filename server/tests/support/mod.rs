@@ -31,7 +31,8 @@ use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{
-    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkSessionTuning, ServerContent, SharedContent,
+    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkSessionTuning, MorkViewOffers, ServerContent,
+    SharedContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
@@ -296,8 +297,7 @@ impl ScriptedClient {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.default_view(),
-            fog_start: 0.0,
+            view_offers: MorkViewOffers::of(&client.world.view_distance),
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: std::ptr::null(),

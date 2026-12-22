@@ -282,7 +282,8 @@ fn crowd_view() -> View {
         let coarse_beyond = client.world.view_distance.default_view().coarse_beyond;
         let (horizontal_m, vertical_m) = CROWD_VIEW_M;
         let crowd = ExtentContent { horizontal_m, vertical_m };
-        client.world.view_distance = ViewDistanceContent::held(crowd, coarse_beyond);
+        client.world.view_distance =
+            ViewDistanceContent::held(crowd, coarse_beyond, client.world.view_distance.default_fog_start);
     })
 }
 

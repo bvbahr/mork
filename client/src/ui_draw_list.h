@@ -59,18 +59,28 @@ typedef enum : uint8_t {
     UI_INTENT_FORGET,       /* forget the key trusted at its address */
     UI_INTENT_BACK,         /* from the known server to the screen of its changed key */
     UI_INTENT_TOOL,         /* switch the devtools' `tool` on or off */
+    UI_INTENT_VIEW_SETTINGS, /* choose the offer at `choice` of the view setting `setting` */
 } UiIntent;
 
-constexpr int UI_INTENTS = UI_INTENT_TOOL + 1;
+constexpr int UI_INTENTS = UI_INTENT_VIEW_SETTINGS + 1;
 /* The verb that names each intent; nullptr for UI_INTENT_NONE. Defined with the tree's build,
    which reads them. */
 extern const char *const UI_INTENT_VERBS[UI_INTENTS];
 
-/* What a control asks of the client: an intent, and for UI_INTENT_TOOL the tool, by its place in
-   the view model's list of them; 0 for any other. */
+/* The panel the player has open as they play, at most one at a time (panels.h). */
+typedef enum : uint8_t {
+    PANEL_NONE,
+    PANEL_DEVTOOLS,
+    PANEL_VIEW_SETTINGS,
+} Panel;
+
+/* What a control asks of the client: an intent; for UI_INTENT_TOOL the tool, by its place in the view model's
+   list of them; and for UI_INTENT_VIEW_SETTINGS the setting (MorkViewSetting) and the offer's place in the view
+   model's list of them. Each is 0 for any other intent. */
 typedef struct UiAsk {
     UiIntent intent;
     uint8_t tool;
+    uint8_t setting, choice;
 } UiAsk;
 
 typedef struct UiDrawCmd {
@@ -79,6 +89,7 @@ typedef struct UiDrawCmd {
     uint8_t flags;
     UiIntent intent;
     uint8_t tool;
+    uint8_t setting, choice;
     /* Its text: an offset into UiDrawList.text, and a length. A title or label never holds a NUL
        or "##", which Dear ImGui would read as an id. */
     uint32_t text;
@@ -110,8 +121,8 @@ typedef struct UiDrawList {
     uint64_t seq;
     /* The revision of the view model it shows. */
     uint64_t revision;
-    /* Whether the devtools panel was open in the view model this list was built for. */
-    bool devtools_open;
+    /* The panel open in the view model this list was built for. */
+    Panel panel;
     uint32_t cmd_count;
     uint32_t text_used;
     /* The list holds the tree's beginning only. */

@@ -1,5 +1,5 @@
-// A set's view distance is stated once and shaped into the pieces of the files that must agree on it: the server's,
-// the client's and the fog's, which ends where the view distance in use does. Rounding to chunks is the core's
+// A set's view distance is stated once and shaped into the pieces of the files that must agree on it: the server's
+// and the client's, whose fog ends where the view distance in use does. Rounding to chunks is the core's
 // (`reach_chunks`), so metres stay metres here. Coarse steps and fog are shares of the view distance in use, so that
 // an option means the same look at every view distance.
 
@@ -30,6 +30,18 @@ export interface OfferedViews {
   default_coarse: CoarseShares;
 }
 
+/** Where the fog may begin, as shares of the view distance on the ground, at which it hides everything. */
+export interface FogChoices {
+  /** Each farther out than the one before. */
+  fog_starts: number[];
+  default_fog_start: number;
+}
+
+/** The fog of a view that offers no choice of it, beginning at the share `start` of the view distance. */
+export function fogFrom(start: number): FogChoices {
+  return { fog_starts: [start], default_fog_start: start };
+}
+
 /**
  * The piece of a set that looks at one view distance and states where its coarse steps begin in metres, not as the
  * look of an option.
@@ -49,12 +61,11 @@ export function narrowedView(base: OfferedViews, view: Extent): OfferedViews {
   return heldView(view, [first * horizontal_m, second * horizontal_m]);
 }
 
-export type ViewDistanceStatement = (SingleView | OfferedViews) & {
-  /** Where the fog begins, as a share of the view distance on the ground; it ends at that distance. */
-  fog_start: number;
-};
+export type ViewDistanceStatement =
+  | (SingleView & { fog_start: number })
+  | (OfferedViews & FogChoices);
 
-/** The piece of `client.json`'s world that a view distance sets. */
+/** The pieces of `client.json`'s world that a view distance and its coarse steps set; the fog's stay as they are. */
 export function clientView(statement: SingleView | OfferedViews): OfferedViews {
   if ('offers' in statement) {
     const { offers, default: chosen, coarse, default_coarse } = statement;
@@ -65,13 +76,16 @@ export function clientView(statement: SingleView | OfferedViews): OfferedViews {
   return { offers: [only], default: only, coarse: [coarse], default_coarse: coarse };
 }
 
-/** The pieces of `server.json`, `client.json` and `view.json` that a view distance sets. */
+/** The pieces of `server.json` and `client.json` that a view distance sets. */
 export function viewDistance(statement: ViewDistanceStatement) {
-  const client = clientView(statement);
+  const view = clientView(statement);
+  const fog: FogChoices =
+    'offers' in statement
+      ? { fog_starts: statement.fog_starts, default_fog_start: statement.default_fog_start }
+      : fogFrom(statement.fog_start);
   return {
     // The last offer, the farthest.
-    server: client.offers.reduce((_, offer) => offer),
-    client,
-    fog: { start: statement.fog_start },
+    server: view.offers.reduce((_, offer) => offer),
+    client: { ...view, ...fog },
   };
 }

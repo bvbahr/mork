@@ -78,9 +78,10 @@ SkyUniforms sky_uniforms(const MorkSky *sky, uint32_t max_light);
 /* The light curve of `view`, with `own` in the slot a pass keeps for itself. */
 LightCurve light_curve(const MorkViewSettings *view, float own);
 
-/* Ends what `camera` sees at `seen_m`, the view distance in use on the ground, where the fog of `view` hides
-   everything, so that nothing past it is drawn: returns that fog. */
-Fog see_to(const MorkViewSettings *view, uint32_t seen_m, Camera *camera);
+/* Ends what `camera` sees at `seen_m`, the view distance in use on the ground, where the fog hides everything, so that
+   nothing past it is drawn: returns that fog, which begins at `fog_start_m` and turns to the sky's colour as `view`
+   says. */
+Fog see_to(const MorkViewSettings *view, uint32_t seen_m, float fog_start_m, Camera *camera);
 
 /* `colour`, sRGB, in linear terms. */
 float linear(float colour);

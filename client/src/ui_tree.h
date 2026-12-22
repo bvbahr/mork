@@ -56,7 +56,7 @@ typedef struct UiTreeBuilder {
 constexpr int UI_NODE_KINDS = 7;
 extern const char *const UI_NODE_TAGS[UI_NODE_KINDS];
 
-/* Builds the tree at stack index `tree` of `L` into `out`; a tool's intent names one of `devtools`'
+/* Builds the tree at stack index `tree` of `L` into `out`; a tool's intent names one of `view`'s devtools'
    tools. */
-void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiDevtools *devtools, UiDrawList *out);
+void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiViewModel *view, UiDrawList *out);
 #endif

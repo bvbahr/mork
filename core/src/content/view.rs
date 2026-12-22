@@ -62,9 +62,6 @@ pub struct ViewContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FogContent {
-    /// Where the fog begins, as a share in [0, 1) of the view distance in use on the ground, at which it hides
-    /// everything, so that it shortens and lengthens with what is seen.
-    pub start: f32,
     /// The last share of the fog's depth, in (0, 1], over which its haze turns from the place's sky
     /// light to the sky's own colour where sky light reaches, so that the view's end melts into the sky
     /// wherever the sky only partly reaches, while places no sky light reaches stay dark to the end and
@@ -170,13 +167,6 @@ impl Content for ViewContent {
         within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
         between("fov_y_degrees", self.fov_y_degrees, MIN_FOV_Y_DEGREES, MAX_FOV_Y_DEGREES)?;
         let fog = self.fog;
-        if !(0.0..1.0).contains(&fog.start) {
-            return Err(format!(
-                "fog.start {} is a share outside [0, 1): the fog divides by the span between its start and its end, \
-                 the view distance in use",
-                fog.start
-            ));
-        }
         let share = |value: f32| value > 0.0 && value <= 1.0;
         if !share(fog.to_sky) {
             return Err(format!("fog.to_sky {} is a share outside (0, 1]", fog.to_sky));
@@ -363,12 +353,7 @@ mod tests {
             ..base.clone()
         };
         assert!(sky_above(2.0).validate().is_err_and(|why| why.starts_with("actor_light.sky_above 2 ")));
-        let start = |start| ViewContent { fog: FogContent { start, ..base.fog }, ..base.clone() };
-        assert!(start(0.0).validate().is_ok());
-        assert!(start(1.0 - f32::EPSILON).validate().is_ok());
-        assert!(start(1.0).validate().is_err_and(|why| why.contains("divides by the span")));
-        assert!(start(-0.1).validate().is_err() && start(f32::NAN).validate().is_err());
-        let to_sky = |to_sky| ViewContent { fog: FogContent { to_sky, ..base.fog }, ..base.clone() };
+        let to_sky = |to_sky| ViewContent { fog: FogContent { to_sky }, ..base.clone() };
         assert!(to_sky(1.0).validate().is_ok());
         assert_eq!(to_sky(0.0).validate(), Err("fog.to_sky 0 is a share outside (0, 1]".to_owned()));
         assert!(to_sky(1.5).validate().is_err() && to_sky(f32::NAN).validate().is_err());

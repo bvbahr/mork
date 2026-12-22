@@ -277,12 +277,60 @@ static void push_view_notice(lua_State *L, const UiViewModel *view)
     lua_setreadonly(L, -1, 1);
 }
 
+/* Pushes one list of the pane's offers as the table at the top of the stack's `field`. */
+static void set_offers(lua_State *L, const char *field, const UiViewOffer *offers, uint32_t count,
+                       const char *const names[2], bool says_why)
+{
+    lua_createtable(L, (int)count, 0);
+    for (uint32_t i = 0; i < count; i++) {
+        const UiViewOffer *offer = &offers[i];
+        lua_createtable(L, 0, 6);
+        for (int value = 0; value < 2 && names[value] != nullptr; value++) {
+            lua_pushnumber(L, (double)offer->metres[value]);
+            lua_setfield(L, -2, names[value]);
+        }
+        set_boolean(L, "on", offer->on);
+        if (says_why) {
+            set_boolean(L, "usable", offer->usable);
+            set_boolean(L, "rejoins", offer->rejoins);
+            if (!offer->usable) {
+                set_string(L, "why", UI_VIEW_CAUSE_NAMES[offer->why]);
+            }
+        }
+        lua_setreadonly(L, -1, 1);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    lua_setreadonly(L, -1, 1);
+    lua_setfield(L, -2, field);
+}
+
+static void push_view_settings(lua_State *L, const UiViewSettings *pane)
+{
+    static const char *const DISTANCE[2] = { "horizontal", "vertical" };
+    static const char *const COARSE[2] = { "near", "far" };
+    static const char *const FOG[2] = { "from", nullptr };
+    lua_createtable(L, 0, 4);
+    set_offers(L, "distances", pane->distances, pane->distance_count, DISTANCE, true);
+    set_offers(L, "coarse", pane->coarse, pane->coarse_count, COARSE, false);
+    set_offers(L, "fog", pane->fog, pane->fog_count, FOG, false);
+    set_boolean(L, "rejoinOwed", pane->rejoin_owed);
+    lua_setreadonly(L, -1, 1);
+}
+
+static void push_settings_notice(lua_State *L, const UiViewModel *view)
+{
+    lua_createtable(L, 0, 2);
+    set_string(L, "cause", UI_SETTINGS_TROUBLE_NAMES[view->settings_trouble]);
+    set_string(L, "why", view->settings_why);
+    lua_setreadonly(L, -1, 1);
+}
+
 /* Pushes the script's view of the model, made again only when the model changed. */
 static void push_view(UiScript *script, const UiViewModel *view)
 {
     lua_State *L = script->L;
     if (script->view == LUA_NOREF || script->view_revision != view->revision) {
-        lua_createtable(L, 0, 13);
+        lua_createtable(L, 0, 16);
         set_string(L, "stage", UI_STAGE_NAMES[view->stage]);
         set_string(L, "address", view->address);
         if (view->stage == UI_STAGE_DECLINED) {
@@ -317,6 +365,17 @@ static void push_view(UiScript *script, const UiViewModel *view)
             push_devtools(L, &view->devtools);
             lua_setfield(L, -2, "devtools");
         }
+        if (view->view_settings.open) {
+            push_view_settings(L, &view->view_settings);
+            lua_setfield(L, -2, "viewSettings");
+        }
+        if (view->settings_trouble != UI_SETTINGS_KEPT) {
+            push_settings_notice(L, view);
+            lua_setfield(L, -2, "settingsNotice");
+        }
+        if (view->rejoining) {
+            set_boolean(L, "rejoining", true);
+        }
         lua_pushnumber(L, (double)view->revision);
         lua_setfield(L, -2, "revision");
         lua_setreadonly(L, -1, 1);
@@ -346,7 +405,7 @@ static int frame_call(lua_State *L)
     lua_getref(L, call->script->ui);
     push_view(call->script, call->view);
     lua_call(L, 1, 1);
-    ui_tree_build(&call->script->builder, L, lua_gettop(L), &call->view->devtools, call->list);
+    ui_tree_build(&call->script->builder, L, lua_gettop(L), call->view, call->list);
     return 0;
 }
 

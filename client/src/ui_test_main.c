@@ -373,6 +373,141 @@ static void test_base_devtools(void)
     check(rig_frame(&closed) && rig_list.cmd_count == 0, "with the panel closed, the base mod shows nothing at play");
 }
 
+/* The pane open on three view distances, the last past what memory holds, the second a rejoin's and chosen; two
+   coarse options and two fog starts. */
+static const UiViewModel VIEW_OPEN = {
+    .revision = 1,
+    .stage = UI_STAGE_PLAYING,
+    .view_settings = {
+        .open = true,
+        .rejoin_owed = true,
+        .distance_count = 3,
+        .coarse_count = 2,
+        .fog_count = 2,
+        .distances = {
+            { .metres = { 64, 48 }, .usable = true },
+            { .metres = { 96, 64 }, .on = true, .usable = true, .rejoins = true },
+            { .metres = { 128, 96 }, .why = MorkViewBound_Memory, .rejoins = true },
+        },
+        .coarse = { { .metres = { 24, 40 }, .usable = true }, { .metres = { 36, 48 }, .on = true, .usable = true } },
+        .fog = { { .metres = { 32 }, .on = true, .usable = true }, { .metres = { 40 }, .usable = true } },
+    },
+};
+
+/* A "view_settings" intent names a setting and a place, from 1, among the offers the view model lists. */
+static void test_view_settings_intent(void)
+{
+    check(rig_run("return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+                  "{tag = 'toggle', label = 'a', onClick = {verb = 'view_settings', setting = 'distance', choice = 2}},"
+                  "{tag = 'toggle', label = 'b', onClick = {verb = 'view_settings', setting = 'coarse', choice = 2}},"
+                  "{tag = 'toggle', label = 'c', onClick = {verb = 'view_settings', setting = 'fog', choice = 1}}}} end}",
+                  &VIEW_OPEN),
+          "the pane's intents build: %s", ui_script_error(&rig));
+    const UiDrawCmd *cmds = rig_list.cmds;
+    check(rig_list.cmd_count == 5 && cmds[1].intent == UI_INTENT_VIEW_SETTINGS
+              && cmds[1].setting == MorkViewSetting_Distance && cmds[1].choice == 1
+              && cmds[2].setting == MorkViewSetting_Coarse && cmds[2].choice == 1
+              && cmds[3].setting == MorkViewSetting_Fog && cmds[3].choice == 0,
+          "each names its setting and its offer's place");
+
+    static const char *const BAD[] = {
+        "setting = 'distance', choice = 0", "setting = 'distance', choice = 4", "setting = 'fog', choice = 3",
+        "setting = 'fog', choice = 1.5",    "setting = 'shadows', choice = 1",  "setting = 'fog'",
+        "choice = 1",                       "setting = 1, choice = 1",
+    };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        char source[256];
+        snprintf(source, sizeof source,
+                 "return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+                 "{tag = 'toggle', label = 'a', onClick = {verb = 'view_settings', %s}}}} end}",
+                 BAD[i]);
+        rig_run(source, &VIEW_OPEN);
+        check(count_ops(&rig_list, UI_DRAW_TOGGLE) == 0 && holds(&rig_list, UI_DRAW_BAD, "choice = <"),
+              "an intent with %s is a bad node", BAD[i]);
+    }
+    rig_run("return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+            "{tag = 'toggle', label = 'a', onClick = {verb = 'view_settings', setting = 'fog', choice = 1}}}} end}",
+            &CONNECTING);
+    check(count_ops(&rig_list, UI_DRAW_TOGGLE) == 0, "with the pane closed no offer is listed");
+}
+
+/* The pane's lists are what the core shows of the player's choice. */
+static void test_view_settings_model(void)
+{
+    const MorkViewChoices choices = {
+        .distance_count = 2,
+        .coarse_count = 2,
+        .fog_count = 2,
+        .distance = 1,
+        .coarse = 1,
+        .fog = 0,
+        .rejoin_owed = 1,
+        .distances = { { .asked = { 64, 48 }, .had = { 64, 48 } },
+                       { .asked = { 96, 64 }, .had = { 64, 48 }, .bound = MorkViewBound_Server, .rejoin = 1 } },
+        .coarse_beyond = { { 24, 40 }, { 36, 48 } },
+        .fog_from_m = { 31.6f, 40.0f },
+    };
+    UiViewSettings pane = { .open = true };
+    ui_view_settings(&pane, &choices);
+    check(pane.open && pane.rejoin_owed && pane.distance_count == 2 && pane.coarse_count == 2 && pane.fog_count == 2,
+          "the pane lists as many offers as the core");
+    const UiViewOffer *near = &pane.distances[0];
+    const UiViewOffer *far = &pane.distances[1];
+    check(near->metres[0] == 64 && near->metres[1] == 48 && near->usable && !near->on && !near->rejoins
+              && far->metres[0] == 96 && far->metres[1] == 64 && !far->usable && far->on && far->rejoins
+              && far->why == MorkViewBound_Server,
+          "a view distance is named as content asks it, and pressed off by what bounds it");
+    check(pane.coarse[0].metres[0] == 24 && pane.coarse[0].metres[1] == 40 && !pane.coarse[0].on && pane.coarse[1].on
+              && pane.fog[0].metres[0] == 32 && pane.fog[0].on && pane.fog[1].metres[0] == 40 && !pane.fog[1].on,
+          "coarse steps and fog are named in metres, the fog's rounded, the choice on");
+
+    UiViewModel a = { .view_settings = pane };
+    check(ui_view_model_same(&a, &a), "a model is the same as itself");
+    UiViewModel b = a;
+    b.view_settings.distances[0].on = true;
+    check(!ui_view_model_same(&a, &b), "another choice shows otherwise");
+    b = a;
+    b.view_settings.fog[1].metres[0] = 41;
+    check(!ui_view_model_same(&a, &b), "as does another distance of the fog");
+    b = a;
+    b.view_settings.rejoin_owed = false;
+    check(!ui_view_model_same(&a, &b), "as does a rejoin no longer owed");
+    b = a;
+    b.rejoining = true;
+    check(!ui_view_model_same(&a, &b), "as does a rejoin under way");
+    b = a;
+    b.settings_trouble = UI_SETTINGS_UNWRITTEN;
+    check(!ui_view_model_same(&a, &b), "as does a trouble of the file");
+}
+
+/* A trouble of the view settings file is told while a session is held, for a while from when it was met or the
+   session opened, whichever is later, and then no more. */
+static void test_view_settings_notice(void)
+{
+    Visit visit = { .stage = VISIT_CONNECT, .opened_ms = 0 };
+    UiViewModel joining = {};
+    check(ui_view_settings_notice(&joining, &visit, UI_SETTINGS_UNREAD, "why", 100, 5000, 500)
+              && joining.settings_trouble == UI_SETTINGS_KEPT,
+          "it waits for the session");
+    visit = (Visit){ .stage = VISIT_LISTEN, .opened_ms = 1000 };
+    UiViewModel opened = {};
+    check(ui_view_settings_notice(&opened, &visit, UI_SETTINGS_UNREAD, "why", 100, 1499, 500)
+              && opened.settings_trouble == UI_SETTINGS_UNREAD && strcmp(opened.settings_why, "why") == 0,
+          "one met before the session is told from the session's opening");
+    UiViewModel past = {};
+    check(!ui_view_settings_notice(&past, &visit, UI_SETTINGS_UNREAD, "why", 100, 1500, 500)
+              && past.settings_trouble == UI_SETTINGS_KEPT,
+          "and no longer");
+    UiViewModel later = {};
+    check(ui_view_settings_notice(&later, &visit, UI_SETTINGS_UNWRITTEN, "why", 3000, 3499, 500)
+              && later.settings_trouble == UI_SETTINGS_UNWRITTEN,
+          "one met in the session is told from when it was met");
+    UiViewModel nothing = {};
+    check(ui_view_settings_notice(&nothing, &visit, UI_SETTINGS_KEPT, "", 0, 9000, 500)
+              && nothing.settings_trouble == UI_SETTINGS_KEPT,
+          "with no trouble there is nothing to tell");
+}
+
 /* --- the environment ------------------------------------------------------------------------- */
 
 /* Globals a script of Luau's standard environment would find. */
@@ -485,7 +620,7 @@ static int named_in(const char *span, size_t span_length, const char *prefix, co
     return found;
 }
 
-/* How many names `prefix` introduces in `span`: a name is lower-case letters and dashes, then a
+/* How many names `prefix` introduces in `span`: a name is lower-case letters, dashes and underscores, then a
    closing quote. */
 static int names_after(const char *span, size_t span_length, const char *prefix)
 {
@@ -496,7 +631,7 @@ static int names_after(const char *span, size_t span_length, const char *prefix)
             continue;
         }
         size_t end = at + prefix_length;
-        while (end < span_length && ((span[end] >= 'a' && span[end] <= 'z') || span[end] == '-')) {
+        while (end < span_length && ((span[end] >= 'a' && span[end] <= 'z') || span[end] == '-' || span[end] == '_')) {
             end++;
         }
         found += end > at + prefix_length && end < span_length && span[end] == '"';
@@ -919,7 +1054,7 @@ static UiAsk imgui_key(const UiHostView *view, ImGuiKey key)
 
 /* The base mod's panel is the keyboard's: it takes the input as it opens, Down comes to its first
    tool, and Space presses it, asking for that tool. */
-static void test_devtools_keys(void)
+static void test_devtools_panel_keys(void)
 {
     if (!check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
                "the base mod shows the devtools panel: %s", ui_script_error(&rig))) {
@@ -938,13 +1073,111 @@ static void test_devtools_keys(void)
           (unsigned)pressed.tool);
 }
 
+static const char VIEW_WORDS[] = "mork.ui:view_offer\0{} x {} m\0mork.ui:view_offer_rejoin\0{} x {} m *\0"
+                                 "mork.ui:coarse_offer\0{} / {} m\0mork.ui:fog_offer\0{} m\0"
+                                 "mork.ui:view_denied_memory\0{} x {} m: no memory\0"
+                                 "mork.ui:settings_unread\0not read: {}\0";
+
+/* The base mod's pane has a toggle an offer, in content's order, each in its words, on for the player's choice,
+   pressed off with the reason when it cannot be had, and marked when it takes a rejoin; the keys reach and press
+   them. */
+static void test_base_view_settings(void)
+{
+    if (!check(rig_start_with_text(base_bytecode, base_bytecode_bytes, VIEW_WORDS) && rig_frame(&VIEW_OPEN),
+               "the base mod shows the view settings pane: %s", ui_script_error(&rig))) {
+        return;
+    }
+    static const struct {
+        const char *label;
+        uint8_t setting, choice;
+        uint8_t flags;
+    } WANT[] = {
+        { "64 x 48 m", MorkViewSetting_Distance, 0, 0 },
+        { "96 x 64 m *", MorkViewSetting_Distance, 1, UI_DRAW_ON },
+        { "128 x 96 m *", MorkViewSetting_Distance, 2, UI_DRAW_DISABLED },
+        { "24 / 40 m", MorkViewSetting_Coarse, 0, 0 },
+        { "36 / 48 m", MorkViewSetting_Coarse, 1, UI_DRAW_ON },
+        { "32 m", MorkViewSetting_Fog, 0, UI_DRAW_ON },
+        { "40 m", MorkViewSetting_Fog, 1, 0 },
+    };
+    size_t found = 0;
+    for (uint32_t i = 0; i < rig_list.cmd_count; i++) {
+        const UiDrawCmd *cmd = &rig_list.cmds[i];
+        if (cmd->op != UI_DRAW_TOGGLE) {
+            continue;
+        }
+        if (found < sizeof WANT / sizeof *WANT) {
+            check(text_is(&rig_list, cmd, WANT[found].label) && cmd->intent == UI_INTENT_VIEW_SETTINGS
+                      && cmd->setting == WANT[found].setting && cmd->choice == WANT[found].choice
+                      && (cmd->flags & (UI_DRAW_ON | UI_DRAW_DISABLED)) == WANT[found].flags,
+                  "the pane's toggle %zu is %s", found, WANT[found].label);
+        }
+        found++;
+    }
+    check(found == sizeof WANT / sizeof *WANT, "the pane has a toggle an offer: %zu", found);
+    check(holds(&rig_list, UI_DRAW_TEXT, "128 x 96 m: no memory")
+              && holds(&rig_list, UI_DRAW_TEXT, "mork.ui:view_rejoin_mark")
+              && holds(&rig_list, UI_DRAW_TEXT, "mork.ui:view_rejoin_owed"),
+          "it says why an offer cannot be had, what the mark means and that closing rejoins");
+
+    UiHostView drawn = { .list = &rig_list, .error = "" };
+    bool interactive = false;
+    for (int frame = 0; frame < 3; frame++) {
+        interactive = imgui_frame(&drawn).interactive;
+    }
+    check(interactive, "the pane takes the player's input");
+    /* Tab steps through the toggles in their order, passing the one pressed off, so each row is reached. */
+    static const struct {
+        int tabs;
+        uint8_t setting, choice;
+    } PRESSES[] = {
+        { 2, MorkViewSetting_Distance, 1 },
+        { 2, MorkViewSetting_Coarse, 1 },
+        { 2, MorkViewSetting_Fog, 1 },
+    };
+    for (size_t i = 0; i < sizeof PRESSES / sizeof *PRESSES; i++) {
+        for (int tab = 0; tab < PRESSES[i].tabs; tab++) {
+            imgui_key(&drawn, ImGuiKey_Tab);
+        }
+        UiAsk pressed = imgui_key(&drawn, ImGuiKey_Space);
+        check(pressed.intent == UI_INTENT_VIEW_SETTINGS && pressed.setting == PRESSES[i].setting
+                  && pressed.choice == PRESSES[i].choice,
+              "Tab and Space press the pane's toggle %zu: intent %d, setting %u, choice %u", i, (int)pressed.intent,
+              (unsigned)pressed.setting, (unsigned)pressed.choice);
+    }
+
+    UiViewModel settled = VIEW_OPEN;
+    settled.revision = 2;
+    settled.view_settings.rejoin_owed = false;
+    settled.view_settings.distances[1].rejoins = false;
+    settled.view_settings.distances[2].rejoins = false;
+    check(rig_frame(&settled) && !holds(&rig_list, UI_DRAW_TEXT, "mork.ui:view_rejoin_mark")
+              && !holds(&rig_list, UI_DRAW_TEXT, "mork.ui:view_rejoin_owed")
+              && holds(&rig_list, UI_DRAW_TOGGLE, "96 x 64 m"),
+          "with nothing past the session no offer is marked and no rejoin told");
+
+    UiViewModel told = { .revision = 3, .stage = UI_STAGE_PLAYING, .settings_trouble = UI_SETTINGS_UNREAD,
+                         .settings_why = "view_settings: line 1" };
+    check(rig_frame(&told) && holds(&rig_list, UI_DRAW_TEXT, "not read: view_settings: line 1")
+              && count_ops(&rig_list, UI_DRAW_TOGGLE) == 0,
+          "a trouble of the settings file is told while the pane is closed");
+
+    UiViewModel again = CONNECTING;
+    again.revision = 4;
+    again.rejoining = true;
+    check(rig_frame(&again) && holds(&rig_list, UI_DRAW_TEXT, "mork.ui:rejoining"), "a rejoin's join says why");
+    again.revision = 5;
+    again.rejoining = false;
+    check(rig_frame(&again) && !holds(&rig_list, UI_DRAW_TEXT, "mork.ui:rejoining"), "and a first join does not");
+}
+
 /* Renders `shown` through the same staleness disable and focus sync as ui_window_update. */
 static UiRendered render_gated(UiInput *input, const UiHostView *shown)
 {
     UiHostView drawn = *shown;
-    drawn.disabled = shown->disabled || ui_input_list_stale(input, shown->list->devtools_open);
+    drawn.disabled = shown->disabled || ui_input_list_stale(input, shown->list->panel);
     UiRendered rendered = imgui_frame(&drawn);
-    ui_input_rendered(input, shown->list->devtools_open, rendered.interactive);
+    ui_input_rendered(input, shown->list->panel, rendered.interactive);
     UiFocusChange focus = ui_input_sync_focus(input);
     if (focus != UI_FOCUS_NONE) {
         ui_render_focus(focus == UI_FOCUS_GAINED);
@@ -957,7 +1190,7 @@ static UiRendered render_gated(UiInput *input, const UiHostView *shown)
 static UiInputAction gate_key(UiInput *input, const MorkDevtools *devtools, uint32_t devtools_key, uint32_t key_code,
                               bool pressed, ImGuiKey imgui_key)
 {
-    UiInputAction action = ui_input_event(input, devtools, devtools_key, true, key_code, pressed);
+    UiInputAction action = ui_input_event(input, devtools, (PanelKeys){ .devtools = devtools_key }, true, key_code, pressed);
     if (action.focus != UI_FOCUS_NONE) {
         ui_render_focus(action.focus == UI_FOCUS_GAINED);
     }
@@ -995,16 +1228,16 @@ static void test_input_gate(void)
     }
     UiHostView drawn = { .list = &rig_list, .error = "" };
     UiInput input = {};
-    devtools_keys_observe(&input.devtools, true, admissions);
-    input.devtools.open = true;
+    panels_observe(&input.panels, true, admissions);
+    input.panels.open = PANEL_DEVTOOLS;
     UiRendered rendered = render_gated(&input, &drawn);
-    check(rendered.interactive && rig_list.devtools_open && !ui_input_stale(&input) && ui_input_holds(&input)
+    check(rendered.interactive && rig_list.panel == PANEL_DEVTOOLS && !ui_input_stale(&input) && ui_input_holds(&input)
               && input.imgui_focused,
           "the open base panel is current, interactive, holds input, and focuses ImGui");
     check(gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None).route == UI_EVENT_IMGUI,
           "while open and current, an unbound play key is held by ImGui");
-    check(gate_key(&input, &devtools, DEVTOOLS_KEY, 'F', true, ImGuiKey_None).route == UI_EVENT_DEVTOOLS
-              && devtools_keys_take(&input.devtools).intent == UI_INTENT_TOOL,
+    check(gate_key(&input, &devtools, DEVTOOLS_KEY, 'F', true, ImGuiKey_None).route == UI_EVENT_PANELS
+              && panels_take(&input.panels).intent == UI_INTENT_TOOL,
           "while open, a tool key routes to devtools");
 
     UiInputAction esc =
@@ -1012,20 +1245,20 @@ static void test_input_gate(void)
     bool held_after_esc = ui_input_holds(&input);
     UiInputAction play_key = gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None);
     UiInputAction tool_key = gate_key(&input, &devtools, DEVTOOLS_KEY, 'F', true, ImGuiKey_None);
-    check(esc.route == UI_EVENT_DEVTOOLS && esc.focus == UI_FOCUS_LOST && !input.devtools.open
+    check(esc.route == UI_EVENT_PANELS && esc.focus == UI_FOCUS_LOST && input.panels.open == PANEL_NONE
               && ui_input_stale(&input) && !held_after_esc && play_key.route == UI_EVENT_PASS
               && tool_key.route == UI_EVENT_PASS,
           "Escape then '1' or 'F' with no frame between releases input and reaches play: esc=%d focus=%d open=%d "
           "held=%d play=%d tool=%d",
-          (int)esc.route, (int)esc.focus, input.devtools.open, held_after_esc, (int)play_key.route,
+          (int)esc.route, (int)esc.focus, input.panels.open, held_after_esc, (int)play_key.route,
           (int)tool_key.route);
 
     /* F12 closing the panel then '1' with no frame between also reaches play. */
     UiInputAction reopen = gate_key(&input, &devtools, DEVTOOLS_KEY, DEVTOOLS_KEY, true, ImGuiKey_None);
-    check(reopen.route == UI_EVENT_DEVTOOLS && reopen.focus == UI_FOCUS_GAINED && ui_input_holds(&input),
+    check(reopen.route == UI_EVENT_PANELS && reopen.focus == UI_FOCUS_GAINED && ui_input_holds(&input),
           "F12 re-opens the panel against the open list and regains focus");
     UiInputAction close_f12 = gate_key(&input, &devtools, DEVTOOLS_KEY, DEVTOOLS_KEY, true, ImGuiKey_None);
-    check(close_f12.route == UI_EVENT_DEVTOOLS && close_f12.focus == UI_FOCUS_LOST && !ui_input_holds(&input)
+    check(close_f12.route == UI_EVENT_PANELS && close_f12.focus == UI_FOCUS_LOST && !ui_input_holds(&input)
               && gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None).route == UI_EVENT_PASS,
           "F12 closing the panel then '1' with no frame between reaches play");
 
@@ -1036,13 +1269,13 @@ static void test_input_gate(void)
                   &DEVTOOLS_OPEN),
           "custom devtools window with non-tool button builds");
     input = (UiInput){};
-    devtools_keys_observe(&input.devtools, true, admissions);
-    input.devtools.open = true;
+    panels_observe(&input.panels, true, admissions);
+    input.panels.open = PANEL_DEVTOOLS;
     rendered = render_gated(&input, &drawn);
     UiInputAction custom_esc =
         gate_key(&input, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true, ImGuiKey_None);
     UiInputAction custom_play = gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None);
-    check(rendered.interactive && rig_list.devtools_open && custom_esc.route == UI_EVENT_DEVTOOLS
+    check(rendered.interactive && rig_list.panel == PANEL_DEVTOOLS && custom_esc.route == UI_EVENT_PANELS
               && custom_esc.focus == UI_FOCUS_LOST && !ui_input_holds(&input) && custom_play.route == UI_EVENT_PASS,
           "custom panel window with non-tool button releases input on Escape and lets '1' reach play");
 
@@ -1054,12 +1287,12 @@ static void test_input_gate(void)
     check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&closed),
           "the base mod draws the closed state: %s", ui_script_error(&rig));
     input = (UiInput){};
-    devtools_keys_observe(&input.devtools, true, admissions);
+    panels_observe(&input.panels, true, admissions);
     render_gated(&input, &drawn);
-    check(!ui_input_holds(&input) && !rig_list.devtools_open, "closed and unrendered holds no input");
+    check(!ui_input_holds(&input) && rig_list.panel == PANEL_NONE, "closed and unrendered holds no input");
     UiInputAction open_f12 = gate_key(&input, &devtools, DEVTOOLS_KEY, DEVTOOLS_KEY, true, ImGuiKey_None);
     UiInputAction held_play = gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None);
-    check(open_f12.route == UI_EVENT_DEVTOOLS && open_f12.focus == UI_FOCUS_NONE && ui_input_stale(&input)
+    check(open_f12.route == UI_EVENT_PANELS && open_f12.focus == UI_FOCUS_NONE && ui_input_stale(&input)
               && ui_input_holds(&input) && held_play.route == UI_EVENT_HELD,
           "F12 opening holds a following play key before the next frame without feeding stale ImGui: focus=%d "
           "play=%d",
@@ -1070,9 +1303,9 @@ static void test_input_gate(void)
     UiViewModel trust = { .revision = 3, .stage = UI_STAGE_TRUST, .address = "203.0.113.7:4000" };
     check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&trust), "trust screen draws");
     input = (UiInput){};
-    devtools_keys_observe(&input.devtools, false, nullptr);
+    panels_observe(&input.panels, false, nullptr);
     rendered = render_gated(&input, &drawn);
-    check(rendered.interactive && !rig_list.devtools_open && ui_input_holds(&input)
+    check(rendered.interactive && rig_list.panel == PANEL_NONE && ui_input_holds(&input)
               && gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None).route == UI_EVENT_IMGUI,
           "a non-playing interactive screen keeps holding input");
 
@@ -1091,8 +1324,8 @@ static void test_input_gate(void)
         "} end}";
     check(rig_run(PERSISTENT_HUD, &DEVTOOLS_OPEN), "persistent HUD alongside open devtools panel builds");
     input = (UiInput){};
-    devtools_keys_observe(&input.devtools, true, admissions);
-    input.devtools.open = true;
+    panels_observe(&input.panels, true, admissions);
+    input.panels.open = PANEL_DEVTOOLS;
     for (int frame = 0; frame < 3; frame++) {
         rendered = render_gated(&input, &drawn);
     }
@@ -1120,7 +1353,7 @@ static void test_input_gate(void)
         gate_key(&input, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true, ImGuiKey_None);
     UiInputAction hud_play = gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None);
     UiInputAction stale_space = gate_key(&input, &devtools, DEVTOOLS_KEY, SPACE_KEY, true, ImGuiKey_Space);
-    check(hud_esc.route == UI_EVENT_DEVTOOLS && hud_esc.focus == UI_FOCUS_LOST && !input.devtools.open
+    check(hud_esc.route == UI_EVENT_PANELS && hud_esc.focus == UI_FOCUS_LOST && input.panels.open == PANEL_NONE
               && ui_input_stale(&input) && !ui_input_holds(&input) && hud_play.route == UI_EVENT_PASS
               && stale_space.route == UI_EVENT_PASS,
           "with a persistent HUD, Escape makes the open list stale so '1' and Space pass to play: esc=%d focus=%d "
@@ -1171,7 +1404,7 @@ static void test_input_gate(void)
     }
     UiInputAction hud_again = gate_key(&input, &devtools, DEVTOOLS_KEY, '1', true, ImGuiKey_None);
     UiIntent hud_clicked = imgui_click(&drawn, UI_INTENT_QUIT);
-    check(!rig_list.devtools_open && !ui_input_stale(&input) && rendered.interactive && ui_input_holds(&input)
+    check(rig_list.panel == PANEL_NONE && !ui_input_stale(&input) && rendered.interactive && ui_input_holds(&input)
               && input.imgui_focused && hud_again.route == UI_EVENT_IMGUI && hud_clicked == UI_INTENT_QUIT,
           "once the closed list arrives, the persistent HUD takes input and clicks again: interactive=%d holds=%d "
           "route=%d clicked=%d",
@@ -1183,8 +1416,8 @@ static void test_input_gate(void)
     check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
           "base mod open panel builds for rapid-toggle focus check");
     input = (UiInput){};
-    devtools_keys_observe(&input.devtools, true, admissions);
-    input.devtools.open = true;
+    panels_observe(&input.panels, true, admissions);
+    input.panels.open = PANEL_DEVTOOLS;
     render_gated(&input, &drawn);
 
     /* Case A: Down pressed and panel toggled all before the next frame. */
@@ -1320,6 +1553,19 @@ static void test_ended_visit_stage(void)
     visit.forgotten = false;
     visit.trust.verdict = MorkTrustVerdict_Refused;
     check(ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_UNTRUSTED, "a key refused is told");
+}
+
+/* The stage of a visit that holds a session: a rejoin's leave is a join under way, a plain leave is not. */
+static void test_session_visit_stage(void)
+{
+    Visit visit = { .stage = VISIT_LISTEN };
+    check(ui_stage_of_session(&visit) == UI_STAGE_PLAYING, "a session listened to is played");
+    visit.stage = VISIT_LEAVE;
+    check(ui_stage_of_session(&visit) == UI_STAGE_PLAYING, "a leave at the end of a visit still shows playing");
+    visit.rejoining = true;
+    check(ui_stage_of_session(&visit) == UI_STAGE_CONNECTING, "the leave of a rejoin shows as joining");
+    visit.stage = VISIT_LISTEN;
+    check(ui_stage_of_session(&visit) == UI_STAGE_PLAYING, "a session held is played, whatever its history");
 }
 
 static void test_base_mod(void)
@@ -1783,9 +2029,14 @@ int main(int argc, char **argv)
     test_builtins(argv[5]);
     test_types(argv[1]);
     test_ended_visit_stage();
+    test_session_visit_stage();
     test_view_notice();
+    test_view_settings_model();
+    test_view_settings_notice();
+    test_view_settings_intent();
+    test_base_view_settings();
     test_base_mod();
-    test_devtools_keys();
+    test_devtools_panel_keys();
     test_input_gate();
     for (int i = FIRST_CASE; i < argc; i++) {
         run_case(argv[i]);

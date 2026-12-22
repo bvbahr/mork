@@ -5,6 +5,7 @@
 
 #include "launch.h"
 #include "mork_core.h"
+#include "ui_draw_list.h"
 #include "visit.h"
 
 /* What the UI script is shown of the client: plain data the main thread fills, which the script's
@@ -53,6 +54,39 @@ typedef struct UiDevtools {
     UiTool tools[MORK_MAX_DEVTOOLS];
 } UiDevtools;
 
+/* One offer of the view settings pane, a toggle: what its words name, in metres (a view distance across the
+   ground and up and down; where each of two coarser steps begins; where the fog begins, the second 0), whether it
+   is the player's choice, whether it can be picked and, when it cannot, what keeps it from the player, and whether
+   having it takes a rejoin. */
+typedef struct UiViewOffer {
+    uint32_t metres[2];
+    bool on;
+    bool usable;
+    bool rejoins;
+    MorkViewBound why;
+} UiViewOffer;
+
+/* The view settings pane: whether the player has it open, the three lists of offers in content's order, and
+   whether closing it rejoins. */
+typedef struct UiViewSettings {
+    bool open;
+    bool rejoin_owed;
+    uint32_t distance_count, coarse_count, fog_count;
+    UiViewOffer distances[MORK_MAX_VIEW_OFFERS];
+    UiViewOffer coarse[MORK_MAX_COARSE_OPTIONS];
+    UiViewOffer fog[MORK_MAX_FOG_OPTIONS];
+} UiViewSettings;
+
+/* What the player is told of their view settings file. */
+typedef enum : uint8_t {
+    UI_SETTINGS_KEPT,      /* nothing to say */
+    UI_SETTINGS_UNREAD,    /* it could not be read, so content's defaults are used */
+    UI_SETTINGS_UNWRITTEN, /* the choice could not be written to it */
+} UiSettingsTrouble;
+
+constexpr int UI_SETTINGS_TROUBLES = UI_SETTINGS_UNWRITTEN + 1;
+extern const char *const UI_SETTINGS_TROUBLE_NAMES[UI_SETTINGS_TROUBLES];
+
 typedef struct UiViewModel {
     /* Changes whenever anything else does, so the script's view of it is made again only then. */
     uint64_t revision;
@@ -80,12 +114,22 @@ typedef struct UiViewModel {
     /* Open, with its tools, while the player has the panel open at the playing stage; closed and
        empty otherwise, as a tool's intent is then no tool's. */
     UiDevtools devtools;
+    /* Open while the player has the pane open at the playing stage, and never beside the devtools panel. */
+    UiViewSettings view_settings;
     /* What the player is told, for a while after a join, keeps their view distance short of what they asked for,
        and the session's view distance in metres; MorkViewBound_Nothing and zeros otherwise. */
     MorkViewBound notice;
     uint32_t seen_horizontal_m;
     uint32_t seen_vertical_m;
+    /* What the player is told, for a while, of their view settings file, and why, as the core words it. */
+    UiSettingsTrouble settings_trouble;
+    char settings_why[MORK_TEXT_BYTES];
+    /* At the connecting stage, whether the join is one again, to change the view distance. */
+    bool rejoining;
 } UiViewModel;
+
+/* The panel `view` shows as open. */
+Panel ui_view_panel(const UiViewModel *view);
 
 /* The names a script reads them by. */
 extern const char *const UI_STAGE_NAMES[UI_STAGES];
@@ -99,6 +143,10 @@ extern const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS];
 /* Whether the player's key is what failed to start the game, which they mend in their folder. */
 bool ui_is_key_failure(MorkStartFailure failure);
 
+/* The stage for a visit that holds a session, listening or leaving: playing, or connecting while it leaves to
+   join again. */
+UiStage ui_stage_of_session(const Visit *visit);
+
 /* The stage for a visit that is done. A join that ended for a cause is told as that cause, retry or
    not, and a visit that cannot be retried was a visit played; `can_retry` is visit_can_retry's answer
    for it, and `known_server_shown` whether the player has the server's pinned key open. */
@@ -111,6 +159,15 @@ extern const char *const UI_VIEW_CAUSE_NAMES[UI_VIEW_BOUNDS];
 /* Fills the view's notice as the visit stands at `now_ms`: what kept its session short, for `notice_ms` after the
    session opened. */
 void ui_view_notice(UiViewModel *view, const Visit *visit, uint64_t now_ms, uint32_t notice_ms);
+
+/* Fills the pane's lists and whether a rejoin is owed from the choices the core shows; `open` is left as it is. */
+void ui_view_settings(UiViewSettings *pane, const MorkViewChoices *choices);
+
+/* What a trouble of the view settings file, met at `met_ms`, is told in the visit as it stands: the trouble and
+   why, for `notice_ms` from when it was met or the session opened, whichever is later, while a session is held.
+   False once that time is past, when it is to be told no more. */
+bool ui_view_settings_notice(UiViewModel *view, const Visit *visit, UiSettingsTrouble trouble, const char *why,
+                             uint64_t met_ms, uint64_t now_ms, uint32_t notice_ms);
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

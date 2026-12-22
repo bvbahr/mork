@@ -56,6 +56,8 @@ export default {
     profile_key: 'F9',
     // Where browsers keep their developer tools; nothing else here takes it.
     devtools_key: 'F12',
+    // The pane for how far the player sees. F8 is free beside the other function keys.
+    view_settings_key: 'F8',
     // A tenth of a degree a count.
     mouse: { full_turn_counts: 3600, invert_pitch: false },
   },

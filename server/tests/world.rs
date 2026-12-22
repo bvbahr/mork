@@ -11,13 +11,14 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use mork_capi::plan::{MorkSessionLimits, MorkViewBound};
-use mork_capi::state::MorkConnState;
+use mork_capi::state::{MorkConnState, MorkResult};
 use mork_capi::timings::MorkTiming;
 use mork_core::build::{Build, Look};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
+use mork_core::view_choice::MorkViewSetting;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
@@ -693,6 +694,17 @@ fn a_client_planned_for_a_server_that_sees_no_farther_holds_all_it_wants(server:
     });
     let world = client.view().world;
     assert_eq!(world.wants_refused, 0, "{world:?}");
+    // Every offer is farther than this server sees, so picking one is refused and the client's follows stay.
+    for offer in 0..offered.world.view_distance.offers.len() {
+        let offer = u32::try_from(offer).expect("a list of a few");
+        assert_eq!(client.core().choose_view(MorkViewSetting::Distance, offer), MorkResult::BadArgument, "{offer}");
+    }
+    let after = client.view().world;
+    assert_eq!(
+        (after.chunks_wanted, after.view_distance_chunks, after.wants_refused),
+        (world.chunks_wanted, world.view_distance_chunks, 0),
+        "{after:?}"
+    );
     client.disconnect();
     client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     wait_for("the planned client's seat to be free", || server.stats(), |stats| stats.seats_taken == 0);

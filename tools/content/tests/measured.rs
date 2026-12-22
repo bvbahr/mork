@@ -20,7 +20,6 @@ const SETS: [(&str, &str); 6] = [
          export default change(base, { \
            'server.json': { world: { view_distance: view.server } }, \
            'client.json': { world: { view_distance: view.client } }, \
-           'view.json': { fog: view.fog }, \
          });",
     ),
     ("inherits-base", "import set from './base.content.ts'; export default set;"),
@@ -35,11 +34,11 @@ fn file(out: &Path, set: &str, name: &str) -> Value {
     serde_json::from_str(&text).expect("it is JSON")
 }
 
-/// What a compiled set says of its view: the server's, the client's with its coarse steps, and the fog.
-fn view_of(out: &Path, set: &str) -> (Value, Value, Value) {
+/// What a compiled set says of its view: the server's, and the client's with its coarse steps and fog.
+fn view_of(out: &Path, set: &str) -> (Value, Value) {
     let server = file(out, set, "server.json")["world"]["view_distance"].clone();
     let client = file(out, set, "client.json")["world"]["view_distance"].clone();
-    (server, client, file(out, set, "view.json")["fog"].clone())
+    (server, client)
 }
 
 /// A view distance, `horizontal_m` on the ground and `vertical_m` up and down.
@@ -47,9 +46,10 @@ fn seeing(horizontal_m: u32, vertical_m: u32) -> Value {
     json!({"horizontal_m": horizontal_m, "vertical_m": vertical_m})
 }
 
-/// What a client of the one view distance `view`, coarse from the shares `coarse` of it, offers.
+/// What a client of the one view distance `view`, coarse from the shares `coarse` of it, offers: its fog from 5/8.
 fn held(view: &Value, coarse: [f64; 2]) -> Value {
-    json!({"offers": [view], "default": view, "coarse": [coarse], "default_coarse": coarse})
+    json!({"offers": [view], "default": view, "coarse": [coarse], "default_coarse": coarse,
+           "fog_starts": [0.625], "default_fog_start": 0.625})
 }
 
 /// What the shipped statement offers a client.
@@ -60,6 +60,8 @@ fn shipped() -> Value {
         "default": seeing(128, 96),
         "coarse": [[0.375, 0.625], [0.5625, 0.75], [0.75, 0.875]],
         "default_coarse": [0.5625, 0.75],
+        "fog_starts": [0.5, 0.625, 0.75],
+        "default_fog_start": 0.625,
     })
 }
 
@@ -69,10 +71,9 @@ fn the_shipped_statement_offers_up_to_184_m_by_96_m_which_its_server_sees_and_de
     let out = scratch.path().join("out");
     assert_eq!(compile_sets(&Sets::Given(&SETS), &out), Ok(6));
     for set in ["inherits-base", "inherits-test"] {
-        let (server, client, fog) = view_of(&out, set);
+        let (server, client) = view_of(&out, set);
         assert_eq!(server, seeing(184, 96), "{set}: the largest offer");
         assert_eq!(client, shipped(), "{set}");
-        assert_eq!(fog["start"], 0.625, "{set}: from 80 m at the default 128 m");
     }
 }
 
@@ -82,20 +83,19 @@ fn the_measured_view_stands_in_for_the_shipped_one_and_a_set_that_states_its_own
     let out = scratch.path().join("out");
     assert_eq!(compile_measured_sets("reference-machine", &Sets::Given(&SETS), &out), Ok(6));
     for set in ["inherits-base", "inherits-test"] {
-        let (server, client, fog) = view_of(&out, set);
+        let (server, client) = view_of(&out, set);
         assert_eq!(server, seeing(128, 48), "{set}");
         // The one offer the reference machine's sessions, stores and baselines are of, coarse from 48 and 96 m.
         assert_eq!(client, held(&seeing(128, 48), [0.375, 0.75]), "{set}");
-        assert_eq!(fog["start"], 0.625, "{set}: from 80 m at 128 m");
     }
     // A direct import of the shipped statement keeps the shipped view, beside the inherited one measured above.
-    let (_, client, _) = view_of(&out, "imports-shipped");
+    let (_, client) = view_of(&out, "imports-shipped");
     assert_eq!(client, shipped());
-    let (server, client, _) = view_of(&out, "trial-shipped");
+    let (server, client) = view_of(&out, "trial-shipped");
     assert_eq!((server, client), (seeing(184, 96), shipped()), "the trial of what ships, under a measured tree");
-    let (_, client, _) = view_of(&out, "states-up-96");
+    let (_, client) = view_of(&out, "states-up-96");
     assert_eq!(client, held(&seeing(128, 96), [0.5625, 0.75]));
-    let (_, client, _) = view_of(&out, "states-64");
+    let (_, client) = view_of(&out, "states-64");
     assert_eq!(client, held(&seeing(64, 48), [0.375, 0.75]));
 }
 

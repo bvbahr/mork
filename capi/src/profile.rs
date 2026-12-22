@@ -11,6 +11,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mork_core::content::MorkExtent;
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::machine;
 use mork_core::replica::MorkViewDistanceMetres;
@@ -32,8 +33,10 @@ const SUFFIX: &str = ".txt";
 pub enum MorkProfileCause {
     /// The player pressed the key that writes one.
     Key = 0,
-    /// A run for play quit.
+    /// A run for play quit, or one that had rejoined: the figures of the view distance it ended at.
     Quit = 1,
+    /// The client is about to leave and join again, for another view distance, which starts its figures afresh.
+    Rejoin = 2,
 }
 
 impl MorkProfileCause {
@@ -42,6 +45,7 @@ impl MorkProfileCause {
         match code {
             0 => Some(Self::Key),
             1 => Some(Self::Quit),
+            2 => Some(Self::Rejoin),
             _ => None,
         }
     }
@@ -50,17 +54,19 @@ impl MorkProfileCause {
         match self {
             Self::Key => "key",
             Self::Quit => "quit",
+            Self::Rejoin => "rejoin",
         }
     }
 }
 
-/// How far the run saw: the view distance in use and where the fog begins, as a share of it on the ground, at which
-/// it ends; and what keeps the session's short of the player's. They tell a reader of a profile what its frames drew.
-/// The session's view distance is the one in use until the player can pick a shorter one.
+/// How far the run saw when the profile was taken: the view distance in use and where the fog begins, ending at it on
+/// the ground; and what the session was sized for, with what kept that short of the player's. They tell a reader of a
+/// profile what its frames drew.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewDistanceAndFog {
     pub view_distance_m: MorkViewDistanceMetres,
-    pub fog_start: f32,
+    pub fog_start_m: f32,
+    pub session_view_m: MorkExtent,
     pub bound: MorkViewBound,
 }
 
@@ -97,14 +103,15 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
     }
     let ViewDistanceAndFog {
         view_distance_m: MorkViewDistanceMetres { horizontal, vertical, coarse_beyond },
-        fog_start,
+        fog_start_m,
+        session_view_m: MorkExtent { horizontal_m: session_h, vertical_m: session_v },
         bound,
     } = maker.view_distance_and_fog;
     writeln!(text, "view-distance-m {horizontal} {vertical} coarse {} {}", coarse_beyond[0], coarse_beyond[1])?;
-    writeln!(text, "session-view-distance-m {horizontal} {vertical} bound {}", bound.name())?;
+    writeln!(text, "session-view-distance-m {session_h} {session_v} bound {}", bound.name())?;
     #[expect(clippy::cast_precision_loss, reason = "a view distance's metres are exact in an f32")]
     let fog_end_m = horizontal as f32;
-    writeln!(text, "fog-m {} {fog_end_m}", fog_start * fog_end_m)?;
+    writeln!(text, "fog-m {fog_start_m} {fog_end_m}")?;
     writeln!(text, "host {}", machine::host().unwrap_or_else(unknown))?;
     writeln!(text, "cpu-model {}", machine::cpu_model().unwrap_or_else(unknown))?;
     writeln!(text, "threads {}", machine::threads().map_or_else(unknown, |threads| threads.to_string()))?;
@@ -206,10 +213,10 @@ mod tests {
 
     #[test]
     fn every_cause_code_names_its_cause_and_no_other() {
-        for cause in [MorkProfileCause::Key, MorkProfileCause::Quit] {
+        for cause in [MorkProfileCause::Key, MorkProfileCause::Quit, MorkProfileCause::Rejoin] {
             assert_eq!(MorkProfileCause::from_code(cause as u32), Some(cause));
         }
-        assert_eq!(MorkProfileCause::from_code(2), None);
+        assert_eq!(MorkProfileCause::from_code(3), None);
     }
 
     #[test]
@@ -223,7 +230,8 @@ mod tests {
             content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
             view_distance_and_fog: ViewDistanceAndFog {
                 view_distance_m: MorkViewDistanceMetres { horizontal: 128, vertical: 48, coarse_beyond: [48, 96] },
-                fog_start: 0.625,
+                session_view_m: MorkExtent { horizontal_m: 160, vertical_m: 96 },
+                fog_start_m: 80.0,
                 bound: MorkViewBound::Memory,
             },
             taken: Duration::new(1_765_000_000, 5),
@@ -233,7 +241,7 @@ mod tests {
         assert_eq!(lines[0], "profile play, no measurement");
         assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
         assert!(lines.contains(&"view-distance-m 128 48 coarse 48 96"));
-        assert!(lines.contains(&"session-view-distance-m 128 48 bound memory"));
+        assert!(lines.contains(&"session-view-distance-m 160 96 bound memory"));
         assert!(lines.contains(&"fog-m 80 128"));
         assert!(lines.contains(&"gpu a GPU"), "a line break in the GPU's name is no line of its own");
         assert!(lines.contains(&"gpu-trail 4"));

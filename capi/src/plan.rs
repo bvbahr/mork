@@ -1,11 +1,13 @@
 //! The session's view distance, decided before the join (D-VJ4AJBXXRDPTBKNA): the farthest of content's offers that
 //! the server lets the client see and the client's memory and GPU hold.
 
-use mork_core::content::{ExtentContent, HeldViews, MorkSessionTuning, ViewDistanceContent};
+use mork_core::content::{ExtentContent, MorkExtent, MorkSessionTuning, MorkViewOffers, ViewDistanceContent};
 use mork_core::protocol::MorkDeclineDetail;
 use mork_core::replica::{MorkViewDistance, MorkViewDistanceMetres};
 use mork_core::session::{BLOCK_ALIGNMENT, MorkSessionSpec};
+use mork_core::view_choice::ViewChoice;
 
+use crate::settings::{MORK_COARSE_LEVELS, MORK_MAX_COARSE_OPTIONS, MORK_MAX_FOG_OPTIONS, MORK_MAX_VIEW_OFFERS};
 use crate::state::{MorkFootprint, MorkResult};
 
 /// What the client's machine gives a session, and what the client draws.
@@ -67,7 +69,7 @@ pub struct MorkSessionPlan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unplanned {
     /// Not even the shortest view distance offered fits: what bound it, and by how much.
-    NothingFits(MorkDeclineDetail),
+    NothingFits(MorkViewBound, MorkDeclineDetail),
     /// The sizing itself failed.
     Call(MorkResult),
 }
@@ -76,32 +78,33 @@ pub enum Unplanned {
 /// that fits `limits`, `footprint` being a session block's bytes.
 #[expect(clippy::result_large_err, reason = "the detail is returned by value, as the core allocates none")]
 pub fn plan(
-    views: &HeldViews,
+    offers: &MorkViewOffers,
+    choice: &ViewChoice,
     tuning: &MorkSessionTuning,
     server: ExtentContent,
     limits: &MorkSessionLimits,
     footprint: impl Fn(&MorkSessionSpec) -> Result<usize, MorkResult>,
 ) -> Result<MorkSessionPlan, Unplanned> {
-    let player = views.player;
-    let clamped = |offer: ExtentContent| ExtentContent {
-        horizontal_m: offer.horizontal_m.min(server.horizontal_m),
-        vertical_m: offer.vertical_m.min(server.vertical_m),
-    };
+    let player = choice.distance;
+    let clamped = |offer: ExtentContent| offer.within(server);
     let ExtentContent { horizontal_m: sees_h, vertical_m: sees_v } = server;
     // What kept the last offer tried out, and the words for it if it was the shortest.
     let mut kept_out = None;
-    for &offer in views.offers().iter().rev().filter(|offer| offer.horizontal_m <= player.horizontal_m) {
+    for offer in offers.distances().rev().filter(|offer| offer.horizontal_m <= player.horizontal_m) {
         let seen = clamped(offer);
         let ExtentContent { horizontal_m: h, vertical_m: v } = seen;
         if h < limits.least_horizontal_m {
             // Only the server clamps an offer under the least, and it clamps every shorter one there too.
-            return Err(Unplanned::NothingFits(MorkDeclineDetail::of(format_args!(
-                "the view distance: the server sees {sees_h} m by {sees_v} m, under the {} m on the ground this client \
+            return Err(Unplanned::NothingFits(
+                MorkViewBound::Server,
+                MorkDeclineDetail::of(format_args!(
+                    "the view distance: the server sees {sees_h} m by {sees_v} m, under the {} m on the ground this client \
                  draws at the least",
-                limits.least_horizontal_m
-            ))));
+                    limits.least_horizontal_m
+                )),
+            ));
         }
-        let spec = tuning.session(&ViewDistanceContent::at(seen, views.finest_coarse));
+        let spec = tuning.session(&ViewDistanceContent::at(seen, offers.finest_coarse()));
         if spec.mesh_pages > limits.gpu_mesh_pages {
             kept_out = Some((
                 MorkViewBound::Gpu,
@@ -135,7 +138,7 @@ pub fn plan(
             _ if seen != player => MorkViewBound::Server,
             _ => MorkViewBound::Nothing,
         };
-        let view = ViewDistanceContent::at(seen, views.player_coarse);
+        let view = ViewDistanceContent::at(seen, choice.coarse);
         return Ok(MorkSessionPlan {
             spec,
             footprint: MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT },
@@ -145,8 +148,117 @@ pub fn plan(
             bound,
         });
     }
-    let (_, why) = kept_out.expect("the player's view distance is one of the offers");
-    Err(Unplanned::NothingFits(why))
+    let (bound, why) = kept_out.expect("the player's view distance is one of the offers");
+    Err(Unplanned::NothingFits(bound, why))
+}
+
+/// One view distance offered, and what a join would make of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkViewOffer {
+    /// The offer, as content states it.
+    pub asked: MorkExtent,
+    /// The view distance a join would hold for it; zero when a join would hold none.
+    pub had: MorkExtent,
+    /// What keeps `had` under the offer. An offer can be had, and picked, when this is `Nothing`.
+    pub bound: MorkViewBound,
+    /// 1 when `had` is farther, on either axis, than the session sees, so that having it takes a rejoin.
+    pub rejoin: u8,
+}
+
+/// The player's choice of view and the offers it is of, each list in content's order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkViewChoices {
+    pub distances: [MorkViewOffer; MORK_MAX_VIEW_OFFERS],
+    /// Where each coarse option's steps begin, in metres, at the view distance in use.
+    pub coarse_beyond: [[u32; MORK_COARSE_LEVELS]; MORK_MAX_COARSE_OPTIONS],
+    /// Where the fog begins with each option, in metres, at the view distance in use.
+    pub fog_from_m: [f32; MORK_MAX_FOG_OPTIONS],
+    pub distance_count: u32,
+    pub coarse_count: u32,
+    pub fog_count: u32,
+    /// The player's choice in each list.
+    pub distance: u32,
+    pub coarse: u32,
+    pub fog: u32,
+    /// 1 when having the chosen view distance takes a rejoin.
+    pub rejoin_owed: u8,
+}
+
+/// What a join would make of each view distance offered, by the offers' places.
+pub type Verdicts = [(MorkExtent, MorkViewBound); MORK_MAX_VIEW_OFFERS];
+
+fn extent(view: ExtentContent) -> MorkExtent {
+    MorkExtent { horizontal_m: view.horizontal_m, vertical_m: view.vertical_m }
+}
+
+/// Every offer as it stands before a server has been planned for: itself.
+#[must_use]
+pub fn unplanned(offers: &MorkViewOffers) -> Verdicts {
+    let mut verdicts = [(MorkExtent::default(), MorkViewBound::Nothing); MORK_MAX_VIEW_OFFERS];
+    for (verdict, offer) in verdicts.iter_mut().zip(offers.distances()) {
+        verdict.0 = extent(offer);
+    }
+    verdicts
+}
+
+/// Runs the join's plan on each view distance offered, so that the pane and a join never disagree.
+#[must_use]
+pub fn verdicts(
+    offers: &MorkViewOffers,
+    choice: &ViewChoice,
+    tuning: &MorkSessionTuning,
+    server: ExtentContent,
+    limits: &MorkSessionLimits,
+    footprint: impl Fn(&MorkSessionSpec) -> Result<usize, MorkResult>,
+) -> Verdicts {
+    let mut verdicts = unplanned(offers);
+    for (verdict, distance) in verdicts.iter_mut().zip(offers.distances()) {
+        let asked = ViewChoice { distance, ..*choice };
+        *verdict = match plan(offers, &asked, tuning, server, limits, &footprint) {
+            Ok(plan) => (MorkExtent { horizontal_m: plan.view.horizontal, vertical_m: plan.view.vertical }, plan.bound),
+            Err(Unplanned::NothingFits(bound, _)) => (MorkExtent::default(), bound),
+            // A session past what can be sized is past the memory.
+            Err(Unplanned::Call(_)) => (MorkExtent::default(), MorkViewBound::Memory),
+        };
+    }
+    verdicts
+}
+
+/// The choices as the view shows them, in a session that sees `session`, or before any, with `seen` in use.
+#[must_use]
+pub fn choices(
+    offers: &MorkViewOffers,
+    choice: &ViewChoice,
+    verdicts: &Verdicts,
+    session: Option<ExtentContent>,
+    seen: &MorkViewDistanceMetres,
+) -> MorkViewChoices {
+    let place = |found: Option<usize>| u32::try_from(found.expect("the choice is offered")).expect("a list of a few");
+    let mut shown = MorkViewChoices {
+        distance_count: offers.distance_count,
+        coarse_count: offers.coarse_count,
+        fog_count: offers.fog_count,
+        distance: place(offers.distances().position(|offer| offer == choice.distance)),
+        coarse: place(offers.coarse().iter().position(|&shares| choice.is_coarse(shares))),
+        fog: place(offers.fog_starts().iter().position(|&start| choice.is_fog(start))),
+        ..MorkViewChoices::default()
+    };
+    for ((shown, asked), &(had, bound)) in shown.distances.iter_mut().zip(offers.distances()).zip(verdicts) {
+        let farther = session
+            .is_some_and(|session| had.horizontal_m > session.horizontal_m || had.vertical_m > session.vertical_m);
+        *shown = MorkViewOffer { asked: extent(asked), had, bound, rejoin: u8::from(farther) };
+    }
+    let in_use = ExtentContent { horizontal_m: seen.horizontal, vertical_m: seen.vertical };
+    for (shown, &coarse) in shown.coarse_beyond.iter_mut().zip(offers.coarse()) {
+        *shown = ViewDistanceContent::at(in_use, coarse).coarse_beyond;
+    }
+    for (shown, &start) in shown.fog_from_m.iter_mut().zip(offers.fog_starts()) {
+        *shown = ViewChoice { fog_start: start, ..*choice }.fog_start_m(seen.horizontal);
+    }
+    shown.rejoin_owed = shown.distances[shown.distance as usize].rejoin;
+    shown
 }
 
 #[cfg(test)]
@@ -163,13 +275,17 @@ mod tests {
     const COARSE: [[f64; 2]; 3] = [[0.375, 0.625], [0.5625, 0.75], [0.75, 0.875]];
 
     /// Content offering 64, 128 and 184 m, a player at `player`.
-    fn views(player: ExtentContent) -> HeldViews {
-        HeldViews::of(&ViewDistanceContent {
+    fn views(player: ExtentContent) -> (MorkViewOffers, ViewChoice) {
+        let offers = MorkViewOffers::of(&ViewDistanceContent {
             offers: vec![view(64, 48), view(128, 96), view(184, 96)],
             default: player,
             coarse: COARSE.to_vec(),
             default_coarse: COARSE[1],
-        })
+            fog_starts: vec![0.625],
+            default_fog_start: 0.625,
+        });
+        let choice = ViewChoice::default_of(&offers);
+        (offers, choice)
     }
 
     fn tuning() -> MorkSessionTuning {
@@ -200,7 +316,8 @@ mod tests {
 
     #[expect(clippy::result_large_err, reason = "`plan`'s own result")]
     fn planned(server: ExtentContent, limits: MorkSessionLimits) -> Result<MorkSessionPlan, Unplanned> {
-        plan(&views(view(128, 96)), &tuning(), server, &limits, footprint)
+        let (offers, choice) = views(view(128, 96));
+        plan(&offers, &choice, &tuning(), server, &limits, footprint)
     }
 
     /// The session block's spec of `seen`, at the finest option.
@@ -215,7 +332,7 @@ mod tests {
 
     fn nothing_fits(result: Result<MorkSessionPlan, Unplanned>) -> String {
         match result {
-            Err(Unplanned::NothingFits(detail)) => {
+            Err(Unplanned::NothingFits(_, detail)) => {
                 String::from_utf8(detail.text.iter().copied().take_while(|&byte| byte != 0).collect()).expect("ASCII")
             }
             other => panic!("expected nothing to fit, got {other:?}"),
@@ -316,7 +433,8 @@ mod tests {
 
     #[test]
     fn a_spec_that_cannot_be_sized_is_the_calls_failure() {
-        let failed = plan(&views(ALL), &tuning(), ALL, &AMPLE, |_| Err(MorkResult::OtherContent));
+        let (offers, choice) = views(ALL);
+        let failed = plan(&offers, &choice, &tuning(), ALL, &AMPLE, |_| Err(MorkResult::OtherContent));
         assert_eq!(failed, Err(Unplanned::Call(MorkResult::OtherContent)));
     }
 }

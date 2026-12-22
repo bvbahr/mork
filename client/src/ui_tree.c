@@ -16,6 +16,7 @@ const char *const UI_INTENT_VERBS[UI_INTENTS] = {
     [UI_INTENT_FORGET] = "forget",
     [UI_INTENT_BACK] = "back",
     [UI_INTENT_TOOL] = "tool",
+    [UI_INTENT_VIEW_SETTINGS] = "view_settings",
 };
 
 typedef struct Bytes {
@@ -27,6 +28,7 @@ typedef struct Walk {
     UiTreeBuilder *builder;
     lua_State *L;
     const UiDevtools *devtools;
+    const UiViewSettings *view_settings;
     UiDrawList *out;
     int nodes;
     /* Windows and groups begun and not yet ended: the room their ends are kept. */
@@ -377,6 +379,42 @@ static bool intent_tool(const Walk *w, uint8_t *tool)
     return false;
 }
 
+/* The settings a "view_settings" intent names, by MorkViewSetting. */
+static const char *const VIEW_SETTING_NAMES[] = {
+    [MorkViewSetting_Distance] = "distance",
+    [MorkViewSetting_Coarse] = "coarse",
+    [MorkViewSetting_Fog] = "fog",
+};
+
+/* The setting and offer the intent table at the top of the stack names: a setting of the view settings pane, and
+   a place from 1 in its list of offers. False when it names no offer the view model lists, as none does while the
+   pane is closed. */
+static bool intent_view_offer(const Walk *w, uint8_t *setting, uint8_t *choice)
+{
+    lua_State *L = w->L;
+    const UiViewSettings *pane = w->view_settings;
+    const uint32_t counts[] = {
+        [MorkViewSetting_Distance] = pane->distance_count,
+        [MorkViewSetting_Coarse] = pane->coarse_count,
+        [MorkViewSetting_Fog] = pane->fog_count,
+    };
+    int intent = lua_gettop(L);
+    if (lua_rawgetfield(L, intent, "setting") != LUA_TSTRING || lua_rawgetfield(L, intent, "choice") != LUA_TNUMBER) {
+        return false;
+    }
+    const char *name = lua_tostring(L, intent + 1);
+    double place = lua_tonumber(L, intent + 2);
+    for (size_t i = 0; i < sizeof VIEW_SETTING_NAMES / sizeof *VIEW_SETTING_NAMES; i++) {
+        if (strcmp(name, VIEW_SETTING_NAMES[i]) == 0 && place >= 1.0 && place <= (double)counts[i]
+            && place == (double)(uint32_t)place) {
+            *setting = (uint8_t)i;
+            *choice = (uint8_t)((uint32_t)place - 1);
+            return true;
+        }
+    }
+    return false;
+}
+
 /* An onClick: nothing, or a table whose `verb` names an intent the client knows, and whose `tool`
    names one of the devtools for the verb "tool". */
 static AttrRead attr_intent(const Walk *w, const Node *node, UiAsk *out)
@@ -400,6 +438,10 @@ static AttrRead attr_intent(const Walk *w, const Node *node, UiAsk *out)
             if (read == ATTR_OK && out->intent == UI_INTENT_TOOL && !intent_tool(w, &out->tool)) {
                 read = ATTR_WRONG;
             }
+            if (read == ATTR_OK && out->intent == UI_INTENT_VIEW_SETTINGS
+                && !intent_view_offer(w, &out->setting, &out->choice)) {
+                read = ATTR_WRONG;
+            }
         }
     }
     lua_settop(L, top);
@@ -408,7 +450,8 @@ static AttrRead attr_intent(const Walk *w, const Node *node, UiAsk *out)
 
 /* What a malformed onClick is told. */
 static const char BAD_INTENT[] =
-    "onClick is {verb = <an intent's verb>}, as types.luau names them, with tool = <a listed tool's id> for \"tool\"";
+    "onClick is {verb = <an intent's verb>}, as types.luau names them, with tool = <a listed tool's id> for \"tool\""
+    " and setting = <distance, coarse or fog>, choice = <a listed offer's place> for \"view_settings\"";
 
 /* --- nodes ----------------------------------------------------------------------------------- */
 
@@ -580,6 +623,8 @@ static UiDrawCmd *build_control(Walk *w, const Node *node, UiDrawOp op)
     cmd->id = id;
     cmd->intent = ask.intent;
     cmd->tool = ask.tool;
+    cmd->setting = ask.setting;
+    cmd->choice = ask.choice;
     if (attr_truthy(w, node, "disabled")) {
         cmd->flags |= UI_DRAW_DISABLED;
     }
@@ -661,14 +706,14 @@ static void build_node(Walk *w, int value, int depth, uint64_t path)
     bad(w, value, "unknown tag");
 }
 
-void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiDevtools *devtools, UiDrawList *out)
+void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiViewModel *view, UiDrawList *out)
 {
     builder->build++;
-    out->devtools_open = devtools->open;
+    out->panel = ui_view_panel(view);
     out->cmd_count = 0;
     out->text_used = 0;
     out->cut = UI_CUT_NONE;
-    Walk w = { .builder = builder, .L = L, .devtools = devtools, .out = out };
+    Walk w = { .builder = builder, .L = L, .devtools = &view->devtools, .view_settings = &view->view_settings, .out = out };
     int top = lua_gettop(L);
     if (lua_isnil(L, tree) || (lua_isboolean(L, tree) && !lua_toboolean(L, tree))) {
         return;

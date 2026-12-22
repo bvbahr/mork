@@ -143,7 +143,7 @@ static struct {
     /* Settled-window state (--settle): whether the clear at the first frame after visit.settled has
        run, the frame count at that clear, and the refetch totals snapped there. */
     bool settle_cleared;
-    uint64_t settle_frame;
+    uint64_t counted_from;
     uint64_t settle_refetches;
     uint64_t settle_column_refetches;
     uint64_t settle_digests_differing;
@@ -165,6 +165,16 @@ static struct {
         uint64_t judging_ns;
     } check;
     bool core_failed;
+    /* A rejoin the view settings pane's close asked for: `due` until the next frame begins it, and `held`
+       until the player is placed again, the camera staying where their eyes were and `mode` the one they
+       moved in. `count_anew` once the ending session's profile is written, for the next frame to start the
+       timings over. */
+    struct {
+        bool due;
+        bool held;
+        bool count_anew;
+        MorkMovementMode mode;
+    } rejoin;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
     /* The debug text: what it shows, when its cadence last came round (0 before) and whether it is
@@ -243,6 +253,17 @@ constexpr int UI_GPU_BUFFERS = 3;
 constexpr int GPU_BUFFER_POOL = ACTORS_GPU_BUFFERS + TERRAIN_GPU_BUFFERS + BEAMS_GPU_BUFFERS + CARRIED_GPU_BUFFERS
                               + UI_GPU_BUFFERS;
 
+/* Tells the player, in the log and once they hold a session, when their view settings file could not be read. */
+static void say_view_settings_fault(MorkCore *core)
+{
+    char why[PROFILE_WHY_BYTES] = "";
+    if (mork_core_view_settings_fault(core, why, sizeof why) != MorkResult_Ok || why[0] == '\0') {
+        return;
+    }
+    fprintf(stderr, "view settings: not read, so the defaults are used: %s\n", why);
+    ui_window_view_settings_trouble(&app.ui, UI_SETTINGS_UNREAD, why);
+}
+
 static void init(void)
 {
     /* What the window and its graphics context took, apart from the rest of the first frame. First in
@@ -273,6 +294,7 @@ static void init(void)
         ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
         return;
     }
+    say_view_settings_fault(app.host.core);
     /* The content is loaded before the visit connects, with the kinds when actors are drawn: a client
        that cannot show them has none in its session. */
     uint32_t crowd = app.settings.tuning.actors;
@@ -465,6 +487,17 @@ static void draw_crosshair(void)
     screen_text_crosshair(&app.ui.look, app.dig.aim.hits);
 }
 
+/* Says where the player is at one end of a rejoin, in metres. */
+static void say_position(const char *what, const MorkPosition *position)
+{
+    double metres[3];
+    for (int axis = 0; axis < 3; axis++) {
+        metres[axis] = (double)position->chunk[axis] * MORK_CHUNK_EDGE_METRES + (double)position->offset[axis];
+    }
+    printf("%s %.2f %.2f %.2f\n", what, metres[0], metres[1], metres[2]);
+    fflush(stdout);
+}
+
 /* The camera of a run for play in the player's eyes once the player is in the world, and of any
    other run where its path is: it holds the first viewpoint until every chunk is in, then flies.
    Until the player is in, a played camera holds the first viewpoint, and keeps its lens after.
@@ -473,12 +506,16 @@ static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
     /* On either route the camera takes, before its cull. */
-    app.fog = see_to(&app.settings.view, view->view_distance_m.horizontal, &app.camera);
+    app.fog = see_to(&app.settings.view, view->view_distance_m.horizontal, view->fog_start_m, &app.camera);
+    /* A rejoining player's next session looks from here, where they are placed again. */
+    if (app.rejoin.held) {
+        return true;
+    }
     if (sees_from_eyes() && view->player.tick > 0) {
         if (!app.in_eyes) {
             app.in_eyes = true;
             printf("camera: the player's eyes\n");
-            fflush(stdout);
+            say_position("player: first placed at", &view->player.position);
         }
         const MorkHabitus *habitus = &app.host.content->habitus.habitus[app.host.content->habitus.player];
         return camera_on_player(&app.camera, &view->player, habitus->eye_height, walk_yaw_radians(&app.walk),
@@ -1006,6 +1043,25 @@ static void say_mode(const MorkView *view)
     }
 }
 
+/* Makes the offer at `choice` of the view setting `setting` the player's choice. The pane shows the refusal of
+   one that cannot be had, so only a fault is left to say. */
+static void choose_view(uint8_t setting, uint8_t choice)
+{
+    static const char *const SETTING_NAMES[] = {
+        [MorkViewSetting_Distance] = "distance",
+        [MorkViewSetting_Coarse] = "coarse",
+        [MorkViewSetting_Fog] = "fog",
+    };
+    MorkResult chosen = mork_core_choose_view(app.host.core, setting, choice);
+    if (chosen != MorkResult_Ok) {
+        fprintf(stderr, "view settings: %s offer %u not chosen (result %u)\n", SETTING_NAMES[setting], choice + 1U,
+                (unsigned)chosen);
+        return;
+    }
+    printf("view settings: chose %s offer %u\n", SETTING_NAMES[setting], choice + 1U);
+    fflush(stdout);
+}
+
 /* What the player asked for through the UI; `view` is the player's while they are in the world, and
    nullptr otherwise, when a tool asks for nothing. */
 static void act(UiAsk ask, const MorkView *view)
@@ -1038,6 +1094,11 @@ static void act(UiAsk ask, const MorkView *view)
     case UI_INTENT_TOOL:
         if (view != nullptr) {
             ask_tool(ask.tool, view);
+        }
+        break;
+    case UI_INTENT_VIEW_SETTINGS:
+        if (view != nullptr) {
+            choose_view(ask.setting, ask.choice);
         }
         break;
     case UI_INTENT_NONE:
@@ -1208,6 +1269,31 @@ static void report_walk_prefixed(MorkCore *core, const char *prefix)
     fflush(stdout);
 }
 
+/* Starts the frames' timings and the GPU's counts over at a frame's start, so that what follows holds no
+   earlier frame: GPU results still pending are dropped, and the exit's figures count frames from here. */
+static void count_from_here(MorkCore *core)
+{
+    if (mork_core_timings_clear(core) != MorkResult_Ok) {
+        fprintf(stderr, "the core gave an error when asked to clear its timings\n");
+    }
+    gpu_timer_restart();
+    memset(&app.exposure, 0, sizeof app.exposure);
+    app.counted_from = app.frames;
+}
+
+/* Gives each view distance tried its own figures (begin_rejoin): the frame after the one that wrote the
+   ending session's profile counts them anew. True on that frame, whose interval spans the profile's write
+   and is skipped. */
+static bool rejoin_frame_begin(MorkCore *core)
+{
+    if (!app.rejoin.count_anew) {
+        return false;
+    }
+    app.rejoin.count_anew = false;
+    count_from_here(core);
+    return true;
+}
+
 /* Opens the settled window at the first frame start after visit.settled: prints the settling
    phase's walk and refetches, clears prediction counts and timings, and snaps the baseline
    counters. Returns true on the frame that opens the window so its frame-interval is skipped. */
@@ -1229,12 +1315,7 @@ static bool settle_frame_begin(MorkCore *core)
     if (mork_core_prediction_counts_clear(core) != MorkResult_Ok) {
         fprintf(stderr, "the core gave an error when asked to clear its prediction counts\n");
     }
-    if (mork_core_timings_clear(core) != MorkResult_Ok) {
-        fprintf(stderr, "the core gave an error when asked to clear its timings\n");
-    }
-    gpu_timer_restart();
-    memset(&app.exposure, 0, sizeof app.exposure);
-    app.settle_frame = app.frames;
+    count_from_here(core);
     app.settle_cleared = true;
     return true;
 }
@@ -1297,6 +1378,77 @@ static void debug_text_step(MorkCore *core, uint64_t start)
     figures_table(&window, &app.debug.table);
 }
 
+/* What the player's walk came to over the visit, on the log's lines (`mork_core_walk_report`). */
+static void report_walk(MorkCore *core)
+{
+    char text[MORK_WALK_REPORT_BYTES];
+    if (mork_core_walk_report(core, text, sizeof text) != MorkResult_Ok) {
+        fprintf(stderr, "the walk's report did not fit its text\n");
+        return;
+    }
+    fputs(text, stdout);
+    if (app.walk.firings_dropped != 0) {
+        printf("walk: %u actions dropped for a full queue\n", (unsigned)app.walk.firings_dropped);
+    }
+    fflush(stdout);
+}
+
+/* Writes the player's choice of view to their folder, when it changed since it was last written. */
+static void keep_view_settings(MorkCore *core)
+{
+    uint8_t wrote = 0;
+    char why[PROFILE_WHY_BYTES] = "";
+    uint64_t start = now_ns();
+    MorkResult kept = mork_core_keep_view_settings(core, &wrote, why, sizeof why);
+    if (kept != MorkResult_Ok) {
+        fprintf(stderr, "view settings: not kept (result %u): %s\n", (unsigned)kept, why);
+        ui_window_view_settings_trouble(&app.ui, UI_SETTINGS_UNWRITTEN, why);
+    } else if (wrote != 0) {
+        printf("view settings: kept in %.3f ms\n", (double)(now_ns() - start) / 1e6);
+        fflush(stdout);
+    }
+}
+
+/* The view settings pane closed: the choice is kept, and a choice the session is too short for is had by
+   joining again, which the next frame begins, so that the profile written then holds whole frames. */
+static void view_settings_closed(MorkCore *core, const MorkView *view)
+{
+    keep_view_settings(core);
+    app.rejoin.due = view->choices.rejoin_owed != 0 && playing(view);
+}
+
+/* Begins a rejoin that is due: the figures of the session ending are written, as at a quit, and the visit
+   leaves and joins again. */
+static void begin_rejoin(MorkCore *core, const MorkView *view)
+{
+    app.rejoin.due = false;
+    if (!playing(view)) {
+        return;
+    }
+    app.rejoin.held = true;
+    app.rejoin.mode = view->player.mode;
+    say_position("rejoin: left at", &view->player.position);
+    report_walk(core);
+    write_profile(MorkProfileCause_Rejoin);
+    app.rejoin.count_anew = true;
+    actors_scene_new_session(&app.actors);
+    visit_rejoin(&app.visit);
+}
+
+/* Once a rejoined player is placed, the camera is their eyes again, and the mode they moved in is asked for:
+   asked before, the walk would drop it, and the server places a character walking. */
+static void finish_rejoin(const MorkView *view)
+{
+    if (!app.rejoin.held || app.visit.rejoining || !playing(view)) {
+        return;
+    }
+    app.rejoin.held = false;
+    say_position("rejoin: placed at", &view->player.position);
+    if (app.rejoin.mode != MorkMovementMode_Walk) {
+        walk_mode(&app.walk, app.rejoin.mode);
+    }
+}
+
 static void frame(void)
 {
     if (app.content_failed || app.actors_failed || app.world_failed || app.ui_failed) {
@@ -1317,8 +1469,9 @@ static void frame(void)
         memset(&app.exposure, 0, sizeof app.exposure);
     }
     bool settled_opened = settle_frame_begin(core);
+    bool rejoin_counts = rejoin_frame_begin(core);
     CpuScope whole = cpu_scope_begin();
-    if (app.frames > 0 && !opened && !settled_opened) {
+    if (app.frames > 0 && !opened && !settled_opened && !rejoin_counts) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
     if (app.frames == 1) {
@@ -1342,6 +1495,12 @@ static void frame(void)
         app.profile_asked = false;
         write_profile(MorkProfileCause_Key);
     }
+    if (app.rejoin.due) {
+        const MorkView *before = mork_core_view(core);
+        if (before != nullptr) {
+            begin_rejoin(core, before);
+        }
+    }
 
     MorkResult pumped = mork_core_pump(core);
     const MorkView *view = mork_core_view(core);
@@ -1361,9 +1520,20 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
+    finish_rejoin(view);
     say_mode(view);
     const MorkView *in_world = playing(view) ? view : nullptr;
     act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
+    if (ui_window_take_stand(&app.ui)) {
+        walk_script(&app.walk, 0);
+        walk_release_keys(&app.walk);
+        if (playing(view)) {
+            say_position("player: stood at", &view->player.position);
+        }
+    }
+    if (ui_window_take_view_closed(&app.ui)) {
+        view_settings_closed(core, view);
+    }
     /* The panel or a screen can take the input here with no event of the window's, as a scripted key opens
        it: a press under it must not run on into a hold. */
     if (ui_window_holds_input(&app.ui)) {
@@ -1440,21 +1610,6 @@ static void frame(void)
     }
 }
 
-/* What the player's walk came to over the visit, on the log's lines (`mork_core_walk_report`). */
-static void report_walk(MorkCore *core)
-{
-    char text[MORK_WALK_REPORT_BYTES];
-    if (mork_core_walk_report(core, text, sizeof text) != MorkResult_Ok) {
-        fprintf(stderr, "the walk's report did not fit its text\n");
-        return;
-    }
-    fputs(text, stdout);
-    if (app.walk.firings_dropped != 0) {
-        printf("walk: %u actions dropped for a full queue\n", (unsigned)app.walk.firings_dropped);
-    }
-    fflush(stdout);
-}
-
 static void cleanup(void)
 {
     bool not_started = app.host.core == nullptr;
@@ -1465,7 +1620,7 @@ static void cleanup(void)
     gpu_timer_shutdown();
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
-        uint64_t timed_frames = app.frames >= app.settle_frame ? app.frames - app.settle_frame : 0;
+        uint64_t timed_frames = app.frames >= app.counted_from ? app.frames - app.counted_from : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
@@ -1494,9 +1649,14 @@ static void cleanup(void)
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
         report_memory();
     }
-    /* A play run that failed writes one too: the frames up to the failure are the ones to send. */
-    if (app.host.core != nullptr && for_play()) {
+    /* A play run that failed writes one too: the frames up to the failure are the ones to send. A run that
+       rejoined writes one in any case, for the view distance it ended at. */
+    if (app.host.core != nullptr && (for_play() || app.visit.rejoined)) {
         write_profile(MorkProfileCause_Quit);
+    }
+    /* A client that quits with the pane open keeps what was chosen in it. */
+    if (app.host.core != nullptr) {
+        keep_view_settings(app.host.core);
     }
     /* Only once the core is down are the blocks it held the client's again. */
     if (host_close(&app.host)) {
