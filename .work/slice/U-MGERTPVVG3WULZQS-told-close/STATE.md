@@ -35,9 +35,7 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Design first (DESIGN.md): how the shorter turn is scheduled within a tick's bytes and what it gives way to in a big crowd; then its review, then the code.
+DESIGN.md is written and in review (astra, one round); then the code in its five steps on task/told-close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
