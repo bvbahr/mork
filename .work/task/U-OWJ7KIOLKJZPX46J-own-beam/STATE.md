@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -10,8 +10,6 @@ success_criteria:
   - a choice the server refuses is taken back, and other players still see only what the server says
   - the owner judges it on the impaired server
   - The design answers D-HAFDQYA55JPRKLSW's reason, that a predicted light must not light ground the server has not put the player near, and the reviewer judges it before code
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/own-beam
@@ -45,15 +43,12 @@ On the impaired server the owner found looking and walking good, "other than the
 - Reads: capi/src/remotes.rs `show_own`, core/src/predict.rs, client/src/carried.c, client/src/beams.c, D-TKTNTXRXZDPJEZTA (how a hand choice travels).
 
 ## Next
-Hold: The owner's answer on the review sheet own-light/own-light.ask.json (dert shelf): should your own light follow what you do at once, even before the server has caught up?
-
-- Parts 1 and 2 of DESIGN.md's order of work are built on `task/own-beam-code` and reviewed (own-light/code-review.md on the shelf). One high and one medium are open: a placement heard in part lights the new place by the old word, and a pose that cannot be lit leaves the last light on.
-- On an answer that goes ahead: those fixes, then parts 3 and 4, then `glow-beam-own`, `frame-walk` and `frame-beam` on the reference machine against main, and the owner's own play. Nothing of it merges before the answer.
+Scrapped: the owner keeps the own light as it is (own-light sheet, 2026-12-22, `as-today`). The code stays on `task/own-beam-code`, unmerged, until the owner says to delete it.
 
 ## Evidence
 - The delay, by a throwaway probe on the impaired link's settings, 2026-12-22: the table in DESIGN.md. The probe is not kept; the scenario phase in the design replaces it.
 
 ## Harvest
-- [ ] decision: the own carried light is drawn from the shown pose, the frame's look and the newest hand chosen, a pure time shift; replaces the own-light point of D-HAFDQYA55JPRKLSW and narrows D-DN5S2O3ILYK6OQWP to the tick an input is for, once the owner has answered and judged it
-- [ ] learning: on the 100 ms, 2 % link the own light trailed the look by 149 ms and the switch by 168 ms, against 36 and 56 on loopback; at half a turn a second that is a whole half angle of the beam
-- [ ] backlog: the unit that lets a kit change in play tells the kit on the wire, as the own light starts from the spawn kit and learns a slot only from an answered choice
+- [x] decision: not taken, the owner kept the server's light (D-HAFDQYA55JPRKLSW). It was: the own carried light is drawn from the shown pose, the frame's look and the newest hand chosen, a pure time shift; replaces the own-light point of D-HAFDQYA55JPRKLSW and narrows D-DN5S2O3ILYK6OQWP to the tick an input is for, once the owner has answered and judged it
+- [x] learning: in D-HAFDQYA55JPRKLSW: on the 100 ms, 2 % link the own light trailed the look by 149 ms and the switch by 168 ms, against 36 and 56 on loopback; at half a turn a second that is a whole half angle of the beam
+- [x] backlog: dropped, as it mattered only to a predicted light: the unit that lets a kit change in play tells the kit on the wire, as the own light starts from the spawn kit and learns a slot only from an answered choice
