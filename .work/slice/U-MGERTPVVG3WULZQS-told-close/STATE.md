@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-Merged at 9c8fa4d8 with 32 m as the near for players. The owner is asked whether 32 m is right (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf). On their answer: set it if it differs, harvest, take out the fight and its tap, close.
+Merged at 9c8fa4d8 with 32 m as the near for players. The owner is asked whether 32 m is right (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf). On their answer: set it if it differs (and if that wants another fight, mend its replay first, see Harvest), harvest, take out the fight and its tap, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,4 +57,5 @@ Players first costs the close pursuers nothing measurable (-0.52 and -0.10 point
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] process: the fight's replay (`server/tests/world/widen/rule.rs`) models the client before remote-slide (246a9943): it lacks the placing of an actor that missed a turn, so its check against the client can fail on a sound recording (overarching review 77, finding 1). Mend it before any further recording; if none is wanted it goes at the close with the rest
 - [ ] process: widen's window and tap (server/tests/world/widen.rs and its rule) are this unit's acceptance; they go when it closes, unless it says otherwise

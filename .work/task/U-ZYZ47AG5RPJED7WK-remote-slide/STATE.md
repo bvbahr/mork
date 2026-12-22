@@ -53,6 +53,7 @@ Hold: the owner's answers on snap-distance and late-message, drive-calls/2026-12
 - Placed at once past snap_m (3 m) after a missed turn: the tests in capi/src/remotes/tests.rs, among them a_skipped_period_is_not_a_silence, an_aged_word_is_judged_and_placed_where_easing_would_take_the_body and a_missed_turn_does_not_count_against_later_words, each seen to fail on the rule it guards against. Left: a late word followed at once by the punctual one (B-CZQEKSOLQAD3G7FQ). Not seen in the demo or on a real impaired link.
 
 ## Harvest
+- [ ] code, with the answer on `snap_m`: its description (core/src/content/client.rs) says every word but the one after a missed turn is eased, and leaves out that a teleport is placed too (overarching review 77, finding 2)
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning

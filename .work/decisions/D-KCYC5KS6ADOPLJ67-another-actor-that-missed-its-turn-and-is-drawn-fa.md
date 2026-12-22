@@ -15,7 +15,7 @@ refs:
 An actor on the floor of the told set is told of once each floor interval (15 ticks). When words are lost it walks metres unseen, and easing to its next word showed a slide nobody made: the owner saw one of about 5 m in the horde demo.
 
 ## Decision
-A body whose actor missed a turn, and which is drawn more than content's `snap_m` from where the word that ends the silence puts it, goes there at once. Every other word is eased, however far it is.
+A body whose actor missed a turn, and which is drawn more than content's `snap_m` from where the word that ends the silence puts it, goes there at once. This stands beside the older rule that a teleport, a step longer than the actor can have moved, is placed whether or not a turn was missed. Every other word is eased, however far it is.
 
 ## Why
 A limit on speed over the time since the last word cannot catch it: the longer the silence, the farther it allows. A missed turn does show it: two floor intervals or more between two words.

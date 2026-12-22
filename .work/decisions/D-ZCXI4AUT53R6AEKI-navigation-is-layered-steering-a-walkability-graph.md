@@ -30,7 +30,7 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 - Bashing blocks until they are destroyed is a costed edge, bounded by depth or search radius (D-3SOHCVQ423MB7P2D).
 - The region graph also carries sound propagation, with portals and closures attenuating noise. This is later work: the
   first hearing (slice/flow, U-XFKJDTOISW6S4YUI) is a straight-line radius read through one rule that this replaces.
-- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors and never predict them.
+- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors, or place them where the server says (D-KCYC5KS6ADOPLJ67), and never predict them.
 
 ## Why
 - A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, rather than one search per zombie, which is what makes hundreds of pursuers affordable. The pool's slots bound the fields resident at once, and the per-tick work budget bounds the work a tick does; neither bounds the distinct goals requested over time, so more goals than slots take turns and rebuild.
