@@ -9,6 +9,8 @@ success_criteria:
   - The windowed client for Windows is built on sokol's OpenGL backend, and every world piece it draws on Linux (terrain, sky, carried light, actors, the light check and the shot) is compiled in and asked for there
   - A Windows machine whose OpenGL lacks what the world needs is told so in a content line and in the log, and does not crash
   - On a real Windows machine with a GPU the client draws the world, its shot matching Linux's by eye, and its log names the adapter and its GPU and CPU timings (the owner or a machine the owner names)
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/windows-gl
@@ -37,12 +39,15 @@ Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, 
 
 
 ## Next
-A run on a real Windows machine with a GPU, by the owner or on a machine they name (criterion 3); the steps were given in chat on 2026-12-22. Then harvest and close. The wording of `gpu-unfit` is the owner's to judge.
+Hold: a run on a real Windows PC with a GPU (criterion 3), and the words of gpu-unfit (gpu-words, drive-calls/2026-12-22-cliffs-and-words of the shelf)
+
+On main as b9bc1c95. The steps for the PC were given in chat on 2026-12-22. Then close.
 
 ## Evidence
 - Criterion 1: the Windows client under wine draws terrain, sky, fog, a zombie and carried light; its shots against Linux's differ noticeably in 75 of 921,600 pixels (terrain, 32 m view) and in none (16 m view). The light check and the shot run there.
 - Criterion 2, under wine, each with its line for the player, its cause in the log and exit 1: OpenGL held at 3.3; and, by faults put in for the run and taken out again, a missing function, a missing extension, no accelerated format, too few uniform components (272beee6), an address that is none for `glBindTexture` and for `wglGetExtensionsStringARB`, and a pixel format the driver does not describe (d1e6f569). The probe and sokol took the same pixel format.
 - Review (astra): FIX FIRST 3, then in verification two still open: an address that is none, and a search for a format unlike sokol's. Both are closed in d1e6f569, by the lead, by running sokol's own search; that commit has had no second reader.
+- On the merged tree (78c4e6a3): check, analysis, build-windows, the full suite (1955 passed, 22 skipped) and CI 51110037521 (linux, windows, windows-run) pass.
 
 ## Harvest
 - [x] decision: Windows draws with sokol's OpenGL and asks the machine first (D-W3SPMXD4LR43EUIB, for D-URTLLUTTZOJWYH3K)
