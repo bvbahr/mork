@@ -39,9 +39,10 @@ Out:
 
 ## Next
 - Commits 1 and 3 to 6 of DESIGN.md's order are on main, or go there with this line. Commit 7, the evidence, is what is left:
-  - the reference machine's runs of DESIGN.md, and `mesh_job::bench` on it against main as it was before commit 6, since the build host cannot tell a few percent
-  - the clear-pixel count at the level borders, sloped against square
-  - the Agreements row of `page_header` and `RISE_ONE` with the culler, which PILLARS.md still lacks
+  - the loop that lays a mesh job's chunks goes back to the form it had before commit 5, and the reference machine's `frame` says whether that was the slowdown (Evidence): it was if the jobs' p99 is within 5 % of a0f60f12's in two of the three scenarios, and it explains the late chunks if `frames_behind` is at most 14 in both runs
+  - the reference machine's runs on sloped ground, `mesh_job::bench` among them, from the branch that never merges
+  - two of the pinhole views again with longer holds, where far ground had not arrived when the picture was taken
+  - the Agreements row of `page_header` and `RISE_ONE` with the culler merges with the loop
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
@@ -51,7 +52,10 @@ Out:
 - Commit 5, the mesh job's own view of the ground: astra's code review said MERGE, with two lows in its tests, both fixed; the named suite passed 3 of 3
 - Commit 6, the mesher's tops, risers and hidden sides: astra's code review said MERGE, with two lows in its tests, both fixed and seen to fail. The crack, seam, coarse-neighbour and two-ages tests judge the quads as the shader's copy decodes them. A generated place gives the 95,129 quads it gave before, digest and all, by the coder's count. Unmeasured, on the build host: the mesh job of shipped ground is within the host's noise of main's (527 to 577 µs at p50 against 541 to 561), and with every solid voxel marked at a cap of 5 it takes 1.6 to 1.75 times the flat one's. DESIGN.md's remedy, one window shared between cells, is not built: no shipped content bears a ramp, and the work is a worker's and never the frame's. It is judged again when content does
 - The reference machine's whole scenarios run at 1aaa71cb (20261222T052036Z-scenarios), with no ramp in play, against a0f60f12 before slopes could be drawn (20261222T011932Z): every client budget holds, terrain p99 4.42 to 5.44 ms against 4.42 to 5.63 (7 allowed), GPU frame 5.95 to 8.45 ms (14 allowed), and the ten breaches are the same known ones of the server's tick. Two figures rose and are being explained: mesh jobs' p99 by 9 to 12 % in all three frame scenarios, and the frames until the view is whole after a walk, 25 against 2 to 14 before, from one run
-- The rise in the frames until the walk's chunks are drawn is real: `viewer.walk.frames_behind` was 23 on a second run, at 48ed3df9, after 25 at 1aaa71cb, against 7 and 10 at a0f60f12. Its cause is being looked for on task/ramp-draw-evidence.
+- The rise in the frames until the walk's chunks are drawn is real: `viewer.walk.frames_behind` was 23 on a second run, at 48ed3df9, after 25 at 1aaa71cb, against 7 and 10 at a0f60f12.
+- Both rises, on the build host: every commit makes the same 14,157 jobs for a join and 23,415 with the walk, none twice, so the jobs themselves are slower. Over ten paired runs commit 5 is 17 % slower on the mean, always between 13 and 22; with the lay loop it replaced put back it is as before (374 us against 368, and 460 without). `mesh_job::bench` never showed it, as it lays its chunks with a loop of its own. That the slower jobs also explain the late chunks is likely and not proven
+- Pinholes at the level borders, sloped against square, in day views 52 and 100 m round and along a ridge: none and none, none and none, 13 and 14, and none in a sloped picture that the square one lacks. Two views at 100 m have clear pixels at the skyline that look like far ground not yet arrived; they are taken again
+- The culler's row holds: with either side of it changed alone, one of its two tests fails
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
