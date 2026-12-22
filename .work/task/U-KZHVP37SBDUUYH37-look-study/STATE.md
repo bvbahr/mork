@@ -9,8 +9,6 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/look-study
@@ -56,13 +54,12 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Hold: the look sheet on the shelf, look-study/look-study.ask.json: which look, distant ground, models, relief
-
-astra's review is closed, all ten findings (look-study/review.md beside the sheet), and its own picks are the sheet's first options. The prototype stays on branch task/look-study, never merged. On the answers: the slices of milestone/own-art are cut from DESIGN.md, the UAL trial with one moving zombie first if that route is chosen.
+Queued for a free slot: a second round of frames on task/look-study. Two or three degrees of grit (coarser, harsher tiles, less bloom and smoothing, a rougher palette) and of pixels (larger texels, the world drawn smaller and scaled up without smoothing), on the same views by day and night; far terrain with and without anti-aliasing, with its cost on the reference machine. Then a new sheet with the look question alone.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-22, the owner: the topology of the default map was never designed, ruled or agreed upon, and a much flatter world might make the work much easier. The records agree: D-QM2KRIGLVLWDQP7E rules that the shape numbers are content, and none rules the shape. The sheet's relief question asks it; it has no answer yet.
+- The owner (sheet look-study, 2026-12-23): look = no option picked, "the direction is all right, but it needs to be more gritty and perhaps pixelly"; distant-ground = steps, "but maybe we can antialias the far terrain?"; models = code-ual; relief = mixed. The look itself is therefore not chosen yet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -72,9 +69,9 @@ astra's review is closed, all ten findings (look-study/review.md beside the shee
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: the look mork builds, its parts and their order, once the owner has answered the sheet `look-study`
-- [ ] decision: mork's models are built from source to glTF and drawn rigid; a moving, layered zombie_1 on UAL's skeleton decides whether its rig and clips replace skelly's. D-L5Z3CAXLHO5IQNRE and D-BRIC4XEFD4VCJ7SO's fixtures stand until it has
+- [x] decision: mork's models are built from source to glTF and drawn rigid; a moving, layered zombie_1 on UAL's skeleton decides whether its rig and clips replace skelly's. D-L5Z3CAXLHO5IQNRE and D-BRIC4XEFD4VCJ7SO's fixtures stand until it has
 - [ ] learning: in UAL1's free file only the pelvis is moved by any of the 43 clips, every other joint only turns, so its clips fit the core's pose form (one root, a rotation per bone) with nothing lost
 - [ ] learning: the look as prototyped takes 14.3 to 14.5 ms p99 of the frame's 14 at the measured view with no crowd; at the median the sky is 1.2 ms of it, a full-size tone pass 0.9 and the bloom 1.3, together more than all it adds to terrain
 - [ ] learning: a frame run that draws no actor exits 1 for the missing `timing gpu-actors` line, though its shots are whole
-- [ ] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
+- [x] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
 - [ ] backlog: a player in the sun's shade looks half hidden and is seen as in the open; the sim's light knows no sun

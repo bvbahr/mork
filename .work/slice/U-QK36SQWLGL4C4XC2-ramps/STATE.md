@@ -44,6 +44,7 @@ Out:
   - materials: all natural blocks ease; manufactured blocks will be mostly square, road asphalt eased by default
 - Owner's calls, 2026-12-16, on the reach sheet (gpc21:/opt/coding/share/mork/ramps/reach.ask.json): the longest ramp is derived from the loaded content with movement and aim guaranteed, 5 cells today, to start there and revisit after play
 - The owner, 2026-12-21: "Keep voxel terrain, but make it ramps (like deadvox in skelly) so the terrain becomes 'smoothed'". Whether distant ground may still keep plain steps under that look is asked again with the look study's sheet (U-KZHVP37SBDUUYH37)
+- The owner, 2026-12-23 (sheet look-study, distant-ground = steps): distant ground keeps its plain steps; anti-aliasing it is tried in task/look-study.
 - Reference: skelly's ramps on origin/main (decision 0013-ramps-over-voxel-steps.md, packages/engine/src/core/ramp*.ts), cited as https://github.com/roobie/skelly, reference not source
 - D-4DJW22T654YXHX4K holds for hard edges: one voxel is stepped, two are a wall
 - D-ZS43UVPNS5JBWJAV: terrain stays one paged draw

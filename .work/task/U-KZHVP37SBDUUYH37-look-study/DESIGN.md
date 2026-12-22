@@ -5,6 +5,8 @@ mork's own art aims at Valheim's feel (D-CY5FH4CY3BX7P2ZV), but nobody had said 
 
 The study put each part into the real client behind a switch of its own, on `task/look-study`, which is never merged. This document says what was learned and what to build. The owner's choices are on the sheet `look-study` on the shelf, and nothing here is settled until it is answered.
 
+Answered 2026-12-23: the direction holds but the look must be grittier and perhaps pixelly, so a second round of frames comes first; distant ground keeps its steps, and anti-aliasing it is to be tried; models are built by code with UAL's skeleton tried first; the world becomes gentle with steep regions to find.
+
 Two views matter below, and every figure says which it is at:
 - **the shipped view**, 128 m by 96 m, coarse ground from 72 m and 96 m: what a player gets, and what the study's frames show;
 - **the measured view**, 128 m by 48 m, coarse ground from 48 m and 96 m: what the budgets are judged at (D-CBCY4M2MH23FPM7A, slice/view-and-join).
