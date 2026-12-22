@@ -10,6 +10,8 @@ success_criteria:
   - A chunk without modes costs nothing on the wire and in the save, and every capacity is declared and counted in the permanent block
   - Dig and place write off, an explicit mode is kept as written, and round trips through save, codec, hash, rejoin and a refused predicted edit are tested
   - Play with shipped content is unchanged, and scenarios and scenario-world on the reference machine stay within the standing budgets
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/ramp-modes
@@ -28,6 +30,8 @@ Out: the player tool and its request (PLAN step 7), any read of slopes by drawin
 - Generated chunks keep their hashes: a worldgen pin that moves is a defect of this task
 
 ## Next
+Hold: the desk-tick sheet (desk-tick/desk-tick.ask.json on the shelf): may a tick full of admin edits run over its budget?
+
 Merged. Open: whether a tick full of the desk's edits may be over its budget, or takes fewer edits (B-VVVVT2UG6OOZKN7A), is the owner's, and the last criterion waits on it. New worlds are needed: older saves and older builds are refused.
 
 ## Evidence
@@ -50,11 +54,9 @@ Merged. Open: whether a tick full of the desk's edits may be over its budget, or
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a voxel is one 16-bit word of block and ramp mode, in every copy, on the wire and in the save, because a second array can be forgotten in a copy and a bounded table overflows in ordinary digging
-- [ ] decision: a mark longer than the content's cap keeps its word and is drawn at the cap, so that a retune never costs a player's mark; the server calculates the cap and tells it in `Welcome`, since float arithmetic over movement's code cannot be promised equal on two builds
-- [ ] learning: one cellar in a chunk passes 256 changed voxels and a dug-out chunk 4000, so a per-chunk capacity below one a voxel is met in play
-- [ ] backlog: a client slot can pack a voxel into 12 bits and give back a quarter of its bytes, if resident memory is ever short
-- [ ] process: D-4Y4EBIKXBMFBDA77 names `VoxelWidth::for_kinds` among what a decoder accepts; its text needs the voxel word's check once that type is gone
-- [ ] learning: a check on a per-voxel read is not free: judging each slot word's mode cost the mesh job 10 % of its instructions, though no branch of it is ever taken
+- [x] decision: a voxel is one 16-bit word of block and ramp mode: D-WAOXUGTAMGD2HA2M, which also holds what a cellar changes in a chunk and that a slot could pack a voxel into 12 bits
+- [x] decision: a mark longer than the content's cap keeps its word and is drawn at the cap: D-VRK6YNZQP772FXA3
+- [x] process: D-4Y4EBIKXBMFBDA77 no longer names a type that is gone
+- [x] learning: a check on a per-voxel read costs the mesh job: dropped, the comment of `blocks` in core/src/world/chunk.rs says it where it matters
 
 perf: done: the mesh job reads a slot's blocks without judging modes, and `lay` counts its voxels once; instructions per job are 2.4 % under the branch's start (Evidence). A chunk without marks costs nothing more on the wire or in the save, and no capacity was added. Not done: the reference machine's `scenarios` and `scenario-world` (the lead's), and any time measurement on a quiet machine. Gaps: the client's slot payloads double (Evidence), accepted by DESIGN.md
