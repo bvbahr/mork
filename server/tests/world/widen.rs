@@ -43,6 +43,14 @@ const MEASURED: Duration = Duration::from_secs(60);
 const TAIL: Duration = Duration::from_secs(1);
 /// Room for the ticks of a window and its tail, with some to spare for a slow host.
 const TAP_TICKS: usize = 30 * 90;
+/// The fight's floor, in voxels: rock in the air over the spawn, above the ground there and what is built on it. The
+/// world itself is nowhere level for the length of a leg, so a player walking by the clock left the zombies above a
+/// ledge they would not walk off, and they gave up.
+const FLOOR_Y: i32 = 96;
+/// How far the floor reaches from the first seat's column, along x and z: past where the route, the pace before it
+/// and the zombies about them come.
+const FLOOR_REACH_VOXELS: [i32; 2] = [32, 60];
+const FLOOR_HEADROOM_VOXELS: i32 = 8;
 const LEG_SECONDS: [u64; 3] = [1, 2, 3];
 const STAND: Duration = Duration::from_millis(1500);
 /// A switch comes this long after the one before it, and none this close to the window's end.
@@ -169,7 +177,7 @@ struct Witness {
     recording: Recording,
     heard: Heard<MorkActorHandle>,
     stamp: Option<u64>,
-    hand: Option<Hand>,
+    hand: Hand,
     view_distance: MorkViewDistance,
 }
 
@@ -193,17 +201,14 @@ impl Witness {
         let actors = player.core().actors().expect("the core runs");
         self.heard.take(&mut frame, told.into_iter().map(|(tick, wire)| (tick, wire, actors.body_of(wire.id))));
 
-        let mut slot = None;
-        if let Some(hand) = &mut self.hand {
-            hand.hear(now, &heard);
-            let kit = super::support::shared().items().spawn_kit();
-            hand.press(at, now, [kit.items()[0], kit.items()[1]]);
-            slot = hand.asked.as_ref().filter(|asked| asked.seq.is_none()).map(|asked| asked.slot);
-        }
+        self.hand.hear(now, &heard);
+        let kit = super::support::shared().items().spawn_kit();
+        self.hand.press(at, now, [kit.items()[0], kit.items()[1]]);
+        let slot = self.hand.asked.as_ref().filter(|asked| asked.seq.is_none()).map(|asked| asked.slot);
         let walked = player.play_holding(keys, slot);
         if walked.outcome == MorkWalkOutcome::Sent {
             self.stamp = Some(walked.tick);
-            if let Some(asked) = self.hand.as_mut().and_then(|hand| hand.asked.as_mut()) {
+            if let Some(asked) = self.hand.asked.as_mut() {
                 asked.seq.get_or_insert(walked.seq);
             }
         }
@@ -283,27 +288,41 @@ struct Run {
     server_refused: u64,
 }
 
-/// Runs window `window` with `others_every_tick` told: a server of its own, the players seated among the zombies,
-/// and the route walked.
+/// Lays the floor, before anyone joins: a seat is on the highest solid voxel of its column.
+fn lay_floor(server: &Server) {
+    let players = super::support::server_content().players;
+    let [x, z] = [players.spawn_x, players.spawn_z];
+    let [reach_x, reach_z] = FLOOR_REACH_VOXELS;
+    super::support::level(server, x - reach_x..=x + reach_x, z - reach_z..=z + reach_z, FLOOR_Y, FLOOR_HEADROOM_VOXELS);
+}
+
+/// Runs window `window` with `others_every_tick` told: a server of its own, the players seated among the zombies on
+/// its floor, and the route walked.
 fn run(window: u64, others_every_tick: u32) -> Run {
     let server = world::start_world_server_over(ZOMBIES, Some(link(10 * window)), |mut content| {
         content.world.told.others_every_tick = others_every_tick;
         content
     });
+    lay_floor(&server);
     let links: [LinkConditions; PLAYERS] = [link(10 * window + 1), link(10 * window + 2)];
     let mut crowd = Crowd::start_linked(&server, &links);
     crowd.players.iter_mut().for_each(ScriptedClient::load_actors);
     crowd.seat();
+    for player in &mut crowd.players {
+        let [_, y, _] = player.player().position.voxel();
+        assert_eq!(y, FLOOR_Y + 1, "a player is seated off the floor");
+    }
     let _horde = crowd.raise_horde(ZOMBIES, world::Layout::Concentrated);
     server.tap(TAP_TICKS);
-    // Held items are measured with what is told today, on the first of the settings.
-    let switching = others_every_tick == TOLD[0];
+    // Both settings switch held items alike, though only today's answers for them: a flashlight can light the other
+    // player, and light decides how far a zombie sees and whom it hunts, so switches at one setting alone would part
+    // the two pursuits for a reason other than the number told.
     let mut witnesses: Vec<Witness> = (0..PLAYERS as u64)
         .map(|player| Witness {
             recording: Recording::default(),
             heard: Heard::default(),
             stamp: None,
-            hand: switching.then(|| Hand::new(10 * window + 1 + player)),
+            hand: Hand::new(10 * window + 1 + player),
             view_distance: crowd.view_distance(),
         })
         .collect();
@@ -332,20 +351,21 @@ fn run(window: u64, others_every_tick: u32) -> Run {
     let mut switches = Vec::new();
     let recordings: Vec<Recording> = witnesses
         .into_iter()
-        .map(|witness| {
-            if let Some(mut hand) = witness.hand {
-                hand.switches.extend(hand.asked.take().map(|_| Switch::Otherwise));
-                switches.append(&mut hand.switches);
-            }
+        .map(|mut witness| {
+            witness.hand.switches.extend(witness.hand.asked.take().map(|_| Switch::Otherwise));
+            switches.append(&mut witness.hand.switches);
             witness.recording
         })
         .collect();
-    let server_refused = if switching { server.stats().inputs_refused - refused_before } else { 0 };
+    let server_refused = server.stats().inputs_refused - refused_before;
     Run { truth: truth_of(&tap), recordings, switches, server_refused }
 }
 
 #[allow(clippy::cast_precision_loss)]
 fn percent(tally: rule::Tally) -> String {
+    if tally.pairs == 0 {
+        return "no samples".to_owned();
+    }
     format!("{:.2}% ({}/{})", 100.0 * tally.share(), tally.misplaced, tally.pairs)
 }
 
@@ -355,19 +375,33 @@ fn print(at: &str, name: &str, figures: &Figures, answers: Answers) {
     println!("widen.{at}.{name}: judged {}; others {}", both(figures.group(answers)), both(figures.others));
     println!(
         "widen.{at}.{name}: every {}; floor {}; stale {}; at newest {}; other player {}",
-        both(figures.every),
-        both(figures.floor),
-        both(figures.stale),
+        both(figures.classes.every.shares),
+        both(figures.classes.floor.shares),
+        both(figures.classes.stale.shares),
         both(figures.at_newest),
         both(figures.player),
     );
     println!(
-        "widen.{at}.{name}: distance {}; every {}; floor {}; other player {}; after an event {:.3} m",
+        "widen.{at}.{name}: distance {}; every {}; floor {}; stale {}; other player {}; after an event {:.3} m",
         tails(&figures.distances_m),
-        tails(&figures.every_m),
-        tails(&figures.floor_m),
+        tails(&figures.classes.every.distances_m),
+        tails(&figures.classes.floor.distances_m),
+        tails(&figures.classes.stale.distances_m),
         tails(&figures.player_m),
         figures.after_event_m,
+    );
+    let player = &figures.player_classes;
+    println!(
+        "widen.{at}.{name}: other player every {}; floor {}; stale {}",
+        both(player.every.shares),
+        both(player.floor.shares),
+        both(player.stale.shares),
+    );
+    println!(
+        "widen.{at}.{name}: other player distance every {}; floor {}; stale {}",
+        tails(&player.every.distances_m),
+        tails(&player.floor.distances_m),
+        tails(&player.stale.distances_m),
     );
 }
 
@@ -375,8 +409,13 @@ fn print(at: &str, name: &str, figures: &Figures, answers: Answers) {
 fn tails(distances_m: &[f32]) -> String {
     let mut sorted = distances_m.to_vec();
     sorted.sort_by(f32::total_cmp);
-    let rank = |share| rule::nearest_rank(&sorted, share).unwrap_or(f32::NAN);
-    format!("m p50 {:.3} p95 {:.3} p99 {:.3} max {:.3}", rank(50), rank(95), rank(99), rank(100))
+    let rank = |share| rule::nearest_rank(&sorted, share);
+    match (rank(50), rank(95), rank(99), rank(100)) {
+        (Some(p50), Some(p95), Some(p99), Some(max)) => {
+            format!("m p50 {p50:.3} p95 {p95:.3} p99 {p99:.3} max {max:.3}")
+        }
+        _ => "none shown".to_owned(),
+    }
 }
 
 /// What one run of a window came to under the rule.
@@ -393,6 +432,7 @@ fn judge(at: &str, run: &Run, others_every_tick: u32, answers: Answers) -> Judge
     let (words, wrong) = checked(truth, recordings);
     println!("widen.{at}.words: {words} checked, {wrong} unlike the server's");
     assert!(words > 0 && wrong == 0, "{wrong} of {words} words are not the server's");
+    println!("widen.{at}.hands: {} switches", run.switches.len());
 
     let fought = rule::fight(truth, recordings);
     let judged = (fought.frames - fought.left_out).max(1) as f64;
@@ -515,10 +555,13 @@ fn windows() {
                     again = true;
                     continue;
                 }
-                switches.extend(ran.switches);
-                server_refused += ran.server_refused;
-                if ran.server_refused > 0 {
-                    refused_in.push(format!("{at} ({})", ran.server_refused));
+                // Held items are answered for by what is told today, on the first of the settings.
+                if others_every_tick == TOLD[0] {
+                    switches.extend(ran.switches);
+                    server_refused += ran.server_refused;
+                    if ran.server_refused > 0 {
+                        refused_in.push(format!("{at} ({})", ran.server_refused));
+                    }
                 }
                 break;
             }
