@@ -50,6 +50,12 @@ Written after the fourth run, in which the first claim above failed again (the b
 | The chunk a mob last read kept at hand makes its step and its sight lines cheaper | sensing, steering, jumping and stepping together cost a mob less than a fifth less at the idle clock |
 | Graphs built by the column, where a field asks for one, a build that looks for each follower once, and 3,000 units a tick, are enough | a larger share of the pursuers' steps go without a route than today at 12,000 units, in the pursuit as in R128 concentrated; or graphs still take more than half of the units in the pursuit |
 
+Written after the fifth run, which could not judge its last claim on fresh ground: the phase without cuts ran first and left the sites' graphs built. Units and routes are counts of ticks, not times, so any machine can judge this one, with a fresh server for every variant:
+
+| Claim | What would disprove it |
+|---|---|
+| On ground where nobody has hunted yet, 3,000 units a tick with graphs by the column give a pursuit its routes no later than today's 12,000 | the first route, or half of the pursuers with one, comes more than a second later than today |
+
 ## Approach
 TODO
 
