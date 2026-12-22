@@ -13,14 +13,14 @@ success_criteria:
 # task/near-crowd
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The frame a horde night is played in, with the horde close around the player, has measured figures before slice 8 judges it.
 
 ## Scope
-In: TODO
-Out: TODO
+In: a near framing of the crowd bench beside the far one, a check that it is what it says, and its figures on the reference machine.
+Out: the far framing, any new gate or limit, and a cut unless a limit breaks.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The far framing's runs are the comparable baseline (D-SMS3YQGY5HXLLELU).
 
 ### Origin
 Promoted from backlog: B-FIXMUF63EY5JVKMP perf: a horde closing in on the player is unmeasured on the client

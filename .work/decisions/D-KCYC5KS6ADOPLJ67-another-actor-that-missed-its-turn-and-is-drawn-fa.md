@@ -12,17 +12,17 @@ refs:
 # D-KCYC5KS6ADOPLJ67 Another actor that missed its turn and is drawn far off is placed at once, judged on the word that ends the silence
 
 ## Context
-TODO: the forces and constraints that made a decision necessary.
+An actor on the floor of the told set is told of once each floor interval (15 ticks). When words are lost it walks metres unseen, and easing to its next word showed a slide nobody made: the owner saw one of about 5 m in the horde demo.
 
 ## Decision
-TODO: one or two sentences of intent. Point at the code through `refs`; do not describe it.
+A body whose actor missed a turn, and which is drawn more than content's `snap_m` from where the word that ends the silence puts it, goes there at once. Every other word is eased, however far it is.
 
 ## Why
-The server tells of actors on the floor of the told set only once each floor interval (15 ticks), so an actor whose words are lost walks metres unseen, and easing to its next word showed a slide nobody made. A limit on speed over the time since the last word cannot catch it: the longer the silence, the farther it allows. A missed turn does show it: two floor intervals or more between two words. Past `snap_m` of client content the body then goes at once to where easing would have taken it.
+A limit on speed over the time since the last word cannot catch it: the longer the silence, the farther it allows. A missed turn does show it: two floor intervals or more between two words.
 
 A missed turn is not one interval passed: words carry the numbers of their periods, and the server numbers a period it skips, so punctual words lie a little more than one interval apart.
 
-The silence is not remembered past the word that ends it. Remembering it until the body caught up was built and dropped: in stop-and-go motion a body eased toward its goal need never come within a tolerance, and an ordinary move later jumped. So a late word followed at once by the punctual one is still eased (B-CZQEKSOLQAD3G7FQ).
+The silence is not remembered past the word that ends it. Remembering it until the body caught up was built and dropped: in stop-and-go motion a body eased toward its goal need never come within a tolerance, and an ordinary move later jumped.
 
 ## Consequences
-TODO: what this makes easier, harder, or forbidden from now on.
+A change of the floor interval moves what counts as a missed turn. A distant player who walks jumps after one lost word at 3 m, as a flier does at any setting that stops the zombies' slide. A late word followed at once by the punctual one is still eased (B-CZQEKSOLQAD3G7FQ).
