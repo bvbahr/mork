@@ -60,15 +60,24 @@ The exception is the sky's floor, which lifts any sky light at all to `sky_floor
 
 ### 3. A field stops at its followers
 A build ends when it has settled every follower's cell and six plain steps (3 m) more. A search settles in the order of cost, so one number, the cost it stopped at, tells settled cells from tentative ones: the field keeps it and answers "not covered" from there on, that cost itself included, since cells of equal cost lie on both sides of the stop. Where it does answer, the heading and the look ahead through a passage are the whole field's, since both read only cheaper cells.
-- A follower the field does not cover marks it as a change of ground does today, and so is in the cohort of the build that replaces it; until then it steers straight and is counted. Late joiners and those who walk out need no rule of their own.
-- A follower with no cell, or one that cannot be reached, lets the build run to its end, as today, and a build that ran to its end is not asked for again.
-- A change of ground under a build restarts it, as today. The prototypes let it go on, but its queue then names cells that may be gone or renumbered. Going on needs a snapshot of what it reads; that would be a step of its own and is not promised.
 
-What stopping early gives by itself on ground nobody has hunted is not known: no kept count tells it from builds that went on. Step 3 counts it.
+**A build finds its followers as it goes.** Each time its cost passes another plain step it looks for them by ascending id, each where it stands on that tick, and waits at the first it does not find.
+- One is found once the cell its heading is read from is settled, and is not looked for again: the six steps are for what it walks meanwhile, and a second look would let one who walks off hold the field back.
+- A column is not built yet while its chunk is held, lies in the box and has no finished graph. A lookup that meets one before its answer has found nothing; no other cell stands in. The build reaches each that matters: settling a cell builds those round it, a lookup's other corners among them.
+- One whose lookup reads no held chunk of the box is passed over. No field could lead it, and a hunter frozen on ground that has gone would hold up every build.
+- One who joins is looked for, whatever its id; one who leaves no longer is.
+- One with no cell, or that cannot be reached, lets the build run to its end, as today.
+- A change of ground restarts a build, as today, and its looks. Going on would need a snapshot of what it reads, since its queue names cells that may be gone.
 
-Open, and settled before step 3's code:
-- **How a build knows its followers' cells.** `standing_cell` looks among built graphs alone, so a follower beyond the build's frontier has no cell until the build comes to it, and what a pursuer asks with carries its target's place and not its own. Read to the letter, every cold build would run to its end, or stop at a cell that only stands in for the follower's. So it needs a snapshot of where the followers are, counted in Memory, and a rule that tells a column not built yet from one that has no cell.
-- **Which slot an uncovered follower marks.** It has to be the published field's, and must not restart a replacement already on its way at every read.
+**An uncovered follower marks the slot it read**, as a change of ground does, where its cell is in the box and costs the stop or more, or is not built yet. Until a field covers it, it steers straight and is counted.
+- The mark never touches the build, and a marked slot keeps its turn. So asking every tick restarts nothing, and however many walk out, one replacement is on its way. Placing it takes the mark off; whoever it misses marks it anew, behind goals already waiting.
+- One whose goal is no longer the slot's marks nothing.
+- A field that ran to its end is never marked for this, so one that cannot be reached costs one whole build until the ground changes.
+- A pursuer whose goal has a field that does not cover it marks that slot, and keeps the route it has.
+
+**Hunters may not steer straight for noticeably longer than today**: half a second, in which a zombie walks its own reach. Hunts driven by ticks judge it, since a server's first routes depend on which ticks ran late. One hunter without a way makes its pack's builds whole, so fields that stopped are counted apart.
+
+Turned down: followers' cells found from the blocks as a build starts, the work section 1 removes, and old before a cold build ends; the least cost in a follower's column, perhaps another floor's; its goal put among the wanted ones, a second build of it.
 
 ### 4. Mobs look at a player every fourth tick, all of them together
 A player is looked at on the ticks where `(tick + id) % 4` is 0, `id` being their actor's. It is the server's own, lasts as long as they are in, and is what criterion 3 names; a seat passes from one player to the next. All mobs look at once so that standing before more of them is not worse than the sum of them.
@@ -134,7 +143,7 @@ All sized at freeze from content. The shipped content has 16 actors, 8 players, 
 | Goals found in a tick | 48 B an actor | 768 B | 25 KB |
 | Each player's last look: handle, tick, pose | 40 B a player | 320 B | 320 B |
 | The cost each field, and the build in hand, stopped at | 4 B each, a class | 36 B | 36 B |
-| Which followers the build in hand covers | 1 B an actor | 16 B | 528 B |
+| Whom the build in hand looks for next, and the farthest it found | 8 B a class | 8 B | 8 B |
 | Stale columns | 32 B a place, a class | 32 KB at 1,000 places | the same |
 | Where a column's scan was cut short | 4 B a class | 4 B | 4 B |
 | Verdicts by pair, and kept light by actor, as today | 24 B a pair, 568 B an actor | 6 KB, 9 KB | 6.7 MB, 300 KB |
@@ -144,7 +153,7 @@ The last row could shrink if it were kept by seat. It is not, because a seat's n
 ## What a player would notice
 - A zombie within about 13 m no longer stands frozen where today one can at 8 m, once the ground there has loaded. Farther ones still stand, until the reduced tier.
 - Being noticed, and shaking a zombie off, can take a tenth of a second longer, and a glimpse shorter than that may go unseen.
-- Hunters have a route more of the time. By how much, and how soon on new ground, is not known until steps 3 and 5 count it with builds that restart.
+- Hunters have a route more of the time. By how much, and how soon on new ground, is not known until steps 3 and 5 count it with builds that restart. One who strays past what its pack's field covers goes straight at its player until the next field takes it in.
 - A horde of 128 at a crowd no longer overruns the server's share of the machine.
 
 ## Alternatives considered
