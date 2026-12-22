@@ -35,3 +35,4 @@ A second reading, from ladder's aborts (2026-12-18, mork-2-c; reviewed by astra)
 - Making `holds_around` ask for wanted chunks only would freeze a mob 8 m off across a chunk boundary and add a scan to the hot step path: a gameplay decision for the owner, not a scenario repair.
 - To close the cause, capture one failing run with the evicted chunk, its tick, the residency centres and the accepted hunter.
 Evidence: gpc21:/scratch/agent2/mork/ladder/horde-diag/ (logs, diag.patch, stale.py, review.md).
+- Seen on the build host too (2026-12-22, a loaded one): 69 of 128 hunters on one run of the world scenario at ee4073af, in full on the next. Step 6 of the tiers slice, now being built, takes the raise in: candidates only from where a hunter is wanted, each judged by its own wait.
