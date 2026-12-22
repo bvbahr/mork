@@ -738,6 +738,7 @@ seats' declared view.
   is the sort and the admission over more candidates. At the measured 128×48 the box grows on the ground from 96 to
   128 m each way, about 1.8 times the area. A player at 64×48 is told within less than today's 96 m.
 - The crowd's phases at its short view (40×24) are now told within it.
+- The horde's sites stand 200 m apart for an interest of 96 m (the horde milestone's PLAN.md, Sites). The seats of P256 and L512 declare their reach, and the grid grows with it: 232 m at 128. Both runs keep asserting 66 and 128 in every interest, on all three axes.
 - D-JVZKFAZKHJMQBQBJ's activity tiers, which do not exist in code yet, will follow each session's interest.
 
 **Tests.**

@@ -17,3 +17,4 @@ The desk takes 24 edits a tick, sized so that a tick of edits which each generat
 - The spawn's weight of 23 has to follow a cap below it; the owner accepted that a spawn takes most of a tick's budget.
 - The choice is with the owner: sheet desk-tick/desk-tick.ask.json on the shelf (accept 13 ms for this figure, 15 edits a tick, or cheaper edits first)
 - held: the desk-tick sheet's one question
+- held: desk-tick/desk-tick-2.ask.json on the shelf: a tick full of only the desk's edits measured 13.06, 13.06 and 13.18 ms at p95 on the reference machine (08b07268, 2026-12-22), over the 13 ms the owner allowed; 14 ms, 22 edits a tick, or cheaper edits first

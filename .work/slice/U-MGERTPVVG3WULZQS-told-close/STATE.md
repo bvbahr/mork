@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -35,9 +35,7 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Design first (DESIGN.md): how the shorter turn is scheduled within a tick's bytes and what it gives way to in a big crowd; then its review, then the code.
+DESIGN.md is reviewed and closed. The code goes in its five steps on task/told-close: a worker does steps 1 to 3, the lead the runs (4), then the outcome (5).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

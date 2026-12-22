@@ -30,7 +30,7 @@ Out: the player tool and its request (PLAN step 7), any read of slopes by drawin
 - Generated chunks keep their hashes: a worldgen pin that moves is a defect of this task
 
 ## Next
-Hold: the desk-tick sheet (desk-tick/desk-tick.ask.json on the shelf): may a tick full of admin edits run over its budget?
+Hold: desk-tick/desk-tick-2.ask.json on the shelf: what a tick full of admin edits may take, now that three runs came to 13.06, 13.06 and 13.18 ms against 13
 
 Merged. Open: whether a tick full of the desk's edits may be over its budget, or takes fewer edits (B-VVVVT2UG6OOZKN7A), is the owner's, and the last criterion waits on it. New worlds are needed: older saves and older builds are refused.
 
