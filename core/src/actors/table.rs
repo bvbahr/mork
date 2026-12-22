@@ -121,6 +121,8 @@ pub struct MorkActorsView {
     pub level_count: u32,
     /// Indexed by `kind * level_count + level`.
     pub ranges: *const MorkKindRange,
+    /// How many of the rows the last pump posed afresh, the rest being far actors drawn as last posed.
+    pub posed: u32,
 }
 
 /// A loaded kind's static mesh at one level, valid while the content is held.
@@ -827,6 +829,7 @@ impl<'a> Table<'a> {
             kind_count: (self.ranges.len() / self.levels) as u32,
             level_count: self.levels as u32,
             ranges: self.ranges.as_ptr(),
+            posed: self.posed as u32,
         }
     }
 

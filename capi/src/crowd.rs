@@ -1,7 +1,8 @@
 //! The client's own crowd, which a bench or trial sets and ordinary play does not, and which the core scripts itself:
-//! humanoids on a jittered grid, some standing, some walking in circles, some attacking or flinching now and then,
-//! every head turned toward the camera. The numbers are the actor spike's, so its runs stay comparable, and the same
-//! count and kind always make the same crowd. No client steers an actor: the crowd is the client's own, stood once
+//! humanoids on a jittered grid, or in bands of distance when content frames it so (`world.crowd_bands`), some
+//! standing, some walking in circles, some attacking or flinching now and then, every head turned toward the camera.
+//! The numbers are the actor spike's, so its runs stay comparable, and the same count, kind and framing always make
+//! the same crowd. No client steers an actor: the crowd is the client's own, stood once
 //! and scripted in each pump before the table advances (`Actors::pump`), and it is never one of the server's actors,
 //! whose rows `Remotes` keeps.
 
@@ -10,7 +11,7 @@ use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkPlacement, Table};
-use mork_core::content::MORK_MAX_ACTOR_KINDS;
+use mork_core::content::{CROWD_WALK_REACH_M, CrowdFraming, MORK_MAX_ACTOR_KINDS};
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,11 @@ const STANDING_SHARE: f32 = 0.2;
 const SPEED: (f32, f32) = (0.2, 1.6);
 /// Metres: the radius of a walker's circle.
 const CIRCLE: (f32, f32) = (1.0, 2.2);
+// A framed band's ends are left this much short, so that no walker's circle takes it out of its band.
+const _: () = assert!(CIRCLE.1 < CROWD_WALK_REACH_M);
+/// The turns between one framed actor's bearing and the next, the golden ratio's, so that bearings spread evenly
+/// however many there are.
+const BEARING_STEP: f32 = 0.618_034;
 const ATTACKER_SHARE: f32 = 0.25;
 /// Seconds between attacks.
 const ATTACK_EVERY: (f32, f32) = (2.2, 4.0);
@@ -157,6 +163,47 @@ impl Member {
     }
 }
 
+/// Where the `index`th of a crowd of `count` framed by `framing` is to stand, [x, z] in metres from where the crowd
+/// is stood: its band's nearest first, and within a band those in front, toward +z, before those behind. Each half
+/// is spread evenly over its area. It is the centre of a walker's circle, so the arc in front holds the centres and
+/// not all of a walk about them.
+fn framed_at(framing: &CrowdFraming, count: u32, index: u32) -> [f32; 2] {
+    let mut at = index;
+    for band in framing.bands(count) {
+        if at >= band.count {
+            at -= band.count;
+            continue;
+        }
+        let in_front = band.count * framing.front_percent / 100;
+        #[allow(clippy::cast_precision_loss)] // a front arc's degrees
+        let (at, of, middle, width) = if at < in_front {
+            (at, in_front, 0.0, (framing.front_degrees as f32).to_radians())
+        } else {
+            (at - in_front, band.count - in_front, PI, PI)
+        };
+        #[allow(clippy::cast_precision_loss)] // a crowd's counts and metres
+        let (share, step, near, far) = (
+            (at as f32 + 0.5) / of as f32,
+            at as f32 + 0.5,
+            band.from_m as f32 + CROWD_WALK_REACH_M,
+            band.to_m as f32 - CROWD_WALK_REACH_M,
+        );
+        let radius = (near * near + (far * far - near * near) * share).sqrt();
+        let bearing = middle + width * ((step * BEARING_STEP).fract() - 0.5);
+        return [radius * bearing.sin(), radius * bearing.cos()];
+    }
+    unreachable!("the bands of a crowd hold each of its actors")
+}
+
+impl Member {
+    /// The member standing about `centre` rather than on the grid: a walker's circle is centred there.
+    fn framed(mut self, centre: [f32; 2]) -> Self {
+        let radius = if self.speed > 0.0 { self.speed / self.turn_rate } else { 0.0 };
+        self.at = [centre[0] - radius * self.heading.cos(), centre[1] + radius * self.heading.sin()];
+        self
+    }
+}
+
 /// An actor of the crowd, in the table.
 #[derive(Clone, Copy, Debug, Default)]
 struct Placed {
@@ -180,8 +227,8 @@ impl<'a> Crowd<'a> {
         Ok(Self { room: arena.slice(count as usize, Placed::default())?, stood: None, time: 0.0 })
     }
 
-    /// Stands `count` actors on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds when that is
-    /// `None`, and returns the grid's side in metres. A crowd already stood is a `BadState`. An unknown kind is an
+    /// Stands `count` actors on a grid whose low corner is `corner`, or in `framing`'s bands about it, all of `kind`,
+    /// or of mixed kinds when that is `None`, and returns the grid's side, or the bands' width, in metres. A crowd already stood is a `BadState`. An unknown kind is an
     /// `UnknownKind`, more actors than the room holds a `Full` before any is spawned, more than the table has free a
     /// `Full` with every one spawned taken back; a corner that would place one off the world is a `BadArgument`, and
     /// leaves no actor of the crowd in the table.
@@ -192,16 +239,19 @@ impl<'a> Crowd<'a> {
         count: u32,
         kind: Option<u32>,
         corner: &MorkPosition,
+        framing: Option<&CrowdFraming>,
     ) -> Result<f32, CrowdError> {
         let kinds = u32::try_from(rigs.kinds.len()).map_err(|_| ActorError::BadArgument)?;
         if kind.is_some_and(|kind| kind >= kinds) {
             return Err(ActorError::UnknownKind.into());
         }
-        self.stand_members(table, rigs, count, corner, |index, columns| Member::drawn(index, columns, kinds, kind))
+        let member = |index, columns| Member::drawn(index, columns, kinds, kind);
+        self.stand_members(table, rigs, count, corner, framing, member)
     }
 
-    /// Stands a crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, in a placement
-    /// that is the same for the same counts, and returns the grid's side in metres. A count for a kind the rigs do not
+    /// Stands a crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, or in `framing`'s
+    /// bands about it, in a placement that is the same for the same counts, and returns the grid's side, or the bands'
+    /// width, in metres. A count for a kind the rigs do not
     /// have is an `UnknownKind`; the rest is as `stand`.
     pub fn stand_counts(
         &mut self,
@@ -209,23 +259,27 @@ impl<'a> Crowd<'a> {
         rigs: &Rigs<'_>,
         counts: &[u32],
         corner: &MorkPosition,
+        framing: Option<&CrowdFraming>,
     ) -> Result<f32, CrowdError> {
         if counts.iter().skip(rigs.kinds.len()).any(|&count| count > 0) {
             return Err(ActorError::UnknownKind.into());
         }
         let count = counts.iter().try_fold(0_u32, |sum, &count| sum.checked_add(count)).ok_or(ActorError::Full)?;
         let mut remaining = Remaining::new(counts);
-        self.stand_members(table, rigs, count, corner, |index, columns| Member::counted(index, columns, &mut remaining))
+        let member = |index, columns| Member::counted(index, columns, &mut remaining);
+        self.stand_members(table, rigs, count, corner, framing, member)
     }
 
-    /// Stands `count` actors on a grid whose low corner is `corner`, each as `member_of` draws the one of its index
-    /// and the grid's width in actors, and returns the grid's side in metres.
+    /// Stands `count` actors on a grid whose low corner is `corner`, or in `framing`'s bands about it, each as
+    /// `member_of` draws the one of its index and the grid's width in actors, and returns the grid's side, or the
+    /// bands' width, in metres.
     fn stand_members(
         &mut self,
         table: &mut Table<'_>,
         rigs: &Rigs<'_>,
         count: u32,
         corner: &MorkPosition,
+        framing: Option<&CrowdFraming>,
         mut member_of: impl FnMut(u32, u32) -> Member,
     ) -> Result<f32, CrowdError> {
         if self.stood.is_some() {
@@ -236,10 +290,13 @@ impl<'a> Crowd<'a> {
             return Err(ActorError::Full.into());
         }
         let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
-        #[allow(clippy::cast_precision_loss)] // a grid's side
-        let side = columns as f32 * SPACING;
+        #[allow(clippy::cast_precision_loss)] // a grid's side, or a crowd's metres
+        let side = framing.map_or(columns as f32 * SPACING, |framing| 2.0 * framing.reach_m() as f32);
         for (done, (index, placed)) in (0..count).zip(&mut *self.room).enumerate() {
-            let member = member_of(index, columns);
+            let mut member = member_of(index, columns);
+            if let Some(framing) = framing {
+                member = member.framed(framed_at(framing, count, index));
+            }
             let spawned = corner
                 .moved([member.at[0], 0.0, member.at[1]])
                 .ok_or(ActorError::BadArgument)

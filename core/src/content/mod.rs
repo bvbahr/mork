@@ -28,6 +28,7 @@ mod assets;
 mod blocks;
 mod cache;
 mod client;
+mod crowd;
 mod declines;
 mod dolls;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -51,6 +52,7 @@ pub use assets::*;
 pub use blocks::*;
 pub use cache::*;
 pub use client::*;
+pub use crowd::*;
 pub use declines::*;
 pub use dolls::*;
 pub use habitus::*;

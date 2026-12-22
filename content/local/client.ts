@@ -23,6 +23,11 @@ export default {
     actor_kind: null as string | null,
     // Or a count a kind, which adds up to `actors`: a crowd of the mix a workload names.
     actor_counts: {} as Record<string, number>,
+    // Or the crowd framed by distance, as a horde closing in would stand: a share of it, nearest first, in each band
+    // between the distances the levels and the far pose change at, from `nearest_m` to `depth_m` past the last, and
+    // `front_percent` of each band within `front_degrees` in front (+z): where they stand, a walker's circle centred
+    // there and its walk taking it up to a couple of metres off. No shares, the grid.
+    crowd_bands: { percent: [] as number[], nearest_m: 2, depth_m: 15, front_percent: 80, front_degrees: 90 },
     // The most of the server's actors the client draws, its own among them: a server announcing more is declined.
     // The milestone's horde of 256 is the bound; every set this repo ships announces at most it.
     remote_actors: 256,

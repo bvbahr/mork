@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_INPUT_LEAD_TICKS,
-    MAX_KIT_SLOTS, MAX_THREADS, MIN_RENDERED_VIEW_METRES, MORK_MAX_ACTOR_KINDS, MorkHeldKey, SharedContent, at_least,
-    between, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
+    ActorsContent, BlocksContent, Content, CrowdBandsContent, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile,
+    MAX_INPUT_LEAD_TICKS, MAX_KIT_SLOTS, MAX_THREADS, MIN_RENDERED_VIEW_METRES, MORK_MAX_ACTOR_KINDS, MorkHeldKey,
+    SharedContent, at_least, between, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::{MorkViewDistance, MorkViewDistanceMetres};
@@ -309,6 +309,9 @@ pub struct ClientWorldContent {
     /// rather than drawn: the counts then add up to `actors`, and no `actor_kind` is named. Empty for a crowd of one
     /// kind or a uniform mix.
     pub actor_counts: BTreeMap<String, u32>,
+    /// Where `actors` stand by distance, for a bench of a crowd around the player, instead of the grid. The client's
+    /// own tuning, as the levels are.
+    pub crowd_bands: CrowdBandsContent,
     /// The most of the server's actors the client draws, the player's own among them, beside `actors`: 0 draws none.
     /// The table holds as many as the server announces slots for, up to this, and a server announcing more is declined
     /// before the session, so the client never knows an actor it leaves undrawn (the declines' `too_many_actors`).
@@ -1004,6 +1007,7 @@ impl Content for ClientContent {
         self.world.validate_actor_counts()?;
         self.world.validate_actor_lod()?;
         self.world.validate_actor_pose()?;
+        self.world.crowd_bands.framing(&self.world.actor_lod, self.world.actor_pose)?;
         within("window.width", self.window.width, MAX_WINDOW_EDGE)?;
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         at_least("visit.ticks", self.visit.ticks, 1)?;
@@ -1092,6 +1096,7 @@ mod tests {
                 "world": {{"view_distance": {{"offers": [{view}], "default": {view},
                                      "coarse": [{shares}], "default_coarse": {shares}}},
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
+                           "crowd_bands": {{"percent": [], "nearest_m": 2, "depth_m": 15, "front_percent": 80, "front_degrees": 90}},
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200, "snap_m": 3}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},

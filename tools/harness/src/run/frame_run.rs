@@ -86,6 +86,9 @@ pub enum RunGates {
     BuildsAsked,
     /// The client drew this many actors in its last upload: all the server told.
     Drawn(u64),
+    /// In every frame of the measured window the client drew the levels, and posed the share, that its content frames
+    /// its crowd to.
+    Framed,
 }
 
 /// The words a run takes after its name.
@@ -522,6 +525,13 @@ pub const CROWD_D128_NIGHT: FrameRun =
 pub const CROWD_D256_NIGHT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night", seats: &[IDLE], client_args: HAND_1, ..CROWD_D256 };
 
+/// The D256 workloads with the crowd framed around the player (`content/sets/trial.ts`'s `near`), as a horde closing
+/// in would stand. The run fails unless the client drew the framing's levels and posed its shares in every frame of
+/// the window.
+pub const CROWD_D256_NEAR: FrameRun = FrameRun { set: "trial-crowd-d256-near", gates: RunGates::Framed, ..CROWD_D256 };
+pub const CROWD_D256_NIGHT_NEAR: FrameRun =
+    FrameRun { set: "trial-crowd-d256-night-near", gates: RunGates::Framed, ..CROWD_D256_NIGHT };
+
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
 /// last upload draws all 128, the counts in the log being the draw's.
@@ -909,18 +919,32 @@ fn on_work_timings(def: &FrameRun, mode: Mode) -> &'static [&'static str] {
     }
 }
 
+/// The client.json of the run's compiled content, parsed.
+fn read_client(content: &Path) -> Result<serde_json::Value, String> {
+    let path = content.join("client.json");
+    let text = fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
 /// The run's own gates, on its client's log once the judge passed it.
-fn run_gates(def: &FrameRun, length: Length, client_log: &Path, out: &mut dyn Write) -> Done {
+fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, out: &mut dyn Write) -> Done {
     let text = fs::read_to_string(client_log)?;
     let gated = ClientReport::read(&text).and_then(|report| match def.gates {
         RunGates::None => Ok(()),
         RunGates::Walk => {
-            let ticks = length.ticks().ok_or("the walk gate judges a visit of ticks, and this one is a window")?;
+            let ticks =
+                visit.length.ticks().ok_or("the walk gate judges a visit of ticks, and this one is a window")?;
             frame_gates::walk(&report, ticks / WALK_LEAST_SHARE, WALK_LEAST_PATH_M)
         }
         RunGates::Build => frame_gates::build(&report),
         RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
+        RunGates::Framed => {
+            let client = read_client(&layout.content_dir(&visit.set)?)?;
+            // Each of the run's players is drawn as a doll: its seats' and the bench's own.
+            let dolls = def.seats.len() as u64 + 1;
+            frame_gates::framed(&report, &frame_gates::Framing::read(&client, dolls)?)
+        }
     });
     gated.map_err(|why| frames::frames_fail(&why, &text))
 }
@@ -994,7 +1018,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
                 out,
             )
         } else {
-            judged.and_then(|()| run_gates(def, visit.length, &client_log, out))
+            judged.and_then(|()| run_gates(def, visit, &layout, &client_log, out))
         }
     };
 
@@ -1403,6 +1427,11 @@ mod tests {
         }
     }
 
+    /// A crowd workload's run with its crowd framed around the player, gated on the framing.
+    fn framed(set: &'static str, seats: &[&str]) -> Spelled {
+        Spelled { gates: RunGates::Framed, ..workload(set, seats) }
+    }
+
     #[test]
     fn all_measured_frame_run_definitions_match_their_specification() {
         let players = |set| Spelled {
@@ -1424,6 +1453,8 @@ mod tests {
             ("crowd-d256", workload("trial-crowd-d256", &[])),
             ("crowd-d128-night", workload("trial-crowd-d128-night", &[""])),
             ("crowd-d256-night", workload("trial-crowd-d256-night", &[""])),
+            ("crowd-d256-near", framed("trial-crowd-d256-near", &[])),
+            ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },

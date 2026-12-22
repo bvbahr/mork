@@ -114,8 +114,16 @@ void actors_scene_report(const ActorsScene *scene)
         }
     }
     if (scene->window_frames != 0) {
-        printf("actors: window drawn %" PRIu64 " to %" PRIu64 " over %" PRIu64 " frames\n", scene->window_fewest,
-               scene->window_most, scene->window_frames);
+        printf("actors: window drawn %" PRIu64 " to %" PRIu64 " over %" PRIu64 " frames\n",
+               scene->window_drawn.fewest, scene->window_drawn.most, scene->window_frames);
+        for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
+            if (scene->window_levels[level].most != 0) {
+                printf("actors: window level %" PRIu32 " drawn %" PRIu64 " to %" PRIu64 "\n", level,
+                       scene->window_levels[level].fewest, scene->window_levels[level].most);
+            }
+        }
+        printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
+               scene->window_posed.most);
     }
 }
 
@@ -134,9 +142,23 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 
 void actors_scene_upload(ActorsScene *scene)
 {
+    /* A frame that keeps the last composition drawn posed nobody. */
+    scene->posed = 0;
     if (scene->composed) {
         actors_render_upload(&scene->renderer, &scene->view);
+        scene->posed = scene->view.posed;
         scene->composed = false;
+    }
+}
+
+/* Widens `spread` to take in `count`, the first of the window's frames setting it. */
+static void spread_over(ActorsSpread *spread, uint64_t count, bool first)
+{
+    if (first || count < spread->fewest) {
+        spread->fewest = count;
+    }
+    if (first || count > spread->most) {
+        spread->most = count;
     }
 }
 
@@ -145,13 +167,13 @@ void actors_scene_window_frame(ActorsScene *scene)
     if (!scene->started) {
         return;
     }
-    uint64_t drawn = actors_render_load(&scene->renderer).actors;
-    if (scene->window_frames == 0 || drawn < scene->window_fewest) {
-        scene->window_fewest = drawn;
+    ActorsLoad load = actors_render_load(&scene->renderer);
+    bool first = scene->window_frames == 0;
+    spread_over(&scene->window_drawn, load.actors, first);
+    for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
+        spread_over(&scene->window_levels[level], load.by_level[level], first);
     }
-    if (scene->window_frames == 0 || drawn > scene->window_most) {
-        scene->window_most = drawn;
-    }
+    spread_over(&scene->window_posed, scene->posed, first);
     scene->window_frames++;
 }
 

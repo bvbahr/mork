@@ -37,10 +37,23 @@ export const actors = trialSet({ name: 'crowd', eye_m: [-14, 40, -14], target_m:
 
 // The horde milestone's D128 and D256 workloads, drawn through the crowd (`harness run crowd-d128` and the like): the
 // crowd's zombies (the owner's call: zombie-only), one crowd doll of the player's kind, and the bench's own doll, 128
-// and 256 drawn in all. The crowd stands on its grid as the actors trial's does and is framed whole from above one
-// corner, the viewpoint following the grid's side, 2.6 m an actor (capi/src/crowd.rs).
+// and 256 drawn in all. In the far framing the crowd stands on its grid as the actors trial's does and is framed
+// whole from above one corner, the viewpoint following the grid's side, 2.6 m an actor (capi/src/crowd.rs).
 const zombieKind = `${ids.bestiary}:zombie_1`;
 const dollKind = `${ids.body}:player`;
+
+// The near framing, around the player: the crowd stands in bands of distance about the visit's centre chunk's
+// corner, most of it in front (toward +z, `world.crowd_bands`), and the camera stands there at a player's eyes, as a
+// horde closing in on a player is seen. The shares, nearest first: half of the crowd has reached the player, under the
+// first distance its levels change at, a fifth is still past the last, and the rest is between.
+const CORNER_M = { x: 0, y: 8, z: 0 };
+const EYE_M = 1.6;
+const nearViewpoint: Viewpoint = {
+  name: 'crowd',
+  eye_m: [CORNER_M.x, CORNER_M.y + EYE_M, CORNER_M.z],
+  target_m: [CORNER_M.x, CORNER_M.y + 1, CORNER_M.z + 20],
+};
+const NEAR_PERCENT = [50, 30, 20];
 
 // The workload's viewpoint over a grid of `columns` actors a row.
 function framing(columns: number): Viewpoint {
@@ -54,15 +67,17 @@ function framing(columns: number): Viewpoint {
 
 // By night the world starts at midnight and the crowd's doll is a second player instead, which joins the bench first
 // and carries the spawn kit's glowstick in view, beside the bench's own flashlight (the run's `--hand 1`): the two dolls
-// stand in the crowd's grid, 4 m apart, so the drawn counts are the day's.
-export function workload(zombies: number, columns: number, night: boolean) {
+// stand among the crowd, 4 m apart, so the drawn counts are the day's.
+export function workload(zombies: number, columns: number, night: boolean, near = false) {
   const counts = {
     [zombieKind]: added(zombies),
     ...(night ? {} : { [dollKind]: added(1) }),
   };
   const actors = zombies + (night ? 0 : 1);
-  return trialSet(framing(columns), {
-    'client.json': { world: { actors, actor_counts: counts } },
+  return trialSet(near ? nearViewpoint : framing(columns), {
+    'client.json': {
+      world: { actors, actor_counts: counts, ...(near ? { crowd_bands: { percent: NEAR_PERCENT } } : {}) },
+    },
     ...(night
       ? {
           'time.json': { day: { start_hour: 0 } },

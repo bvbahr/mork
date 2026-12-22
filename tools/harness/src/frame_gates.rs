@@ -7,7 +7,9 @@
 
 use std::io::Write;
 
-use crate::report::ClientReport;
+use serde_json::Value;
+
+use crate::report::{ClientReport, WindowReport};
 
 /// The rows a walk is charged in: the stamp and replay, the rebase, and the frame whole.
 const WALK_ROWS: [&str; 3] = ["pump", "actors-script", "frame"];
@@ -106,10 +108,138 @@ pub fn drawn(report: &ClientReport, expected: u64) -> Result<(), String> {
     }
 }
 
+/// What `world.crowd_bands` frames a run's crowd to, read off its content: how many of the crowd are drawn at each
+/// level of the kinds' meshes, and how many are posed every pump and how many once in `every`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Framing {
+    /// The crowd's actors at each level, level 0 first.
+    levels: Vec<u64>,
+    near: u64,
+    far: u64,
+    every: u64,
+    /// The players' dolls the run stands beside the crowd.
+    dolls: u64,
+}
+
+impl Framing {
+    /// From client.json's parsed `client` and the run's count of players, each drawn as a doll, refused when the
+    /// content frames no crowd or misses a value. The core lays the bands
+    /// out (`core/src/content/crowd.rs`): a band's share is rounded down of the shares so far, its actors are drawn at
+    /// the level of the last start at or under its near end, and posed less often from the far pose's distance.
+    pub fn read(client: &Value, dolls: u64) -> Result<Self, String> {
+        let number = |value: &Value, what: &str| {
+            value.as_u64().ok_or_else(|| format!("client.json gives no whole number at {what}"))
+        };
+        let world = &client["world"];
+        let crowd = number(&world["actors"], "world.actors")?;
+        let percent = world["crowd_bands"]["percent"].as_array().ok_or("client.json has no world.crowd_bands")?;
+        if percent.is_empty() {
+            return Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned());
+        }
+        let starts = world["actor_lod"]
+            .as_array()
+            .ok_or("client.json has no world.actor_lod")?
+            .iter()
+            .map(|level| number(&level["from_m"], "world.actor_lod[].from_m"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let far_from = number(&world["actor_pose"]["far_from_m"], "world.actor_pose.far_from_m")?;
+        let every = number(&world["actor_pose"]["every"], "world.actor_pose.every")?.max(1);
+        let mut distances = starts.clone();
+        distances.extend((every > 1).then_some(far_from));
+        distances.sort_unstable();
+        distances.dedup();
+        if percent.len() != distances.len() + 1 {
+            return Err(format!(
+                "world.crowd_bands.percent has {} shares for the {} bands of the distances {distances:?} m",
+                percent.len(),
+                distances.len() + 1
+            ));
+        }
+        let mut framing = Self { levels: vec![0; starts.len() + 1], near: 0, far: 0, every, dolls };
+        let (mut shares, mut before) = (0, 0);
+        for (from, share) in std::iter::once(0).chain(distances).zip(percent) {
+            shares += number(share, "world.crowd_bands.percent[]")?;
+            let upto = crowd * shares / 100;
+            let count = upto - before;
+            before = upto;
+            framing.levels[starts.iter().filter(|&&start| start <= from).count()] += count;
+            if every > 1 && from >= far_from {
+                framing.far += count;
+            } else {
+                framing.near += count;
+            }
+        }
+        Ok(framing)
+    }
+}
+
+/// An actors line's `<fewest> to <most>` and the words after them.
+type Spread<'a> = (u64, u64, Vec<&'a str>);
+
+/// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
+/// and that in each it drew the framed crowd and the run's dolls, the framing's count at each level, and posed the
+/// framing's share afresh, the near every frame and the far once in `every`. The dolls stand where the server has
+/// them and so may add to any level and to those posed.
+pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+    let unreadable = |line: &str| format!("the client's actors line is unreadable: {line}");
+    // The line that starts with `prefix`, its `<fewest> to <most>` and the words after them.
+    let spread = |prefix: &str| -> Result<Option<Spread<'_>>, String> {
+        let Some(line) = report.actors.iter().find(|line| line.starts_with(prefix)) else { return Ok(None) };
+        let mut words = line[prefix.len()..].split(' ');
+        match (words.next().map(str::parse), words.next(), words.next().map(str::parse)) {
+            (Some(Ok(fewest)), Some("to"), Some(Ok(most))) => Ok(Some((fewest, most, words.collect()))),
+            _ => Err(unreadable(line)),
+        }
+    };
+    let Some(WindowReport::Opened(window)) = &report.window else {
+        return Err("the client reported no measured window".to_owned());
+    };
+    let (fewest, most, over) =
+        spread("actors: window drawn ")?.ok_or("the client reported no `actors: window drawn` line")?;
+    let ["over", frames, "frames"] = over[..] else { return Err(unreadable(&over.join(" "))) };
+    let frames: u64 = frames.parse().map_err(|_| unreadable(frames))?;
+    if frames != window.frames {
+        return Err(format!(
+            "the client counted its actors over {frames} frames of a measured window of {}",
+            window.frames
+        ));
+    }
+    let Framing { near, far, every, dolls, .. } = *framing;
+    let whole = near + far + dolls;
+    if fewest != whole || most != whole {
+        return Err(format!(
+            "the client drew {fewest} to {most} actors, not the run's {whole} in every frame: the framed crowd of {} \
+             and {dolls} dolls",
+            near + far
+        ));
+    }
+    for (level, &framed) in framing.levels.iter().enumerate() {
+        let (fewest, most) =
+            spread(&format!("actors: window level {level} drawn "))?.map_or((0, 0), |(fewest, most, _)| (fewest, most));
+        if fewest < framed || most > framed + dolls {
+            return Err(format!(
+                "the client drew {fewest} to {most} actors at level {level}, where the framing stands {framed} \
+                 and {dolls} dolls are drawn"
+            ));
+        }
+    }
+    let (fewest, most, _) =
+        spread("actors: window posed ")?.ok_or("the client reported no `actors: window posed` line")?;
+    let least = near + far / every;
+    let at_most = near + far.div_ceil(every) + dolls;
+    if fewest < least || most > at_most {
+        return Err(format!(
+            "the client posed {fewest} to {most} actors a frame, not within {least} to {at_most}: the framing stands \
+             {near} posed every frame and {far} once in {every}"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::{BuildsReport, WalkCounts, WalkMoving};
+    use crate::report::{BuildsReport, WalkCounts, WalkMoving, Window};
     use crate::timing::Timing;
 
     fn timing(counted: u64) -> Timing {
@@ -215,6 +345,74 @@ mod tests {
         assert_eq!(
             drawn(&report(&["actors: window drawn many to 128 over 9 frames"]), 128),
             Err("the client's actors line is unreadable: actors: window drawn many to 128 over 9 frames".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_framing_gate_wants_the_whole_framed_crowd_in_every_frame_of_the_window_and_fails_the_grid() {
+        let client = |actors: u64| {
+            serde_json::json!({ "world": {
+                "actors": actors,
+                "actor_lod": [{ "from_m": 20 }, { "from_m": 35 }],
+                "actor_pose": { "far_from_m": 35, "every": 2 },
+                "crowd_bands": { "percent": [50, 30, 20] },
+            }})
+        };
+        // By day the crowd holds a doll and the run stands one; by night the run stands two.
+        let framing = Framing::read(&client(255), 1).expect("framed");
+        assert_eq!(framing, Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 1 });
+        let report = |counted: u64, drawn: u64, levels: [(u64, u64); 3], posed: (u64, u64)| {
+            let mut actors = vec![format!("actors: window drawn {drawn} to {drawn} over {counted} frames")];
+            for (level, (fewest, most)) in levels.into_iter().enumerate().filter(|(_, (_, most))| *most > 0) {
+                actors.push(format!("actors: window level {level} drawn {fewest} to {most}"));
+            }
+            actors.push(format!("actors: window posed {} to {}", posed.0, posed.1));
+            let window = WindowReport::Opened(Window { frames: 1200, ..Window::default() });
+            ClientReport { actors, window: Some(window), ..ClientReport::default() }
+        };
+        let near = [(128, 128), (77, 77), (51, 51)];
+        assert_eq!(framed(&report(1200, 256, near, (229, 231)), &framing), Ok(()), "the player's own doll at level 0");
+        assert_eq!(
+            framed(&report(1, 256, near, (229, 231)), &framing),
+            Err("the client counted its actors over 1 frames of a measured window of 1200".to_owned()),
+            "one good frame of a window"
+        );
+        let night = Framing::read(&client(254), 2).expect("framed");
+        assert_eq!(
+            framed(&report(1200, 254, [(127, 127), (76, 76), (51, 51)], (228, 229)), &night),
+            Err("the client drew 254 to 254 actors, not the run's 256 in every frame: the framed crowd of 254 and 2 \
+                 dolls"
+                .to_owned()),
+            "a night without its dolls"
+        );
+        // The far framing: everybody at the last level, half of them posed a frame.
+        assert_eq!(
+            framed(&report(1200, 256, [(0, 0), (0, 0), (256, 256)], (128, 128)), &framing),
+            Err("the client drew 0 to 0 actors at level 0, where the framing stands 127 and 1 dolls are drawn"
+                .to_owned())
+        );
+        assert_eq!(
+            framed(&report(1200, 256, [(128, 128), (76, 77), (51, 52)], (229, 231)), &framing),
+            Err("the client drew 76 to 77 actors at level 1, where the framing stands 77 and 1 dolls are drawn"
+                .to_owned()),
+            "one that crossed a level in the window"
+        );
+        for (posed, what) in [((255, 256), "every actor posed every frame"), ((0, 231), "a frame that posed none")] {
+            assert_eq!(
+                framed(&report(1200, 256, near, posed), &framing),
+                Err(format!(
+                    "the client posed {} to {} actors a frame, not within 229 to 231: the framing stands 204 posed \
+                     every frame and 51 once in 2",
+                    posed.0, posed.1
+                )),
+                "{what}"
+            );
+        }
+        assert!(framed(&ClientReport::default(), &framing).unwrap_err().contains("no measured window"));
+        let grid = serde_json::json!({ "world": { "actors": 255, "crowd_bands": { "percent": [] } } });
+        assert_eq!(
+            Framing::read(&grid, 1),
+            Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned())
         );
     }
 

@@ -25,8 +25,8 @@ use mork_core::actors::table::{ActorError, FirstPerson, MorkActorMesh, MorkActor
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
-    ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, HeldViews,
-    Local, MorkHabitusTable, SharedContent, WieldedLights,
+    ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin,
+    CrowdFraming, HeldViews, Local, MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::{ActorState, Ladders, Solids};
@@ -184,6 +184,7 @@ struct ContentFiles {
     references: ClientReferences,
     lods: Vec<ActorLodLevel>,
     pose: ActorPoseRate,
+    framing: Option<CrowdFraming>,
     views: HeldViews,
     kinds: Option<Vec<KindFiles>>,
 }
@@ -206,8 +207,13 @@ impl ContentFiles {
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let views = HeldViews::of(&client.world.view_distance);
+        let framing = client
+            .world
+            .crowd_bands
+            .framing(&client.world.actor_lod, client.world.actor_pose)
+            .map_err(|why| ContentFailure::broken(&why))?;
         let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
-        Ok(Self { shared, origin, references, lods, pose, views, kinds })
+        Ok(Self { shared, origin, references, lods, pose, framing, views, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -221,7 +227,7 @@ impl ContentFiles {
             .as_deref()
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
-        Ok(Held { content, day, lights, rigs, origin: self.origin, views: self.views })
+        Ok(Held { content, day, lights, rigs, origin: self.origin, views: self.views, framing: self.framing })
     }
 }
 
@@ -290,6 +296,8 @@ struct Held<'a> {
     origin: ContentOrigin,
     /// The view distances the client's own content offers, which a session is planned from.
     views: HeldViews,
+    /// The bands the client's content frames its own crowd in, or `None` for the grid.
+    framing: Option<CrowdFraming>,
 }
 
 /// The actors a session draws: the client's own crowd and the server's actors up to the client's most, laid from two
@@ -534,29 +542,37 @@ impl Actors {
         Ok(u32::try_from(rigs.kinds.len()).expect("the content bounds the kinds"))
     }
 
-    /// Stands the crowd of `count` on a grid whose low corner is `corner`, all of `kind`, or of mixed kinds for
-    /// `MORK_ACTOR_KIND_MIXED`, and returns the grid's side in metres. One crowd a session, of at most as many actors
+    /// Stands the crowd of `count` on a grid whose low corner is `corner`, or in the content's bands about it, all of
+    /// `kind`, or of mixed kinds for `MORK_ACTOR_KIND_MIXED`, and returns the grid's side, or the bands' width, in
+    /// metres. One crowd a session, of at most as many actors
     /// as the spec's crowd (`MorkSessionSpec::actors`).
     pub fn stand_crowd(&mut self, count: u32, kind: u32, corner: &MorkPosition) -> Result<f32, MorkResult> {
         let kind = (kind != MORK_ACTOR_KIND_MIXED).then_some(kind);
-        self.with_crowd(|crowd, table, rigs| crowd.stand(table, rigs, count, kind, corner))
+        self.with_crowd(|crowd, table, rigs, framing| crowd.stand(table, rigs, count, kind, corner, framing))
     }
 
-    /// Stands the crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, and returns the
-    /// grid's side in metres. One crowd a session, of at most as many actors as the spec's crowd
+    /// Stands the crowd of `counts[kind]` actors of each kind on a grid whose low corner is `corner`, or in the
+    /// content's bands about it, and returns the grid's side, or the bands' width, in metres. One crowd a session, of at most as many actors as the spec's crowd
     /// (`MorkSessionSpec::actors`).
     pub fn stand_crowd_counts(&mut self, counts: &[u32], corner: &MorkPosition) -> Result<f32, MorkResult> {
-        self.with_crowd(|crowd, table, rigs| crowd.stand_counts(table, rigs, counts, corner))
+        self.with_crowd(|crowd, table, rigs, framing| crowd.stand_counts(table, rigs, counts, corner, framing))
     }
 
-    /// What `stand` makes of the crowd, the table and the kinds' rigs, once the session has them.
+    /// What `stand` makes of the crowd, the table, the kinds' rigs and the content's framing, once the session has
+    /// them.
     fn with_crowd(
         &mut self,
-        stand: impl FnOnce(&mut Crowd<'static>, &mut Table<'static>, &Rigs<'static>) -> Result<f32, CrowdError>,
+        stand: impl FnOnce(
+            &mut Crowd<'static>,
+            &mut Table<'static>,
+            &Rigs<'static>,
+            Option<&CrowdFraming>,
+        ) -> Result<f32, CrowdError>,
     ) -> Result<f32, MorkResult> {
+        let framing = self.content.as_ref().and_then(|held| held.framing.as_ref());
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         match (rigs, self.table.as_mut(), self.crowd.as_mut()) {
-            (Some(rigs), Some(table), Some(crowd)) => stand(crowd, table, rigs).map_err(|error| match error {
+            (Some(rigs), Some(table), Some(crowd)) => stand(crowd, table, rigs, framing).map_err(|error| match error {
                 CrowdError::Stood => MorkResult::BadState,
                 CrowdError::Actor(error) => error.into(),
             }),
