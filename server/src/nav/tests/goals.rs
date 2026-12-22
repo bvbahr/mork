@@ -15,14 +15,14 @@ use crate::nav::{BodyClass, CellRef, Held, Places, Plan, Routes, Want};
 
 /// Ground solid below `GROUND` with voxels changed by edits, over the chunks held: what is not held is solid, as
 /// residency has it.
-struct Land {
-    places: Vec<Option<ChunkPos>>,
-    edits: BTreeMap<[i32; 3], bool>,
+pub(super) struct Land {
+    pub(super) places: Vec<Option<ChunkPos>>,
+    pub(super) edits: BTreeMap<[i32; 3], bool>,
 }
 
 impl Land {
     /// The chunks of `extent` from the origin, all held.
-    fn of(extent: [i32; 3]) -> Self {
+    pub(super) fn of(extent: [i32; 3]) -> Self {
         let mut places = Vec::new();
         for y in 0..extent[1] {
             for z in 0..extent[2] {
@@ -35,7 +35,7 @@ impl Land {
     }
 
     /// Gives up `chunk`, and returns the place it held.
-    fn leave(&mut self, chunk: ChunkPos) -> usize {
+    pub(super) fn leave(&mut self, chunk: ChunkPos) -> usize {
         let at = self.slot(chunk).expect("held");
         self.places[at] = None;
         at
@@ -73,11 +73,11 @@ impl Held for Land {
 
 /// The voxel layer a body on the ground has its feet at.
 #[allow(clippy::cast_precision_loss, reason = "a small layer")]
-const FEET: f32 = GROUND as f32;
+pub(super) const FEET: f32 = GROUND as f32;
 
 /// The position at (`x`, `y`, `z`) in voxels.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a few chunks from the origin")]
-fn at(x: f32, y: f32, z: f32) -> MorkPosition {
+pub(super) fn at(x: f32, y: f32, z: f32) -> MorkPosition {
     let chunk = [x, y, z].map(|voxels| (voxels / 16.0).floor() as i32);
     let offset = std::array::from_fn(|axis| ([x, y, z][axis] - (chunk[axis] * 16) as f32) * VOXEL_METRES);
     MorkPosition { chunk, offset }

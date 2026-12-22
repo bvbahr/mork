@@ -505,7 +505,7 @@ impl FieldBuild {
         places: &impl Places,
         solids: &S,
         budget: &mut u32,
-        mut look: impl FnMut(&Self, &GraphPool, u32) -> Looked,
+        mut look: impl FnMut(&Self, &mut GraphPool, &mut u32) -> Looked,
     ) -> Progress {
         if self.phase == Phase::Seeding {
             if !self.seed(graphs, places, solids, budget) {
@@ -526,7 +526,7 @@ impl FieldBuild {
                 }
                 Popped::Look if *budget == 0 => return Progress::Pending,
                 Popped::Look => {
-                    let looked = look(self, graphs, *budget);
+                    let looked = look(self, graphs, budget);
                     let paid = looked.units.min(*budget);
                     *budget -= paid;
                     self.debt += looked.units - paid;

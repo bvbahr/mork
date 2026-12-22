@@ -137,6 +137,10 @@ struct Kept {
     /// The marks of followers a stopped field gave no way, and headings an unbuilt column took.
     misses: Vec<Mark>,
     past_unbuilt: u64,
+    /// What headings and looks asked for that no search had built, and the units headings' took.
+    heading_asks: u64,
+    heading_units: u64,
+    look_asks: u64,
     /// The hunters who came to have gone longer than they remember with no heading and their player out of reach: those
     /// a whole field of their goal then reaches, those none does, those with no goal; and of the first, those with a slot.
     long: [usize; 3],
@@ -809,6 +813,9 @@ fn hunt(seed: u64) -> Result<World, String> {
         kept.followed_ticks += trace.followed_ticks;
         kept.misses.extend(&trace.misses);
         kept.past_unbuilt += trace.past_unbuilt;
+        kept.heading_asks += trace.heading_asks;
+        kept.heading_units += trace.heading_units;
+        kept.look_asks += trace.look_asks;
     }
     Ok(World {
         seed,
@@ -957,8 +964,15 @@ fn print_kept(worlds: &[World]) {
     let all = |of: &dyn Fn(&Built) -> u64| builds.iter().map(|&built| of(built)).sum::<u64>();
     let mend = sum(&|kept| kept.mend_units);
     let idle = sum(&|kept| kept.idle_units);
-    let spent = all(&|built| built.graph_units + built.field_units) + mend;
+    let answers = sum(&|kept| kept.heading_units);
+    let spent = all(&|built| built.graph_units + built.field_units) + mend + answers;
     let share = |units: u64| units as f64 / (spent + idle) as f64;
+    println!(
+        "kept asked: {} times by headings, {:.4} of the units; {} times by looks",
+        sum(&|kept| kept.heading_asks),
+        share(answers),
+        sum(&|kept| kept.look_asks),
+    );
     println!(
         "kept units: spent {spent} idle {:.3} mending {:.3} ({} graphs) thrown field {:.3}",
         share(idle),

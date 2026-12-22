@@ -240,7 +240,7 @@ fn a_drawn_build_answers_as_the_whole_field_wherever_it_stops_whatever_a_step_co
                     let mut left = split;
                     // Each look costs forty units: more than the least of these budgets hold.
                     let progress = build.advance_until(&mut pool, &grid, &scene, &mut left, |build, _, left| {
-                        assert!(left > 0, "a look begins with something left");
+                        assert!(*left > 0, "a look begins with something left");
                         looks += 1;
                         for &(chunk, column, level, cost, _) in whole_steps.iter().step_by(97) {
                             let settled = build.settled(chunk, column, level);

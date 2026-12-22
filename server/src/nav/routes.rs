@@ -22,11 +22,11 @@ use mork_core::movement::{MoveInput, Solids};
 use mork_core::world::ChunkPos;
 
 use super::class::{BodyClass, BodyClasses, EdgeCosts};
-use super::descent::{Standing, descend, narrow_within};
+use super::descent::{Standing, around, descend, narrow_within};
 use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Looked, Near, Progress, UNREACHED, meets_read};
 use super::graph::{Cell, GraphPool, Places, SlotState, column_cells, columns_near, standing_at};
 use super::price::{Part, note, timed};
-use super::proto::{Built, End, Order, SWITCHES, Stop, Trace, Unmarked};
+use super::proto::{Asking, Built, End, Order, SWITCHES, Stop, Trace, Unmarked};
 use super::separation::{Crowd, Spacing, moved};
 use super::sizing::{NavLimits, NavSizing, SizingError};
 use super::{COLUMNS, EDGE_I};
@@ -265,6 +265,13 @@ fn reaches_from<W: Held>(
     whole.settled(cell.chunk, column, level) != UNREACHED
 }
 
+/// Prototype: the columns that say where one stands in a field's box, and those its cell's edges lead to.
+#[derive(Clone, Copy)]
+struct Asks {
+    area: FieldBox,
+    steps: bool,
+}
+
 /// What routing knows of a mob that has a target.
 #[derive(Clone, Copy)]
 struct Pursuer {
@@ -292,8 +299,10 @@ struct Pursuer {
     found: bool,
     /// Prototype: the ticks it has held a goal and no route, since it last had one.
     without: u32,
-    /// Prototype: the ticks it has held a goal and no route to it, since it last had one.
+    /// Prototype: the ticks since it last had a route to the goal it then had.
     behind: u32,
+    /// Prototype: the ground its heading, or a look on what its tick had left, could not read.
+    asks: Option<Asks>,
     /// Prototype: the goal whose whole field did not reach it when the last build was chosen.
     sealed: Option<CellRef>,
     /// What the hunts' floor reads, which the server keeps nothing of: the ticks its heading was asked and gave a
@@ -327,6 +336,7 @@ const IDLE: Pursuer = Pursuer {
     found: false,
     without: 0,
     behind: 0,
+    asks: None,
     sealed: None,
     #[cfg(test)]
     asked_at: 0,
@@ -755,7 +765,7 @@ impl Routes {
         let field = &pool.slots[usize::from(pursuer.route.filter(|_| pursuer.active)?)].field;
         match stands(&pool.graphs, field.area().expect("a followed field"), position, world) {
             Stands::In(at) => Some(field.cost(at.chunk, at.column, at.level)),
-            Stands::Unbuilt | Stands::Nowhere => None,
+            Stands::Unbuilt(_) | Stands::Nowhere => None,
         }
     }
 
@@ -997,12 +1007,15 @@ impl Routes {
                     self.stats.pursuits_off_graph += 1;
                 }
                 let now = self.now;
+                // What it could not read is built before the next tick's searches, and answers then.
+                let asks = matches!(why, UNBUILT | NO_EDGE) && SWITCHES.lookup && SWITCHES.asking != Asking::Never;
+                self.pursuers[id].asks = asks.then_some(Asks { area, steps: why == NO_EDGE });
                 let pool = &mut self.pools[class];
                 let stopped = pool.slots[slot].field.stopped_at != UNREACHED;
                 // One who stands in no cell of the box asks for no other field: a new one would pass it over too.
                 if stopped
                     && let Some(goal) = pool.slots[slot].field.goal().filter(|&goal| pursuer.goal == Some(goal))
-                    && matches!(why, UNBUILT | NOT_REACHED)
+                    && (why == NOT_REACHED || why == UNBUILT && !asks)
                     && pool.regions.as_mut().is_none_or(|regions| regions.reaches(area, goal, position, world))
                 {
                     if pool.slots[slot].missed_since.is_none() {
@@ -1035,7 +1048,7 @@ impl Routes {
     ) -> Result<(Heading, bool), usize> {
         let from = match stands(&pool.graphs, area, position, world) {
             Stands::In(from) => from,
-            Stands::Unbuilt => return Err(UNBUILT),
+            Stands::Unbuilt(_) => return Err(UNBUILT),
             Stands::Nowhere => return Err(NO_CELL),
         };
         let here = costs.cost(from.chunk, from.column, from.level);
@@ -1095,47 +1108,74 @@ const NO_EDGE: usize = 4;
 /// Prototype: where one stands in a field's box, as the ground has it.
 enum Stands {
     In(Standing),
-    /// The lookup came to a column that is held and has no graph as the ground is now before it came to a cell.
-    Unbuilt,
+    /// The lookup came to this column, held and without a graph as the ground is now, before it came to a cell.
+    Unbuilt(Column),
     /// No held column of the box has a cell there.
     Nowhere,
 }
 
-/// Prototype: the one lookup of a follower's cell, for the build, the look and the heading. It answers what the ground
-/// gives or that it cannot say, never a cell past an unbuilt column: what other fields built can only turn `Unbuilt`
-/// into the answer. Where a field settles a cell its search has built the neighbours, so one who stands on ground a
-/// fresh field covers is always answered.
+/// Prototype: a held column: its place, its chunk and its number.
+#[derive(Clone, Copy)]
+struct Column {
+    place: usize,
+    chunk: ChunkPos,
+    column: usize,
+}
+
+/// Prototype: the one lookup of a follower's cell, for the look and the heading. It answers what the ground gives or
+/// that it cannot say, never a cell past an unbuilt column: what other fields built can only turn `Unbuilt` into the
+/// answer, and `answered` does where nothing else has.
 fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, world: &W) -> Stands {
-    if SWITCHES.stop == Stop::Never {
+    if !SWITCHES.lookup {
         // Today's: any cell of a built graph, whatever comes before it and wherever it is.
-        return look_up(graphs, position, world, |_| true, &mut false).map_or(Stands::Nowhere, Stands::In);
+        return look_up(graphs, position, world, |_| true, &mut None).map_or(Stands::Nowhere, Stands::In);
     }
-    let mut unbuilt = false;
-    match look_up(graphs, position, world, |chunk| area.index(chunk).is_some(), &mut unbuilt) {
-        _ if unbuilt => Stands::Unbuilt,
-        None => Stands::Nowhere,
-        Some(from) => Stands::In(from),
+    let mut unbuilt = None;
+    let from = look_up(graphs, position, world, |chunk| area.index(chunk).is_some(), &mut unbuilt);
+    match (unbuilt, from) {
+        (Some(column), _) => Stands::Unbuilt(column),
+        (None, None) => Stands::Nowhere,
+        (None, Some(from)) => Stands::In(from),
+    }
+}
+
+/// Prototype: the same lookup, which builds on the budget each column it could not read. `Unbuilt` where that ran out.
+fn answered<W: Held>(
+    graphs: &mut GraphPool,
+    area: FieldBox,
+    position: &MorkPosition,
+    world: &W,
+    budget: &mut u32,
+    asks: &mut u64,
+) -> Stands {
+    loop {
+        let stood = stands(graphs, area, position, world);
+        let Stands::Unbuilt(Column { place, chunk, column }) = stood else { return stood };
+        *asks += 1;
+        if !graphs.ensure(place, chunk, column, world, budget) {
+            return stood;
+        }
     }
 }
 
 /// Prototype: the cell a lookup that passes over unbuilt columns gives, to count what the strict one costs.
 fn stands_past<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, world: &W) -> Option<Standing> {
-    look_up(graphs, position, world, |chunk| area.index(chunk).is_some(), &mut false)
+    look_up(graphs, position, world, |chunk| area.index(chunk).is_some(), &mut None)
 }
 
-/// Prototype: the first cell `position` stands in among the built columns of the chunks `within` takes; `unbuilt` where
-/// one that is not built came before it.
+/// Prototype: the first cell `position` stands in among the built columns of the chunks `within` takes; `unbuilt` the
+/// first that is not built and came before it.
 fn look_up<W: Held>(
     graphs: &GraphPool,
     position: &MorkPosition,
     world: &W,
     within: impl Fn(ChunkPos) -> bool,
-    unbuilt: &mut bool,
+    unbuilt: &mut Option<Column>,
 ) -> Option<Standing> {
     let own = find_cell(graphs.class(), position, |chunk, column| {
         let place = world.slot(chunk).filter(|_| within(chunk))?;
         if !graphs.ready(place, chunk, column) {
-            *unbuilt = true;
+            unbuilt.get_or_insert(Column { place, chunk, column });
             return None;
         }
         Some(rests_of(graphs.column(place, column)))
@@ -1416,19 +1456,20 @@ fn step_class<W: Held>(
             (open.found, open.found_at, open.missing) = (0, 0, None);
         }
     }
-    timed(Part::Before, || {
-        release_unfollowed(pool, pursuers, class, tick, stats);
-        for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
-            pursuer.without = if pursuer.goal.is_some() && pursuer.route.is_none() { pursuer.without + 1 } else { 0 };
-            let to = pursuer.route.and_then(|slot| pool.slots[usize::from(slot)].field.goal());
-            pursuer.behind = if pursuer.goal.is_some() && pursuer.goal != to { pursuer.behind + 1 } else { 0 };
-        }
-    });
+    timed(Part::Before, || release_unfollowed(pool, pursuers, class, tick, stats));
     rebuild_graphs(pool, world, budget, stats);
+    answer_asked(pool, pursuers, class, world, budget);
+    let mut counted = SWITCHES.counts_first;
+    if counted {
+        count_waits(pool, pursuers, class);
+    }
     loop {
         timed(Part::Before, || {
             place_build(pool, pursuers, class, tick, stats);
             resolve(pool, pursuers, class, tick, stats);
+            if !std::mem::replace(&mut counted, true) {
+                count_waits(pool, pursuers, class);
+            }
         });
         advance_build(pool, pursuers, class, world, tick, budget, stats);
         if !SWITCHES.carry || *budget == 0 || !pool.run.is_some_and(|run| run.done) {
@@ -1443,6 +1484,43 @@ fn step_class<W: Held>(
 
 fn ours(pursuer: &Pursuer, class: u8) -> bool {
     pursuer.active && pursuer.class == class
+}
+
+/// Prototype: builds the ground that headings and looks came to and could not read, before any search takes the budget:
+/// nothing else may ever ask for it, and the hunter would stand there for good.
+fn answer_asked<W: Held>(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, world: &W, budget: &mut u32) {
+    let (paid, mut asks) = (pool.graphs.paid_units(), 0);
+    for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
+        let Some(Asks { area, steps }) = pursuer.asks else { continue };
+        let graphs = &mut pool.graphs;
+        let done = match answered(graphs, area, &pursuer.at, world, budget, &mut asks) {
+            Stands::Unbuilt(_) => false,
+            Stands::In(from) if steps => around(graphs, from).into_iter().flatten().all(|(chunk, column)| {
+                let Some(place) = world.slot(chunk).filter(|&place| !graphs.ready(place, chunk, column)) else {
+                    return true;
+                };
+                asks += 1;
+                graphs.ensure(place, chunk, column, world, budget)
+            }),
+            Stands::In(_) | Stands::Nowhere => true,
+        };
+        if !done {
+            break;
+        }
+        pursuer.asks = None;
+    }
+    pool.trace.heading_asks += asks;
+    pool.trace.heading_units += pool.graphs.paid_units() - paid;
+}
+
+/// Prototype: how long each hunter has waited, as the tick's goals, slots and routes leave it: a tick with a route to its
+/// own goal ends the wait, however it came by the route.
+fn count_waits(pool: &Pool, pursuers: &mut [Pursuer], class: u8) {
+    for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
+        let to = pursuer.route.and_then(|slot| pool.slots[usize::from(slot)].field.goal());
+        pursuer.without = if pursuer.goal.is_some() && pursuer.route.is_none() { pursuer.without + 1 } else { 0 };
+        pursuer.behind = if pursuer.goal.is_some() && pursuer.goal != to { pursuer.behind + 1 } else { 0 };
+    }
 }
 
 /// Prototype: draws the build that was just started, or started again, to where its followers stand, none of them
@@ -1574,8 +1652,10 @@ fn place_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, tick: u64, 
         pursuer.in_cohort = false;
         pursuer.route = Some(target_number);
         pursuer.route_since = tick;
-        // It wanted this goal as the build started.
-        pursuer.behind = pursuer.behind.min(u32::try_from(tick - run.started).expect("a build ends"));
+        // It wanted this goal as the build started, and has a route to it now: a wait is counted from there. This tick
+        // is counted yet.
+        let ago = u32::try_from(tick - run.started).expect("a build ends");
+        pursuer.behind = pursuer.behind.min(ago.saturating_sub(1));
         stats.routes_adopted += 1;
     }
     #[cfg(test)]
@@ -1643,7 +1723,7 @@ fn advance_build<W: Held>(
     stats: &mut NavStats,
 ) {
     // A build nobody follows any more is for nobody.
-    if SWITCHES.stop != Stop::Never
+    if (SWITCHES.stop != Stop::Never || matches!(SWITCHES.order, Order::Behind { .. }))
         && pool.run.is_some_and(|run| !run.done)
         && !pursuers.iter().any(|pursuer| ours(pursuer, class) && pursuer.in_cohort)
     {
@@ -1682,28 +1762,46 @@ fn advance_build<W: Held>(
     let margin = STEPS_PAST * u32::from(pool.graphs.class().costs.walk);
     let spent = pool.trace.open.map_or(0, |open| open.units());
     let mut looked = pool.trace.open.map_or((0, 0, None), |open| (open.found, open.found_at, open.missing));
-    let mut sought = 0;
+    let (mut sought, mut asks) = (0, 0);
     let progress = pool.build.advance_until(&mut pool.graphs, world, world, budget, |build, graphs, left| {
         if SWITCHES.stop == Stop::Never {
             return Looked { enough: false, units: 0 };
         }
         timed(Part::Look, || {
-            let (mut missing, mut units) = (false, 0);
+            let (mut missing, mut unanswered, mut units) = (false, false, 0);
+            // Every key below `now` is settled. With nobody found and nobody missing it goes by the goal's own.
+            let now = build.now();
+            let asking = match SWITCHES.asking {
+                Asking::Never => false,
+                Asking::Always => true,
+                Asking::Past => farthest.is_some_and(|farthest| now >= farthest + margin),
+            };
             for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class) && pursuer.in_cohort) {
                 if pursuer.found {
                     continue;
                 }
                 units += 1;
-                match stands(graphs, area, &pursuer.at, world) {
+                let stood = if asking {
+                    answered(graphs, area, &pursuer.at, world, left, &mut asks)
+                } else {
+                    stands(graphs, area, &pursuer.at, world)
+                };
+                match stood {
                     // Passed over: no field gives it a way while it stands so.
                     Stands::Nowhere => {}
-                    Stands::Unbuilt => missing |= has_a_way(&pursuer.at),
+                    Stands::Unbuilt(_) => {
+                        missing |= has_a_way(&pursuer.at);
+                        if asking {
+                            unanswered = true;
+                            pursuer.asks = Some(Asks { area, steps: false });
+                        }
+                    }
                     Stands::In(from) => match build.settled(from.chunk, from.column, from.level) {
                         UNREACHED => missing |= has_a_way(&pursuer.at),
                         cost => {
                             pursuer.found = true;
                             looked.0 += 1;
-                            looked.1 = spent + u64::from(before.0 - left);
+                            looked.1 = spent + u64::from(before.0 - *left);
                             farthest = farthest.max(Some(cost + build.least(from.chunk, from.column)));
                         }
                     },
@@ -1711,10 +1809,10 @@ fn advance_build<W: Held>(
             }
             sought += u64::from(units);
             looked.2 = Some(missing);
-            // Every key below `now` is settled. With nobody found and nobody missing it goes by the goal's own.
-            let now = build.now();
             let past = now >= farthest.unwrap_or(build.first()) + margin;
             let enough = match SWITCHES.stop {
+                // What the budget ran out on answers at the next look.
+                _ if unanswered => false,
                 _ if !missing => past,
                 Stop::Never | Stop::Followers => false,
                 Stop::Yield | Stop::Spare => past && waiting && farthest.is_some(),
@@ -1726,6 +1824,7 @@ fn advance_build<W: Held>(
         })
     });
     note(|row| row.sought += sought);
+    pool.trace.look_asks += asks;
     pool.farthest = farthest;
     if let Some(open) = pool.trace.open.as_mut() {
         let graph_units = pool.graphs.paid_units() - before.1;
@@ -2012,6 +2111,21 @@ impl Routes {
     /// The tick routing last ran for.
     pub(crate) fn now(&self) -> u64 {
         self.now
+    }
+
+    /// Has a tick spend at most `units` from now on.
+    pub(crate) fn set_budget(&mut self, units: u32) {
+        self.work_per_tick = units;
+    }
+
+    /// What the looks made so far still owe.
+    pub(crate) fn debt(&self) -> u32 {
+        self.debt
+    }
+
+    /// The goal of the build of the first class under way.
+    pub(crate) fn building(&self) -> Option<CellRef> {
+        self.pools[0].run.map(|run| run.goal)
     }
 
     /// The ticks mob `id` has held a goal and no route.

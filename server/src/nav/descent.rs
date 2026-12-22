@@ -34,6 +34,25 @@ pub(super) struct Descent {
     pub(super) gone: bool,
 }
 
+/// Prototype: the chunk and column each edge of the cell `from` leads to.
+pub(super) fn around(graphs: &GraphPool, from: Standing) -> [Option<(ChunkPos, usize)>; DIRECTIONS.len()] {
+    let cell = graphs.column(from.place, from.column)[from.level];
+    let (x, z) =
+        (i32::try_from(from.column % EDGE).expect("a column"), i32::try_from(from.column / EDGE).expect("a column"));
+    std::array::from_fn(|direction| {
+        let (layer_offset, _) = cell.target(direction)?;
+        let [dx, dz] = DIRECTIONS[direction];
+        let (nx, nz) = (x + dx, z + dz);
+        let chunk = ChunkPos::new(
+            from.chunk.x + nx.div_euclid(EDGE_I),
+            from.chunk.y + layer_offset,
+            from.chunk.z + nz.div_euclid(EDGE_I),
+        );
+        let column = usize::try_from(nz.rem_euclid(EDGE_I) * EDGE_I + nx.rem_euclid(EDGE_I)).expect("a column");
+        Some((chunk, column))
+    })
+}
+
 /// The descent of `field` from `from`, along the edges `graphs` has now: a cell the field reaches.
 pub(super) fn descend(graphs: &GraphPool, field: &impl Costs, places: &impl Places, from: Standing) -> Descent {
     let class = graphs.class();

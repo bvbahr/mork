@@ -187,6 +187,10 @@ impl GraphPool {
         if self.ready(slot, chunk, column) {
             return true;
         }
+        // What is part paid for another column is kept for whoever asked for that one.
+        if *budget == 0 {
+            return false;
+        }
         let at = slot * COLUMNS + column;
         let base = at * self.levels;
         let cursor = self.cursor.take().filter(|cursor| cursor.slot == slot && cursor.column == column);

@@ -48,6 +48,23 @@ pub(crate) struct Switches {
     pub regions: bool,
     /// A slot marked for longer than a hunter remembers is built before any goal, and for all its followers.
     pub owed: bool,
+    /// Where one stands is looked up within the field's box alone, and never past a column that is not built.
+    pub lookup: bool,
+    /// A column such a lookup came to and could not read is built on the budget.
+    pub asking: Asking,
+    /// Waits are counted before the tick's slots and routes are settled, as they were before the last repair: what the
+    /// test of whose turn it is must fail with.
+    pub counts_first: bool,
+}
+
+/// When a look asks for the columns its lookups could not read. A heading always does, but for `Never`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asking {
+    Never,
+    /// Whenever it comes to one.
+    Always,
+    /// Once the build is past everyone it has found: when the answer decides whether it ends.
+    Past,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +126,9 @@ const fn design((graph_unit, budget): (u32, u32)) -> Switches {
         toward: true,
         regions: false,
         owed: false,
+        lookup: true,
+        asking: Asking::Always,
+        counts_first: false,
     }
 }
 
@@ -140,6 +160,15 @@ static ASKED: LazyLock<Switches> = LazyLock::new(|| Switches {
     toward: asked("P_TOWARD").is_some(),
     regions: asked("P_REGIONS").is_some(),
     owed: asked("P_OWED").is_some(),
+    // A build that stops at its followers looks them up so; whole fields do where it is asked for.
+    lookup: asked("P_LOOKUP").is_some() || !matches!(asked("P_STOP").as_deref(), None | Some("never")),
+    asking: match asked("P_ASK").as_deref() {
+        None | Some("always") => Asking::Always,
+        Some("past") => Asking::Past,
+        Some("never") => Asking::Never,
+        Some(other) => panic!("no asking {other}"),
+    },
+    counts_first: asked("P_COUNTS_FIRST").is_some(),
     order: match asked("P_ORDER").as_deref() {
         None | Some("since") => Order::Since,
         Some("routeless") => Order::Routeless,
@@ -265,6 +294,10 @@ pub(crate) struct Trace {
     pub missed: Vec<Mark>,
     /// Headings not given for an unbuilt column where a cell past it had a way.
     pub past_unbuilt: u64,
+    /// The columns, or whole graphs, headings asked for, and the units they cost; and the columns looks asked for.
+    pub heading_asks: u64,
+    pub heading_units: u64,
+    pub look_asks: u64,
 }
 
 pub(crate) const LOST: [&str; 5] = ["no_field", "no_cell", "unbuilt", "not_reached", "no_edge"];
