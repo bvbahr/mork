@@ -37,6 +37,10 @@ The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3, 3b and 5 cut. Their design is settled, with its prototype on proto/tiers-routes, which never merges. Step 3's code comes next, on task/tiers-lookup, which takes the hunts of task/tiers-floor with it. If its own hunts do not pass, it waits for 3b and the two merge together.
 
+Step 3 is built (task/tiers-lookup, 92e60f42) and its hunts stay open on one measure, routed and not hunted (+9.98 ± 7.87 ticks over 48 worlds, where +15 with its error is the most), so it waits for 3b. Its review closed all but one finding, which 3b's round takes first, with a test: `step_class` releases the slots nobody follows before `follow_goals` has given this tick's goals their routes, and a pursuer that changes target is reset, its route too. So a field whose last follower turns to another player is cleared on the tick another hunter turns to it, and is built again. Main has the same order.
+
+Step 4 is built and reviewed (task/tiers-looks, dbbf005c) and merges next.
+
 What waits for the owner, and what waits on the answer:
 - **Whether mobs may look at a player every fourth tick**, on zombie-looks/zombie-looks.ask.json of the shelf. Step 4's code.
 - **How much route-finding a tick may do, and whether one with a long way round may lose its turn**, on zombie-routes/zombie-routes.ask.json. Step 3b's code waits for the second, step 5's for the first (B-IZCKTFB64LTVZQRD), and a yes answers the lever of B-4OPG7C7TW2V3CIVT.

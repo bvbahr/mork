@@ -79,7 +79,8 @@ Nearly nine tenths of what today's builds spend on fields they finish goes to go
 
 **Next is the goal whose hunters have together waited longest for a route to it**, those with a route to an older place among them, or a pack whose prey drops down a cliff stands above it until it forgets. Slots that ground or a follower marked wait until every hunter has some route.
 - A hunter's wait is over on every tick it has a route to its own goal, however it came by it, a slot it shares included. It is counted once the tick's goals and slots are settled, or packs that change between goals would never be seen served, and a lone hunter would wait for good.
-- A follower whose new goal has a field leaves the build for it. One whose new goal has none stays, since a route to an older place is better than none, and once it has that route its wait runs from the build's start. A build that all have left is dropped on that tick.
+- A follower whose new goal has a field leaves the build for it. One whose new goal has none stays, since a route to an older place is better than none, and once it has that route its wait runs from the build's start. A rebuild of the route it already had gives it nothing, and its wait goes on. A build that all have left is dropped on that tick.
+- A hunter that leaves a build without a route has had its turn, and its wait starts again: one whose goal becomes none, or who turns to another target whose goal is not the build's. Or a pack that keeps changing target would be served before a lone hunter for good.
 - So a lone hunter without a route has its turn: beside packs of `n`, none of whom has waited longer than `k` ticks, its goal is next once it has waited longer than `n` times `k`.
 
 **A pursuer takes its goal's slot whether covered or not**, as today. While a stopped field gives it no heading it marks that slot, and no other, steers straight and is counted. The mark touches no build, so asking every tick restarts nothing.
@@ -171,7 +172,7 @@ All sized at freeze from content. The shipped content has 16 actors, 8 players, 
 | Goals found in a tick | 48 B an actor | 768 B | 25 KB |
 | Each player's last look: handle, tick, pose | 40 B a player | 320 B | 320 B |
 | Where each field, and the build in hand, stopped, with its followers' bounds | 20 B each, a class | 180 B | 180 B |
-| Where each hunter stands, and whose ground its lookup asks for | 25 B an actor | 400 B | 13 KB |
+| Where each hunter stands, and whose ground its lookup asks for | 26 B an actor | 416 B | 13 KB |
 | Whom the build in hand has found, the farthest of them, and what a look owes | 1 B an actor, 8 B a class | 24 B | 536 B |
 | How long each hunter has had no route to its goal, and when the build in hand began | 4 B an actor, 8 B a class | 72 B | 2.1 KB |
 | What a drawn build's queue is longer by | 4 B for each unit the least of a diagonal column costs, a class | 56 B at zombie_1's 14 | the same |
