@@ -185,6 +185,8 @@ In `world/mesh.rs` where no place is named.
 | `a_sloped_top_is_drawn_at_the_model_s_corners`, both diagonals | a corner order or diagonal swapped |
 | `a_riser_is_hidden_by_what_is_opaque_alone`: an enterable cube, a ladder and an opaque cube over a drop | a side open to an eye in a legal place |
 | `sloped_ground_leaves_no_edge_open`: every point of every edge is covered and no vertex that shows lies inside a drawn edge, across chunk sides, a corner of four chunks and a floor, at runs of 1, 5 and 15, and with each neighbour absent in turn | a missing riser, a side left out wrongly, a T-junction |
+| `missing_ground_at_one_end_keeps_the_raised_side_whole`: a raised neighbour touches both ends of an edge and missing ground holds one of them down, so it goes from 64 to 0, with no riser against the opaque block | a side left out by its cell, not by its corners |
+| `a_corner_is_one_height_from_every_job`: one corner worked out by jobs centred on each chunk that touches it, below zero and across a floor too | a corner read by its place in the job |
 | `meshes_of_two_ages_leave_no_hole`: fractional ends that show, and old and new edges that cross | coverage argued from lattice ends |
 | `a_slope_meets_a_chunk_of_any_level`, beside, above, below and across a corner: no hole, no two quads of one facing over one area | a riser and a coarse side in one place |
 | `an_empty_chunk_draws_the_slope_on_its_floor`, its flat triangle collapsed | `has_faces` by blocks alone; a shared plane |
@@ -208,7 +210,7 @@ Each commit builds and passes. Commits 1, 3 and 4 need nothing of step 2 (task/r
 3. The interior's light: beams, carried light and the check, with the flat bits.
 4. The sloped forms: `Quad`'s top and riser, the vertex stage's lift, turn and collapse, the normal's shade, `page_header`'s facings. Tested on quads made by hand.
 5. *After step 2 merges:* the mesh job's `Ground` over its slots, the cap, the model's answer by corner, the let-go rule, and the unknown-ground tests.
-6. The mesher draws tops, risers and hidden sides; the crack, seam and light tests; `NORMAL_RING`. First, in a commit of its own, `mesh.rs`'s tests move to a file of their own; the test of the shader's text then also holds the mask on `v_face` where carried light takes its axis, without which an interior would read outside its vectors, and the shade's test works out the factors by facing on its own.
+6. The mesher draws tops, risers and hidden sides; the crack, seam and light tests; `NORMAL_RING`. What the job derives a slope with is the cap in it, and nothing on coarse levels.
 7. The evidence: `scenarios` against main with shipped content, one run on sloped ground, and the clear-pixel count of task/terrain-pinholes at the level borders, sloped against square.
 
 **The gate stays one constant.** While `RAMPS_OPEN` is false the replica gives every mesh job a cap of 0, so marks slope no more than content does. Fixtures give the mesher a cap themselves. There is no cargo feature: a release could be built with it.

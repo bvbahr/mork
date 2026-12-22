@@ -38,7 +38,7 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commits 1, 3 and 4 of DESIGN.md's order are on main. Commit 5, the mesh job's own view of the ground, is being built on `task/ramp-draw-ground`; 6 and 7 follow it.
+- Commits 1, 3 and 4 of DESIGN.md's order are on main. Commit 5, the mesh job's own view of the ground, is reviewed (MERGE, two lows in its tests) and merges from `task/ramp-draw-ground` when its gates pass; 6 and 7 follow it.
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
@@ -58,6 +58,7 @@ Out:
 - [ ] decision: a slope is drawn by the chunk that holds the air voxel it lies in, not by its ground's, so every chunk draws only inside its own volume: no mesh needs a neighbour's level, and no box or bound grows
 - [ ] decision: an interior of a slope is lit from the point itself in the voxel it lies in, a face on the lattice from the voxel in front; the vertex stage tells them apart in the triangle's flat bits
 - [ ] decision: ground that is not held keeps down the corners that need it, for every cell at the corner, where movement answers `Unknown`
+- [ ] decision: the server's longest run bounds the runs content names as well as the marks, where a client derives a slope, so what it draws cannot reach past what a job holds
 - [ ] learning: easing one-block rises costs the terrain no quads, as the sides the slopes hide outnumber the risers they add (-3 to -4 % on generated ground)
 - [ ] learning: a sloped top can be seen from under its chunk's floor, so a run's facing mask needs the sides it tilts toward, not +y alone
 - [ ] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
