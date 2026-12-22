@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-Both halves stay and the decisions are amended on the branch. Next: main into the branch, CI, the counted merge (3 of 3 since review 75: suite-named and the overarching review follow). 32 m as the near for players is on the owner's sheet (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf); it merges at 32 m unless they say otherwise, and stays open for the answer. Then harvest and close; the fight and its tap go at the close.
+Merged at 9c8fa4d8 with 32 m as the near for players. The owner is asked whether 32 m is right (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf). On their answer: set it if it differs, harvest, take out the fight and its tap, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +48,7 @@ Both halves stay and the decisions are amended on the branch. Next: main into th
 | both | 2.37 % (0.53): 2.21, 2.71, 2.18 | 22.90 % (7.22) | 40.24 % (2.07) |
 Players first costs the close pursuers nothing measurable (-0.52 and -0.10 points). In window 3, "both" sent 1161 bytes a client a tick with 1.55 repeated words, its busiest connection at 279 kbit/s; "players" 1110 bytes and 267 kbit/s. The other player is still misplaced in about a quarter of frames, as DESIGN foresaw.
 - World scenario on the reference machine at 79583cd1, with the change and with both halves off, one run each (stored 20261222T163657Z and the next): r256.busiest 415 against 380 kbit/s, limit 500; hunt128.busiest 342 against 308. world.tick is over its 8 ms in both, run.tick.cpu.p99 14.8 against 15.2 ms, hunt128 12.7 against 14.1, r128.concentrated 12.4 against 11.6, so the breach is main's own and the change adds none that one run each can show. Every other budget holds. Missed ticks 0.
+- The packer's guarantees: module tests in `server/src/told/tests.rs`. The last fix of the code review was closed by the lead alone; overarching review 76 read it and found that it keeps the byte limit, the turns and what each setting at 0 gives (review-overarching-2026-12-22f.md on the shelf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
