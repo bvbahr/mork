@@ -8,6 +8,8 @@ created: 2026-12-22
 success_criteria:
   - 'The cause is found and named: which of a gap in the told set, a re-entry into interest, or something else.'
   - A remote that was out of word long enough to be several metres away is placed at once, not eased, with a test.
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/remote-slide
@@ -41,10 +43,14 @@ The owner played the horde demo (8ebe72a6) and passed it. They also saw a zombie
 
 
 ## Next
-Coder on task/remote-slide: reproduce the slide in a test, name its cause, then place at once.
+Hold: the owner's answers on snap-distance and late-message, drive-calls/2026-12-22-zombie-slide of the shelf
+
+
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Merged 246a9943 (counted 2 of 3 since the review at 9c8fa4d8; branch CI run 51143809507, main's CI green). Cause: an actor on the floor of the told set is told every 15 ticks, so two lost words leave it silent for 45, 3.5 m of a chasing zombie's walk, up to 4.8 m before it expires; the teleport check allowed that as a walk. Neither a gap in the told set nor a re-entry was needed. No cause found on a clean link; which demo server showed the slide is not known.
+- Placed at once past snap_m (3 m) after a missed turn: the tests in capi/src/remotes/tests.rs, among them a_skipped_period_is_not_a_silence, an_aged_word_is_judged_and_placed_where_easing_would_take_the_body and a_missed_turn_does_not_count_against_later_words, each seen to fail on the rule it guards against. Left: a late word followed at once by the punctual one (B-CZQEKSOLQAD3G7FQ). Not seen in the demo or on a real impaired link.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
