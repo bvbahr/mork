@@ -47,6 +47,13 @@ pub const ACTOR_SAMPLE: f32 = 2.0;
 /// without crossing an opaque block, so it is judged against the brighter open voxel adjoining it.
 pub const COARSE_SAMPLE: f32 = 4.0;
 
+/// What terrain's fragment stage adds to its brightness where the pixel is of a slope inside its
+/// voxel: the point it shows is lit as it is, from the voxel it lies in, so it is judged there.
+pub const SLOPE_SAMPLE: f32 = 6.0;
+
+/// How near a voxel's side, in voxels, rounding leaves in question which voxel a slope's point is in.
+const SLOPE_MARGIN: f64 = 1.0 / 1024.0;
+
 /// What a pixel shows, as the mark added to its brightness says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Surface {
@@ -57,12 +64,14 @@ enum Surface {
     Coarse,
     /// A surface inside an actor's voxel.
     Actor,
+    /// A surface of terrain inside an open voxel: a slope off the voxel lattice.
+    Slope,
 }
 
 /// One pixel of a check run's picture: the brightest channel of the light its colour is built
 /// from, before the shading by facing, linear, under the frame's light curve, `ACTOR_SAMPLE` more
-/// for an actor's surface and `COARSE_SAMPLE` more for a coarse face; and the point it shows, in
-/// metres from the eye.
+/// for an actor's surface, `COARSE_SAMPLE` more for a coarse face and `SLOPE_SAMPLE` more for a
+/// slope inside its voxel; and the point it shows, in metres from the eye.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightSample {
@@ -72,7 +81,9 @@ pub struct MorkLightSample {
 
 impl MorkLightSample {
     fn surface(&self) -> Surface {
-        if self.brightness >= COARSE_SAMPLE {
+        if self.brightness >= SLOPE_SAMPLE {
+            Surface::Slope
+        } else if self.brightness >= COARSE_SAMPLE {
             Surface::Coarse
         } else if self.brightness >= ACTOR_SAMPLE {
             Surface::Actor
@@ -86,6 +97,12 @@ impl MorkLightSample {
         self.surface() == Surface::Actor
     }
 
+    /// Whether the pixel shows a voxel's side, lit from a voxel beside it, rather than a surface
+    /// inside a voxel, lit where it is.
+    fn on_side(&self) -> bool {
+        matches!(self.surface(), Surface::Fine | Surface::Coarse)
+    }
+
     /// The light's brightness, 0 to 1, whatever surface it is on.
     fn light(&self) -> f32 {
         self.brightness
@@ -93,6 +110,7 @@ impl MorkLightSample {
                 Surface::Fine => 0.0,
                 Surface::Coarse => COARSE_SAMPLE,
                 Surface::Actor => ACTOR_SAMPLE,
+                Surface::Slope => SLOPE_SAMPLE,
             }
     }
 }
@@ -117,8 +135,8 @@ pub struct MorkLightCheck {
     /// and the settled frame was not judged.
     pub unheld_carrier: u8,
     /// Pixels judged, and of those, ones the sim lights, ones a carried light lights brighter than
-    /// the sky and the blocks do, ones a beam lights brighter than all of those, and ones inside a
-    /// voxel rather than on its side: actors' surfaces, as terrain is drawn on voxels' sides only.
+    /// the sky and the blocks do, ones a beam lights brighter than all of those, and ones of actors'
+    /// surfaces.
     pub judged: u32,
     pub lit: u32,
     pub carried: u32,
@@ -250,11 +268,11 @@ enum Side {
 
 /// `sample`'s point with each axis it is on a voxel's side along (within `EDGE_MARGIN`) moved to that
 /// side's plane and a `SIDE_NUDGE` into `side`: terrain's side is drawn lit by the beam as seen from
-/// the voxel in front of it (and, a coarse side, from behind it too), where an actor's surface is
-/// walked to as it is.
+/// the voxel in front of it (and, a coarse side, from behind it too), where a surface inside a voxel
+/// is walked to as it is.
 fn nudged_into(eye: &MorkPosition, sample: &MorkLightSample, side: Side) -> [f32; 3] {
     let seen = sample.seen;
-    if sample.is_actor() {
+    if !sample.on_side() {
         return seen;
     }
     let point = voxel_point(eye, seen);
@@ -279,13 +297,13 @@ fn nudged_into(eye: &MorkPosition, sample: &MorkLightSample, side: Side) -> [f32
 /// face lies on a side there, which shows the open voxel on the eye's side, so it is judged in the
 /// chunk on that side of the face, by the way the eye looks along that axis, never in the one behind
 /// it, which may not be held; at any angle, as a nudge along the ray would not be at a grazing one.
-/// An actor's surface is in the chunk its point is in.
+/// A surface inside a voxel is in the chunk its point is in.
 fn front_chunk(eye: &MorkPosition, sample: &MorkLightSample) -> [i32; 3] {
     let (point, seen) = (voxel_point(eye, sample.seen), sample.seen);
     let edge = EDGE as f64;
     std::array::from_fn(|axis| {
         let face = (point[axis] / edge).round();
-        if !sample.is_actor() && (point[axis] - face * edge).abs() < EDGE_MARGIN {
+        if sample.on_side() && (point[axis] - face * edge).abs() < EDGE_MARGIN {
             face as i32 - i32::from(seen[axis] > 0.0)
         } else {
             (point[axis] / edge).floor() as i32
@@ -455,7 +473,7 @@ impl Replica {
 /// on either side, as it is lit by its front cell and by the open voxels of its own cell reached from
 /// the face without crossing an opaque block (`Mesher::mesh_coarse`);
 /// each has the level the beams give it from its side. Inside a voxel, as an actor's surface is, that
-/// voxel's. A side seen edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
+/// voxel's; a slope's, the least lit open voxel within `SLOPE_MARGIN` of its point. A side seen edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
 /// rasterizer still gives it carry its corners' values extrapolated, its point and its light alike,
 /// anywhere along its line. `beam` is the levels the beams give the point from each side.
 fn judge(
@@ -472,8 +490,8 @@ fn judge(
         let part = at - at.floor();
         part < EDGE_MARGIN || part > 1.0 - EDGE_MARGIN
     };
-    // An actor's surface is inside its voxel wherever its point lies: it is walked to as it is.
-    let on: [bool; 3] = if sample.is_actor() { [false; 3] } else { point.map(near) };
+    // A surface inside a voxel is on no side wherever its point lies: it is walked to as it is.
+    let on: [bool; 3] = if sample.on_side() { point.map(near) } else { [false; 3] };
     let across = on.iter().filter(|&&on| on).count();
     let edge_on =
         (0..3).any(|axis| on[axis] && f64::from(sample.seen[axis]).abs() * f64::from(VOXELS_PER_METRE) < EDGE_MARGIN);
@@ -506,14 +524,30 @@ fn judge(
     // and by the open voxels of its own cell reached from the face without crossing an opaque block,
     // so no darker than the brighter open voxel immediately adjoining either side.
     let reads = if coarse { 2 } else { 1 };
-    let open = candidates.into_iter().take(reads).flatten().filter_map(|(voxel, beam)| {
+    // The level the sim gives an open voxel, with the beam's `beam`; none for a shut one.
+    let lit = |(voxel, beam): (VoxelPos, u8)| {
         let v = check.volume.index_of(voxel)?;
         let (light, carried) = (check.volume.light(v), check.carried(voxel));
         let by_carried = carried > perceived(light, sky);
         let level = perceived_with(light, sky, carried);
         (!check.volume.opaque(v)).then(|| (level.max(beam), voxel, by_carried, beam > level))
-    });
-    let Some((level, voxel, by_carried, by_beam)) = open.max_by_key(|(level, ..)| *level) else {
+    };
+    let shown = if sample.surface() == Surface::Slope {
+        // A slope lies inside one open voxel. Where rounding leaves that voxel in question the pixel
+        // is held to the least lit open one of those it may be.
+        let low = point.map(|at| (at - SLOPE_MARGIN).floor() as i32);
+        let high = point.map(|at| (at + SLOPE_MARGIN).floor() as i32);
+        (0..8)
+            .filter_map(|which| {
+                let at: [i32; 3] =
+                    std::array::from_fn(|axis| if which >> axis & 1 == 0 { low[axis] } else { high[axis] });
+                lit((VoxelPos::new(at[0], at[1], at[2]), beam[0]))
+            })
+            .min_by_key(|(level, ..)| *level)
+    } else {
+        candidates.into_iter().take(reads).flatten().filter_map(lit).max_by_key(|(level, ..)| *level)
+    };
+    let Some((level, voxel, by_carried, by_beam)) = shown else {
         out.skipped += 1;
         return;
     };
@@ -537,6 +571,10 @@ fn judge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::tests_support::{test_block, test_shared};
+    use crate::world::block::AIR;
+    use crate::world::coords::{VOLUME, local_xyz};
+    use crate::world::light::{NEIGHBOUR_COLUMNS, neighbour};
 
     /// A side on a chunk's face is judged in the chunk in front of it, from either side, even where
     /// the rasterizer puts its point a hair past the face, into a chunk that may not be held.
@@ -558,5 +596,70 @@ mod tests {
         // A grazing view: the eye half a voxel off the face's plane, the point 200 voxels on.
         assert_eq!(seen_from(EDGE as i32 - 1, face + 0.009, 200.0), 0, "grazing, from below");
         assert_eq!(seen_from(EDGE as i32, face - 0.009, 200.0), 1, "grazing, from above");
+    }
+
+    /// A slope's pixel is inside one open voxel, up to its sides: judged there, and by a side within
+    /// rounding by the least lit open voxel it may be in, never by the voxel in front of a side.
+    #[test]
+    fn a_slope_s_pixel_is_judged_in_the_voxel_it_lies_in() {
+        const CURVE: f32 = 1.6;
+        const AT: [usize; 3] = [4, 4, 4];
+        let table = test_shared().table();
+        let (lamp, stone) = (test_block("lamp"), test_block("stone"));
+        // A lamp three voxels under the voxel judged, so that a step away from it up or across is a
+        // level darker, and stone beside it toward -x, which is shut.
+        let blocks = (0..VOLUME).map(|i| match local_xyz(i) {
+            (x, y, z) if [x, y, z] == [AT[0], AT[1] - 3, AT[2]] => lamp,
+            (x, y, z) if [x, y, z] == [AT[0] - 1, AT[1], AT[2]] => stone,
+            _ => AIR,
+        });
+        let mut block = crate::actors::arena::OwnedBlock::new(LightCheck::bytes(1));
+        let mut check = LightCheck::in_arena(&block.arena(), 1).expect("the block is the check's size");
+        check.volume.begin(ChunkPos::new(0, 0, 0), [&OPEN_TOPS; NEIGHBOUR_COLUMNS]);
+        check.volume.lay(neighbour(0, 0, 0), blocks, &table);
+        check.volume.flood(&table);
+        let level = |d: [i32; 3]| {
+            let at: [i32; 3] = std::array::from_fn(|k| AT[k] as i32 + d[k]);
+            let v = check.volume.index_of(VoxelPos::new(at[0], at[1], at[2])).expect("near");
+            perceived(check.volume.light(v), SkyLevels { level: 0, floor: 0 })
+        };
+        let (own, above, beside) = (level([0, 0, 0]), level([0, 1, 0]), level([1, 0, 0]));
+        assert!(own > above && own > beside && above > 1, "{own} {above} {beside}");
+
+        // Seen from above and to the side of the voxel.
+        let eye = MorkPosition::of_voxel_centre([AT[0] as i32 + 3, AT[1] as i32 + 4, AT[2] as i32 + 3]);
+        let sample = |part: [f64; 3], drawn: u8| {
+            let seen: [f32; 3] = std::array::from_fn(|k| {
+                let point = AT[k] as f64 + part[k];
+                ((point - voxel_point(&eye, [0.0; 3])[k]) / f64::from(VOXELS_PER_METRE)) as f32
+            });
+            let light = (f32::from(drawn) / f32::from(MAX_LIGHT)).powf(CURVE);
+            MorkLightSample { brightness: light + SLOPE_SAMPLE, seen }
+        };
+        let judged = |part: [f64; 3], drawn: u8| {
+            let mut out = MorkLightCheck::default();
+            let sky = SkyLevels { level: 0, floor: 0 };
+            judge(&check, &mut out, &eye, sample(part, drawn), [0; 2], sky, CURVE);
+            (out.judged, out.skipped, out.darker)
+        };
+        // Inside; by a ceiling and by a side, nearer than a side's margin but past rounding's; and by
+        // two sides at once, where a face's pixel would be skipped.
+        for part in [[0.5, 0.5, 0.5], [0.5, 0.995, 0.5], [0.995, 0.5, 0.5], [0.995, 0.995, 0.5]] {
+            assert_eq!(judged(part, own), (1, 0, 0), "{part:?} at its voxel's level");
+            assert_eq!(judged(part, own - 1), (1, 0, 1), "{part:?} a level darker");
+        }
+        // Within rounding of the ceiling and of the side: either voxel's, the dimmer.
+        for (part, other) in [([0.5, 0.9995, 0.5], above), ([0.9995, 0.5, 0.5], beside)] {
+            assert_eq!(judged(part, other), (1, 0, 0), "{part:?} at the dimmer voxel's level");
+            assert_eq!(judged(part, other - 1), (1, 0, 1), "{part:?} darker than both");
+        }
+        // Within rounding of the shut voxel: it is not one the point may be lit from.
+        assert_eq!(judged([0.0005, 0.5, 0.5], own), (1, 0, 0));
+        assert_eq!(judged([0.0005, 0.5, 0.5], own - 1), (1, 0, 1));
+        // And the beams walk to the point as it is, with no nudge off the side it lies by.
+        for side in [Side::Front, Side::Behind] {
+            let by_a_side = sample([0.995, 0.5, 0.5], own);
+            assert_eq!(nudged_into(&eye, &by_a_side, side), by_a_side.seen);
+        }
     }
 }

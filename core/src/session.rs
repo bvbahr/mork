@@ -560,7 +560,7 @@ pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
     assert!(quads.iter().all(|quad| quad.is_ladder() == ladders), "a page holds ladders' faces alone or none");
     let count = u32::try_from(quads.len()).expect("a page's quads");
     let word = quads.chunks(RUN_QUADS).enumerate().fold(count, |word, (run, quads)| {
-        let facings = quads.iter().fold(0u32, |facings, quad| facings | 1 << quad.face());
+        let facings = quads.iter().fold(0u32, |facings, quad| facings | quad.facings());
         word | facings << (PAGE_COUNT_BITS as usize + run * FACES)
     });
     let word = if ladders { word | PAGE_LADDERS } else { word };
@@ -1469,7 +1469,9 @@ pub(crate) mod tests_support {
 mod tests {
     use super::tests_support::session_of;
     use super::*;
-    use crate::world::mesh::LADDER_BIT;
+    use crate::world::coords::EDGE;
+    use crate::world::mesh::{Corner, LADDER_BIT};
+    use crate::world::slope::{Diagonal, RISE_ONE, Slope};
     use std::alloc::{Layout as AllocLayout, dealloc};
 
     const SPEC: MorkSessionSpec = MorkSessionSpec {
@@ -1635,6 +1637,83 @@ mod tests {
         let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0])).collect();
         let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
         assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
+    }
+
+    /// A sloped top can be seen from under its chunk's floor, from the side it falls toward, so its
+    /// run says each way a triangle of it tilts: the culler draws the run whenever the eye is in front
+    /// of a triangle.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)] // a chunk's voxels; corners
+    fn a_run_says_every_way_its_slopes_tilt() {
+        let mut state = 0x2545_f491_u32;
+        let mut roll = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        };
+        let edge = EDGE as f32;
+        let [mut seen, mut under_the_floor] = [0, 0];
+        for _ in 0..2000 {
+            let rises: [u8; 4] = std::array::from_fn(|_| [0, 0, 1, 32, 64][roll(5) as usize]);
+            let diagonal = if roll(2) == 0 { Diagonal::Main } else { Diagonal::Anti };
+            let voxel: [usize; 3] = std::array::from_fn(|_| roll(16) as usize);
+            let quad = Quad::top(voxel, 1, Slope { rises, diagonal }, [Corner { light: 0, ao: 3 }; 4]);
+            let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+            let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            // The model's triangles, in the chunk's voxels.
+            let corner = |u: usize, v: usize| {
+                let rise = f32::from(rises[2 * u + v]) / RISE_ONE as f32;
+                [(voxel[0] + u) as f32, voxel[1] as f32 + rise, (voxel[2] + v) as f32]
+            };
+            let triangles = match diagonal {
+                Diagonal::Main => [[(0, 0), (0, 1), (1, 1)], [(0, 0), (1, 0), (1, 1)]],
+                Diagonal::Anti => [[(0, 0), (0, 1), (1, 0)], [(1, 0), (0, 1), (1, 1)]],
+            };
+            for triangle in triangles {
+                let [a, b, c] = triangle.map(|(u, v)| corner(u, v));
+                let [p, q]: [[f32; 3]; 2] = [b, c].map(|at| std::array::from_fn(|k| at[k] - a[k]));
+                let cross = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+                let normal = cross.map(|n| n * cross[1].signum());
+                for _ in 0..20 {
+                    let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
+                    if (0..3).map(|k| normal[k] * (eye[k] - a[k])).sum::<f32>() <= 0.01 {
+                        continue;
+                    }
+                    // `facing_eye` (client/src/terrain_cull.c) over the chunk's box.
+                    let may_point = (0..3).fold(0, |facing, k| {
+                        facing | u32::from(eye[k] <= edge) << (2 * k) | u32::from(eye[k] >= 0.0) << (2 * k + 1)
+                    });
+                    assert!(listed & may_point != 0, "{rises:?} {diagonal:?} at {voxel:?} from {eye:?}: {listed:#b}");
+                    seen += 1;
+                    under_the_floor += u32::from(eye[1] < 0.0);
+                }
+            }
+        }
+        assert!(seen > 10_000 && under_the_floor > 100, "{seen} {under_the_floor}");
+    }
+
+    /// The culler's test (`client/src/terrain_cull_test.c`) is told no quad, only a header: the floor
+    /// slope it draws is the one the mesher makes, and the facings it gives the culler are the ones
+    /// `page_header` gives that slope's run.
+    #[test]
+    fn the_culler_s_floor_slope_has_the_header_its_page_would() {
+        let culler_test = include_str!("../../client/src/terrain_cull_test.c");
+        let (voxel, rises) = ([15, 0, 15], [0, 16, 48, 64]);
+        let slope = Slope { rises, diagonal: Diagonal::Main };
+        let quad = Quad::top(voxel, 1, slope, [Corner { light: 0, ao: 3 }; 4]);
+        let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+        let facings = word >> PAGE_COUNT_BITS & 0x3f;
+        assert_eq!(word, 1 | facings << PAGE_COUNT_BITS, "the word the culler's test builds");
+        let listed = |values: &[usize]| values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        for line in [
+            format!("static const int32_t floor_slope_voxel[3] = {{ {} }};\n", listed(&voxel)),
+            format!("static const int32_t floor_slope_rises[4] = {{ {} }};\n", listed(&rises.map(usize::from))),
+            format!("constexpr int32_t FLOOR_SLOPE_RISE_ONE = {RISE_ONE};\n"),
+            format!("constexpr uint32_t FLOOR_SLOPE_FACINGS = {facings:#x};\n"),
+        ] {
+            assert!(culler_test.contains(&line), "client/src/terrain_cull_test.c no longer says `{line}`");
+        }
     }
 
     #[test]

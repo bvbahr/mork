@@ -39,7 +39,8 @@ typedef struct LightCheckShading {
    content's factors `occlusion` and `facing`, in a light of linear brightness `bright`; `lit_hue`
    lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`, and
    `mark` what it is on: CHECK_FINE or CHECK_COARSE terrain, which the check judges on a side, the
-   latter by the brightest of the cells it stands for, or CHECK_ACTOR, judged at the point as it is.
+   latter by the brightest of the cells it stands for, CHECK_SLOPE, a slope inside its voxel, or
+   CHECK_ACTOR, the last two judged at the point as it is.
    A run that does not check takes one power of the surface and its light together and lays the hue
    on it, in terrain's product as it was before the check, so it pays nothing for the check: on the
    reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check, measured).
@@ -55,6 +56,7 @@ typedef struct LightCheckShading {
     "const float CHECK_FINE = 0.0;\n"                                                                                  \
     "const float CHECK_COARSE = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_COARSE) ");\n"                             \
     "const float CHECK_ACTOR = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_ACTOR) ");\n"                               \
+    "const float CHECK_SLOPE = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_SLOPE) ");\n"                               \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
     "vec3 light_factor;\n"                                                                                             \

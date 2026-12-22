@@ -2,8 +2,8 @@
    volume of the base set's shape (unit_test.h): both list the same runs in every ring, nearest ring
    first, those of the pages of ladders' faces apart, and every run in the list its page's flag says;
    pages added in sectors behind the camera add none to the pages the sector cull examines;
-   every chunk's box lies inside its sector's as rounded; a view whose counts do not hold is
-   refused; and a chain that breaks the core's word is walked no further than the live pages. */
+   every chunk's box lies inside its sector's as rounded; a slope on its chunk's floor is listed for
+   every view that shows it; a view whose counts do not hold is refused; and a chain that breaks the core's word is walked no further than the live pages. */
 
 #include <math.h>
 #include <stdio.h>
@@ -431,6 +431,111 @@ static void sector_boxes_hold_their_chunks(void)
           (unsigned)outside, (unsigned)tried);
 }
 
+/* A slope on its chunk's floor, at the chunk's far corner, as the mesher makes it: its voxel, its
+   rises in FLOOR_SLOPE_RISE_ONEths of a voxel by corner (2u + v, u along x, v along z), its triangles
+   split along the main diagonal, and the facings the core's header of its page says its run has.
+   core/src/session.rs holds these four lines to the core. */
+static const int32_t floor_slope_voxel[3] = { 15, 0, 15 };
+static const int32_t floor_slope_rises[4] = { 0, 16, 48, 64 };
+constexpr int32_t FLOOR_SLOPE_RISE_ONE = 64;
+constexpr uint32_t FLOOR_SLOPE_FACINGS = 0x19;
+
+/* The floor slope's run is listed for every view that shows a corner of a triangle facing the eye:
+   at the frustum's edges, with its chunk the last of its sector so that its far corners lie on the
+   sector's face, and from under the chunk's floor. Every corner lies in its chunk's box, which is
+   all the cull tests. */
+static void a_floor_slope_is_seen_at_a_frustum_s_and_a_sector_s_edge(TerrainCull *cull)
+{
+    static TestWorld alone;
+    world_init(&alone);
+    const int32_t chunk[3] = { MORK_SECTOR_CHUNKS - 1, 0, MORK_SECTOR_CHUNKS - 1 };
+    show(&alone, chunk, 1, false);
+    alone.headers[(size_t)alone.live[0] * TERRAIN_HEADER_INTS + 3] =
+        (int32_t)(1u | FLOOR_SLOPE_FACINGS << MORK_PAGE_COUNT_BITS);
+    MorkTerrain terrain = terrain_of(&alone);
+    check(terrain_cull_take(cull, &terrain), "the floor slope's page is taken");
+
+    const float edge = (float)MORK_CHUNK_EDGE_METRES;
+    const float voxel = edge / (float)MORK_CHUNK_EDGE_VOXELS;
+    /* The corners, in metres from the chunk's low corner. */
+    float corners[4][3];
+    for (int corner = 0; corner < 4; corner++) {
+        corners[corner][0] = (float)(floor_slope_voxel[0] + corner / 2) * voxel;
+        corners[corner][1] =
+            ((float)floor_slope_voxel[1] + (float)floor_slope_rises[corner] / (float)FLOOR_SLOPE_RISE_ONE) * voxel;
+        corners[corner][2] = (float)(floor_slope_voxel[2] + corner % 2) * voxel;
+    }
+    static const int triangles[2][3] = { { 0, 1, 3 }, { 0, 2, 3 } };
+    /* Eyes, in metres from the slope's voxel: on the sides it falls toward and climbs toward, above
+       the chunk's floor and under it. */
+    static const float eyes[][3] = {
+        { -6.0f, -2.0f, -5.0f },  { -6.0f, 3.0f, -5.0f }, { -20.0f, -4.0f, 0.3f },
+        { 0.2f, -0.5f, -12.0f }, { 5.0f, -2.0f, 4.0f },  { 5.0f, 3.0f, 4.0f },
+    };
+    static const float pitches[] = { -60.0f, -35.0f, -10.0f, 0.0f, 15.0f, 40.0f, 69.0f };
+    uint32_t outside = 0, missed = 0, shown = 0, at_an_edge = 0, under_the_floor = 0, unlisted = 0;
+    for (size_t e = 0; e < sizeof eyes / sizeof *eyes; e++) {
+        int32_t eye_chunk[3];
+        float offset[3];
+        for (int axis = 0; axis < 3; axis++) {
+            float at = (float)chunk[axis] * edge + (float)floor_slope_voxel[axis] * voxel + eyes[e][axis];
+            eye_chunk[axis] = (int32_t)floorf(at / edge);
+            offset[axis] = at - (float)eye_chunk[axis] * edge;
+        }
+        for (size_t p = 0; p < sizeof pitches / sizeof *pitches; p++) {
+            bool seen_before = false;
+            for (int heading = 0; heading <= 360; heading++) {
+                Camera camera = camera_at(eye_chunk, offset, (float)heading, pitches[p]);
+                Frustum frustum;
+                camera_frustum(&camera, ASPECT, &frustum);
+                float low[3], high[3];
+                terrain_chunk_box(&camera.eye, chunk, low, high);
+                /* The corners as the eye has them. */
+                float at[4][3];
+                for (int corner = 0; corner < 4; corner++) {
+                    for (int axis = 0; axis < 3; axis++) {
+                        at[corner][axis] = low[axis] + corners[corner][axis];
+                        outside += at[corner][axis] < low[axis] || at[corner][axis] > high[axis];
+                    }
+                }
+                bool seen = false;
+                for (int t = 0; t < 2; t++) {
+                    const float *a = at[triangles[t][0]], *b = at[triangles[t][1]], *c = at[triangles[t][2]];
+                    float u[3], v[3];
+                    for (int axis = 0; axis < 3; axis++) {
+                        u[axis] = b[axis] - a[axis];
+                        v[axis] = c[axis] - a[axis];
+                    }
+                    float normal[3] = { u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+                                        u[0] * v[1] - u[1] * v[0] };
+                    float up = normal[1] > 0 ? 1.0f : -1.0f;
+                    /* The eye is at the origin. */
+                    if (-up * (normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2]) <= 0.001f) {
+                        continue;
+                    }
+                    for (int i = 0; i < 3; i++) {
+                        const float *point = at[triangles[t][i]];
+                        seen = seen || frustum_may_see(&frustum, point, point);
+                    }
+                }
+                terrain_cull_list(cull, &camera, ASPECT);
+                missed += seen && cull->drawn_count != 1;
+                unlisted += cull->drawn_count == 0;
+                shown += seen;
+                at_an_edge += heading > 0 && seen != seen_before;
+                under_the_floor += seen && low[1] > 0;
+                seen_before = seen;
+            }
+        }
+    }
+    check(outside == 0, "every corner of the floor slope lies in its chunk's box: %u outside", (unsigned)outside);
+    check(missed == 0, "the floor slope is listed for every view that shows it: %u of %u missed", (unsigned)missed,
+          (unsigned)shown);
+    check(shown > 1000 && at_an_edge > 20 && under_the_floor > 200 && unlisted > 1000,
+          "the views meet the frustum's edges and the floor's underside: %u shown, %u at an edge, %u under, %u unlisted",
+          (unsigned)shown, (unsigned)at_an_edge, (unsigned)under_the_floor, (unsigned)unlisted);
+}
+
 /* A chain that loops, or leaves the pages, is walked no further than the live pages. */
 static void walk_is_bounded(TerrainCull *cull)
 {
@@ -489,6 +594,7 @@ void terrain_cull_checks(void)
     sector_boxes_hold_their_chunks();
     counts_are_checked(&world, &cull);
     behind_adds_nothing(&world, &cull);
+    a_floor_slope_is_seen_at_a_frustum_s_and_a_sector_s_edge(&cull);
     walk_is_bounded(&cull);
     terrain_cull_shutdown(&cull);
 }

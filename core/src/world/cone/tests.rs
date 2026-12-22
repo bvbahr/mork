@@ -13,7 +13,8 @@ fn mix(x: i32, y: i32, z: i32) -> u32 {
 }
 
 /// A cone of the longest range and widest angle, so every point of the box is in it.
-const WIDEST: ConeContent = ConeContent { half_angle_degrees: MAX_CONE_HALF_ANGLE_DEGREES, range_m: MAX_CONE_RANGE_M };
+pub(crate) const WIDEST: ConeContent =
+    ConeContent { half_angle_degrees: MAX_CONE_HALF_ANGLE_DEGREES, range_m: MAX_CONE_RANGE_M };
 
 /// A beam of `cone` from the eye `eye` voxels from frame `frame`'s corner, looking along +z.
 fn beam(cone: ConeContent, frame: ChunkPos, eye: [f32; 3]) -> Beam {
@@ -72,16 +73,16 @@ fn a_voxel_in_the_way_shadows_what_lies_behind_it_and_a_face_toward_the_eye_is_l
 /// A world of open regions and rocky ones, a quarter of a rocky region's voxels opaque, so that
 /// walks cross both clear blocks and occupied ones and are both lit and shadowed; and a box of it
 /// centred on `centre`, laid from every chunk it meets.
-fn world_opaque(v: VoxelPos) -> bool {
+pub(crate) fn world_opaque(v: VoxelPos) -> bool {
     mix(v.x >> 3, v.y >> 3, v.z >> 3).is_multiple_of(3) && mix(v.x, v.y, v.z).is_multiple_of(4)
 }
 
-fn built(centre: VoxelPos) -> Vec<u32> {
+pub(crate) fn built(centre: VoxelPos) -> Vec<u32> {
     built_of(centre, world_opaque)
 }
 
 /// A box centred on `centre` of the world where `opaque` says so.
-fn built_of(centre: VoxelPos, world_opaque: impl Fn(VoxelPos) -> bool) -> Vec<u32> {
+pub(crate) fn built_of(centre: VoxelPos, world_opaque: impl Fn(VoxelPos) -> bool) -> Vec<u32> {
     let table = test_shared().table();
     let stone = test_block("stone");
     let mut words = vec![0xdead_beef; BEAM_BOX_WORDS];
@@ -807,7 +808,14 @@ const SHADER_EDGE: f32 = 0.06;
 /// The shader's `beam_at` and `beam_light` (client/src/beams.h), on `shader_clear`: the level the shader
 /// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
 /// from the brighter of its two sides. The beam's frame is the points' own.
-fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p: [f32; 3], normal: [f32; 3]) -> f32 {
+pub(crate) fn shader_beam_light(
+    slots: &[u32],
+    orig: [i32; 3],
+    beam: &Beam,
+    coarse: bool,
+    p: [f32; 3],
+    normal: [f32; 3],
+) -> f32 {
     let at = |point: [f32; 3]| {
         let level = shader_strength(beam, point);
         if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }

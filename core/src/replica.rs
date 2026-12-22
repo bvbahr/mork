@@ -38,7 +38,9 @@ mod collision;
 mod lights;
 mod shown;
 pub use beams::{BeamBox, BeamLight, BeamView};
-pub use check::{ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
+pub use check::{
+    ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
+};
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 #[cfg(any(test, feature = "test-hooks"))]

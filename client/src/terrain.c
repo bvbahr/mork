@@ -38,6 +38,10 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel b
 #define GLSL_TEXT(x) #x
 #define GLSL_VALUE(x) GLSL_TEXT(x)
 
+/* Content's shade by facing, which both stages read: one uniform of the program, which the fragment
+   stage's block uploads. */
+#define FACES_GLSL "uniform vec4 faces[2];\n"
+
 /* The stages' sources are one source built twice: for the pages of ladders' faces (MORK_PAGE_LADDERS)
    with LADDERS defined, which draws a panel off its wall and cuts its rails and rungs out with a
    `discard`, and for every other page without, which can never discard. A fragment stage that can
@@ -58,6 +62,13 @@ static const char *const TERRAIN_VS =
     /* A quad's bit (core/src/world/mesh.rs) that says its field holds a slope's rises, which set the
        bits that hold a level and a ladder's elsewhere. */
     "const uint SLOPED = 1u << 31u;\n"
+    /* The bits of one corner's rise, and every corner's rise at a whole voxel, 64 of its 64ths. */
+    "const uint RISE_BITS = 127u;\n"
+    "const float RISE_ONE = 64.0;\n"
+    "const uint WHOLE_RISES = 64u | 64u << 7u | 64u << 14u | 64u << 21u;\n"
+    /* The bit of `v_block` that says the triangle is inside its voxel, as the fragment stage takes
+       it; above it that voxel's parity along x, y and z. */
+    "const uint INTERIOR = 1u << 28u;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face's bit of the field that says its rungs lie along z, not x. */
     "const uint RUNGS_ALONG_Z_BIT = 1u << 3u;\n"
@@ -73,6 +84,8 @@ static const char *const TERRAIN_VS =
     "uniform mat4 view_proj;\n"
     "uniform ivec4 eye_chunk;\n"
     "uniform vec4 eye_offset;\n"
+    FACES_GLSL
+    "const uint FACE_BITS = 7u;\n"
     /* The corner's sky light, block light and ambient occlusion. */
     "out vec3 v_light;\n"
     /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
@@ -81,7 +94,10 @@ static const char *const TERRAIN_VS =
     /* The block, above it the steps coarser than every voxel the quad was meshed at, and at bit 24 on
        a ladder's RUNGS_ALONG_Z, joined sides and parity, so that no varying is added. */
     "flat out uint v_block;\n"
-    "flat out uint v_face;\n"
+    "flat out uint v_face;\n";
+/* The vertex stage past its declarations, joined to them at init, each within the longest string C
+   promises to take. */
+static const char *const TERRAIN_VS_MAIN =
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
     "  uint run = drawn[quad / RUN_QUADS];\n"
@@ -103,16 +119,60 @@ static const char *const TERRAIN_VS =
     "  uint light = quads[at + 2u];\n"
     "  uint face = look >> 28 & 7u;\n"
     "  uint axis = face >> 1;\n"
-    /* The level and ladder bits are a quad's that is no slope: none are taken from a slope's. */
-    "  uint plain = (look & SLOPED) == 0u ? look : 0u;\n"
-    "  uint level = plain & 3u;\n"
-    "  uint size = 1u << level;\n"
+    "  uint level = look & 3u;\n"
     "  uint k = CORNERS[gl_VertexID];\n"
     /* The corners go round counter-clockwise seen from the positive side of the axis; a negative
        face is seen from the other side, so its triangles go round the other way. */
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
     "    k = 4u - k;\n"
     "  }\n"
+    /* A slope's quad (core/src/world/mesh.rs), which is never in a ladders' page. What it takes is
+       one branch here, its result picked up below by a select: every vertex of all terrain pays for
+       what the compiler flattens into the path of an ordinary quad.
+
+       A sloped top's split along the other diagonal, ANTI, turns the corner order by one. The
+       strip's two triangles end on different vertices, the third and the fourth, so each has flat
+       bits of its own: each is its two corners of the diagonal and one of its own, the first
+       vertex's or the fourth's. A triangle whose three rises are all 0 or all 64 lies on the voxel
+       lattice and is lit as a face; any other is inside its voxel. All 0 on a chunk's floor, it
+       would share its plane with the flat top left under it, so its own corner is laid on the
+       diagonal and only the flat top shows.
+
+       An interior is shaded by its triangle's own normal, so that a hillside shows its shape: each
+       axis's side by the square of the normal's share along it. The share is one for the triangle
+       and lies above the facing in `v_face`. The normal is (-dh/dx, 1, -dh/dz): the rise lost along
+       the triangle's edge on each axis, the corners in order at (x, z) (0, 0), (0, 1), (1, 1) and
+       (1, 0). From the rises it is exact at a triangle's edge too, where the fragment stage's
+       derivatives are not. */
+    "  uint interior = 0u;\n"
+    "  float height = -1.0;\n"
+    "  v_face = face;\n"
+    "#ifndef LADDERS\n"
+    "  if ((look & SLOPED) != 0u) {\n"
+    "    level = 0u;\n"
+    "    if (axis == 1u) {\n"
+    "      uint turn = shape >> 31;\n"
+    "      uint own = ((gl_VertexID == 3 ? 3u : 1u) + turn) & 3u;\n"
+    "      uint triangle = RISE_BITS << 7u * turn | RISE_BITS << 7u * (turn + 2u) | RISE_BITS << 7u * own;\n"
+    "      uint rises = look & triangle;\n"
+    "      k = (k + turn) & 3u;\n"
+    "      if (rises == 0u) {\n"
+    "        if ((gl_VertexID == 0 || gl_VertexID == 3) && (shape >> 4 & 15u) == 0u) {\n"
+    "          k = turn;\n"
+    "        }\n"
+    "      } else if (rises != (triangle & WHOLE_RISES)) {\n"
+    "        interior = INTERIOR | ((shape & 1u) | (shape >> 3 & 2u) | (shape >> 6 & 4u)) << 29;\n"
+    "        vec4 rise = vec4(uvec4(look, look >> 7, look >> 14, look >> 21) & RISE_BITS);\n"
+    "        bool near_z = own == 0u || own == 3u;\n"
+    "        vec3 n = vec3(near_z ? rise.x - rise.w : rise.y - rise.z, RISE_ONE, own < 2u ? rise.x - rise.y : rise.w - rise.z);\n"
+    "        float share = dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, faces[0].w, n.z > 0.0 ? faces[1].y : faces[1].x)) / dot(n, n);\n"
+    "        v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n"
+    "      }\n"
+    "    }\n"
+    "    height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n"
+    "  }\n"
+    "#endif\n"
+    "  uint size = 1u << level;\n"
     /* The quad lies on the side of its voxel, or coarse cell, that its face points to. */
     "  uvec3 corner = uvec3(shape & 15u, shape >> 4 & 15u, shape >> 8 & 15u);\n"
     "  uint side = face & 1u;\n"
@@ -122,10 +182,15 @@ static const char *const TERRAIN_VS =
     "    side ^= 1u;\n"
     "  }\n"
     "#endif\n"
-    "  corner[axis] += side * size;\n"
-    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? size : 0u;\n"
-    "  corner[(axis + 2u) % 3u] += k >= 2u ? size : 0u;\n"
-    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
+    /* Out of the face and along its two edges, then turned to x, y and z by selects: indexing a
+       vector by the axis costs every vertex a division by three and three writes to choose among. */
+    "  uvec3 along = uvec3(side * size, (k == 1u || k == 2u) ? size : 0u, k >= 2u ? size : 0u);\n"
+    "  corner += axis == 0u ? along : axis == 1u ? along.zxy : along.yzx;\n"
+    /* A slope's corner stands its rise above its voxel's floor. The fraction is a power of two, so
+       two chunks that share a corner round it to one point. */
+    "  vec3 place = vec3(corner);\n"
+    "  place.y = height < 0.0 ? place.y : height;\n"
+    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
        climber; a run's top, the one that lies, shares no other face's plane. */
@@ -137,11 +202,11 @@ static const char *const TERRAIN_VS =
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(shape >> (23u + 2u * k) & 3u));\n"
     "  v_block = shape >> 12 & 2047u | level << 16;\n"
     "#ifdef LADDERS\n"
-    "  v_block |= (plain & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) << 21;\n"
+    "  v_block |= (look & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) << 21;\n"
     /* The parity of the voxel's coordinate across the ladder, x's or z's. */
-    "  v_block |= (shape >> ((plain & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n"
+    "  v_block |= (shape >> ((look & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n"
     "#endif\n"
-    "  v_face = face;\n"
+    "  v_block |= interior;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
 
@@ -218,6 +283,23 @@ static const char *const TERRAIN_FS_HEAD =
     "  return !rail && !rung;\n"
     "}\n"
     "#endif\n"
+    /* The bits of `v_face` that hold the facing; an interior's shade lies above them. */
+    "const uint FACE_BITS = 7u;\n"
+    /* A slope's bit of `v_block` that says the triangle is inside its voxel. */
+    "const uint INTERIOR = 1u << 28u;\n"
+    /* How far inside its voxel an interior's point is held to choose what carried light reads, in
+       voxels: past the rounding of a point counted from the eye's chunk, and under the light check's
+       margin, a 1024th. A beam's walk ends at the point unheld, as the sim's and the check's do: moved,
+       it can pass the other side of a corner. */
+    "const float HOLD = 1.0 / 4096.0;\n"
+    /* The point `p`, in voxels, of an interior of `v_block` `block`, held inside the voxel that
+       triangle lies in, which the voxel's parity names: rounding can put a point by a side or a
+       ceiling in the next voxel. */
+    "vec3 held_inside(vec3 p, uint block) {\n"
+    "  vec3 parity = vec3(uvec3(block >> 29, block >> 30, block >> 31) & 1u);\n"
+    "  vec3 low = parity + 2.0 * floor((p - parity + 0.5) * 0.5);\n"
+    "  return clamp(p, low + HOLD, low + 1.0 - HOLD);\n"
+    "}\n"
     /* The steps coarser than every voxel a quad of `v_block` `block` was meshed at. */
     "int coarse_of(uint block) {\n"
     "  return int(block >> 16 & 3u);\n"
@@ -229,15 +311,17 @@ static const char *const TERRAIN_FS_HEAD =
     "  return normal;\n"
     "}\n"
     SKY_GLSL;
-static const char *const TERRAIN_FS =
+/* The fragment stage past the beams' and carried lights' declarations, in two parts joined at init,
+   each within the longest string C promises to take. */
+static const char *const TERRAIN_FS_CARRIED =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
-    "uniform vec4 faces[2];\n"
+    FACES_GLSL
     "uniform vec4 colours[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
-    "  uint axis = v_face >> 1;\n"
+    "  uint axis = (v_face & FACE_BITS) >> 1;\n"
     "  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;\n"
     /* Half a voxel out of the face, and the face's normal. */
     "  vec3 out_of = vec3(0.0);\n"
@@ -255,6 +339,10 @@ static const char *const TERRAIN_FS =
     /* The voxel in front of the face's square the point is in, and how far across the square it is:
        a square of every voxel blends its four corners from the nine voxels in front around it. */
     "  vec3 r = p + out_of;\n"
+    /* An interior is lit from the layer of its own voxel: the square is that voxel's. */
+    "  if ((v_block & INTERIOR) != 0u) {\n"
+    "    r = held_inside(p, v_block);\n"
+    "  }\n"
     "  ivec3 square = ivec3(floor(r));\n"
     "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
@@ -307,7 +395,9 @@ static const char *const TERRAIN_FS =
     "  }\n"
     "  carried_tint(tint, most, curve, run, carried_colour[carried_count.x - 1].rgb);\n"
     "  return brightest;\n"
-    "}\n"
+    "}\n";
+
+static const char *const TERRAIN_FS_MAIN =
     "void main() {\n"
     "#ifdef LADDERS\n"
     "  if (cut(v_seen / VOXEL_METRES + carried_eye.xyz, v_block, v_face)) {\n"
@@ -320,12 +410,23 @@ static const char *const TERRAIN_FS =
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
     "  if (beam_count.x > 0) {\n"
-    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), coarse > 0, curve, tint, most));\n"
+    "    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
+    "    vec3 normal = normal_of(v_face & FACE_BITS);\n"
+    /* An interior's walk ends at the point itself, with no nudge out of a face. */
+    "    if ((v_block & INTERIOR) != 0u) {\n"
+    "      normal = vec3(0.0);\n"
+    "    }\n"
+    "    carried = max(carried, beam_light(p, normal, coarse > 0, curve, tint, most));\n"
     "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
-    "  float face = faces[v_face >> 2][v_face & 3u];\n"
+    "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n"
+    /* An interior's share is the vertex stage's, from its triangle's own normal, in the bits above
+       the facing. */
+    "  if ((v_block & INTERIOR) != 0u) {\n"
+    "    face = uintBitsToFloat(v_face & ~FACE_BITS);\n"
+    "  }\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
     "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
@@ -339,7 +440,7 @@ static const char *const TERRAIN_FS =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, (v_block & INTERIOR) != 0u ? CHECK_SLOPE : coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
@@ -352,16 +453,22 @@ typedef struct TerrainPlacement {
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
 constexpr size_t TERRAIN_SOURCE_CAPACITY = 16384;
 
-/* `source` after the version line and, for the ladders' pipeline, LADDERS' definition, written into
-   `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
-static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
+/* `first`, `second` and `third` as one, written into `out`, `capacity` bytes long. Null, after saying
+   why on stderr, when they do not fit. */
+static const char *joined(char *out, size_t capacity, const char *first, const char *second, const char *third)
 {
-    int written = snprintf(out, capacity, "#version 430\n%s%s", ladders ? "#define LADDERS\n" : "", source);
+    int written = snprintf(out, capacity, "%s%s%s", first, second, third);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
     }
     return out;
+}
+
+/* `source` after the version line and, for the ladders' pipeline, LADDERS' definition (`joined`). */
+static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
+{
+    return joined(out, capacity, "#version 430\n", ladders ? "#define LADDERS\n" : "", source);
 }
 
 /* The pipeline of the pages of ladders' faces when `ladders` is set, else of every other page, and
@@ -374,10 +481,14 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     static char head[TERRAIN_SOURCE_CAPACITY];
     static char fragment[TERRAIN_SOURCE_CAPACITY];
     static char after[TERRAIN_SOURCE_CAPACITY];
-    const char *vertex_source = versioned(vertex, sizeof vertex, TERRAIN_VS, ladders);
+    static char vertex_body[TERRAIN_SOURCE_CAPACITY];
+    const char *vertex_stage = joined(vertex_body, sizeof vertex_body, TERRAIN_VS, TERRAIN_VS_MAIN, "");
+    const char *vertex_source = vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, ladders);
     const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, ladders);
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
-    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
+    static char body[TERRAIN_SOURCE_CAPACITY];
+    const char *stage = joined(body, sizeof body, TERRAIN_FS_CARRIED, TERRAIN_FS_MAIN, "");
+    const char *beamed = stage == nullptr ? nullptr : beams_shader(after, sizeof after, stage);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (vertex_source == nullptr || source == nullptr) {
