@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -9,8 +9,6 @@ success_criteria:
   - Under rtt-100 with slice 1's horde, the time from switching a held item to seeing it is measured with its tail against an immediate-feedback baseline
   - Under the same link, other actors' shown positions are compared, time-aligned, with the server's, with the tail, by refresh class (every tick, and at the maximum age) and by controller (mobs, and other players), against the current easing
   - 'A decision records the verdict: whether prediction widens to held items; for mobs, what a client would predict them from and how what the secret seed drives stays underivable by a client (D-FM5HROUS7T3JWQNK); a verdict for predicting other actors reverses D-ZCXI4AUT53R6AEKI and is accepted by the owner before any unit opens'
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # slice/widen
@@ -34,11 +32,7 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-Hold: the owner's answers on the shelf's told-close/told-close.ask.json: what to try for close zombies, and whether players come first
-
-- Steps 1 to 3 of DESIGN.md's order of work are on main: the tap, the shares with the rule, the window, and the level floor that keeps the horde hunting.
-- Step 4: the six windows ran and all count; the verdict is *none of these is enough* (Evidence, D-RCY6ZJRXVPRCO5TQ). What a next unit tries is asked on the shelf's told-close sheet.
-- Then: the tap and the window stay if the owner opens that unit, as its acceptance, and go otherwise (DESIGN.md, order of work); harvest; close.
+Done. The owner answered the told-close sheet (2026-12-22): close hunters past the 16 are told more often, and players come first; slice/told-close (U-MGERTPVVG3WULZQS) builds it and keeps the tap and the window as its acceptance. Close.
 
 ## Evidence
 The six windows, 2026-12-22, on the reference machine at d1b8b31f (`mise run deploy U-3LFXWC5FJVN3TQGN world --ignored --exact widen::windows`, others 0.0 % of the CPU, 518 s): every window counts, 48.00 of 48 hunting, no frame left out, 233 switches. The shares of misplaced close pursuers, window 1, 2 and 3, against at most 5 %:
@@ -102,14 +96,14 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 -->
 - [x] decision (D-RCY6ZJRXVPRCO5TQ): the verdict, by the rule in DESIGN.md, for zombies and for held items; with what a client may predict from
 - [x] decision (D-RCY6ZJRXVPRCO5TQ): an item in the own hand changes when the server confirms it, not at the key, whatever the measured wait (the owner's answer to question 3, 2026-12-22, against the recommendation: a switch the server has not confirmed is never shown)
-- [ ] learning: a player's act that arrives in time meets the zombies as the last tick run before its own left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
-- [ ] learning: the actor table steps every body by its velocity after the easing, so a replay of what a client shows must take that step too (1.8 m off without it, exact with it), and easing alone would trail a walking body
-- [ ] learning, if the measured runs agree: easing toward a goal that jumps with each word costs more than carrying the goal to the judged tick wins; a prediction needs an easing of its own
-- [ ] backlog, by the owner's answer on the told-close sheet: a close hunter with 16 others nearer is told only once in 15 ticks. Content can raise the number told every tick to 20 at 256 actors and no further; a shorter turn for the close ones needs new code in the told wire (the nearest hunters are told first already)
-- [ ] backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash
-- [ ] backlog: no client draws the item in anyone's hand though the core fills it for every figure, and the own figure's is never set (`Remotes::tell` returns before it)
-- [ ] perf: nothing the game runs changes; one named run of about eight minutes, once, on demand, none in the suite, no budget moved
-- [ ] learning: a test whose players walk by the clock needs a laid floor (support::level): the world is nowhere level for the length of a leg, so they drop off ledges the zombies will not follow over, and the hunt ends without a word
-- [ ] backlog: a player shakes a horde off by dropping from a ledge of about 11 m, since zombies look for no way down to a player they no longer see; whether that is wanted is a question of play
-- [ ] backlog: the other horde scenarios on the spawn's own ground may lose hunters over ledges the same way; not looked at
-- [ ] backlog, if the measured runs agree: in a fight the other player is told in turn for over 90 % of the frames, even with 20 told every tick, and so is shown far worse than the zombies that are judged (about 71 % of the frames misplaced, on a loaded host)
+- [x] (L-AWEXNPOWDOQKLOSA) learning: a player's act that arrives in time meets the zombies as the last tick run before its own left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
+- [x] (L-KMP27S4MQWK2VSNJ) learning: the actor table steps every body by its velocity after the easing, so a replay of what a client shows must take that step too (1.8 m off without it, exact with it), and easing alone would trail a walking body
+- [x] (dropped: the runs do not bear it out; eased, the last velocity did no better or worse than today, D-RCY6ZJRXVPRCO5TQ has the figures) learning, if the measured runs agree: easing toward a goal that jumps with each word costs more than carrying the goal to the judged tick wins; a prediction needs an easing of its own
+- [x] (U-MGERTPVVG3WULZQS) backlog, by the owner's answer on the told-close sheet: a close hunter with 16 others nearer is told only once in 15 ticks. Content can raise the number told every tick to 20 at 256 actors and no further; a shorter turn for the close ones needs new code in the told wire (the nearest hunters are told first already)
+- [x] (B-WGPKSIYRUQSFUJPQ) backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash
+- [x] (B-BLOWM6AZTXSFK7GA) backlog: no client draws the item in anyone's hand though the core fills it for every figure, and the own figure's is never set (`Remotes::tell` returns before it)
+- [x] (nothing to record) perf: nothing the game runs changes; one named run of about eight minutes, once, on demand, none in the suite, no budget moved
+- [x] (L-JGIJVGUBG2RLYOOI) learning: a test whose players walk by the clock needs a laid floor (support::level): the world is nowhere level for the length of a leg, so they drop off ledges the zombies will not follow over, and the hunt ends without a word
+- [x] (B-GNWFU3SBMLWOIJMU) backlog: a player shakes a horde off by dropping from a ledge of about 11 m, since zombies look for no way down to a player they no longer see; whether that is wanted is a question of play
+- [x] (B-GNWFU3SBMLWOIJMU) backlog: the other horde scenarios on the spawn's own ground may lose hunters over ledges the same way; not looked at
+- [x] (U-MGERTPVVG3WULZQS) backlog, if the measured runs agree: in a fight the other player is told in turn for over 90 % of the frames, even with 20 told every tick, and so is shown far worse than the zombies that are judged (about 71 % of the frames misplaced, on a loaded host)
