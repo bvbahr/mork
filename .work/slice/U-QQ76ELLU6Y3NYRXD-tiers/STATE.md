@@ -22,9 +22,10 @@ In: where the server's tick goes with a horde near players, attributed first; th
 Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), bashing (survival-loop), what a client draws.
 
 ## Context & constraints
-- The tick is over its 8 ms already with 32 hunters, and 128 cost about the same: what leads it is work done again for every player that moved, light, goal lookups and routes, and not the horde's count (DESIGN.md, Where the tick goes). So the plan cuts those first, and the tiers follow for the mobs that stand frozen.
+- The tick is over its 8 ms already with 32 hunters, and 128 cost about the same: what leads it is work done again for every player that moved, light, goal lookups and routes, and not the horde's count (DESIGN.md, Where the tick goes). So the plan cuts those first.
+- The reduced tier waits for a design of its own (DESIGN.md, 7): what moves a whole body safely over ground that is not held has no measured price, and the cheap move the prototypes priced can pass through walls.
 - A step stays deterministic and the same for every actor (D-276Z5EFVMZJ73CIW, D-PEN2IMC2LDAPWBO2); pools are sized at freeze (D-PSG42SGCEEZ762OS).
-- The sim's blocks and its column tops are held only for the chunks and columns within 16 m of players (`server/src/residency.rs#column_tops` gives none for a column that is not held). Beyond them the reduced tier reads the world itself, seed and edits, a column at a time, which holds nothing; what it reads there proves no body's width, so promotion checks it.
+- The sim's blocks and its column tops are held only for the chunks and columns within 16 m of players (`server/src/residency.rs#column_tops` gives none for a column that is not held).
 - Regions carried from flow have two open findings to resolve before they start (horde PLAN.md, section 5). No figure of this slice needs regions; whether they stay is asked of the owner.
 - Raw CPU of two phases does not compare their work: the sim thread's clock moves by a factor of four with its load (DESIGN.md, How it was measured).
 
@@ -32,19 +33,76 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-An independent review of DESIGN.md and PLAN.md, then the owner's four answers. Steps 1 to 4 wait on none of them and can start after the review. The answers wanted:
-- whether regions move out of this slice, which would change criterion 3's wording (recommended: they do);
-- the route budget: `GRAPH_UNIT` 16 and `nav_work_per_tick` 4,000 (recommended), before step 5;
-- the reduced tier's ground read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended), before step 7;
-- 504 mobs all close to players, 9.2 ms, held as headroom and not as a gate (recommended), before step 9.
+One verification of the review's fixes, then the owner's answers. Steps 1, 2, 3 and 6 wait on none of them. The answers wanted:
+- **Regions** move out of this slice, with both of flow's open findings, which changes criterion 3's wording (recommended). Before step 9 closes.
+- **The route budget**: `GRAPH_UNIT` 16, and `nav_work_per_tick` 4,000 as a candidate and not a result (recommended). It stands only if hunters on fresh ground get routes no later than today and the burst's gate holds at it; if it does not, it comes back to the owner rather than being lowered. Before step 5.
+- **The reduced tier's ground** is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
+- **504 mobs all close to players** are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, where L512's mobs are meant to stand and for how long: spread within 48 m of each site as its row was read here, or as four close groups, which its bounds also allow. Before step 9.
+
+One trade to accept or refuse, before step 4: with looks every fourth tick, whether a glimpse shorter than four ticks is noticed depends on the player's id (DESIGN.md, 4).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-None of the criteria is met yet; no product code is written. What the design rests on, all of it from prototypes that are not kept:
-- Attribution and prices: reference-machine runs `953e0b80c1`, `96d7ed2892`, `d556b092a9`, `e1b1d40a6d` and `e95e7e8a2f`, each exit 0 with the machine otherwise idle. Figures and the outcome of every claim are in DESIGN.md, three of them disproved.
-- Routes on fresh ground: counts by tick on the build host, a fresh server for each variant; no time was judged there.
-- Exactness, by module tests of the prototypes: a field over columns built as it asks equals the field over whole graphs for ten goals, at 7 to 88 % of the units; a graph mended over 400 random edits equals the graph built whole, 204 of them changing it.
-- Not measured: R256's downlink, and P256 with its burst at 4,000 units.
+None of the criteria is met yet; no product code is written. What the design rests on comes from prototypes that are not kept.
+
+**The runs**, each exit 0 on the reference machine, otherwise idle. Phases are named by their run's letter: `a`, `b` are `953e0b80c1` (today's tick by stage), `c` is `96d7ed2892` (each cut alone), `d` is `d556b092a9` and `f` is `e1b1d40a6d` (the cuts together), `g` is `e95e7e8a2f` (graphs by the column, and the burst taken apart).
+
+**The conventions.** p99 is the 990th of 1,000 ticks ascending (`core/src/metrics.rs`), raw CPU; the idle clock is a value times 298 us over the mean of the tick's two spins; the slowest ticks are the 11 at or over the idle-clock p99. A phase has 1,000 ticks, `d.p256.walled`, `b.p256.walled` and `f.p256.dug.most` 1,011. Stages were timed by the wall clock. It agrees with the CPU to the hundredth, to 7 % in the burst's phases, but reads 1.3 to 1.8 times it in the three phases above and `c.p256.walled.all`, where the harness's threads preempt the sim; no stage is cited from those.
+
+**Sources of DESIGN.md's figures** beside its tables:
+
+| Figure | From |
+|---|---|
+| 16 ms with 32 hunters or 128 | raw p99, 15.8 `c.32.jump`, 16.7 `a.128.jump` |
+| Standing 4.8; one moving player 12.4 | raw p99, `a.128.stand`, `a.128.one` |
+| Walking floods 77 % as often | mean floods a tick, 4.26 `a.128.walk` over 5.52 `a.128.jump` |
+| Nine fields; 95 % of steps without a heading | fields finished; lost over asked, `g.p256.none` |
+| The clock's factor of four | median spin 297 us `a.128.stand`, 139 `a.128.jump`; least 68, `b.p256.walled` |
+| A lit player 1.45 and 0.31 ms | the three light columns over floods, `a.128.jump`, `g.r128.whole.u04` |
+| Graph unit 106 ns, field unit 455 | builds over units, `a.128.jump`: 236 ticks all graphs, 649 with none |
+| 4,000 units cost 2.6 to 2.9 ms | builds' own p99, `g.r128.whole.u04`, `g.p256.whole.u04` |
+| Graphs eat 94 to 98 % | graph units over units, `d.p256`, `b.p256.jump` |
+| Mended graphs 68 and 92 % | the same, `f.p256.most`, `f.p256.dug.most` |
+| Looking every tick adds 2.5 ms | R128: 5.5 lit at 0.31 for 1.9, sensing at `a.128.jump`'s cost a mob for `g.r128.whole.u04`'s |
+| The kept hash saves 43 us an edit | the store's part of an edit, 45.2 `f.p256.burst.all`, 2.2 `f.p256.burst.most` |
+| The chunk at hand saves 12 % | sensing and stepping, 1.30 ms `g.r128.most.u04`, 1.15 `g.r128.whole.u04` |
+| A reduced turn 1.8 us, 53 a tick | the reduced stage over turns, `d.504far`, 422 mobs outside the full tier |
+| Asking threads take 3 ms | raw p99, 9.0 `g.p256.knock.u03`, 6.0 `g.p256.whole.u03` |
+| Edits are not free | `g.p256.script.u03`: 60 of its 75 ticks with edits over 8 ms at the idle clock |
+| Routes end 1.3 to 2.0 m off; 2.6, 2.7 | mean distance to the place wanted, the prototypes' phases of `g`; `d.254one`, `d.504far` |
+| 15.5, 13.5 and 14.3 m | derived: 16 m of held chunks less 0.35 + 3.0/30; less 0.65 (jump's apex) + 1.8; less 50/30 |
+| Seven ticks for the far row | derived: 25 chunks and 5 columns at 6 a tick, 2 ticks to arrive |
+
+**Every claim committed before its run**, by what would have disproved it (`git log` of DESIGN.md holds the originals):
+
+| Claim | Disproved by | Result | Outcome |
+|---|---|---|---|
+| *Before run 1.* World light leads | standing within 1 ms, or under 1 ms in the slowest ticks | 4.8 against 16.7 raw; 10.9 ms | holds |
+| Goal lookups | no growth with pursuers, or under 1 ms at 126 | 31 a tick for 32 mobs, 115 for 128; 8.7 ms | holds |
+| Builds | under 1 ms, or time that does not follow units | 6.0 ms; it follows them, at two prices | holds |
+| Sensing beside the light | 504 times its cost a mob under 1 ms | 8.2 ms; 2.2 already at 128 | holds |
+| Moving | the same | 2.8 ms | holds |
+| Telling | under 1 ms with 120 mobs and eight clients | 0.56 ms, `d.r128.none` | **disproved** |
+| Holding ground voids lights and goals | no more floods and lookups in ticks whose revision changed | 8.0 floods against 5.5, 117 lookups against 115, in 18 such ticks | holds for the light, hardly for the goals |
+| The peaks fall together | one stage alone over budget, the others at or under their medians | light, goals and builds over their medians in all 11 | holds |
+| The pacing is the harness's cost | walking floods more than half as often as jumping | 77 % | **disproved** |
+| The clock moves | the spin within a tenth | a factor of four | holds |
+| *Before run 3.* The cuts fit together at the idle clock | R128, P256 or L512 within 48 m over 8 ms there | 5.6, 7.1 and 5.8; with edits in every tick 14.6, all 4,000 units on graphs, no field finished (`d.p256.walled`) | **disproved** |
+| A look every fourth tick lights a quarter | over two floods a tick with eight players | never over two in any phase of runs 3 to 5, by seat; by id two can share a phase | holds as run |
+| Goals are found again for a near change alone | over eight lookups a tick while edits go on | 5.9 on average, but up to 15, and over eight in 131 of 1,011 ticks (`d.p256.walled`) | **disproved** as a bound |
+| The reduced tier is cheap with no table | over 1 ms for 480 mobs' turns | 0.09 ms a tick, 53 turns of 422 mobs, for centres alone; 480 in one tick would be 0.86 | holds for that move, which is not the design's |
+| Fewer units still lead to the prey | routes on average over 2.5 m from the place wanted | 2.66 `d.504far`, 2.60 `d.254one`; 1.65 to 2.13 in the run's other pacing phases at 4,000 | **disproved** |
+| *Before run 4.* A kept hash lets the desk's edits fit | 48 edits over 1 ms, or P256 with its burst over 8 at the idle clock | 1.1 ms (wall) in ticks of 40 or more; 12.2, and 14.8 without it | **disproved** |
+| Mended graphs leave the budget to routes | graphs over half of the units, or no field in a second | 68 %, 92 % with an edit a tick; 123 and 38 fields finished | **disproved** |
+| A field that stops makes 4,000 enough | R128: more steps without a route than at 12,000 | 66 % `f.r128.most.u04`, 77 % `f.r128.none` | holds, with builds that went on |
+| *Before run 5.* The burst's slow ticks are the harness's | scripted edits still over 8 ms, or idle askers within 1 ms of none | 6.1 raw but 10.2 at the idle clock; askers 9.0 against 6.0 | undecided: threads cost 3 ms, and edits are not free |
+| The chunk at hand saves a fifth | less than a fifth | 12 % | **disproved** |
+| Graphs by the column at 3,000 units are enough | more steps without a route than at 12,000, in the pursuit or R128; or graphs over half | 55 against 95 %, 58 against 77; graphs 0 | holds only on ground an earlier phase had built, with builds that went on |
+| *After run 5.* The same on fresh ground | the first route, or half of the hunters with one, over a second later than today | counted on the build host, the counts not kept | unknown; step 3 counts it anew |
+
+**By a module test of the prototypes**, whose log was not kept: a field over columns built as it asks equals the field over whole graphs. Step 5 proves it again in the product.
+
+**Not known:** what stopping early gives with builds that restart; routes on fresh ground at any budget; the burst, L512 and 504 close with the last cuts at 4,000 units; which stage leads a pursuit edited in every tick; the price of a reduced turn that clears a whole body; R256's downlink.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,14 +112,15 @@ None of the criteria is met yet; no product code is written. What the design res
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] learning: two phases' CPU times do not compare on the reference machine, since a mostly idle thread runs at a quarter of its loaded clock; time a fixed spin beside them. It explains why 32 and 128 hunters both read 16 ms.
-- [ ] learning: a graph step was priced four times over a field's unit, so a budget in units bounded no time; and graphs starve the routes wherever ground is new or edited, which shows as hunters that steer straight for 14 s.
-- [ ] learning: a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; judge a burst with few asking threads.
+- [ ] learning: a graph step was priced four times over a field's unit, so a budget in units bounded no time; and graphs starve the routes in a pursuit, 98 % of the units and nine fields in 1,000 ticks.
+- [ ] learning: a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; and a stage timed by the wall clock reads up to 1.8 times its CPU while those threads preempt the sim.
 - [ ] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
-- [ ] decision: light is flooded only as far as the seen threshold reaches (with step 2).
-- [ ] decision: mobs look by the player's seat, every fourth tick; amends D-4OTYUR435IV4DNRU, whose table is keyed by actor (with step 4).
-- [ ] decision: a graph is built by the column where a field asks, and a field stops at its followers (with steps 3 and 5).
-- [ ] decision: the full tier is where a step's chunks are held, and the reduced tier reads the world itself; refines D-JVZKFAZKHJMQBQBJ (with steps 6 and 7).
-- [ ] decision: a chunk's hash is a sum an edit carries along (with step 8).
-- [ ] backlog: B-IZCKTFB64LTVZQRD and B-YHZKS4NJBEIHOW4T are answered by steps 1 to 5; drop them when those merge.
+- [ ] learning: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
+- [ ] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
+- [ ] decision: a field stops at its followers and answers only below the cost it stopped at (with step 3).
+- [ ] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU (with step 4).
+- [ ] decision: a graph is built by the column where a field asks (with step 5).
+- [ ] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held; refines D-JVZKFAZKHJMQBQBJ (with step 6).
+- [ ] backlog: B-YHZKS4NJBEIHOW4T is answered by steps 2 and 4, and B-IZCKTFB64LTVZQRD closes as PLAN.md, Verification says; drop each when that has merged.
 - [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out.
-- [ ] perf: done, the tick attributed and every cut priced on the reference machine: R128 concentrated 16.2 to 17.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.3, L512 16.8 and 5.9. Not done, any of it in the product. Gaps: R256's downlink and P256's burst at 4,000 units are unmeasured, and 504 mobs all close to players take 9.2 ms.
+- [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
