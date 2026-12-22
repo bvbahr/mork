@@ -32,7 +32,8 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- Steps 1 to 3 of DESIGN.md's order of work are built on task/widen-measure: the tap, the shares with the rule, the window. The code review found four mediums; the coder has the one fix round, and one verification of the fixes follows.
+- Steps 1 to 3 of DESIGN.md's order of work are built on task/widen-measure: the tap, the shares with the rule, the window. Reviewed and fixed but for one hole in the held items' count, which narrowed their rule instead; merges when its gates pass.
+- Before step 4: find why two of the three windows tried held too few hunters (37 and 22 on average, where 40 count), and repair the set-up. Nothing in it keeps 40 hunting: placement checks height and not sight, zombies give up after five seconds, and the players walk their route whether or not they are where it wants them. Lines 4 to 6 stay unknown otherwise.
 - The four questions are with the owner: slow-link-bodies/slow-link-bodies.ask.json on the shelf. All four are answered before the runs (step 4): 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
 
 ## Evidence
