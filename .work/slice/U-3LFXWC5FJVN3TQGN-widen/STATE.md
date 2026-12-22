@@ -32,12 +32,24 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- The independent review of DESIGN.md: the bounds, the rule's order, and the line "tell it more often", which was added after the throwaway look.
-- The three questions at DESIGN.md's end go to the owner. None holds the measurement up; question 1 sets the bound its figures are judged by, so it is answered before the runs.
+- The reviewer checks the fixes to DESIGN.md (its ten findings, one fix round).
+- The four questions at DESIGN.md's end go to the owner. They hold no code up, but all four are answered before the runs: 1 and 4 set what is judged, 2 the order of the candidates, 3 what a late answer leads to.
 - Then the order of work in DESIGN.md, from the tap on. No code is written yet.
 
 ## Evidence
-A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 25 on 16 processors, in a build that is not a release's, from 1b0ef209 with a crude tap. It shaped the design and proves nothing. Two runs of 60 s with different link seeds, two players in regular legs of 1.5 s, 48 zombies, rtt-100, bodies within 12 m; the first figure is run 1's.
+What telling more zombies every tick takes, 2026-12-22, from the server's own packer (`Budget::derive` and `Budget::layout` at 931b0dd4, in a test that was not kept). Bytes are a tick's fullest, envelopes included; kbit/s are a tick's mean, with the 303 bytes of the other datagrams a player who stands is sent.
+
+| told every tick, bytes a tick allowed | 49 others | 127 others | 255 others | slots without dropping anyone |
+|---|---|---|---|---|
+| 16, 1536 (today) | 836 B, 266 | 1016 B, 311 | 1366 B, 400 | 313 |
+| 18, 1536 | 908 B, 283 | 1088 B, 328 | 1438 B, 416 | 285 |
+| 20, 1536 | 944 B, 299 | 1160 B, 344 | 1510 B, 432 | 257 |
+| 21, 1536 | 980 B, 307 | 1196 B, 352 | 1546 B, over | 243 |
+| 29, 1840 | 1330 B, 386 | 1510 B, 431 | 1834 B, 505 | 257 |
+| 16, and every other each 5 ticks | 980 B, 304 | 1618 B, 454 | 2580 B, 690 | no such value exists |
+| 16, and every other each 3 ticks | 1124 B, 342 | 2122 B, 582 | 3794 B, 980 | no such value exists |
+
+A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 25 on 16 processors, in a build that is not a release's, from 1b0ef209 with a crude tap. It shaped the design and proves nothing. Two runs of 60 s with different link seeds, two players in regular legs of 1.5 s, 48 zombies, rtt-100, bodies within 12 m; the first figure is run 1's. The class was guessed from the spacing of a zombie's words, which misses changes of class.
 
 | misplaced frames of zombies, by candidate | told every tick | told in turn, under 14 ticks silent | told in turn, 14 or more |
 |---|---|---|---|
@@ -47,15 +59,12 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 | last velocity to the judged time, eased | 7.8 %, 8.8 % | 58 %, 62 % | 74 %, 78 % |
 | the same, not eased | 2.9 %, 3.2 % | 45 %, 49 % | 73 %, 78 % |
 | steered at its prey, eased, no walls | 7.4 %, 8.2 % | 54 %, 58 % | 72 %, 75 % |
-| today's rule, told every 5 ticks (run 2 only) | | 23 % | 20 % |
-| today's rule, told every 3 ticks (run 2 only) | | 11 % | 9 % |
 
-- The parts at the 95th percentile, run 2: told every tick, easing 0.09 m, silence 0.05 m, link 0.29 m; told in turn, easing 0.41 m, silence 0.77 m, link 0.30 m. For a zombie told in turn the silence is the harm, not the link.
-- Of the frames of zombies within 3 m of the player, 23 % were of zombies told in turn, and 66 % of those were misplaced (run 2).
-- Telling the 33 others every 3 ticks instead of every 15 is, by arithmetic, 8.8 records of 36 bytes more a tick, some 76 kbit/s a client, inside the told wire's 1536 bytes a tick.
+- For a zombie told in turn the silence between words is the harm, not the link: at the 95th percentile of run 2, 0.77 m came from what it did since its last word, 0.41 m from the easing and 0.30 m from the link.
+- Of the frames of zombies within 3 m of the player, 23 % were of zombies told in turn, and 66 % of those were misplaced; of the others 5.5 %, so about 1 in 5 of all (run 2).
 - A switch: 150 of 150 answered with the item asked in both runs; key to the server's word 150 ms at the median in both, 267 and 251 ms at the 95th percentile; the next frame came 17 ms after the key.
-- Checks: 263,000 words equal the tap's state of their tick, none off; today's rule replayed lands within 32 mm of the shown place at the 95th percentile; a tick was heard 18 and 17 ms late at the 95th percentile, a frame being 17; no tick was skipped.
-- Not looked at: the step over the held blocks, falls, zombies in blocks, along and across the motion, and telling more often together with a faster blend.
+- Checks: 263,000 words equal the tap's state of their tick, none off; no tick was skipped. Today's rule replayed gave shares about 0.2 percentage points above what the clients showed, because it worked out a word's age in another way: a replay has to repeat the client's own operations.
+- Not looked at: the step over the held blocks, and a server that really tells more zombies every tick.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -64,13 +73,11 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the verdict, by the rule in DESIGN.md, for zombies told every tick, zombies told in turn, and held items; with what a client may predict from
-- [ ] decision: an item in the own hand changes at the key when it is first drawn, as the own strike does (the owner's question 3)
-- [ ] learning: a player's act stamped for tick `p` meets the zombies as tick `p - 1` left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
-- [ ] learning: a tick is heard up to a frame late by the frame alone, so a bound on a client's lateness starts at one frame
+- [ ] decision: the verdict, by the rule in DESIGN.md, for zombies and for held items; with what a client may predict from
+- [ ] decision: an item in the own hand changes at the key when it is first drawn, as the own strike does, and goes back when the server says otherwise (the owner's question 3)
+- [ ] learning: a player's act that arrives in time meets the zombies as the last tick run before its own left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
 - [ ] learning, if the measured runs agree: easing toward a goal that jumps with each word costs more than carrying the goal to the judged tick wins; a prediction needs an easing of its own
-- [ ] backlog, if the measured runs agree: zombies told in turn are misplaced in about half the frames, some of them within 3 m of the player: the ranking asks whom a zombie hunts and whether it is in front before how near it is
-- [ ] backlog: a body told in turn is carried on for 250 ms, and its words are 500 ms apart
-- [ ] backlog: a zombie's random stream comes from the secret seed by steps that can be run backwards, and a client can watch what it drives (the bearing and length of a wander's leg, its pause); by the code the seed could be worked out from enough of it, which nobody has tried. Seed the stream through a one-way hash
+- [ ] backlog, if the measured runs agree: a close zombie that hunts the player may still be told only once in 15 ticks. Content can raise the number told every tick to 20 at 256 actors and no further; telling the nearest first, or the close ones in a shorter turn, needs new code in the told wire
+- [ ] backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash
 - [ ] backlog: no client draws the item in anyone's hand though the core fills it for every figure, and the own figure's is never set (`Remotes::tell` returns before it)
-- [ ] perf: nothing the game runs changes; one named run of about five minutes on demand, none in the suite, no budget moved
+- [ ] perf: nothing the game runs changes; one named run of about eleven minutes, once, on demand, none in the suite, no budget moved
