@@ -10,6 +10,7 @@ use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit};
+use mork_core::world::perception::sight_reach;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -192,8 +193,9 @@ impl Block {
         let shared = Arc::new(Shared::new(options, payload, spawns));
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
+        let reach = sight_reach(&options.day, options.sight_table.seen_from_level());
         let mut sim =
-            Sim::new(content, &options.blocks, options.worldgen, options.spawn_kit, store, navigation.as_ref());
+            Sim::new(content, &options.blocks, options.worldgen, options.spawn_kit, store, navigation.as_ref(), reach);
         if let Some(image) = saved {
             sim.restore(&shared, image)?;
         } else {

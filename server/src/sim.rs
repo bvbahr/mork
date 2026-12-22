@@ -522,6 +522,7 @@ impl Sim {
         spawn_kit: SpawnKit,
         store: ChunkStore,
         navigation: Option<&Plan>,
+        sight_reach_voxels: usize,
     ) -> Self {
         let most = Follows::of(content);
         let input_room = input_room(content);
@@ -540,7 +541,7 @@ impl Sim {
             mobs: Mobs::new(content.capacity.actors as usize, content.capacity.mob_room()),
             light_cache: LightCache::new(content.capacity.actors as usize),
             verdicts: Verdicts::new(content.capacity.actors as usize),
-            perception: PerceptionScratch::new(content.capacity.actors as usize),
+            perception: PerceptionScratch::new(content.capacity.actors as usize, sight_reach_voxels),
             noises: Noises::new(content.capacity.players as usize),
             #[cfg(test)]
             tape: SenseTape::default(),

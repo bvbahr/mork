@@ -3,7 +3,8 @@ use crate::content::ConeContent;
 use crate::content::tests_support::{test_block, test_shared};
 use crate::world::block::AIR;
 use crate::world::coords::{AREA, MAX_Y};
-use crate::world::light::NO_TOP;
+use crate::world::day::Phase;
+use crate::world::light::{ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, NO_TOP, box_chunk_offset};
 
 const OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
 const PITCH_DARK: SkyLevels = SkyLevels { level: 0, floor: 0 };
@@ -815,4 +816,329 @@ fn a_record_lit_again_for_a_smaller_body_equals_a_fresh_record() {
     let mut fresh = BodyLight::empty(small);
     light_of(&mut fresh, small);
     assert!(reused == fresh, "nothing of the larger body's world light stays behind");
+}
+
+/// The sight reach under a day whose two phases have these sky floors.
+fn reach_under_floors(floors: [u8; 2], seen_from: u8) -> usize {
+    let phase =
+        |at_ms, sky_floor| Phase { at_ms, sky_level: MAX_LIGHT, sky_floor, sky_colour: [0; 3], light_colour: [255; 3] };
+    sight_reach(&Day::new(1, 0, &[phase(0, floors[0]), phase(43_200_000, floors[1])]), seen_from)
+}
+
+fn mix(seed: u32, x: i32, y: i32, z: i32) -> u32 {
+    let h = seed.wrapping_mul(0x27d4_eb2f)
+        ^ (x as u32).wrapping_mul(0x9e37_79b1)
+        ^ (y as u32).wrapping_mul(0x85eb_ca77)
+        ^ (z as u32).wrapping_mul(0xc2b2_ae3d);
+    let h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+    h ^ h >> 12
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Land {
+    Open,
+    Rooms,
+    Tunnels,
+}
+
+/// Generated ground about the chunk at the origin's corner: column tops and the blocks under them,
+/// with lamps here and there.
+#[derive(Clone, Copy, Debug)]
+struct Ground {
+    land: Land,
+    seed: u32,
+    stone: MorkBlockId,
+    glass: MorkBlockId,
+    lamp: MorkBlockId,
+}
+
+impl Ground {
+    fn new(land: Land, seed: u32) -> Self {
+        Self { land, seed, stone: test_block("stone"), glass: test_block("glass"), lamp: test_block("lamp") }
+    }
+
+    fn top(&self, x: i32, z: i32) -> i32 {
+        let h = mix(self.seed, x, 0, z);
+        match self.land {
+            Land::Open if h.is_multiple_of(19) => 22 + (h >> 8) as i32 % 9,
+            Land::Open => 17 + (h >> 8) as i32 % 3,
+            // A roof with a few shafts down to the floor.
+            Land::Rooms if h.is_multiple_of(151) => 17,
+            Land::Rooms => 30,
+            Land::Tunnels if x.rem_euclid(17) == self.seed as i32 % 17 && z.rem_euclid(3) == 0 => 17,
+            Land::Tunnels => 34,
+        }
+    }
+
+    fn block(&self, v: VoxelPos) -> MorkBlockId {
+        let top = self.top(v.x, v.z);
+        let h = mix(self.seed, v.x, v.y, v.z);
+        if v.y > top {
+            return if h.is_multiple_of(911) { self.lamp } else { AIR };
+        }
+        if v.y == top {
+            return self.stone;
+        }
+        let open = v.y > 17
+            && match self.land {
+                Land::Open => false,
+                // Walls every seven voxels, holed.
+                Land::Rooms => (v.x.rem_euclid(7) != 0 && v.z.rem_euclid(7) != 0) || h.is_multiple_of(4),
+                // Corridors two voxels high and one wide along either axis.
+                Land::Tunnels => (20..22).contains(&v.y) && (v.z.rem_euclid(6) == 0 || v.x.rem_euclid(11) == 0),
+            };
+        if !open {
+            self.stone
+        } else if h.is_multiple_of(307) {
+            self.lamp
+        } else if h.is_multiple_of(41) {
+            self.glass
+        } else {
+            AIR
+        }
+    }
+
+    fn column_tops(&self, column: ColumnPos) -> ColumnTops {
+        std::array::from_fn(|c| {
+            let (x, z) = column.voxel_column(c);
+            self.top(x, z)
+        })
+    }
+
+    /// The light of `body` as `reach` floods it.
+    fn lit(&self, reach: usize, body: Body, sky: SkyLevels, points: &[(VoxelPos, u8)]) -> BodyLight {
+        let table = test_shared().table();
+        let mut actor_box = ActorBox::new();
+        actor_box.set_reach(reach);
+        let mut light = BodyLight::empty(body);
+        assert!(light.compute(
+            &mut actor_box,
+            body,
+            &table,
+            sky,
+            points,
+            &[],
+            |column, tops| {
+                *tops = self.column_tops(column);
+                true
+            },
+            |chunk| Some(move |i| self.block(chunk.voxel(i))),
+            |v| table.opaque(self.block(v)),
+        ));
+        light
+    }
+
+    /// The light of `body` by the flood of its whole box, begun as a light job begins one.
+    fn lit_whole(&self, body: Body, sky: SkyLevels, points: &[(VoxelPos, u8)]) -> BodyLight {
+        let table = test_shared().table();
+        let first = body.box_origin().chunk();
+        let tops: [ColumnTops; ACTOR_BOX_COLUMNS] = std::array::from_fn(|c| {
+            let (dx, dz) = (c % ACTOR_BOX_CHUNKS_A_SIDE, c / ACTOR_BOX_CHUNKS_A_SIDE);
+            self.column_tops(ColumnPos::new(first.x + dx as i32, first.z + dz as i32))
+        });
+        let mut actor_box = ActorBox::new();
+        actor_box.begin(body, std::array::from_fn(|c| &tops[c]));
+        for n in 0..ACTOR_BOX_CHUNKS {
+            let [dx, dy, dz] = box_chunk_offset(n);
+            let chunk = ChunkPos::new(first.x + dx as i32, first.y + dy as i32, first.z + dz as i32);
+            actor_box.lay(n, |i| self.block(chunk.voxel(i)), &table);
+        }
+        let mut light = BodyLight::empty(body);
+        actor_box.flood_world(&table, body);
+        for_each_voxel(body, |v| light.set(v, perceived(actor_box.voxel_light(v), sky)));
+        actor_box.flood_carried(points);
+        for_each_voxel(body, |v| light.set(v, light.level(v).max(block(actor_box.voxel_light(v)))));
+        light
+    }
+}
+
+fn for_each_voxel(body: Body, mut f: impl FnMut(VoxelPos)) {
+    for y in body.low.y..=body.high.y {
+        for z in body.low.z..=body.high.z {
+            for x in body.low.x..=body.high.x {
+                f(VoxelPos::new(x, y, z));
+            }
+        }
+    }
+}
+
+#[test]
+fn every_voxel_mobs_can_see_is_lit_by_the_short_flood_as_by_the_whole_box() {
+    let skies =
+        [(MAX_LIGHT, 0), (MAX_LIGHT, 1), (4, 2), (9, 3), (0, 0)].map(|(level, floor)| SkyLevels { level, floor });
+    // Voxels read at exactly the threshold, and below it lower than in the whole box.
+    let (mut at_threshold, mut lower) = (0, 0);
+    for land in [Land::Open, Land::Rooms, Land::Tunnels] {
+        for seed in 1..=6u32 {
+            let ground = Ground::new(land, seed);
+            let at = |k: u32, span: u32| (mix(seed, k as i32, 7, 7) % span) as i32;
+            let low = VoxelPos::new(at(1, 16), 19 + at(2, 3), at(3, 16));
+            let body = Body { low, high: VoxelPos::new(low.x + at(4, 3), low.y + at(5, 4), low.z + at(6, 3)) };
+            let points: Vec<_> = (0..seed % 4)
+                .map(|k| {
+                    let near = |j| at(10 + 4 * k + j, 33) - 16;
+                    let eye = VoxelPos::new(low.x + near(0), 20 + at(10 + 4 * k + 1, 2), low.z + near(2));
+                    (eye, 1 + at(10 + 4 * k + 3, u32::from(MAX_LIGHT)) as u8)
+                })
+                .collect();
+            for sky in skies {
+                let whole = ground.lit_whole(body, sky, &points);
+                for seen_from in (sky.floor + 1)..=MAX_LIGHT {
+                    let reach = reach_under_floors([sky.floor, sky.floor], seen_from);
+                    let short = ground.lit(reach, body, sky, &points);
+                    for_each_voxel(body, |v| {
+                        let (short, whole) = (short.level(v), whole.level(v));
+                        if short.max(whole) >= seen_from {
+                            assert_eq!(short, whole, "{land:?} {seed}: {v:?} under {sky:?}, seen from {seen_from}");
+                        }
+                        at_threshold += usize::from(whole == seen_from);
+                        lower += usize::from(short < whole);
+                    });
+                }
+            }
+        }
+    }
+    assert!(at_threshold > 0 && lower > 0, "the ground tells nothing apart: {at_threshold} {lower}");
+}
+
+#[test]
+fn light_from_the_last_step_of_the_reach_is_seen() {
+    let ground = Ground { land: Land::Open, seed: 0, stone: AIR, glass: AIR, lamp: AIR };
+    let at = VoxelPos::new(3, 100, 9);
+    for seen_from in 1..=MAX_LIGHT {
+        let reach = reach_under_floors([0, 0], seen_from);
+        let steps = i32::from(MAX_LIGHT - seen_from);
+        for [dx, dy, dz] in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+            let eye = VoxelPos::new(at.x + dx * steps, at.y + dy * steps, at.z + dz * steps);
+            let light = ground.lit(reach, unit_body(at), PITCH_DARK, &[(eye, MAX_LIGHT)]);
+            assert_eq!(light.level(at), seen_from, "carried from {eye:?}");
+        }
+    }
+}
+
+#[test]
+fn a_floor_at_the_threshold_keeps_the_whole_reach_whichever_phase_has_it() {
+    assert_eq!(reach_under_floors([1, 2], 4), 11);
+    assert_eq!(reach_under_floors([3, 3], 4), 11);
+    assert_eq!(reach_under_floors([4, 0], 4), CARRIED_REACH);
+    assert_eq!(reach_under_floors([0, 5], 4), CARRIED_REACH);
+
+    // Rock but for a tunnel along x and, 14 steps from the body, a shaft open to the sky.
+    let stone = test_block("stone");
+    let table = test_shared().table();
+    let body = unit_body(VoxelPos::new(0, 10, 0));
+    let shaft = VoxelPos::new(14, 10, 0);
+    let rock = |v: VoxelPos| {
+        let open = v.z == 0 && (v.x == shaft.x && v.y >= 10 || (0..shaft.x).contains(&v.x) && v.y == 10);
+        if open { AIR } else { stone }
+    };
+    let mut actor_box = ActorBox::new();
+    actor_box.set_reach(reach_under_floors([0, 4], 4));
+    let viewer = viewer_at([0.25, 5.25, 0.25], 0, 360.0, SightRanges::new(12.0, 4, 0.4));
+    let mut light = BodyLight::empty(body);
+    let verdict = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut light,
+        &table,
+        SkyLevels { level: 4, floor: 4 },
+        &[],
+        &[],
+        |column, tops| {
+            *tops = std::array::from_fn(|c| {
+                let (x, z) = column.voxel_column(c);
+                if (x, z) == (shaft.x, shaft.z) { NO_TOP } else { 40 }
+            });
+            true
+        },
+        |chunk| Some(move |i| rock(chunk.voxel(i))),
+        |v| table.opaque(rock(v)),
+    );
+    assert_eq!(light.level(body.low), 4, "sky light of 1, lifted to the floor");
+    assert_eq!(verdict, Verdict::Seen);
+}
+
+#[test]
+fn a_body_kept_across_the_phases_of_the_sky_is_lit_as_the_whole_box_lights_it() {
+    let skies = [(MAX_LIGHT, 0), (10, 1), (4, 2), (4, 3), (0, 0)].map(|(level, floor)| SkyLevels { level, floor });
+    let table = test_shared().table();
+    let reach = reach_under_floors([1, 3], 4);
+    for land in [Land::Open, Land::Rooms, Land::Tunnels] {
+        for seed in 1..=4 {
+            let ground = Ground::new(land, seed);
+            let body = Body { low: VoxelPos::new(0, 20, 0), high: VoxelPos::new(1, 23, 1) };
+            let mut open = None;
+            for_each_voxel(body, |v| open = open.or((!table.opaque(ground.block(v))).then_some(v)));
+            let eye = open.expect("a body stands in the open");
+            let carried = [(eye, MAX_LIGHT)];
+            let mut kept = ground.lit(reach, body, skies[0], &[]);
+            let mut actor_box = ActorBox::new();
+            actor_box.set_reach(reach);
+            for points in [&[][..], &carried[..]] {
+                for sky in skies {
+                    assert!(kept.relight(
+                        &mut actor_box,
+                        &table,
+                        sky,
+                        points,
+                        &[],
+                        |column, tops| {
+                            *tops = ground.column_tops(column);
+                            true
+                        },
+                        |chunk| Some(move |i| ground.block(chunk.voxel(i))),
+                        |v| table.opaque(ground.block(v)),
+                    ));
+                    let whole = ground.lit_whole(body, sky, points);
+                    for_each_voxel(body, |v| {
+                        let (kept, whole) = (kept.level(v), whole.level(v));
+                        if kept.max(whole) >= 4 {
+                            assert_eq!(kept, whole, "{land:?} {seed}: {v:?} under {sky:?}");
+                        }
+                    });
+                }
+            }
+            assert_eq!(kept.level(eye), MAX_LIGHT, "{land:?} {seed}: the light carried, under a dark sky");
+        }
+    }
+}
+
+#[test]
+fn a_missing_chunk_or_column_of_the_whole_box_is_unavailable_at_every_reach() {
+    let table = test_shared().table();
+    // The box meets chunks and columns on every side that a reach of 11 stops short of.
+    let body = unit_body(VoxelPos::new(12, 28, 12));
+    let (first, last) = body.box_chunks();
+    let available = |reach, no_column: Option<ColumnPos>, no_chunk: Option<ChunkPos>| {
+        let mut actor_box = ActorBox::new();
+        actor_box.set_reach(reach);
+        BodyLight::empty(body).compute(
+            &mut actor_box,
+            body,
+            &table,
+            NOON_SKY,
+            &[],
+            &[],
+            |column, tops| {
+                *tops = OPEN_TOPS;
+                Some(column) != no_column
+            },
+            |chunk| (Some(chunk) != no_chunk).then_some(|_| AIR),
+            |_| false,
+        )
+    };
+    for reach in [0, 11, CARRIED_REACH] {
+        assert!(available(reach, None, None));
+        for cz in first.z..=last.z {
+            for cx in first.x..=last.x {
+                let column = ColumnPos::new(cx, cz);
+                assert!(!available(reach, Some(column), None), "reach {reach} without {column:?}");
+                for cy in first.y..=last.y {
+                    let chunk = ChunkPos::new(cx, cy, cz);
+                    assert!(!available(reach, None, Some(chunk)), "reach {reach} without {chunk:?}");
+                }
+            }
+        }
+    }
 }

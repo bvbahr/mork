@@ -33,7 +33,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Steps 1 and 2 are built side by side. Step 6 is settled and follows them. Steps 3 and 4 first settle what the review left open in their sections of DESIGN.md. Three answers are wanted of the owner, on the sheet horde-tick/horde-tick.ask.json of the shelf, and steps 1 to 6 wait on none of them:
+Step 1 is being built on task/tiers-goals. Step 2 is on main, and its time is judged once step 1's report is there too, since the raw p99 hides a single cut behind the clock (`c.128.jump.light`: 15.8 ms raw against 16.7, 22.7 at the idle clock against 29.1): in hunt128 a flood is to cost 0.88 ms or less at the idle clock, half of what 1.45 to 0.31 promised, or the plan stops for a look. The baseline is step 1's branch before step 2 is merged into it. Step 6 is settled and follows them. Steps 3 and 4 first settle what the review left open in their sections of DESIGN.md. Three answers are wanted of the owner, on the sheet horde-tick/horde-tick.ask.json of the shelf, and steps 1 to 6 wait on none of them:
 - **Regions** (`map-of-regions`) leave the milestone until a later search needs them, with both of flow's open findings, which changes criterion 3's wording (recommended). Before step 9 closes.
 - **The reduced tier's ground** (`far-zombies-ground`) is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
 - **504 mobs all close to players** (`how-the-500-stand`) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
@@ -44,7 +44,9 @@ The route budget (`GRAPH_UNIT`, `nav_work_per_tick`) is not asked: it is bound b
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-None of the criteria is met yet; no product code is written. What the design rests on comes from prototypes that are not kept.
+None of the criteria is met yet. What the design rests on comes from prototypes that are not kept.
+
+**Step 2, the short flood** (task/tiers-light): astra's code review said MERGE, with two lows. One, a test whose carried light never reached the body, is fixed and seen to fail without that light. The other stays: no test holds the line of `server/src/block.rs` that hands the reach to the sim, and losing it would cost time, not sight, which the hunt's budget shows. The named suite passed 3 of 3. On a build host, a throwaway bench of a body in the open at night, alternating runs: 182 to 64 us without a carried light, 189 to 70 with one, 2.8 times and not the prototype's 4.7.
 
 **The runs**, each exit 0 on the reference machine, otherwise idle. Phases are named by their run's letter: `a`, `b` are `953e0b80c1` (today's tick by stage), `c` is `96d7ed2892` (each cut alone), `d` is `d556b092a9` and `f` is `e1b1d40a6d` (the cuts together), `g` is `e95e7e8a2f` (graphs by the column, and the burst taken apart).
 
@@ -118,7 +120,7 @@ None of the criteria is met yet; no product code is written. What the design res
 - [ ] learning: a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; and a stage timed by the wall clock reads up to 1.8 times its CPU while those threads preempt the sim.
 - [ ] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
 - [ ] learning: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
-- [ ] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
+- [x] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
 - [ ] decision: a field stops at its followers and answers only below the cost it stopped at (with step 3).
 - [ ] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU (with step 4).
 - [ ] decision: a graph is built by the column where a field asks (with step 5).

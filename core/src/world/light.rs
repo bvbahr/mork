@@ -167,6 +167,20 @@ impl<S: Store> Indices<S> {
     }
 }
 
+/// The voxels of a box that a flood lights: from `low` up to, not including, `high` on each axis.
+/// Every voxel outside it is opaque, so that no light spreads past it.
+#[derive(Clone, Copy)]
+struct Region {
+    low: [usize; 3],
+    high: [usize; 3],
+}
+
+impl Region {
+    const fn whole(side: usize) -> Self {
+        Self { low: [0; 3], high: [side; 3] }
+    }
+}
+
 /// A cube of `N` voxels a side, each open or opaque, and the light flooded through it: the one
 /// implementation of the rule that light falls by one per open voxel and stops at opaque ones, for
 /// every box lit, a chunk's neighbourhood or an actor's box. Its buffers are made once and reused,
@@ -229,10 +243,11 @@ impl<const N: usize, S: Store> Flood<N, S> {
     /// Every open voxel above its column's top is full, `tops` by `x + N * z` and the box's lowest
     /// voxel at height `y0`. Only those that may have a darker voxel beside them spread anything:
     /// the one just above the top, and those no higher than the highest top of the columns beside it.
-    fn flood_sky(&mut self, tops: &[i32], y0: i32) {
+    fn flood_sky(&mut self, tops: &[i32], y0: i32, region: &Region) {
         self.wave.clear();
-        for z in 0..N {
-            for x in 0..N {
+        let Region { low, high } = *region;
+        for z in low[2]..high[2] {
+            for x in low[0]..high[0] {
                 let top = tops[x + N * z];
                 let side = [
                     x.checked_sub(1).map(|x| (x, z)),
@@ -246,7 +261,7 @@ impl<const N: usize, S: Store> Flood<N, S> {
                 .max()
                 .unwrap_or(top);
                 let first = (top + 1 - y0).clamp(0, N as i32) as usize;
-                for y in first..N {
+                for y in first.max(low[1])..high[1] {
                     let v = Self::index(x, y, z);
                     if self.opaque[v] {
                         continue;
@@ -316,8 +331,8 @@ impl<const N: usize, S: Store> Flood<N, S> {
         std::mem::swap(&mut self.wave, &mut self.next);
     }
 
-    /// Lights the box by the sky above `tops` and by the blocks `ids` emit, its lowest voxel at
-    /// height `y0`; `sources` is room for the emitting voxels.
+    /// Lights `region` of the box by the sky above `tops` and by the blocks `ids` emit, the box's
+    /// lowest voxel at height `y0`; `sources` is room for the emitting voxels.
     fn flood_all(
         &mut self,
         tops: &[i32],
@@ -325,13 +340,21 @@ impl<const N: usize, S: Store> Flood<N, S> {
         ids: &[MorkBlockId],
         table: &MorkBlockTable,
         sources: &mut Indices<S>,
+        region: &Region,
     ) {
         self.light.fill(0);
-        self.flood_sky(tops, y0);
+        self.flood_sky(tops, y0, region);
         sources.clear();
-        for (v, &id) in ids.iter().enumerate() {
-            if !self.opaque[v] && table.emission(id) > 0 {
-                sources.push(v as u32);
+        let Region { low, high } = *region;
+        for y in low[1]..high[1] {
+            for z in low[2]..high[2] {
+                let row = Self::index(low[0], y, z)..Self::index(high[0], y, z);
+                let voxels = self.opaque[row.clone()].iter().zip(&ids[row.clone()]);
+                for (v, (&opaque, &id)) in row.zip(voxels) {
+                    if !opaque && table.emission(id) > 0 {
+                        sources.push(v as u32);
+                    }
+                }
             }
         }
         self.flood_blocks(sources, |v| table.emission(ids[v as usize]));
@@ -452,7 +475,7 @@ impl<S: Store> LightVolume<S> {
     /// holds the centre chunk and its shell: a path of light to them never leaves the volume.
     pub fn flood(&mut self, table: &MorkBlockTable) {
         let y0 = self.min_y();
-        self.flood.flood_all(&self.tops, y0, &self.ids, table, &mut self.emitters);
+        self.flood.flood_all(&self.tops, y0, &self.ids, table, &mut self.emitters, &Region::whole(SIDE));
     }
 }
 
@@ -596,6 +619,10 @@ pub struct ActorLight {
 /// by its carried point light alone for the grid around its eye. Made once a worker, and reused.
 pub struct ActorBox<S: Store = Heap> {
     origin: VoxelPos,
+    /// The voxels about a body that a box begun by `begin_from` lights.
+    reach_voxels: usize,
+    /// What the box as last begun lays and lights.
+    region: Region,
     ids: S::Buf<MorkBlockId>,
     /// Column tops by `x + ACTOR_BOX_SIDE * z`.
     tops: S::Buf<i32>,
@@ -629,6 +656,8 @@ impl<S: Store> ActorBox<S> {
         let volume = Flood::<ACTOR_BOX_SIDE, S>::VOLUME;
         Ok(Self {
             origin: VoxelPos::new(0, 0, 0),
+            reach_voxels: CARRIED_REACH,
+            region: Region::whole(ACTOR_BOX_SIDE),
             ids: store.buf(volume, AIR)?,
             tops: store.buf(ACTOR_BOX_SIDE * ACTOR_BOX_SIDE, NO_TOP)?,
             sources: Indices::made_in(store, volume)?,
@@ -643,6 +672,7 @@ impl<S: Store> ActorBox<S> {
         assert!(body.fits(), "a body fits its box");
         let origin = body.box_origin();
         self.origin = origin;
+        self.region = Region::whole(ACTOR_BOX_SIDE);
         let first = origin.chunk();
         let n = ACTOR_BOX_SIDE;
         for z in 0..n {
@@ -663,8 +693,18 @@ impl<S: Store> ActorBox<S> {
         }
     }
 
+    /// Has boxes begun by `begin_from` light only what lies within `reach_voxels` of the body on
+    /// each axis, at most `CARRIED_REACH`, which is as far as any light comes from. A body voxel
+    /// then reads as in the whole box wherever its light is at least `MAX_LIGHT - reach_voxels`
+    /// there, as every path of such light is that short, and may read lower elsewhere.
+    pub fn set_reach(&mut self, reach_voxels: usize) {
+        assert!(reach_voxels <= CARRIED_REACH, "no light comes from farther than {CARRIED_REACH} voxels");
+        self.reach_voxels = reach_voxels;
+    }
+
     /// Starts the box of `body` from the tops `column_tops` writes for each chunk column the box
-    /// intersects, returning `false` if any intersecting column's tops are unavailable.
+    /// intersects, returning `false` if any intersecting column's tops are unavailable. It lays
+    /// and lights only the box's reach (`set_reach`), but needs the tops of the whole box.
     pub fn begin_from(&mut self, body: Body, mut column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool) -> bool {
         assert!(body.fits(), "a body fits its box");
         let origin = body.box_origin();
@@ -691,10 +731,16 @@ impl<S: Store> ActorBox<S> {
                 }
             }
         }
-        for y in 0..n {
-            for z in 0..n {
+        // The body's lowest voxel is `CARRIED_REACH` into the box on each axis.
+        let low = CARRIED_REACH - self.reach_voxels;
+        let span = [body.high.x - body.low.x, body.high.y - body.low.y, body.high.z - body.low.z];
+        let high = span.map(|span| CARRIED_REACH + span as usize + self.reach_voxels + 1);
+        self.region = Region { low: [low; 3], high };
+        self.flood.opaque.fill(true);
+        for y in low..high[1] {
+            for z in low..high[2] {
                 let row = Flood::<ACTOR_BOX_SIDE>::index(0, y, z);
-                for x in 0..n {
+                for x in low..high[0] {
                     self.ids[row + x] = AIR;
                     self.flood.opaque[row + x] = origin.y + y as i32 <= self.tops[x + n * z];
                 }
@@ -710,10 +756,11 @@ impl<S: Store> ActorBox<S> {
         let [dx, dy, dz] = box_chunk_offset(n);
         let chunk = [first.x + dx as i32, first.y + dy as i32, first.z + dz as i32];
         let origin = [self.origin.x, self.origin.y, self.origin.z];
-        // The box's voxels inside the chunk on `axis`, in the box's coordinates.
+        // The voxels of the box's region inside the chunk on `axis`, in the box's coordinates.
+        let region = self.region;
         let span = |axis: usize| {
             let low = (chunk[axis] << SHIFT) - origin[axis];
-            low.max(0)..(low + EDGE as i32).min(ACTOR_BOX_SIDE as i32)
+            low.max(region.low[axis] as i32)..(low + EDGE as i32).min(region.high[axis] as i32)
         };
         let local = |at: i32, axis: usize| (at + origin[axis]).rem_euclid(EDGE as i32) as usize;
         for y in span(1) {
@@ -740,7 +787,7 @@ impl<S: Store> ActorBox<S> {
     /// callers then read individual voxels with `voxel_light`.
     pub fn flood_world(&mut self, table: &MorkBlockTable, body: Body) {
         assert_eq!(body.box_origin(), self.origin, "the box is the body's");
-        self.flood.flood_all(&self.tops, self.origin.y, &self.ids, table, &mut self.sources);
+        self.flood.flood_all(&self.tops, self.origin.y, &self.ids, table, &mut self.sources, &self.region);
     }
 
     /// The light at world voxel `v` from the box's last flood; `v` must lie inside the box.
@@ -750,7 +797,8 @@ impl<S: Store> ActorBox<S> {
     }
 
     /// Lights the box by the sky and the blocks and gives the light over the voxels of `body`, the
-    /// box was begun for: exact, as every path of light to them lies in the box.
+    /// box was begun for: exact in a box begun whole (`begin`), as every path of light to them lies
+    /// in it.
     pub fn actor_light(&mut self, table: &MorkBlockTable, body: Body) -> ActorLight {
         self.flood_world(table, body);
         let mut lit = ActorLight::default();

@@ -18,8 +18,10 @@
 use super::block::{MorkBlockId, MorkBlockTable};
 use super::cone::{Beam, line_of_sight_clear};
 use super::coords::{ChunkPos, ColumnPos, SHIFT, VOXEL_METRES, VOXELS_PER_METRE, VoxelPos};
+use super::day::Day;
 use super::light::{
-    ActorBox, Body, ColumnTops, Light, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block, box_chunk, perceived,
+    ActorBox, Body, CARRIED_REACH, ColumnTops, Light, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block, box_chunk,
+    perceived,
 };
 use crate::actors::position::MorkPosition;
 use crate::content::SightRanges;
@@ -29,8 +31,24 @@ use crate::movement::heading_radians;
 /// (`MAX_BODY_VOXELS`³ nibbles, two per byte).
 pub const BODY_LIGHT_BYTES: usize = MAX_BODY_VOXELS.pow(3).div_ceil(2);
 
+/// How many voxels about a body its light for sight is flooded (`ActorBox::set_reach`) under `day`,
+/// for mobs that see from `seen_from_level`: as far as light can come from and still be at that
+/// level, unless a phase's sky floor lifts any sky light at all to it, when it is as far as light
+/// comes from at all. It is judged over every phase, not the sky of the moment, as a body's kept
+/// world light outlives a change of the sky.
+pub fn sight_reach(day: &Day, seen_from_level: u8) -> usize {
+    if day.phases().iter().any(|phase| phase.sky_floor >= seen_from_level) {
+        CARRIED_REACH
+    } else {
+        usize::from(MAX_LIGHT - seen_from_level)
+    }
+}
+
 /// Perceived light level (`0..=MAX_LIGHT`) for each voxel of a target's `Body`, packed two 4-bit
 /// nibbles per byte so the server can cache one entry per actor slot without retaining a flood box.
+///
+/// Under an `ActorBox` of a shorter reach than the whole (`sight_reach`), a level below the one
+/// mobs see at may be lower than the voxel's light.
 ///
 /// It also keeps the sky and block light the world gives each voxel before any sky level or carried
 /// light is applied, which only a change to the world's chunks or tops alters: a caller that knows

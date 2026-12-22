@@ -444,9 +444,12 @@ pub(crate) struct PerceptionScratch {
 }
 
 impl PerceptionScratch {
-    pub(crate) fn new(actors: usize) -> Self {
+    /// `reach_voxels` is how far about a target its light is flooded (`perception::sight_reach`).
+    pub(crate) fn new(actors: usize, reach_voxels: usize) -> Self {
+        let mut actor_box = ActorBox::new();
+        actor_box.set_reach(reach_voxels);
         Self {
-            actor_box: ActorBox::new(),
+            actor_box,
             point_lights: vec![(VoxelPos::new(0, 0, 0), 0); actors].into_boxed_slice(),
             beams: vec![EMPTY_BEAM; actors].into_boxed_slice(),
         }
