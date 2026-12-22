@@ -391,7 +391,7 @@ from the first session's open to the client's end:
 
 **GPU memory.** D-CBCY4M2MH23FPM7A's 1 GiB of GPU memory stands, and nothing here changes it. The plan checks the
 driver's limit on one storage buffer's size, which a store past it fails at once on a given GPU. That limit says
-nothing of the memory the GPU has free: the store is six buffers (`TERRAIN_GPU_BUFFERS`) and nine allocations
+nothing of the memory the GPU has free: the store is eight buffers (`TERRAIN_GPU_BUFFERS`) and twelve allocations
 (below), beside the actors', the beams' and the world target's, and their sum can fail to allocate below the
 per-buffer limit. What holds that sum is
 the budget: the static assertion below keeps the largest store within it, and a GPU short of 1 GiB free is outside
@@ -407,13 +407,12 @@ what the game is built for. The risk left is a GPU that lacks the memory anyway:
   comes at a draw as a lost or broken frame the client does not see. The store made at start carries the same risk
   today; a larger offer only raises the store toward the budget's bound, which the assertion already holds.
 
-The terrain store is 800 bytes a page in its storage buffers (the quads, the page header and the drawn runs). Its
-staging buffers are written each frame, so sokol gives each of them a slot per frame in flight
-(`SG_NUM_INFLIGHT_FRAMES`, 2): 1,600 bytes a page more, 2,400 in all, and nine GL allocations for six buffers. At
-`MAX_MESH_PAGES` that is 600 MiB; a static assertion beside `client/src/terrain.c`'s sizes, counting the staging
-slots through sokol's constant, holds that under the GPU budget, citing it. Per session it is about 145 MB at
-128×96, 220 MB at 160×96 and 300 MB at 184×96 (124,984 pages). On a
-GPU that shares system memory, as the owner's laptop does, the store is also system memory that the allowance does not
+The terrain store is 816 bytes a page in its storage buffers (the quads, the page header and the two lists of drawn
+runs). Its staging buffers are written each frame, so sokol gives each of them a slot per frame in flight
+(`SG_NUM_INFLIGHT_FRAMES`, 2): 1,632 bytes a page more, 2,448 in all, and twelve GL allocations for eight buffers. At
+`MAX_MESH_PAGES` that is 612 MiB; a static assertion beside `client/src/terrain.c`'s sizes, counting the staging
+slots through sokol's constant, holds that under the GPU budget, citing it. Per session it is about 150 MB at
+128×96, 225 MB at 160×96 and 306 MB at 184×96 (124,984 pages). On a GPU that shares system memory, as the owner's laptop does, the store is also system memory that the allowance does not
 count. The join log states the store's size beside the session's, so that share shows; counting it would need the
 client to know its GPU shares memory, which no platform call tells it today.
 
