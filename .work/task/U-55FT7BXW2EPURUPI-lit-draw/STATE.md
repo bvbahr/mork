@@ -40,7 +40,7 @@ perf. Before rung 6 judges its frame.
 
 
 ## Next
-A plan: measure first, then the cheapest change that keeps the picture. Code on task/lit-draw.
+PLAN.md: its one experiment on the reference machine first, then culling and, if needed, skipping the walk where the core proves it clear. A coder is on task/lit-draw.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
