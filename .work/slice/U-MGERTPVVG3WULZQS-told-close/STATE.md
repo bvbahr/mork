@@ -35,10 +35,18 @@ Out:
 
 
 ## Next
-DESIGN.md is reviewed and closed. The code goes in its five steps on task/told-close: a worker does steps 1 to 3, the lead the runs (4), then the outcome (5).
+The world scenario with the change and without it on rob1 (r256 at most 500 kbit/s, `world.tick` compared), then step 5: both halves stay, D-PLHL4VJV6T22U665 is amended with both bullets and D-RCY6ZJRXVPRCO5TQ corrected, main merged in, CI, merge. Tell the owner the shares reached, and ask whether 32 m is the right "near".
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The fight (2026-12-22, rob1, 79583cd1, `widen::windows`, 1028 s, other processes 0.0 % of the CPU; all twelve windows count): the verdict is **both kept, no harm, the aim reached**. Share of samples drawn misplaced, average of three windows, worst less best in brackets:
+| Setting | Close pursuers | Other player | Other zombies in sight |
+|---|---|---|---|
+| none | 15.11 % (7.87) | 69.73 % (5.97) | 42.53 % (4.61) |
+| turn | 2.46 % (0.74) | 71.40 % (2.69) | 40.27 % (2.93) |
+| players | 14.59 % (3.69) | 22.50 % (8.97) | 42.92 % (7.90) |
+| both | 2.37 % (0.53): 2.21, 2.71, 2.18 | 22.90 % (7.22) | 40.24 % (2.07) |
+Players first costs the close pursuers nothing measurable (-0.52 and -0.10 points). In window 3, "both" sent 1161 bytes a client a tick with 1.55 repeated words, its busiest connection at 279 kbit/s; "players" 1110 bytes and 267 kbit/s. The other player is still misplaced in about a quarter of frames, as DESIGN foresaw.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
