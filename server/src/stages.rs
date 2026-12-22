@@ -1,4 +1,5 @@
-//! Where each tick's CPU went, stage by stage, and what each pursuer had of its route: kept tick by tick for the
+//! Where each tick's CPU went, stage by stage, and what each pursuer had of its route: kept tick by tick, and only
+//! whole, a tick with its pursuits, as the sim leaves one out rather than wait for the log. It is for the
 //! measured scenario, as which ticks are at or over a p99 is known only once the phase is over, which no histogram
 //! can answer. The log's room is declared before the server starts (`ServerOptions::stage_ticks`, none by default)
 //! and is in the block's bytes, so keeping allocates nothing on the running server (D-PSG42SGCEEZ762OS); only the
@@ -73,11 +74,13 @@ pub struct TickStages {
     pub routes: RouteAges,
 }
 
-/// A mob that has wanted a route: since when, and the first tick it had one.
+/// A mob that has wanted a route: since when, and since when it has been given one.
 #[derive(Clone, Copy, Debug)]
 pub struct Pursuit {
     pub mob: ActorHandle,
     pub wanted_at: u64,
+    /// The first tick the pursuer was given a field's slot. The field may not cover the cell the mob stands on, so
+    /// this is no proof that it had a heading.
     pub routed_at: Option<u64>,
 }
 
@@ -88,6 +91,9 @@ pub struct StageLog {
     /// By actor id: a slot taken by another mob starts over.
     pursuits: Box<[Option<Pursuit>]>,
 }
+
+/// A mob that wants a route at a tick, and whether it has been given one.
+pub(crate) type Pursued = (ActorHandle, bool);
 
 impl StageLog {
     /// Room for `ticks` ticks and for the pursuits of `actors` actor slots; none at all for no ticks.
@@ -111,7 +117,7 @@ impl StageLog {
         self.pursuits.fill(None);
     }
 
-    /// The ticks kept, oldest first. Ticks past the room asked for are not kept.
+    /// The ticks kept, oldest first. Ticks past the room asked for are not kept, nor are their pursuits.
     pub fn ticks(&self) -> &[TickStages] {
         &self.ticks
     }
@@ -121,14 +127,19 @@ impl StageLog {
         self.pursuits.get(usize::from(mob.id))?.as_ref().filter(|pursuit| pursuit.mob == mob)
     }
 
-    pub(crate) fn keep(&mut self, tick: TickStages) {
-        if self.ticks.len() < self.ticks.capacity() {
-            self.ticks.push(tick);
+    /// Keeps `tick` and what its pursuers held, where there is room for the tick.
+    pub(crate) fn keep(&mut self, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+        if self.ticks.len() == self.ticks.capacity() {
+            return;
         }
+        for (mob, routed) in pursuits {
+            self.pursues(mob, tick.tick, routed);
+        }
+        self.ticks.push(tick);
     }
 
-    /// Notes that `mob` wants a route at `tick`, and has one where `routed`.
-    pub(crate) fn pursues(&mut self, mob: ActorHandle, tick: u64, routed: bool) {
+    /// Notes that `mob` wants a route at `tick`, and has been given one where `routed`.
+    fn pursues(&mut self, mob: ActorHandle, tick: u64, routed: bool) {
         let Some(slot) = self.pursuits.get_mut(usize::from(mob.id)) else { return };
         if slot.is_none_or(|pursuit| pursuit.mob != mob) {
             *slot = Some(Pursuit { mob, wanted_at: tick, routed_at: None });
@@ -145,33 +156,34 @@ impl StageLog {
 /// there, so a boundary is one reading.
 #[derive(Debug, Default)]
 pub(crate) struct Laps {
-    on: bool,
+    /// The recording the tick began in, where one was under way.
+    recording: Option<u64>,
     at: Option<Duration>,
     pub(crate) cpu: [Duration; Stage::COUNT],
     pub(crate) routes: RouteAges,
 }
 
 impl Laps {
-    /// Starts a tick's stages, reading the clock from here on only where `on`.
-    pub(crate) fn start(&mut self, on: bool) {
-        *self = Self { on, ..Self::default() };
+    /// Starts a tick's stages, reading the clock from here on only where a recording is under way.
+    pub(crate) fn start(&mut self, recording: Option<u64>) {
+        *self = Self { recording, ..Self::default() };
         self.skip();
     }
 
-    pub(crate) fn is_on(&self) -> bool {
-        self.on
+    pub(crate) fn recording(&self) -> Option<u64> {
+        self.recording
     }
 
     /// Ends what is running without charging it to a stage.
     pub(crate) fn skip(&mut self) {
-        if self.on {
+        if self.recording.is_some() {
             self.at = cpu_now();
         }
     }
 
     /// Charges what ran since the last boundary to `stage`.
     pub(crate) fn lap(&mut self, stage: Stage) {
-        if !self.on {
+        if self.recording.is_none() {
             return;
         }
         let now = cpu_now();
@@ -199,4 +211,26 @@ pub(crate) fn spin() -> Duration {
         value = std::hint::black_box(value.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1));
     }
     cpu_now().zip(started).map_or(Duration::ZERO, |(now, started)| now.saturating_sub(started))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn figures(tick: u64) -> TickStages {
+        let cpu = [Duration::ZERO; Stage::COUNT];
+        TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default() }
+    }
+
+    #[test]
+    fn a_full_log_takes_no_pursuits_from_the_ticks_it_refuses() {
+        let [waiting, late] = [0, 1].map(|id| ActorHandle { id, generation: 1 });
+        let mut log = StageLog::new(1, 2);
+        log.keep(figures(1), [(waiting, false)]);
+        log.keep(figures(2), [(waiting, true), (late, true)]);
+        assert_eq!(log.ticks().len(), 1);
+        let waiting = log.pursuit(waiting).expect("wanted on the tick kept");
+        assert_eq!((waiting.wanted_at, waiting.routed_at), (1, None));
+        assert!(log.pursuit(late).is_none(), "a pursuit first wanted after the log was full");
+    }
 }

@@ -1305,7 +1305,8 @@ impl Horde {
     /// from `log`, which was kept since before the horde was raised. Each stage's mean in the ticks at or over
     /// the tick's p99 stands beside that stage's own p99, as the slowest ticks are not each stage's slowest. The
     /// spin tells the processor's speed beside each tick, without which two phases' times do not compare. A
-    /// hunter's first route is counted in ticks from the first it wanted one, raising included.
+    /// hunter's first route is counted in ticks from the first it wanted one, raising included, to the first it
+    /// was given a field's slot (`Pursuit::routed_at`), which is no proof that it had a heading.
     pub fn report_stages(
         &self,
         name: &str,
@@ -1365,7 +1366,7 @@ impl Horde {
         report(&format!("{name}.nav.route_age.mean"), per(ages, routed), "ticks");
         let oldest = ticks.iter().map(|tick| tick.routes.age_max).max().unwrap_or(0);
         report(&format!("{name}.nav.route_age.max"), oldest, "ticks");
-        // In the order the hunters were spawned: the ticks each waited, `-` where it never had a route, and `x`
+        // In the order the hunters were spawned: the ticks each waited, `-` where it was never given a route, and `x`
         // where it never wanted one, which says nothing of routing.
         let pursuits: Vec<Option<&Pursuit>> = self.hunters.iter().map(|&hunter| log.pursuit(hunter)).collect();
         let waited = |pursuit: &Pursuit| pursuit.routed_at.map(|at| at - pursuit.wanted_at);
