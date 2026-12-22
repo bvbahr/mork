@@ -2628,21 +2628,22 @@ mod dig {
 }
 
 /// The mesh job alone, over a fixed set of chunks: what a worker does for one chunk at the finest
-/// level (`workers::mesh_chunk`: begin, lay the 27 neighbours from their slots, look for faces,
-/// flood, mesh), all 27 present, and without the store into the session's mesh pages, which needs a
-/// session. It is timed over the same neighbourhoods on every run, every chunk generated and stored
+/// level (`workers::mesh_chunk`: begin, lay the 27 neighbours from their slots, derive the slopes,
+/// look for faces, flood, mesh), all 27 present, and without the store into the session's mesh pages,
+/// which needs a session. It is timed over the same neighbourhoods on every run, every chunk generated and stored
 /// before the clock runs, and on the thread's CPU, as a worker's job is (`thread_cpu`). A frame
 /// run's mesh-job timing is over the jobs its streaming set off, whose number and order load moves; this job set is the build's and the content's alone, so it is
 /// what an A/B of the mesh job's code compares. One run a process, by name through
 /// `scripts/world.sh`: `--ignored --exact mesh_job::bench`.
 mod mesh_job {
     use mork_core::thread_cpu;
+    use mork_core::world::block::MorkBlockTable;
     use mork_core::world::chunk::{self, SLOT_BYTES, air};
     use mork_core::world::coords::SHIFT;
     use mork_core::world::light::{
         ColumnTops, LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, neighbour_column_offset, neighbour_offset,
     };
-    use mork_core::world::mesh::{MAX_QUADS, Mesher};
+    use mork_core::world::mesh::{JobGround, MAX_QUADS, Mesher, Slopes};
     use mork_core::world::worldgen::{Generator, surface_height};
     use mork_test_support::wall::percentile;
 
@@ -2693,13 +2694,41 @@ mod mesh_job {
             }
         }
 
+        // As play meshes it while ramps are closed.
+        time("", &table, &tops, &centres, &slots, 0);
+        // And the same ground with every solid voxel marked to ease, so that each top derives a slope as
+        // far as a run of 5 reaches.
+        for slot in slots.values_mut() {
+            chunk::load(slot, &mut blocks);
+            for voxel in &mut *blocks {
+                if table.solid(voxel.block()) {
+                    *voxel = Voxel::new(voxel.block(), RampMode::On(MARKED_RUN)).expect("a mode");
+                }
+            }
+            chunk::store(&blocks, slot);
+        }
+        time(", marked at a cap of 5", &table, &tops, &centres, &slots, MARKED_RUN);
+    }
+
+    /// The run of the marked ground's ramps, and its jobs' cap.
+    const MARKED_RUN: u8 = 5;
+
+    fn time(
+        label: &str,
+        table: &MorkBlockTable,
+        tops: &HashMap<(i32, i32), ColumnTops>,
+        centres: &[ChunkPos],
+        slots: &HashMap<ChunkPos, Vec<u8>>,
+        cap: u8,
+    ) {
         let mut volume = LightVolume::new();
+        let mut slopes = Slopes::default();
         let mut mesher = Mesher::new();
         let mut quads = Vec::with_capacity(MAX_QUADS);
         let (mut all, mut with_faces, mut empty) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut faced, mut quad_count) = (0, 0);
+        let (mut faced, mut quad_count, mut sloped_count) = (0, 0, 0);
         for pass in 0..PASSES {
-            for &centre in &centres {
+            for &centre in centres {
                 let columns: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
                     let [dx, dz] = neighbour_column_offset(c);
                     &tops[&(centre.x + dx, centre.z + dz)]
@@ -2709,19 +2738,21 @@ mod mesh_job {
                 let started = thread_cpu::used();
                 volume.begin(centre, columns);
                 for (n, source) in sources.into_iter().enumerate() {
-                    volume.lay(n, chunk::blocks(source), &table);
+                    volume.lay(n, chunk::blocks(source), table);
                 }
                 quads.clear();
-                let has_faces = Mesher::has_faces(&volume);
+                slopes.derive(&volume, &JobGround::new(centre, sources.map(Some)), table, cap);
+                let has_faces = Mesher::has_faces(&volume, &slopes);
                 if has_faces {
-                    volume.flood(&table);
-                    mesher.mesh(&volume, &mut quads);
+                    volume.flood(table);
+                    mesher.mesh(&volume, &slopes, &mut quads);
                 }
                 let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
                 std::hint::black_box(&quads);
                 if pass == 0 {
                     faced += usize::from(has_faces);
                     quad_count += quads.len();
+                    sloped_count += quads.iter().filter(|quad| quad.is_sloped()).count();
                     continue;
                 }
                 all.push(took);
@@ -2734,8 +2765,8 @@ mod mesh_job {
         }
         let p50 = |sorted: &[Duration]| percentile(sorted, 0.5).as_micros();
         println!(
-            "mesh-job bench [{}]: {} jobs a pass, {faced} with faces, {quad_count} quads, {} passes timed; all p50 {} \
-             p99 {} mean {} us; with faces p50 {} us; empty p50 {} us",
+            "mesh-job bench [{}{label}]: {} jobs a pass, {faced} with faces, {quad_count} quads, {sloped_count} of \
+             them sloped, {} passes timed; all p50 {} p99 {} mean {} us; with faces p50 {} us; empty p50 {} us",
             thread_cpu::CLOCK,
             centres.len(),
             PASSES - 1,

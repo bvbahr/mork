@@ -2,9 +2,10 @@
 //! picks its own formats (D-WAITJHUJJGGWCIPM). A face is kept between a block and a neighbour that
 //! is neither opaque nor the same block, with per-corner sky light, block light and ambient
 //! occlusion. A ladder draws no face of its own cube but a panel on its wall and, atop its run, a top
-//! (`Mesher::ladders`). Every face is a quad of its own, never merged with a neighbour's: a long merged edge
-//! would pass the corners of the smaller quads beside it, and where the rasteriser snaps the two
-//! apart a sliver of the clear colour shows between them.
+//! (`Mesher::ladders`), and ground that slopes draws what `slopes` says in place of its flat faces.
+//! Every face is a quad of its own, never merged with a neighbour's: a long merged edge would pass
+//! the corners of the smaller quads beside it, and where the rasteriser snaps the two apart a sliver
+//! of the clear colour shows between them.
 //!
 //! A corner's light is the brightest of the open voxels in front of the face around that corner,
 //! never their average. Every corner of a face is so at least as bright as the voxel in front of
@@ -12,6 +13,10 @@
 //! is never drawn darker than the sim (D-DN5S2O3ILYK6OQWP).
 
 use std::ops::Range;
+
+mod slopes;
+
+pub use slopes::Slopes;
 
 use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MorkBlockId};
 use super::chunk;
@@ -120,8 +125,8 @@ impl Quad {
         Self([shape, grid.edge.trailing_zeros() | (face as u32) << FACE_SHIFT, light])
     }
 
-    /// A sloped top in the open voxel `voxel`, over ground of `block`; its corners' light and
-    /// occlusion are `slope_corners`'.
+    /// A sloped top in the open voxel `voxel`, over ground of `block`; `corners` holds its corners'
+    /// light and occlusion, in the quad's own order.
     pub fn top(voxel: [usize; 3], block: MorkBlockId, slope: Slope, corners: [Corner; 4]) -> Self {
         let anti = if slope.diagonal == Diagonal::Anti { ANTI } else { 0 };
         let flat = Self::new(Grid::FINE, voxel, 3, block, corners);
@@ -338,53 +343,38 @@ fn corners(volume: &LightVolume, front: usize, (du, dv): (isize, isize)) -> [Cor
     [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner)
 }
 
-/// The corners of a sloped top in the open voxel `voxel`, its corners standing `rises` in the
-/// model's order (`Slope::rises`): each as a top face's over the ground, in the slope's own layer.
-/// A corner lifted the whole way, under an open voxel, is also as bright as the layer above has it,
-/// never less than in its own, and is occluded as that layer is, which is what stands over it.
-pub fn slope_corners(volume: &LightVolume, voxel: usize, rises: [u8; 4]) -> [Corner; 4] {
-    let (_, ua, va) = AXES[1];
-    let mut lit = corners(volume, voxel, (STEP[ua], STEP[va]));
-    let above = voxel.wrapping_add_signed(STEP[1]);
-    if !volume.opaque(above) {
-        let upper = corners(volume, above, (STEP[ua], STEP[va]));
-        for (k, corner) in TOP_CORNERS.into_iter().enumerate() {
-            if i32::from(rises[corner]) == RISE_ONE {
-                lit[k] = Corner { light: brighter(lit[k].light, upper[k].light), ao: upper[k].ao };
-            }
-        }
-    }
-    lit
-}
-
 impl Mesher {
     pub fn new() -> Self {
         Self { cells: Vec::with_capacity(MAX_CELLS) }
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
-    /// distance are all air or buried, and need no light.
-    pub fn has_faces(volume: &LightVolume) -> bool {
-        (0..VOLUME).any(|i| {
-            let (x, y, z) = local_xyz(i);
-            let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
-            // A ladder always draws its panel.
-            volume.ladder(voxel).is_some()
-                || STEP.iter().any(|&step| {
-                    shows(volume, voxel, voxel.wrapping_add_signed(step))
-                        || shows(volume, voxel, voxel.wrapping_sub_signed(step))
-                })
-        })
+    /// distance are all air or buried, and need no light. A slope inside the chunk lies over ground
+    /// whose top it shows, so only one on the floor draws where no block does.
+    pub fn has_faces(volume: &LightVolume, slopes: &Slopes) -> bool {
+        slopes.on_floor()
+            || (0..VOLUME).any(|i| {
+                let (x, y, z) = local_xyz(i);
+                let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+                // A ladder always draws its panel.
+                volume.ladder(voxel).is_some()
+                    || STEP.iter().any(|&step| {
+                        shows(volume, voxel, voxel.wrapping_add_signed(step))
+                            || shows(volume, voxel, voxel.wrapping_sub_signed(step))
+                    })
+            })
     }
 
-    /// Meshes the centre chunk of `volume`, lit, into `out`, which it clears first. Its ladders'
-    /// faces come last, after every other quad, so that they page apart (`session::paged`).
-    pub fn mesh(&mut self, volume: &LightVolume, out: &mut Vec<Quad>) {
+    /// Meshes the centre chunk of `volume`, lit, with its `slopes`, derived for that chunk, into
+    /// `out`, which it clears first. A sloped top goes with the faces up and a riser with those of
+    /// its own facing, which keeps a page's runs to few facings. Its ladders' faces come last, after
+    /// every other quad, so that they page apart (`session::paged`).
+    pub fn mesh(&mut self, volume: &LightVolume, slopes: &Slopes, out: &mut Vec<Quad>) {
         out.clear();
         for (axis, ua, va) in AXES {
             for positive in [false, true] {
                 for layer in 0..EDGE {
-                    Self::slice(volume, (axis, ua, va), positive, layer, out);
+                    Self::slice(volume, slopes, (axis, ua, va), positive, layer, out);
                 }
             }
         }
@@ -422,6 +412,7 @@ impl Mesher {
 
     fn slice(
         volume: &LightVolume,
+        slopes: &Slopes,
         (axis, ua, va): (usize, usize, usize),
         positive: bool,
         layer: usize,
@@ -429,6 +420,8 @@ impl Mesher {
     ) {
         let face = 2 * axis + usize::from(positive);
         let normal = if positive { STEP[axis] } else { -STEP[axis] };
+        // Asked once, so that a chunk with no slope pays nothing a face.
+        let any_slope = slopes.any();
         for v in 0..EDGE {
             for u in 0..EDGE {
                 let mut c = [CENTRE; 3];
@@ -437,12 +430,18 @@ impl Mesher {
                 c[va] += v;
                 let voxel = volume_index(c[0], c[1], c[2]);
                 let front = voxel.wrapping_add_signed(normal);
+                let at = || Grid::FINE.cell_low(axis, layer, (ua, u), (va, v));
                 if !shows(volume, voxel, front) {
+                    if any_slope {
+                        slopes.draw(volume, at(), voxel, face, out);
+                    }
+                    continue;
+                }
+                if any_slope && slopes.hides(at(), face) {
                     continue;
                 }
                 let lit = corners(volume, front, (STEP[ua], STEP[va]));
-                let at = Grid::FINE.cell_low(axis, layer, (ua, u), (va, v));
-                out.push(Quad::new(Grid::FINE, at, face, volume.id(voxel), lit));
+                out.push(Quad::new(Grid::FINE, at(), face, volume.id(voxel), lit));
             }
         }
     }
