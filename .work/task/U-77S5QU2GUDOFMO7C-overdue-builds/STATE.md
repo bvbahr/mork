@@ -9,6 +9,8 @@ success_criteria:
   - A client that stalls and then sends the inputs it owed, builds among them, gets every build it could have had pending judged by the build rules, none refused for a full queue; a test shows the loss before the change
   - The queue's room follows from declared limits, is allocated up front, and a client that sends more than that is still refused
   - A build lost with a refused input is counted apart on the server, beside the denied and stalled ones
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/overdue-builds
@@ -35,12 +37,19 @@ An overdue input that carries a build keeps its place in the player's queue (`se
 
 
 ## Next
-Reproduce the loss in a test, then size the room and count the refused builds.
+Hold: the owner's answer to late-builds, drive-calls/2026-12-22-late-builds of the shelf: may the simple fix merge with the ladder case open (criterion 1)
+
+On merge-simple: reword criterion 1 for the open case, merge main in, CI, counted merge, harvest, close. On close-it-all: a planner's design for what the queue keeps, first.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Branch task/overdue-builds at eeed1c34 (the tree of a142f343): the room is MAX_PREDICTED_BUILDS + lead + 2, 3,584 bytes more a player. every_build_a_client_can_have_pending_survives_a_link_that_held_them_all failed before the change; builds_past_the_room_are_refused fills the real room; stalled_and_refused_builds_reach_the_outbox_as_spans_before_actors holds the count apart. mise run check and the suite pass (1990 passed, 22 skipped, 120 s of 151).
+- Review (briefs/overdue-builds-review-result.md on the shelf): one medium, more than lead + 2 ladder actions beside 64 builds lose a build. A fix with shares of its own for builds and the rest (044f04c9) closed it and brought two mediums of its own (overdue-builds-verify-result.md), so it was reverted: criterion 1 is not met in that one case.
 
 ## Harvest
+- [ ] decision: amend D-WOOMKLKSYA4SIZUH: the queue holds the lead window plus two, and MAX_PREDICTED_BUILDS more for overdue inputs that keep their places; a held link makes every build in it overdue at once; ladder actions share the room; what is lost is counted (builds_refused); N late builds delay the inputs behind them by up to N ticks
+- [ ] learning: a fold or a share judged by when a waiting input will apply is wrong once a stall or a drain changes that; both faults of 044f04c9 came from it
+- [ ] backlog: the client sends builds its table cannot track, so what it can owe has no declared limit
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
