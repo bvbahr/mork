@@ -212,11 +212,12 @@ default), 160×96 and 184×96 (owner, 2026-12-18). The base set's server sees th
 `viewDistance` shapes the server's view distance from the largest offer rather than from the default, and the two
 stay one statement.
 
-The coarse options, and task 5's fog options, are shares of the view distance in use, as `content/sets/trial.ts#view`
+The coarse options, and the fog's start, are shares of the view distance in use, as `content/sets/trial.ts#view`
 already scales them (coarse from 3/8 and 3/4, fog from 5/8), so that an option means the same look at every view
 distance, where an option in metres would go unused or past the edge at a short one. The values stay content's and
 are judged in play through the pane. The base offers coarse from 3/8 and 5/8, from 9/16 and 3/4 (task 3's 72 and
-96 m at 128 m, the default), or from 3/4 and 7/8, and fog from 1/2, 5/8 (today's 80 m at 128 m, the default) or 3/4.
+96 m at 128 m, the default), or from 3/4 and 7/8, and fog from 5/8 (today's 80 m at 128 m), which task 5 grows into
+a list of options.
 Sizing every block for the finest option, so that a coarse pick never rejoins, costs at 128×96 16,544 mesh pages more
 than the default option would: about 13 MB of session block and 40 MB of GPU store, whatever coarse option the player
 picks. A statement of a single view distance stays
@@ -287,6 +288,20 @@ view distance and sized with the finest coarse option content offers, so that ev
 the block. The first that is not clamped below the least the caller draws, whose mesh pages are within the GPU's and
 whose footprint plus the client's own bytes fits the allowance becomes the session's view distance.
 
+**Fog ends at the edge of the view distance.** The fog's end is the horizontal view distance in use, and content
+states only the fog's start, as a share of it, and `to_sky`. A session shortened at the join needs this at once, so it
+lands with the plan and not with the pane: fog fixed at the default's 128 m would show the cut edge of a 64 m session.
+It is a limit of the mechanism (PILLARS.md): the far plane is the fog's end (`client/src/camera.c`), so an end past
+the edge of the held chunks would show the cut, and no content asks for fog that ends short of it. Before this task
+the TypeScript shaping keeps the two equal; at run time only the mechanism can, and the minimum rendered view distance
+(next) keeps the view distance in use, and so the fog's end and the far plane, past the near plane.
+`FogContent::start_m` and `end_m` go, and with them the load check that the fog starts before it ends
+(`core/src/content/view.rs`'s `start_m < end_m`). Its place is taken by a load check on the share: at least 0 and below
+1, so that the fog's start lies below its end at every view distance in use, as the fog divides by their span
+(`client/src/sky.h`). `client/src/sky.c#fog_of` and `client/src/camera.c`'s far plane read the view distance in use
+from `MorkView` instead of `MorkViewSettings`: the player's before a session opens, then the plan's, kept through a
+rejoin's gap as the terrain store is.
+
 **The minimum rendered view distance.** A valid announcement may say 0 m, as the shared scenario's server does, and a
 clamp to it would give the window a fog ending at 0 m and a far plane at it, behind the near plane: no projection and
 no fog. So the window draws no session shorter than one chunk edge across the ground (`CHUNK_EDGE_METRES`, 8 m).
@@ -297,8 +312,8 @@ kept ring), and has no fog end to draw at all. The limit is one public constant,
 the near plane's bounds in `core/src/content/view.rs`, which content's load check reads. C reads it as
 `MORK_MIN_RENDERED_VIEW_METRES` from the generated header, stated in `capi/src/state.rs` and held equal to the core's
 by a compile-time assertion, as `MORK_PAGE_QUADS` is, so C never restates the 8. One chunk edge lies past the largest
-near plane content may set (`MAX_NEAR_METRES`, 0.125 m), and every fog option is a share below one of the view
-distance in use (task 5 checks that at load), so the far plane always lies past the near plane and the fog's start
+near plane content may set (`MAX_NEAR_METRES`, 0.125 m), and the fog's start is a share below one of the view
+distance in use (checked at load), so the far plane always lies past the near plane and the fog's start
 below its end, at every announcement. A server whose view distance clamps every offer below it is a server the window cannot play on: the
 plan finds nothing that fits, and the decline names the server as its bound (When nothing fits). A headless client
 holds the 0 m session as today, since it draws no frame.
@@ -348,7 +363,7 @@ holds the content footprint to the allowance the ledger leaves it, and the conte
 ledger would be two statements of one limit, and content is already bounded by `MAX_SHARED_CONTENT_BYTES` and the
 asset packs installed.
 
-The core's bounds cap a session near 490 MB (65,536 slots and 2^18 mesh pages), so under a floor of 2 GiB no shipped
+The core's bounds cap a session near 0.8 GB (65,536 slots and 2^18 mesh pages), so under a floor of 2 GiB no shipped
 offer reaches the budget, and the memory notice fires only through the test fixture. The budget's line in the plan
 guards a lower floor or a larger bound, not today's play.
 
@@ -447,14 +462,17 @@ and the session's, as view-once has them name the view distance.
 - The session block, and its init stall at the join (B-XPGFJ6GACLA4TNIO, 22 to 53 ms at about 100 MB on the
   reference machine), follow the player's view distance, at the finest coarse option rather than the chosen one. A
   client at the default pays the default's block, not the largest offer's, though the server sees farther. The
-  estimates below are summed per part from `core/src/session.rs#layout` (about 4.2 KB a chunk slot, 0.78 KB a mesh
-  page, 2.1 KB a column), which gives the recorded 100 MB at today's 128×48, with the stall taken as linear in bytes:
+  blocks below are `core/src/session.rs`'s footprint of each offer on 2026-12-22 (9.2 KB a chunk slot, 3.3 KB a
+  column); the stall is the recorded one taken as linear in bytes, so an estimate until `trial-view-shipped` measures
+  the default's:
 
   | view distance | session block | join stall |
   |---|---|---|
-  | 128×96 (the default) | ≈ 180 MB | ≈ 40 to 95 ms |
-  | 160×96 | ≈ 270 MB | ≈ 60 to 145 ms |
-  | 184×96 | ≈ 360 MB | ≈ 80 to 190 ms |
+  | 64×48 | 75 MB | ≈ 16 to 40 ms |
+  | 96×64 | 163 MB | ≈ 36 to 86 ms |
+  | 128×96 (the default) | 354 MB | ≈ 78 to 187 ms |
+  | 160×96 | 527 MB | ≈ 116 to 279 ms |
+  | 184×96 | 684 MB | ≈ 150 to 362 ms |
 
   128×96 holds the frame budgets on the view trial's viewpoint but joins in 5.7 s, and ships as the default while the
   reference machine measures at 128×48 (owner, 2026-12-18; Task 3: the measured view).
@@ -482,20 +500,9 @@ and the session's, as view-once has them name the view distance.
 
 ### Task 5: view-settings
 
-**Content: the choices.** Task 4's offers gain the fog options, which land here because fog's end moves into the
-mechanism with this task, as shares of the view distance in use like the coarse options. `view.json` keeps the fog's `to_sky`. Content
-keeps every value; the code only chooses among them, and the load check grows to the fog list.
-
-**Fog ends at the edge of the view distance.** The fog's end is the horizontal view distance in use, and content
-states only the fog's start, as an option, and `to_sky`. This is a limit of the mechanism (PILLARS.md): the far plane
-is the fog's end (`client/src/camera.c`), so an end past the edge of the held chunks would show the cut, and no
-content asks for fog that ends short of it. Today the TypeScript shaping keeps the two equal; at run time only the
-mechanism can, and task 4's minimum rendered view distance keeps the view distance in use, and so the fog's end and
-the far plane, past the near plane. `FogContent::end_m` goes, and with it the load check that the fog starts before
-it ends (`core/src/content/view.rs`'s `start_m < end_m`). Its place is taken by a load check on each fog option: a
-share of at least 0 and below 1, so that the fog's start lies below its end at every view distance in use, as the
-fog divides by their span (`client/src/sky.h`). `client/src/sky.c#fog_of` and `client/src/camera.c`'s far plane
-read the view distance in use from `MorkView` instead of `MorkViewSettings`.
+**Content: the choices.** Task 4's one share for the fog's start becomes a list of options: 1/2, 5/8 (the default) and
+3/4. `view.json` keeps the fog's `to_sky`. Content keeps every value; the code only chooses among them, and task 4's
+load check on the share holds for each.
 
 **Core: the player's choice, held and kept.** `MorkConfig`'s `view_distance_m`, `fog_start_m` and `fog_end_m` are
 replaced by the offered choices. `mork_core_init` reads the player's view settings file from the player's folder, as
@@ -758,7 +765,7 @@ measured scenario comes before task 6, which measures the new interest by itself
 ## Alternatives considered
 
 - **Size every session for the largest view distance allowed,** so that every pick is taken at once. The owner ruled
-  against it (2026-12-18): every join would pay the largest block, about 360 MB at 184×96, whatever the player picks,
+  against it (2026-12-18): every join would pay the largest block, 684 MB at 184×96, whatever the player picks,
   and memory would no longer follow the choice.
 - **Size for the choice and take a new block on the same connection.** This keeps the seat and the actor. The server
   still follows the old session's chunks (nothing tells `server/src/sim.rs#follow`'s table that a session ended while

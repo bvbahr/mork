@@ -18,12 +18,12 @@ success_criteria:
 A player joins any server they can play on, at the largest view their memory, their GPU and the server allow, and is told when that is less than they asked for.
 
 ## Scope
-In: the design's Task 4 (the parent's DESIGN.md, Problem and Approach, "Task 4: largest-view"): the announced view distance, the offers and their load checks, the session planned within the bounds, the budget and its ledger, the terrain store made per session, the notices and the decline.
-Out: picking a view distance, coarse steps or fog (task/view-settings), and ranking actors by the session's view distance (task/interest-view).
+In: the design's Task 4 (the parent's DESIGN.md, Problem and Approach, "Task 4: largest-view"): the announced view distance, the offers and their load checks, the session planned within the bounds, the budget and its ledger, the fog ending at the view distance in use, the terrain store made per session, the notices and the decline.
+Out: picking a view distance, coarse steps or the fog's start (task/view-settings), and ranking actors by the session's view distance (task/interest-view).
 
 ## Context & constraints
 - The design is reviewed and the owner's rulings are in the parent's Log (2026-12-18): the offers, the budget's share and floor, and the server's view distance as the largest offer.
-- It was written before the slopes (D-QZISIUP3SJF32466) reached the mesh pages and the replica, so its figures of a session's size are checked against today's layout before they are cited.
+- Its session sizes were checked against the layout of 2026-12-22 and corrected there; the join stall beside them is an estimate until trial-view-shipped runs.
 - The wire changes, so an older client is declined by a newer server and the other way about.
 
 ### Origin
@@ -42,7 +42,7 @@ Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The core's half first (the wire, the offers, the plan), read by the lead before the client's half (the budget, the store, the notices) is built on it.
+The client's half (the plan through the C API, the decline, the budget, the fog, the store, the notices) on the core's half, which is on task/largest-view and read; then the code review, the gates and trial-view-shipped on the reference machine.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
