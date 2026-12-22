@@ -36,9 +36,8 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 - Tested with the maximum legal actor reach and the maximum ramp length together, across chunk edges and corners, with neighbour edits
 
 ### Drawing
-- Task 3 opens with an encoding contract, reviewed before code: the bit layout, the corner precision, the diagonal, how trimmed sides are represented, the worst-case page and scratch bound, and how runs that hold inclines are published to the culler and the shader
-- Today's arithmetic: the page header spends 7 + 4 × 6 = 31 bits, so a seventh facing per run (35 bits) does not fit; the quad's three words use 26, 32 and 32 bits
-- Geometry belongs to the ground voxel. A slope on a chunk's top layer rises above that chunk's box, so chunk and sector bounds grow conservatively to hold it, and culling never rejects a visible incline. Tested with top-layer ramps at frustum and sector edges
+- The encoding is task/ramp-draw's DESIGN.md, reviewed before code: the rises packed in the quad's three words, and the page header as it is
+- A slope is of its ground's voxel for the model and its block, and is drawn by the chunk that holds the air voxel it lies in, so every chunk draws inside its own box and the bounds stay. Culling never rejects a visible incline. Tested with slopes at frustum and sector edges
 - The terrain stays one paged draw (D-ZS43UVPNS5JBWJAV); if no encoding fits it, a decision change goes to the owner before anything is built
 - Lighting and AO on slopes follow the ground top's corners
 - Coarse meshes keep plain steps (owner). Where a fine sloped mesh meets a coarse stepped one, the seam shows no hole. That is required and tested on the actual adjoining meshes, after an edit and across a level transition. The change of shape at distance is allowed
