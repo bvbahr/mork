@@ -10,6 +10,8 @@ success_criteria:
   - a choice the server refuses is taken back, and other players still see only what the server says
   - the owner judges it on the impaired server
   - The design answers D-HAFDQYA55JPRKLSW's reason, that a predicted light must not light ground the server has not put the player near, and the reviewer judges it before code
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/own-beam
@@ -43,8 +45,10 @@ On the impaired server the owner found looking and walking good, "other than the
 - Reads: capi/src/remotes.rs `show_own`, core/src/predict.rs, client/src/carried.c, client/src/beams.c, D-TKTNTXRXZDPJEZTA (how a hand choice travels).
 
 ## Next
-- Parts 1 and 2 of DESIGN.md's order of work are built on `task/own-beam-code`. Their code review comes next, then `glow-beam-own`, `frame-walk` and `frame-beam` on the reference machine against main.
-- Merging them, and starting part 3, wait for the owner's answer on the review sheet `own-light/own-light.ask.json` on the project's dert shelf.
+Hold: The owner's answer on the review sheet own-light/own-light.ask.json (dert shelf): should your own light follow what you do at once, even before the server has caught up?
+
+- Parts 1 and 2 of DESIGN.md's order of work are built on `task/own-beam-code` and reviewed (own-light/code-review.md on the shelf). One high and one medium are open: a placement heard in part lights the new place by the old word, and a pose that cannot be lit leaves the last light on.
+- On an answer that goes ahead: those fixes, then parts 3 and 4, then `glow-beam-own`, `frame-walk` and `frame-beam` on the reference machine against main, and the owner's own play. Nothing of it merges before the answer.
 
 ## Evidence
 - The delay, by a throwaway probe on the impaired link's settings, 2026-12-22: the table in DESIGN.md. The probe is not kept; the scenario phase in the design replaces it.
