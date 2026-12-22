@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -43,10 +42,11 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
 
 
 ## Next
-Held: merges only once a full scenarios run of the change passes every budget and is pinned (owner, settle-merge = hold); frame-beam-night's move awaits the owner (beam-night, implications given in chat). Code and figures on task/settle-frame-runs at af27c20e.
+Blocked, not on the owner: merges only once a full scenarios run of the change passes every budget and is pinned (settle-merge = hold), and today's world run breaks tick lines on main as well. Then, as support work: bring the branch (af27c20e, 501 commits behind) up to main, move frame-beam-night too, run, pin, merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The owner (sheet 2026-12-16-settle-anchor, answered 2026-12-23): beam-night = move, so frame-beam-night goes to the settled leg in the same change. settle-merge = hold stands.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
