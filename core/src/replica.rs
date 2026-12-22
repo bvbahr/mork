@@ -520,6 +520,42 @@ pub struct MorkViewDistanceMetres {
     pub coarse_beyond: [u32; MORK_COARSE_LEVELS],
 }
 
+/// A box of chunks, its corners in it; one whose low corner passes its high one holds none.
+#[derive(Clone, Copy)]
+struct Span {
+    low: ChunkPos,
+    high: ChunkPos,
+}
+
+impl Span {
+    const NONE: Self = Self { low: ChunkPos::new(1, 1, 1), high: ChunkPos::new(0, 0, 0) };
+
+    /// The chunks `wide` each way on the ground and `tall` up and down from `centre`.
+    fn around(centre: ChunkPos, wide: i32, tall: i32) -> Self {
+        let ChunkPos { x, y, z } = centre;
+        Self { low: ChunkPos::new(x - wide, y - tall, z - wide), high: ChunkPos::new(x + wide, y + tall, z + wide) }
+    }
+
+    /// The chunks in this box and in `other`.
+    fn and(self, other: Self) -> Self {
+        let (a, b, c, d) = (self.low, other.low, self.high, other.high);
+        Self {
+            low: ChunkPos::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)),
+            high: ChunkPos::new(c.x.min(d.x), c.y.min(d.y), c.z.min(d.z)),
+        }
+    }
+
+    fn holds(&self, pos: ChunkPos) -> bool {
+        let (low, high) = (self.low, self.high);
+        (low.x..=high.x).contains(&pos.x) && (low.y..=high.y).contains(&pos.y) && (low.z..=high.z).contains(&pos.z)
+    }
+
+    fn count(&self) -> u64 {
+        let along = |low: i32, high: i32| u64::try_from(i64::from(high) - i64::from(low) + 1).unwrap_or(0);
+        along(self.low.x, self.high.x) * along(self.low.y, self.high.y) * along(self.low.z, self.high.z)
+    }
+}
+
 /// The chunks within the view distance: the chunk the held volume is centred on, how many chunks
 /// each way the view distance reaches from it, and how far the walk of its chunks has come.
 #[derive(Clone, Copy)]
@@ -538,6 +574,10 @@ struct Within {
     /// in the part of the view distance that ring bounds.
     ring: i32,
     at: i32,
+    /// Chunks of the view distance that a walk from a centre before this one was given, which are
+    /// wanted still: the walk goes past them, so that one which starts anew at every chunk the
+    /// centre moves still comes to the far rings.
+    walked: Span,
 }
 
 impl Within {
@@ -566,12 +606,11 @@ impl Within {
     }
 
     fn holds(&self, pos: ChunkPos) -> bool {
-        let ChunkPos { x, y, z } = self.centre;
-        (pos.x - x).abs().max((pos.z - z).abs()) <= self.horizontal && (pos.y - y).abs() <= self.vertical
+        Span::around(self.centre, self.horizontal, self.vertical).holds(pos)
     }
 
-    /// The view distance's chunks from where the walk of them stands, nearest ring first; it ends
-    /// when the view distance has been walked whole.
+    /// The view distance's chunks not walked before, from where the walk of them stands, nearest
+    /// ring first; it ends when the view distance has been walked whole.
     fn next(&mut self) -> Option<ChunkPos> {
         while self.ring <= self.horizontal.max(self.vertical) {
             // The ring's part of the view distance: no wider or taller than the view distance is.
@@ -581,8 +620,14 @@ impl Within {
                 let at = self.at;
                 let (x, z, y) = (at % across - wide, at / across % across - wide, at / (across * across) - tall);
                 if x.abs().max(y.abs()).max(z.abs()) == self.ring {
+                    let pos = ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z);
+                    if self.walked.holds(pos) {
+                        // Past the far end of what is walked of this row.
+                        self.at = at - x + (self.walked.high.x - self.centre.x).min(wide) + 1;
+                        continue;
+                    }
                     self.at += 1;
-                    return Some(ChunkPos::new(self.centre.x + x, self.centre.y + y, self.centre.z + z));
+                    return Some(pos);
                 }
                 // Off the ring, the rest of the row meets it at its far end at most.
                 let row_end = at - x + wide;
@@ -591,6 +636,19 @@ impl Within {
             (self.ring, self.at) = (self.ring + 1, 0);
         }
         None
+    }
+
+    /// The chunks walked that stay within the view distance looked at from `centre`, for the walk
+    /// from there to go past. A box holds them, so it is the larger of the one walked before and
+    /// the one the rings walked whole make; the rest of what was walked is walked once more.
+    fn walked_from(&self, centre: ChunkPos) -> Span {
+        let view = Span::around(centre, self.horizontal, self.vertical);
+        let before = self.walked.and(view);
+        // The ring the walk stands on is not walked whole, and the last chunk of it may be one
+        // `back` went back to.
+        let Some(ring) = self.ring.checked_sub(1).filter(|&ring| ring >= 0) else { return before };
+        let rings = Span::around(self.centre, ring.min(self.horizontal), ring.min(self.vertical)).and(view);
+        if rings.count() > before.count() { rings } else { before }
     }
 
     /// Makes the chunk `next` gave last the one it gives again.
@@ -950,6 +1008,12 @@ impl Replica {
         }
         self.tables.by_pos.remove(pos);
         self.tables.places[index] = None;
+        // A chunk let go within the view distance is one a walk may have gone past: it starts over.
+        if let Some(within) = &mut self.within
+            && within.holds(pos)
+        {
+            (within.ring, within.at, within.walked) = (0, 0, Span::NONE);
+        }
         self.recount(index);
         let entry = &mut self.tables.entries[index];
         let entry = std::mem::replace(entry, Entry::vacant(entry.drawing));
@@ -1052,7 +1116,15 @@ impl Replica {
         let near = |reach: i32| reach.min(i32::try_from(coarse_beyond[0]).unwrap_or(i32::MAX));
         let chunks = centre.chunks_in_world_around(horizontal, vertical);
         let near = centre.chunks_in_world_around(near(horizontal), near(vertical));
-        self.within = Some(Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0 });
+        // What was walked stays walked while the view distance is the same and it stays within it.
+        let walked = self
+            .within
+            .filter(|from| {
+                (from.horizontal, from.vertical, from.coarse_beyond) == (horizontal, vertical, coarse_beyond)
+            })
+            .map_or(Span::NONE, |from| from.walked_from(centre));
+        self.within =
+            Some(Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0, walked });
         // Each entry's count is of the centre before until it is checked.
         self.recentrings = self.recentrings.wrapping_add(1);
         let stats = &mut self.stats;
@@ -2271,6 +2343,7 @@ mod tests {
     use crate::world::voxel::{PLAYER_WORK, RampMode};
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
+    use std::collections::BTreeSet;
 
     const SPEC: MorkSessionSpec = MorkSessionSpec {
         resident_chunks: 12,
@@ -2632,6 +2705,145 @@ mod tests {
         assert!(!replica.tables.entries[waiting].drawing.awaits_columns);
     }
 
+    /// Room for a view distance that reaches six chunks on the ground and two up and down, the ring
+    /// kept around it, and the columns of both.
+    const WALKED_SPEC: MorkSessionSpec = MorkSessionSpec {
+        resident_chunks: 15 * 15 * 5,
+        spare_slots: 1,
+        actors: 0,
+        remote_actors: 0,
+        columns: 17 * 17,
+        mesh_pages: 8,
+        predicted_builds: 0,
+        predicted_slots: 0,
+    };
+
+    /// The chunks of the view distance around `centre` that are not wanted, by their ring, nearest first.
+    fn unwanted(replica: &Replica, centre: ChunkPos, view_distance: MorkViewDistance) -> Vec<i32> {
+        let (wide, tall) = (view_distance.horizontal.cast_signed(), view_distance.vertical.cast_signed());
+        let mut rings: Vec<i32> = (-wide..=wide)
+            .flat_map(|x| (-tall..=tall).flat_map(move |y| (-wide..=wide).map(move |z| [x, y, z])))
+            .filter(|&[x, y, z]| replica.entry_of(ChunkPos::new(centre.x + x, centre.y + y, centre.z + z)).is_none())
+            .map(|[x, y, z]| x.abs().max(y.abs()).max(z.abs()))
+            .collect();
+        rings.sort_unstable();
+        rings
+    }
+
+    /// A pump, its commands taken as the network would take them, held to what it may change.
+    fn pump_walking(replica: &mut Replica) {
+        let before = replica.stats();
+        replica.advance();
+        let after = replica.stats();
+        let let_go = after.chunks_let_go - before.chunks_let_go;
+        let wanted = u64::from(after.chunks_wanted) + let_go - u64::from(before.chunks_wanted);
+        assert!(wanted + let_go <= u64::from(replica.limits.held_changes), "{wanted} wanted, {let_go} let go");
+        while replica.shared.try_next_command().is_some() {}
+    }
+
+    #[test]
+    fn a_view_distance_that_keeps_moving_has_every_ring_of_it_wanted_in_time() {
+        let view_distance = MorkViewDistance { horizontal: 6, vertical: 2, ..MorkViewDistance::cube(0) };
+        let mut replica = replica_of(&WALKED_SPEC);
+        // A walk of the whole view distance takes more pumps than a step is given here, and the
+        // chunks a step brings in take fewer: at most 13 by 13 of them, a let go and a want each.
+        (replica.limits.view_distance_checks, replica.limits.held_changes) = (128, 128);
+        let pumps_a_step = 4;
+        assert!(replica.limits.view_distance_checks * pumps_a_step < 13 * 13 * 5);
+        let mut centre = ORIGIN;
+        replica.look_from(centre, view_distance).expect("the view distance fits");
+        while !unwanted(&replica, centre, view_distance).is_empty() {
+            pump_walking(&mut replica);
+        }
+        let straight = |step: [i32; 3]| std::iter::repeat_n(step, 8);
+        // Along the ground, over a corner of it, up, down, and to and fro over one border.
+        let steps = straight([1, 0, 0])
+            .chain(straight([1, 0, 1]))
+            .chain(straight([0, 1, 0]))
+            .chain(straight([0, -1, 0]))
+            .chain([[1, 0, 0], [-1, 0, 0]].into_iter().cycle().take(16));
+        for (at, [x, y, z]) in steps.enumerate() {
+            centre = ChunkPos::new(centre.x + x, centre.y + y, centre.z + z);
+            replica.look_from(centre, view_distance).expect("the view distance fits");
+            for _ in 0..pumps_a_step {
+                pump_walking(&mut replica);
+            }
+            let rings = unwanted(&replica, centre, view_distance);
+            assert!(
+                rings.is_empty(),
+                "step {at}: {} chunks not wanted {pumps_a_step} pumps on, on rings {:?} to {:?}",
+                rings.len(),
+                rings.first(),
+                rings.last()
+            );
+        }
+        // A chunk let go within the view distance is wanted again without the centre moving.
+        replica.unwant(centre).expect("queue room");
+        for _ in 0..pumps_a_step {
+            pump_walking(&mut replica);
+        }
+        assert!(unwanted(&replica, centre, view_distance).is_empty(), "the walk started over");
+    }
+
+    /// Takes the commands queued as the network would, keeping `kept` the chunks asked for and not
+    /// let go since.
+    fn take_commands(replica: &Replica, kept: &mut BTreeSet<ChunkPos>) {
+        while let Some(command) = replica.shared.try_next_command() {
+            match command {
+                Command::Want { pos, .. } => {
+                    kept.insert(pos);
+                }
+                Command::Unwant(pos) => {
+                    kept.remove(&pos);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_walk_recentred_part_way_round_a_ring_still_gives_every_chunk_not_given_and_kept() {
+        let view_distance = MorkViewDistance { horizontal: 6, vertical: 2, ..MorkViewDistance::cube(0) };
+        let mut replica = replica_of(&WALKED_SPEC);
+        let mut kept = BTreeSet::new();
+        let mut centre = ORIGIN;
+        replica.look_from(centre, view_distance).expect("the view distance fits");
+        let mut gone_past = 0;
+        // One pump a step, too few for the first fill to end: every move finds a ring part walked.
+        // Every other pump has a command queue with little room, so its walk ends on a put-off want;
+        // the rest end at what a pump may change.
+        for step in 0..48 {
+            let pressed = step % 2 == 1;
+            if pressed {
+                while replica.shared.send_command(Command::Disconnect) {}
+                for _ in 0..7 + step % 5 {
+                    replica.shared.try_next_command().expect("the queue is full");
+                }
+            }
+            replica.limits.held_changes = if pressed { 128 } else { 40 };
+            replica.advance();
+            if pressed {
+                assert!(!replica.shared.send_command(Command::Disconnect), "step {step}: the queue filled");
+            }
+            take_commands(&replica, &mut kept);
+            let [x, y, z] = [[1, 0, 0], [0, 0, 1], [1, 1, 0], [-1, 0, 0], [0, -1, 1], [1, 0, 1]][step / 2 % 6];
+            centre = ChunkPos::new(centre.x + x, centre.y + y, centre.z + z);
+            replica.look_from(centre, view_distance).expect("the view distance fits");
+            let mut walk = replica.within.expect("it was looked from");
+            let left: BTreeSet<_> = std::iter::from_fn(|| walk.next()).collect();
+            let view: Vec<_> = cube(centre, 6).into_iter().filter(|&pos| walk.holds(pos)).collect();
+            let lost: Vec<_> = view.iter().filter(|&pos| !kept.contains(pos) && !left.contains(pos)).collect();
+            assert!(
+                lost.is_empty(),
+                "step {step}: {} chunks neither wanted nor to come, {:?}",
+                lost.len(),
+                lost.first()
+            );
+            gone_past += view.len() - left.len();
+        }
+        assert!(gone_past > 0, "the walk went past what it had given");
+    }
+
     #[test]
     fn the_view_distance_counts_what_it_holds_a_bounded_few_chunks_a_pump_after_it_moves() {
         let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
@@ -2746,6 +2958,7 @@ mod tests {
             near: 0,
             ring: 0,
             at: 0,
+            walked: Span::NONE,
         }
     }
 
@@ -2803,6 +3016,25 @@ mod tests {
         }
         let within = within_of(MorkViewDistance { horizontal: 3, vertical: 1, ..MorkViewDistance::cube(0) });
         assert!(!within.holds(ChunkPos::new(5, 2, -5)) && within.holds(ChunkPos::new(8, 1, -8)));
+    }
+
+    #[test]
+    fn a_walk_goes_past_what_was_walked_and_gives_the_rest_nearest_first() {
+        let mut within = within_of(MorkViewDistance { horizontal: 3, vertical: 2, ..MorkViewDistance::cube(0) });
+        let all: Vec<_> = std::iter::from_fn(|| within.next()).collect();
+        assert_eq!(within.walked_from(within.centre).count(), all.len() as u64, "all walked stays walked");
+        // The centre moves along, up and across: what is new of it is what the walk gives.
+        let mut moved = within_of(MorkViewDistance { horizontal: 3, vertical: 2, ..MorkViewDistance::cube(0) });
+        moved.centre = ChunkPos::new(6, 1, -7);
+        moved.walked = within.walked_from(moved.centre);
+        let new: Vec<_> = std::iter::from_fn(|| moved.next()).collect();
+        let mut expected: Vec<_> =
+            cube(moved.centre, 3).into_iter().filter(|&pos| moved.holds(pos) && !within.holds(pos)).collect();
+        assert!(new.is_sorted_by_key(|&pos| moved.distance(pos)), "nearest ring first");
+        let mut given = new.clone();
+        given.sort();
+        expected.sort();
+        assert_eq!(given, expected);
     }
 
     fn wanted(replica: &Replica) -> Vec<ChunkPos> {

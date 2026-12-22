@@ -662,9 +662,9 @@ pub struct MorkPumpLimits {
     pub completions: u32,
     /// Chunks wanted or let go as the held volume follows the view distance.
     pub held_changes: u32,
-    /// Chunks within the view distance checked, whether wanted then or found held: once the held
-    /// volume is centred anew, the walk from its centre finds most of them held before it finds
-    /// what is new.
+    /// Chunks within the view distance checked, whether wanted then or found held. Once the held
+    /// volume is centred anew, the walk from its centre goes past what a walk before it was given,
+    /// which counts as no check.
     pub view_distance_checks: u32,
     /// Chunks held checked again once the held volume is centred anew, for the level each is
     /// meshed at and for whether it is within the view distance.
