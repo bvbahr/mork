@@ -750,7 +750,8 @@ impl Sim {
         navigation.find_goals(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
             let target = mobs.get(handle)?.target?;
-            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
+            let at = actor.state.position;
+            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
         });
         self.laps.lap(Stage::Goals);
         navigation.build(&self.residency);

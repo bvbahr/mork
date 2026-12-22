@@ -4,7 +4,7 @@
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
-use super::field::{Field, UNREACHED};
+use super::field::{Costs, UNREACHED};
 use super::graph::{GraphPool, Places};
 use super::{DIRECTIONS, EDGE_I};
 
@@ -35,7 +35,7 @@ pub(super) struct Descent {
 }
 
 /// The descent of `field` from `from`, along the edges `graphs` has now: a cell the field reaches.
-pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, from: Standing) -> Descent {
+pub(super) fn descend(graphs: &GraphPool, field: &impl Costs, places: &impl Places, from: Standing) -> Descent {
     let class = graphs.class();
     let here = field.cost(from.chunk, from.column, from.level);
     let cell = graphs.column(from.place, from.column)[from.level];
@@ -52,7 +52,7 @@ pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, f
             from.chunk.z + nz.div_euclid(EDGE_I),
         );
         let column = usize::try_from(nz.rem_euclid(EDGE_I) * EDGE_I + nx.rem_euclid(EDGE_I)).expect("a column");
-        let Some(place) = places.slot(next).filter(|&place| graphs.is_built(place, next)) else {
+        let Some(place) = places.slot(next).filter(|&place| graphs.ready(place, next, column)) else {
             gone = true;
             continue;
         };
@@ -76,7 +76,13 @@ pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, f
 /// Whether a narrow cell is among `from` and the next `lead` cells of the descent of `field` from it: where a
 /// pursuer reading `field` is within `lead` cells of a passage one lane wide. The descent ends at the goal, at a
 /// cell the field does not reach, and where no neighbour is lower.
-pub(super) fn narrow_within(graphs: &GraphPool, field: &Field, places: &impl Places, from: Standing, lead: u8) -> bool {
+pub(super) fn narrow_within(
+    graphs: &GraphPool,
+    field: &impl Costs,
+    places: &impl Places,
+    from: Standing,
+    lead: u8,
+) -> bool {
     let mut at = from;
     for ahead in 0..=lead {
         if graphs.column(at.place, at.column)[at.level].narrow() {

@@ -77,6 +77,33 @@ struct World {
     out_of_reach: usize,
     /// The farthest follower's cost over the largest, of the fields with every follower within reach.
     ratios: Vec<f64>,
+    kept: Kept,
+}
+
+/// Prototype: what a hunt keeps beside the floor's figures.
+#[derive(Default)]
+struct Kept {
+    /// The tick of each hunter's first heading, and the ticks since it last had one or its player within reach, as
+    /// each such spell ended.
+    first: Vec<u64>,
+    spells: Vec<u64>,
+    /// Hunter ticks hunted, headed, within reach.
+    hunted: u64,
+    headed: u64,
+    reached: u64,
+    builds: Vec<crate::nav::proto::Built>,
+    lost: [u64; 5],
+    to_goal: u64,
+    to_old: u64,
+    mend_units: u64,
+    mended: u32,
+    idle_ticks: u64,
+    idle_units: u64,
+    /// Of each field: its followers' costs, sorted, how many it misses, its cells, its largest cost.
+    fields: Vec<(Vec<u32>, usize, usize, u32, usize)>,
+    /// Hunter ticks headed, by hundreds of ticks.
+    by_hundred: [u64; 10],
+    whys: Vec<String>,
 }
 
 impl World {
@@ -346,6 +373,16 @@ fn hunt(seed: u64) -> Result<World, String> {
     let mut fit = vec![false; HUNTERS];
     let (mut fields, mut out_of_reach, mut ratios) = (0, 0, Vec::new());
     let mut stood = vec![MorkPosition::default(); arena.sim.actors.capacity()];
+    let mut kept = Kept::default();
+    let mut spell = vec![0u64; HUNTERS];
+    let explain = asked("P_WHY").is_some();
+    let mut scratch = explain.then(|| arena.sim.navigation.as_ref().expect("navigation").scratch());
+    if asked("P_WARM").is_some() {
+        for &player in &players {
+            let at = arena.sim.actors.get(player).expect("player").state.position;
+            arena.sim.navigation.as_mut().expect("navigation").warm_box(&arena.sim.residency, kind, &at);
+        }
+    }
     for tick in 1..=HUNT_TICKS {
         for &hunter in &hunters {
             stood[usize::from(hunter.id)] = arena.sim.actors.get(hunter).expect("hunter").state.position;
@@ -359,6 +396,40 @@ fn hunt(seed: u64) -> Result<World, String> {
             } else {
                 ratios.extend(placed.farthest_over_largest);
             }
+            if let Some(scratch) = scratch.as_mut().filter(|_| !placed.missed.is_empty()) {
+                for place in 0..crate::nav::Held::places(&arena.sim.residency) {
+                    scratch.release(place);
+                }
+                let step = placed.missed.len().div_ceil(8);
+                for &(id, from) in placed.missed.iter().step_by(step) {
+                    let extent = routes.field_box();
+                    let why = crate::nav::why_not(scratch, &arena.sim.residency, extent, placed.goal, from);
+                    let [dx, dy, dz] = arena.sim.actors.get(players[0]).map_or([0.0; 3], |_| {
+                        let anchor = |cell: crate::nav::CellRef| {
+                            MorkPosition::of_voxel_centre([
+                                cell.chunk.x * 16 + i32::from(cell.column) % 16,
+                                cell.chunk.y * 16 + i32::from(cell.rest),
+                                cell.chunk.z * 16 + i32::from(cell.column) / 16,
+                            ])
+                        };
+                        anchor(placed.goal).to(&anchor(from))
+                    });
+                    kept.whys.push(format!(
+                        "why seed={seed} tick={tick} mob={id} missed={} of={} stopped={} off={dx:.1},{dy:.1},{dz:.1} from_here={} to_goal={} rise={:?} drop={:?} goal={:?} from={from:?}",
+                        placed.missed.len(),
+                        placed.missed.len() + placed.costs.len(),
+                        placed.stopped,
+                        why.from_here,
+                        why.to_goal,
+                        why.rise,
+                        why.drop,
+                        placed.goal,
+                    ));
+                }
+            }
+            let mut costs = placed.costs;
+            costs.sort_unstable();
+            kept.fields.push((costs, placed.missed.len(), placed.cells, placed.largest, placed.no_cell));
         }
         for (n, &hunter) in hunters.iter().enumerate() {
             let before = stood[usize::from(hunter.id)];
@@ -379,6 +450,18 @@ fn hunt(seed: u64) -> Result<World, String> {
             }
             lost += u64::from(!headed && !in_reach);
             unhunted += u64::from(!hunting);
+            kept.hunted += u64::from(hunting);
+            kept.headed += u64::from(headed);
+            kept.reached += u64::from(in_reach);
+            kept.by_hundred[usize::try_from((tick - 1) / 100).expect("a hundred")] += u64::from(headed || in_reach);
+            if headed || in_reach || !hunting {
+                if spell[n] > 0 {
+                    kept.spells.push(spell[n]);
+                }
+                spell[n] = 0;
+            } else {
+                spell[n] += 1;
+            }
             if tick <= SIGHT_WITHIN_TICKS {
                 fit[n] = fit[n] || sought(&arena, hunter);
             }
@@ -392,6 +475,21 @@ fn hunt(seed: u64) -> Result<World, String> {
     }
     let built = arena.stats().nav.builds_completed;
     assert_eq!(u64::try_from(fields).expect("a count"), built, "seed {seed}: every field placed was read");
+    kept.first.clone_from(&first);
+    kept.spells.extend(spell.into_iter().filter(|&ticks| ticks > 0));
+    let routes = arena.sim.navigation.as_mut().expect("navigation");
+    for trace in routes.traces(u64::from(HUNT_TICKS)) {
+        kept.builds.extend(&trace.builds);
+        for (sum, lost) in kept.lost.iter_mut().zip(trace.lost) {
+            *sum += lost;
+        }
+        kept.to_goal += trace.to_goal;
+        kept.to_old += trace.to_old;
+        kept.mend_units += trace.mend_units;
+        kept.mended += trace.mended;
+        kept.idle_ticks += trace.idle_ticks;
+        kept.idle_units += trace.idle_units;
+    }
     Ok(World {
         seed,
         places: name_of(&places),
@@ -399,7 +497,144 @@ fn hunt(seed: u64) -> Result<World, String> {
         fields,
         out_of_reach,
         ratios,
+        kept,
     })
+}
+
+/// Prototype: the ticks a hunter remembers a place it no longer sees.
+const REMEMBERS: u64 = 150;
+
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines, reason = "a prototype")]
+fn print_kept(worlds: &[World]) {
+    use crate::nav::proto::{Built, End, LOST, SWITCHES};
+    println!("kept switches {:?}", *SWITCHES);
+    let kept: Vec<&Kept> = worlds.iter().map(|world| &world.kept).collect();
+    let sum = |of: &dyn Fn(&Kept) -> u64| kept.iter().map(|&kept| of(kept)).sum::<u64>();
+    let firsts: Vec<u64> = kept.iter().flat_map(|kept| kept.first.iter().copied()).collect();
+    let within = |ticks: u64| firsts.iter().filter(|&&first| first <= ticks).count() as f64 / firsts.len() as f64;
+    let each: Vec<f64> = kept
+        .iter()
+        .map(|kept| kept.first.iter().filter(|&&first| first <= REMEMBERS).count() as f64 / HUNTERS as f64)
+        .collect();
+    let (_, error) = mean_and_error(&each);
+    println!(
+        "kept first within 30/75/150/300/999 {:.3} {:.3} {:.3} {:.3} {:.3} error150={error:.3} worst={:.3}",
+        within(30),
+        within(75),
+        within(150),
+        within(300),
+        within(999),
+        each.iter().copied().fold(1.0, f64::min),
+    );
+    let hunted = sum(&|kept| kept.hunted) as f64;
+    println!(
+        "kept of hunted: headed {:.3} within reach {:.3}; ticks served by hundreds {:?}",
+        sum(&|kept| kept.headed) as f64 / hunted,
+        sum(&|kept| kept.reached) as f64 / hunted,
+        (0..10)
+            .map(|at| sum(&|kept| kept.by_hundred[at]) as f64 / (worlds.len() * HUNTERS * 100) as f64)
+            .map(|share| format!("{share:.2}"))
+            .collect::<Vec<_>>()
+    );
+    let long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).count() as u64);
+    let in_long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).sum::<u64>());
+    println!("kept spells over {REMEMBERS}: {long}, {:.3} of the hunted ticks", in_long as f64 / hunted);
+    let headings = sum(&|kept| kept.to_goal + kept.to_old + kept.lost.iter().sum::<u64>()) as f64;
+    print!(
+        "kept headings: to the goal {:.3} to an older place {:.3}",
+        sum(&|kept| kept.to_goal) as f64 / headings,
+        sum(&|kept| kept.to_old) as f64 / headings
+    );
+    for (at, why) in LOST.iter().enumerate() {
+        print!(" {why} {:.3}", sum(&|kept| kept.lost[at]) as f64 / headings);
+    }
+    println!();
+    let builds: Vec<&Built> = kept.iter().flat_map(|kept| kept.builds.iter()).collect();
+    let all = |of: &dyn Fn(&Built) -> u64| builds.iter().map(|&built| of(built)).sum::<u64>();
+    let mend = sum(&|kept| kept.mend_units);
+    let idle = sum(&|kept| kept.idle_units);
+    let spent = all(&|built| built.graph_units + built.field_units) + mend;
+    let share = |units: u64| units as f64 / (spent + idle) as f64;
+    println!(
+        "kept units: spent {spent} idle {:.3} mending {:.3} ({} graphs) thrown field {:.3}",
+        share(idle),
+        share(mend),
+        kept.iter().map(|kept| kept.mended).sum::<u32>(),
+        share(all(&|built| built.thrown_units)),
+    );
+    for end in [End::Placed, End::Discarded, End::NoGoal, End::Running] {
+        for moved in [false, true] {
+            let these: Vec<&&Built> =
+                builds.iter().filter(|built| built.end == end && (built.still == 0) == moved).collect();
+            if these.is_empty() {
+                continue;
+            }
+            let sum = |of: &dyn Fn(&Built) -> u64| these.iter().map(|built| of(built)).sum::<u64>();
+            let count = these.len() as f64;
+            println!(
+                "kept builds {end:?}{}: {} graphs' units {:.3} field's {:.3} | each: ticks {:.1} graphs {:.1} columns {:.0} graph units {:.0} field units {:.0} restarts {:.2} cohort {:.1} still {:.1} stopped {:.2}",
+                if moved { " goal left" } else { "" },
+                these.len(),
+                share(sum(&|built| built.graph_units)),
+                share(sum(&|built| built.field_units)),
+                sum(&|built| built.ended - built.started) as f64 / count,
+                sum(&|built| u64::from(built.graphs)) as f64 / count,
+                sum(&|built| u64::from(built.columns)) as f64 / count,
+                sum(&|built| built.graph_units) as f64 / count,
+                sum(&|built| built.field_units) as f64 / count,
+                sum(&|built| u64::from(built.restarts)) as f64 / count,
+                sum(&|built| u64::from(built.cohort)) as f64 / count,
+                sum(&|built| u64::from(built.still)) as f64 / count,
+                sum(&|built| u64::from(built.stopped_at != u32::MAX)) as f64 / count,
+            );
+        }
+    }
+    let fields: Vec<_> = kept.iter().flat_map(|kept| kept.fields.iter()).collect();
+    let followers: usize = fields.iter().map(|field| field.0.len() + field.1).sum();
+    let missed: usize = fields.iter().map(|field| field.1).sum();
+    let mut cells: Vec<f64> = fields.iter().map(|field| field.2 as f64).collect();
+    cells.sort_by(f64::total_cmp);
+    println!(
+        "kept fields {} followers {followers} missed {missed} ({:.3}); no cell {}; none found {}; cells median {:.0} p10 {:.0} p90 {:.0}",
+        fields.len(),
+        missed as f64 / followers as f64,
+        fields.iter().map(|field| field.4).sum::<usize>(),
+        fields.iter().filter(|field| field.0.is_empty()).count(),
+        percentile(&cells, 0.5),
+        percentile(&cells, 0.1),
+        percentile(&cells, 0.9),
+    );
+    // Of the followers found, how many a bound past the nearer ones would lose.
+    let costs: Vec<f64> = {
+        let mut costs: Vec<f64> = fields.iter().flat_map(|field| field.0.iter().map(|&cost| f64::from(cost))).collect();
+        costs.sort_by(f64::total_cmp);
+        costs
+    };
+    println!(
+        "kept follower costs median {:.0} p90 {:.0} p99 {:.0} most {:.0}",
+        percentile(&costs, 0.5),
+        percentile(&costs, 0.9),
+        percentile(&costs, 0.99),
+        percentile(&costs, 1.0)
+    );
+    for (percent, least) in [(0, 60), (0, 120), (0, 200), (25, 60), (50, 60), (100, 60), (100, 120), (200, 60)] {
+        let (mut lost, mut from) = (0, 0);
+        for field in &fields {
+            let mut farthest = 0;
+            for (at, &cost) in field.0.iter().enumerate() {
+                if at > 0 && cost > farthest + least.max(farthest * percent / 100) {
+                    lost += field.0.len() - at;
+                    from += 1;
+                    break;
+                }
+                farthest = cost;
+            }
+        }
+        println!("kept bound {percent}% least {least}: loses {lost} of {} found, in {from} fields", costs.len());
+    }
+    for why in kept.iter().flat_map(|kept| kept.whys.iter()) {
+        println!("{why}");
+    }
 }
 
 /// Whether the hunters hunted, holding a target and stepped, in half of their ticks or more.
@@ -542,9 +777,12 @@ fn how_well_hunters_are_served() {
         assert!(earlier.len() > 1, "{path} has the lines of two worlds or more");
         let worlds = same_worlds(&earlier, threads);
         print_totals(&worlds);
+        print_kept(&worlds);
         print_comparison(&earlier, &worlds);
     } else {
-        print_totals(&first_worlds(number("MORK_HUNT_WORLDS", WORLDS), threads));
+        let worlds = first_worlds(number("MORK_HUNT_WORLDS", WORLDS), threads);
+        print_totals(&worlds);
+        print_kept(&worlds);
     }
     println!("took {} on {threads} threads", clock.wall());
 }

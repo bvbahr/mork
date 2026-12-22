@@ -16,7 +16,8 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
 use super::class::BodyClass;
-use super::graph::{GraphPool, Places, SlotState};
+use super::graph::{GraphPool, Places};
+use super::proto::SWITCHES;
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
 
 /// The cost of a cell the goal cannot be reached from.
@@ -107,12 +108,53 @@ pub(crate) struct Field {
     area: Option<FieldBox>,
     goal: Option<CellRef>,
     cost: Box<[u32]>,
+    /// Prototype: the cost its build stopped at, from which on it answers none, and the box's places it read.
+    pub(crate) stopped_at: u32,
+    pub(crate) read: u128,
+}
+
+/// Prototype: what a descent reads, a field or the settled part of a build.
+pub(crate) trait Costs {
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32;
+}
+
+impl Costs for Field {
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
+        Field::cost(self, chunk, column, level)
+    }
+}
+
+impl Costs for FieldBuild {
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
+        self.settled(chunk, column, level)
+    }
+}
+
+/// Prototype: whether a change in the places from `low` to `high` meets a place of `area` that `read` holds.
+pub(crate) fn meets_read(area: &FieldBox, read: u128, low: ChunkPos, high: ChunkPos) -> bool {
+    if !area.meets(low, high) {
+        return false;
+    }
+    if !SWITCHES.asked {
+        return true;
+    }
+    (0..area.places().expect("a box")).filter(|place| read >> place & 1 == 1).any(|place| {
+        let at = area.chunk_at(place);
+        (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y) && (low.z..=high.z).contains(&at.z)
+    })
 }
 
 impl Field {
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
-        Self { dims, area: None, goal: None, cost: vec![UNREACHED; dims.cells()].into_boxed_slice() }
+        Self {
+            dims,
+            area: None,
+            goal: None,
+            cost: vec![UNREACHED; dims.cells()].into_boxed_slice(),
+            stopped_at: UNREACHED,
+            read: 0,
+        }
     }
 
     /// The bytes a field of `class` over `box_places` places takes; `None` where the count overflows.
@@ -152,7 +194,9 @@ impl Field {
     pub(crate) fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
         self.area
             .and_then(|area| area.index(chunk))
-            .map_or(UNREACHED, |place| self.cost[self.dims.index(place, column, level)])
+            .map(|place| self.cost[self.dims.index(place, column, level)])
+            .filter(|&cost| cost < self.stopped_at)
+            .unwrap_or(UNREACHED)
     }
 }
 
@@ -214,9 +258,41 @@ pub(crate) struct FieldBuild {
     area: FieldBox,
     goal: CellRef,
     settling: Option<Settling>,
+    /// Prototype: the box's places it has read, the cost it stopped at, and the plain step it looks at next.
+    read: u128,
+    stopped_at: u32,
+    next_look: u32,
+}
+
+/// Prototype: what the next cell to settle is, or that another plain step has passed.
+enum Popped {
+    Cell(Settling),
+    Step,
+    Empty,
 }
 
 impl FieldBuild {
+    /// Prototype: the cost of a cell the build in hand has settled; `UNREACHED` for any other.
+    pub(crate) fn settled(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
+        if !matches!(self.phase, Phase::Running | Phase::Done) {
+            return UNREACHED;
+        }
+        let whole = self.phase == Phase::Done && self.stopped_at == UNREACHED;
+        self.area
+            .index(chunk)
+            .map(|place| self.cost[self.dims.index(place, column, level)])
+            .filter(|&cost| whole || cost < self.now)
+            .unwrap_or(UNREACHED)
+    }
+
+    pub(crate) fn read(&self) -> u128 {
+        self.read
+    }
+
+    pub(crate) fn stopped_at(&self) -> u32 {
+        self.stopped_at
+    }
+
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
         let ring = class.max_edge_cost() + 1;
@@ -235,6 +311,9 @@ impl FieldBuild {
             area: FieldBox { origin, extent: [0; 3] },
             goal: CellRef { chunk: origin, column: 0, rest: 0 },
             settling: None,
+            read: 0,
+            stopped_at: UNREACHED,
+            next_look: 0,
         }
     }
 
@@ -280,6 +359,9 @@ impl FieldBuild {
         self.area = area;
         self.goal = goal;
         self.phase = Phase::Seeding;
+        self.read = 0;
+        self.stopped_at = UNREACHED;
+        self.next_look = u32::from(self.class.costs.walk);
         Ok(())
     }
 
@@ -290,6 +372,8 @@ impl FieldBuild {
         std::mem::swap(&mut self.cost, &mut field.cost);
         field.area = Some(self.area);
         field.goal = Some(self.goal);
+        field.stopped_at = self.stopped_at;
+        field.read = self.read;
         self.phase = Phase::Idle;
     }
 
@@ -302,6 +386,18 @@ impl FieldBuild {
         solids: &S,
         budget: &mut u32,
     ) -> Progress {
+        self.advance_until(graphs, places, solids, budget, |_, _, _, _| false)
+    }
+
+    /// Prototype: `advance`, asking `enough` whenever its cost passes another plain step whether to stop there.
+    pub(crate) fn advance_until<S: Solids>(
+        &mut self,
+        graphs: &mut GraphPool,
+        places: &impl Places,
+        solids: &S,
+        budget: &mut u32,
+        mut enough: impl FnMut(&Self, &GraphPool, u32, &mut u32) -> bool,
+    ) -> Progress {
         if self.phase == Phase::Seeding {
             if !self.seed(graphs, places, solids, budget) {
                 return if self.phase == Phase::NoGoal { Progress::NoGoal } else { Progress::Pending };
@@ -309,9 +405,25 @@ impl FieldBuild {
             self.phase = Phase::Running;
         }
         while self.phase == Phase::Running {
-            let Some(settling) = self.settling.or_else(|| self.pop(graphs, places)) else {
-                self.phase = Phase::Done;
-                break;
+            let popped = match self.settling {
+                Some(settling) => Popped::Cell(settling),
+                None => self.pop(graphs, places),
+            };
+            let settling = match popped {
+                Popped::Cell(settling) => settling,
+                Popped::Empty => {
+                    self.phase = Phase::Done;
+                    break;
+                }
+                Popped::Step => {
+                    if enough(self, graphs, self.now, budget) {
+                        self.stopped_at = self.now;
+                        self.phase = Phase::Done;
+                        break;
+                    }
+                    self.next_look = self.now + u32::from(self.class.costs.walk);
+                    continue;
+                }
             };
             self.settling = Some(settling);
             if !self.read_predecessors(graphs, places, solids, budget) {
@@ -333,7 +445,8 @@ impl FieldBuild {
             self.phase = Phase::NoGoal;
             return false;
         };
-        if !ensure(graphs, slot, goal.chunk, solids, budget) {
+        self.read |= 1 << self.area.index(goal.chunk).expect("start checked the goal's place");
+        if !graphs.ensure(slot, goal.chunk, usize::from(goal.column), solids, budget) {
             return false;
         }
         let Some(level) = graphs.level_of(slot, usize::from(goal.column), goal.rest) else {
@@ -348,11 +461,15 @@ impl FieldBuild {
     }
 
     /// The next cell to settle, the least cost queued, if any.
-    fn pop(&mut self, graphs: &GraphPool, places: &impl Places) -> Option<Settling> {
+    fn pop(&mut self, graphs: &GraphPool, places: &impl Places) -> Popped {
         while self.queued > 0 {
             let bucket = (self.now % self.ring) as usize;
             let at = self.head[bucket];
             if at == NIL {
+                if self.now >= self.next_look {
+                    self.now += 1;
+                    return Popped::Step;
+                }
                 self.now += 1;
                 continue;
             }
@@ -364,9 +481,9 @@ impl FieldBuild {
             let chunk = self.area.chunk_at(place);
             let slot = places.slot(chunk).expect("a queued cell's place is held");
             let rest = graphs.column(slot, column)[level].rest;
-            return Some(Settling { cost: self.now, chunk, column, rest, direction: 0 });
+            return Popped::Cell(Settling { cost: self.now, chunk, column, rest, direction: 0 });
         }
-        None
+        Popped::Empty
     }
 
     /// Reads the settled cell's predecessors in each direction, relaxing them; whether it finished, or ran out
@@ -390,13 +507,19 @@ impl FieldBuild {
             let (fx, fz) = (ax.div_euclid(EDGE_I), az.div_euclid(EDGE_I));
             let column = usize::try_from(az.rem_euclid(EDGE_I) * EDGE_I + ax.rem_euclid(EDGE_I)).expect("a column");
             let layer = |dy: i32| ChunkPos::new(settling.chunk.x + fx, settling.chunk.y + dy, settling.chunk.z + fz);
-            for dy in -1..=1 {
+            let rest = i32::from(settling.rest);
+            // The layers a cell that steps up to this one, or drops to it, can rest in.
+            let layers = if SWITCHES.layers {
+                (rest - self.class.step_layers()).div_euclid(EDGE_I)..=(rest + self.class.drop_layers()).div_euclid(EDGE_I)
+            } else {
+                -1..=1
+            };
+            for dy in layers.clone() {
                 let chunk = layer(dy);
-                if self.area.index(chunk).is_none() {
-                    continue;
-                }
+                let Some(place) = self.area.index(chunk) else { continue };
+                self.read |= 1 << place;
                 if let Some(slot) = places.slot(chunk)
-                    && !ensure(graphs, slot, chunk, solids, budget)
+                    && !graphs.ensure(slot, chunk, column, solids, budget)
                 {
                     self.settling = Some(settling);
                     return false;
@@ -407,7 +530,7 @@ impl FieldBuild {
                 return false;
             }
             *budget -= 1;
-            for dy in -1..=1 {
+            for dy in layers {
                 let chunk = layer(dy);
                 let Some(place) = self.area.index(chunk) else { continue };
                 let Some(slot) = places.slot(chunk) else { continue };
@@ -458,14 +581,6 @@ impl FieldBuild {
         }
         self.queued -= 1;
     }
-}
-
-/// Makes sure `slot` holds `chunk`'s finished graph, building it on the budget; whether it does.
-fn ensure<S: Solids>(graphs: &mut GraphPool, slot: usize, chunk: ChunkPos, solids: &S, budget: &mut u32) -> bool {
-    if graphs.chunk(slot) != Some(chunk) || graphs.state(slot) == SlotState::Empty {
-        graphs.assign(slot, chunk);
-    }
-    graphs.step(slot, solids, budget) == SlotState::Built
 }
 
 const _: () = assert!(COLUMNS == EDGE * EDGE);

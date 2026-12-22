@@ -15,6 +15,7 @@ mod class;
 mod descent;
 mod field;
 mod graph;
+pub(crate) mod proto;
 mod routes;
 mod separation;
 mod sizing;
@@ -26,14 +27,14 @@ use class::{BodyClass, BodyClasses, EdgeCosts};
 #[cfg(test)]
 pub(crate) use field::UNREACHED;
 #[cfg(test)]
-use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
+pub(crate) use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
 #[cfg(test)]
 pub(crate) use graph::GRAPH_UNIT;
 pub(crate) use graph::Places;
 #[cfg(test)]
-use graph::{Cell, GraphPool};
+pub(crate) use graph::{Cell, GraphPool};
 #[cfg(test)]
-pub(crate) use routes::edit_region;
+pub(crate) use routes::{Why, edit_region, why_not};
 pub(crate) use routes::{Heading, Held, Plan, Routes, Want};
 pub(crate) use sizing::SizingError;
 #[cfg(test)]

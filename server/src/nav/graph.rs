@@ -20,6 +20,7 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use super::class::{BodyClass, Lattice};
+use super::proto::SWITCHES;
 use super::{COLUMNS, DIRECTIONS, EDGE_I, ROUNDED, STRAIGHT};
 
 /// The work units a graph's column scan or edge test costs, where a relaxation of a field costs one: a test
@@ -93,12 +94,33 @@ struct Slot {
     direction: u8,
     /// Work units already paid toward the scan or edge test next, of the `GRAPH_UNIT` it costs.
     paid: u8,
+    /// Prototype: a build asked for it, and no change of ground.
+    for_build: bool,
 }
 
 const _: () = assert!(GRAPH_UNIT <= u8::MAX as u32, "a part-paid step's units fit a byte");
 
-const EMPTY_SLOT: Slot =
-    Slot { chunk: None, state: SlotState::Empty, column: 0, scanned: false, cell: 0, direction: 0, paid: 0 };
+const EMPTY_SLOT: Slot = Slot {
+    chunk: None,
+    state: SlotState::Empty,
+    column: 0,
+    scanned: false,
+    cell: 0,
+    direction: 0,
+    paid: 0,
+    for_build: false,
+};
+
+/// Prototype: where a column's scan was cut short.
+#[derive(Clone, Copy)]
+struct Cursor {
+    slot: usize,
+    column: usize,
+    scanned: bool,
+    cell: u8,
+    direction: u8,
+    paid: u32,
+}
 
 /// One body class's graph slots, one per residency place.
 pub(crate) struct GraphPool {
@@ -109,6 +131,11 @@ pub(crate) struct GraphPool {
     slots: Box<[Slot]>,
     /// The work units every step of this pool has been paid in all.
     paid_units: u64,
+    /// Prototype: the columns of each place that are as the world is, and the scan under way.
+    fresh: Box<[[u64; 4]]>,
+    cursor: Option<Cursor>,
+    pub(crate) graphs_done: u32,
+    pub(crate) columns_done: u32,
 }
 
 impl GraphPool {
@@ -121,7 +148,107 @@ impl GraphPool {
             counts: vec![0; places * COLUMNS].into_boxed_slice(),
             slots: vec![EMPTY_SLOT; places].into_boxed_slice(),
             paid_units: 0,
+            fresh: vec![[0; 4]; places].into_boxed_slice(),
+            cursor: None,
+            graphs_done: 0,
+            columns_done: 0,
         }
+    }
+
+    /// Prototype: whether `column` of `chunk`, held in `slot`, can be read.
+    pub(crate) fn ready(&self, slot: usize, chunk: ChunkPos, column: usize) -> bool {
+        if SWITCHES.columns {
+            self.slots[slot].chunk == Some(chunk) && self.fresh[slot][column >> 6] >> (column & 63) & 1 == 1
+        } else {
+            self.is_built(slot, chunk)
+        }
+    }
+
+    /// Prototype: makes `column` of `chunk` readable, on the budget; whether it is.
+    pub(crate) fn ensure<S: Solids>(
+        &mut self,
+        slot: usize,
+        chunk: ChunkPos,
+        column: usize,
+        solids: &S,
+        budget: &mut u32,
+    ) -> bool {
+        if !SWITCHES.columns {
+            if self.chunk(slot) != Some(chunk) || self.state(slot) == SlotState::Empty {
+                self.assign(slot, chunk);
+                self.slots[slot].for_build = true;
+            }
+            return self.step(slot, solids, budget) == SlotState::Built;
+        }
+        if self.slots[slot].chunk != Some(chunk) {
+            self.assign(slot, chunk);
+        }
+        if self.ready(slot, chunk, column) {
+            return true;
+        }
+        let at = slot * COLUMNS + column;
+        let base = at * self.levels;
+        let cursor = self.cursor.take().filter(|cursor| cursor.slot == slot && cursor.column == column);
+        let class = self.class;
+        let collider = Collider::of(&class.habitus, [chunk.x, chunk.y, chunk.z], solids);
+        let mut now = cursor.unwrap_or(Cursor { slot, column, scanned: false, cell: 0, direction: 0, paid: 0 });
+        loop {
+            if now.scanned && now.cell >= self.counts[at] {
+                break;
+            }
+            if now.scanned && now.direction == 8 {
+                now.cell += 1;
+                now.direction = 0;
+                continue;
+            }
+            let pay = (SWITCHES.graph_unit - now.paid).min(*budget);
+            *budget -= pay;
+            self.paid_units += u64::from(pay);
+            now.paid += pay;
+            if now.paid < SWITCHES.graph_unit {
+                self.cursor = Some(now);
+                return false;
+            }
+            now.paid = 0;
+            if now.scanned {
+                let cell = &mut self.cells[base + usize::from(now.cell)];
+                let direction = usize::from(now.direction);
+                if let Some(to) = transition(&collider, &class, column, *cell, direction) {
+                    cell.mask |= 1 << direction;
+                    cell.to[direction] = to;
+                }
+                now.direction += 1;
+            } else {
+                let found = &mut self.cells[base..base + self.levels];
+                self.counts[at] = scan(&collider, &class, column, found);
+                now.scanned = true;
+            }
+        }
+        self.fresh[slot][column >> 6] |= 1 << (column & 63);
+        self.columns_done += 1;
+        true
+    }
+
+    /// Prototype: the columns of `chunk`, held in `slot`, from `low` to `high` in the world's voxels are stale.
+    pub(crate) fn mark_stale(&mut self, slot: usize, chunk: ChunkPos, low: [i32; 2], high: [i32; 2]) {
+        if self.slots[slot].chunk != Some(chunk) {
+            return;
+        }
+        let within = |low: i32, high: i32, chunk: i32| (low - chunk * EDGE_I).max(0)..=(high - chunk * EDGE_I).min(15);
+        for z in within(low[1], high[1], chunk.z) {
+            for x in within(low[0], high[0], chunk.x) {
+                let column = usize::try_from(z * EDGE_I + x).expect("a column");
+                self.fresh[slot][column >> 6] &= !(1 << (column & 63));
+                if self.cursor.is_some_and(|cursor| cursor.slot == slot && cursor.column == column) {
+                    self.cursor = None;
+                }
+            }
+        }
+    }
+
+    /// Prototype: whether a build asked for the graph being built in `slot`.
+    pub(crate) fn for_build(&self, slot: usize) -> bool {
+        self.slots[slot].for_build
     }
 
     /// The work units steps of this pool have been paid in all.
@@ -179,12 +306,16 @@ impl GraphPool {
     pub(crate) fn assign(&mut self, slot: usize, chunk: ChunkPos) {
         self.slots[slot] = Slot { chunk: Some(chunk), state: SlotState::Building, ..EMPTY_SLOT };
         self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].fill(0);
+        self.fresh[slot] = [0; 4];
+        self.cursor = self.cursor.filter(|cursor| cursor.slot != slot);
     }
 
     /// Empties `slot`.
     pub(crate) fn release(&mut self, slot: usize) {
         self.slots[slot] = EMPTY_SLOT;
         self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].fill(0);
+        self.fresh[slot] = [0; 4];
+        self.cursor = self.cursor.filter(|cursor| cursor.slot != slot);
     }
 
     /// The cells of a column of a place, lowest first.
@@ -213,11 +344,11 @@ impl GraphPool {
             // A scan or an edge test is paid for before it is run, over as many ticks as the budget takes.
             let costs = !meta.scanned || (usize::from(meta.cell) < usize::from(self.counts[at]) && meta.direction < 8);
             if costs {
-                let pay = (GRAPH_UNIT - u32::from(meta.paid)).min(*budget);
+                let pay = (SWITCHES.graph_unit - u32::from(meta.paid)).min(*budget);
                 *budget -= pay;
                 self.paid_units += u64::from(pay);
                 meta.paid += u8::try_from(pay).expect("a payment is within a graph unit");
-                if u32::from(meta.paid) < GRAPH_UNIT {
+                if u32::from(meta.paid) < SWITCHES.graph_unit {
                     break;
                 }
                 meta.paid = 0;
@@ -246,6 +377,7 @@ impl GraphPool {
         }
         if usize::from(meta.column) == COLUMNS {
             meta.state = SlotState::Built;
+            self.graphs_done += 1;
         }
         self.slots[slot] = meta;
         meta.state

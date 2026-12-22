@@ -104,7 +104,7 @@ impl Hunt {
         self.tick += 1;
         let wants = &self.wants;
         self.routes.find_goals(&self.land, self.tick, |id| {
-            wants[id].map(|place| Want { kind: 0, target: ActorHandle::NONE, place })
+            wants[id].map(|place| Want { kind: 0, target: ActorHandle::NONE, place, at: place })
         });
         self.routes.build(&self.land);
         self.routes.stats().goal_lookups - before
@@ -160,7 +160,7 @@ fn pursuers_of_one_place_in_two_classes_get_their_own_answers() {
     let place = at(8.5, FEET, 8.5);
     routes.find_goals(&land, 1, |id| {
         let kind = u8::try_from(id).expect("two pursuers");
-        Some(Want { kind, target: ActorHandle::NONE, place })
+        Some(Want { kind, target: ActorHandle::NONE, place, at: place })
     });
     assert_eq!(routes.stats().goal_lookups, 2);
     let (short, tall) = (routes.fresh_goal(&land, 0, &place), routes.fresh_goal(&land, 1, &place));
