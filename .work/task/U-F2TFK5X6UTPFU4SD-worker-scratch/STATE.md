@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -38,10 +38,10 @@ perf. Each meshing worker allocates a LightVolume, a Mesher and quad buffers on 
 
 
 ## Next
-Merged at 0a2a8ca1. Close once main's CI and the named suite are green on it.
+Merged at 0a2a8ca1, main's CI 51167573034 green. Closing.
 
 ## Evidence
-- Merged at 0a2a8ca1 (branch CI 51164110352, tree 0badc98621e7). Suite on the branch 1985 passed, 22 skipped.
+- Merged at 0a2a8ca1 (branch CI 51164110352, tree 0badc98621e7). The named suite passed 3 of 3 on it. Suite on the branch 1985 passed, 22 skipped.
 - In the block: `Scratch::lay` (core/src/workers.rs) takes the volume, actor box, mesher cells, quads, pages and tops from the process block; `mesh`, `light` and `worldgen` are made in a `Store`, and nothing of a worker's is on the heap.
 - The allocation test runs every kind of job for a worker's whole life under the counting allocator and holds it to none; it fails on the scratch as it was, and checks that each job wrote its output (verification of the review).
 - Stated: 3,036,736 bytes a worker, scaled by content's worker count. With two, the process block goes from 1,565,696 to 7,639,168 bytes and the frozen total from 33,488,512 to 39,561,984.
