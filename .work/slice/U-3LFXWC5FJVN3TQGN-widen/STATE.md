@@ -32,9 +32,8 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- The design is settled: after its review the lead narrowed it to nine lines and six windows. Code reviews judge the commits against it.
-- The four questions at DESIGN.md's end go to the owner on a sheet. They hold no code up, but all four are answered before the runs: 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
-- The coder starts with the tap, the first step of DESIGN.md's order of work. No code is written yet.
+- The coder builds steps 1 to 3 of DESIGN.md's order of work on task/widen-measure: the tap, the shares with the rule, the window. The code reviews judge the commits against the design, which is settled.
+- The four questions are with the owner: slow-link-bodies/slow-link-bodies.ask.json on the shelf. All four are answered before the runs (step 4): 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
 
 ## Evidence
 What telling more zombies every tick takes, 2026-12-22, from the server's own packer (`Budget::derive` and `Budget::layout` at 931b0dd4, in a test that was not kept). Bytes are a tick's fullest, envelopes included; kbit/s are a tick's mean, with the 303 bytes of the other datagrams a player who stands is sent.
