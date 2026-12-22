@@ -32,9 +32,9 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- The reviewer checks the fixes to DESIGN.md (its ten findings, one fix round).
-- The four questions at DESIGN.md's end go to the owner. They hold no code up, but all four are answered before the runs: 1 and 4 set what is judged, 2 the order of the candidates, 3 what a late answer leads to.
-- Then the order of work in DESIGN.md, from the tap on. No code is written yet.
+- The design is settled: after its review the lead narrowed it to nine lines and six windows. Code reviews judge the commits against it.
+- The four questions at DESIGN.md's end go to the owner on a sheet. They hold no code up, but all four are answered before the runs: 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
+- The coder starts with the tap, the first step of DESIGN.md's order of work. No code is written yet.
 
 ## Evidence
 What telling more zombies every tick takes, 2026-12-22, from the server's own packer (`Budget::derive` and `Budget::layout` at 931b0dd4, in a test that was not kept). Bytes are a tick's fullest, envelopes included; kbit/s are a tick's mean, with the 303 bytes of the other datagrams a player who stands is sent.
@@ -49,6 +49,8 @@ What telling more zombies every tick takes, 2026-12-22, from the server's own pa
 | 16, and every other each 5 ticks | 980 B, 304 | 1618 B, 454 | 2580 B, 690 | no such value exists |
 | 16, and every other each 3 ticks | 1124 B, 342 | 2122 B, 582 | 3794 B, 980 | no such value exists |
 
+29 is the most the wire holds. It is not run, since at 256 actors it needs more than the 500 kbit/s a player may be sent.
+
 A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 25 on 16 processors, in a build that is not a release's, from 1b0ef209 with a crude tap. It shaped the design and proves nothing. Two runs of 60 s with different link seeds, two players in regular legs of 1.5 s, 48 zombies, rtt-100, bodies within 12 m; the first figure is run 1's. The class was guessed from the spacing of a zombie's words, which misses changes of class.
 
 | misplaced frames of zombies, by candidate | told every tick | told in turn, under 14 ticks silent | told in turn, 14 or more |
@@ -61,7 +63,7 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 | steered at its prey, eased, no walls | 7.4 %, 8.2 % | 54 %, 58 % | 72 %, 75 % |
 
 - For a zombie told in turn the silence between words is the harm, not the link: at the 95th percentile of run 2, 0.77 m came from what it did since its last word, 0.41 m from the easing and 0.30 m from the link.
-- Of the frames of zombies within 3 m of the player, 23 % were of zombies told in turn, and 66 % of those were misplaced; of the others 5.5 %, so about 1 in 5 of all (run 2).
+- Of the frames of zombies within 3 m of the player, 23 % were of zombies told in turn, and 66 % of those were misplaced; of the others 5.5 %, so about 1 in 5 of all (run 2). Whom each zombie hunted was not kept.
 - A switch: 150 of 150 answered with the item asked in both runs; key to the server's word 150 ms at the median in both, 267 and 251 ms at the 95th percentile; the next frame came 17 ms after the key.
 - Checks: 263,000 words equal the tap's state of their tick, none off; no tick was skipped. Today's rule replayed gave shares about 0.2 percentage points above what the clients showed, because it worked out a word's age in another way: a replay has to repeat the client's own operations.
 - Not looked at: the step over the held blocks, and a server that really tells more zombies every tick.
@@ -80,4 +82,4 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 - [ ] backlog, if the measured runs agree: a close zombie that hunts the player may still be told only once in 15 ticks. Content can raise the number told every tick to 20 at 256 actors and no further; telling the nearest first, or the close ones in a shorter turn, needs new code in the told wire
 - [ ] backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash
 - [ ] backlog: no client draws the item in anyone's hand though the core fills it for every figure, and the own figure's is never set (`Remotes::tell` returns before it)
-- [ ] perf: nothing the game runs changes; one named run of about eleven minutes, once, on demand, none in the suite, no budget moved
+- [ ] perf: nothing the game runs changes; one named run of about eight minutes, once, on demand, none in the suite, no budget moved
