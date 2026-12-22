@@ -14,6 +14,7 @@ Three facts of the code shape the design.
 ### The fight
 Two players on rtt-100 stand in the middle of 48 zombies raised in the `Concentrated` layout (3 to 11 m away). Both run the shipped client core through its own walk, at 60 frames a second by the clock.
 
+- **Ground**: a level rock floor, 32.5 by 60.5 m, laid in the air over the spawn before anyone joins. The world itself is nowhere level for the length of a leg, so players who walk by the clock left the zombies above ledges they would not walk off, and the hunt ended.
 - **Route**: one player runs north and back, the other south and back, in legs of 1, 2 and 3 seconds, over and over, and stands 1.5 s after each leg. They face the way they last ran, and jump as the crowd's `Pace` does.
 - **Window**: 5 s after the last zombie is raised, 60 s are measured.
 - **Server and seeds**: every window has a fresh server, because a server's link is fixed when it starts. Window `w` (1, 2, 3) seeds the server's link with `10w` and the clients' with `10w + 1` and `10w + 2`.
@@ -84,7 +85,7 @@ A line **passes** when in each of its three windows at most 1 close pursuer in 2
 A turn, stop or start compares a zombie's mean level velocity over the 8 ticks before a tick with that over the 8 after. A turn is more than 45° with both above 1 m/s; a stop or start is a change between above 1.5 and below 0.3 m/s. It is counted at the first tick where it holds, and not again within half a second.
 
 ### Held items
-In the three windows with 16 told, both players swap between two different items every 1.2 to 1.8 s, drawn from a fixed seed so that the key falls anywhere within a tick, and none in a window's last second. That gives some 230 switches.
+Both players swap between two different items every 1.2 to 1.8 s, drawn from a fixed seed so that the key falls anywhere within a tick, and none in a window's last second. They do so at both settings, since a flashlight lights the other player and light decides whom a zombie sees. The answer is taken from the three windows with 16 told alone, which gives some 230 switches.
 
 - **Time**: from the frame that takes the key to the first frame in which the client has heard that the input carrying it was applied, and that the hand holds the asked item. Attempts are told apart by that input's sequence number. The baseline is 0 ms, since the frame that takes the key could show the client's own choice.
 - **Left out, and counted**: a switch that another overtook before its answer.
@@ -115,6 +116,7 @@ The bounds (0.35 m, 0.6 m, 1 in 20, 100 ms) were committed before any figure of 
 
 ## Risks
 - **The fight is scripted.** The shares hold for this fight: 24 hunters a player, where 248 zombies on 8 players would be 31. The verdict says so.
+- **The ground is level.** A line that passes there need not pass on rough ground, where bodies also climb, drop and turn round ledges. The verdict says that too.
 - **1 in 20 is a tolerance, not a measured limit of what a player notices.** The one-tick-later share shows how firmly a verdict stands.
 
 ## For the owner
