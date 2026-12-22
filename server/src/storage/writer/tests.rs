@@ -145,6 +145,7 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
         &options.hunt_table,
         &options.spawn_kit,
         content.payload().len(),
+        options.stage_ticks,
     ) + file.path_bytes();
     assert_eq!(usize::try_from(thread_live_bytes() - before).expect("live"), bytes);
     drop(workshops);

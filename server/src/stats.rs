@@ -20,6 +20,8 @@ use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::protocol::Decline;
 use mork_core::{clock, thread_cpu};
 
+use crate::stages::StageLog;
+
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
 /// One entry for each reason the rules deny a build, indexed by `Denied::index`.
@@ -78,7 +80,11 @@ pub struct NavStats {
     pub routes_released_by_saturation: u64,
     /// Slots whose last follower moved on, discarding the field.
     pub slots_released: u64,
-    /// Ticks a pursuer that wanted a route steered straight instead, for want of a route, a cell or an edge.
+    /// Lookups of the cell a remembered place falls in, over all pursuers.
+    pub goal_lookups: u64,
+    /// Ticks a pursuer asked its route which way to go.
+    pub headings_asked: u64,
+    /// Of those, the ticks it steered straight instead, for want of a route, a cell or an edge.
     pub pursuits_without_route: u64,
     /// Of those, the ticks a route's next edge was not in the graph any more.
     pub pursuits_off_graph: u64,
@@ -306,7 +312,8 @@ impl ServerStats {
             f,
             "nav: work {} graphs rebuilt {} builds started {} completed {} restarted {} discarded {} no-goal {}; \
              routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
-             pursuits without a route {} (edge gone {}); separation candidates read {} spared {}",
+             goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}); separation candidates \
+             read {} spared {}",
             nav.work_units,
             nav.graphs_rebuilt,
             nav.builds_started,
@@ -321,6 +328,8 @@ impl ServerStats {
             nav.slots_released,
             nav.wanted_goals,
             nav.oldest_route_ticks,
+            nav.goal_lookups,
+            nav.headings_asked,
             nav.pursuits_without_route,
             nav.pursuits_off_graph,
             nav.separation_candidates,
@@ -398,6 +407,9 @@ pub(crate) struct Counters {
     targets_reacquired_by_hearing: AtomicU64,
     mobs_woken_by_hearing: AtomicU64,
     nav: Mutex<NavStats>,
+    /// Whether stages are being kept, read once a tick without the lock.
+    keeps_stages: AtomicBool,
+    stages: Mutex<StageLog>,
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
@@ -471,6 +483,8 @@ impl Default for Counters {
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
             nav: Mutex::default(),
+            keeps_stages: AtomicBool::default(),
+            stages: Mutex::default(),
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
@@ -624,6 +638,35 @@ impl Counters {
     /// Publishes what navigation has done as of this tick's end.
     pub(crate) fn publish_nav(&self, stats: NavStats) {
         *self.nav.lock().unwrap_or_else(PoisonError::into_inner) = stats;
+    }
+
+    /// Counters with `log`'s room for the stages of ticks.
+    pub(crate) fn with_stage_room(log: StageLog) -> Self {
+        Self { stages: Mutex::new(log), ..Self::default() }
+    }
+
+    /// Keeps the stages from the next tick on, dropping what was kept before; false where there is no room.
+    pub(crate) fn record_stages(&self) -> bool {
+        let mut log = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
+        log.clear();
+        self.keeps_stages.store(log.has_room(), Relaxed);
+        log.has_room()
+    }
+
+    /// Ends the keeping and gives a copy of what was kept, if stages were being kept.
+    pub(crate) fn take_stages(&self) -> Option<StageLog> {
+        self.keeps_stages
+            .swap(false, Relaxed)
+            .then(|| self.stages.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+
+    pub(crate) fn keeps_stages(&self) -> bool {
+        self.keeps_stages.load(Relaxed)
+    }
+
+    /// Does `note` with the log.
+    pub(crate) fn with_stages(&self, note: impl FnOnce(&mut StageLog)) {
+        note(&mut self.stages.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.

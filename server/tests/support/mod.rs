@@ -1773,7 +1773,29 @@ fn serve(
     listen: SocketAddr,
     data: Arc<Scratch>,
 ) -> Server {
-    serve_under(served.time().day(), content, link, served, announcement, key, listen, data)
+    serve_under(served.time().day(), content, link, served, announcement, key, listen, data, 0)
+}
+
+/// `start_server_with`, its server with room for the stages of `stage_ticks` ticks.
+pub fn start_server_staged(
+    tick_hz: u32,
+    link: Option<LinkConditions>,
+    stage_ticks: u32,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let content = change(ServerContent { tick_hz, ..server_content() });
+    let data = Arc::new(Scratch::new("scenario-world"));
+    serve_under(
+        shared().time().day(),
+        &content,
+        link,
+        shared(),
+        &content_announcement(),
+        &Credential::generate(),
+        ANY_PORT,
+        data,
+        stage_ticks,
+    )
 }
 
 /// A server of the scenarios' content whose sim keeps `day` in place of the content's own, as a
@@ -1790,6 +1812,7 @@ pub fn start_server_under(tick_hz: u32, day: Day) -> Server {
         &Credential::generate(),
         ANY_PORT,
         Arc::new(Scratch::new("scenario-world")),
+        0,
     )
 }
 
@@ -1803,6 +1826,7 @@ fn serve_under(
     key: &Credential,
     listen: SocketAddr,
     data: Arc<Scratch>,
+    stage_ticks: u32,
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
@@ -1821,6 +1845,7 @@ fn serve_under(
         day,
         item_lights: served.items().wielded_lights(),
         ramp_cap: served.actors().ramp_cap(content.tick_hz).cells,
+        stage_ticks,
         spawn_kit: served.items().spawn_kit(),
         link,
         stop_after_sessions: None,

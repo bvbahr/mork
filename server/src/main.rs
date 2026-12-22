@@ -134,6 +134,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
         ramp_cap,
+        stage_ticks: 0,
         spawn_kit: shared.items().spawn_kit(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
@@ -244,7 +245,8 @@ fn main() -> ExitCode {
             &options.habitus_table,
             &options.hunt_table,
             &options.spawn_kit,
-            shared.payload().len()
+            shared.payload().len(),
+            options.stage_ticks
         )
     );
     let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {

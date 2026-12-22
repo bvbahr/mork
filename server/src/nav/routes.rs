@@ -48,6 +48,12 @@ pub(crate) struct Want {
     pub(crate) place: MorkPosition,
 }
 
+/// A pursuer's hold on a route: the tick it was given its field, where it follows one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pursuing {
+    pub(crate) route_since: Option<u64>,
+}
+
 /// Where a pursuer's route says to go next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Heading {
@@ -117,6 +123,25 @@ impl Plan {
         Ok(Some(Self { classes, class_of_kind, sizing, work_per_tick: limits.work_per_tick, spacing, cell_m }))
     }
 
+    /// A plan for the bodies `bodies`, the kinds numbered as they stand, over `places` places, without a pack.
+    #[cfg(test)]
+    pub(crate) fn of_bodies(bodies: &[BodyClass], places: usize) -> Self {
+        let classes = BodyClasses::of(bodies.iter().copied());
+        let sizing = NavSizing::new(&classes, NavLimits { places, field_box: [3, 3, 3], fields: 2 }).expect("small");
+        let mut class_of_kind = [None; MORK_MAX_ACTOR_KINDS];
+        for (kind, body) in bodies.iter().enumerate() {
+            class_of_kind[kind] = classes.class_of(body).map(|class| u8::try_from(class).expect("a few classes"));
+        }
+        Self {
+            classes,
+            class_of_kind,
+            sizing,
+            work_per_tick: 1 << 20,
+            spacing: [None; MORK_MAX_ACTOR_KINDS],
+            cell_m: 1.0,
+        }
+    }
+
     /// The bytes `Routes::new` allocates for `actors` actor slots: the slabs sizing counts and the tables beside
     /// them.
     pub(crate) fn bytes(&self, actors: usize) -> usize {
@@ -124,10 +149,18 @@ impl Plan {
         self.sizing.bytes()
             + self.classes.len()
                 * (size_of::<Pool>() + limits.fields * size_of::<Slot>() + actors * size_of::<Wanted>())
-            + actors * size_of::<Pursuer>()
+            + actors * (size_of::<Pursuer>() + size_of::<Found>())
             + Crowd::bytes(actors)
             + limits.places * size_of::<Option<ChunkPos>>()
     }
+}
+
+/// A lookup's answer for a place, by the class it was asked for.
+#[derive(Clone, Copy)]
+struct Found {
+    class: u8,
+    place: MorkPosition,
+    goal: Option<CellRef>,
 }
 
 /// A complete field and who follows it.
@@ -173,9 +206,10 @@ struct Pursuer {
     class: u8,
     /// The actor it hunts: its route and cohort are for that actor's places, and are dropped for another's.
     target: ActorHandle,
-    /// The place `goal` was looked up for, and the epoch it was looked up at.
+    /// The place `goal` was looked up for.
     place: MorkPosition,
-    looked_at: u64,
+    /// `goal` is what a lookup of `place` finds now, none included: false once a change of ground reaches it.
+    current: bool,
     goal: Option<CellRef>,
     route: Option<u8>,
     route_since: u64,
@@ -194,7 +228,7 @@ const IDLE: Pursuer = Pursuer {
     class: 0,
     target: ActorHandle::NONE,
     place: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
-    looked_at: 0,
+    current: false,
     goal: None,
     route: None,
     route_since: 0,
@@ -215,8 +249,10 @@ pub(crate) struct Routes {
     spacing: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
     /// The chunk each place held when routing last looked, to find what was given to another.
     mirror: Box<[Option<ChunkPos>]>,
-    /// Counts what changes where goals are found: an edit or a place's chunk changing.
-    epoch: u64,
+    /// The goals looked up this tick, which pursuers of one class and one place share: room for each pursuer to
+    /// remember a place of its own, so nothing is put out. The first `found_len` are this tick's.
+    found: Box<[Found]>,
+    found_len: usize,
     now: u64,
     stats: NavStats,
 }
@@ -249,7 +285,8 @@ impl Routes {
             crowd: Crowd::new(actors, plan.cell_m),
             spacing: plan.spacing,
             mirror: vec![None; limits.places].into_boxed_slice(),
-            epoch: 0,
+            found: vec![Found { class: 0, place: IDLE.place, goal: None }; actors].into_boxed_slice(),
+            found_len: 0,
             now: 0,
             stats: NavStats::default(),
         }
@@ -296,14 +333,20 @@ impl Routes {
         moved
     }
 
-    /// One tick of routing, before the mobs step: sees which places were given to other chunks, then, class by
-    /// class from a place that turns each tick, rebuilds the graphs under the changes, places what builds have
-    /// finished, gives each pursuer in `wants` (by actor id) the route it asks for, and spends what is left of
-    /// the budget on the next build.
-    pub(crate) fn tick<W: Held>(&mut self, world: &W, tick: u64, wants: impl Fn(usize) -> Option<Want>) {
+    /// The first part of routing's tick, before the mobs step: sees which places were given to other chunks,
+    /// and finds the goal of each pursuer in `wants` (by actor id).
+    pub(crate) fn find_goals<W: Held>(&mut self, world: &W, tick: u64, wants: impl Fn(usize) -> Option<Want>) {
         self.now = tick;
         self.sense_places(world);
         self.refresh(world, &wants);
+    }
+
+    /// The rest of the tick: class by class from a place that turns each tick, rebuilds the graphs under the
+    /// changes, places what builds have finished, gives each pursuer the route its goal asks for, and spends
+    /// what is left of the budget on the next build. It goes by the goals `find_goals` left, so no edit may be
+    /// told between the two.
+    pub(crate) fn build<W: Held>(&mut self, world: &W) {
+        let tick = self.now;
         let start = self.work_per_tick;
         let mut budget = start;
         let classes = self.pools.len();
@@ -345,29 +388,36 @@ impl Routes {
             if now == before {
                 continue;
             }
-            self.epoch += 1;
             for pool in &mut self.pools {
                 pool.graphs.release(at);
             }
             for chunk in [before, now].into_iter().flatten() {
                 let low = ChunkPos::new(chunk.x - 1, chunk.y - 1, chunk.z - 1);
                 let high = ChunkPos::new(chunk.x + 1, chunk.y + 1, chunk.z + 1);
-                for pool in &mut self.pools {
+                for (class, pool) in self.pools.iter_mut().enumerate() {
                     pool.invalidate(world, low, high, self.now);
+                    forget_goals(&mut self.pursuers, class, pool.graphs.class(), low, high);
                 }
             }
         }
     }
 
-    /// Notes that the voxel at `voxel` was edited: the graphs of the places that read it are rebuilt, and the
-    /// fields that cover them are dirty. Each class reaches as far as its box does, around corners and over and
-    /// under layers.
+    /// Notes that the voxel at `voxel` was edited: the graphs of the places that read it are rebuilt, the fields
+    /// that cover them are dirty, and the goals found in them are looked up again. Each class reaches as far as its
+    /// box does, around corners and over and under layers.
     pub(crate) fn edited<W: Held>(&mut self, world: &W, voxel: [i32; 3]) {
-        self.epoch += 1;
-        for pool in &mut self.pools {
+        for (class, pool) in self.pools.iter_mut().enumerate() {
             let (low, high) = edit_region(pool.graphs.class(), voxel);
             pool.invalidate(world, low, high, self.now);
+            forget_goals(&mut self.pursuers, class, pool.graphs.class(), low, high);
         }
+    }
+
+    /// The cell a fresh lookup finds for the place `place` of a mob of `kind`.
+    #[cfg(test)]
+    pub(crate) fn fresh_goal<W: Held>(&self, world: &W, kind: u8, place: &MorkPosition) -> Option<CellRef> {
+        let class = self.class_of_kind[usize::from(kind)].expect("a navigating kind");
+        goal_cell(self.pools[usize::from(class)].graphs.class(), place, world)
     }
 
     /// The cells of the graph of class `class` in `column` of `chunk`, if it is built.
@@ -382,6 +432,12 @@ impl Routes {
         let graphs = &self.pools[class].graphs;
         let place = world.slot(chunk).filter(|&place| graphs.is_built(place, chunk))?;
         Some(graphs.column(place, column).to_vec())
+    }
+
+    /// What mob `id` holds of a route, where it pursues.
+    pub(crate) fn pursuit(&self, id: usize) -> Option<Pursuing> {
+        let pursuer = self.pursuers[id];
+        pursuer.active.then(|| Pursuing { route_since: pursuer.route.map(|_| pursuer.route_since) })
     }
 
     /// The route mob `id` follows: the slot's number.
@@ -489,6 +545,8 @@ impl Routes {
     /// Brings each mob's record to what it wants now: the goal cell of its remembered place, looked up again
     /// where the place or the world has changed. A mob that wants nothing keeps no route.
     fn refresh<W: Held>(&mut self, world: &W, wants: &impl Fn(usize) -> Option<Want>) {
+        // Every change of ground this tick is seen by now, so what is found from here on holds for all of them.
+        self.found_len = 0;
         for (id, pursuer) in self.pursuers.iter_mut().enumerate() {
             let Some((want, class)) =
                 wants(id).and_then(|want| Some((want, self.class_of_kind[usize::from(want.kind)]?)))
@@ -499,13 +557,23 @@ impl Routes {
             // A mob that turns to another target starts over: the route and cohort it had were for the first's.
             if !pursuer.active || pursuer.class != class || pursuer.target != want.target {
                 *pursuer = Pursuer { active: true, class, target: want.target, ..IDLE };
-                pursuer.looked_at = self.epoch.wrapping_add(1);
             }
-            if pursuer.place != want.place || pursuer.looked_at != self.epoch {
-                pursuer.goal = goal_cell(self.pools[usize::from(class)].graphs.class(), &want.place, world);
-                pursuer.place = want.place;
-                pursuer.looked_at = self.epoch;
+            if pursuer.current && pursuer.place == want.place {
+                continue;
             }
+            let found =
+                self.found[..self.found_len].iter().find(|found| found.class == class && found.place == want.place);
+            pursuer.goal = if let Some(found) = found {
+                found.goal
+            } else {
+                self.stats.goal_lookups += 1;
+                let goal = goal_cell(self.pools[usize::from(class)].graphs.class(), &want.place, world);
+                self.found[self.found_len] = Found { class, place: want.place, goal };
+                self.found_len += 1;
+                goal
+            };
+            pursuer.place = want.place;
+            pursuer.current = true;
         }
     }
 
@@ -515,6 +583,7 @@ impl Routes {
     /// A mob of `kind` that goes on by its route, and that is within its kind's `squeeze_cells` of a passage one
     /// lane wide, is stamped bound for the passage this tick (`separated` reads it).
     pub(crate) fn heading<W: Held>(&mut self, id: usize, kind: u8, position: &MorkPosition, world: &W) -> Heading {
+        self.stats.headings_asked += 1;
         let heading = self.read_heading(id, kind, position, world);
         if heading == Heading::Lost {
             self.stats.pursuits_without_route += 1;
@@ -575,6 +644,32 @@ pub(crate) fn edit_region(class: &BodyClass, voxel: [i32; 3]) -> (ChunkPos, Chun
         chunk_of([voxel[0] - across, voxel[1] - below, voxel[2] - across]),
         chunk_of([voxel[0] + across, voxel[1] + above, voxel[2] + across]),
     )
+}
+
+/// The chunks a lookup of `place` reads cells of (`find_cell`): those of the columns nearest it, in its own layer
+/// of chunks and the one below.
+fn goal_chunks(class: &BodyClass, place: &MorkPosition) -> (ChunkPos, ChunkPos) {
+    let (columns, count) = columns_near(class, place);
+    let y = place.voxel()[1] >> 4;
+    let of = |axis: usize| columns[..count].iter().map(move |column| column[axis] >> 4);
+    let low = |axis| of(axis).min().expect("a column");
+    let high = |axis| of(axis).max().expect("a column");
+    (ChunkPos::new(low(0), y - 1, low(1)), ChunkPos::new(high(0), y, high(1)))
+}
+
+/// Marks the goals of `class`'s pursuers as to be looked up again where the places from `low` to `high`, in which
+/// something changed, meet the chunks the answer can come from.
+fn forget_goals(pursuers: &mut [Pursuer], number: usize, class: &BodyClass, low: ChunkPos, high: ChunkPos) {
+    for pursuer in pursuers.iter_mut().filter(|pursuer| pursuer.current && usize::from(pursuer.class) == number) {
+        let (from, to) = goal_chunks(class, &pursuer.place);
+        let meets = |low: i32, high: i32, from: i32, to: i32| low <= to && from <= high;
+        if meets(low.x, high.x, from.x, to.x)
+            && meets(low.y, high.y, from.y, to.y)
+            && meets(low.z, high.z, from.z, to.z)
+        {
+            pursuer.current = false;
+        }
+    }
 }
 
 /// A goal no cell is, to fill the wanted table before it is used.
@@ -896,6 +991,8 @@ fn advance_build<W: Held>(
                 pursuer.in_cohort = false;
                 if pursuer.goal == Some(goal) {
                     pursuer.goal = None;
+                    // No longer what a lookup finds: it is asked again.
+                    pursuer.current = false;
                 }
             }
             for (number, slot) in pool.slots.iter_mut().enumerate().filter(|(_, slot)| slot.field.goal() == Some(goal))

@@ -10,6 +10,7 @@
 //! phase reports its seconds (`phase`), so that one that grows shows by name at every merge.
 
 use std::net::SocketAddr;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use super::Server;
@@ -26,11 +27,12 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::{ChunkPos, VoxelPos};
+use mork_server::stages::{Pursuit, Stage, StageLog, TickStages};
 use mork_server::stats::ServerStats;
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
-use super::{FloorWindows, PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
+use super::{FloorWindows, PeakRate, ScriptedClient, busiest, start_server_staged, wait_for};
 
 pub const TICK_HZ: u32 = 30;
 /// The players a server is sized for (D-CBCY4M2MH23FPM7A).
@@ -248,22 +250,23 @@ pub fn phase<T>(name: &str, run: impl FnOnce() -> T) -> T {
 
 /// A server for the world: its players spawn close together.
 pub fn start_world_server() -> Server {
-    start_world_server_for(0)
+    start_world_server_for(0, 0)
 }
 
 /// `start_world_server`, with room for `mobs` mobs beside the players, and `HORDE_HEADROOM` slots
-/// held for the freed ones, when content has less.
-pub fn start_world_server_for(mobs: usize) -> Server {
-    start_world_server_over(mobs, None, |content| content)
+/// held for the freed ones, when content has less; and with room for the stages of `stage_ticks` ticks.
+pub fn start_world_server_for(mobs: usize, stage_ticks: u32) -> Server {
+    start_world_server_over(mobs, None, stage_ticks, |content| content)
 }
 
 /// `start_world_server_for`, sending over `link`, with the content changed by `change` besides.
 pub fn start_world_server_over(
     mobs: usize,
     link: Option<LinkConditions>,
+    stage_ticks: u32,
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
-    start_server_with(TICK_HZ, link, |mut content| {
+    start_server_staged(TICK_HZ, link, stage_ticks, |mut content| {
         content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
         let headroom = if mobs == 0 { 0 } else { HORDE_HEADROOM };
         let room = content.capacity.players + u32::try_from(mobs + headroom).expect("a few mobs");
@@ -1298,6 +1301,93 @@ pub struct Horde {
 }
 
 impl Horde {
+    /// Reports under `name` where the CPU of the ticks of `phase` went and how the hunters got their routes,
+    /// from `log`, which was kept since before the horde was raised. Each stage's mean in the ticks at or over
+    /// the tick's p99 stands beside that stage's own p99, as the slowest ticks are not each stage's slowest. The
+    /// spin tells the processor's speed beside each tick, without which two phases' times do not compare. A
+    /// hunter's first route is counted in ticks from the first it wanted one, raising included.
+    pub fn report_stages(
+        &self,
+        name: &str,
+        log: &StageLog,
+        phase: RangeInclusive<u64>,
+        counted: u64,
+        checks: &mut Checks,
+    ) {
+        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
+        // These are the ticks the phase's own figures are of, or the two say nothing of one another. Two apart at
+        // most: a reading may fall while a tick is being counted, and have it in the range and not yet in the count,
+        // or the other way about, once at each end of the phase.
+        checks.check(name, (ticks.len() as u64).abs_diff(counted) <= 2, || {
+            format!("the stages of {} ticks were kept, of {counted} counted", ticks.len())
+        });
+        if ticks.is_empty() {
+            return;
+        }
+        let p99 = |mut values: Vec<Duration>| {
+            values.sort_unstable();
+            values[(values.len() * 99).div_ceil(100) - 1]
+        };
+        let slow = p99(ticks.iter().map(|tick| tick.busy_cpu).collect());
+        let tail: Vec<&TickStages> = ticks.iter().copied().filter(|tick| tick.busy_cpu >= slow).collect();
+        let mean_us = |over: &[&TickStages], of: &dyn Fn(&TickStages) -> Duration| {
+            over.iter().map(|tick| of(tick).as_secs_f64()).sum::<f64>() / per(over.len() as u64, 1) * 1e6
+        };
+        // Against the spin beside its own tick, which compares two phases or two builds, as the processor's clock
+        // differs from tick to tick.
+        let mean_spins = |over: &[&TickStages], of: &dyn Fn(&TickStages) -> Duration| {
+            let ratios: Vec<f64> = over
+                .iter()
+                .filter(|tick| !tick.spin.is_zero())
+                .map(|tick| of(tick).as_secs_f64() / tick.spin.as_secs_f64())
+                .collect();
+            ratios.iter().sum::<f64>() / per(ratios.len() as u64, 1)
+        };
+        // Not `.ticks`: the harness takes a figure ending so for a phase of the scenario.
+        report(&format!("{name}.tail_ticks"), tail.len() as u64, "ticks");
+        report(&format!("{name}.tail.cpu"), mean_us(&tail, &|tick| tick.busy_cpu), "us");
+        for stage in Stage::ALL {
+            let cpu = |tick: &TickStages| tick.cpu[stage as usize];
+            report(&format!("{name}.tail.{}", stage.name()), mean_us(&tail, &cpu), "us");
+            report(&format!("{name}.tail.{}_spins", stage.name()), mean_spins(&tail, &cpu), "spins");
+            report(&format!("{name}.{}.mean", stage.name()), mean_us(&ticks, &cpu), "us");
+            report(&format!("{name}.{}.mean_spins", stage.name()), mean_spins(&ticks, &cpu), "spins");
+            let own = p99(ticks.iter().map(|tick| cpu(tick)).collect());
+            report(&format!("{name}.{}.p99", stage.name()), own.as_micros(), "us");
+        }
+        let mut spins: Vec<Duration> = ticks.iter().map(|tick| tick.spin).collect();
+        spins.sort_unstable();
+        report(&format!("{name}.spin.p50"), spins[spins.len() / 2].as_micros(), "us");
+        report(&format!("{name}.tail.spin"), mean_us(&tail, &|tick| tick.spin), "us");
+        let (routed, ages) = ticks
+            .iter()
+            .fold((0, 0), |(routed, ages), tick| (routed + u64::from(tick.routes.routed), ages + tick.routes.age_sum));
+        report(&format!("{name}.nav.route_age.mean"), per(ages, routed), "ticks");
+        let oldest = ticks.iter().map(|tick| tick.routes.age_max).max().unwrap_or(0);
+        report(&format!("{name}.nav.route_age.max"), oldest, "ticks");
+        // In the order the hunters were spawned: the ticks each waited, `-` where it never had a route, and `x`
+        // where it never wanted one, which says nothing of routing.
+        let pursuits: Vec<Option<&Pursuit>> = self.hunters.iter().map(|&hunter| log.pursuit(hunter)).collect();
+        let waited = |pursuit: &Pursuit| pursuit.routed_at.map(|at| at - pursuit.wanted_at);
+        let mut had: Vec<u64> = pursuits.iter().copied().flatten().filter_map(waited).collect();
+        had.sort_unstable();
+        let pursued = pursuits.iter().flatten().count();
+        report(&format!("{name}.nav.first_route.without"), (pursued - had.len()) as u64, "hunters");
+        report(&format!("{name}.nav.first_route.never_wanted"), (pursuits.len() - pursued) as u64, "hunters");
+        if let Some(&longest) = had.last() {
+            report(&format!("{name}.nav.first_route.median"), had[had.len() / 2], "ticks");
+            report(&format!("{name}.nav.first_route.max"), longest, "ticks");
+        }
+        let each: Vec<String> = pursuits
+            .iter()
+            .map(|pursuit| match pursuit {
+                None => "x".to_owned(),
+                Some(pursuit) => waited(pursuit).map_or_else(|| "-".to_owned(), |ticks| ticks.to_string()),
+            })
+            .collect();
+        println!("{name}.nav.first_route.ticks by hunter: {}", each.join(" "));
+    }
+
     /// What the layout owes, of the hold's `(hunting, stalled, counted)` mob-ticks and ticks.
     ///
     /// A reached horde stands where the sim steps it, so a cheap tick is no frozen horde: no
@@ -1494,6 +1584,11 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
     );
     report(&format!("{name}.nav.fields_built"), after.builds_completed - before.builds_completed, "fields");
     report(
+        &format!("{name}.nav.builds_without_goal"),
+        after.builds_without_goal - before.builds_without_goal,
+        "builds",
+    );
+    report(
         &format!("{name}.nav.routes_taken"),
         after.routes_adopted - before.routes_adopted + after.routes_shared - before.routes_shared,
         "routes",
@@ -1515,10 +1610,18 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
         after.routes_released_by_saturation - before.routes_released_by_saturation,
         "routes",
     );
+    // Of the steps that asked their route which way, those that got none; a mob that waits for its ground asks
+    // nothing and is counted as stalled instead.
+    report(&format!("{name}.nav.headings_asked"), after.headings_asked - before.headings_asked, "mob-ticks");
     report(
         &format!("{name}.nav.steered_without_route"),
         after.pursuits_without_route - before.pursuits_without_route,
         "mob-ticks",
+    );
+    report(
+        &format!("{name}.nav.goal_lookups_per_tick"),
+        per(after.goal_lookups - before.goal_lookups, ticks),
+        "lookups",
     );
     report(&format!("{name}.nav.oldest_route"), after.oldest_route_ticks, "ticks");
 }

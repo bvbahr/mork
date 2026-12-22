@@ -38,6 +38,7 @@ use crate::session::serve_session;
 use crate::sim::Sim;
 #[cfg(feature = "tap")]
 use crate::sim::tap::Tap;
+use crate::stages::StageLog;
 use crate::stats::ServerStats;
 use crate::threads;
 
@@ -76,6 +77,9 @@ pub struct ServerOptions {
     /// The longest run a ramp is drawn with, which every welcome tells: the one the content was
     /// held to when it was loaded (`ServerLocal`).
     pub ramp_cap: u8,
+    /// The ticks whose stages can be kept (`stages`), with the pursuits beside them: room made at start and in the
+    /// block's bytes. 0, a released server's, keeps none and takes none.
+    pub stage_ticks: u32,
     /// The kit a new character starts with, from the items content, whose slots size the kit table.
     pub spawn_kit: SpawnKit,
     /// Impairs what the server sends, for tests and playtests of a bad link.
@@ -97,16 +101,18 @@ pub struct ServerOptions {
 }
 
 /// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
-/// content's payload of `payload_bytes`, which the capacities and the payload's length alone
-/// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
+/// content's payload of `payload_bytes` and room for the stages of `stage_ticks` ticks, which the capacities, the
+/// payload's length and that room alone decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
 pub fn block_bytes(
     content: &ServerConfig,
     habitus: &MorkHabitusTable,
     hunt: &HuntTable,
     spawn_kit: &SpawnKit,
     payload_bytes: usize,
+    stage_ticks: u32,
 ) -> usize {
-    Block::bytes(content, habitus, hunt, spawn_kit, payload_bytes) + Room::new(content, spawn_kit.slots()).bytes()
+    Block::bytes(content, habitus, hunt, spawn_kit, payload_bytes, stage_ticks)
+        + Room::new(content, spawn_kit.slots()).bytes()
 }
 
 pub struct Server {
@@ -216,6 +222,24 @@ impl Server {
 
     pub fn stats(&self) -> ServerStats {
         snapshot(&self.shared, &self.link)
+    }
+
+    /// Keeps each tick's stages from the next on, dropping what was kept before, up to the options' `stage_ticks`
+    /// of them (`stages`).
+    ///
+    /// # Panics
+    ///
+    /// On a server started with no room for stages.
+    pub fn record_stages(&self) {
+        assert!(
+            self.shared.stats.record_stages(),
+            "the server was started with no room for stages (`ServerOptions::stage_ticks`)"
+        );
+    }
+
+    /// Ends the keeping of stages and gives a copy of what was kept since `record_stages`, the caller's to hold.
+    pub fn take_stages(&self) -> Option<StageLog> {
+        self.shared.stats.take_stages()
     }
 
     /// Records what the server holds after each tick from the next one on, for at most `ticks` of them.

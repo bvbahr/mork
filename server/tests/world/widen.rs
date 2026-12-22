@@ -299,7 +299,7 @@ fn lay_floor(server: &Server) {
 /// Runs window `window` with `others_every_tick` told: a server of its own, the players seated among the zombies on
 /// its floor, and the route walked.
 fn run(window: u64, others_every_tick: u32) -> Run {
-    let server = world::start_world_server_over(ZOMBIES, Some(link(10 * window)), |mut content| {
+    let server = world::start_world_server_over(ZOMBIES, Some(link(10 * window)), 0, |mut content| {
         content.world.told.others_every_tick = others_every_tick;
         content
     });

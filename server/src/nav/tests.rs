@@ -3,6 +3,7 @@
 mod doorway;
 mod edits;
 mod fields;
+mod goals;
 mod narrow;
 mod price;
 mod proof;

@@ -20,6 +20,7 @@ use crate::lane::Lane;
 use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
+use crate::stages::StageLog;
 use crate::stats::Counters;
 
 /// Resolved mob spawns from content, in sorted-key order, backed by a fixed array sized from the
@@ -100,7 +101,7 @@ impl Shared {
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
-            stats: Counters::default(),
+            stats: Counters::with_stage_room(StageLog::new(options.stage_ticks as usize, capacity.actors as usize)),
             saves: crate::storage::writer::Exchange::default(),
             #[cfg(feature = "tap")]
             tap: std::sync::Mutex::default(),
@@ -111,7 +112,7 @@ impl Shared {
 
     /// The heap of a `Shared` made for `content` and a payload of `payload_bytes`, and the `Arc`
     /// around it.
-    fn bytes(content: &ServerConfig, payload_bytes: usize) -> usize {
+    fn bytes(content: &ServerConfig, payload_bytes: usize, stage_ticks: u32) -> usize {
         let capacity = &content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         2 * size_of::<usize>()
@@ -124,6 +125,7 @@ impl Shared {
             + Desk::bytes(capacity.operator_requests as usize)
             + Jobs::bytes(answers + capacity.loads_in_flight as usize)
             + Loads::bytes(capacity.loads_in_flight as usize)
+            + StageLog::bytes(stage_ticks as usize, capacity.actors as usize)
     }
 
     pub(crate) fn is_stopping(&self) -> bool {
@@ -204,8 +206,9 @@ impl Block {
         Ok(Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() })
     }
 
-    /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots and a
-    /// payload of `payload_bytes`: a function of their capacities and the payload's length alone.
+    /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots, a payload of
+    /// `payload_bytes` and room for `stage_ticks` ticks' stages: a function of their capacities, the payload's
+    /// length and that room alone.
     /// A navigation the content cannot size has no block to count: it is 0 here, and the server refuses it.
     pub(crate) fn bytes(
         content: &ServerConfig,
@@ -213,9 +216,10 @@ impl Block {
         hunt: &HuntTable,
         spawn_kit: &SpawnKit,
         payload_bytes: usize,
+        stage_ticks: u32,
     ) -> usize {
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
-        Shared::bytes(content, payload_bytes)
+        Shared::bytes(content, payload_bytes, stage_ticks)
             + Sim::heap_bytes(content, spawn_kit.slots(), navigation.as_ref())
             + workshops_bytes(&content.world)
     }
@@ -285,6 +289,7 @@ pub(crate) fn options_of(
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
         ramp_cap,
+        stage_ticks: 0,
         spawn_kit: shared.items().spawn_kit(),
         link: None,
         stop_after_sessions: None,
@@ -318,7 +323,24 @@ mod tests {
 
     /// What `options` declare the block takes.
     fn declared_by(options: &ServerOptions, payload_bytes: usize) -> usize {
-        Block::bytes(&options.content, &options.habitus_table, &options.hunt_table, &options.spawn_kit, payload_bytes)
+        Block::bytes(
+            &options.content,
+            &options.habitus_table,
+            &options.hunt_table,
+            &options.spawn_kit,
+            payload_bytes,
+            options.stage_ticks,
+        )
+    }
+
+    #[test]
+    fn room_for_stages_is_in_the_declared_bytes_and_the_block_follows_it() {
+        let plain = options(|_| {});
+        let staged = ServerOptions { stage_ticks: 100, ..plain };
+        let payload = test_shared().payload().len();
+        let (without, with) = (declared_by(&plain, payload), declared_by(&staged, payload));
+        assert!(with > without, "the room is in the bytes");
+        assert_eq!(allocated(&staged, &[]), with);
     }
 
     #[test]

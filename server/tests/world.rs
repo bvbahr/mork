@@ -1127,6 +1127,8 @@ fn viewer() {
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    use std::ops::RangeInclusive;
+
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
@@ -1137,6 +1139,8 @@ mod scenario {
     const DESK_ROUNDS: i32 = 12;
     /// Ticks a phase needs for its tick p99 (DESIGN, sample counts); a shorter one gives its p95.
     const TICKS_FOR_A_P99: u64 = 1000;
+    /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
+    const STAGE_TICKS: u32 = 10_000;
 
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
@@ -1150,7 +1154,7 @@ mod scenario {
         report_block();
         // Room for the largest horde beside the players, from the first phase on, so that no
         // phase differs from the others in the table it runs in.
-        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"));
+        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
         let mut checks = Checks::default();
         let mut crowd = Crowd::start(&server, world::CROWD - 1);
         let mut viewer = Viewer::start();
@@ -1195,9 +1199,14 @@ mod scenario {
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
             let name = format!("hunt{count}");
+            // Kept from before the raising, where the hunters get their first routes.
+            server.record_stages();
             let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
-            let held =
-                measured(&server, &name, || hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks));
+            let (held, over) = measured_over(&server, &name, || {
+                hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks);
+            });
+            let log = server.take_stages().expect("kept");
+            horde.report_stages(&name, &log, over, held, &mut checks);
             hunters.disperse_horde(horde);
             counted.push((name, held));
         }
@@ -1626,9 +1635,15 @@ mod scenario {
 
     /// Runs the phase `name`, and reports the server's figures over it; the ticks it counted.
     fn measured(server: &Server, name: &str, run: impl FnOnce()) -> u64 {
+        measured_over(server, name, run).0
+    }
+
+    /// `measured`, with the numbers of the ticks the figures are of, from the same two readings.
+    fn measured_over(server: &Server, name: &str, run: impl FnOnce()) -> (u64, RangeInclusive<u64>) {
         let before = server.stats();
         phase(name, run);
-        ticks(name, &before, &server.stats())
+        let after = server.stats();
+        (ticks(name, &before, &after), before.last_tick() + 1..=after.last_tick())
     }
 
     /// The server's tick figures between two readings of its stats, as the phase `name`'s; the ticks
@@ -1817,6 +1832,8 @@ mod scenario {
             &support::shared().actors().hunt_table(),
             &support::shared().items().spawn_kit(),
             support::shared().payload().len(),
+            // A released server's, which keeps no stages.
+            0,
         )
     }
 }

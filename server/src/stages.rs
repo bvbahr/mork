@@ -1,0 +1,202 @@
+//! Where each tick's CPU went, stage by stage, and what each pursuer had of its route: kept tick by tick for the
+//! measured scenario, as which ticks are at or over a p99 is known only once the phase is over, which no histogram
+//! can answer. The log's room is declared before the server starts (`ServerOptions::stage_ticks`, none by default)
+//! and is in the block's bytes, so keeping allocates nothing on the running server (D-PSG42SGCEEZ762OS); only the
+//! copy `Server::take_stages` hands out is allocated then, and it is the caller's. Nothing is kept, and no stage's
+//! clock is read, until `Server::record_stages` asks, so a server nobody asks pays one load a tick and a branch at
+//! each stage's boundary. The clocks read here are for the figures alone: nothing the sim does depends on them
+//! (D-276Z5EFVMZJ73CIW).
+
+use std::time::Duration;
+
+use crate::actors::ActorHandle;
+
+/// The stages a tick's CPU is split into. What a tick does besides them (the operator's requests, joins, what
+/// clients ask) is in the tick's CPU and in none of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The light on the bodies of the players mobs look at, as they perceive it: the world light (flooded or kept),
+    /// the sky's part, the lights others carry and their beams.
+    Light,
+    /// Finding the cells of the places pursuers remember, with what changes of ground make stale.
+    Goals,
+    /// Graph and field builds.
+    Builds,
+    /// What mobs see and hear, the light apart.
+    Sensing,
+    /// Players' and mobs' steps, with the pack's push and the headings.
+    Stepping,
+    /// Holding the ground around players.
+    Ground,
+    /// Telling the clients.
+    Telling,
+}
+
+impl Stage {
+    pub const COUNT: usize = 7;
+    pub const ALL: [Self; Self::COUNT] =
+        [Self::Light, Self::Goals, Self::Builds, Self::Sensing, Self::Stepping, Self::Ground, Self::Telling];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Goals => "goals",
+            Self::Builds => "builds",
+            Self::Sensing => "sensing",
+            Self::Stepping => "stepping",
+            Self::Ground => "ground",
+            Self::Telling => "telling",
+        }
+    }
+}
+
+/// What the pursuers held of routes at one tick: how many followed one, and how long since each was given its
+/// field, in ticks, added up and at most.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouteAges {
+    pub routed: u32,
+    pub age_sum: u64,
+    pub age_max: u64,
+}
+
+/// One tick's figures.
+#[derive(Clone, Copy, Debug)]
+pub struct TickStages {
+    pub tick: u64,
+    /// The sim thread's CPU on the tick's work, as the tick budget is judged.
+    pub busy_cpu: Duration,
+    /// The CPU a fixed loop took right after the tick, outside `busy_cpu`: a processor that idles between ticks
+    /// runs slower at a light tick than at a heavy one, and this tells by how much.
+    pub spin: Duration,
+    /// The CPU of each stage, by `Stage`.
+    pub cpu: [Duration; Stage::COUNT],
+    pub routes: RouteAges,
+}
+
+/// A mob that has wanted a route: since when, and the first tick it had one.
+#[derive(Clone, Copy, Debug)]
+pub struct Pursuit {
+    pub mob: ActorHandle,
+    pub wanted_at: u64,
+    pub routed_at: Option<u64>,
+}
+
+/// The ticks kept since `Server::record_stages`, and the pursuits seen over them.
+#[derive(Clone, Debug, Default)]
+pub struct StageLog {
+    ticks: Vec<TickStages>,
+    /// By actor id: a slot taken by another mob starts over.
+    pursuits: Box<[Option<Pursuit>]>,
+}
+
+impl StageLog {
+    /// Room for `ticks` ticks and for the pursuits of `actors` actor slots; none at all for no ticks.
+    pub(crate) fn new(ticks: usize, actors: usize) -> Self {
+        let actors = if ticks == 0 { 0 } else { actors };
+        Self { ticks: Vec::with_capacity(ticks), pursuits: vec![None; actors].into_boxed_slice() }
+    }
+
+    /// The bytes `new` takes from the heap.
+    pub(crate) fn bytes(ticks: usize, actors: usize) -> usize {
+        let actors = if ticks == 0 { 0 } else { actors };
+        ticks * size_of::<TickStages>() + actors * size_of::<Option<Pursuit>>()
+    }
+
+    pub(crate) fn has_room(&self) -> bool {
+        self.ticks.capacity() > 0
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.ticks.clear();
+        self.pursuits.fill(None);
+    }
+
+    /// The ticks kept, oldest first. Ticks past the room asked for are not kept.
+    pub fn ticks(&self) -> &[TickStages] {
+        &self.ticks
+    }
+
+    /// The pursuit of `mob`, if it wanted a route on any tick kept.
+    pub fn pursuit(&self, mob: ActorHandle) -> Option<&Pursuit> {
+        self.pursuits.get(usize::from(mob.id))?.as_ref().filter(|pursuit| pursuit.mob == mob)
+    }
+
+    pub(crate) fn keep(&mut self, tick: TickStages) {
+        if self.ticks.len() < self.ticks.capacity() {
+            self.ticks.push(tick);
+        }
+    }
+
+    /// Notes that `mob` wants a route at `tick`, and has one where `routed`.
+    pub(crate) fn pursues(&mut self, mob: ActorHandle, tick: u64, routed: bool) {
+        let Some(slot) = self.pursuits.get_mut(usize::from(mob.id)) else { return };
+        if slot.is_none_or(|pursuit| pursuit.mob != mob) {
+            *slot = Some(Pursuit { mob, wanted_at: tick, routed_at: None });
+        }
+        if let Some(pursuit) = slot
+            && routed
+        {
+            pursuit.routed_at.get_or_insert(tick);
+        }
+    }
+}
+
+/// The sim's stopwatch over one tick: each boundary charges the CPU since the last one to the stage that ends
+/// there, so a boundary is one reading.
+#[derive(Debug, Default)]
+pub(crate) struct Laps {
+    on: bool,
+    at: Option<Duration>,
+    pub(crate) cpu: [Duration; Stage::COUNT],
+    pub(crate) routes: RouteAges,
+}
+
+impl Laps {
+    /// Starts a tick's stages, reading the clock from here on only where `on`.
+    pub(crate) fn start(&mut self, on: bool) {
+        *self = Self { on, ..Self::default() };
+        self.skip();
+    }
+
+    pub(crate) fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// Ends what is running without charging it to a stage.
+    pub(crate) fn skip(&mut self) {
+        if self.on {
+            self.at = cpu_now();
+        }
+    }
+
+    /// Charges what ran since the last boundary to `stage`.
+    pub(crate) fn lap(&mut self, stage: Stage) {
+        if !self.on {
+            return;
+        }
+        let now = cpu_now();
+        if let (Some(now), Some(before)) = (now, self.at) {
+            self.cpu[stage as usize] += now.saturating_sub(before);
+        }
+        self.at = now;
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "read for the figures alone: nothing the sim does depends on it")]
+fn cpu_now() -> Option<Duration> {
+    mork_core::thread_cpu::used()
+}
+
+/// The steps of the spin beside a tick: tens of microseconds, long enough to time and short enough to leave the
+/// period alone.
+const SPIN_STEPS: u32 = 10_000;
+
+/// The CPU a fixed chain of dependent steps takes, which only the processor's speed changes.
+pub(crate) fn spin() -> Duration {
+    let started = cpu_now();
+    let mut value = 1_u64;
+    for _ in 0..SPIN_STEPS {
+        value = std::hint::black_box(value.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1));
+    }
+    cpu_now().zip(started).map_or(Duration::ZERO, |(now, started)| now.saturating_sub(started))
+}

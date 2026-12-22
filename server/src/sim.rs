@@ -63,6 +63,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
+use crate::stages::{self, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord};
 use crate::told::{Outbox, Sender};
 
@@ -493,6 +494,8 @@ pub(crate) struct Sim {
     outbox: Outbox,
     /// How long one tick lasts, in seconds, which is what an actor's step covers.
     step_seconds: f32,
+    /// The tick's stages, timed where something keeps them.
+    laps: Laps,
 }
 
 /// How many inputs a player's queue holds: one for every tick from now to the end of the lead
@@ -568,6 +571,7 @@ impl Sim {
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
             step_seconds: step_seconds(content.tick_hz),
+            laps: Laps::default(),
         }
     }
 
@@ -671,6 +675,12 @@ impl Sim {
                 break;
             }
             let missed = clock.end(finished);
+            // Kept before the tick is counted, so that whoever has read the count finds its stages.
+            if let Some(busy_cpu) = busy_cpu.filter(|_| self.laps.is_on()) {
+                let figures =
+                    TickStages { tick, busy_cpu, spin: stages::spin(), cpu: self.laps.cpu, routes: self.laps.routes };
+                shared.stats.with_stages(|log| log.keep(figures));
+            }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
                 healthy = false;
@@ -688,29 +698,39 @@ impl Sim {
     /// around the players, the players' steps, and then what each client is told. Clients go in
     /// an order that rotates a place each tick, so that none is always last.
     pub(crate) fn run_tick(&mut self, shared: &Shared, tick: u64) {
+        self.laps.start(shared.stats.keeps_stages());
         self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
         let tick_first = shared.options.content.sending.tick_first;
         if tick_first {
+            self.laps.skip();
             self.announce_tick(shared, tick);
+            self.laps.lap(Stage::Telling);
         }
         let seats = self.clients.len();
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
         let order = |turn: usize| (first + turn) % seats;
         self.take_all_asks(shared, tick, order);
+        self.laps.skip();
         self.keep_residency(tick, shared);
+        self.laps.lap(Stage::Ground);
         self.noises.clear();
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
+        self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);
+        self.note_pursuits(shared, tick);
         self.step_mobs(shared, tick);
+        self.laps.lap(Stage::Stepping);
         self.publish_navigation(shared);
+        self.laps.skip();
         let told = (!tick_first).then(|| Datagram::of(&Message::Tick { tick }));
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, told.as_ref());
         }
+        self.laps.lap(Stage::Telling);
         #[cfg(feature = "tap")]
         self.tap(shared, tick);
         self.completed.complete(tick);
@@ -726,12 +746,36 @@ impl Sim {
         let Some(navigation) = self.navigation.as_mut() else { return };
         let (actors, mobs) = (&self.actors, &self.mobs);
         let cpu_started = thread_cpu::used();
-        navigation.tick(&self.residency, tick, |id| {
+        self.laps.skip();
+        navigation.find_goals(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
             let target = mobs.get(handle)?.target?;
             Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
         });
+        self.laps.lap(Stage::Goals);
+        navigation.build(&self.residency);
+        self.laps.lap(Stage::Builds);
         shared.stats.record_nav_cpu(thread_cpu::since(cpu_started));
+    }
+
+    /// Notes what each pursuer holds of its route this tick, where the tick's stages are kept.
+    fn note_pursuits(&mut self, shared: &Shared, tick: u64) {
+        let Some(navigation) = self.navigation.as_ref().filter(|_| self.laps.is_on()) else { return };
+        let (actors, ages) = (&self.actors, &mut self.laps.routes);
+        shared.stats.with_stages(|log| {
+            for id in 0..actors.capacity() {
+                let id = u16::try_from(id).expect("actor id fits");
+                let Some(pursuing) = navigation.pursuit(usize::from(id)) else { continue };
+                let Some((mob, _)) = actors.occupant(id) else { continue };
+                if let Some(since) = pursuing.route_since {
+                    ages.routed += 1;
+                    ages.age_sum += tick - since;
+                    ages.age_max = ages.age_max.max(tick - since);
+                }
+                log.pursues(mob, tick, pursuing.route_since.is_some());
+            }
+        });
+        self.laps.skip();
     }
 
     /// Publishes what navigation did this tick, routing's and the pack's reads together: one snapshot a tick, after
@@ -790,7 +834,9 @@ impl Sim {
             field_of_view_deg: mob_copy.sight.field_of_view_deg,
             ranges: mob_copy.sight.ranges,
         };
+        self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, &viewer, shared, tick);
+        self.laps.lap(Stage::Sensing);
         #[cfg(test)]
         let senses = self.tape.pass(handle, senses);
         let tick_hz = shared.options.content.tick_hz;
@@ -936,6 +982,7 @@ impl Sim {
                 let world_held = cached.generation == target.generation
                     && cached.world_revision == revision
                     && cached.light.holds_world_of(body);
+                self.laps.lap(Stage::Sensing);
                 let available = compute_body_light_into(
                     &self.actors,
                     &self.residency,
@@ -947,6 +994,7 @@ impl Sim {
                     &mut self.perception,
                     &mut cached.light,
                 );
+                self.laps.lap(Stage::Light);
                 cached.tick = tick;
                 cached.generation = target.generation;
                 cached.world_revision = revision;
