@@ -418,6 +418,7 @@ dependencies = [
  "mork-capi",
  "mork-core",
  "mork-heap",
+ "mork-server",
  "mork-test-support",
  "serde_json",
  "tokio",

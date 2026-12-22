@@ -66,6 +66,9 @@ use crate::residency::Residency;
 use crate::stats::{ActorsTold, HuntWord};
 use crate::told::{Outbox, Sender};
 
+#[cfg(feature = "tap")]
+pub(crate) mod tap;
+
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
@@ -707,6 +710,8 @@ impl Sim {
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, told.as_ref());
         }
+        #[cfg(feature = "tap")]
+        self.tap(shared, tick);
         self.completed.complete(tick);
     }
 

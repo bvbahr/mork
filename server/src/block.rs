@@ -74,6 +74,9 @@ pub(crate) struct Shared {
     pub(crate) loads: Loads,
     pub(crate) stats: Counters,
     pub(crate) saves: crate::storage::writer::Exchange,
+    /// Where the sim records what it held after each tick, once a test has asked for it.
+    #[cfg(feature = "tap")]
+    pub(crate) tap: std::sync::Mutex<Option<Box<crate::sim::tap::Tap>>>,
     stopping: AtomicBool,
     stopped: Notify,
 }
@@ -98,6 +101,8 @@ impl Shared {
             loads: Loads::new(capacity.loads_in_flight as usize),
             stats: Counters::default(),
             saves: crate::storage::writer::Exchange::default(),
+            #[cfg(feature = "tap")]
+            tap: std::sync::Mutex::default(),
             stopping: AtomicBool::new(false),
             stopped: Notify::new(),
         }

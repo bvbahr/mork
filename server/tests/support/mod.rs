@@ -472,6 +472,11 @@ impl ScriptedClient {
         self.play_controls(Controls { input, hand: None, build: None, mode: None })
     }
 
+    /// `play`, taking the kit's slot `hand` into the hand with it, if one is given.
+    pub fn play_holding(&mut self, input: MoveInput, hand: Option<u8>) -> MorkWalked {
+        self.play_controls(Controls { input, hand, build: None, mode: None })
+    }
+
     /// Offers `input` with `build` through `CoreApi::walk`, claiming a schedule tick and predicting the build.
     pub fn play_build(&mut self, input: MoveInput, build: Build) -> MorkWalked {
         self.play_controls(Controls { input, hand: None, build: Some(build), mode: None })

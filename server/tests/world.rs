@@ -1825,6 +1825,10 @@ mod scenario {
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
 
+/// What slice/widen's verdict is measured by, in a file of its own.
+#[path = "world/widen.rs"]
+mod widen;
+
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
 /// for replication and what grows with the count. The terrain stops some walkers short of their

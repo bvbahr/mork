@@ -36,6 +36,8 @@ use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::session::serve_session;
 use crate::sim::Sim;
+#[cfg(feature = "tap")]
+use crate::sim::tap::Tap;
 use crate::stats::ServerStats;
 use crate::threads;
 
@@ -214,6 +216,20 @@ impl Server {
 
     pub fn stats(&self) -> ServerStats {
         snapshot(&self.shared, &self.link)
+    }
+
+    /// Records what the server holds after each tick from the next one on, for at most `ticks` of them.
+    #[cfg(feature = "tap")]
+    pub fn tap(&self, ticks: usize) {
+        let capacity = &self.shared.options.content.capacity;
+        let room = Tap::with_room(ticks, capacity.actors as usize, capacity.players as usize);
+        *self.shared.tap.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(room));
+    }
+
+    /// The ticks recorded since `tap`, which ends the recording.
+    #[cfg(feature = "tap")]
+    pub fn tapped(&self) -> Option<Box<Tap>> {
+        self.shared.tap.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
     /// Connection places free at this instant, accounting for joins and session cleanup as well as play.

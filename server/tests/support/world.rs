@@ -16,7 +16,9 @@ use super::Server;
 use mork_capi::state::MorkConnState;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
+use mork_core::content::{ClientContent, Local, ServerContent};
 use mork_core::movement::MoveInput;
+use mork_core::net::LinkConditions;
 use mork_core::net::server::Traffic;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
@@ -252,12 +254,21 @@ pub fn start_world_server() -> Server {
 /// `start_world_server`, with room for `mobs` mobs beside the players, and `HORDE_HEADROOM` slots
 /// held for the freed ones, when content has less.
 pub fn start_world_server_for(mobs: usize) -> Server {
-    start_server_with(TICK_HZ, None, |mut content| {
+    start_world_server_over(mobs, None, |content| content)
+}
+
+/// `start_world_server_for`, sending over `link`, with the content changed by `change` besides.
+pub fn start_world_server_over(
+    mobs: usize,
+    link: Option<LinkConditions>,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    start_server_with(TICK_HZ, link, |mut content| {
         content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
         let headroom = if mobs == 0 { 0 } else { HORDE_HEADROOM };
         let room = content.capacity.players + u32::try_from(mobs + headroom).expect("a few mobs");
         content.capacity.actors = content.capacity.actors.max(room);
-        content
+        change(content)
     })
 }
 
@@ -555,6 +566,16 @@ impl<'a> Crowd<'a> {
         }
     }
 
+    /// A crowd of one player for each of `links`, which is how what that player sends reaches the server. Unlike the
+    /// shared crowd's, their sessions have room to draw the server's actors.
+    pub fn start_linked(server: &'a Server, links: &[LinkConditions]) -> Self {
+        let mut crowd = Self::start(server, 0);
+        let content = ClientContent::load(&super::content_folder()).expect("the client content loads");
+        crowd.view.0.remote_actors = content.world.session().remote_actors;
+        crowd.players = links.iter().map(|&link| ScriptedClient::start(Some(link))).collect();
+        crowd
+    }
+
     /// The players join at once as strangers, who are asked about the server's key, all leave, and
     /// join again as players the server knows, who come back to their characters. A stranger's
     /// question costs the server no session.
@@ -745,6 +766,11 @@ impl<'a> Crowd<'a> {
             guard.check("the crowd to gather within reach of its midpoint, standing");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
+    }
+
+    /// How far each player of the crowd sees.
+    pub fn view_distance(&self) -> MorkViewDistance {
+        self.view.2
     }
 
     /// The midpoint of the extent the players stand over, at the first player's height: where the
