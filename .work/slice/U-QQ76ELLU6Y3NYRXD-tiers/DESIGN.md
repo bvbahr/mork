@@ -90,7 +90,7 @@ Open, and settled before step 4's code, since each answer changes whom a mob hun
 - what each of them does to the count toward giving up.
 
 Settled with them, since today's proofs and readers rest on a look every tick:
-- **What proves that every player was lit** (D-3YO6ARPK7A6DEFIM). The hunts of the shared world, its all-round control, the allocation scenario and the sim's own counts take lights equal to players times ticks, or one a tick at least. What replaces that has to show every look that was due, and must not pass on a window in which none was. Loosening the counts would lose the proof.
+- **What proves that every player was lit** (D-3YO6ARPK7A6DEFIM). The hunts of the shared world, its all-round control and the sim's own counts take lights equal to players times ticks, or one a tick at least. What replaces that has to show every look that was due, and must not pass on a window in which none was. Loosening the counts would lose the proof. The allocation scenario asks only that some light was made, and goes on doing so.
 - **What time a verdict carries** (D-REOPG6HUGDUPRJMU). The desk stamps it with the last completed tick, and the night's checks tell their phases and their samples apart by that. A verdict up to three ticks old needs the look's own tick, or a check judges light from before its phase.
 - **When a change of ground or light is seen** (D-V7BDVW6K5X63QNOG says on the tick it lands). A held sight outlives a wall put up between two looks, for up to three ticks, and this belongs to the trade the owner is asked about.
 
