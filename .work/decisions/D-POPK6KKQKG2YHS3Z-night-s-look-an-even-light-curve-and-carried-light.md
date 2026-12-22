@@ -8,7 +8,7 @@ read_if:
   - a judged scene has many carried lights in view
 refs:
   - client/src/sky.h#SKY_GLSL
-  - client/src/terrain.c#TERRAIN_FS
+  - client/src/terrain.c#TERRAIN_FS_CARRIED
   - core/src/content/view.rs#LightCurveContent
 ---
 

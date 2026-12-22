@@ -32,7 +32,7 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- The coder builds steps 1 to 3 of DESIGN.md's order of work on task/widen-measure: the tap, the shares with the rule, the window. The code reviews judge the commits against the design, which is settled.
+- Steps 1 to 3 of DESIGN.md's order of work are built on task/widen-measure: the tap, the shares with the rule, the window. The code review found four mediums; the coder has the one fix round, and one verification of the fixes follows.
 - The four questions are with the owner: slow-link-bodies/slow-link-bodies.ask.json on the shelf. All four are answered before the runs (step 4): 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
 
 ## Evidence
@@ -77,6 +77,7 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 - [ ] decision: the verdict, by the rule in DESIGN.md, for zombies and for held items; with what a client may predict from
 - [ ] decision: an item in the own hand changes at the key when it is first drawn, as the own strike does, and goes back when the server says otherwise (the owner's question 3)
 - [ ] learning: a player's act that arrives in time meets the zombies as the last tick run before its own left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
+- [ ] learning: the actor table steps every body by its velocity after the easing, so a replay of what a client shows must take that step too (1.8 m off without it, exact with it), and easing alone would trail a walking body
 - [ ] learning, if the measured runs agree: easing toward a goal that jumps with each word costs more than carrying the goal to the judged tick wins; a prediction needs an easing of its own
 - [ ] backlog, if the measured runs agree: a close zombie that hunts the player may still be told only once in 15 ticks. Content can raise the number told every tick to 20 at 256 actors and no further; telling the nearest first, or the close ones in a shorter turn, needs new code in the told wire
 - [ ] backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash

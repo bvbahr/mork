@@ -5,7 +5,7 @@ A player on a slow link sees their own steps and builds at once, because the cli
 
 Three facts of the code shape the design.
 
-- **A frame shows two moments at once.** The own body is shown at the tick stamped on its newest input. Other bodies are shown at the newest tick heard, carried on by their last velocity for up to 250 ms and eased toward that goal. On the owner's rtt-100 link (50 ms and 2 % loss each way) the two are about an eighth of a second apart.
+- **A frame shows two moments at once.** The own body is shown at the tick stamped on its newest input. Other bodies are shown at the newest tick heard, carried on by their last velocity for up to 250 ms and eased toward that goal. The client also steps every body by that velocity each frame after the easing, which keeps a walking body one frame's walk past the goal instead of trailing it; every line keeps that step, as it is neither the goal nor the easing. On the owner's rtt-100 link (50 ms and 2 % loss each way) the two are about an eighth of a second apart.
 - **Zombies are told in two classes.** The 16 that rank first (hunting this player, then in front, then near) are told every tick, every other one once in 15 ticks. How many are told every tick is content (`told`). The 15 ticks and the ranking are code.
 - **No held item is drawn.** So a switch is measured in what the client knows, not in a picture. What a held light adds, task/own-beam (U-OWJ7KIOLKJZPX46J) has measured.
 

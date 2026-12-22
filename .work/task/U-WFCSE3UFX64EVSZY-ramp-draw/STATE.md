@@ -38,7 +38,7 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commit 1 of DESIGN.md's order is on main. Commits 3 and 4 are being built on `task/ramp-draw-forms`; 5 to 7 start once they and step 2 are on main.
+- Commits 1, 3 and 4 of DESIGN.md's order are on main. Commit 5, the mesh job's own view of the ground, is being built on `task/ramp-draw-ground`; 6 and 7 follow it.
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
@@ -63,4 +63,6 @@ Out:
 - [ ] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
 - [ ] backlog: content refuses a cube that is opaque and can be entered, as every face of the ground beside it is left out and an eye inside it looks through the world
 - [ ] backlog: B-M2JZ2DIJE4SPQOWB's draft names the old bit places; its seven bits are now the field's 6 to 12, and a cell beside a stair must stay square
+- [ ] backlog: which of a block's turf and earth a slope's top shows by its steepness is in DESIGN.md but in no commit of its order; it belongs with the look's materials
+- [ ] backlog: `beam` in the light check asks the sim 1/256 of a voxel out for a triangle on the lattice, and from the point itself inside a slope; the Agreements row names neither
 - [ ] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
