@@ -42,15 +42,20 @@ Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The client's half (the plan through the C API, the decline, the budget, the fog, the store, the notices) on the core's half, which is on task/largest-view and read; then the code review, the gates and trial-view-shipped on the reference machine.
+Built and reviewed (task/largest-view at 69a3f89f, main merged in). Merge once CI is green on it; then the owner's word on the wording of the notices and the decline, which are placeholders (`content/local/en.ts`); harvest; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criteria 1 to 3: 046b2124 on the build host, 2026-12-22: check and analysis pass, the full suite passes (1936, 22 skipped, its time not judged); eight faults put in one at a time were each seen to fail a test. The code review ended with nothing open. The measured baselines were not measured again.
+- Criterion 4: `mise run deploy U-ITM6NYHJY3XGM2JB frame-unsynced trial-view-shipped` at 69a3f89f, on the reference machine, 2026-12-22, others 0.7 % of the CPU (at most 7 counts), at 128 by 96 m:
+  - session block 353,511,168 bytes (the design's table: 354 MB); resident 502 MB once it is frozen;
+  - terrain store 148.8 MB on the GPU, worked out and not printed by the run: 60,792 pages (`ClientTuning::mesh_pages` at the finest coarse option offered) of 816 bytes, three times over with the staging buffers;
+  - join: joined 147 ms after connecting, the first chunk at 255 ms, meshed near the player at 3.75 s, playable at 5.89 s. The stall of the block's init has no mark of its own, so the design's 78 to 187 ms stays an estimate;
+  - 136.4 frames a second over 20 s with sync off; GPU p99 6.85 ms, terrain 5.25 ms, frame CPU p99 2.5 ms; 27,225 chunks held, 28,229 pages in use.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)
+- [ ] backlog: `glow-cave-day` did not settle on main in one run with software rendering
+- [ ] backlog: the commit hook does not type check the UI, so a Luau type error is first seen by the suite
+- [ ] backlog: 160 by 96 and 184 by 96 m were never run on the reference machine, nor what a leave costs a server's tick at 184 by 96
+- [ ] backlog: a run does not print the terrain store's bytes, nor how long the session block's init stalls the join
