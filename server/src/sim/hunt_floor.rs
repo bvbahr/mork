@@ -119,6 +119,8 @@ struct Kept {
     /// The goals held between them, tick by tick, and routes taken from their followers for want of a field.
     goals: Vec<usize>,
     evicted: u64,
+    /// The spells hunters held a goal and no route, in ticks, those still open at the end among them.
+    without: Vec<u32>,
 }
 
 impl World {
@@ -402,6 +404,7 @@ fn hunt(seed: u64) -> Result<World, String> {
             arena.sim.navigation.as_mut().expect("navigation").warm_box(&arena.sim.residency, kind, &at);
         }
     }
+    let mut without = vec![0; hunters.len()];
     for tick in 1..=HUNT_TICKS {
         for &hunter in &hunters {
             stood[usize::from(hunter.id)] = arena.sim.actors.get(hunter).expect("hunter").state.position;
@@ -508,6 +511,13 @@ fn hunt(seed: u64) -> Result<World, String> {
             }
         }
         kept.goals.push(routes.goals_alive());
+        for (hunter, before) in hunters.iter().zip(&mut without) {
+            let now = routes.without(usize::from(hunter.id));
+            if now < *before || tick == HUNT_TICKS {
+                kept.without.extend(Some((*before).max(now)).filter(|&ticks| ticks > 0));
+            }
+            *before = now;
+        }
         if u64::from(tick) == REMEMBERS {
             let late: Vec<(usize, MorkPosition)> = hunters
                 .iter()
@@ -605,6 +615,19 @@ fn print_kept(worlds: &[World]) {
     let long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).count() as u64);
     let in_long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).sum::<u64>());
     println!("kept spells over {REMEMBERS}: {long}, {:.3} of the hunted ticks", in_long as f64 / hunted);
+    let mut without: Vec<u32> = kept.iter().flat_map(|kept| kept.without.iter().copied()).collect();
+    without.sort_unstable();
+    let at = |share: usize| without.get(without.len() * share / 1000).copied().unwrap_or(0);
+    println!(
+        "kept late without a route: {} spells, median {} p90 {} p99 {} p99.9 {} most {}; over {REMEMBERS} {}",
+        without.len(),
+        at(500),
+        at(900),
+        at(990),
+        at(999),
+        without.last().copied().unwrap_or(0),
+        without.iter().filter(|&&ticks| u64::from(ticks) > REMEMBERS).count(),
+    );
     let headings = sum(&|kept| kept.to_goal + kept.to_old + kept.lost.iter().sum::<u64>()) as f64;
     print!(
         "kept headings: to the goal {:.3} to an older place {:.3}",

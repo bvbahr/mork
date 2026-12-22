@@ -232,6 +232,8 @@ struct Pursuer {
     /// Prototype: where it stands this tick, and whether the build in hand has settled its cell.
     at: MorkPosition,
     found: bool,
+    /// Prototype: the ticks it has held a goal and no route, since it last had one.
+    without: u32,
     /// What the hunts' floor reads, which the server keeps nothing of: the ticks its heading was asked and gave a
     /// way, and the tick and slot of the last field placed with it as a follower.
     #[cfg(test)]
@@ -256,6 +258,7 @@ const IDLE: Pursuer = Pursuer {
     spared_at: None,
     at: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
     found: false,
+    without: 0,
     #[cfg(test)]
     asked_at: 0,
     #[cfg(test)]
@@ -1225,6 +1228,9 @@ fn step_class<W: Held>(
         }
     }
     release_unfollowed(pool, pursuers, class, stats);
+    for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
+        pursuer.without = if pursuer.goal.is_some() && pursuer.route.is_none() { pursuer.without + 1 } else { 0 };
+    }
     rebuild_graphs(pool, world, budget, stats);
     loop {
         place_build(pool, pursuers, class, tick, stats);
@@ -1537,6 +1543,22 @@ fn start_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, stats: &mut
             .iter()
             .filter(|pursuer| ours(pursuer, class) && pursuer.goal == Some(*goal) && pursuer.route.is_none())
             .count(),
+        Order::Waited => pursuers
+            .iter()
+            .filter(|pursuer| ours(pursuer, class) && pursuer.goal == Some(*goal) && pursuer.route.is_none())
+            .map(|pursuer| pursuer.without as usize)
+            .sum(),
+        Order::Oldest => {
+            let mut waits: Vec<usize> = pursuers
+                .iter()
+                .filter(|pursuer| ours(pursuer, class) && pursuer.goal == Some(*goal) && pursuer.route.is_none())
+                .map(|pursuer| pursuer.without as usize)
+                .collect();
+            waits.sort_unstable();
+            let most = waits.last().copied().unwrap_or(0);
+            // Fewer than 1,000 actors, so the count only breaks ties.
+            most * 1000 + waits.iter().filter(|&&wait| wait == most).count()
+        }
     };
     let wanted = pool.wanted[..pool.wanted_len]
         .iter()
@@ -1611,6 +1633,11 @@ impl Routes {
                 Some(from.is_some_and(|from| whole[at].1.settled(from.chunk, from.column, from.level) != UNREACHED))
             })
             .collect()
+    }
+
+    /// The ticks mob `id` has held a goal and no route.
+    pub(crate) fn without(&self, id: usize) -> u32 {
+        self.pursuers[id].without
     }
 
     /// How many goals its pursuers hold between them.

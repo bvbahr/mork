@@ -50,6 +50,10 @@ pub(crate) enum Order {
     Since,
     /// The one most of whose pursuers have no route.
     Routeless,
+    /// The one whose pursuers without a route have together gone longest without.
+    Waited,
+    /// The one of the pursuer that has gone longest without a route, the most of them on a tie.
+    Oldest,
 }
 
 fn asked(name: &str) -> Option<String> {
@@ -83,6 +87,8 @@ pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
     order: match asked("P_ORDER").as_deref() {
         None | Some("since") => Order::Since,
         Some("routeless") => Order::Routeless,
+        Some("waited") => Order::Waited,
+        Some("oldest") => Order::Oldest,
         Some(other) => panic!("no order {other}"),
     },
 });
