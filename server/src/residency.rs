@@ -19,13 +19,14 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
 use mork_core::movement::{Ladders, Solids};
-use mork_core::world::block::{Facing, MorkBlockId, MorkBlockTable};
+use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::coords::AREA;
 use mork_core::world::light::{ColumnTops, NO_TOP};
 use mork_core::world::sky::{SEEDED, SkyStore};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::table::PosTable;
+use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -585,9 +586,9 @@ impl Residency {
 
     /// Applies an edit the store made to a chunk that is held, so that what actors collide with is
     /// what clients are told.
-    pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, block: MorkBlockId) {
+    pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, voxel: Voxel) {
         if let Some(at) = self.index.get(pos) {
-            self.places[at as usize].blocks[index] = block;
+            self.places[at as usize].blocks[index] = voxel;
             self.revision += 1;
         }
     }
@@ -619,14 +620,14 @@ impl Residency {
         self.held_chunk(pos)
     }
 
-    /// The block at `at`, where its chunk is held.
-    pub(crate) fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+    /// The voxel at `at`, where its chunk is held.
+    pub(crate) fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
         self.held_chunk(at.chunk()).map(|blocks| blocks[at.index()])
     }
 
     /// Whether `at` stops light or line of sight: an unheld or out-of-world voxel is opaque.
     pub(crate) fn opaque(&self, at: VoxelPos) -> bool {
-        self.block(at).is_none_or(|block| self.table.opaque(block))
+        self.voxel(at).is_none_or(|voxel| self.table.opaque(voxel.block()))
     }
 
     /// Copies the effective tops of `column` (its held seed tops overlaid with any edits in `sky`)
@@ -688,14 +689,16 @@ impl crate::nav::Held for Residency {
 impl Solids for Residency {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         // The world's edge and what is not held both stop an actor.
-        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).is_none_or(|block| self.table.solid(block))
+        let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
+        self.voxel(at).is_none_or(|voxel| self.table.solid(voxel.block()))
     }
 }
 
 impl Ladders for Residency {
     fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
         // What is not held has no ladder, as it is solid.
-        self.block(VoxelPos::new(voxel[0], voxel[1], voxel[2])).and_then(|block| self.table.ladder(block))
+        let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
+        self.voxel(at).and_then(|voxel| self.table.ladder(voxel.block()))
     }
 }
 
@@ -704,6 +707,7 @@ mod tests {
     use super::*;
     use crate::block::{test_block, test_shared, test_worldgen};
     use mork_core::world::store::generated_chunk;
+    use mork_core::world::voxel::RampMode;
     use mork_core::world::worldgen::block_at;
 
     const SEED: u64 = 7;
@@ -872,7 +876,7 @@ mod tests {
         rig.tick();
         rig.tick();
         assert_eq!(rig.residency.revision(), settled, "ticks that hold nothing change nothing");
-        let air = mork_core::world::block::AIR;
+        let air = Voxel::default();
         rig.residency.edited(centre(), 0, air);
         assert_eq!(rig.residency.revision(), settled + 1, "an edit to a held chunk");
         rig.residency.edited(ChunkPos::new(40, 1, 40), 0, air);
@@ -961,10 +965,48 @@ mod tests {
         rig.residency.centre(0, Some(centre()));
         rig.ticks_until_held_around(centre());
         let at = centre().voxel(100);
-        rig.residency.edited(centre(), 100, test_block("stone"));
+        rig.residency.edited(centre(), 100, Voxel::bare(test_block("stone")).expect("it fits"));
         assert!(rig.residency.solid([at.x, at.y, at.z]));
-        rig.residency.edited(centre(), 100, mork_core::world::block::AIR);
+        rig.residency.edited(centre(), 100, Voxel::default());
         assert!(!rig.residency.solid([at.x, at.y, at.z]));
+    }
+
+    #[test]
+    fn every_resident_copy_has_the_mode_of_an_edit() {
+        let mut rig = Rig::slow(27, 1, 8, 3);
+        rig.residency.centre(0, Some(centre()));
+        rig.tick();
+        let at = centre().voxel(100);
+        let block = block_at(worldgen(), SEED, at);
+        // Sets the voxel's mode in the store and tells the pool, as the sim does.
+        let set = |rig: &mut Rig, mode| {
+            let generator = &mut rig.generator;
+            let unedited = |blocks: &mut _| generator.generate_chunk(worldgen(), SEED, centre(), blocks);
+            let event = rig.store.edit(at, block, mode, unedited).expect("allowed").expect("a change");
+            rig.residency.edited(event.pos, usize::from(event.index), event.voxel);
+            event.voxel
+        };
+        let copies = |rig: &Rig| {
+            let mut copy = air();
+            assert!(rig.residency.copy(centre(), &mut copy));
+            let chunk = rig.residency.chunk(centre()).expect("held");
+            [rig.residency.voxel(at).expect("held"), chunk[at.index()], copy[at.index()]]
+        };
+
+        let loading = set(&mut rig, RampMode::On(3));
+        assert!(rig.residency.chunk(centre()).is_none(), "still on its way");
+        rig.settle();
+        assert_eq!(copies(&rig), [loading; 3], "a chunk that was loading");
+        let held = set(&mut rig, RampMode::Off);
+        assert_eq!(copies(&rig), [held; 3], "a chunk held");
+
+        // And one already edited when it is sent for, which is held from the store.
+        rig.residency.centre(0, Some(ChunkPos::new(centre().x + 64, centre().y, centre().z)));
+        rig.settle();
+        assert!(rig.residency.chunk(centre()).is_none(), "gave its place");
+        rig.residency.centre(0, Some(centre()));
+        rig.settle();
+        assert_eq!(copies(&rig), [held; 3], "a chunk held again");
     }
 
     #[test]
@@ -975,7 +1017,7 @@ mod tests {
         let at = centre().voxel(100);
         let generator = &mut rig.generator;
         let unedited = |blocks: &mut _| generator.generate_chunk(worldgen(), SEED, centre(), blocks);
-        rig.store.edit(at, test_block("stone"), unedited).expect("the edit is allowed");
+        rig.store.edit(at, test_block("stone"), RampMode::Default, unedited).expect("the edit is allowed");
         rig.ticks_until_held_around(centre());
         assert!(rig.residency.solid([at.x, at.y, at.z]));
     }
@@ -999,10 +1041,10 @@ mod tests {
         // Place an opaque block well above the column's current top and verify read-time overlay.
         let (wx, wz) = col.voxel_column(17);
         let high = VoxelPos::new(wx, expected[17] + 20, wz);
-        let before = rig.store.block(high);
+        let before = rig.store.voxel(high).block();
         let generator = &mut rig.generator;
         let unedited = |blocks: &mut _| generator.generate_chunk(worldgen(), SEED, high.chunk(), blocks);
-        rig.store.edit(high, test_block("stone"), unedited).expect("edit succeeds");
+        rig.store.edit(high, test_block("stone"), RampMode::Default, unedited).expect("edit succeeds");
         assert!(sky.edit(high, before, test_block("stone"), &rig.store).is_some());
 
         assert!(rig.residency.column_tops(col, &sky, &mut held));

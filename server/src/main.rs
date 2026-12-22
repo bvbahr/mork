@@ -104,7 +104,7 @@ fn load_content(args: &[String]) -> Result<(SharedContent, ServerLocal), String>
 /// The server's options, shared content, and resolved mob spawns.
 fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>), String> {
     reject_unknown(args, &FLAGS)?;
-    let (shared, ServerLocal { server, mob_spawns }) = load_content(args)?;
+    let (shared, ServerLocal { server, mob_spawns, ramp_cap }) = load_content(args)?;
     let content = server.config();
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
@@ -133,6 +133,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
+        ramp_cap,
         spawn_kit: shared.items().spawn_kit(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,

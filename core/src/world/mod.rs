@@ -29,7 +29,8 @@ pub mod sky;
 pub mod slope;
 pub mod store;
 pub mod table;
+pub mod voxel;
 pub mod worldgen;
 
-pub use chunk::{Blocks, VoxelWidth};
+pub use chunk::Blocks;
 pub use coords::{ChunkPos, ColumnPos, VoxelPos};

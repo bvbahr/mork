@@ -8,8 +8,9 @@ use crate::build::{Look, aim};
 use crate::content::tests_support::test_habitus;
 use crate::content::{MAX_REACH_METRES, MorkClimbing, MorkFlight, MorkHabitus};
 use crate::movement::{ActorState, FULL_INPUT, Ladders, MoveInput, Solids, jump_clears_step, step, step_seconds};
-use crate::world::block::{AIR, Facing, MORK_SHAPE_CUBE, MorkBlock};
+use crate::world::block::{AIR, Facing, MORK_SHAPE_CUBE, MorkBlock, MorkBlockId};
 use crate::world::coords::EDGE;
+use crate::world::voxel::RampMode;
 
 const STONE: MorkBlockId = 1;
 /// Takes only the slopes of its own block.
@@ -89,9 +90,9 @@ impl<'a> Land<'a> {
 impl Ground for Land<'_> {
     fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
         self.reads.borrow_mut().push(at);
-        (self.held)(at).then(|| Voxel {
-            block: (self.paint)(at),
-            mode: self.modes.get(&[at.x, at.y, at.z]).copied().unwrap_or_default(),
+        (self.held)(at).then(|| {
+            let mode = self.modes.get(&[at.x, at.y, at.z]).copied().unwrap_or_default();
+            Voxel::new((self.paint)(at), mode).expect("a painted block and a mode that is one")
         })
     }
 }
@@ -314,6 +315,14 @@ fn a_mode_sets_a_run_over_what_the_block_says() {
         "on in the air sets no run"
     );
     assert_eq!(cell(&step().with_mode([1, 0, 0], RampMode::On(2))), Some([32, 32, 0, 0]), "on sets the ground's run");
+}
+
+#[test]
+fn a_mark_longer_than_the_longest_is_drawn_at_it() {
+    let table = table(4, 4);
+    let land = Land::step(0, STONE, STONE).with_mode([1, 0, 0], RampMode::On(5));
+    assert_eq!(rises(&land, &table, 4, [1, 0, 0]), Some([48, 48, 32, 32]), "as four cells");
+    assert_eq!(rises(&land, &table, 0, [1, 0, 0]), None);
 }
 
 #[test]

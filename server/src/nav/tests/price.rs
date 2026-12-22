@@ -40,7 +40,7 @@ struct Held<'a> {
 impl Solids for Held<'_> {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
-        self.region.slot(at.chunk()).is_none_or(|slot| self.table.solid(self.chunks[slot][at.index()]))
+        self.region.slot(at.chunk()).is_none_or(|slot| self.table.solid(self.chunks[slot][at.index()].block()))
     }
 }
 

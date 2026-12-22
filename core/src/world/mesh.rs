@@ -526,7 +526,7 @@ mod tests {
     use crate::session::{MAX_PAGES_PER_MESH, PAGE_LADDERS, PAGE_QUADS, page_header, paged};
     use crate::world::ChunkPos;
     use crate::world::block::MORK_SHAPE_LADDER_FIRST;
-    use crate::world::chunk::air;
+    use crate::world::chunk::{SLOT_BYTES, air, blocks, store};
     use crate::world::coords::VoxelPos;
     use crate::world::coords::{AREA, SHIFT, local_xyz};
     use crate::world::day::LEVEL_THOUSANDTHS;
@@ -535,10 +535,16 @@ mod tests {
         POOLED_EDGES, POOLED_OFFSETS, SkyLevels, block, grid_index, neighbour, neighbour_offset, perceived, pool,
         pooled_side, sky,
     };
+    use crate::world::voxel::{RampMode, Voxel};
     use crate::world::worldgen::Generator;
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
     fn generated(seed: u64, centre: ChunkPos) -> (LightVolume, Vec<Quad>) {
+        generated_marked(seed, centre, |_| RampMode::Default)
+    }
+
+    /// `generated` with each voxel of every chunk, by its index, in the mode `mode` gives it.
+    fn generated_marked(seed: u64, centre: ChunkPos, mode: impl Fn(usize) -> RampMode) -> (LightVolume, Vec<Quad>) {
         let (table, worldgen) = (test_shared().table(), test_shared().worldgen());
         let mut generator = Generator::new();
         let mut scratch = air();
@@ -548,6 +554,7 @@ mod tests {
         });
         let mut volume = LightVolume::new();
         volume.begin(centre, std::array::from_fn(|c| &tops[c]));
+        let mut slot = vec![0; SLOT_BYTES];
         for n in 0..NEIGHBOURS {
             let [dx, dy, dz] = neighbour_offset(n);
             generator.generate_chunk(
@@ -556,7 +563,12 @@ mod tests {
                 ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz),
                 &mut scratch,
             );
-            volume.lay(n, scratch.iter().copied(), &table);
+            for (i, voxel) in scratch.iter_mut().enumerate() {
+                *voxel = Voxel::new(voxel.block(), mode(i)).expect("it fits");
+            }
+            // Read back as a mesh job reads them, so the words reach the mesher by its conversion.
+            store(&scratch, &mut slot);
+            volume.lay(n, blocks(&slot), &table);
         }
         volume.flood(&table);
         let mut quads = Vec::with_capacity(MAX_QUADS);
@@ -799,6 +811,17 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_chunk_meshes_the_same_whatever_its_marks() {
+        let modes = [RampMode::Default, RampMode::Off, RampMode::On(1), RampMode::On(15)];
+        for (seed, centre) in scenes() {
+            let (_, plain) = generated(seed, centre);
+            let (_, marked) = generated_marked(seed, centre, |i| modes[i % modes.len()]);
+            assert!(!plain.is_empty(), "faces to compare");
+            assert_eq!(marked, plain, "seed {seed} chunk {centre:?}");
         }
     }
 

@@ -22,6 +22,7 @@ use crate::protocol::told_position;
 use crate::replica::Collision;
 use crate::world::VoxelPos;
 use crate::world::block::{Facing, MorkBlockId};
+use crate::world::voxel::Voxel;
 
 /// The replica's world as `terrain` reads it, with the entries of `builds` that write laid over it.
 pub(super) struct Overlaid<'a, T> {
@@ -34,19 +35,19 @@ impl<T: Terrain> Overlaid<'_, T> {
     /// and `Unready` wherever the replica's is, since an entry over a chunk not current is no ground.
     pub fn collision(&self, at: VoxelPos) -> Collision {
         match self.terrain.collision(at) {
-            Collision::Block(block) => {
-                Collision::Block(self.builds.written(at, || self.terrain.heard_version(at.chunk())).unwrap_or(block))
+            Collision::Voxel(voxel) => {
+                Collision::Voxel(self.builds.written(at, || self.terrain.heard_version(at.chunk())).unwrap_or(voxel))
             }
             other => other,
         }
     }
 
-    /// The block at the voxel as the server's word and the edits heard make it, with the entries laid
-    /// over; `None` where the client holds no chunk of it. What a player aims at.
-    pub fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+    /// The voxel as the server's word and the edits heard make it, with the entries laid over;
+    /// `None` where the client holds no chunk of it. What a player aims at.
+    pub fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
         self.terrain
-            .block(at)
-            .map(|block| self.builds.written(at, || self.terrain.heard_version(at.chunk())).unwrap_or(block))
+            .voxel(at)
+            .map(|voxel| self.builds.written(at, || self.terrain.heard_version(at.chunk())).unwrap_or(voxel))
     }
 }
 
@@ -57,7 +58,7 @@ impl<T: Terrain> Solids for Overlaid<'_, T> {
         }
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         match self.collision(at) {
-            Collision::Block(block) => self.terrain.table().solid(block),
+            Collision::Voxel(voxel) => self.terrain.table().solid(voxel.block()),
             Collision::Outside => true,
             // Record the gap on `terrain` so the replay gives up over an unready chunk.
             Collision::Unready => self.terrain.solid(voxel),
@@ -71,7 +72,7 @@ impl<T: Terrain> Ladders for Overlaid<'_, T> {
             return self.terrain.ladder(voxel);
         }
         match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
-            Collision::Block(block) => self.terrain.table().ladder(block),
+            Collision::Voxel(voxel) => self.terrain.table().ladder(voxel.block()),
             Collision::Outside => None,
             Collision::Unready => self.terrain.ladder(voxel),
         }
@@ -97,7 +98,7 @@ pub(super) fn judge<T: Terrain + Crowd>(
 ) -> Verdict {
     let unready = Cell::new(false);
     let read = |at: VoxelPos| match view.collision(at) {
-        Collision::Block(block) => Some(block),
+        Collision::Voxel(voxel) => Some(voxel.block()),
         // The world's edge is no voxel the server holds either.
         Collision::Outside => None,
         Collision::Unready => {
@@ -150,5 +151,5 @@ pub(super) fn aim<T: Terrain>(
     look: Look,
     feet: &MorkPosition,
 ) -> Option<Aim> {
-    build::aim_from(habitus, view.terrain.table(), feet, look, |at| view.block(at))
+    build::aim_from(habitus, view.terrain.table(), feet, look, |at| view.voxel(at).map(Voxel::block))
 }

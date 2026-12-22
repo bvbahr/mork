@@ -12,6 +12,7 @@ use super::codec::chunk_hash;
 use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
 use super::light::NO_TOP;
 use super::table::PosTable;
+use super::voxel::{RampMode, Voxel};
 use super::worldgen::{Generator, MorkWorldgen, block_at, column_top};
 
 const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
@@ -30,7 +31,7 @@ pub struct EditEvent {
     pub pos: ChunkPos,
     pub version: u32,
     pub index: u16,
-    pub block: MorkBlockId,
+    pub voxel: Voxel,
     pub hash: u64,
 }
 
@@ -38,6 +39,8 @@ pub struct EditEvent {
 pub enum EditError {
     OutOfWorld,
     UnknownBlock,
+    /// The mode names a run that is none, or longer than a word holds.
+    BadRun,
     /// Every buffer holds an edited chunk already; the edit is refused, never the store grown.
     StoreFull,
     /// A successor would wrap to the reserved version of untouched terrain.
@@ -203,7 +206,7 @@ impl ChunkStore {
         if saved.version == 0 {
             return Err(RestoreError::ZeroVersion);
         }
-        if saved.blocks.iter().any(|&block| u32::from(block) >= self.kinds) {
+        if saved.blocks.iter().any(|&voxel| u32::from(voxel.block()) >= self.kinds) {
             return Err(RestoreError::UnknownBlock);
         }
         let chunk = self.chunks.get_mut(self.used).ok_or(RestoreError::StoreFull)?;
@@ -226,10 +229,14 @@ impl ChunkStore {
         self.edited(pos).map(|chunk| ChunkState { version: chunk.version, hash: chunk.hash })
     }
 
-    /// The block at `at` as the world has it now, edits included.
-    pub fn block(&self, at: VoxelPos) -> MorkBlockId {
-        self.edited(at.chunk())
-            .map_or_else(|| block_at(&self.worldgen, self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
+    /// The voxel at `at` as the world has it now, edits included.
+    pub fn voxel(&self, at: VoxelPos) -> Voxel {
+        self.edited(at.chunk()).map_or_else(|| self.seeded(at), |chunk| chunk.blocks[at.index()])
+    }
+
+    /// The voxel at `at` as the terrain seed makes it.
+    fn seeded(&self, at: VoxelPos) -> Voxel {
+        Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks")
     }
 
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
@@ -252,7 +259,7 @@ impl ChunkStore {
             at.y,
             seed_top,
             |chunk_y| self.edited(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
-            |y| is(self.block(VoxelPos::new(at.x, y, at.z))),
+            |y| is(self.voxel(VoxelPos::new(at.x, y, at.z)).block()),
         )
     }
 
@@ -264,14 +271,15 @@ impl ChunkStore {
         Some(ChunkState { version: chunk.version, hash: chunk.hash })
     }
 
-    /// Sets the voxel. `Ok(None)` when it already holds `block`: nothing changed, so no version
-    /// was spent and nobody needs telling. The first edit of a chunk has `unedited` fill the
-    /// store's buffer with the chunk as the terrain seed makes it, which the caller copies from
+    /// Sets the voxel's block and mode. `Ok(None)` when it already holds both: nothing changed, so
+    /// no version was spent and nobody needs telling. The first edit of a chunk has `unedited` fill
+    /// the store's buffer with the chunk as the terrain seed makes it, which the caller copies from
     /// where it holds the chunk already or generates, so that no allocation is made here.
     pub fn edit(
         &mut self,
         at: VoxelPos,
         block: MorkBlockId,
+        mode: RampMode,
         unedited: impl FnOnce(&mut Blocks),
     ) -> Result<Option<EditEvent>, EditError> {
         let pos = at.chunk();
@@ -281,18 +289,20 @@ impl ChunkStore {
         if u32::from(block) >= self.kinds {
             return Err(EditError::UnknownBlock);
         }
+        // A palette's ids all have a word, so what `new` can still refuse is the run.
+        let voxel = Voxel::new(block, mode).ok_or(EditError::BadRun)?;
         let index = at.index();
         // A chunk joins the edited ones only when an edit changes it, so a no-op takes no buffer.
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if block_at(&self.worldgen, self.terrain_seed, at) == block {
+            if self.seeded(at) == voxel {
                 return Ok(None);
             }
             let slot = self.used;
             let buffer = self.chunks.get_mut(slot).ok_or(EditError::StoreFull)?;
             unedited(&mut buffer.blocks);
-            if buffer.blocks[index] == block {
+            if buffer.blocks[index] == voxel {
                 return Ok(None);
             }
             buffer.pos = pos;
@@ -302,15 +312,15 @@ impl ChunkStore {
             slot
         };
         let chunk = &mut self.chunks[slot];
-        if chunk.blocks[index] == block {
+        if chunk.blocks[index] == voxel {
             return Ok(None);
         }
         chunk.version = chunk.version.checked_add(1).ok_or(EditError::VersionExhausted)?;
-        chunk.blocks[index] = block;
+        chunk.blocks[index] = voxel;
         chunk.dirty = true;
         chunk.hash = chunk_hash(chunk.blocks.iter().copied());
         let index = u16::try_from(index).expect("a chunk has fewer than 65536 voxels");
-        Ok(Some(EditEvent { pos, version: chunk.version, index, block, hash: chunk.hash }))
+        Ok(Some(EditEvent { pos, version: chunk.version, index, voxel, hash: chunk.hash }))
     }
 }
 
@@ -335,14 +345,91 @@ mod tests {
         ChunkStore::new(SEED, worldgen(), kinds(), capacity)
     }
 
+    fn bare(block: MorkBlockId) -> Voxel {
+        Voxel::bare(block).expect("a palette's ids all have a word")
+    }
+
     /// A block that differs from what the seed makes at `at`.
     fn changing(at: VoxelPos) -> MorkBlockId {
         let stone = test_block("stone");
         if block_at(&worldgen(), SEED, at) == stone { AIR } else { stone }
     }
 
+    fn set(
+        store: &mut ChunkStore,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+    ) -> Result<Option<EditEvent>, EditError> {
+        store.edit(at, block, mode, |blocks| Generator::new().generate_chunk(&worldgen(), SEED, at.chunk(), blocks))
+    }
+
     fn edit(store: &mut ChunkStore, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
-        store.edit(at, block, |blocks| Generator::new().generate_chunk(&worldgen(), SEED, at.chunk(), blocks))
+        set(store, at, block, RampMode::Default)
+    }
+
+    fn marked(block: MorkBlockId, mode: RampMode) -> Voxel {
+        Voxel::new(block, mode).expect("it fits")
+    }
+
+    #[test]
+    fn an_unknown_block_is_refused_before_anything_is_written() {
+        let mut store = store(1);
+        let at = VoxelPos::new(0, 0, 0);
+        let past = MorkBlockId::try_from(kinds()).expect("small");
+        // 0x0801 packed as it stands would read as block 1 with a mark on it.
+        for block in [past, 0x0801] {
+            assert_eq!(set(&mut store, at, block, RampMode::Default), Err(EditError::UnknownBlock), "id {block:#06x}");
+        }
+        for run in [0, 16] {
+            assert_eq!(set(&mut store, at, changing(at), RampMode::On(run)), Err(EditError::BadRun), "run {run}");
+        }
+        // The block is what is said of an edit that is wrong in both.
+        assert_eq!(set(&mut store, at, past, RampMode::On(0)), Err(EditError::UnknownBlock));
+        assert_eq!((store.edited_chunks(), store.edited_state(at.chunk())), (0, None));
+    }
+
+    #[test]
+    fn a_mode_alone_is_an_edit_and_the_same_again_is_none() {
+        let mut store = store(1);
+        let at = VoxelPos::new(3, 4, 5);
+        let block = changing(at);
+        edit(&mut store, at, block).expect("room").expect("a change");
+        for (version, mode) in [(2, RampMode::Off), (3, RampMode::On(3)), (4, RampMode::Default)] {
+            let event = set(&mut store, at, block, mode).expect("room").expect("a change");
+            assert_eq!((event.version, event.voxel), (version, marked(block, mode)));
+            assert_eq!(store.voxel(at), marked(block, mode));
+            assert_eq!(set(&mut store, at, block, mode), Ok(None));
+            assert_eq!(store.edited_state(at.chunk()), Some(ChunkState { version, hash: event.hash }));
+        }
+    }
+
+    #[test]
+    fn a_mode_set_on_untouched_ground_takes_a_place_and_changes_the_hash() {
+        let mut store = store(1);
+        let at = VoxelPos::new(3, 4, 5);
+        let block = block_at(&worldgen(), SEED, at);
+        let before = generated_state(&worldgen(), SEED, at.chunk());
+        let event = set(&mut store, at, block, RampMode::Off).expect("room").expect("a change");
+        assert_eq!(store.edited_chunks(), 1);
+        assert_ne!(event.hash, before.hash);
+        assert_eq!(store.edited_state(at.chunk()), Some(ChunkState { version: 1, hash: event.hash }));
+        assert_eq!(store.voxel(at), marked(block, RampMode::Off));
+    }
+
+    #[test]
+    fn an_edit_of_block_and_mode_is_one_version() {
+        let mut store = store(1);
+        let at = VoxelPos::new(3, 4, 5);
+        let mut expected = generated_chunk(&worldgen(), SEED, at.chunk());
+        let other = changing(at);
+        for (version, block, mode) in [(1, other, RampMode::On(5)), (2, block_at(&worldgen(), SEED, at), RampMode::Off)]
+        {
+            let event = set(&mut store, at, block, mode).expect("room").expect("a change");
+            expected[at.index()] = marked(block, mode);
+            assert_eq!((event.version, event.voxel), (version, marked(block, mode)));
+            assert_eq!(event.hash, chunk_hash(expected.iter().copied()));
+        }
     }
 
     #[test]
@@ -350,16 +437,19 @@ mod tests {
         let mut store = store(2);
         let at = VoxelPos::new(3, 4, 5);
         let held = generated_chunk(&worldgen(), SEED, at.chunk());
-        let event =
-            store.edit(at, changing(at), |blocks| blocks.copy_from_slice(&*held)).expect("room").expect("a change");
+        let event = store
+            .edit(at, changing(at), RampMode::Default, |blocks| blocks.copy_from_slice(&*held))
+            .expect("room")
+            .expect("a change");
         let mut copy = air();
         store.copy_edited(at.chunk(), &mut copy);
         let mut expected = held.clone();
-        expected[at.index()] = changing(at);
+        expected[at.index()] = bare(changing(at));
         assert_eq!(*copy, *expected);
         assert_eq!(event.hash, chunk_hash(expected.iter().copied()));
         let next = VoxelPos::new(4, 4, 5);
-        let again = store.edit(next, changing(next), |_| panic!("the chunk is in the store")).expect("room");
+        let in_store = |_: &mut Blocks| panic!("the chunk is in the store");
+        let again = store.edit(next, changing(next), RampMode::Default, in_store).expect("room");
         assert_eq!(again.map(|event| event.version), Some(2));
     }
 
@@ -374,7 +464,7 @@ mod tests {
         let before = store.edited_state(at.chunk());
         assert_eq!(edit(&mut store, at, AIR), Ok(None));
         assert_eq!(edit(&mut store, at, test_block("stone")), Err(EditError::VersionExhausted));
-        assert_eq!(store.block(at), AIR);
+        assert_eq!(store.voxel(at), bare(AIR));
         assert_eq!(store.edited_state(at.chunk()), before);
         let other = VoxelPos::new(-1, 0, 0);
         edit(&mut store, other, changing(other)).expect("second slot");
@@ -433,7 +523,7 @@ mod tests {
         let mut decoded = air();
         codec::decode(&bytes, kinds(), &mut decoded).expect("decodes");
         assert_eq!(chunk_hash(decoded.iter().copied()), state.hash);
-        assert_eq!(decoded[at.index()], block);
+        assert_eq!(decoded[at.index()], bare(block));
     }
 
     #[test]

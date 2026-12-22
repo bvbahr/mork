@@ -42,11 +42,13 @@ use mork_core::replica::{DrawnChecks, MorkViewDistance};
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::thread_cpu;
 use mork_core::world::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId};
+use mork_core::world::chunk;
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::day::Day;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
+use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::ServerOptions;
@@ -798,8 +800,16 @@ impl ScriptedClient {
     pub fn held(&mut self, pos: ChunkPos) -> Option<(ChunkState, u64)> {
         let view = self.core().chunk(pos).ok()?;
         // SAFETY: the view is valid until the next pump, and this reads it at once.
-        let bytes = unsafe { std::slice::from_raw_parts(view.data, view.width.chunk_bytes()) };
-        Some((view.state, chunk_hash(view.width.blocks(bytes))))
+        let bytes = unsafe { std::slice::from_raw_parts(view.data, chunk::SLOT_BYTES) };
+        Some((view.state, chunk_hash(chunk::voxels(bytes))))
+    }
+
+    /// The voxel at `at` as the client holds it, block and ramp mode.
+    pub fn held_voxel(&mut self, at: VoxelPos) -> Option<Voxel> {
+        let view = self.core().chunk(at.chunk()).ok()?;
+        // SAFETY: the view is valid until the next pump, and this reads it at once.
+        let bytes = unsafe { std::slice::from_raw_parts(view.data, chunk::SLOT_BYTES) };
+        Some(chunk::voxel(bytes, at.index()))
     }
 
     /// The version of the chunk its drawn mesh was made of, if it has one.
@@ -1805,6 +1815,7 @@ fn serve_under(
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),
+        ramp_cap: served.actors().ramp_cap(content.tick_hz).cells,
         spawn_kit: served.items().spawn_kit(),
         link,
         stop_after_sessions: None,

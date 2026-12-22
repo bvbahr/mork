@@ -10,6 +10,7 @@ use mork_core::protocol::{ActorWire, ActorsHeader, ExactBody, Message, told_posi
 use mork_core::replica::{ChunkHeld, Collision};
 use mork_core::world::block::{AIR, MorkBlockId, MorkBlockTable};
 use mork_core::world::block::{Facing, MORK_SHAPE_LADDER_FIRST};
+use mork_core::world::voxel::Voxel;
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use super::*;
@@ -50,14 +51,14 @@ impl Floor {
             self.gap.set(true);
             return Collision::Unready;
         }
-        Collision::Block(self.at(at))
+        Collision::Voxel(Voxel::bare(self.at(at)).expect("it fits"))
     }
 }
 
 impl Solids for Floor {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         match self.read(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
-            Collision::Block(block) => self.table.solid(block),
+            Collision::Voxel(voxel) => self.table.solid(voxel.block()),
             _ => true,
         }
     }
@@ -66,7 +67,7 @@ impl Solids for Floor {
 impl Ladders for Floor {
     fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
         match self.read(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
-            Collision::Block(block) => self.table.ladder(block),
+            Collision::Voxel(voxel) => self.table.ladder(voxel.block()),
             _ => None,
         }
     }
@@ -89,8 +90,8 @@ impl Terrain for Floor {
         self.read(at)
     }
 
-    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-        Some(self.at(at))
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        Voxel::bare(self.at(at))
     }
 
     fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {
@@ -204,14 +205,10 @@ fn aim_uses_the_heard_actor_kinds_habitus_and_falls_back_to_player() {
     let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
 
     let mut walking = Walking::new(0);
-    let expected_player = mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, |at| floor.block(at));
-    let expected_other = mork_core::build::aim_from(
-        habitus.of(other_kind).expect("other kind exists"),
-        &floor.table,
-        &feet,
-        look,
-        |at| floor.block(at),
-    );
+    let read = |at| Some(floor.at(at));
+    let expected_player = mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, read);
+    let expected_other =
+        mork_core::build::aim_from(habitus.of(other_kind).expect("other kind exists"), &floor.table, &feet, look, read);
     assert_ne!(expected_player, expected_other, "the two kinds aim at different floor voxels along this look");
     assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_player, "falls back to player when unset");
     walking.hear_kind(other_kind);

@@ -18,6 +18,7 @@
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
+use crate::world::chunk;
 use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
@@ -366,7 +367,7 @@ impl Replica {
     /// Floods every published carried light's grid afresh from its carrier, as held; false when one
     /// carrier's box is not all held.
     fn flood_carried(&self, check: &mut LightCheck) -> bool {
-        let (table, width) = (self.api.table(), self.api.width());
+        let table = self.api.table();
         check.carriers = 0;
         for job in self.carriers() {
             let Some(job) = job else { return false };
@@ -374,7 +375,7 @@ impl Replica {
             check.actor_box.begin(job.body, tops);
             for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
                 let Some(bytes) = self.api.held_chunk(source) else { return false };
-                check.actor_box.lay(n, |index| width.block(bytes, index), table);
+                check.actor_box.lay(n, |index| chunk::voxel(bytes, index).block(), table);
             }
             let at = check.carriers * CARRIED_LIGHT_BYTES;
             check.actor_box.carried(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
@@ -395,7 +396,7 @@ impl Replica {
         eye: &MorkPosition,
         samples: &[MorkLightSample],
     ) -> Result<bool, BadSamples> {
-        let (table, width) = (self.api.table(), self.api.width());
+        let table = self.api.table();
         let levels = &mut check.beamed[..samples.len()];
         levels.fill([0; 2]);
         for view in self.beams() {
@@ -404,7 +405,7 @@ impl Replica {
             let mut writer = OpacityBoxWriter::begin(check.box_words, job.centre, tops);
             for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
                 let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
-                writer.lay(n, |index| width.block(bytes, index), table);
+                writer.lay(n, |index| chunk::voxel(bytes, index).block(), table);
             }
             writer.finish();
             let held = OpacityBox { words: check.box_words, centre: job.centre };
@@ -429,11 +430,11 @@ impl Replica {
             return false;
         }
         volume.begin(pos, entry.columns.map(|column| self.settled_tops(column)));
-        let (table, width) = (self.api.table(), self.api.width());
+        let table = self.api.table();
         for (n, &neighbour) in entry.neighbours.iter().enumerate().filter(|(_, n)| **n != NO_ENTRY) {
             let held = self.tables.entries[neighbour as usize].resident;
             if let Some(bytes) = held.and_then(|held| self.api.held_chunk(held.slot)) {
-                volume.lay(n, width.blocks(bytes), table);
+                volume.lay(n, chunk::blocks(bytes), table);
             }
         }
         volume.flood(table);

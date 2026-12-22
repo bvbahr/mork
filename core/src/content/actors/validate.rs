@@ -221,7 +221,7 @@ impl ActorsContent {
 
     /// The longest a ramp may run with these kinds on a server ticking at `tick_hz`
     /// (`world::slope::reach`).
-    pub(crate) fn ramp_cap(&self, tick_hz: u32) -> RampCap<'_> {
+    pub fn ramp_cap(&self, tick_hz: u32) -> RampCap<'_> {
         self.kinds
             .iter()
             .map(|(key, kind)| {

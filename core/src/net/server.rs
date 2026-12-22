@@ -183,6 +183,7 @@ const INBOUND_MESSAGES: usize = 64;
 /// What a welcome tells a client of its seat, as `Message::Welcome` says each.
 pub struct Welcome {
     pub tick_hz: u32,
+    pub ramp_cap: u8,
     /// The tick the sim admitted the client on: it hears every tick after it and none before.
     pub tick: u64,
     pub terrain_seed: u64,
@@ -267,6 +268,7 @@ impl Session {
     pub async fn welcome(&mut self, welcome: Welcome) -> Result<(), Failure> {
         let Welcome {
             tick_hz,
+            ramp_cap,
             tick,
             terrain_seed,
             actor,
@@ -278,6 +280,7 @@ impl Session {
         } = welcome;
         let welcome = Message::Welcome {
             tick_hz,
+            ramp_cap,
             tick,
             terrain_seed,
             actor,

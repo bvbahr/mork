@@ -532,20 +532,15 @@ pub enum MorkSessionState {
 pub struct MorkChunk {
     pub version: u32,
     pub hash: u64,
-    /// Bytes of one voxel in `voxels`, 1 or 2 (little-endian block ids).
-    pub voxel_bytes: u32,
-    /// The chunk's voxels, x fastest, then z, then y.
+    /// The chunk's voxels, x fastest, then z, then y; two bytes each, the low byte first. Bits 0 to 10 of the
+    /// word are the block id, bits 11 to 15 the ramp mode: 0 the block's own, 1 off, and n + 1 on for runs of n
+    /// voxels.
     pub voxels: *const u8,
 }
 
 impl From<ChunkView> for MorkChunk {
     fn from(view: ChunkView) -> Self {
-        Self {
-            version: view.state.version,
-            hash: view.state.hash,
-            voxel_bytes: u32::try_from(view.width.bytes()).expect("a voxel is a few bytes"),
-            voxels: view.data,
-        }
+        Self { version: view.state.version, hash: view.state.hash, voxels: view.data }
     }
 }
 
@@ -2402,6 +2397,7 @@ impl MorkView {
 mod tests {
     use mork_core::actors::arena::OwnedBlock;
     use mork_core::protocol::{Departure, ExactBody, ToldFlags};
+    use mork_core::world::voxel::Voxel;
 
     use super::*;
 
@@ -2787,8 +2783,7 @@ mod tests {
                 generator.generate_chunk(&worldgen, 0, ChunkPos::new(0, cy, 0), &mut scratch_blocks);
                 if let Some(ly) = (0..16_i32).rev().find(|&ly| {
                     (2..=6_i32).any(|lx| {
-                        (2..=6_i32)
-                            .any(|lz| scratch_blocks[VoxelPos::new(lx, ly, lz).index()] != mork_core::world::block::AIR)
+                        (2..=6_i32).any(|lz| scratch_blocks[VoxelPos::new(lx, ly, lz).index()] != Voxel::default())
                     })
                 }) {
                     surface_y = Some(cy * 16 + ly);
@@ -3111,7 +3106,8 @@ mod tests {
         let standing = fx.standing;
         let expected_server_aim = {
             let replica = fx.api().replica.as_ref().expect("open");
-            mork_core::build::aim_from(habitus.player(), &table, &standing, down_look, |at| replica.block(at))
+            let read = |at| replica.voxel(at).map(Voxel::block);
+            mork_core::build::aim_from(habitus.player(), &table, &standing, down_look, read)
         };
         assert_eq!(fx.api().aim(down_dir), Ok(expected_server_aim), "aim reads server_pose while fenced");
 
@@ -3331,6 +3327,43 @@ mod tests {
         }
     }
 
+    /// The bytes are read as a client reads them, by the layout `MorkChunk` states and nothing of the core's.
+    #[test]
+    #[allow(unsafe_code, reason = "reads the view's pointer as the C client does")]
+    fn a_marked_voxel_reads_through_the_c_view_by_its_stated_bits() {
+        use mork_core::replica::ChunkHeld;
+        use mork_core::world::VoxelPos;
+        use mork_core::world::store::EditEvent;
+        use mork_core::world::voxel::RampMode;
+
+        let mut fx = StateFixture::start(4);
+        let at = VoxelPos::new(4, fx.surface_y, 4);
+        let mut blocks = mork_core::world::chunk::air();
+        let worldgen = fx.shared.worldgen();
+        mork_core::world::worldgen::Generator::new().generate_chunk(&worldgen, 0, at.chunk(), &mut blocks);
+        let block = blocks[at.index()].block();
+        // A run of 3 is mode 4, and lands in the high byte beside none of the block's bits.
+        blocks[at.index()] = Voxel::new(block, RampMode::On(3)).expect("it fits");
+        let hash = mork_core::world::codec::chunk_hash(blocks.iter().copied());
+        let index = u16::try_from(at.index()).expect("a voxel index");
+        let voxel = blocks[at.index()];
+        fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: 1, index, voxel, hash }));
+        for _ in 0..500 {
+            fx.api().pump_untimed();
+            if fx.api().replica.as_ref().expect("open").chunk_held(at.chunk()) == ChunkHeld::Resident(1) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2)); // wall: pace
+        }
+        let view = MorkChunk::from(fx.api().chunk(at.chunk()).expect("held"));
+        assert_eq!(view.version, 1, "the edit is built into the chunk held");
+        // SAFETY: two bytes a voxel of one chunk, valid until the next pump.
+        let bytes = unsafe { std::slice::from_raw_parts(view.voxels, 2 * blocks.len()) };
+        let [low, high] = [bytes[2 * at.index()], bytes[2 * at.index() + 1]];
+        assert!(block < 256, "a block whose id is all in the low byte");
+        assert_eq!([low, high], [u8::try_from(block).expect("checked"), 4 << 3]);
+    }
+
     /// The grab the walk predicts turns the player's own body to the wall of the ladder it takes, before the server's
     /// word on the grab: a run is put up before the player in the world it holds, the grab is walked looking a little
     /// aside of the wall, and with the server's word still of the player walking, the body drawn from its eyes turns
@@ -3360,7 +3393,7 @@ mod tests {
             let replica = fx.api().replica.as_ref().expect("open");
             (surface - 16..=surface)
                 .rev()
-                .find(|&y| replica.block(VoxelPos::new(4, y, 4)).is_some_and(|block| table.solid(block)))
+                .find(|&y| replica.voxel(VoxelPos::new(4, y, 4)).is_some_and(|voxel| table.solid(voxel.block())))
                 .expect("ground under the player")
         };
         let rows = ground + 1..=ground + 6;
@@ -3374,11 +3407,12 @@ mod tests {
                 generator.generate_chunk(&worldgen, 0, at.chunk(), &mut blocks);
                 (0, blocks)
             });
-            blocks[at.index()] = rung;
+            let voxel = Voxel::bare(rung).expect("it fits");
+            blocks[at.index()] = voxel;
             *version += 1;
             let hash = mork_core::world::codec::chunk_hash(blocks.iter().copied());
             let index = u16::try_from(at.index()).expect("a voxel index");
-            fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: *version, index, block: rung, hash }));
+            fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: *version, index, voxel, hash }));
         }
         let built = |api: &mut CoreApi| {
             let replica = api.replica.as_ref().expect("open");

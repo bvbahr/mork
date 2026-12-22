@@ -11,6 +11,7 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
+use mork_core::world::voxel::RampMode;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{ActorHandle, SearchTally};
@@ -69,7 +70,7 @@ pub struct PerceptionReply {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
     Ticks { after: u64, through: u64 },
-    Edit { at: VoxelPos, block: MorkBlockId },
+    Edit { at: VoxelPos, block: MorkBlockId, mode: RampMode },
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
     SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
@@ -171,9 +172,14 @@ impl Desk {
         }
     }
 
-    /// Sets a voxel at the sim's next tick.
-    pub(crate) fn edit(&self, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
-        match self.call(Request::Edit { at, block }) {
+    /// Sets a voxel's block and mode at the sim's next tick.
+    pub(crate) fn edit(
+        &self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+    ) -> Result<Option<EditEvent>, EditError> {
+        match self.call(Request::Edit { at, block, mode }) {
             Reply::Edit(result) => result,
             _ => unreachable!("the sim answers an edit with an edit's reply"),
         }
@@ -378,6 +384,34 @@ mod tests {
 
     fn tick(desk: &Desk, most: u32) -> usize {
         serve_tick(desk, most, |_| Reply::EditedState(None))
+    }
+
+    #[test]
+    fn an_unknown_block_is_refused_before_anything_is_written() {
+        let options = crate::block::test_options(|_| {});
+        let crate::block::Block { shared, mut sim, .. } = crate::block::Block::allocate(&options, &[], &[]);
+        let past = u16::try_from(options.blocks.kinds).expect("a small palette");
+        let at = VoxelPos::new(1, 100, 1);
+        std::thread::scope(|scope| {
+            let desk = &shared.desk;
+            // 0x0801 packed as it stands would read as block 1 with a mark on it.
+            let caller = scope.spawn(move || {
+                let refused = [past, 0x0801].map(|block| desk.edit(at, block, RampMode::Default));
+                (refused, desk.edited_state(at.chunk()))
+            });
+            let _drain = DrainOnPanic(desk);
+            let guard = HangGuard::start();
+            let mut tick = 0;
+            while !caller.is_finished() {
+                tick += 1;
+                sim.run_tick(&shared, tick);
+                guard.check(format_args!("the desk's edits to be answered"));
+                std::thread::yield_now();
+            }
+            let (refused, state) = caller.join().expect("the caller does not panic");
+            assert_eq!(refused, [Err(EditError::UnknownBlock); 2]);
+            assert_eq!(state, None, "nothing was written");
+        });
     }
 
     #[test]

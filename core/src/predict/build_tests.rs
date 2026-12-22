@@ -8,9 +8,14 @@ use super::*;
 use crate::build::{self, Denied};
 use crate::content::tests_support::{test_block, test_habitus, test_ladder, test_shared};
 use crate::movement::MorkMovementMode;
-use crate::world::block::{AIR, Facing};
+use crate::world::block::{AIR, Facing, MorkBlockId};
+use crate::world::voxel::RampMode;
 
 const DT: f32 = 1.0 / 30.0;
+
+fn bare(block: MorkBlockId) -> Voxel {
+    Voxel::bare(block).expect("it fits")
+}
 const STALE: u32 = 8;
 /// The tick the first base is after.
 const S: u64 = 100;
@@ -40,6 +45,8 @@ struct Field {
     has_slot: Cell<bool>,
     /// Extra block edits laid over the flat floor, latest winning.
     edits: Vec<([i32; 3], MorkBlockId)>,
+    /// The ramp modes of the voxels that have one.
+    marks: Vec<([i32; 3], RampMode)>,
     gap: Cell<bool>,
 }
 
@@ -60,12 +67,19 @@ impl Field {
             incomplete: false,
             has_slot: Cell::new(true),
             edits: Vec::new(),
+            marks: Vec::new(),
             gap: Cell::new(false),
         }
     }
 
     fn on_platform(x: [i32; 2], z: [i32; 2]) -> Self {
         Self { platform: Some((x, z)), ..Self::new() }
+    }
+
+    /// The block of the voxel, where the client holds its chunk.
+    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+        let chunk = at.chunk();
+        (!self.gone.contains(&chunk) && !self.loading.contains(&chunk)).then(|| self.at([at.x, at.y, at.z]))
     }
 
     fn at(&self, voxel: [i32; 3]) -> MorkBlockId {
@@ -75,6 +89,11 @@ impl Field {
         let under =
             self.platform.is_none_or(|(x, z)| (x[0]..=x[1]).contains(&voxel[0]) && (z[0]..=z[1]).contains(&voxel[2]));
         if voxel[1] < 8 && under { self.stone } else { AIR }
+    }
+
+    fn word(&self, voxel: [i32; 3]) -> Voxel {
+        let mode = self.marks.iter().find(|&&(at, _)| at == voxel).map_or(RampMode::Default, |&(_, mode)| mode);
+        Voxel::new(self.at(voxel), mode).expect("it fits")
     }
 
     fn unready(&self, voxel: [i32; 3]) -> bool {
@@ -114,12 +133,11 @@ impl Terrain for Field {
 
     fn collision(&self, at: VoxelPos) -> Collision {
         let voxel = [at.x, at.y, at.z];
-        if self.unready(voxel) { Collision::Unready } else { Collision::Block(self.at(voxel)) }
+        if self.unready(voxel) { Collision::Unready } else { Collision::Voxel(self.word(voxel)) }
     }
 
-    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-        let chunk = at.chunk();
-        (!self.gone.contains(&chunk) && !self.loading.contains(&chunk)).then(|| self.at([at.x, at.y, at.z]))
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        self.block(at).map(|_| self.word([at.x, at.y, at.z]))
     }
 
     fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
@@ -288,6 +306,28 @@ fn a_build_the_servers_rules_deny_is_judged_denied_for_the_reason_and_writes_not
     assert_eq!(judgement(&predictor, 2), Some(Judgement::Denied(Denied::Empty)), "nothing to break");
     assert_eq!(judgement(&predictor, 3), Some(Judgement::Denied(Denied::OutOfReach)));
     assert!(!(1..=3).any(|seq| writes(&predictor, seq)));
+}
+
+#[test]
+fn a_refused_dig_gives_back_the_block_and_its_mark() {
+    let (habitus, mut field) = (habitus(), Field::new());
+    let at = [4, 7, 6];
+    field.marks.push((at, RampMode::On(3)));
+    let rules = rules(&habitus);
+    let mut predictor = started(8, &field, &rules);
+    send(&mut predictor, 1, S + 1, breaking(at));
+    assert!(matches!(predictor.extend(S + 1, &rules, &field), Some(Shown::Predicted(_))));
+    assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
+    let marked = Voxel::new(field.stone, RampMode::On(3)).expect("it fits");
+    let seen = |predictor: &Predictor| {
+        let view = view::Overlaid { terrain: &field, builds: &predictor.builds };
+        (view.voxel(voxel(at)), view.collision(voxel(at)))
+    };
+    let dug = Voxel::new(AIR, RampMode::Off).expect("it fits");
+    assert_eq!(seen(&predictor), (Some(dug), Collision::Voxel(dug)), "as the server would leave it");
+
+    predictor.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: Denied::Empty });
+    assert_eq!(seen(&predictor), (Some(marked), Collision::Voxel(marked)));
 }
 
 #[test]
@@ -866,7 +906,7 @@ fn a_landed_entry_does_not_overwrite_a_newer_heard_edit_while_the_resident_chunk
         "aim must see V = 12's AIR through the floor, not stale V = 11 stone"
     );
     let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
-    assert_eq!(overlaid.collision(voxel(ahead)), Collision::Block(AIR));
+    assert_eq!(overlaid.collision(voxel(ahead)), Collision::Voxel(bare(AIR)));
     assert!(!overlaid.solid(ahead), "walk collision must see V = 12's AIR, not stale V = 11 stone");
     send(&mut predictor, 2, S + 3, placing(ahead, floor));
     predictor.rebase(&base(S + 1, standing(), 1), S + 3, &rules, &field);
@@ -1810,9 +1850,10 @@ fn another_players_edit_into_a_predicted_chunk_rejudges_pending_and_keeps_unrela
     assert_eq!(judgement(&predictor, 1), Some(Judgement::Landed));
     assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
     let overlaid = Overlaid { terrain: &field, builds: &predictor.builds };
-    assert_eq!(overlaid.block(voxel([4, 8, 6])), Some(stone));
-    assert_eq!(overlaid.block(voxel([5, 8, 6])), Some(stone));
-    assert_eq!(overlaid.block(voxel([6, 8, 6])), Some(stone));
+    let placed = Voxel::new(stone, RampMode::Off).expect("it fits");
+    assert_eq!(overlaid.voxel(voxel([4, 8, 6])), Some(placed));
+    assert_eq!(overlaid.voxel(voxel([5, 8, 6])), Some(placed));
+    assert_eq!(overlaid.voxel(voxel([6, 8, 6])), Some(bare(stone)));
 
     // Another player now places at X = [4, 8, 6] before our seq 1 applies: on rebase,
     // seq 1 re-judges Denied(Taken) and stops writing, while seq 2 stays Landed.

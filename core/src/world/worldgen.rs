@@ -13,6 +13,7 @@ use super::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockT
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, NO_TOP};
+use super::voxel::Voxel;
 use crate::content::{between, within};
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
@@ -507,7 +508,7 @@ impl Generator {
         self.columns(worldgen, seed, pos.x, pos.z);
         let y0 = pos.voxel(0).y;
         if self.bound.iter().all(|&b| b < y0) {
-            out.fill(AIR);
+            out.fill(Voxel::default());
             return;
         }
         self.overhang.fill(seed, pos);
@@ -532,7 +533,7 @@ impl Generator {
                             || (self.tunnel_a.sample(v), self.tunnel_b.sample(v), self.cavern.sample(v)),
                         )
                     });
-                    out[local_index(x, y, z)] = block;
+                    out[local_index(x, y, z)] = Voxel::bare(block).expect("worldgen places the palette's blocks");
                 }
             }
         }
@@ -558,7 +559,7 @@ impl Generator {
         while open > 0 && pos.in_world() {
             self.generate_chunk(worldgen, seed, pos, scratch);
             for (c, top) in tops.iter_mut().enumerate().filter(|(_, top)| **top == NO_TOP) {
-                if let Some(y) = (0..EDGE).rev().find(|&y| table.opaque(scratch[c | y << (2 * SHIFT)])) {
+                if let Some(y) = (0..EDGE).rev().find(|&y| table.opaque(scratch[c | y << (2 * SHIFT)].block())) {
                     *top = pos.voxel(0).y + y as i32;
                     open -= 1;
                 }
@@ -596,8 +597,9 @@ mod tests {
         let seed = 11;
         for pos in [ChunkPos::new(0, 0, 0), ChunkPos::new(-1, -1, 2), ChunkPos::new(3, -2, -5)] {
             let blocks = chunk(&worldgen, seed, pos);
-            for (i, &block) in blocks.iter().enumerate() {
-                assert_eq!(block, block_at(&worldgen, seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
+            for (i, &voxel) in blocks.iter().enumerate() {
+                let by_voxel = Voxel::bare(block_at(&worldgen, seed, pos.voxel(i)));
+                assert_eq!(Some(voxel), by_voxel, "at {:?}", pos.voxel(i));
             }
         }
     }
@@ -695,8 +697,8 @@ mod tests {
         }
         for pos in [b.roof + 1, b.top].map(|y| VoxelPos::new(b.max_x - 1, y, b.max_z - 1).chunk()) {
             let blocks = chunk(worldgen, seed, pos);
-            for (i, &block) in blocks.iter().enumerate() {
-                assert_eq!(block, block_at(worldgen, seed, pos.voxel(i)), "at {:?}", pos.voxel(i));
+            for (i, &voxel) in blocks.iter().enumerate() {
+                assert_eq!(Some(voxel), Voxel::bare(block_at(worldgen, seed, pos.voxel(i))), "at {:?}", pos.voxel(i));
             }
         }
     }
@@ -770,10 +772,10 @@ mod tests {
                         )
                         .chunk();
                         generator.generate_chunk(&worldgen, seed, pos, &mut out);
-                        for (i, &block) in out.iter().enumerate() {
+                        for (i, &voxel) in out.iter().enumerate() {
                             let v = pos.voxel(i);
                             let (x, y, z) = (v.x - base.x, v.y - base.y, v.z - base.z);
-                            world[(x + SIDE * (z + SIDE * y)) as usize] = block;
+                            world[(x + SIDE * (z + SIDE * y)) as usize] = voxel.block();
                         }
                     }
                 }

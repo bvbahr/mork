@@ -1,8 +1,7 @@
 //! A session's world, living in the session block the client lends (D-AHGQ7ATNXARUGNTS). Layout,
 //! each region 64-byte aligned:
 //! - the `Session` header;
-//! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `VoxelWidth::chunk_bytes()`
-//!   long;
+//! - one `SlotHeader` per chunk slot, then one chunk payload per slot, `chunk::SLOT_BYTES` long;
 //! - one `ColumnHeader` per column record, then each one's `ColumnTops`, then each one's
 //!   `Heights`, which its job reads;
 //! - one `MeshHeader` per mesh slot, as many as chunk slots;
@@ -49,7 +48,9 @@ use std::sync::atomic::{
 use crate::actors::arena::Arena;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
 use crate::replica::Tables;
-use crate::world::block::{MorkBlockId, MorkBlockTable};
+use crate::world::ChunkPos;
+use crate::world::block::MorkBlockTable;
+use crate::world::chunk::{self, SLOT_BYTES};
 use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
 use crate::world::coords::{AREA, CHUNK_EDGE_METRES, VOXEL_METRES, VoxelPos};
 use crate::world::light::{
@@ -58,8 +59,8 @@ use crate::world::light::{
 };
 use crate::world::mesh::{MAX_QUADS, Quad};
 use crate::world::sky::Heights;
+use crate::world::voxel::Voxel;
 use crate::world::worldgen::MorkWorldgen;
-use crate::world::{ChunkPos, VoxelWidth};
 
 /// Block alignment the client must provide; the cache-line size covers every field.
 pub const BLOCK_ALIGNMENT: usize = 64;
@@ -271,7 +272,7 @@ impl JobKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlayVoxel {
     pub index: u16,
-    pub block: MorkBlockId,
+    pub voxel: Voxel,
 }
 
 /// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
@@ -299,7 +300,7 @@ pub struct Job {
     /// `Install`: how many bytes of the inbox buffer are the chunk. Unused by `Overlay`, whose record is bound to its shown slot.
     pub input_len: u32,
     pub edit_index: u16,
-    pub edit_block: MorkBlockId,
+    pub edit_voxel: Voxel,
 }
 
 /// What a worker is asked to light and mesh in a mesh slot: a chunk, from its neighbourhood.
@@ -592,7 +593,6 @@ pub struct Session {
     predicted_slots: u32,
     columns: u32,
     pages: u32,
-    width: VoxelWidth,
     kinds: u32,
     table: MorkBlockTable,
     worldgen: MorkWorldgen,
@@ -630,7 +630,7 @@ struct Layout {
     total: usize,
 }
 
-fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
+fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
     let slots = spec.slots()? as usize;
     let (columns, pages) = (spec.columns as usize, spec.mesh_pages as usize);
     let mut at = size_of::<Session>().next_multiple_of(BLOCK_ALIGNMENT);
@@ -639,7 +639,7 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         at = (at + bytes).next_multiple_of(BLOCK_ALIGNMENT);
         start
     };
-    let payload_stride = width.chunk_bytes().next_multiple_of(BLOCK_ALIGNMENT);
+    let payload_stride = SLOT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
     let tables_bytes = Tables::bytes(spec)?;
     Some(Layout {
         slots_offset: region(slots * size_of::<SlotHeader>()),
@@ -664,9 +664,9 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
     })
 }
 
-/// What the block must hold for `spec` and a world of `table`'s palette; `None` when either is refused.
-pub fn footprint(spec: &MorkSessionSpec, table: &MorkBlockTable) -> Option<usize> {
-    Some(layout(spec, VoxelWidth::for_kinds(table.kinds)?)?.total)
+/// What the block must hold for `spec`; `None` when it is refused.
+pub fn footprint(spec: &MorkSessionSpec) -> Option<usize> {
+    Some(layout(spec)?.total)
 }
 
 impl Session {
@@ -680,10 +680,9 @@ impl Session {
         table: &MorkBlockTable,
         worldgen: &MorkWorldgen,
     ) -> Result<NonNull<Session>, InitError> {
-        let Some((layout, width)) = VoxelWidth::for_kinds(table.kinds)
+        let Some(layout) = layout(spec)
             .filter(|_| table.validate().is_ok())
             .filter(|_| worldgen.validate_against_blocks(table).is_ok())
-            .and_then(|width| Some((layout(spec, width)?, width)))
         else {
             return Err(InitError::BadSpec);
         };
@@ -714,7 +713,6 @@ impl Session {
                 predicted_slots: spec.predicted_slots,
                 columns: spec.columns,
                 pages: spec.mesh_pages,
-                width,
                 kinds: table.kinds,
                 table: *table,
                 worldgen: *worldgen,
@@ -735,10 +733,6 @@ impl Session {
 
     pub fn page_count(&self) -> u32 {
         self.pages
-    }
-
-    pub fn width(&self) -> VoxelWidth {
-        self.width
     }
 
     /// How many block ids the world uses.
@@ -875,7 +869,7 @@ impl Session {
             source: header.source.load(Relaxed),
             input_len: header.input_len.load(Relaxed),
             edit_index: (edit >> 16) as u16,
-            edit_block: (edit & 0xffff) as u16,
+            edit_voxel: Voxel::from_bits((edit & 0xffff) as u16).expect("a job holds the word it was given"),
         }
     }
 
@@ -1009,7 +1003,7 @@ impl ApiSide {
             header.expected_hash.store(job.expected_hash, Relaxed);
             header.source.store(job.source, Relaxed);
             header.input_len.store(job.input_len, Relaxed);
-            header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_block), Relaxed);
+            header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_voxel.bits()), Relaxed);
             header.hash.store(0, Relaxed);
         })
     }
@@ -1172,19 +1166,19 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
-    /// The block of the voxel at `index` of the slot's chunk; `None` while the slot holds none.
-    pub fn chunk_block(&self, slot: u32, index: usize) -> Option<MorkBlockId> {
-        self.held_chunk(slot).map(|bytes| self.width.block(bytes, index))
+    /// The voxel at `index` of the slot's chunk; `None` while the slot holds none.
+    pub fn chunk_voxel(&self, slot: u32, index: usize) -> Option<Voxel> {
+        self.held_chunk(slot).map(|bytes| chunk::voxel(bytes, index))
     }
 
-    /// The slot's chunk at the session's width; `None` while the slot holds none.
+    /// The slot's chunk; `None` while the slot holds none.
     pub fn held_chunk(&self, slot: u32) -> Option<&[u8]> {
         let ticket = self.ticket(Task::Chunk(slot));
         let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
             && self.state(Task::Chunk(slot)) == SlotState::Ready;
-        // SAFETY: a delivered Ready slot's payload is a whole chunk at the session's width, which no
-        // worker writes until this side releases the slot.
-        holds.then(|| unsafe { std::slice::from_raw_parts(self.payload(slot), self.width.chunk_bytes()) })
+        // SAFETY: a delivered Ready slot's payload is a whole chunk, which no worker writes until
+        // this side releases the slot.
+        holds.then(|| unsafe { std::slice::from_raw_parts(self.payload(slot), SLOT_BYTES) })
     }
 
     /// A column record's tops, read on this thread.
@@ -1286,8 +1280,8 @@ impl WorkerSide<'_> {
     /// The slot is Writing and owned by the calling worker, and nothing else reads or writes it.
     #[allow(clippy::mut_from_ref)]
     pub unsafe fn payload_mut(&self, slot: u32) -> &mut [u8] {
-        // SAFETY: from the caller; the payload is `chunk_bytes` long inside the block.
-        unsafe { std::slice::from_raw_parts_mut(self.session.payload(slot), self.session.width.chunk_bytes()) }
+        // SAFETY: from the caller; the payload is `SLOT_BYTES` long inside the block.
+        unsafe { std::slice::from_raw_parts_mut(self.session.payload(slot), SLOT_BYTES) }
     }
 
     /// Another slot's payload, for a job that builds on it.
@@ -1295,8 +1289,8 @@ impl WorkerSide<'_> {
     /// # Safety
     /// The slot is delivered and Ready, and the API thread leaves it alone until the job finishes.
     pub unsafe fn payload(&self, slot: u32) -> &[u8] {
-        // SAFETY: from the caller; the payload is `chunk_bytes` long inside the block.
-        unsafe { std::slice::from_raw_parts(self.session.payload(slot), self.session.width.chunk_bytes()) }
+        // SAFETY: from the caller; the payload is `SLOT_BYTES` long inside the block.
+        unsafe { std::slice::from_raw_parts(self.session.payload(slot), SLOT_BYTES) }
     }
 
     /// The column record's tops, for the worker that owns it to write.
@@ -1437,7 +1431,7 @@ pub(crate) mod tests_support {
     pub fn session_of(spec: &MorkSessionSpec) -> (ApiSide, *mut u8, Layout) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
-        let size = footprint(spec, &table).expect("accepted");
+        let size = footprint(spec).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
@@ -1478,11 +1472,6 @@ mod tests {
     use crate::world::mesh::LADDER_BIT;
     use std::alloc::{Layout as AllocLayout, dealloc};
 
-    /// A palette of `kinds` blocks, for the footprint, which reads nothing else of it.
-    fn palette(kinds: u32) -> MorkBlockTable {
-        MorkBlockTable { kinds, ..MorkBlockTable::default() }
-    }
-
     const SPEC: MorkSessionSpec = MorkSessionSpec {
         resident_chunks: 4,
         spare_slots: 1,
@@ -1500,13 +1489,14 @@ mod tests {
     }
 
     #[test]
-    fn the_footprint_follows_the_width_and_the_slot_count() {
-        let narrow = footprint(&SPEC, &palette(256)).expect("accepted");
-        let wide = footprint(&SPEC, &palette(257)).expect("accepted");
+    fn the_footprint_follows_the_slot_count() {
+        let lights = layout(&SPEC).expect("accepted");
         let slots = (SPEC.resident_chunks + SPEC.spare_slots + CONE_SLOT_RESERVE) as usize;
-        assert_eq!(wide - narrow, slots * 4096, "every slot, the cone jobs' reserve with them, a byte a voxel wider");
-        let lights = layout(&SPEC, VoxelWidth::for_kinds(256).expect("a width"));
-        let lights = lights.expect("accepted");
+        assert_eq!(
+            lights.columns_offset - lights.payloads_offset,
+            slots * 8192,
+            "every slot, the cone jobs' reserve with them, holds two bytes a voxel"
+        );
         assert_eq!(
             (lights.light_buffers_offset - lights.lights_offset, lights.cones_offset - lights.light_buffers_offset),
             (LIGHT_SLOTS as usize * 7 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 3 * LIGHT_BUFFER_BYTES),
@@ -1526,13 +1516,12 @@ mod tests {
             MorkSessionSpec { mesh_pages: MAX_MESH_PAGES + 1, ..SPEC },
             MorkSessionSpec { predicted_builds: MAX_PREDICTED_BUILDS + 1, ..SPEC },
         ] {
-            assert_eq!(footprint(&refused, &palette(9)), None, "{refused:?}");
+            assert_eq!(footprint(&refused), None, "{refused:?}");
         }
         for accepted in [0, MAX_PREDICTED_BUILDS] {
             let spec = MorkSessionSpec { predicted_builds: accepted, ..SPEC };
-            assert_eq!(footprint(&spec, &palette(9)), footprint(&SPEC, &palette(9)), "no part of the block: {spec:?}");
+            assert_eq!(footprint(&spec), footprint(&SPEC), "no part of the block: {spec:?}");
         }
-        assert_eq!(footprint(&SPEC, &palette(0)), None);
     }
 
     #[test]
@@ -1560,7 +1549,7 @@ mod tests {
             source: 1,
             input_len: 0,
             edit_index: 4095,
-            edit_block: 8,
+            edit_voxel: Voxel::bare(8).expect("it fits"),
         };
         assert!(api.request_chunk(0, &job, 11));
         assert!(!api.request_chunk(0, &job, 11), "a requested slot cannot be requested again");
@@ -1739,17 +1728,17 @@ mod tests {
         assert_eq!(derived_2c, 54, "base 5 m reach has C=27, 2*C=54");
         assert_eq!(declared, derived_2c, "base content declares the full 2 * C shown-slot pool");
 
-        let without = footprint(&SPEC, &palette(256)).expect("accepted");
+        let without = footprint(&SPEC).expect("accepted");
         let with_two = MorkSessionSpec { predicted_slots: 2, ..SPEC };
-        let with = footprint(&with_two, &palette(256)).expect("accepted");
+        let with = footprint(&with_two).expect("accepted");
         assert!(with > without, "predicted_slots and overlay records add to the session footprint");
         let too_many = MorkSessionSpec { predicted_slots: MAX_SLOTS, ..SPEC };
-        assert_eq!(footprint(&too_many, &palette(256)), None, "total slots past MAX_SLOTS refused");
+        assert_eq!(footprint(&too_many), None, "total slots past MAX_SLOTS refused");
 
         // Roundtrip JobKind::Overlay + OverlayRecord through an unzeroed session block,
         // proving each shown slot binds 1-to-1 to its own fully-initialized OverlayRecord.
         let table = base_world.table();
-        let size = footprint(&with_two, &table).expect("accepted");
+        let size = footprint(&with_two).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: non-zero size; fill with 0xAA to prove init/request_overlay never relies on zeroed memory.
         let block = unsafe {
@@ -1772,10 +1761,11 @@ mod tests {
             source: 0,
             input_len: 0,
             edit_index: 0,
-            edit_block: 0,
+            edit_voxel: Voxel::default(),
         };
-        let voxels = [OverlayVoxel { index: 5, block: 1 }, OverlayVoxel { index: 99, block: 2 }];
-        let other_voxels = [OverlayVoxel { index: 7, block: 3 }];
+        let laid = |index, block| OverlayVoxel { index, voxel: Voxel::bare(block).expect("it fits") };
+        let voxels = [laid(5, 1), laid(99, 2)];
+        let other_voxels = [laid(7, 3)];
         assert!(api.request_overlay(shown_slot, &job, &voxels, 42));
         assert!(api.request_overlay(second_slot, &job, &other_voxels, 43));
         assert_eq!(api.job(shown_slot), job);

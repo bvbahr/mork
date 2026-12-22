@@ -39,6 +39,7 @@ use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
+use mork_core::world::voxel::{PLAYER_WORK, RampMode, Voxel};
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -682,7 +683,7 @@ impl Sim {
     /// One tick: the operator's requests, the joins, what each client asked, the chunks held
     /// around the players, the players' steps, and then what each client is told. Clients go in
     /// an order that rotates a place each tick, so that none is always last.
-    fn run_tick(&mut self, shared: &Shared, tick: u64) {
+    pub(crate) fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
@@ -972,7 +973,7 @@ impl Sim {
         let weights = Weights { spawn: world.desk_spawn_weight };
         shared.desk.serve(world.desk_requests_per_tick, weights, |request| match request {
             Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
-            Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
+            Request::Edit { at, block, mode } => Reply::Edit(self.set_voxel(at, block, mode, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
@@ -1139,13 +1140,24 @@ impl Sim {
         self.edit(at, block, shared)
     }
 
+    /// `set_voxel` as a player's digging and placing set one.
+    fn edit(&mut self, at: VoxelPos, block: MorkBlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
+        self.set_voxel(at, block, PLAYER_WORK, shared)
+    }
+
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
     /// heights of its column. The first edit of a chunk the sim holds copies it rather than
     /// generate it, so that only the desk's edits, which it caps, generate on the tick
     /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
-    fn edit(&mut self, at: VoxelPos, block: MorkBlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
+    fn set_voxel(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
-        let before = at.chunk().in_world().then(|| self.store.block(at));
+        let before = at.chunk().in_world().then(|| self.store.voxel(at).block());
         let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let worldgen = *self.store.worldgen();
         let unedited = |blocks: &mut Blocks| {
@@ -1154,10 +1166,10 @@ impl Sim {
                 shared.stats.sim_generated();
             }
         };
-        let edit = self.store.edit(at, block, unedited);
+        let edit = self.store.edit(at, block, mode, unedited);
         if let (Ok(Some(event)), Some(before)) = (edit, before) {
             shared.stats.edit_applied();
-            self.residency.edited(event.pos, usize::from(event.index), event.block);
+            self.residency.edited(event.pos, usize::from(event.index), event.voxel);
             if let Some(navigation) = self.navigation.as_mut() {
                 navigation.edited(&self.residency, [at.x, at.y, at.z]);
             }
@@ -1482,7 +1494,8 @@ impl Sim {
             (habitus, &other.state)
         });
         let residency = &self.residency;
-        let judged = judge(habitus, &options.blocks, build, actor, |at| residency.block(at), standing);
+        let read = |at| residency.voxel(at).map(Voxel::block);
+        let judged = judge(habitus, &options.blocks, build, actor, read, standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
             Err(denied) => {
                 shared.stats.build_denied(denied);
@@ -1867,7 +1880,7 @@ fn compute_body_light_parts(
     }
     let sky = Sim::sky_levels(shared, tick);
     let tops = |col, tops: &mut _| residency.column_tops(col, sky_store, tops);
-    let chunk = |pos| residency.chunk(pos).map(|blocks| move |i| blocks[i]);
+    let chunk = |pos| residency.chunk(pos).map(|blocks| move |i: usize| blocks[i].block());
     let opaque = |v| residency.opaque(v);
     let (points, beams) = (&point_lights[..points], &beams[..cones]);
     let available = if world_held {
@@ -2137,7 +2150,7 @@ mod tests {
         /// The ground under the first player: the first solid voxel below its feet, as it may stand
         /// on a neighbour's higher ground.
         fn ground(&self) -> VoxelPos {
-            (0..4).map(|down| self.at(-down, 0)).find(|&at| is_solid(self.sim.store.block(at))).expect("ground")
+            (0..4).map(|down| self.at(-down, 0)).find(|&at| is_solid(self.sim.store.voxel(at).block())).expect("ground")
         }
 
         /// The look from the first player's eyes toward the point `towards` of the way from the
@@ -2540,11 +2553,51 @@ mod tests {
         assert_eq!((stats.edits_applied, stats.sim_generations), (1, 0));
 
         let far = VoxelPos::new(ground.x + 40 * 16, ground.y, ground.z);
-        assert_eq!(builders.sim.residency.block(far), None, "a chunk the sim does not hold");
+        assert_eq!(builders.sim.residency.voxel(far), None, "a chunk the sim does not hold");
         builders.set(far, block("brick"));
         assert_eq!(builders.stats().sim_generations, 1);
         builders.set(VoxelPos::new(far.x + 1, far.y, far.z), block("brick"));
         assert_eq!(builders.stats().sim_generations, 1, "the chunk's next edit finds it in the store");
+    }
+
+    #[test]
+    fn the_welcome_carries_the_cap_the_server_loaded_by() {
+        use mork_core::content::ServerLocal;
+
+        let folder = mork_test_support::content::compiled("test");
+        let loaded = ServerLocal::load(&folder, crate::block::test_shared()).expect("the test content loads");
+        let options = crate::block::test_options(|_| {});
+        // The test player's aim reaches 5 m, which leaves a ramp 5 cells.
+        assert_eq!(loaded.ramp_cap, 5);
+        assert_eq!(crate::session::welcome_to(&options, 0, 0).ramp_cap, loaded.ramp_cap);
+        // The welcome passes on what it was given and works nothing out of its own.
+        let options = crate::server::ServerOptions { ramp_cap: 3, ..options };
+        assert_eq!(crate::session::welcome_to(&options, 0, 0).ramp_cap, 3);
+    }
+
+    #[test]
+    fn digging_and_placing_leave_off_and_so_does_the_same_material_put_back() {
+        let mut builders = Builders::stepping(1);
+        // The ground two voxels ahead, so that the player neither falls in nor stands in the way.
+        let ground = (0..4)
+            .map(|down| builders.at(-down, 2))
+            .find(|&at| is_solid(builders.sim.store.voxel(at).block()))
+            .expect("ground");
+        let under = VoxelPos::new(ground.x, ground.y - 1, ground.z);
+        let natural = builders.sim.store.voxel(ground);
+        assert_eq!(natural.mode(), RampMode::Default, "ground as the seed made it");
+        let generated = builders.sim.store.edited_state(ground.chunk());
+        assert_eq!(generated, None);
+
+        builders.run(Some(builders.breaking(ground)));
+        assert_eq!(Some(builders.sim.store.voxel(ground)), Voxel::new(AIR, RampMode::Off), "dug");
+
+        let look = builders.toward(under, ground, 0.49);
+        builders.run(Some(Build::Place { at: ground, block: natural.block(), look }));
+        assert_eq!(builders.applied(), (1, 1));
+        let put_back = Voxel::new(natural.block(), RampMode::Off);
+        assert_eq!(Some(builders.sim.store.voxel(ground)), put_back, "put back");
+        assert_eq!(builders.sim.residency.voxel(ground), put_back, "as the sim collides with it");
     }
 
     #[test]
@@ -2554,7 +2607,9 @@ mod tests {
         // The other voxel is in the air beside their heads, under a block it is placed against.
         let ground = builders.ground();
         let (beside, above) = (at(&builders, 4, 2), at(&builders, 5, 2));
-        assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
+        assert!(
+            !is_solid(builders.sim.store.voxel(beside).block()) && !is_solid(builders.sim.store.voxel(above).block())
+        );
         builders.set(above, block("stone"));
 
         // Align to the seat-rotation boundary so seat 0 leads the break tick and seat 1 leads the
@@ -2564,7 +2619,7 @@ mod tests {
         }
 
         builders.run(Some(builders.breaking(ground)));
-        assert!(!is_solid(builders.sim.store.block(ground)));
+        assert!(!is_solid(builders.sim.store.voxel(ground).block()));
         assert_eq!(builders.applied(), (1, 0));
         assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
         // Only the build that changed the world is the one its player is seen to make.
@@ -2575,7 +2630,7 @@ mod tests {
 
         builders.run(Some(builders.placing(beside, above)));
         assert_eq!(
-            (builders.sim.store.block(beside), builders.sim.residency.block(beside)),
+            (builders.sim.store.voxel(beside).block(), builders.sim.residency.voxel(beside).map(Voxel::block)),
             (block("brick"), Some(block("brick")))
         );
         assert_eq!(builders.applied(), (1, 1));
@@ -2605,7 +2660,7 @@ mod tests {
         builders.set(behind, block("stone"));
         let around = [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
         let open = around.iter().all(|[x, y, z]| {
-            !is_solid(builders.sim.store.block(VoxelPos::new(beyond.x + x, beyond.y + y, beyond.z + z)))
+            !is_solid(builders.sim.store.voxel(VoxelPos::new(beyond.x + x, beyond.y + y, beyond.z + z)).block())
         });
         assert!(open, "the test wants open air at {beyond:?}");
 
@@ -2614,7 +2669,10 @@ mod tests {
         let stats = builders.stats();
         assert_eq!((stats.denied_for(Denied::Unseen), stats.denied_for(Denied::Floating)), (1, 1));
         assert_eq!((builders.applied(), stats.builds_ignored()), ((0, 0), 2));
-        assert_eq!((builders.sim.store.block(behind), builders.sim.store.block(beyond)), (block("stone"), AIR));
+        assert_eq!(
+            (builders.sim.store.voxel(behind).block(), builders.sim.store.voxel(beyond).block()),
+            (block("stone"), AIR)
+        );
 
         // In sight once the wall is gone, and a face to place against.
         builders.run(Some(builders.breaking(wall)));
@@ -2648,8 +2706,8 @@ mod tests {
                 let residency = &builders.sim.residency;
                 let told = told_position(&exact);
                 let options = &builders.shared.options;
-                let aimed =
-                    aim_from(options.habitus_table.player(), &options.blocks, &told, look, |at| residency.block(at));
+                let read = |at| residency.voxel(at).map(Voxel::block);
+                let aimed = aim_from(options.habitus_table.player(), &options.blocks, &told, look, read);
                 let aimed = aimed.expect("the floor is in reach");
                 builders.run(Some(aimed.breaking()));
                 sent += 1;
@@ -2924,7 +2982,7 @@ mod tests {
         for dz in -10..=10 {
             for dx in -10..=10 {
                 let at = VoxelPos::new(body.low.x + dx, roof_y, body.low.z + dz);
-                if builders.sim.store.block(at) == AIR {
+                if builders.sim.store.voxel(at).block() == AIR {
                     builders.set(at, block("stone"));
                 }
             }
@@ -3019,7 +3077,7 @@ mod tests {
             |pos| {
                 let mut blocks = mork_core::world::chunk::air();
                 generator_chunks.generate_chunk(test_worldgen(), seed, pos, &mut blocks);
-                Some(move |i| blocks[i])
+                Some(move |i: usize| blocks[i].block())
             },
             |_| false,
         ));
@@ -3067,10 +3125,11 @@ mod tests {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
-            let ServerLocal { server, mob_spawns } = ServerLocal::load(&folder, &shared).expect("the set loads");
+            let ServerLocal { server, mob_spawns, ramp_cap } =
+                ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
             let _ = mob_spawns;
-            let options = crate::block::options_of(&shared, server.config());
+            let options = crate::block::options_of(&shared, server.config(), ramp_cap);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
             let seed = options.content.world.terrain_seed;
             let centre = (options.content.players.spawn_x, options.content.players.spawn_z);
@@ -4687,7 +4746,7 @@ mod tests {
         let [fx, fy, fz] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
         let target = (0..4)
             .map(|down| VoxelPos::new(fx, fy - down, fz))
-            .find(|&at| is_solid(sim.store.block(at)))
+            .find(|&at| is_solid(sim.store.voxel(at).block()))
             .expect("ground");
         // Occupy the only edited-chunk slot in a chunk far from the player.
         let far = VoxelPos::new(target.x + 40 * 16, target.y, target.z);
@@ -4802,7 +4861,7 @@ mod tests {
         let [fx, fy, fz] = feet.moved([0.0, -0.25, 0.0]).expect("near").voxel();
         let ground = (0..4)
             .map(|down| VoxelPos::new(fx, fy - down, fz))
-            .find(|&at| is_solid(sim.store.block(at)))
+            .find(|&at| is_solid(sim.store.voxel(at).block()))
             .expect("ground");
 
         // Follow the edited chunk and its column so the tick queues Edit, ColumnEdit, Digests and

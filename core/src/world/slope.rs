@@ -21,8 +21,9 @@
 
 use std::ops::RangeInclusive;
 
-use super::block::{MorkBlockId, MorkBlockTable};
+use super::block::MorkBlockTable;
 use super::coords::VoxelPos;
+use super::voxel::Voxel;
 
 mod derive;
 pub mod reach;
@@ -37,27 +38,6 @@ pub const RISE_ONE: i32 = 64;
 pub const POINT_ONE: i32 = 64;
 /// A voxel's height in the units a surface height is answered in: a corner's rise times a point.
 pub const HEIGHT_ONE: i32 = RISE_ONE * POINT_ONE;
-
-/// A voxel's ramp mode, the player's say in its slopes (the slice's DESIGN, "Ramp modes, per voxel").
-/// It is stored per voxel by a later task; until then every voxel's mode is `Default`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RampMode {
-    /// Never set: the content's run for the block decides.
-    #[default]
-    Default,
-    /// Held square, whatever the block says.
-    Off,
-    /// Eases over a run of this many cells, whatever the block says, within the loaded content's cap
-    /// (`reach::run_allowed`).
-    On(u8),
-}
-
-/// What the ground holds at a voxel: the block, and the mode set on it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Voxel {
-    pub block: MorkBlockId,
-    pub mode: RampMode,
-}
 
 /// The blocks a slope would be made of are not all held: the answer is not known, and neither flat
 /// nor open ground may be taken for it.
@@ -84,14 +64,15 @@ pub struct Footprint {
 pub struct Ramps<'a, G> {
     ground: &'a G,
     table: &'a MorkBlockTable,
-    /// The longest run any voxel may have, which sets how far a slope reads (`reach`).
+    /// The longest run a slope has, which sets how far it reads (`reach`).
     longest: u8,
 }
 
 impl<'a, G: Ground> Ramps<'a, G> {
-    /// The model over `ground`, whose blocks and marks run no longer than `longest` cells, which
-    /// is at most what a chunk's mesh holds (`MAX_RUN`). A longer run is one that validation
-    /// refuses, so it is a defect here.
+    /// The model over `ground`, with slopes of at most `longest` cells, which is at most what a
+    /// chunk's mesh holds (`MAX_RUN`). A mark that asks for more is drawn at `longest`, as a
+    /// retune keeps a player's mark; a block that asks for more is one that validation refuses, so
+    /// it is a defect here.
     pub fn new(ground: &'a G, table: &'a MorkBlockTable, longest: u8) -> Self {
         assert!(longest <= MAX_RUN, "a run of {longest} reads past a chunk's mesh, which holds {MAX_RUN}");
         Self { ground, table, longest }
@@ -138,7 +119,7 @@ impl<'a, G: Ground> Ramps<'a, G> {
     fn support(&self, [x, z]: [i32; 2], rows: &RangeInclusive<i32>) -> Result<Option<VoxelPos>, Unknown> {
         for y in rows.clone().rev() {
             let at = VoxelPos::new(x, y, z);
-            if self.table.solid(self.ground.voxel(at).ok_or(Unknown)?.block) {
+            if self.table.solid(self.ground.voxel(at).ok_or(Unknown)?.block()) {
                 return Ok(Some(at));
             }
         }
