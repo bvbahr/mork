@@ -12,8 +12,9 @@ use serde::Deserialize;
 use super::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
-use super::light::{ColumnTops, NO_TOP};
+use super::light::{ColumnTops, Heap, NO_TOP, Store};
 use super::voxel::Voxel;
+use crate::actors::arena::Full;
 use crate::content::{between, within};
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
@@ -199,15 +200,15 @@ fn noise3(seed: u64, salt: u64, v: VoxelPos, shift: u32) -> u32 {
 }
 
 /// One noise field's lattice over a chunk, so the chunk path hashes each lattice point once.
-struct LatticeCache {
+struct LatticeCache<S: Store = Heap> {
     salt: u64,
     shift: u32,
     origin: [i32; 3],
     points: usize,
-    values: Vec<u32>,
+    values: S::Buf<u32>,
 }
 
-impl LatticeCache {
+impl<S: Store> LatticeCache<S> {
     /// A chunk spans at most EDGE >> shift + 1 cells (unaligned), so this many points per axis.
     const fn points(shift: u32) -> usize {
         (EDGE >> shift) + 2
@@ -218,9 +219,9 @@ impl LatticeCache {
         Self::points(shift).pow(3) * size_of::<u32>()
     }
 
-    fn new(salt: u64, shift: u32) -> Self {
+    fn made_in(store: &S, salt: u64, shift: u32) -> Result<Self, Full> {
         let points = Self::points(shift);
-        Self { salt, shift, origin: [0; 3], points, values: vec![0; points * points * points] }
+        Ok(Self { salt, shift, origin: [0; 3], points, values: store.buf(points * points * points, 0)? })
     }
 
     fn fill(&mut self, seed: u64, chunk: ChunkPos) {
@@ -446,11 +447,11 @@ fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
 /// owns one, made before the core freezes, so generating allocates nothing.
-pub struct Generator {
-    overhang: LatticeCache,
-    tunnel_a: LatticeCache,
-    tunnel_b: LatticeCache,
-    cavern: LatticeCache,
+pub struct Generator<S: Store = Heap> {
+    overhang: LatticeCache<S>,
+    tunnel_a: LatticeCache<S>,
+    tunnel_b: LatticeCache<S>,
+    cavern: LatticeCache<S>,
     surface: [i32; AREA],
     bound: [i32; AREA],
     building: [Option<Building>; AREA],
@@ -464,20 +465,28 @@ impl Default for Generator {
 
 impl Generator {
     pub fn new() -> Self {
-        Self {
-            overhang: LatticeCache::new(SALT_OVERHANG, OVERHANG_SHIFT),
-            tunnel_a: LatticeCache::new(SALT_TUNNEL_A, TUNNEL_SHIFT),
-            tunnel_b: LatticeCache::new(SALT_TUNNEL_B, TUNNEL_SHIFT),
-            cavern: LatticeCache::new(SALT_CAVERN, CAVERN_SHIFT),
-            surface: [0; AREA],
-            bound: [0; AREA],
-            building: [None; AREA],
-        }
+        Self::made_in(&Heap).expect("the heap makes any buffer")
     }
 
     /// The bytes a generator holds on the heap, its lattices, besides the `size_of` of the struct.
     pub const fn heap_bytes() -> usize {
-        LatticeCache::bytes(OVERHANG_SHIFT) + 2 * LatticeCache::bytes(TUNNEL_SHIFT) + LatticeCache::bytes(CAVERN_SHIFT)
+        <LatticeCache>::bytes(OVERHANG_SHIFT)
+            + 2 * <LatticeCache>::bytes(TUNNEL_SHIFT)
+            + <LatticeCache>::bytes(CAVERN_SHIFT)
+    }
+}
+
+impl<S: Store> Generator<S> {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
+        Ok(Self {
+            overhang: LatticeCache::made_in(store, SALT_OVERHANG, OVERHANG_SHIFT)?,
+            tunnel_a: LatticeCache::made_in(store, SALT_TUNNEL_A, TUNNEL_SHIFT)?,
+            tunnel_b: LatticeCache::made_in(store, SALT_TUNNEL_B, TUNNEL_SHIFT)?,
+            cavern: LatticeCache::made_in(store, SALT_CAVERN, CAVERN_SHIFT)?,
+            surface: [0; AREA],
+            bound: [0; AREA],
+            building: [None; AREA],
+        })
     }
 
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.

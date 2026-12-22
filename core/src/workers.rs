@@ -5,8 +5,8 @@
 //! drains: a worker never publishes anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
-//! the decision), and it cannot lose a wake-up. The queue lives in the process block and each
-//! worker's scratch is allocated when it starts, so a request allocates nothing.
+//! the decision), and it cannot lose a wake-up. The queue and each worker's scratch live in the
+//! process block, so a request allocates nothing.
 
 // The session is reached through a pointer, valid while jobs are in flight.
 #![allow(unsafe_code)]
@@ -19,19 +19,21 @@ use std::sync::{Condvar, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::actors::arena::{Arena, Full};
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram};
 use crate::session::{
     ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
 };
-use crate::world::chunk::{self, Blocks, air};
+use crate::world::chunk::{self, Blocks};
 use crate::world::codec::{self, chunk_hash};
 use crate::world::cone::OpacityBoxWriter;
 use crate::world::coords::VOLUME;
-use crate::world::light::{ActorBox, ColumnTops, LightVolume};
+use crate::world::light::{ActorBox, ColumnTops, Gather, LightVolume, List};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad, Slopes};
 use crate::world::sky::{Heights, SEEDED};
+use crate::world::voxel::Voxel;
 use crate::world::worldgen::Generator;
 use crate::{clock, thread_cpu};
 
@@ -305,16 +307,38 @@ impl Pool {
     }
 }
 
-/// What a worker keeps between jobs, made before the core freezes so that no job allocates.
-struct Scratch {
-    generator: Generator,
-    blocks: Box<Blocks>,
-    volume: LightVolume,
-    actor_box: ActorBox,
-    mesher: Mesher,
-    slopes: Slopes,
-    quads: Vec<Quad>,
-    pages: Vec<u32>,
+/// What a worker keeps between jobs, laid in the process block before it starts, so that neither
+/// its start nor a job allocates.
+struct Scratch<'a> {
+    generator: Generator<Arena<'a>>,
+    blocks: &'a mut Blocks,
+    volume: LightVolume<Arena<'a>>,
+    actor_box: ActorBox<Arena<'a>>,
+    mesher: Mesher<Arena<'a>>,
+    slopes: Slopes<Arena<'a>>,
+    quads: List<Quad, Arena<'a>>,
+    pages: &'a mut [u32],
+}
+
+impl<'a> Scratch<'a> {
+    fn made_in(arena: &Arena<'a>) -> Result<Self, Full> {
+        let blocks = arena.slice(VOLUME, Voxel::default())?;
+        Ok(Self {
+            generator: Generator::made_in(arena)?,
+            blocks: blocks.try_into().expect("a chunk's voxels"),
+            volume: LightVolume::made_in(arena)?,
+            actor_box: ActorBox::made_in(arena)?,
+            mesher: Mesher::made_in(arena)?,
+            slopes: Slopes::made_in(arena)?,
+            quads: List::made_in(arena, MAX_QUADS, Quad::default())?,
+            pages: arena.slice(MAX_PAGES_PER_MESH, 0)?,
+        })
+    }
+}
+
+/// The bytes of a block one worker's scratch takes, at the block alignment.
+pub fn scratch_bytes() -> usize {
+    Arena::measure(|arena| Scratch::made_in(arena).map(drop)).expect("the heap makes any buffer")
 }
 
 /// What a task came to, for the counters.
@@ -329,17 +353,7 @@ enum Work {
 }
 
 /// A worker thread's whole life.
-fn work(pool: &Pool, inbox: &Inbox) {
-    let mut scratch = Scratch {
-        generator: Generator::new(),
-        blocks: air(),
-        volume: LightVolume::new(),
-        actor_box: ActorBox::new(),
-        mesher: Mesher::new(),
-        slopes: Slopes::default(),
-        quads: Vec::with_capacity(MAX_QUADS),
-        pages: Vec::with_capacity(MAX_PAGES_PER_MESH),
-    };
+fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
     while let Some(task) = pool.next_job() {
         // SAFETY: a job exists only while `in_flight` counts it, and the client gets the session
         // block back only after that count reaches zero, so the pointer is live.
@@ -383,20 +397,20 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
     let job = session.job(slot);
     match job.kind {
         JobKind::Generate => {
-            scratch.generator.generate_chunk(session.worldgen(), job.seed, job.pos, &mut scratch.blocks);
+            scratch.generator.generate_chunk(session.worldgen(), job.seed, job.pos, scratch.blocks);
         }
         JobKind::Install => {
             let parcel = Parcel { buffer: job.source, len: job.input_len };
             // SAFETY: the API thread handed the parcel over with this job and frees it only after
             // the completion is delivered.
             let bytes = unsafe { inbox.read(parcel) };
-            if codec::decode(bytes, session.kinds(), &mut scratch.blocks).is_err() {
+            if codec::decode(bytes, session.kinds(), scratch.blocks).is_err() {
                 return Outcome::Failed;
             }
         }
         JobKind::Edit => {
             // SAFETY: the API thread keeps the source slot as it is until this job's completion.
-            chunk::load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
+            chunk::load(unsafe { side.payload(job.source) }, scratch.blocks);
             let Some(block) = scratch.blocks.get_mut(usize::from(job.edit_index)) else {
                 return Outcome::Failed;
             };
@@ -404,7 +418,7 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         }
         JobKind::Overlay => {
             // SAFETY: the API thread keeps the source slot and overlay record untouched until completion.
-            chunk::load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
+            chunk::load(unsafe { side.payload(job.source) }, scratch.blocks);
             // SAFETY: as above; `slot` owns its 1-to-1 overlay record.
             let overlay = unsafe { side.overlay_input(slot) };
             for voxel in &overlay.voxels[..overlay.len as usize] {
@@ -420,7 +434,7 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         return Outcome::Failed;
     }
     // SAFETY: the slot is Writing and this worker's alone.
-    chunk::store(&scratch.blocks, unsafe { side.payload_mut(slot) });
+    chunk::store(scratch.blocks, unsafe { side.payload_mut(slot) });
     if job.kind == JobKind::Overlay {
         return Outcome::Built;
     }
@@ -455,7 +469,7 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
             level => scratch.mesher.mesh_coarse(&scratch.volume, level, &mut scratch.quads),
         }
     }
-    if side.store_mesh(mesh, job.pos, &scratch.quads, &mut scratch.pages) { Outcome::Built } else { Outcome::Failed }
+    if side.store_mesh(mesh, job.pos, &scratch.quads, scratch.pages) { Outcome::Built } else { Outcome::Failed }
 }
 
 fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut Scratch) -> Outcome {
@@ -507,7 +521,7 @@ fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Sc
         ColumnMode::Edit => *held,
         ColumnMode::Fresh | ColumnMode::Reseed => {
             let (worldgen, table) = (session.worldgen(), session.table());
-            scratch.generator.column_tops(worldgen, job.seed, job.x, job.z, table, &mut scratch.blocks)
+            scratch.generator.column_tops(worldgen, job.seed, job.x, job.z, table, scratch.blocks)
         }
     };
     side.set_changed(column, lay_heights(held, &found, heights, job.mode == ColumnMode::Fresh));
@@ -546,9 +560,18 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
     counter.fetch_add(1, Relaxed);
 }
 
-/// Starts the whole pool or leaves no thread holding the caller's block.
-pub fn start(count: u32, pool: &'static Pool, inbox: &'static Inbox) -> std::io::Result<Vec<JoinHandle<()>>> {
-    start_with(count, pool, |index| try_spawn(index, pool, inbox))
+/// Starts the whole pool or leaves no thread holding the caller's block. Each worker's scratch is
+/// laid in `scratch`, which holds `count` times `scratch_bytes`.
+pub fn start(
+    count: u32,
+    pool: &'static Pool,
+    inbox: &'static Inbox,
+    scratch: &Arena<'static>,
+) -> std::io::Result<Vec<JoinHandle<()>>> {
+    start_with(count, pool, |index| {
+        let scratch = Scratch::made_in(scratch).expect("the block holds every worker's scratch");
+        try_spawn(index, pool, inbox, scratch)
+    })
 }
 
 fn start_with(
@@ -577,14 +600,22 @@ pub fn stop_and_join(pool: &Pool, workers: Vec<JoinHandle<()>>) {
     }
 }
 
-fn try_spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> std::io::Result<JoinHandle<()>> {
-    std::thread::Builder::new().name(format!("mork-worker-{index}")).spawn(move || work(pool, inbox))
+fn try_spawn(
+    index: u32,
+    pool: &'static Pool,
+    inbox: &'static Inbox,
+    scratch: Scratch<'static>,
+) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(format!("mork-worker-{index}")).spawn(move || work(pool, inbox, scratch))
 }
 
 /// Replica tests start a single worker once their jobs are queued.
 #[cfg(test)]
 pub(crate) fn spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> JoinHandle<()> {
-    try_spawn(index, pool, inbox).expect("start the test worker")
+    // Leaked, as a test's session and pool are.
+    let block = Box::leak(Box::new(crate::actors::arena::OwnedBlock::new(scratch_bytes())));
+    let scratch = Scratch::made_in(&block.arena()).expect("the block is measured");
+    try_spawn(index, pool, inbox, scratch).expect("start the test worker")
 }
 
 const _: () = assert!(VOLUME <= u16::MAX as usize + 1, "an edit's voxel index fits a u16");
@@ -592,13 +623,21 @@ const _: () = assert!(VOLUME <= u16::MAX as usize + 1, "an edit's voxel index fi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::arena::OwnedBlock;
     use crate::session::tests_support::session_of;
-    use crate::session::{MeshJob, MorkSessionSpec};
-    use crate::world::coords::{AREA, EDGE, local_index};
-    use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour};
+    use crate::session::{ApiSide, NO_PAGE};
+    use crate::session::{ColumnJob, ConeJob, Job, LightJob, MeshJob, MorkSessionSpec, OverlayVoxel};
+    use crate::world::chunk::air;
+    use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
+    use crate::world::coords::{AREA, EDGE, SHIFT, local_index};
+    use crate::world::light::{
+        ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, Body, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour,
+        neighbour_column_offset,
+    };
     use crate::world::slope::Ramps;
     use crate::world::voxel::{RampMode, Voxel};
     use crate::world::{ChunkPos, VoxelPos};
+    use mork_test_support::thread_allocations;
 
     const SEED_TOP: i32 = 20;
 
@@ -640,6 +679,139 @@ mod tests {
         );
         pool.clear_timings();
         assert_eq!(pool.stats().refused, 3, "a measured window's start keeps the join's pressure");
+    }
+
+    /// Queues a job of every kind a worker takes, over the chunk the ground's surface runs through
+    /// and the columns around it. `overlaid` is the session's first overlay slot.
+    fn queue_every_kind(api: &ApiSide, overlaid: u32, pool: &Pool, inbox: &Inbox) {
+        let world = crate::content::tests_support::test_shared();
+        let worldgen = world.worldgen();
+        let submit = |requested: bool, task: Task| {
+            assert!(requested && pool.submit(task), "{task:?}");
+        };
+
+        // The chunk the ground's surface runs through, so that its mesh has faces at every level.
+        let pos = ChunkPos::new(0, crate::world::worldgen::surface_height(1, 8, 8) >> SHIFT, 0);
+        let mut ground = air();
+        Generator::new().generate_chunk(&worldgen, 1, pos, &mut ground);
+        let expected_hash = chunk_hash(ground.iter().copied());
+        let mut encoded = Vec::new();
+        codec::encode(&ground, &mut encoded);
+        let parcel = inbox.put(&encoded).expect("a free buffer");
+        let job = Job {
+            kind: JobKind::Generate,
+            pos,
+            seed: 1,
+            version: 0,
+            expected_hash,
+            source: 0,
+            input_len: 0,
+            edit_index: 0,
+            edit_voxel: Voxel::default(),
+        };
+        submit(api.request_chunk(0, &job, 0), Task::Chunk(0));
+        let install = Job { kind: JobKind::Install, source: parcel.buffer, input_len: parcel.len, ..job };
+        submit(api.request_chunk(1, &install, 0), Task::Chunk(1));
+        let mut edited = ground.clone();
+        edited[0] = Voxel::default();
+        let edit = Job { kind: JobKind::Edit, expected_hash: chunk_hash(edited.iter().copied()), ..job };
+        submit(api.request_chunk(2, &edit, 0), Task::Chunk(2));
+        let overlay = Job { kind: JobKind::Overlay, ..edit };
+        let voxels = [OverlayVoxel { index: 0, voxel: Voxel::default() }];
+        submit(api.request_overlay(overlaid, &overlay, &voxels, 0), Task::Chunk(overlaid));
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let record = u32::try_from(c).expect("few");
+            let job = ColumnJob { seed: 1, x, z, mode: ColumnMode::Fresh };
+            submit(api.request_column(record, &job, &[SEEDED; AREA], 0), Task::Column(record));
+        }
+        let mut sources = [NO_SLOT; NEIGHBOURS];
+        sources[neighbour(0, 0, 0)] = 0;
+        let columns = std::array::from_fn(|c| u32::try_from(c).expect("few"));
+        for level in 0..=2 {
+            let job = MeshJob { pos, version: 0, level, sources, columns, ramp_cap: 5 };
+            submit(api.request_mesh(level, &job, 0), Task::Mesh(level));
+        }
+        let feet = pos.voxel(0);
+        let eye = VoxelPos::new(feet.x, feet.y + 3, feet.z);
+        let light = LightJob {
+            body: Body { low: feet, high: eye },
+            eye,
+            level: 8,
+            buffer: 0,
+            sources: [0; ACTOR_BOX_CHUNKS],
+            columns: [NO_SLOT; ACTOR_BOX_COLUMNS],
+        };
+        submit(api.request_light(0, &light, 0), Task::Light(0));
+        let cone = ConeJob {
+            centre: eye,
+            light: 0,
+            buffer: 0,
+            sources: [0; BEAM_BOX_CHUNKS],
+            columns: [NO_SLOT; BEAM_BOX_COLUMNS],
+        };
+        submit(api.request_cone(0, &cone, 0), Task::Cone(0));
+    }
+
+    /// Each level's mesh has quads in pages, and the cone's box, under open sky, holds the voxels
+    /// of its chunks: the jobs went through the paths that write them.
+    #[allow(unsafe_code)]
+    fn assert_outputs_written(api: &ApiSide) {
+        for level in 0..=2 {
+            let mesh = api.mesh(level);
+            assert!(mesh.quads > 0 && mesh.first_page != NO_PAGE, "level {level}: {mesh:?}");
+        }
+        // SAFETY: the buffer is `BEAM_BOX_WORDS` long, and the worker that wrote it has ended.
+        let cone = unsafe { std::slice::from_raw_parts(api.beam_buffer(0, 0), BEAM_BOX_WORDS) };
+        assert!(cone.iter().any(|&word| word != 0), "the cone's box is empty");
+    }
+
+    /// One worker over every kind of job: neither laying its scratch nor any statement of its
+    /// thread allocates (D-PSG42SGCEEZ762OS).
+    #[allow(unsafe_code)]
+    #[test]
+    fn a_worker_allocates_nothing_over_a_job_of_every_kind() {
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 4,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 1024,
+            predicted_builds: 1,
+            predicted_slots: 1,
+        };
+        let (api, block, memory) = session_of(&spec);
+        let (pool, inbox) = (Pool::new(), Inbox::new());
+        pool.attach(&api);
+        queue_every_kind(&api, spec.regular_slots().expect("accepted"), &pool, &inbox);
+        pool.stop();
+
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
+        let before = thread_allocations();
+        let scratch = Scratch::made_in(&scratch_block.arena()).expect("the block is measured");
+        let making = thread_allocations() - before;
+        let allocations = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let before = thread_allocations();
+                    work(&pool, &inbox, scratch);
+                    thread_allocations() - before
+                })
+                .join()
+                .expect("the worker ends")
+        });
+        let stats = pool.stats();
+        assert_eq!(
+            (stats.generated, stats.installed, stats.edited, stats.overlaid, stats.columns, stats.meshed, stats.lit),
+            (1, 1, 1, 1, 9, 3, 2),
+            "every job did its work"
+        );
+        assert_outputs_written(&api);
+        assert_eq!((making, allocations), (0, 0), "the scratch or the worker allocated");
+        // SAFETY: allocated by `session_of` with this layout, and the worker has ended.
+        unsafe { std::alloc::dealloc(block, memory) };
     }
 
     fn seeded() -> ColumnTops {

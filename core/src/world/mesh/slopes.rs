@@ -5,9 +5,10 @@
 //! lifted edge that this chunk cannot answer for.
 
 use super::{AXES, Corner, Quad, STEP, TOP_CORNERS, brighter, corners};
+use crate::actors::arena::Full;
 use crate::world::block::{AIR, MorkBlockTable};
 use crate::world::coords::{EDGE, SHIFT, VOLUME, VoxelPos, local_index, local_xyz};
-use crate::world::light::{CENTRE, LightVolume, volume_index};
+use crate::world::light::{CENTRE, Gather, Heap, LightVolume, Store, volume_index};
 use crate::world::slope::{Ground, RISE_ONE, Ramps, Slope};
 
 /// A rise that reaches the top of the slope's voxel.
@@ -16,9 +17,9 @@ const _: () = assert!(WHOLE as i32 == RISE_ONE);
 
 /// The slopes a chunk draws, what a worker keeps of them between jobs: made once, so that a job
 /// allocates nothing.
-pub struct Slopes {
+pub struct Slopes<S: Store = Heap> {
     /// The slope in each open voxel of the chunk, by `local_index`.
-    cells: Box<[Option<Slope>]>,
+    cells: S::Buf<Option<Slope>>,
     /// Whether any cell holds one, so that a chunk with none asks no cell.
     any: bool,
     /// Whether one lies on the chunk's floor, over ground of the chunk below.
@@ -30,15 +31,19 @@ const _: () = assert!(size_of::<Option<Slope>>() == 5);
 
 impl Default for Slopes {
     fn default() -> Self {
-        Self { cells: vec![None; VOLUME].into_boxed_slice(), any: false, floor: false }
+        Self::made_in(&Heap).expect("the heap makes any buffer")
     }
 }
 
-impl Slopes {
+impl<S: Store> Slopes<S> {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
+        Ok(Self { cells: store.buf(VOLUME, None)?, any: false, floor: false })
+    }
+
     /// Works out the slopes of the centre chunk of `volume`, laid, from the blocks and marks of
     /// `ground`, with runs of at most `cap` cells: none at a cap of 0. Only an open voxel over a
     /// block is asked about, and ground that bears no ramp answers from that block and the voxel.
-    pub fn derive(&mut self, volume: &LightVolume, ground: &impl Ground, table: &MorkBlockTable, cap: u8) {
+    pub fn derive(&mut self, volume: &LightVolume<S>, ground: &impl Ground, table: &MorkBlockTable, cap: u8) {
         if self.any {
             self.cells.fill(None);
         }
@@ -96,7 +101,16 @@ impl Slopes {
 
     /// What the open voxel at `at` in the chunk, `voxel` in the volume, draws of its slope toward
     /// `face`: the top, or the riser on that side.
-    pub(super) fn draw(&self, volume: &LightVolume, at: [usize; 3], voxel: usize, face: usize, out: &mut Vec<Quad>) {
+    // Hinted: without it, meshing sloped ground took 2 % longer once the volume's store was generic.
+    #[inline]
+    pub(super) fn draw(
+        &self,
+        volume: &LightVolume<S>,
+        at: [usize; 3],
+        voxel: usize,
+        face: usize,
+        out: &mut impl Gather<Quad>,
+    ) {
         let Some(slope) = self.at(at) else {
             return;
         };
@@ -145,7 +159,7 @@ fn edge(slope: Slope, face: usize) -> [u8; 2] {
 /// model's order (`Slope::rises`): each as a top face's over the ground, in the slope's own layer.
 /// A corner lifted the whole way, under an open voxel, is also as bright as the layer above has it,
 /// never less than in its own, and is occluded as that layer is, which is what stands over it.
-pub(super) fn slope_corners(volume: &LightVolume, voxel: usize, rises: [u8; 4]) -> [Corner; 4] {
+pub(super) fn slope_corners<S: Store>(volume: &LightVolume<S>, voxel: usize, rises: [u8; 4]) -> [Corner; 4] {
     let (_, ua, va) = AXES[1];
     let mut lit = corners(volume, voxel, (STEP[ua], STEP[va]));
     let above = voxel.wrapping_add_signed(STEP[1]);

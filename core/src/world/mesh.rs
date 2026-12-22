@@ -21,9 +21,10 @@ pub use slopes::Slopes;
 use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MorkBlockId};
 use super::chunk;
 use super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
-use super::light::{CENTRE, LightVolume, NEIGHBOURS, SIDE, neighbour, volume_index};
+use super::light::{CENTRE, Gather, Heap, LightVolume, List, NEIGHBOURS, SIDE, Store, neighbour, volume_index};
 use super::slope::{Diagonal, Ground, POINT_ONE, RISE_ONE, Slope};
 use super::voxel::Voxel;
+use crate::actors::arena::Full;
 
 /// The most quads a chunk's mesh can have: every block showing all six faces, as in a 3D
 /// checkerboard of two different see-through blocks, since `shows` keeps a face between them. A
@@ -284,9 +285,9 @@ impl Ground for JobGround<'_> {
 }
 
 /// What meshing keeps between chunks, made once so that meshing allocates nothing.
-pub struct Mesher {
+pub struct Mesher<S: Store = Heap> {
     /// A coarse mesh's cells: the chunk's own and those around them.
-    cells: Vec<Cell>,
+    cells: List<Cell, S>,
 }
 
 /// How many steps coarser than every voxel a chunk can be meshed, each doubling a cell's edge.
@@ -305,7 +306,7 @@ impl Default for Mesher {
 const STEP: [isize; 3] = [1, (SIDE * SIDE) as isize, SIDE as isize];
 
 /// Whether the face of `voxel`'s cube towards `front` is seen: a ladder has none.
-fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
+fn shows<S: Store>(volume: &LightVolume<S>, voxel: usize, front: usize) -> bool {
     let block = volume.id(voxel);
     block != AIR && volume.ladder(voxel).is_none() && !volume.opaque(front) && volume.id(front) != block
 }
@@ -320,7 +321,7 @@ fn rungs_axis(facing: Facing) -> usize {
 
 /// The corners of a face seen from the open voxel `front`, the face's square spanning the volume
 /// steps `du` and `dv`.
-fn corners(volume: &LightVolume, front: usize, (du, dv): (isize, isize)) -> [Corner; 4] {
+fn corners<S: Store>(volume: &LightVolume<S>, front: usize, (du, dv): (isize, isize)) -> [Corner; 4] {
     let at = |v: usize, step: isize| v.wrapping_add_signed(step);
     let corner = |(cu, cv): (isize, isize)| {
         let (side_u, side_v) = (at(front, cu * du), at(front, cv * dv));
@@ -340,13 +341,13 @@ fn corners(volume: &LightVolume, front: usize, (du, dv): (isize, isize)) -> [Cor
 
 impl Mesher {
     pub fn new() -> Self {
-        Self { cells: Vec::with_capacity(MAX_CELLS) }
+        Self::made_in(&Heap).expect("the heap makes any buffer")
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
     /// distance are all air or buried, and need no light. A slope inside the chunk lies over ground
     /// whose top it shows, so only one on the floor draws where no block does.
-    pub fn has_faces(volume: &LightVolume, slopes: &Slopes) -> bool {
+    pub fn has_faces<S: Store>(volume: &LightVolume<S>, slopes: &Slopes<S>) -> bool {
         slopes.on_floor()
             || (0..VOLUME).any(|i| {
                 let (x, y, z) = local_xyz(i);
@@ -359,12 +360,19 @@ impl Mesher {
                     })
             })
     }
+}
+
+impl<S: Store> Mesher<S> {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
+        let blank = Cell { block: AIR, uniform: true, full: true, light: 0 };
+        Ok(Self { cells: List::made_in(store, MAX_CELLS, blank)? })
+    }
 
     /// Meshes the centre chunk of `volume`, lit, with its `slopes`, derived for that chunk, into
     /// `out`, which it clears first. A sloped top goes with the faces up and a riser with those of
     /// its own facing, which keeps a page's runs to few facings. Its ladders' faces come last, after
     /// every other quad, so that they page apart (`session::paged`).
-    pub fn mesh(&mut self, volume: &LightVolume, slopes: &Slopes, out: &mut Vec<Quad>) {
+    pub fn mesh(&mut self, volume: &LightVolume<S>, slopes: &Slopes<S>, out: &mut impl Gather<Quad>) {
         out.clear();
         for (axis, ua, va) in AXES {
             for positive in [false, true] {
@@ -381,7 +389,7 @@ impl Mesher {
     /// the voxel with no ladder of its facing above it, also draws its top face, which shows where it
     /// bears a walker. Each face asks its own voxel's row for ladders to join, so columns of unlike
     /// heights join where both stand.
-    fn ladders(volume: &LightVolume, out: &mut Vec<Quad>) {
+    fn ladders(volume: &LightVolume<S>, out: &mut impl Gather<Quad>) {
         for i in 0..VOLUME {
             let (x, y, z) = local_xyz(i);
             let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
@@ -406,12 +414,12 @@ impl Mesher {
     }
 
     fn slice(
-        volume: &LightVolume,
-        slopes: &Slopes,
+        volume: &LightVolume<S>,
+        slopes: &Slopes<S>,
         (axis, ua, va): (usize, usize, usize),
         positive: bool,
         layer: usize,
-        out: &mut Vec<Quad>,
+        out: &mut impl Gather<Quad>,
     ) {
         let face = 2 * axis + usize::from(positive);
         let normal = if positive { STEP[axis] } else { -STEP[axis] };
@@ -454,7 +462,7 @@ impl Mesher {
     /// into its cell without crossing an opaque block, so a solid roof or wall inside a cell hides
     /// the light behind it while every exposed face the cell stands for stays at least as bright
     /// as the sim.
-    pub fn mesh_coarse(&mut self, volume: &LightVolume, level: usize, out: &mut Vec<Quad>) {
+    pub fn mesh_coarse(&mut self, volume: &LightVolume<S>, level: usize, out: &mut impl Gather<Quad>) {
         assert!((1..=COARSE_LEVELS).contains(&level), "level {level} is not a coarse one");
         out.clear();
         let grid = Grid::coarse(level);
@@ -481,12 +489,12 @@ impl Mesher {
 
     fn coarse_slice(
         &mut self,
-        volume: &LightVolume,
+        volume: &LightVolume<S>,
         grid: Grid,
         (axis, ua, va): (usize, usize, usize),
         positive: bool,
         layer: usize,
-        out: &mut Vec<Quad>,
+        out: &mut impl Gather<Quad>,
     ) {
         let face = 2 * axis + usize::from(positive);
         let around = grid.cells + 2;
@@ -540,8 +548,8 @@ fn brighter(a: u8, b: u8) -> u8 {
 /// The brightest light among the open voxels of the centre chunk's coarse cell `cell` reached from
 /// its face along `(axis, positive)` without crossing an opaque voxel: stops at the first opaque
 /// block in each column so a solid roof or wall inside the cell hides the light behind it.
-fn face_light(
-    volume: &LightVolume,
+fn face_light<S: Store>(
+    volume: &LightVolume<S>,
     grid: Grid,
     cell: [usize; 3],
     (axis, ua, va): (usize, usize, usize),
@@ -611,7 +619,7 @@ struct Cell {
 
 impl Cell {
     /// The cell of the volume's voxels within `spans`, along x, y and z.
-    fn of(volume: &LightVolume, [xs, ys, zs]: [Range<usize>; 3]) -> Self {
+    fn of<S: Store>(volume: &LightVolume<S>, [xs, ys, zs]: [Range<usize>; 3]) -> Self {
         let first = volume.id(volume_index(xs.start, ys.start, zs.start));
         let mut cell = Self { block: AIR, uniform: true, full: true, light: 0 };
         let mut topmost_opaque = None;

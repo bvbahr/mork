@@ -1391,16 +1391,19 @@ impl WorkerSide<'_> {
     }
 
     /// Writes `quads` of the chunk at `pos` into free pages (`paged`) and makes them mesh slot `mesh`'s
-    /// output; false, with nothing taken, when there are not enough. `pages` is scratch, which never
-    /// grows past `MAX_PAGES_PER_MESH`.
-    pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], pages: &mut Vec<u32>) -> bool {
+    /// output; false, with nothing taken, when there are not enough. `pages` is scratch with room for
+    /// `MAX_PAGES_PER_MESH`: a plain slice, filled here, as the writes below trust its page numbers.
+    pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], pages: &mut [u32]) -> bool {
         let needed = paged(quads).count();
-        pages.clear();
+        let pages = &mut pages[..needed];
         {
             let mut free = self.session.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
             let Some(left) = (*free as usize).checked_sub(needed) else { return false };
             // SAFETY: under the stack's lock; the stack's first `free` entries are pages.
-            pages.extend((left..*free as usize).rev().map(|at| unsafe { self.session.free_stack().add(at).read() }));
+            for (page, at) in pages.iter_mut().zip((left..*free as usize).rev()) {
+                // SAFETY: as above.
+                *page = unsafe { self.session.free_stack().add(at).read() };
+            }
             *free = u32::try_from(left).expect("below the page count");
         }
         for (at, (&page, chunk)) in pages.iter().zip(paged(quads)).enumerate() {
@@ -1466,9 +1469,9 @@ pub(crate) mod tests_support {
         (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
     }
 
-    /// Stores `quads` as a worker does, with `pages` its scratch, as the one mesh of a session of
-    /// `MAX_PAGES_PER_MESH` pages; whether they fit.
-    pub fn store_alone(quads: &[Quad], pages: &mut Vec<u32>) -> bool {
+    /// Stores `quads` as a worker does, as the one mesh of a session of `MAX_PAGES_PER_MESH` pages;
+    /// whether they fit.
+    pub fn store_alone(quads: &[Quad]) -> bool {
         let spec = MorkSessionSpec {
             resident_chunks: 1,
             spare_slots: 1,
@@ -1482,7 +1485,7 @@ pub(crate) mod tests_support {
         let (api, block, memory) = session_of(&spec);
         // SAFETY: the caller plays the worker, holding the one mesh slot it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
-        let stored = worker.store_mesh(0, ChunkPos::new(0, 0, 0), quads, pages);
+        let stored = worker.store_mesh(0, ChunkPos::new(0, 0, 0), quads, &mut [0; MAX_PAGES_PER_MESH]);
         worker.finish(Outcome::Built);
         // SAFETY: allocated by `session_of` with this layout, and nothing reads the session after.
         unsafe { std::alloc::dealloc(block, memory) };
@@ -1762,12 +1765,11 @@ mod tests {
             let quads: Vec<_> = [other].repeat(others).into_iter().chain([ladder].repeat(ladders)).collect();
             // SAFETY: the test plays the worker, holding the mesh slot it writes.
             let worker = unsafe { api.worker_side(Task::Mesh(mesh)) };
-            let mut pages = Vec::new();
-            assert!(worker.store_mesh(mesh, ChunkPos::new(0, 0, 0), &quads, &mut pages));
+            assert!(worker.store_mesh(mesh, ChunkPos::new(0, 0, 0), &quads, &mut [0; MAX_PAGES_PER_MESH]));
             worker.finish(Outcome::Built);
             let (headers, stored) = api.page_regions();
             let (mut seen_others, mut seen_ladders) = (0, 0);
-            for &page in &pages {
+            for page in api.page_chain(api.mesh(mesh).first_page) {
                 // SAFETY: the pages were written above.
                 let word = unsafe { headers.add(page as usize).read() }[3].cast_unsigned();
                 let count = (word & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
@@ -1779,7 +1781,11 @@ mod tests {
             }
             assert_eq!((seen_others, seen_ladders), (others, ladders), "mesh {mesh}: every quad is paged once");
             let fewest = others.div_ceil(PAGE_QUADS) + ladders.div_ceil(PAGE_QUADS);
-            assert_eq!(pages.len(), fewest, "mesh {mesh}: no page more than the two kinds apart take");
+            assert_eq!(
+                api.page_chain(api.mesh(mesh).first_page).count(),
+                fewest,
+                "mesh {mesh}: no page more than the two kinds apart take"
+            );
         }
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
@@ -1791,9 +1797,9 @@ mod tests {
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
         let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
-        let mut pages = Vec::new();
+        let mut pages = [0; MAX_PAGES_PER_MESH];
         assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
-        assert_eq!(pages, [0, 1, 2]);
+        assert_eq!(pages[..3], [0, 1, 2]);
         assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129, sloped: false });
         assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
         // SAFETY: the pages were written above.

@@ -21,7 +21,7 @@ use super::coords::{
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::MorkPosition;
 use crate::content::{MAX_BODY_METRES, MorkHabitus};
-use std::ops::DerefMut;
+use std::ops::{Deref, DerefMut};
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
 pub const MAX_LIGHT: u8 = 15;
@@ -104,9 +104,9 @@ pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
     Flood::<SIDE>::index(x, y, z)
 }
 
-/// Where a lit box's buffers are made, once, when the box is: on the heap (`Heap`), as a worker's
-/// are, or laid in a block (`Arena`), as the core's light check's are in the process block
-/// (D-PSG42SGCEEZ762OS).
+/// Where the buffers of a worker's scratch and of a lit box are made, once, when it is: on the heap
+/// (`Heap`), as the server's are, or laid in a block (`Arena`), as a client's workers' and light
+/// check's are in the process block (D-PSG42SGCEEZ762OS).
 pub trait Store {
     type Buf<T: Copy + 'static>: DerefMut<Target = [T]>;
     /// `count` copies of `value`.
@@ -130,40 +130,67 @@ impl<'a> Store for Arena<'a> {
     }
 }
 
-/// Voxel indices, at most a box's volume of them, pushed and popped in a buffer made once.
-struct Indices<S: Store> {
-    items: S::Buf<u32>,
+/// Items pushed into and popped from a buffer made once, at most as many as it was made for.
+pub struct List<T: Copy + 'static, S: Store = Heap> {
+    items: S::Buf<T>,
     len: usize,
 }
 
-impl<S: Store> Indices<S> {
-    fn made_in(store: &S, capacity: usize) -> Result<Self, Full> {
-        Ok(Self { items: store.buf(capacity, 0)?, len: 0 })
+impl<T: Copy + 'static> List<T> {
+    pub fn new(capacity: usize, blank: T) -> Self {
+        Self::made_in(&Heap, capacity, blank).expect("the heap makes any buffer")
+    }
+}
+
+impl<T: Copy + 'static, S: Store> List<T, S> {
+    /// An empty list with room for `capacity` items, `blank` filling the room until they are pushed.
+    pub fn made_in(store: &S, capacity: usize, blank: T) -> Result<Self, Full> {
+        Ok(Self { items: store.buf(capacity, blank)?, len: 0 })
     }
 
-    fn as_slice(&self) -> &[u32] {
-        &self.items[..self.len]
-    }
-
-    fn push(&mut self, v: u32) {
-        self.items[self.len] = v;
-        self.len += 1;
-    }
-
-    fn last(&self) -> Option<&u32> {
-        self.as_slice().last()
-    }
-
+    /// Drops the last item, which there is.
     fn pop(&mut self) {
         self.len -= 1;
     }
+}
 
+impl<T: Copy + 'static, S: Store> Deref for List<T, S> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.items[..self.len]
+    }
+}
+
+impl<T: Copy + 'static, S: Store> DerefMut for List<T, S> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.items[..self.len]
+    }
+}
+
+/// What gathers a mesh's quads: a `List`, as a worker's scratch holds, or a `Vec`.
+pub trait Gather<T> {
+    fn clear(&mut self);
+    fn push(&mut self, item: T);
+}
+
+impl<T: Copy + 'static, S: Store> Gather<T> for List<T, S> {
     fn clear(&mut self) {
         self.len = 0;
     }
 
-    fn sort_unstable_by_key<K: Ord>(&mut self, key: impl FnMut(&u32) -> K) {
-        self.items[..self.len].sort_unstable_by_key(key);
+    fn push(&mut self, item: T) {
+        self.items[self.len] = item;
+        self.len += 1;
+    }
+}
+
+impl<T> Gather<T> for Vec<T> {
+    fn clear(&mut self) {
+        Vec::clear(self);
+    }
+
+    fn push(&mut self, item: T) {
+        Vec::push(self, item);
     }
 }
 
@@ -190,8 +217,8 @@ pub struct Flood<const N: usize, S: Store = Heap> {
     light: S::Buf<Light>,
     /// The voxels a flood is spreading from, and the ones it reaches next; a voxel is in at most
     /// one wave of a channel, as it is reached at its brightest.
-    wave: Indices<S>,
-    next: Indices<S>,
+    wave: List<u32, S>,
+    next: List<u32, S>,
 }
 
 impl<const N: usize> Default for Flood<N> {
@@ -221,8 +248,8 @@ impl<const N: usize, S: Store> Flood<N, S> {
         Ok(Self {
             opaque: store.buf(Self::VOLUME, false)?,
             light: store.buf(Self::VOLUME, 0)?,
-            wave: Indices::made_in(store, Self::VOLUME)?,
-            next: Indices::made_in(store, Self::VOLUME)?,
+            wave: List::made_in(store, Self::VOLUME, 0)?,
+            next: List::made_in(store, Self::VOLUME, 0)?,
         })
     }
 
@@ -281,7 +308,7 @@ impl<const N: usize, S: Store> Flood<N, S> {
 
     /// Floods block light from `sources`, open voxels each at the level `level_of` gives it; sorts
     /// them, brightest last, and empties them.
-    fn flood_blocks(&mut self, sources: &mut Indices<S>, level_of: impl Fn(u32) -> u8) {
+    fn flood_blocks(&mut self, sources: &mut List<u32, S>, level_of: impl Fn(u32) -> u8) {
         sources.sort_unstable_by_key(|&v| level_of(v));
         self.wave.clear();
         for level in (1..=MAX_LIGHT).rev() {
@@ -307,7 +334,7 @@ impl<const N: usize, S: Store> Flood<N, S> {
         let get = |light: Light| if SKY { sky(light) } else { block(light) };
         let reached = level - 1;
         self.next.clear();
-        for &v in self.wave.as_slice() {
+        for &v in self.wave.iter() {
             let v = v as usize;
             let (x, rest) = (v % N, v / N);
             let (z, y) = (rest % N, rest / N);
@@ -339,7 +366,7 @@ impl<const N: usize, S: Store> Flood<N, S> {
         y0: i32,
         ids: &[MorkBlockId],
         table: &MorkBlockTable,
-        sources: &mut Indices<S>,
+        sources: &mut List<u32, S>,
         region: &Region,
     ) {
         self.light.fill(0);
@@ -371,7 +398,7 @@ pub struct LightVolume<S: Store = Heap> {
     /// Column tops by `x + SIDE * z`.
     tops: S::Buf<i32>,
     /// The open emitting voxels, which the block flood starts from.
-    emitters: Indices<S>,
+    emitters: List<u32, S>,
     flood: Flood<SIDE, S>,
 }
 
@@ -395,7 +422,7 @@ impl<S: Store> LightVolume<S> {
             ids: store.buf(volume, AIR)?,
             shapes: store.buf(volume, MORK_SHAPE_CUBE)?,
             tops: store.buf(SIDE * SIDE, NO_TOP)?,
-            emitters: Indices::made_in(store, volume)?,
+            emitters: List::made_in(store, volume, 0)?,
             flood: Flood::made_in(store)?,
         })
     }
@@ -626,7 +653,7 @@ pub struct ActorBox<S: Store = Heap> {
     ids: S::Buf<MorkBlockId>,
     /// Column tops by `x + ACTOR_BOX_SIDE * z`.
     tops: S::Buf<i32>,
-    sources: Indices<S>,
+    sources: List<u32, S>,
     flood: Flood<ACTOR_BOX_SIDE, S>,
 }
 
@@ -660,7 +687,7 @@ impl<S: Store> ActorBox<S> {
             region: Region::whole(ACTOR_BOX_SIDE),
             ids: store.buf(volume, AIR)?,
             tops: store.buf(ACTOR_BOX_SIDE * ACTOR_BOX_SIDE, NO_TOP)?,
-            sources: Indices::made_in(store, volume)?,
+            sources: List::made_in(store, volume, 0)?,
             flood: Flood::made_in(store)?,
         })
     }
