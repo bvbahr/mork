@@ -26,6 +26,7 @@ fn string_type(value: &str) -> &'static str {
         "UI_DECLINE_NAMES" => "Decline",
         "UI_START_FAILURE_NAMES" => "StartFailure",
         "UI_DENIAL_NAMES" => "Denial",
+        "UI_VIEW_CAUSE_NAMES" => "ViewCause",
         "tool->id" => "string",
         "tool->words"
         | "tool->key"
@@ -62,6 +63,10 @@ fn check_table(table: &str, body: &str) {
                 assert!(pushed.replace("Devtools").is_none());
                 continue;
             }
+            Some("push_view_notice") => {
+                assert!(pushed.replace("ViewNotice").is_none());
+                continue;
+            }
             Some("if ") if line.ends_with('{') => {
                 depth += 1;
                 continue;
@@ -95,7 +100,10 @@ fn the_view_model_declares_the_fields_and_types_pushed_by_the_client() {
         assert!(body.contains(&format!("{push}(L, value);\n    lua_setfield(L, -2, field);")));
     }
     let (_, panel) = SCRIPT.split_once("static void push_devtools(").expect("panel");
-    let (panel, view) = panel.split_once("static void push_view(").expect("view");
+    let (panel, notice) = panel.split_once("static void push_view_notice(").expect("notice");
+    let (notice, view) = notice.split_once("static void push_view(").expect("view");
+    let (notice, _) = notice.split_once("\n}").expect("end of notice");
+    check_table("ViewNotice", after_table(notice));
     // Only the loop fills a different table. Keep both sides of it in the outer stack walk.
     let (before, array) = after_table(panel).split_once("for (").expect("tools loop");
     let tool = after_table(array);

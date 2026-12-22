@@ -17,7 +17,7 @@ use super::Server;
 use mork_capi::state::MorkConnState;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
-use mork_core::content::{ClientContent, Local, ServerContent};
+use mork_core::content::{ClientContent, ExtentContent, Local, ServerContent, ViewDistanceContent};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::net::server::Traffic;
@@ -275,7 +275,11 @@ pub type View = (MorkSessionSpec, ChunkPos, MorkViewDistance);
 
 fn crowd_view() -> View {
     super::client_view_distance_with(|client| {
-        (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = CROWD_VIEW_M;
+        // Coarse where the client's own view is, in metres.
+        let coarse_beyond = client.world.view_distance.default_view().coarse_beyond;
+        let (horizontal_m, vertical_m) = CROWD_VIEW_M;
+        let crowd = ExtentContent { horizontal_m, vertical_m };
+        client.world.view_distance = ViewDistanceContent::held(crowd, coarse_beyond);
     })
 }
 
@@ -569,7 +573,7 @@ impl<'a> Crowd<'a> {
     pub fn start_linked(server: &'a Server, links: &[LinkConditions]) -> Self {
         let mut crowd = Self::start(server, 0);
         let content = ClientContent::load(&super::content_folder()).expect("the client content loads");
-        crowd.view.0.remote_actors = content.world.session().remote_actors;
+        crowd.view.0.remote_actors = content.world.remote_actors;
         crowd.players = links.iter().map(|&link| ScriptedClient::start(Some(link))).collect();
         crowd
     }

@@ -266,6 +266,17 @@ static void push_devtools(lua_State *L, const UiDevtools *devtools)
     lua_setreadonly(L, -1, 1);
 }
 
+static void push_view_notice(lua_State *L, const UiViewModel *view)
+{
+    lua_createtable(L, 0, 3);
+    set_string(L, "cause", UI_VIEW_CAUSE_NAMES[view->notice]);
+    lua_pushnumber(L, (double)view->seen_horizontal_m);
+    lua_setfield(L, -2, "horizontal");
+    lua_pushnumber(L, (double)view->seen_vertical_m);
+    lua_setfield(L, -2, "vertical");
+    lua_setreadonly(L, -1, 1);
+}
+
 /* Pushes the script's view of the model, made again only when the model changed. */
 static void push_view(UiScript *script, const UiViewModel *view)
 {
@@ -297,6 +308,10 @@ static void push_view(UiScript *script, const UiViewModel *view)
         if (view->start_result != MorkResult_Ok) {
             lua_pushnumber(L, (double)view->start_result);
             lua_setfield(L, -2, "startResult");
+        }
+        if (view->notice != MorkViewBound_Nothing) {
+            push_view_notice(L, view);
+            lua_setfield(L, -2, "viewNotice");
         }
         if (view->devtools.open) {
             push_devtools(L, &view->devtools);

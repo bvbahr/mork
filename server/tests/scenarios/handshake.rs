@@ -8,6 +8,7 @@ use crate::support::{
     Player, ScriptedClient, content_announcement, server_content, server_log_line, start_server,
     start_server_announcing, start_server_with, wait_for,
 };
+use mork_capi::plan::MorkSessionLimits;
 use mork_capi::state::{MorkConnState, MorkDecline, MorkResult};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
@@ -156,8 +157,10 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     let view = client.view();
     assert_eq!(
         view.announcement,
-        content_announcement().with_actors(server_content().capacity.actors),
-        "the server adds the actor slots its table holds"
+        content_announcement()
+            .with_actors(server_content().capacity.actors)
+            .with_view_distance(server_content().world.view_distance),
+        "the server adds the actor slots its table holds and the view distance it lets clients follow"
     );
     assert_eq!(view.announcement.build_id, BUILD_ID);
     assert_eq!(view.decline, MorkDecline::None, "a join starts afresh");
@@ -200,7 +203,7 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     let declined_before = right.stats().declined();
     for (reason, said) in [
         (Decline::AssetPackMissing, "the asset folder lacks skelly.body"),
-        (Decline::ContentUnusable, "the content takes 9 bytes, past the client's content_block_budget_kib of 8"),
+        (Decline::ContentUnusable, "the content takes 9 bytes, past the 8 the client's memory budget leaves it"),
     ] {
         let player = Credential::generate();
         let detail = MorkDeclineDetail::of(format_args!("{said}"));
@@ -234,4 +237,37 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     let stats =
         wait_for("the server to count the decline", || right.stats(), |stats| stats.declined() == declined_before + 3);
     assert_eq!(stats.declined_for(Decline::TooManyActors), 1);
+
+    a_client_whose_memory_holds_no_view_distance_declines_the_server(&mut client, &right, &key);
+}
+
+/// The decline is at the content stage, saying what the shortest view distance takes; a plan that found one leaves
+/// nothing to decline for.
+fn a_client_whose_memory_holds_no_view_distance_declines_the_server(
+    client: &mut ScriptedClient,
+    right: &mork_server::Server,
+    key: &str,
+) {
+    let declined_before = right.stats().declined();
+    client.reach_content_stage(right.local_addr());
+    let limits = |allowance_bytes| MorkSessionLimits {
+        allowance_bytes,
+        client_bytes_per_page: 0,
+        client_bytes_per_chunk: 0,
+        gpu_mesh_pages: u32::MAX,
+        least_horizontal_m: 0,
+    };
+    client.plan_session(&limits(u64::MAX)).expect("a session that fits");
+    assert_eq!(client.core().decline_join_for_view_distance(), MorkResult::BadArgument, "a view distance fits");
+    assert!(client.plan_session(&limits(0)).is_err(), "nothing fits in no memory");
+    assert_eq!(client.core().decline_join_for_view_distance(), MorkResult::Ok);
+    client.pump_to(MorkConnState::Declined);
+    let view = client.view();
+    assert_eq!(view.decline, MorkDecline::NoViewDistanceFits);
+    let said = view.decline_detail.text().to_owned();
+    assert!(said.contains("past the allowance of 0"), "{said}");
+    server_log_line(&[key, &format!("declined by the client for no_view_distance_fits: {said}")]);
+    let stats =
+        wait_for("the server to count the decline", || right.stats(), |stats| stats.declined() == declined_before + 1);
+    assert_eq!(stats.declined_for(Decline::NoViewDistanceFits), 1);
 }

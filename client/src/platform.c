@@ -297,6 +297,26 @@ bool process_age_ns(uint64_t *out)
 #endif
 }
 
+bool system_memory_bytes(uint64_t *out)
+{
+#ifdef _WIN32
+    MEMORYSTATUSEX status = { .dwLength = sizeof status };
+    if (!GlobalMemoryStatusEx(&status)) {
+        return false;
+    }
+    *out = (uint64_t)status.ullTotalPhys;
+    return true;
+#else
+    long pages = sysconf(_SC_PHYS_PAGES);
+    long page_bytes = sysconf(_SC_PAGESIZE);
+    if (pages <= 0 || page_bytes <= 0) {
+        return false;
+    }
+    *out = (uint64_t)pages * (uint64_t)page_bytes;
+    return true;
+#endif
+}
+
 bool resident_bytes(uint64_t *out)
 {
 #ifdef _WIN32

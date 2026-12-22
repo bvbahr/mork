@@ -311,6 +311,7 @@ bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *se
         return false;
     }
     ui->look = mod.look;
+    ui->view_notice_ms = mod.view_notice_ms;
     UiHostConfig config = {
         .script_name = mod.script_name,
         .bytecode = bytecode,
@@ -331,7 +332,7 @@ bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *se
         ui_host_free_bytecode(bytecode);
         return false;
     }
-    ui->block = block_alloc(block_bytes, UI_HOST_ALIGNMENT);
+    ui->block = report_block_fits("ui", block_bytes) ? block_alloc(block_bytes, UI_HOST_ALIGNMENT) : nullptr;
     if (ui->block == nullptr) {
         fprintf(stderr, "ui: no memory for the UI's block of %zu bytes\n", block_bytes);
         ui_host_free_bytecode(bytecode);
@@ -437,6 +438,7 @@ static UiViewModel visiting(UiWindow *ui, const Visit *visit)
     if (now.stage == UI_STAGE_KNOWN_SERVERS_UNUSABLE) {
         snprintf(now.known_servers, sizeof now.known_servers, "%s", visit->known_servers);
     }
+    ui_view_notice(&now, visit, now_ms(), ui->view_notice_ms);
     return now;
 }
 

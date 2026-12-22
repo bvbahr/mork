@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::layout::{DATA_SUFFIX, Layout, PLAYER_SUFFIX, Variant, wine_command, wine_path};
 use crate::process::{DEFAULT_GRACE, Process, Supervisor, WaitOutcome, read_log};
+use crate::report::parse_frozen_memory;
 use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, server_span,
     ticks_span, visit_span, visit_waits,
@@ -208,6 +209,25 @@ impl Context<'_> {
     }
 }
 
+/// A client that loads its own content and then the server's in its place gives the first block back before it
+/// sizes and freezes the second: each content line counts the process block and that content's, and no other.
+fn check_ledger_replaced(log: &str) -> Result<(), String> {
+    let frozen: Vec<_> = log.lines().filter_map(parse_frozen_memory).collect();
+    let block = |name| frozen.iter().filter(move |(named, _)| *named == name).map(|(_, frozen)| frozen);
+    let process = block("process").next().ok_or("no process block was frozen")?.block_bytes;
+    let contents = block("content").count();
+    if contents != 2 {
+        return Err(format!("{contents} content blocks were frozen, not the client's own and then the server's"));
+    }
+    match block("content").find(|content| content.footprints_bytes != process + content.block_bytes) {
+        Some(content) => Err(format!(
+            "with a content block of {} bytes the footprints are {}, not it and the process block's {process}",
+            content.block_bytes, content.footprints_bytes
+        )),
+        None => Ok(()),
+    }
+}
+
 fn is_hex16(s: &str) -> bool {
     s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -380,6 +400,8 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         if !held_content {
             return Err(Exit::fail(format!("FAIL: the {visit} visit did not hold the server's content:\n{text}")));
         }
+        check_ledger_replaced(&text)
+            .map_err(|why| Exit::fail(format!("FAIL: the {visit} visit's memory ledger: {why}:\n{text}")))?;
     }
     fetched_server.end(Some(Sessions { started: 2, clean: 2, declined: 0, lost: 0 }))?;
     let fetched_server_text = read_log(&fetched_log_path);

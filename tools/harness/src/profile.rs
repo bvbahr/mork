@@ -20,10 +20,11 @@ const PLAY: &str = "profile play, no measurement";
 
 /// What made a profile, a part and its value a line, in the order the client writes them and this
 /// reads them, after the first line and before the summaries.
-const PARTS: [&str; 11] = [
+const PARTS: [&str; 12] = [
     "build",
     "content",
     "view-distance-m",
+    "session-view-distance-m",
     "fog-m",
     "host",
     "cpu-model",
@@ -508,7 +509,8 @@ mod tests {
 
     /// What made the made-up profile, as the client writes it, but its cause.
     const MADE: &str = "build 0123456789-abcdef01\ncontent 0000000000000001 00000000000000ab\n\
-                        view-distance-m 128 48 coarse 48 96\nfog-m 80 128\nhost a-host\n\
+                        view-distance-m 128 48 coarse 48 96\n\
+                        session-view-distance-m 128 48 bound nothing\nfog-m 80 128\nhost a-host\n\
                         cpu-model a CPU\nthreads 16\ngpu a GPU\ngpu-trail 2\ntaken 1765000000.000000005\n";
 
     /// A row: each timing in `cells` counted one duration of its microseconds, every other nothing;

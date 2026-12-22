@@ -276,7 +276,6 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
     const float *sun = view->sun_direction;
     renderer->lighting = (ActorLighting){
         .sun = { sun[0], sun[1], sun[2], 0.0f },
-        .fog = fog_of(view),
         .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
         .curve = light_curve(view, 0.0f),
     };

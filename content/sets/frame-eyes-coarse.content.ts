@@ -4,7 +4,10 @@
 // out there (content/local/view_distance.ts).
 import { change } from '../lib/overlay.ts';
 import frameEyes from './frame-eyes.content.ts';
+import { heldView } from '../lib/view_distance.ts';
+
+const { default: view } = frameEyes['client.json'].world.view_distance;
 
 export default change(frameEyes, {
-  'client.json': { world: { view_distance: { coarse_beyond_m: [8, 16] } } },
+  'client.json': { world: { view_distance: heldView(view, [8, 16]) } },
 });

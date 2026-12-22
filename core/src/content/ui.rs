@@ -35,6 +35,9 @@ pub const MAX_UI_WINDOW_FRAMES: u32 = 64;
 /// The longest any UI time limit may be: a UI that needs more than a second is a hang.
 pub const MAX_UI_BUDGET_MS: u32 = 1000;
 
+/// The longest a notice may stay up: past a minute it is part of the screen.
+pub const MAX_UI_NOTICE_MS: u32 = 60_000;
+
 /// `ui.json`: the UI mod the client runs, and the limits it runs under (D-XWZZ4ZLC54CTEBWR).
 /// Local: a UI is the player's own, and never crosses the wire.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -55,6 +58,8 @@ pub struct UiContent {
     /// How long a script stuck in one call is waited for after its interrupt, before its thread is
     /// given up.
     pub grace_ms: u32,
+    /// How long after a join the player is told that their view distance is short.
+    pub view_notice_ms: u32,
     pub look: UiLookContent,
 }
 
@@ -269,6 +274,7 @@ impl Content for UiContent {
         between("window_frames", self.window_frames, 2, MAX_UI_WINDOW_FRAMES)?;
         within("load_budget_ms", self.load_budget_ms, MAX_UI_BUDGET_MS)?;
         within("grace_ms", self.grace_ms, MAX_UI_BUDGET_MS)?;
+        within("view_notice_ms", self.view_notice_ms, MAX_UI_NOTICE_MS)?;
         self.look.validate().map_err(|why| format!("look.{why}"))
     }
 }

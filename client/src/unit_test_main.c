@@ -20,5 +20,8 @@ int main(void)
     beam_exposure_checks();
     settle_checks();
     shader_discards_checks();
+    budget_checks();
+    sky_checks();
+    gpu_errors_checks();
     return check_summary("unit-test", "");
 }

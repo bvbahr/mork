@@ -30,6 +30,14 @@ void report_mark(const char *name, uint64_t since_ns);
 /* The wall time from the process's start to now. */
 void report_launch_mark(const char *name);
 
+/* The budget the ledger below is held to, given once, before any block is set aside: prints it. */
+void report_budget(const MorkMemoryBudget *policy);
+/* What the frozen blocks leave of the budget: the most the next one may take. */
+uint64_t report_allowance(void);
+/* Whether a block of `bytes` is within that; says on stderr that it is not. Held at each footprint, before the
+   block is made. */
+bool report_block_fits(const char *block, uint64_t bytes);
+
 /* A memory block of `bytes` the client set aside, for the core or for the UI host, is now fixed for
    its life: prints it, the sum of the blocks so fixed, and what the process holds resident. The
    client has one core and one UI host, so the sum is the process's. */

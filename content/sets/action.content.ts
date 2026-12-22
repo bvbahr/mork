@@ -5,7 +5,10 @@
 // (`ACTION`'s seats), and the viewpoints hold for differing spans, so the shots catch strikes at several phases. The
 // client draws no crowd, so the dolls are the players'.
 import { change } from '../lib/overlay.ts';
+import { narrowedView } from '../lib/view_distance.ts';
 import base from './base.content.ts';
+
+const view = narrowedView(base['client.json'].world.view_distance, { horizontal_m: 16, vertical_m: 16 });
 
 const hold = (name: string, eye: number[], ms: number) => ({
   name,
@@ -24,7 +27,7 @@ export default change(base, {
   'client.json': {
     window: { width: 1920, height: 1080 },
     visit: { centre: [-2, -5, -3] },
-    world: { actors: 0, view_distance: { horizontal_m: 16, vertical_m: 16 } },
+    world: { actors: 0, view_distance: view },
   },
   'view.json': {
     render: { width: 1920, height: 1080 },

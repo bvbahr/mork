@@ -27,6 +27,12 @@ impl ExtentContent {
         between("vertical_m", self.vertical_m, 0, WORLD_HEIGHT_METRES)
     }
 
+    /// The chunks a client seeing this far follows: the box of whole chunks around its own and the
+    /// ring it keeps around that, at least nine.
+    pub fn followed_chunks(self) -> u32 {
+        chunks_in_reach(self.horizontal_m.saturating_add(KEPT_RING_METRES), self.vertical_m)
+    }
+
     /// How many whole chunks cover the box around a chunk, that chunk included: a count for the view
     /// distance and the sim's reach, which hold whole chunks, and never for interest.
     pub(super) fn chunks(self) -> u32 {

@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use super::{Content, LocalFile, MAX_WINDOW_EDGE, WindowContent, at_least, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
-use crate::world::coords::WORLD_HEIGHT_METRES;
+use crate::world::coords::CHUNK_EDGE_METRES;
 
 /// The most viewpoints a scripted camera flies.
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
@@ -15,16 +15,15 @@ const MIN_FOV_Y_DEGREES: f32 = 20.0;
 /// The widest vertical field of view content may ask for, in degrees: past it a picture is a
 /// fisheye.
 const MAX_FOV_Y_DEGREES: f32 = 120.0;
-/// The farthest fog may reach, in metres: no view distance reaches farther, so a fog past it hides
-/// nothing.
-#[expect(clippy::cast_precision_loss, reason = "the view distance's metres are exact in an f32")]
-const MAX_FOG_METRES: f32 = WORLD_HEIGHT_METRES as f32;
 /// The nearest the camera's near plane may be, in metres: below a centimetre the depth buffer loses
 /// what lies near the fog's end.
 const MIN_NEAR_METRES: f32 = 0.01;
 /// The farthest the camera's near plane may be, in metres: past a quarter of a voxel an eye that
 /// stands against a wall sees through it.
 const MAX_NEAR_METRES: f32 = 0.125;
+/// The shortest view distance on the ground a window draws, in metres: at none the fog, which ends where the view
+/// does, would end at the camera. A chunk's edge lies past every near plane content may set.
+pub const MIN_RENDERED_VIEW_METRES: u32 = CHUNK_EDGE_METRES;
 /// How near the eye the player's own body comes in first person, in metres, at the least: over the pitch range, the
 /// gaits, and the strikes, aimed no higher than the base doll's `action.aim.up_limit_degrees`, no face of the base
 /// doll that its first-person collapse leaves drawn comes nearer (`core/tests/first_person.rs`). A view whose near
@@ -63,9 +62,9 @@ pub struct ViewContent {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FogContent {
-    /// Where the fog starts and where it hides everything, in metres from the eye.
-    pub start_m: f32,
-    pub end_m: f32,
+    /// Where the fog begins, as a share in [0, 1) of the view distance in use on the ground, at which it hides
+    /// everything, so that it shortens and lengthens with what is seen.
+    pub start: f32,
     /// The last share of the fog's depth, in (0, 1], over which its haze turns from the place's sky
     /// light to the sky's own colour where sky light reaches, so that the view's end melts into the sky
     /// wherever the sky only partly reaches, while places no sky light reaches stay dark to the end and
@@ -114,7 +113,7 @@ impl ActorLightContent {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CameraContent {
-    /// Metres from the eye to the nearest that is drawn; the farthest is the fog's end.
+    /// Metres from the eye to the nearest that is drawn; the farthest is the view distance in use, where the fog ends.
     pub near_m: f32,
     /// How long the camera takes from one viewpoint to the next.
     pub travel_ms: u32,
@@ -171,10 +170,11 @@ impl Content for ViewContent {
         within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
         between("fov_y_degrees", self.fov_y_degrees, MIN_FOV_Y_DEGREES, MAX_FOV_Y_DEGREES)?;
         let fog = self.fog;
-        if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
+        if !(0.0..1.0).contains(&fog.start) {
             return Err(format!(
-                "fog from {} m to {} m is not a range within 0..={MAX_FOG_METRES}",
-                fog.start_m, fog.end_m
+                "fog.start {} is a share outside [0, 1): the fog divides by the span between its start and its end, \
+                 the view distance in use",
+                fog.start
             ));
         }
         let share = |value: f32| value > 0.0 && value <= 1.0;
@@ -363,6 +363,11 @@ mod tests {
             ..base.clone()
         };
         assert!(sky_above(2.0).validate().is_err_and(|why| why.starts_with("actor_light.sky_above 2 ")));
+        let start = |start| ViewContent { fog: FogContent { start, ..base.fog }, ..base.clone() };
+        assert!(start(0.0).validate().is_ok());
+        assert!(start(1.0 - f32::EPSILON).validate().is_ok());
+        assert!(start(1.0).validate().is_err_and(|why| why.contains("divides by the span")));
+        assert!(start(-0.1).validate().is_err() && start(f32::NAN).validate().is_err());
         let to_sky = |to_sky| ViewContent { fog: FogContent { to_sky, ..base.fog }, ..base.clone() };
         assert!(to_sky(1.0).validate().is_ok());
         assert_eq!(to_sky(0.0).validate(), Err("fog.to_sky 0 is a share outside (0, 1]".to_owned()));

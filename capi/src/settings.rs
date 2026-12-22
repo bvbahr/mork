@@ -8,13 +8,12 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND, MorkDebugText,
-    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent,
-    UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
+    MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, MouseContent,
+    OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
-use mork_core::replica::{MorkViewDistance, MorkViewDistanceMetres};
-use mork_core::session::MorkSessionSpec;
+use mork_core::replica::MorkViewDistanceMetres;
 use mork_core::world::light::MAX_LIGHT;
 
 use crate::state::MorkDecline;
@@ -29,7 +28,7 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 /// How many entries the decline texts hold: one per decline code up to the highest, which start at
 /// 1, and the entry 0 of `MorkDecline::None`, so that a code indexes its own text. A retired code
 /// keeps its entry, empty.
-pub const MORK_DECLINE_TEXTS: usize = 10;
+pub const MORK_DECLINE_TEXTS: usize = 11;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 9;
@@ -46,6 +45,7 @@ pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
 pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
+pub const MORK_MESH_LEVELS: usize = 3;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
@@ -91,6 +91,7 @@ const _: () = {
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
+    assert!(MORK_MESH_LEVELS == mork_core::replica::MORK_MESH_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
     assert!(MORK_TRANSLATION_BYTES == mork_core::content::MORK_TRANSLATION_BYTES);
@@ -194,9 +195,9 @@ pub struct MorkSettings {
     pub net_threads: u32,
     /// Goes into `MorkConfig::worker_threads`.
     pub worker_threads: u32,
-    /// What the client asks of a session: the held volume of chunks, the spare slots, its own crowd
-    /// and the most of the server's actors it draws.
-    pub session: MorkSessionSpec,
+    /// What the client asks of a session apart from its view distance, which `mork_core_session_plan` decides
+    /// for the server joined: the spare slots, its own crowd and the most of the server's actors it draws.
+    pub tuning: MorkSessionTuning,
     /// How the players' actors follow the server: goes into `MorkConfig::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// Ticks added to every input's lead: goes into `MorkConfig::input_lead_margin_ticks`.
@@ -225,13 +226,12 @@ pub struct MorkSettings {
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
     pub visit_ticks: u32,
     pub visit_timeout_ms: u32,
-    /// The chunks a visit sees: the chunk it looks from first, in chunk coordinates, and how far
-    /// from the one it looks from. `session` is sized from that view distance, and the content
-    /// check has made sure it lies, around the first, inside the world.
+    /// The chunk a visit looks from first, in chunk coordinates, around which the content check has made sure
+    /// every view distance offered lies inside the world.
     pub visit_centre: [i32; 3],
-    pub visit_view_distance: MorkViewDistance,
-    /// The same view distance in metres, as content states it, which the client says of itself.
-    pub visit_view_distance_m: MorkViewDistanceMetres,
+    /// The view distance the player asks for, at its coarse option: `MorkConfig::view_distance_m`, the one in use
+    /// until a session opens.
+    pub view_distance_m: MorkViewDistanceMetres,
     /// What the player is told when a join is declined, indexed by the view's `decline` code.
     pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
@@ -247,6 +247,8 @@ pub struct MorkSettings {
     pub debug_text: MorkDebugText,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
+    /// What the blocks the client lends the core may add up to, which the client holds them to.
+    pub memory_budget: MorkMemoryBudget,
 }
 
 /// A tool of the devtools panel (`content::DevtoolContent`).
@@ -358,8 +360,8 @@ pub struct MorkViewSettings {
     /// time of day's (`MorkView::sky`).
     pub sun_direction: [f32; 3],
     pub max_light: u32,
-    pub fog_start_m: f32,
-    pub fog_end_m: f32,
+    /// Where the fog begins, as a share of the view distance in use (`MorkView`), at which it hides everything.
+    pub fog_start: f32,
     /// The last share of the fog's depth, over which its haze turns to the sky's own colour.
     pub fog_to_sky: f32,
     pub light_exponent: f32,
@@ -415,8 +417,7 @@ impl MorkViewSettings {
             near_m: content.camera.near_m,
             sun_direction: content.actor_light.sun_direction().expect("the content check gave the sun a direction"),
             max_light: u32::from(MAX_LIGHT),
-            fog_start_m: content.fog.start_m,
-            fog_end_m: content.fog.end_m,
+            fog_start: content.fog.start,
             fog_to_sky: content.fog.to_sky,
             light_exponent: content.light.exponent,
             light_occluded: content.light.occluded,
@@ -466,7 +467,7 @@ impl MorkSettings {
         Self {
             net_threads: content.net_threads,
             worker_threads: content.worker_threads,
-            session: content.world.session(),
+            tuning: content.world.tuning(),
             remote_easing: content.world.remote_easing,
             input_lead_margin_ticks: content.input_lead_margin_ticks,
             // A time of at least 100 ms, which an f32 holds exactly.
@@ -485,8 +486,7 @@ impl MorkSettings {
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
-            visit_view_distance: content.world.view_distance.in_chunks(),
-            visit_view_distance_m: content.world.view_distance.in_metres(),
+            view_distance_m: content.world.view_distance.default_view(),
             decline_texts,
             start_failure_texts,
             view: MorkViewSettings::from_content(view),
@@ -494,6 +494,7 @@ impl MorkSettings {
             profiling: content.profiling,
             debug_text: content.debug_text.settings(),
             content_cache_entries: content.content_cache_entries,
+            memory_budget: content.memory_budget,
         }
     }
 }
@@ -514,6 +515,8 @@ pub struct MorkUiSettings {
     pub window_frames: u32,
     pub load_budget_ns: u64,
     pub grace_ns: u64,
+    /// How long after a join the player is told that their view distance is short.
+    pub view_notice_ms: u32,
     /// The script's name in the content folder, NUL-terminated, and the length of its text.
     pub script_name: [c_char; MORK_UI_SCRIPT_NAME_BYTES],
     pub script_bytes: u32,
@@ -683,6 +686,7 @@ impl MorkUiSettings {
             window_frames: content.window_frames,
             load_budget_ns: ms(content.load_budget_ms),
             grace_ns: ms(content.grace_ms),
+            view_notice_ms: content.view_notice_ms,
             script_name,
             script_bytes: u32::try_from(source.len()).expect("the content check bounded the script"),
             look: MorkUiLook::from_content(&content.look),

@@ -25,8 +25,8 @@ use mork_core::actors::table::{ActorError, FirstPerson, MorkActorMesh, MorkActor
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
-    ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local,
-    MorkHabitusTable, SharedContent, WieldedLights,
+    ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, HeldViews,
+    Local, MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::{ActorState, Ladders, Solids};
@@ -175,16 +175,16 @@ pub struct ContentSource<'a> {
 }
 
 /// The content as read for placing: the shared content and the cache entry it came from, the
-/// client's references in it, the most its block may take, the levels an actor's mesh is drawn at
+/// client's references in it, the levels an actor's mesh is drawn at
 /// (`world.actor_lod`), how often the far ones are posed (`world.actor_pose`), and the kinds' files when an asset
 /// folder is given.
 struct ContentFiles {
     shared: SharedContent,
     origin: ContentOrigin,
     references: ClientReferences,
-    budget_bytes: usize,
     lods: Vec<ActorLodLevel>,
     pose: ActorPoseRate,
+    views: HeldViews,
     kinds: Option<Vec<KindFiles>>,
 }
 
@@ -205,9 +205,9 @@ impl ContentFiles {
             ContentFailure::declining(MorkDecline::ContentUnusable, format!("{}: {why}", content_dir.display()), why)
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
-        let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
+        let views = HeldViews::of(&client.world.view_distance);
         let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
-        Ok(Self { shared, origin, references, budget_bytes, lods, pose, kinds })
+        Ok(Self { shared, origin, references, lods, pose, views, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -221,18 +221,7 @@ impl ContentFiles {
             .as_deref()
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
-        Ok(Held { content, day, lights, rigs, origin: self.origin })
-    }
-
-    /// Fails unless a block of `bytes` is within the client's budget for it.
-    fn hold_to_budget(&self, bytes: usize) -> Result<(), ContentFailure> {
-        if bytes > self.budget_bytes {
-            return Err(ContentFailure::unusable(format!(
-                "the content takes {bytes} bytes, past the client's content_block_budget_kib of {} bytes",
-                self.budget_bytes
-            )));
-        }
-        Ok(())
+        Ok(Held { content, day, lights, rigs, origin: self.origin, views: self.views })
     }
 }
 
@@ -259,15 +248,21 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
 }
 
 /// The bytes the content block must have for the content and assets as they are now; with no
-/// asset folder, for the content without its kinds.
+/// asset folder, for the content without its kinds. Content whose block is past `allowance_bytes`,
+/// what the client's memory budget leaves it, is content this client cannot run.
 pub fn content_footprint(
     source: &ContentSource<'_>,
     assets_dir: Option<&Path>,
+    allowance_bytes: u64,
     notes: &mut CacheNotes,
 ) -> Result<usize, ContentFailure> {
     let files = ContentFiles::read(source, assets_dir, notes)?;
     let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
-    files.hold_to_budget(bytes)?;
+    if u64::try_from(bytes).expect("a usize is within a u64") > allowance_bytes {
+        return Err(ContentFailure::unusable(format!(
+            "the content takes {bytes} bytes, past the {allowance_bytes} the client's memory budget leaves it"
+        )));
+    }
     Ok(bytes)
 }
 
@@ -293,6 +288,8 @@ struct Held<'a> {
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
     origin: ContentOrigin,
+    /// The view distances the client's own content offers, which a session is planned from.
+    views: HeldViews,
 }
 
 /// The actors a session draws: the client's own crowd and the server's actors up to the client's most, laid from two
@@ -374,7 +371,6 @@ impl Actors {
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| ContentFailure::of(MorkResult::BadBlock, "the block is null or misaligned"))?;
         let held = files.place(&arena)?;
-        files.hold_to_budget(arena.used())?;
         self.content = Some(held);
         Ok(())
     }
@@ -388,6 +384,11 @@ impl Actors {
     /// The held content's record.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.content.as_ref().map(|held| held.content)
+    }
+
+    /// The view distances offered beside the held content.
+    pub fn views(&self) -> Option<&HeldViews> {
+        self.content.as_ref().map(|held| &held.views)
     }
 
     /// The held content's identity, and the cache entry it was loaded from.

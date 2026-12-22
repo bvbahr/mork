@@ -24,6 +24,8 @@ typedef struct UiWindow {
     UiHost *host;
     UiPool draw_pool;
     MorkUiLook look;
+    /* How long after a join a view distance short of the player's is told of. */
+    uint32_t view_notice_ms;
     bool imgui;
     UiViewModel model;
     /* Whether the player asked to see the known server: what their known servers say of the server

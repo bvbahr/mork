@@ -114,6 +114,8 @@ static struct {
     /* Whether the camera has been in the player's eyes, which is said once. */
     bool in_eyes;
     Camera camera;
+    /* Of the view distance the camera sees to, set as it is placed. */
+    Fog fog;
     ActorsScene actors;
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
@@ -202,8 +204,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
-        && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
-                        check_shading(CHECK_DARKEN_TERRAIN))
+        && terrain_init(&app.terrain, view, app.host.content, check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
@@ -224,11 +225,22 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     return true;
 }
 
+/* The visit's store of a session: the terrain's, at the size the session was planned. */
+static bool hold_store(void *context, const MorkSessionSpec *session, uint64_t *bytes)
+{
+    (void)context;
+    if (app.options.refuse_store) {
+        app.options.refuse_store = false;
+        return false;
+    }
+    return terrain_hold(&app.terrain, session, bytes);
+}
+
 /* Whether the session holds a table of actors this client draws: its own crowd or the server's players, which init
-   leaves of the spec only when the client has the assets to draw them. */
+   leaves of the tuning only when the client has the assets to draw them. */
 static bool draws_actors(void)
 {
-    return app.settings.session.actors != 0 || app.settings.session.remote_actors != 0;
+    return app.settings.tuning.actors != 0 || app.settings.tuning.remote_actors != 0;
 }
 
 /* The buffers sokol_imgui makes: its vertices, its indices and its staging. */
@@ -267,8 +279,8 @@ static void init(void)
     /* The content is loaded before the visit connects, with the kinds when actors are drawn: a client
        that cannot show them has none in its session. */
     app.world = world_target_supported() && terrain_supported();
-    uint32_t crowd = app.settings.session.actors;
-    uint32_t remotes = app.settings.session.remote_actors;
+    uint32_t crowd = app.settings.tuning.actors;
+    uint32_t remotes = app.settings.tuning.remote_actors;
     const char *assets_dir = nullptr;
     if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, app.world, &assets_dir)
         || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
@@ -290,8 +302,8 @@ static void init(void)
     }
     /* The session asks for what this client kept: with no assets it draws no actor, so a server announcing any
        is no reason to decline it. */
-    app.settings.session.actors = crowd;
-    app.settings.session.remote_actors = remotes;
+    app.settings.tuning.actors = crowd;
+    app.settings.tuning.remote_actors = remotes;
     uint64_t building_ns = now_ns();
     if (!open_world()) {
         app.world_failed = true;
@@ -320,8 +332,17 @@ static void init(void)
     if (app.options.hand_given) {
         walk_hand(&app.walk, app.options.hand);
     }
+    VisitDrawing drawing = { .store = hold_store };
+    if (app.world) {
+        drawing.limits = (MorkSessionLimits){
+            .client_bytes_per_page = terrain_page_bytes(),
+            .client_bytes_per_chunk = terrain_chunk_bytes(),
+            .gpu_mesh_pages = terrain_most_pages(),
+            .least_horizontal_m = MORK_MIN_RENDERED_VIEW_METRES,
+        };
+    }
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               &app.settings, true, app.options.settle, hold_content, nullptr);
+               &app.settings, true, app.options.settle, hold_content, nullptr, app.world ? &drawing : nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
        actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
     report_launch_mark("launch-to-init-end");
@@ -457,6 +478,8 @@ static void draw_crosshair(void)
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
+    /* On either route the camera takes, before its cull. */
+    app.fog = see_to(&app.settings.view, view->view_distance_m.horizontal, &app.camera);
     if (sees_from_eyes() && view->player.tick > 0) {
         if (!app.in_eyes) {
             app.in_eyes = true;
@@ -740,6 +763,7 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
+    app.terrain.light.fog = app.actors.renderer.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);

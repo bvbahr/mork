@@ -33,18 +33,18 @@ esac
 [ "$for_bundle" = no ] || [ "$variant" = linux ] \
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
-headless_sources="platform core_digest crash_log launch visit admission visit_log report camera camera_view press_hold walk dig settle headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams terrain actors_render actors_scene dig ui_window"
+headless_sources="platform budget core_digest crash_log launch visit admission visit_log report camera camera_view press_hold walk dig settle headless_main"
+window_sources="core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check carried beams terrain actors_render actors_scene dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render ui_input screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
-unit_tested_sources="display_line visit_log admission kit_keys devtools_keys figures mouse press_hold walk camera_view terrain_cull beam_exposure settle shader_discards"
+unit_tested_sources="platform budget display_line visit_log admission kit_keys devtools_keys figures mouse press_hold walk camera_view sky terrain_cull beam_exposure settle shader_discards gpu_errors"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test devtools_keys_test figures_test mouse_test press_hold_test walk_test terrain_cull_test beam_exposure_test settle_test shader_discards_test"
+unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test devtools_keys_test figures_test mouse_test press_hold_test walk_test terrain_cull_test beam_exposure_test settle_test shader_discards_test budget_test sky_test gpu_errors_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes

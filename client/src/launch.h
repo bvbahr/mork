@@ -72,6 +72,9 @@ typedef struct Options {
     uint64_t seed;
     /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
+    /* The windowed client refuses the first terrain store it is asked for, as a GPU out of memory does: the
+       scenarios see what a join does that ends for it. */
+    bool refuse_store;
     /* The client's player, driven as a player at the keys drives one, which the headless client
        tells the server every tick of the visit so that others see it: the scenarios play pitched and
        walking players with it, the windowed client's seen from its eyes (`eyes_shot_path`).

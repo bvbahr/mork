@@ -17,11 +17,11 @@ pub(super) fn check_script(script: &str, mut translated: impl FnMut(&str)) -> Re
          local function words(id: string): Text
              return translations[id] or (id :: unknown) :: Text
          end
-         local function fill(pattern: Text, value: Text | number, other: Text?): Text
+         local function fill(pattern: Text, value: Text | number, other: (Text | number)?): Text
              local parts = patterns[pattern]
              if not parts or #parts ~= (if other then 3 else 2) then return pattern end
              local line = parts[1] .. ((value :: unknown) :: string | number) .. parts[2]
-             if other then line ..= ((other :: unknown) :: string) .. parts[3] end
+             if other then line ..= ((other :: unknown) :: string | number) .. parts[3] end
              return (line :: unknown) :: Text
          end")?;
     let export = lex("local script: types.Script = {ui = ui} return script")?;

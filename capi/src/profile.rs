@@ -16,6 +16,7 @@ use mork_core::machine;
 use mork_core::replica::MorkViewDistanceMetres;
 use mork_core::workers::Pool;
 
+use crate::plan::MorkViewBound;
 use crate::timings::Timings;
 
 /// The folder of the player's folder the profiles go to.
@@ -53,13 +54,14 @@ impl MorkProfileCause {
     }
 }
 
-/// How far the run saw, as content states it in metres: the view distance and where the fog starts and
-/// ends, which tell a reader of a profile what its frames drew.
+/// How far the run saw: the view distance in use and where the fog begins, as a share of it on the ground, at which
+/// it ends; and what keeps the session's short of the player's. They tell a reader of a profile what its frames drew.
+/// The session's view distance is the one in use until the player can pick a shorter one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewDistanceAndFog {
     pub view_distance_m: MorkViewDistanceMetres,
-    pub fog_start_m: f32,
-    pub fog_end_m: f32,
+    pub fog_start: f32,
+    pub bound: MorkViewBound,
 }
 
 /// What made a profile, beside the build this core is, which it names itself.
@@ -95,11 +97,14 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
     }
     let ViewDistanceAndFog {
         view_distance_m: MorkViewDistanceMetres { horizontal, vertical, coarse_beyond },
-        fog_start_m,
-        fog_end_m,
+        fog_start,
+        bound,
     } = maker.view_distance_and_fog;
     writeln!(text, "view-distance-m {horizontal} {vertical} coarse {} {}", coarse_beyond[0], coarse_beyond[1])?;
-    writeln!(text, "fog-m {fog_start_m} {fog_end_m}")?;
+    writeln!(text, "session-view-distance-m {horizontal} {vertical} bound {}", bound.name())?;
+    #[expect(clippy::cast_precision_loss, reason = "a view distance's metres are exact in an f32")]
+    let fog_end_m = horizontal as f32;
+    writeln!(text, "fog-m {} {fog_end_m}", fog_start * fog_end_m)?;
     writeln!(text, "host {}", machine::host().unwrap_or_else(unknown))?;
     writeln!(text, "cpu-model {}", machine::cpu_model().unwrap_or_else(unknown))?;
     writeln!(text, "threads {}", machine::threads().map_or_else(unknown, |threads| threads.to_string()))?;
@@ -218,8 +223,8 @@ mod tests {
             content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
             view_distance_and_fog: ViewDistanceAndFog {
                 view_distance_m: MorkViewDistanceMetres { horizontal: 128, vertical: 48, coarse_beyond: [48, 96] },
-                fog_start_m: 80.0,
-                fog_end_m: 128.0,
+                fog_start: 0.625,
+                bound: MorkViewBound::Memory,
             },
             taken: Duration::new(1_765_000_000, 5),
         };
@@ -228,6 +233,7 @@ mod tests {
         assert_eq!(lines[0], "profile play, no measurement");
         assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
         assert!(lines.contains(&"view-distance-m 128 48 coarse 48 96"));
+        assert!(lines.contains(&"session-view-distance-m 128 48 bound memory"));
         assert!(lines.contains(&"fog-m 80 128"));
         assert!(lines.contains(&"gpu a GPU"), "a line break in the GPU's name is no line of its own");
         assert!(lines.contains(&"gpu-trail 4"));

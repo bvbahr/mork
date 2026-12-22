@@ -27,7 +27,7 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 -- when the content the game holds is not that of the world the server announced ("other-content").
 -- Before any of it, the game may not start ("not-started").
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "replaced" | "other-content" | "not-started" | "playing"
-export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors"
+export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors" | "no-view-distance-fits"
 -- Why the game did not start; each is the cause the player is told in content's own words.
 export type StartFailure = "key-unreadable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable" | "key-malformed" | "key-exposed" | "player-folder-not-private"
 -- Why the server does not let the player use a tool: it grants its mode to no player of their
@@ -49,6 +49,15 @@ export type Tool = {
 -- The devtools panel, while the player has it open: content's tools, in content's order.
 export type Devtools = {
     tools: {Tool},
+}
+
+-- What keeps the player's view distance short of what they asked for, and the view distance they
+-- have, in metres across the ground and up and down.
+export type ViewCause = "server" | "memory" | "gpu"
+export type ViewNotice = {
+    cause: ViewCause,
+    horizontal: number,
+    vertical: number,
 }
 
 export type ViewModel = {
@@ -75,6 +84,8 @@ export type ViewModel = {
     startResult: number?,
     -- The devtools panel, while the player has it open as they play; nil otherwise.
     devtools: Devtools?,
+    -- For a while after a join that sees less far than the player asked; nil otherwise.
+    viewNotice: ViewNotice?,
     revision: number,
 }
 

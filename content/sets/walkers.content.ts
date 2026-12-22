@@ -15,8 +15,10 @@
 // circle reaches 4.8 m along +x, short of the roof's edge at 34 m.
 // These numbers hold for the base set's terrain seed: a change to it moves them.
 import { change } from '../lib/overlay.ts';
+import { narrowedView } from '../lib/view_distance.ts';
 import base from './base.content.ts';
 
+const view = narrowedView(base['client.json'].world.view_distance, { horizontal_m: 24, vertical_m: 16 });
 const z = -94.75;
 // The dolls' hips over the roof, where the viewpoints look.
 const hips = -5.1;
@@ -42,7 +44,7 @@ export default change(base, {
   'client.json': {
     window: { width: 1920, height: 1080 },
     visit: { centre: [3, -1, -12] },
-    world: { actors: 0, view_distance: { horizontal_m: 24, vertical_m: 16 } },
+    world: { actors: 0, view_distance: view },
   },
   'view.json': {
     render: { width: 1920, height: 1080 },

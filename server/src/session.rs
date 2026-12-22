@@ -86,8 +86,13 @@ pub(crate) async fn serve_session(pending: Pending, active: Active, in_flight: I
 /// seat: a client that will not stay, or is still fetching, costs the server no seat, and a full
 /// server would still say why the client cannot play.
 async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Result<Joined, Failure> {
-    // The slots the server's table holds are its own, whatever a test announces of it.
-    let announcement = shared.options.announcement.with_actors(shared.options.content.capacity.actors);
+    // The slots the server's table holds and the view distance it lets clients follow are its own, whatever a test
+    // announces of it.
+    let announcement = shared
+        .options
+        .announcement
+        .with_actors(shared.options.content.capacity.actors)
+        .with_view_distance(shared.options.content.world.view_distance);
     let Ok(hello) = timeout_at(hello_by, session.receive_hello()).await else {
         (shared.options.log)(format_args!(
             "join of {} given up: no hello within content_patience_ms, {} ms",

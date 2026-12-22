@@ -29,6 +29,7 @@
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms but the
    sky's (`SkyUniforms`), laid out as it takes them. */
 typedef struct TerrainLight {
+    /* Of the view distance in use, which the window sets each frame. */
     Fog fog;
     /* The light curve, an occluded corner's share in its own slot. */
     LightCurve curve;
@@ -73,11 +74,20 @@ typedef struct TerrainRenderer {
 /* Whether the graphics backend in use is one the terrain has shaders for. */
 bool terrain_supported(void);
 
-/* Makes room on the GPU for the pages of a session of `session`, and for their cull, drawn as
-   `view` says in the colours of `content`'s blocks, and as `check` says for the light check. False,
-   after saying why on stderr, when the GPU cannot hold them or refuses. */
-bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, const MorkViewSettings *view,
-                  const MorkContent *content, LightCheckShading check);
+/* Makes what draws terrain whatever a session's size, drawn as `view` says in the colours of `content`'s
+   blocks, and as `check` says for the light check; it holds no pages yet. False, after saying why on stderr,
+   when the GPU refuses. */
+bool terrain_init(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content,
+                  LightCheckShading check);
+/* Makes room on the GPU for the pages of a session of `session`, and for their cull, in place of what was held,
+   and says in `gpu_bytes` what the GPU's takes. False, after saying why on stderr, when the GPU or the memory
+   cannot hold them, and then holds none. */
+bool terrain_hold(TerrainRenderer *renderer, const MorkSessionSpec *session, uint64_t *gpu_bytes);
+/* The most mesh pages the GPU can draw from: what one storage buffer holds. */
+uint32_t terrain_most_pages(void);
+/* What terrain_hold holds of the client's own memory for each mesh page, and for each chunk held. */
+uint32_t terrain_page_bytes(void);
+uint32_t terrain_chunk_bytes(void);
 /* Colours the world in `content`'s blocks from now on, as once the client holds a server's content. */
 void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content);
 void terrain_shutdown(TerrainRenderer *renderer);

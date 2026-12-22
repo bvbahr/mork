@@ -21,8 +21,8 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
     CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_INPUT_LEAD_TICKS, MAX_THREADS,
-    MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkHabitusTable, MorkProfiling, MorkPumpLimits,
-    MorkRemoteEasing, SharedContent, between, within,
+    MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MIN_RENDERED_VIEW_METRES, MorkHabitusTable,
+    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -45,8 +45,8 @@ use mork_core::replica::{
     MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError, Welcomed,
 };
 use mork_core::session::{
-    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_LADDERS, PAGE_QUADS,
-    RUN_QUADS, SECTOR_CHUNKS, Session,
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MAX_MESH_PAGES, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS,
+    PAGE_LADDERS, PAGE_QUADS, RUN_QUADS, SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -62,6 +62,7 @@ use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::own::{Frame, Own};
+use crate::plan::{self, MorkSessionLimits, MorkSessionPlan, MorkViewBound, Unplanned};
 use crate::profile::{self, MorkProfileCause, Profiles, ViewDistanceAndFog};
 use crate::remotes::Easing;
 use crate::settings::MorkText;
@@ -138,11 +139,12 @@ pub struct MorkConfig {
     pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
-    /// The view distance in metres, and where the fog starts and ends, which a profile says the run
-    /// had; from `MorkSettings::visit_view_distance_m` and `MorkViewSettings`.
+    /// The player's view distance in metres, the one in use until a session opens with its plan's; from
+    /// `MorkSettings::view_distance_m`.
     pub view_distance_m: MorkViewDistanceMetres,
-    pub fog_start_m: f32,
-    pub fog_end_m: f32,
+    /// Where the fog begins, as a share of the view distance in use, which a profile says the run had;
+    /// from `MorkViewSettings::fog_start`.
+    pub fog_start: f32,
     /// The pixels of the render target a check run judges each frame of
     /// (`mork_core_check_light`), whose storage init lays in the process block; 0 for a client that
     /// runs no check.
@@ -200,6 +202,11 @@ pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
+/// The shortest view distance on the ground a client that draws the world asks a plan for
+/// (`MorkSessionLimits::least_horizontal_m`).
+pub const MORK_MIN_RENDERED_VIEW_METRES: u32 = 8;
+/// The most mesh pages a session holds.
+pub const MORK_MAX_MESH_PAGES: u32 = 1 << 18;
 /// The facings a player's `yaw` tells apart: a whole turn.
 pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
@@ -229,6 +236,8 @@ const _: () = {
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
     assert!(MORK_WORLD_HEIGHT_METRES == WORLD_HEIGHT_METRES);
+    assert!(MORK_MIN_RENDERED_VIEW_METRES == MIN_RENDERED_VIEW_METRES);
+    assert!(MORK_MAX_MESH_PAGES == MAX_MESH_PAGES);
 };
 
 /// The chunks along each edge of a sector, the cube of chunks the live pages are grouped in
@@ -276,6 +285,7 @@ pub struct MorkTerrain {
 /// What the core needs of a block the client lends it: the process block, a session block or a
 /// content block.
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkFootprint {
     pub bytes: usize,
     pub alignment: usize,
@@ -309,7 +319,7 @@ pub enum MorkResult {
     WrongThread = 9,
     /// The client does not hold that chunk.
     NotHeld = 10,
-    /// The held volume or the block has no room for what was asked.
+    /// The held volume or the block has no room for what was asked, or no view distance offered fits.
     NoRoom = 11,
     /// The handle's actor is gone, or the handle never named one.
     StaleHandle = 12,
@@ -378,6 +388,7 @@ pub enum MorkDecline {
     ContentUnusable = 7,
     ContentMismatch = 8,
     TooManyActors = 9,
+    NoViewDistanceFits = 10,
 }
 
 impl MorkDecline {
@@ -390,6 +401,7 @@ impl MorkDecline {
             Decline::ContentUnusable => Self::ContentUnusable,
             Decline::ContentMismatch => Self::ContentMismatch,
             Decline::TooManyActors => Self::TooManyActors,
+            Decline::NoViewDistanceFits => Self::NoViewDistanceFits,
         }
     }
 
@@ -742,6 +754,11 @@ pub struct MorkView {
     /// Whether the core holds the block of a session; the client may reuse a block only when
     /// this is `Absent`.
     pub session: MorkSessionState,
+    /// The view distance in use: the player's before a session opens (`MorkConfig::view_distance_m`), then the
+    /// session's (`mork_core_session_begin`), kept until the next one opens, as what was last drawn is.
+    pub view_distance_m: MorkViewDistanceMetres,
+    /// What kept the session's view distance under the player's; `Nothing` before a session.
+    pub view_bound: MorkViewBound,
     pub world: MorkWorldStats,
     /// The replica's settle epoch, which every change to what a frame draws moves: a check run judges
     /// a frame drawn from a settled view at its epoch (`mork_core_check_light`). 0 while no session's
@@ -822,6 +839,10 @@ pub struct CoreApi {
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
+    /// The last plan for the announced server and the held content, which `begin_planned` sizes its session by.
+    planned: Option<MorkSessionPlan>,
+    /// Why the last plan found nothing that fits, which `decline_join_for_view_distance` tells the server.
+    unfit: Option<MorkDeclineDetail>,
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
@@ -1031,7 +1052,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             replica: None,
             runtime: Some(runtime),
             link: Some(link.clone()),
-            view: MorkView::idle(0),
+            view: MorkView { view_distance_m: config.view_distance_m, ..MorkView::idle(0) },
+            planned: None,
+            unfit: None,
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             own: Own::default(),
@@ -1053,8 +1076,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
             view_distance_and_fog: ViewDistanceAndFog {
                 view_distance_m: config.view_distance_m,
-                fog_start_m: config.fog_start_m,
-                fog_end_m: config.fog_end_m,
+                fog_start: config.fog_start,
+                bound: MorkViewBound::Nothing,
             },
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
@@ -1151,6 +1174,52 @@ impl CoreApi {
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
+    /// The session for the announced server that fits `limits`: its view distance, from what the held content offers,
+    /// and its spec, kept for `begin_planned`. `BadState` without content, or before a server has announced itself;
+    /// `OtherContent` for content other than it announced, before any limit is tried. What bound a plan that found
+    /// nothing is kept for `decline_join_for_view_distance`.
+    #[expect(clippy::result_large_err, reason = "`plan::plan`'s own result")]
+    pub fn session_plan(
+        &mut self,
+        tuning: &MorkSessionTuning,
+        limits: &MorkSessionLimits,
+    ) -> Result<MorkSessionPlan, Unplanned> {
+        let views = self.actors.views().ok_or(Unplanned::Call(MorkResult::BadState))?;
+        if !matches!(self.view.state, MorkConnState::AwaitingContent | MorkConnState::Connected) {
+            return Err(Unplanned::Call(MorkResult::BadState));
+        }
+        let announcement = &self.view.announcement;
+        if self.content().is_none_or(|held| held.identity != announcement.content) {
+            return Err(Unplanned::Call(MorkResult::OtherContent));
+        }
+        let planned = plan::plan(views, tuning, announcement.view_distance(), limits, |spec| {
+            self.session_footprint(spec, announcement).map(|footprint| footprint.bytes)
+        });
+        self.planned = planned.as_ref().ok().copied();
+        self.unfit = match &planned {
+            Err(Unplanned::NothingFits(why)) => Some(*why),
+            _ => None,
+        };
+        planned
+    }
+
+    /// Starts the session of the last plan in `block`, which shows its view distance as the one in use. `BadState`
+    /// without a plan, and as `begin_session` answers.
+    ///
+    /// # Safety
+    /// As `begin_session`'s.
+    pub unsafe fn begin_planned(&mut self, block: *mut u8, len: usize) -> MorkResult {
+        let Some(plan) = self.planned else {
+            return MorkResult::BadState;
+        };
+        // SAFETY: from the caller.
+        let begun = unsafe { self.begin_session(block, len, &plan.spec) };
+        if begun == MorkResult::Ok {
+            (self.view.view_distance_m, self.view.view_bound) = (plan.view, plan.bound);
+        }
+        begun
+    }
+
     /// Where the told set starts in a session block, and the block's bytes: past the world and the actors' table,
     /// to the end.
     fn session_layout(
@@ -1204,16 +1273,17 @@ impl CoreApi {
 
     /// What the content block must be like for the content `identity` in the content cache, with
     /// the client's own files in `content_dir`, and the unpacked assets in `assets_dir`, if given,
-    /// as they are now.
+    /// as they are now, held to `allowance_bytes`.
     pub fn content_footprint(
         &mut self,
         identity: MorkContentIdentity,
         content_dir: &Path,
         assets_dir: Option<&Path>,
+        allowance_bytes: u64,
         notes: &mut CacheNotes,
     ) -> Result<MorkFootprint, ContentFailure> {
         let measured = Self::content_source(self.cache.as_ref(), self.server, identity, content_dir)
-            .and_then(|source| actors::content_footprint(&source, assets_dir, notes));
+            .and_then(|source| actors::content_footprint(&source, assets_dir, allowance_bytes, notes));
         let bytes = self.keep_detail(measured)?;
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
@@ -1249,6 +1319,7 @@ impl CoreApi {
             return MorkResult::BadState;
         }
         self.actors.release_content();
+        (self.planned, self.unfit) = (None, None);
         MorkResult::Ok
     }
 
@@ -1739,6 +1810,7 @@ impl CoreApi {
         self.start_view(MorkConnState::Connecting);
         self.walk_report.reset();
         self.server = None;
+        (self.planned, self.unfit) = (None, None);
         MorkResult::Ok
     }
 
@@ -1786,6 +1858,19 @@ impl CoreApi {
         self.enter_state(MorkConnState::Closing);
         self.view.held_content_matches = 0;
         MorkResult::Ok
+    }
+
+    /// Answers `AwaitingContent` after a plan that found no view distance that fits: declines the join for
+    /// `NoViewDistanceFits`, telling the server what bound it. A `BadArgument` when the last plan found none such.
+    pub fn decline_join_for_view_distance(&mut self) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::AwaitingContent {
+            return MorkResult::BadState;
+        }
+        let Some(why) = self.unfit else {
+            return MorkResult::BadArgument;
+        };
+        self.kept_detail = why;
+        self.decline_join(Some(Decline::NoViewDistanceFits))
     }
 
     /// Answers `AwaitingContent` for a server announcing more actor slots than the `most` this client draws: declines
@@ -1955,8 +2040,12 @@ impl CoreApi {
     /// `gpu_trail` frames late.
     pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
         let content = self.actors.held().map(|(identity, _)| identity);
-        let maker =
-            profile::Maker { cause, gpu, gpu_trail, content, view_distance_and_fog: self.view_distance_and_fog, taken };
+        let view_distance_and_fog = ViewDistanceAndFog {
+            view_distance_m: self.view.view_distance_m,
+            bound: self.view.view_bound,
+            ..self.view_distance_and_fog
+        };
+        let maker = profile::Maker { cause, gpu, gpu_trail, content, view_distance_and_fog, taken };
         profile::text(&maker, self.timings, self.pool)
     }
 
@@ -2059,7 +2148,8 @@ impl CoreApi {
 
     /// Shows `state` with nothing of the session before: its server, decline, key and clock.
     fn start_view(&mut self, state: MorkConnState) {
-        self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
+        let (view_distance_m, view_bound) = (self.view.view_distance_m, self.view.view_bound);
+        self.view = MorkView { state, view_distance_m, view_bound, ..MorkView::idle(self.view.pumps) };
         self.clock = Clock::default();
         self.forget_actors();
         self.walking.end_session();
@@ -2180,7 +2270,8 @@ impl CoreApi {
             Event::AwaitingContent | Event::Trust(Verdict::Asked) if self.view.state == MorkConnState::Closing => {}
             Event::AwaitingContent => {
                 self.view.announcement = self.shared.announced();
-                self.server = self.shared.server();
+                // A plan is of the server announced, so a new announcement leaves none.
+                (self.server, self.planned, self.unfit) = (self.shared.server(), None, None);
                 self.enter_state(MorkConnState::AwaitingContent);
             }
             Event::Declined(reason) => {
@@ -2388,6 +2479,8 @@ impl MorkView {
             decline_detail: MorkDeclineDetail::NONE,
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
+            view_distance_m: MorkViewDistanceMetres::default(),
+            view_bound: MorkViewBound::Nothing,
             world: MorkWorldStats::default(),
             settle_epoch: 0,
             settled: 0,
@@ -2401,10 +2494,12 @@ impl MorkView {
 #[cfg(test)]
 mod tests {
     use mork_core::actors::arena::OwnedBlock;
+    use mork_core::content::{ExtentContent, HeldViews, ViewDistanceContent};
     use mork_core::protocol::{Departure, ExactBody, ToldFlags};
     use mork_core::world::voxel::Voxel;
 
     use super::*;
+    use crate::plan::MorkViewBound;
 
     /// The actor slots of the server the tests hear.
     const SLOTS: u32 = 64;
@@ -2567,9 +2662,8 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.in_metres(),
-            fog_start_m: 0.0,
-            fog_end_m: 0.0,
+            view_distance_m: client.world.view_distance.default_view(),
+            fog_start: 0.0,
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
@@ -2583,7 +2677,8 @@ mod tests {
         let api = unsafe { CoreApi::of(core) };
         let mut notes = CacheNotes::default();
         let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
-        let content_fp = api.content_footprint(identity, &content_dir, None, &mut notes).expect("content footprint");
+        let content_fp =
+            api.content_footprint(identity, &content_dir, None, u64::MAX, &mut notes).expect("content footprint");
         let (content_mem, content_layout) = alloc(&content_fp);
         // SAFETY: `content_mem` outlives the core, which is shut down before `dealloc`.
         unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, None, &mut notes) }
@@ -2705,9 +2800,8 @@ mod tests {
                 pump: client.pump,
                 profiling: client.profiling,
                 content_cache_entries: client.content_cache_entries,
-                view_distance_m: client.world.view_distance.in_metres(),
-                fog_start_m: 0.0,
-                fog_end_m: 0.0,
+                view_distance_m: client.world.view_distance.default_view(),
+                fog_start: 0.0,
                 check_pixels: 0,
                 check_light_exponent: 0.0,
                 trust_key: null(),
@@ -2721,8 +2815,9 @@ mod tests {
 
             let mut notes = CacheNotes::default();
             let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
-            let content_fp =
-                api.content_footprint(identity, &content_dir, Some(&assets_dir), &mut notes).expect("content fp");
+            let content_fp = api
+                .content_footprint(identity, &content_dir, Some(&assets_dir), u64::MAX, &mut notes)
+                .expect("content fp");
             let (content_mem, content_layout) = alloc(&content_fp);
             // SAFETY: `content_mem` outlives the core, which is shut down in `Drop`.
             unsafe {
@@ -2982,6 +3077,116 @@ mod tests {
                 .map(|id| mork_core::world::block::MorkBlockId::try_from(id).expect("block id fits"))
                 .find(|&id| table.solid(id) && table.placeable(id))
                 .expect("placeable solid block")
+        }
+    }
+
+    /// The plan is of what the held content offers, for the view distance the server announces, its block sized as
+    /// `session_footprint` sizes it, the actors' share with it.
+    #[test]
+    fn a_session_is_planned_from_the_held_content_for_the_announced_server() {
+        use mork_core::content::{ClientContent, Local};
+
+        let mut fx = StateFixture::start(4);
+        let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client");
+        let tuning = client.world.tuning();
+        let offered = HeldViews::of(&client.world.view_distance);
+        let limits = MorkSessionLimits {
+            allowance_bytes: u64::MAX,
+            client_bytes_per_page: 0,
+            client_bytes_per_chunk: 0,
+            gpu_mesh_pages: u32::MAX,
+            least_horizontal_m: 8,
+        };
+        let short = ExtentContent { horizontal_m: 16, vertical_m: 16 };
+        let announcement = MorkAnnouncement::of_this_build(&fx.shared).with_actors(SLOTS);
+        // Between the two, and no offer of the content's: what the server's view clamps an offer to.
+        let middle = ExtentContent {
+            horizontal_m: offered.player.horizontal_m.midpoint(short.horizontal_m),
+            vertical_m: offered.player.vertical_m.midpoint(short.vertical_m),
+        };
+        assert!(short.horizontal_m < middle.horizontal_m && middle.horizontal_m < offered.player.horizontal_m);
+        for (server, seen, bound) in [
+            (offered.player, offered.player, MorkViewBound::Nothing),
+            (middle, middle, MorkViewBound::Server),
+            (short, short, MorkViewBound::Server),
+        ] {
+            let api = fx.api();
+            api.view.state = MorkConnState::AwaitingContent;
+            api.view.announcement = announcement.with_view_distance(server);
+            let plan = api.session_plan(&tuning, &limits).expect("fits");
+            assert_eq!(plan.spec, tuning.session(&ViewDistanceContent::at(seen, offered.finest_coarse)));
+            assert_eq!(plan.view, ViewDistanceContent::at(seen, offered.player_coarse));
+            let sized = api.session_footprint(&plan.spec, &api.view.announcement).expect("valid session spec");
+            let bare = MorkSessionSpec { actors: 0, remote_actors: 0, ..plan.spec };
+            let bare = api.session_footprint(&bare, &api.view.announcement).expect("valid session spec");
+            assert_eq!(
+                (plan.footprint.bytes, plan.actors_bytes, plan.bound),
+                (sized.bytes, sized.bytes - bare.bytes, bound)
+            );
+            assert!(plan.actors_bytes > 0, "the content's actors have a share of the block");
+        }
+
+        // A server announcing other content than the held is told before any limit is tried: a GPU of one page
+        // would else find that nothing fits, and leave a decline of the view distance for a join that fails on
+        // its content.
+        let api = fx.api();
+        let mut other = announcement.with_view_distance(offered.player);
+        other.content.full ^= 1;
+        api.view.announcement = other;
+        let tight = MorkSessionLimits { gpu_mesh_pages: 1, ..limits };
+        assert_eq!(api.session_plan(&tuning, &tight).err(), Some(Unplanned::Call(MorkResult::OtherContent)));
+        assert_eq!(api.decline_join_for_view_distance(), MorkResult::BadArgument);
+    }
+
+    /// The actor table takes room after the world for the crowd and for the server's actors, by the slots the server
+    /// announces up to the most the client draws, whose two bounds together stay under what any table holds.
+    #[test]
+    fn a_session_s_actor_table_is_sized_by_the_crowd_and_the_announced_slots_within_their_bound() {
+        use mork_core::content::MAX_DRAWN_ACTORS;
+
+        let mut fx = StateFixture::start(4);
+        let announcement = MorkAnnouncement::of_this_build(&fx.shared);
+        let spec = MorkSessionSpec {
+            resident_chunks: 4,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let api = fx.api();
+        let sized = |spec: &MorkSessionSpec, announcement: &MorkAnnouncement| {
+            api.session_footprint(spec, announcement).map(|footprint| footprint.bytes)
+        };
+        let bytes = |spec: &MorkSessionSpec, announcement: &MorkAnnouncement| sized(spec, announcement).expect("fits");
+        let (few, many) = (announcement.with_actors(2), announcement.with_actors(4));
+        let remotes = MorkSessionSpec { remote_actors: 4, ..spec };
+        let crowded = MorkSessionSpec { actors: 2, ..spec };
+        assert!(bytes(&crowded, &few) > bytes(&spec, &few), "the table takes room after the world");
+        assert!(bytes(&remotes, &few) > bytes(&spec, &few), "the server's actors need a table with no crowd");
+        assert!(bytes(&remotes, &few) < bytes(&remotes, &many), "the table follows an announcement under the most");
+        assert!(bytes(&remotes, &many) > bytes(&MorkSessionSpec { remote_actors: 3, ..spec }, &many));
+        let both = MorkSessionSpec { remote_actors: 4, ..crowded };
+        assert!(bytes(&both, &many) > bytes(&remotes, &many));
+        assert!(bytes(&both, &many) > bytes(&crowded, &many));
+        for refused in [
+            MorkSessionSpec { actors: MAX_DRAWN_ACTORS + 1, ..spec },
+            MorkSessionSpec { remote_actors: MAX_DRAWN_ACTORS + 1, ..spec },
+            MorkSessionSpec { actors: MAX_DRAWN_ACTORS, remote_actors: 1, ..spec },
+            MorkSessionSpec { actors: u32::MAX, remote_actors: u32::MAX, ..spec },
+        ] {
+            assert_eq!(sized(&refused, &many), Err(MorkResult::BadArgument), "{refused:?}");
+        }
+        let mut retuned = announcement;
+        retuned.content.full ^= 1;
+        for spec in [&crowded, &spec] {
+            assert_eq!(
+                sized(spec, &retuned),
+                Err(MorkResult::OtherContent),
+                "the content block lives for one content identity, with actors or without"
+            );
         }
     }
 
@@ -3872,9 +4077,8 @@ mod tests {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.in_metres(),
-            fog_start_m: 0.0,
-            fog_end_m: 0.0,
+            view_distance_m: client.world.view_distance.default_view(),
+            fog_start: 0.0,
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
@@ -3895,7 +4099,8 @@ mod tests {
         };
         let mut notes = CacheNotes::default();
         let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
-        let content_fp = api.content_footprint(identity, &content_dir, None, &mut notes).expect("content footprint");
+        let content_fp =
+            api.content_footprint(identity, &content_dir, None, u64::MAX, &mut notes).expect("content footprint");
         let (content_mem, content_layout) = alloc(&content_fp);
         // SAFETY: `content_mem` outlives the core, which is shut down before `dealloc`.
         unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, None, &mut notes) }

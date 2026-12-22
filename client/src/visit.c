@@ -30,6 +30,9 @@ static void begin(Visit *visit)
     visit->content_unheld = false;
     visit->content_decline = MorkDecline_None;
     visit->actors_past_most = false;
+    visit->planned = false;
+    visit->view_unfit = false;
+    visit->leaving_seat = false;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
@@ -37,14 +40,16 @@ static void begin(Visit *visit)
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context)
+                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context,
+                const VisitDrawing *drawing)
 {
     memset(visit, 0, sizeof *visit);
     visit->core = core;
     visit->address = address;
     visit->ticks_wanted = ticks_wanted;
     visit->settings = settings;
-    visit->spec = settings->session;
+    visit->drawing = drawing != nullptr ? *drawing
+                                        : (VisitDrawing){ .limits.gpu_mesh_pages = UINT32_MAX };
     visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
     visit->settle = settle;
@@ -119,26 +124,63 @@ static void declined(Visit *visit, const MorkView *view)
     }
     visit->decline = view->decline;
     visit_log_declined(&visit->log, visit->decline_texts[view->decline].chars, &view->decline_detail);
-    fail(visit, visit->client_declined ? "the client declined the server's content" : "the server declined the join");
+    fail(visit, visit->client_declined ? "the client declined the join" : "the server declined the join");
+}
+
+/* Says the decline `said` of the content stage, unless the core's full queue refused it, which is said again. */
+static void client_declines(Visit *visit, MorkResult said)
+{
+    if (said == MorkResult_QueueFull) {
+        return;
+    }
+    if (said != MorkResult_Ok) {
+        fail(visit, "the core gave an error for the decline");
+    } else {
+        visit->client_declined = true;
+    }
+}
+
+/* Plans the session for the server joined, within what the budget leaves and the client can draw. False, after
+   failing the visit, on an error. */
+static bool plan_session(Visit *visit)
+{
+    MorkSessionLimits limits = visit->drawing.limits;
+    limits.allowance_bytes = report_allowance();
+    MorkResult planned = mork_core_session_plan(visit->core, &visit->settings->tuning, &limits, &visit->plan);
+    if (planned == MorkResult_OtherContent) {
+        visit->cause = VISIT_CAUSE_OTHER_CONTENT;
+        fail(visit, "the content held is not the content the server announced");
+        return false;
+    }
+    if (planned == MorkResult_NoRoom) {
+        visit_log_show(&visit->log, "no view distance the content offers fits this server and this computer");
+        visit->view_unfit = true;
+    } else if (planned != MorkResult_Ok) {
+        fail(visit, "the core gave an error for the session's plan");
+        return false;
+    } else {
+        visit->planned = true;
+    }
+    return true;
 }
 
 /* The join's content stage: the server's content is held, as the client's own or as this server
-   sent it, and the client asks for a seat; else the client has its content loaded in its place and
-   asks then, or declines the join for the reason the load gives. A client that draws the server's actors
-   declines a server announcing more slots than it draws, before it holds anything, so that no actor the
-   server tells of is left undrawn. An answer the core's full queue refuses stays at the stage, said again
-   at the next step; the content is loaded once. */
+   sent it, or the client has its content loaded in its place, or declines the join for the reason the load
+   gives. It then plans its session and asks for a seat, or declines for a view distance none of which fits. A
+   client that draws the server's actors declines a server announcing more slots than it draws, before it holds
+   anything, so that no actor the server tells of is left undrawn. An answer the core's full queue refuses stays
+   at the stage, said again at the next step; the content is loaded once. */
 static void content_stage(Visit *visit, const MorkView *view)
 {
     if (!visit->content_staged) {
         visit->content_staged = true;
         log_server(visit, &view->announcement);
-        Admission admission = admission_for_stage(view->announcement.actors, visit->spec.remote_actors,
+        Admission admission = admission_for_stage(view->announcement.actors, visit->settings->tuning.remote_actors,
                                                   view->held_content_matches != 0);
         if (admission == ADMISSION_REFUSE_ACTORS) {
             visit_log_show(&visit->log, "the server announces %" PRIu32 " actor slots, more than the %" PRIu32
                                         " this client draws",
-                           view->announcement.actors, visit->spec.remote_actors);
+                           view->announcement.actors, visit->settings->tuning.remote_actors);
             visit->actors_past_most = true;
         } else if (admission == ADMISSION_HOLD_CONTENT) {
             char why[MORK_CACHE_WHY_BYTES] = "";
@@ -155,15 +197,7 @@ static void content_stage(Visit *visit, const MorkView *view)
         }
     }
     if (visit->actors_past_most) {
-        MorkResult said = mork_core_decline_join_for_actors(visit->core, visit->spec.remote_actors);
-        if (said == MorkResult_QueueFull) {
-            return;
-        }
-        if (said != MorkResult_Ok) {
-            fail(visit, "the core gave an error for the decline");
-        } else {
-            visit->client_declined = true;
-        }
+        client_declines(visit, mork_core_decline_join_for_actors(visit->core, visit->settings->tuning.remote_actors));
         return;
     }
     if (visit->content_unheld) {
@@ -179,6 +213,13 @@ static void content_stage(Visit *visit, const MorkView *view)
         } else {
             visit->client_declined = true;
         }
+        return;
+    }
+    if (!visit->planned && !visit->view_unfit && !plan_session(visit)) {
+        return;
+    }
+    if (visit->view_unfit) {
+        client_declines(visit, mork_core_decline_join_for_view_distance(visit->core));
         return;
     }
     MorkResult asked = mork_core_join(visit->core);
@@ -281,8 +322,7 @@ static void forget_step(Visit *visit, const MorkView *view)
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->settings->visit_view_distance)
-        != MorkResult_Ok) {
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->plan.view_chunks) != MorkResult_Ok) {
         fail(visit, "the core gave an error for the view distance");
         return false;
     }
@@ -298,62 +338,79 @@ void visit_look_from(Visit *visit, const int32_t chunk[3])
 }
 
 /* Says what the frozen session block holds for the drawn actors: nothing is said of a session that draws none. */
-static void report_actors_table(const Visit *visit, const MorkAnnouncement *announcement)
+static void report_actors_table(const Visit *visit)
 {
     MorkActorsView actors = {};
-    if (mork_core_actors_view(visit->core, &actors) != MorkResult_Ok) {
-        return;
-    }
-    MorkSessionSpec bare = visit->spec;
-    bare.actors = 0;
-    bare.remote_actors = 0;
-    MorkFootprint without = {};
-    if (mork_core_session_footprint(visit->core, &bare, announcement, &without) == MorkResult_Ok) {
-        report_actors_frozen(actors.capacity, visit->session_bytes - without.bytes);
+    if (mork_core_actors_view(visit->core, &actors) == MorkResult_Ok) {
+        report_actors_frozen(actors.capacity, visit->plan.actors_bytes);
     }
 }
 
-/* Gives the core a block for the session, and looks from the visit's centre. False, after
-   failing the visit, on any error; a block given stays the visit's to free. */
-static bool open_session(Visit *visit, const MorkView *view)
+/* Gives the server its seat back, unless the core's full queue refuses: a connection already ending or ended
+   holds none. */
+static void leave_seat(Visit *visit)
 {
-    /* The world is the one the server announced, which the client has already judged its own. */
-    const MorkAnnouncement *announcement = &view->announcement;
-    MorkFootprint footprint = {};
-    MorkResult sized = mork_core_session_footprint(visit->core, &visit->spec, announcement, &footprint);
-    if (sized == MorkResult_OtherContent) {
-        visit->cause = VISIT_CAUSE_OTHER_CONTENT;
-        fail(visit, "the content held is not the content the server announced");
+    visit->leaving_seat = mork_core_disconnect(visit->core) == MorkResult_QueueFull;
+}
+
+/* Fails the visit for memory the session cannot have, which may be free on a retry. The seat is given up at
+   once: the player may leave the screen up, and nothing else would end the connection. */
+static void no_memory(Visit *visit, const char *reason)
+{
+    visit->joined = false;
+    fail(visit, reason);
+    leave_seat(visit);
+}
+
+/* Makes the client's own store of the planned session, gives the core a block for it, and looks from the
+   visit's centre. False, after failing the visit, on any error; a block given stays the visit's to free. */
+static bool open_session(Visit *visit)
+{
+    const MorkSessionPlan *plan = &visit->plan;
+    uint64_t store_bytes = 0;
+    if (visit->drawing.store != nullptr && !visit->drawing.store(visit->drawing.context, &plan->spec, &store_bytes)) {
+        no_memory(visit, "no room on the GPU for the terrain");
         return false;
     }
-    if (sized != MorkResult_Ok) {
-        fail(visit, "the core gave an error for the session's spec");
-        return false;
-    }
-    visit->session_block = block_alloc(footprint.bytes, footprint.alignment);
+    visit->session_block = block_alloc(plan->footprint.bytes, plan->footprint.alignment);
     if (visit->session_block == nullptr) {
-        fail(visit, "no memory for the session's block");
+        no_memory(visit, "no memory for the session's block");
         return false;
     }
-    if (mork_core_session_begin(visit->core, visit->session_block, footprint.bytes, &visit->spec) != MorkResult_Ok) {
+    if (mork_core_session_begin(visit->core, visit->session_block, plan->footprint.bytes) != MorkResult_Ok) {
         block_free(visit->session_block);
         visit->session_block = nullptr;
         fail(visit, "the core gave an error for the session");
         return false;
     }
-    visit->session_bytes = footprint.bytes;
+    visit->session_bytes = plan->footprint.bytes;
+    visit->opened_ms = now_ms();
     report_block_frozen("session", visit->session_bytes);
-    report_actors_table(visit, announcement);
-    MorkViewDistance seen = visit->settings->visit_view_distance;
-    MorkViewDistanceMetres metres = visit->settings->visit_view_distance_m;
-    const MorkViewSettings *fog = &visit->settings->view;
+    report_actors_table(visit);
+    MorkViewDistance seen = plan->view_chunks;
+    MorkViewDistanceMetres metres = plan->view;
+    float fog_end_m = (float)metres.horizontal;
     visit_log_show(&visit->log,
-                   "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
-                   " up and down: %" PRIu32 " m each way and %" PRIu32 " m up and down, coarser from %" PRIu32
-                   " m and %" PRIu32 " m, fog from %g m to %g m",
-                   visit->session_bytes, seen.horizontal, seen.vertical, metres.horizontal, metres.vertical,
-                   metres.coarse_beyond[0], metres.coarse_beyond[1], (double)fog->fog_start_m,
-                   (double)fog->fog_end_m);
+                   "holding a session of %" PRIu64 " bytes and a store of %" PRIu64 " bytes on the GPU, seeing %" PRIu32
+                   " chunks each way and %" PRIu32 " up and down: %" PRIu32 " m each way and %" PRIu32
+                   " m up and down, coarser from %" PRIu32 " m and %" PRIu32 " m, fog from %g m to %g m",
+                   visit->session_bytes, store_bytes, seen.horizontal, seen.vertical, metres.horizontal,
+                   metres.vertical, metres.coarse_beyond[0], metres.coarse_beyond[1],
+                   (double)(visit->settings->view.fog_start * fog_end_m), (double)fog_end_m);
+    static const char *const KEPT_SHORT_BY[] = {
+        [MorkViewBound_Nothing] = "nothing",
+        [MorkViewBound_Server] = "the server",
+        [MorkViewBound_Memory] = "memory",
+        [MorkViewBound_Gpu] = "the GPU",
+    };
+    MorkViewDistanceMetres asked = visit->settings->view_distance_m;
+    const MorkView *view = mork_core_view(visit->core);
+    MorkViewDistanceMetres in_use = view != nullptr ? view->view_distance_m : metres;
+    visit_log_show(&visit->log,
+                   "view distance in use %" PRIu32 " m by %" PRIu32 " m, the session's %" PRIu32 " m by %" PRIu32
+                   " m, the player's %" PRIu32 " m by %" PRIu32 " m, kept short by %s",
+                   in_use.horizontal, in_use.vertical, metres.horizontal, metres.vertical, asked.horizontal,
+                   asked.vertical, KEPT_SHORT_BY[plan->bound]);
     return look(visit);
 }
 
@@ -482,7 +539,7 @@ void visit_step(Visit *visit)
             } else if (view->server_tick_hz > 0) {
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
             }
-            if (open_session(visit, view)) {
+            if (open_session(visit)) {
                 visit->stage = VISIT_LISTEN;
             }
         } else if (view->state == MorkConnState_AwaitingContent) {
@@ -526,6 +583,9 @@ void visit_step(Visit *visit)
         forget_step(visit, view);
         break;
     case VISIT_DONE:
+        if (visit->leaving_seat) {
+            leave_seat(visit);
+        }
         break;
     }
 }
