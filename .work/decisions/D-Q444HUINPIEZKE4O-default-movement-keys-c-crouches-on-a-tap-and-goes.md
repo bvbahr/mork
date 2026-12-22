@@ -21,4 +21,4 @@ The owner's defaults: C crouches on a tap and goes prone on a press held; Shift 
 The owner's call (2026-12-13). Shift for sprint is what players' hands expect, so it cannot also be flight's descend. Lowering the body on foot and sinking in flight are the same intent, so one key serves both by mode. Tap against hold puts crouch and prone on one key without a third.
 
 ## Consequences
-C becomes a key the client holds, so content can no longer bind it elsewhere. Crouch and prone need tap-against-hold timing on C, which no held key has today. Shift is free until sprint takes it.
+C becomes a key the client holds, so content can no longer bind it elsewhere. Crouch and prone take the press and hold that F's ladder binds use (D-OEGZ4WQCFBBA256A). Shift is free until sprint takes it.

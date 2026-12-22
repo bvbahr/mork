@@ -138,7 +138,8 @@ workspace opts out only of a lint whose findings are noise everywhere, and says 
 
 ## Pinned assets
 
-The art comes from a skelly-assets release, named by content and pinned by `assets/skelly-release.json`
+mork is to build its own models in this repository (D-CY5FH4CY3BX7P2ZV). What it still takes from
+outside, today a skelly-assets release, is named by content and pinned by `assets/skelly-release.json`
 so that a moved tag, a changed download or a content edit that outruns the pin is an error, not a
 surprise in play; a moved tag is caught by `fetch --remote`, which CI runs. Downloads are cached by
 digest (`tools/assets`), so a hit needs no network and one release never overwrites another's files.

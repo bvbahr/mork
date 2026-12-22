@@ -43,7 +43,8 @@ On the impaired server the owner found looking and walking good, "other than the
 - Reads: capi/src/remotes.rs `show_own`, core/src/predict.rs, client/src/carried.c, client/src/beams.c, D-TKTNTXRXZDPJEZTA (how a hand choice travels).
 
 ## Next
-DESIGN.md answers its first review and waits for the check of those fixes. Then parts 1 to 3 of its order of work may start; part 4, and part 5 after it, wait for the owner's answer on a light put away.
+- Parts 1 and 2 of DESIGN.md's order of work are built on `task/own-beam-code`. Their code review comes next, then `glow-beam-own`, `frame-walk` and `frame-beam` on the reference machine against main.
+- Merging them, and starting part 3, wait for the owner's answer on the review sheet `own-light/own-light.ask.json` on the project's dert shelf.
 
 ## Evidence
 - The delay, by a throwaway probe on the impaired link's settings, 2026-12-22: the table in DESIGN.md. The probe is not kept; the scenario phase in the design replaces it.

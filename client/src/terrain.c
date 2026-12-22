@@ -32,6 +32,7 @@ constexpr size_t HEADER_BYTES = TERRAIN_HEADER_INTS * sizeof(int32_t);
    corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
    stage runs (L-GD2FKL5WRNUN7H5R). */
 constexpr int QUAD_VERTICES = 4;
+static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel by its parity across chunks");
 
 /* The header's constants, spelled into the shaders' source. */
 #define GLSL_TEXT(x) #x
@@ -57,6 +58,8 @@ static const char *const TERRAIN_VS =
     "#ifdef LADDERS\n"
     /* A ladder's face's bit (core/src/world/mesh.rs) that says its rungs lie along z, not x. */
     "const uint RUNGS_ALONG_Z_BIT = 1u << 27u;\n"
+    /* And those that say a ladder adjoins it across, on either side. */
+    "const uint JOINED_BITS = 3u << 28u;\n"
     /* How far a ladder's panel is drawn off its wall, in voxels: a ladder's rails stand off a wall, and
        the panel and the wall's face never meet at one depth. */
     "const float PANEL_GAP = 1.0 / 16.0;\n"
@@ -73,7 +76,7 @@ static const char *const TERRAIN_VS =
        no varying more (L-Q3SNOLQFDSZW5XB5). */
     "out vec3 v_seen;\n"
     /* The block, above it the steps coarser than every voxel the quad was meshed at, and above those
-       a ladder's RUNGS_ALONG_Z, so that no varying is added. */
+       a ladder's RUNGS_ALONG_Z and joined sides, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
     "void main() {\n"
@@ -118,7 +121,9 @@ static const char *const TERRAIN_VS =
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
     "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
     "#ifdef LADDERS\n"
-    "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
+    "  v_block |= (shape & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) >> 3;\n"
+    /* The parity of the voxel's coordinate across the ladder, x's bits of corner 0 or z's. */
+    "  v_block |= (shape >> ((shape & RUNGS_ALONG_Z_BIT) != 0u ? 10u : 0u) & 1u) << 27u;\n"
     "#endif\n"
     "  v_face = face;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
@@ -172,18 +177,28 @@ static const char *const TERRAIN_FS_HEAD =
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(
         MORK_CHUNK_EDGE_VOXELS) ");\n"
     "#ifdef LADDERS\n"
-    /* A ladder's bit of `v_block`. */
+    /* A ladder's bits of `v_block`. */
     "const uint RUNGS_ALONG_Z = 1u << 24u;\n"
+    "const uint JOINED_LOW = 1u << 25u;\n"
+    "const uint JOINED_HIGH = 1u << 26u;\n"
+    "const uint ODD_ACROSS = 1u << 27u;\n"
     /* Whether the point `p`, in voxels, of a ladder's face `face` whose `v_block` is `block` is cut
        away: a ladder's face is drawn only where its rails and rungs are. The rails run along the climb
-       near each voxel's two sides across the ladder, and two rungs a voxel cross between them. A run's
-       top climbs toward its wall, as the climber goes over it. */
+       near each voxel's sides across the ladder, and two rungs a voxel cross between them. A side that
+       another ladder adjoins has no rail, and the rungs reach the voxel's edge there, so that ladders
+       side by side are one. A run's top climbs toward its wall, as the climber goes over it. */
     "bool cut(vec3 p, uint block, uint face) {\n"
     "  uint across = (block & RUNGS_ALONG_Z) != 0u ? 2u : 0u;\n"
     "  uint climb = 3u - (face >> 1) - across;\n"
-    "  float from_middle = abs(fract(p[across]) - 0.5);\n"
-    "  bool rail = from_middle > 0.32 && from_middle < 0.44;\n"
-    "  bool rung = from_middle < 0.44 && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;\n"
+    /* The point's offset from the middle of the face's own voxel, right a little past either edge,
+       where `fract` would take it for the next voxel's: the voxel's parity says which it is. `p` is
+       counted from the eye's chunk, so a chunk's edge is an even number of voxels. */
+    "  float parity = (block & ODD_ACROSS) != 0u ? 1.0 : 0.0;\n"
+    "  float off_middle = mod(p[across] - parity + 0.5, 2.0) - 1.0;\n"
+    "  bool joined = (block & (off_middle < 0.0 ? JOINED_LOW : JOINED_HIGH)) != 0u;\n"
+    "  float from_middle = abs(off_middle);\n"
+    "  bool rail = !joined && from_middle > 0.32 && from_middle < 0.44;\n"
+    "  bool rung = (joined || from_middle < 0.44) && abs(fract(p[climb] * 2.0) - 0.5) < 0.1;\n"
     "  return !rail && !rung;\n"
     "}\n"
     "#endif\n"

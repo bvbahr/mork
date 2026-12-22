@@ -20,7 +20,7 @@ In:
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
 - A declarative, pure content and mod pipeline (TypeScript compiled to JSON, + CEL); Luau for UI, the base game's and player-installed mods' (D-KLDRXVXUNT5YLWRL).
-- Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
+- A look of its own toward Valheim's feel, with models built by a pipeline in this repository (D-CY5FH4CY3BX7P2ZV). Until those replace them, models come from [skelly-assets](https://github.com/roobie/skelly-assets) as placeholders, through a pinned, verified release; audio comes from it still.
 
 Out:
 - Porting skelly's TypeScript, its browser plumbing, or its lockstep plan.
@@ -30,7 +30,8 @@ Out:
 
 Milestone order: founding-spikes → shared-world → horde → survival-loop → moddable. The content pipeline
 starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
-vehicles runs beside them from 2026-12-15, opened and started by the owner, with eased terrain first.
+vehicles runs beside them from 2026-12-15, opened and started by the owner, with eased terrain first, and
+own-art from 2026-12-21, the owner's change of look, which stands on that terrain.
 
 ## Context & constraints
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
@@ -702,3 +703,6 @@ vehicles runs beside them from 2026-12-15, opened and started by the owner, with
 - 2026-12-19 drive: U-XWPI4BZZ2RW5YX6D merged 14a0893c, CI 50449030111, gate: run 50447744761 of the branch, tree 316d6deea181 (review-fix 70:1, not counted)
 - 2026-12-21 drive: U-LZHY3XPDOIIBDX5V merged c65ec1eb, CI 50909795800 (review-fix 67:3, not counted)
 - 2026-12-21 drive: U-DW43XUPA5L7QEK56 merged d6086c04, CI 50917354730, gate: run 50914566002 of the branch, tree 528226c4ff66; merge 1 of 3 since the review at 3cb68e2d
+- 2026-12-22 drive: U-BTURGSXWJRYRVKJY merged 175a1966, CI 50922505770; merge 2 of 3 since the review at 3cb68e2d
+- 2026-12-22 drive: U-XWPI4BZZ2RW5YX6D merged 41299d9e, CI 50925190532; merge 3 of 3 since the review at 3cb68e2d
+- 2026-12-22 review 71 (3cb68e2d..41299d9e): 3 findings (0 high, 0 medium, 3 low) and 1 inherited nit, so the review ends; report review-overarching-2026-12-22.md on the shelf, with the named suite 3 of 3 passed and main's CI times of 41299d9e (1829 tests, +1, 338.2 test-seconds against 309.4, unmeasured). Its counted suite run is void before its start, as the measuring host's governor is performance and not powersave, so this range has no judged suite time. Lows, all in records: the project's scope, PILLARS.md, the avatar decision and the airborne-clips item still named skelly-assets as the look's source (fixed here); the press-and-hold decision's ref named the measurement camera's hold (fixed here); slice/tiers left out R128's tick gate and misstated L512 and the column tops (to the unit's writer). Ladder: rung 3 done, rung 4 next with the tick's attribution first; widen is eligible as depth; the count restarts here, merge 0 of 3 since the review at 41299d9e

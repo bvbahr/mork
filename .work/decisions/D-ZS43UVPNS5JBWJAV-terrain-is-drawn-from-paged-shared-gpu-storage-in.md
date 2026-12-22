@@ -5,6 +5,7 @@ date: 2026-12-04
 read_if:
   - you change how chunks are meshed, uploaded or drawn
   - you add a shadow-casting light or a render pass
+  - you change the terrain shader, or add a block with holes in its faces
 refs:
   - client/src/terrain.c#terrain_init
   - client/src/terrain.c#terrain_cull
@@ -18,11 +19,13 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 
 ## Decision
 - Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call (of each, the runs that may face the eye, D-ZNEPML7YU2PGJMU4).
+- Faces with holes cut in them, today the ladders', have pages of their own, drawn in a second call by a second pipeline of the same shader. The first can never discard a fragment, checked on the assembled shader when the client starts.
 - Vertices are relative to the camera's chunk, so precision holds far from the origin (D-NSOU4ADVCOQXUYOB).
 - Every beam is occluded by a per-pixel walk through its box of opaque voxels in the one terrain draw, with no shadow pass; carried point lights do not cast shadows, until a measured need.
 
 ## Why
 - Draw calls and buffer binds cost CPU on every driver, and the old GPUs we must run on are the ones that pay most; paging keeps uploads small and the draw count flat however many chunks load.
+- A shader that may discard keeps the GPU from writing depth before it shades, for every fragment it draws. With the ladders in the one draw all terrain cost 11 to 16 % more at p99 on the reference machine, no ladder in sight. It was found only after it was in: a change to the terrain shader is measured there (`gpu-terrain`) before it merges.
 - Camera-relative positions keep f32 exact in a horizontally unbounded world.
 - A shadow pass costs a second draw of the visible world (1.1 ms on the reference machine, measured for the whole view). The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Ordinary scenes and the own beam stay held to the terrain share; the many-beam `frame-beams` round carries the owner's scoped exception in D-CBCY4M2MH23FPM7A (`tools/harness/trials.json`).
 

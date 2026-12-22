@@ -120,11 +120,10 @@ Each part is a commit that builds and passes.
 
 1. **Replica**: the call, its merging and its three tests.
 2. **Look and place**: `own_light.rs`, the pump's order, the borrow docs, their tests. The beam now follows the view.
-3. **Kit**: the spawn kit in the held content.
-4. **Hand**: the choice, its end and the learned slots. *Waits for the owner's answer.*
-5. **Scenario**, and the docs that call the own light the server's (`core/src/replica/beams.rs`, `LitActor`, `light_told`). *After 4.*
+3. **Kit and hand**: the spawn kit in the held content, the choice, its end and the learned slots. *Waits for the owner's answer*, the kit too, as nothing else reads it.
+4. **Scenario**, and the docs that call the own light the server's (`core/src/replica/beams.rs`, `LitActor`, `light_told`). *After 3.*
 
-Parts 1 to 3 are the same under the first two answers; parts 2 and 3 merge only once one of them is given. `task/ramp-modes` also changes `capi/src/state.rs` and `core/src/replica.rs`, in chunk and test code away from these functions; whichever merges second rebases. Nothing under `core/src/predict` or in `core/src/protocol.rs` changes.
+Parts 1 and 2 are the same under the first two answers, and merge only once one of them is given. `task/ramp-modes` also changes `capi/src/state.rs` and `core/src/replica.rs`, in chunk and test code away from these functions; whichever merges second rebases. Nothing under `core/src/predict` or in `core/src/protocol.rs` changes.
 
 ## Alternatives considered
 - **Turn the look alone, in the C client**: leaves the switch as slow as it is, and the never-darker check would judge a beam that was not drawn.
@@ -132,6 +131,6 @@ Parts 1 to 3 are the same under the first two answers; parts 2 and 3 merge only 
 - **Tell the kit on the wire**: right once a kit can change in play; until then learned slots cost no protocol.
 
 ## Risks & open questions
-- **The owner's question above.** If the light stays as today, parts 2 to 5 fall.
+- **The owner's question above.** If the light stays as today, this change falls whole.
 - **Walking, the beam's eye waits for its box** at each new voxel, as today. The probe saw about two frames; that is no guarantee, as a job can wait for chunks, column tops or room in the queue.
 - **On a step up, the eye is lowered smoothly and the beam's eye is not**, as today.

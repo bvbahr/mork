@@ -9,6 +9,8 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/look-study
@@ -54,9 +56,9 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The planner role studies the look on branch task/look-study (never merged) and drafts DESIGN.md and the owner's sheet; the reviewer reads both before the owner sees the sheet.
+Hold: the look sheet on the shelf, look-study/look-study.ask.json: which look, distant ground, models, relief
+
+astra's review is closed, all ten findings (look-study/review.md beside the sheet), and its own picks are the sheet's first options. The prototype stays on branch task/look-study, never merged. On the answers: the slices of milestone/own-art are cut from DESIGN.md, the UAL trial with one moving zombie first if that route is chosen.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -68,3 +70,10 @@ The planner role studies the look on branch task/look-study (never merged) and d
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the look mork builds, its parts and their order, once the owner has answered the sheet `look-study`
+- [ ] decision: mork's models are built from source to glTF and drawn rigid; a moving, layered zombie_1 on UAL's skeleton decides whether its rig and clips replace skelly's. D-L5Z3CAXLHO5IQNRE and D-BRIC4XEFD4VCJ7SO's fixtures stand until it has
+- [ ] learning: in UAL1's free file only the pelvis is moved by any of the 43 clips, every other joint only turns, so its clips fit the core's pose form (one root, a rotation per bone) with nothing lost
+- [ ] learning: the look as prototyped takes 14.3 to 14.5 ms p99 of the frame's 14 at the measured view with no crowd; at the median the sky is 1.2 ms of it, a full-size tone pass 0.9 and the bloom 1.3, together more than all it adds to terrain
+- [ ] learning: a frame run that draws no actor exits 1 for the missing `timing gpu-actors` line, though its shots are whole
+- [ ] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
+- [ ] backlog: a player in the sun's shade looks half hidden and is seen as in the open; the sim's light knows no sun
