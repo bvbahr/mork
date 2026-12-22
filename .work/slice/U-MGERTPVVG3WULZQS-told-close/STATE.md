@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-The world scenario with the change and without it on rob1 (r256 at most 500 kbit/s, `world.tick` compared), then step 5: both halves stay, D-PLHL4VJV6T22U665 is amended with both bullets and D-RCY6ZJRXVPRCO5TQ corrected, main merged in, CI, merge. Tell the owner the shares reached, and ask whether 32 m is the right "near".
+Both halves stay and the decisions are amended on the branch. Next: main into the branch, CI, the counted merge (3 of 3 since review 75: suite-named and the overarching review follow). 32 m as the near for players is on the owner's sheet (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf); it merges at 32 m unless they say otherwise, and stays open for the answer. Then harvest and close; the fight and its tap go at the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -47,6 +47,7 @@ The world scenario with the change and without it on rob1 (r256 at most 500 kbit
 | players | 14.59 % (3.69) | 22.50 % (8.97) | 42.92 % (7.90) |
 | both | 2.37 % (0.53): 2.21, 2.71, 2.18 | 22.90 % (7.22) | 40.24 % (2.07) |
 Players first costs the close pursuers nothing measurable (-0.52 and -0.10 points). In window 3, "both" sent 1161 bytes a client a tick with 1.55 repeated words, its busiest connection at 279 kbit/s; "players" 1110 bytes and 267 kbit/s. The other player is still misplaced in about a quarter of frames, as DESIGN foresaw.
+- World scenario on the reference machine at 79583cd1, with the change and with both halves off, one run each (stored 20261222T163657Z and the next): r256.busiest 415 against 380 kbit/s, limit 500; hunt128.busiest 342 against 308. world.tick is over its 8 ms in both, run.tick.cpu.p99 14.8 against 15.2 ms, hunt128 12.7 against 14.1, r128.concentrated 12.4 against 11.6, so the breach is main's own and the change adds none that one run each can show. Every other budget holds. Missed ticks 0.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
