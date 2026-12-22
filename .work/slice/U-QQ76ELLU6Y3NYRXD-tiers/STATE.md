@@ -31,7 +31,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Steps 3 and 4 are finished as they stand. Before 3b and 5 are begun: the relief answer, or hunts on calm ground beside today's that show what of them it would still need.
+The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Steps 3 and 4 are finished as they stand. The hunts on calm ground (Evidence) show that both 3b and 5 are needed however steep it is made, so neither waits for that answer. 3b is being built on task/tiers-followers-code, from task/tiers-lookup, and the two merge together; its round selects the fixtures again first (PLAN.md, 3).
 
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
@@ -132,6 +132,16 @@ Against today's code no pair is worse in any of the four measures. Step 3 alone,
 **By a module test of the prototypes**, whose log was not kept: a field over columns built as it asks equals the field over whole graphs. Step 5 proves it again in the product.
 
 **Not known:** the burst, L512 and 504 close with the last cuts at 4,000 units; which stage leads a pursuit edited in every tick; the price of a reduced turn that clears a whole body; R256's downlink.
+**Calm ground beside today's** (2026-12-22, look-study's `gentle()` switch, which lowers the relief and removes overhangs but keeps caves and buildings; step 1's code and step 3's, 92e60f42; 48 worlds each, a mean and twice its error, ticks of 1,000):
+
+| With step 3 | Today's ground | Calm |
+|---|---|---|
+| Without a heading, cold and routed | 709 ± 11, 655 ± 19 | 678 ± 11, 621 ± 15 |
+| Lasting pursuits, cold and routed | 150 ± 22, 147 ± 23 | 68 ± 9, 46 ± 8 |
+| Not hunted, cold and routed | 20 ± 7, 36 ± 12 | 7 ± 4, 6 ± 4 |
+
+Relief is much of the long spells and little of the rest: the first cold heading still comes at tick 901 of 1,000 (905), and graphs still take 98 % of the units. Step 3's one open measure closes on calm ground (+3.2 ± 3.7 against +10.0 ± 7.9), which is no judgement of it on the ground there is. The two grounds took different seeds.
+
 **Step 6, a mob steps where its own step's ground is held** (task/tiers-held-step): astra's code review asked for one fix round over three findings, and its verification closed them and found nothing new. On the reference machine (6ef24704, 20261222T074711Z-scenario-world) the horde is raised in full, none waits for its ground or goes unwanted, and as many hunt as before: 31.39 of 32, 119.60 of 128 and 116.51 of 120, against 30.91 to 31.23, 119.97 to 123.72 and 113.41 to 116.10 in the runs before it. The same budgets break as on main. A first run (527351cd, 20261222T063624Z-scenario-world) had 109.98 of 128: the wider rule let the scenario place hunters two chunks above the players, past their 12 m sight, so a concentrated hunter now stands at most a chunk from some player's own.
 
 ## Harvest
