@@ -92,6 +92,13 @@ impl BodyClass {
         u32::from(self.costs.walk.max(self.costs.diagonal)) + u32::from(self.costs.rise.max(self.costs.drop))
     }
 
+    /// Prototype: the least it can cost to get a column further along one axis, and along both, whatever the content
+    /// asks for a step: two diagonal ones can be cheaper than two straight ones, and two straight than a diagonal.
+    pub(crate) fn least_apart(&self) -> [u32; 2] {
+        let (walk, diagonal) = (u32::from(self.costs.walk), u32::from(self.costs.diagonal));
+        [walk.min(diagonal), diagonal.min(2 * walk)]
+    }
+
     /// Whether every step costs something: a field's cost must strictly grow along a route, or a pursuer
     /// following it downhill has no end.
     pub(crate) fn costs_are_positive(&self) -> bool {

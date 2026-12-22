@@ -134,6 +134,33 @@ struct Kept {
     marks: Vec<Mark>,
     marked_ticks: u64,
     followed_ticks: u64,
+    /// The marks of followers a stopped field gave no way, and headings an unbuilt column took.
+    misses: Vec<Mark>,
+    past_unbuilt: u64,
+    /// The hunters who came to have gone longer than they remember with no heading and their player out of reach: those
+    /// a whole field of their goal then reaches, those none does, those with no goal; and of the first, those with a slot.
+    long: [usize; 3],
+    long_with_a_slot: usize,
+    /// Hunter ticks not hunted, by `IDLE_FOR`, and how often a target was given up with the ticks on a route since it
+    /// was last sensed and the metres come since.
+    idle_for: [u64; 4],
+    given_up: Vec<(u32, f64)>,
+}
+
+/// Prototype: why a hunter does not hunt, by what it did before.
+const IDLE_FOR: [&str; 4] =
+    ["ground not held, had a heading", "ground not held, had none", "gave up, on a route", "gave up, on none"];
+
+/// Prototype: what a hunter did since it last sensed its target.
+#[derive(Clone, Copy, Default)]
+struct Since {
+    held: bool,
+    from: MorkPosition,
+    ticks: u32,
+    headed: u32,
+    /// Its last heading as it was last stepped, and the reason it does not hunt now.
+    had_heading: bool,
+    why: usize,
 }
 
 impl Kept {
@@ -505,7 +532,9 @@ fn hunt(seed: u64) -> Result<World, String> {
     let stones = asked("P_EDIT").map(|_| ways(&arena, &places, &middles));
     let (mut set, mut turn) = ([None; SITES], [0; SITES]);
     let mut stale = vec![0u64; HUNTERS];
+    let mut since = vec![Since::default(); HUNTERS];
     for tick in 1..=HUNT_TICKS {
+        let mut over = Vec::new();
         for &hunter in &hunters {
             stood[usize::from(hunter.id)] = arena.sim.actors.get(hunter).expect("hunter").state.position;
         }
@@ -608,6 +637,33 @@ fn hunt(seed: u64) -> Result<World, String> {
                 spell[n] = 0;
             } else {
                 spell[n] += 1;
+                if spell[n] == REMEMBERS + 1 {
+                    over.push((usize::from(hunter.id), before));
+                }
+            }
+            let since = &mut since[n];
+            match target {
+                _ if !stepped => {
+                    since.why = usize::from(!since.had_heading);
+                    kept.idle_for[since.why] += 1;
+                }
+                Some(target) => {
+                    if target.ticks_unseen == 0 || !since.held {
+                        *since = Since { held: true, from: before, ..Since::default() };
+                    }
+                    since.ticks += 1;
+                    since.headed += u32::from(headed);
+                    since.had_heading = headed;
+                }
+                None => {
+                    if since.held {
+                        let [x, _, z] = since.from.to(&before);
+                        kept.given_up.push((since.headed, f64::from(x.hypot(z))));
+                        since.why = 2 + usize::from(since.headed * 2 < since.ticks);
+                        (since.held, since.had_heading) = (false, false);
+                    }
+                    kept.idle_for[since.why.max(2)] += 1;
+                }
             }
             if tick <= SIGHT_WITHIN_TICKS {
                 fit[n] = fit[n] || sought(&arena, hunter);
@@ -620,6 +676,12 @@ fn hunt(seed: u64) -> Result<World, String> {
                 None if *wait > 0 && hunting => *wait += 1,
                 _ if *wait > 0 => kept.stale.push(std::mem::take(wait)),
                 _ => {}
+            }
+        }
+        if !over.is_empty() {
+            for (way, &(id, _)) in routes.have_a_way(&mut whole, &arena.sim.residency, &over).iter().zip(&over) {
+                kept.long[way.map_or(2, |way| usize::from(!way))] += 1;
+                kept.long_with_a_slot += usize::from(*way == Some(true) && routes.route_of(id).is_some());
             }
         }
         kept.goals.push(routes.goals_alive());
@@ -686,6 +748,8 @@ fn hunt(seed: u64) -> Result<World, String> {
         );
         kept.marked_ticks += trace.marked_ticks;
         kept.followed_ticks += trace.followed_ticks;
+        kept.misses.extend(&trace.misses);
+        kept.past_unbuilt += trace.past_unbuilt;
     }
     Ok(World {
         seed,
@@ -733,9 +797,76 @@ fn print_kept(worlds: &[World]) {
             .map(|share| format!("{share:.2}"))
             .collect::<Vec<_>>()
     );
-    let long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).count() as u64);
-    let in_long = sum(&|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).sum::<u64>());
-    println!("kept spells over {REMEMBERS}: {long}, {:.3} of the hunted ticks", in_long as f64 / hunted);
+    // A lasting pursuit: what hunters go without a heading and their player out of reach in one go, past what they
+    // remember.
+    let in_long = |kept: &Kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).sum::<u64>();
+    let long = |at: usize| kept.iter().map(|kept| kept.long[at]).sum::<usize>();
+    println!(
+        "kept spells over {REMEMBERS}: {}, {:.3} of the hunted ticks; hunters who came to one {} with a way ({} of them with a slot), {} without, {} with no goal",
+        kept.iter().map(|kept| kept.spells.iter().filter(|&&spell| spell > REMEMBERS).count()).sum::<usize>(),
+        sum(&in_long) as f64 / hunted,
+        long(0),
+        kept.iter().map(|kept| kept.long_with_a_slot).sum::<usize>(),
+        long(1),
+        long(2),
+    );
+    let mut lasting: Vec<(f64, u64)> =
+        worlds.iter().map(|world| (in_long(&world.kept) as f64 / HUNTERS as f64, world.seed)).collect();
+    for (ticks, seed) in &lasting {
+        println!("each lasting seed={seed} {ticks:.4}");
+    }
+    for world in worlds {
+        println!("each long_with_a_way seed={} {}", world.seed, world.kept.long[0]);
+    }
+    lasting.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!(
+        "kept lasting: {:.1} ticks a hunter in spells over {REMEMBERS}; the worst worlds {}",
+        lasting.iter().map(|(ticks, _)| ticks).sum::<f64>() / worlds.len() as f64,
+        lasting.iter().take(3).map(|(ticks, seed)| format!("{seed}: {ticks:.0}")).collect::<Vec<_>>().join(", "),
+    );
+    let all_hunters = (worlds.len() * HUNTERS) as f64;
+    let on_a_route: Vec<f64> =
+        kept.iter().flat_map(|kept| kept.given_up.iter()).filter(|one| one.0 >= 75).map(|one| one.1).collect();
+    println!(
+        "kept not hunted, ticks a hunter: {}; given up {} times, {} of them after 75 ticks or more on a route, by then {:.1} m from where they last sensed it on average",
+        IDLE_FOR
+            .iter()
+            .enumerate()
+            .map(|(at, why)| format!("{why} {:.1}", sum(&|kept| kept.idle_for[at]) as f64 / all_hunters))
+            .collect::<Vec<_>>()
+            .join(", "),
+        kept.iter().map(|kept| kept.given_up.len()).sum::<usize>(),
+        on_a_route.len(),
+        on_a_route.iter().sum::<f64>() / on_a_route.len().max(1) as f64,
+    );
+    for (at, name) in ["idle_not_held_headed", "idle_not_held", "idle_gave_up_routed", "idle_gave_up"].iter().enumerate()
+    {
+        for world in worlds {
+            println!("each {name} seed={} {:.4}", world.seed, world.kept.idle_for[at] as f64 / HUNTERS as f64);
+        }
+    }
+    let mut misses: Vec<(u64, Unmarked)> =
+        kept.iter().flat_map(|kept| kept.misses.iter().map(|mark| (mark.ended - mark.since, mark.end))).collect();
+    misses.sort_by_key(|miss| miss.0);
+    if !misses.is_empty() {
+        let ended = |end: Unmarked, over: u64| misses.iter().filter(|miss| miss.1 == end && miss.0 > over).count();
+        println!(
+            "kept slots marked by one with no way {}: median {} p90 {} p99 {} most {}; replaced {} evicted {} unfollowed {} open {}; over {REMEMBERS}: replaced {} evicted {} unfollowed {} open {}",
+            misses.len(),
+            misses[misses.len() / 2].0,
+            misses[misses.len() * 9 / 10].0,
+            misses[misses.len() * 99 / 100].0,
+            misses[misses.len() - 1].0,
+            ended(Unmarked::Replaced, 0),
+            ended(Unmarked::Evicted, 0),
+            ended(Unmarked::Unfollowed, 0),
+            ended(Unmarked::Open, 0),
+            ended(Unmarked::Replaced, REMEMBERS),
+            ended(Unmarked::Evicted, REMEMBERS),
+            ended(Unmarked::Unfollowed, REMEMBERS),
+            ended(Unmarked::Open, REMEMBERS),
+        );
+    }
     let mut without: Vec<u32> = kept.iter().flat_map(|kept| kept.without.iter().copied()).collect();
     without.sort_unstable();
     let at = |share: usize| without.get(without.len() * share / 1000).copied().unwrap_or(0);
@@ -758,7 +889,7 @@ fn print_kept(worlds: &[World]) {
     for (at, why) in LOST.iter().enumerate() {
         print!(" {why} {:.3}", sum(&|kept| kept.lost[at]) as f64 / headings);
     }
-    println!();
+    println!("; for an unbuilt column where one past it had a way {:.5}", sum(&|kept| kept.past_unbuilt) as f64 / headings);
     let builds: Vec<&Built> = kept.iter().flat_map(|kept| kept.builds.iter()).collect();
     let all = |of: &dyn Fn(&Built) -> u64| builds.iter().map(|&built| of(built)).sum::<u64>();
     let mend = sum(&|kept| kept.mend_units);
@@ -937,9 +1068,13 @@ fn print_kept(worlds: &[World]) {
     }
     let late = |at: usize| kept.iter().map(|kept| kept.late[at]).sum::<usize>();
     let hunters = worlds.len() * HUNTERS;
+    // Of those with a heading or a way by then, those with a heading.
     let served: Vec<f64> = kept
         .iter()
-        .map(|kept| (HUNTERS - kept.late.iter().sum::<usize>()) as f64 / (HUNTERS - kept.late[1]) as f64)
+        .map(|kept| {
+            let headed = HUNTERS - kept.late.iter().sum::<usize>();
+            headed as f64 / (headed + kept.late[0]) as f64
+        })
         .collect();
     for (world, served) in worlds.iter().zip(&served) {
         println!(

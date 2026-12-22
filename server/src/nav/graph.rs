@@ -20,6 +20,7 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use super::class::{BodyClass, Lattice};
+use super::price::{Part, timed};
 use super::proto::SWITCHES;
 use super::{COLUMNS, DIRECTIONS, EDGE_I, ROUNDED, STRAIGHT};
 
@@ -213,14 +214,14 @@ impl GraphPool {
             if now.scanned {
                 let cell = &mut self.cells[base + usize::from(now.cell)];
                 let direction = usize::from(now.direction);
-                if let Some(to) = transition(&collider, &class, column, *cell, direction) {
+                if let Some(to) = timed(Part::Edge, || transition(&collider, &class, column, *cell, direction)) {
                     cell.mask |= 1 << direction;
                     cell.to[direction] = to;
                 }
                 now.direction += 1;
             } else {
                 let found = &mut self.cells[base..base + self.levels];
-                self.counts[at] = scan(&collider, &class, column, found);
+                self.counts[at] = timed(Part::Scan, || scan(&collider, &class, column, found));
                 now.scanned = true;
             }
         }

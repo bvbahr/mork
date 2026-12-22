@@ -123,7 +123,12 @@ impl NavSizing {
             // At most `cells` edges on a route, so under 2^32 of them at under 2^17: it fits a u64, and
             // a cost past a u32 is refused.
             let longest = u64::try_from(cells).map_err(|_| SizingError::TooLarge)? * u64::from(body.max_edge_cost());
-            if longest >= u64::from(u32::MAX) {
+            // What a cell's key adds to its cost, from one corner of the box to the other, and the steps a build goes
+            // on for past its farthest follower with the look after them.
+            let across = u64::try_from(sides[0].max(sides[2]) * EDGE).map_err(|_| SizingError::TooLarge)?;
+            let apart = across * u64::from(body.least_apart()[1]);
+            let past = u64::from(super::routes::STEPS_PAST + 1) * u64::from(body.costs.walk);
+            if longest + apart + past >= u64::from(u32::MAX) {
                 return Err(SizingError::Costs { class });
             }
             let one = ClassSizing {

@@ -666,9 +666,11 @@ impl Sim {
             let (tick, lateness) = clock.begin(started);
             #[cfg(test)]
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::nav::price::begin(tick);
             let cpu_started = thread_cpu::used();
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
+            crate::nav::price::end(busy_cpu);
             let finished = saves.finished();
             if !saves.in_time(finished) {
                 healthy = false;
@@ -747,14 +749,17 @@ impl Sim {
         let (actors, mobs) = (&self.actors, &self.mobs);
         let cpu_started = thread_cpu::used();
         self.laps.skip();
-        navigation.find_goals(&self.residency, tick, |id| {
-            let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
-            let target = mobs.get(handle)?.target?;
-            let at = actor.state.position;
-            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
+        let residency = &self.residency;
+        crate::nav::price::timed(crate::nav::price::Part::Goals, || {
+            navigation.find_goals(residency, tick, |id| {
+                let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
+                let target = mobs.get(handle)?.target?;
+                let at = actor.state.position;
+                Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
+            });
         });
         self.laps.lap(Stage::Goals);
-        navigation.build(&self.residency);
+        crate::nav::price::timed_builds(|| navigation.build(residency));
         self.laps.lap(Stage::Builds);
         shared.stats.record_nav_cpu(thread_cpu::since(cpu_started));
     }

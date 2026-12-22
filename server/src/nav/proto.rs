@@ -1,7 +1,9 @@
 //! Throwaway: the switches a prototype run is asked for by its environment, and what it keeps of the builds.
 #![allow(clippy::all, clippy::pedantic, clippy::disallowed_methods, dead_code, reason = "a prototype, never merged")]
 
+use std::ops::Deref;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::field::CellRef;
 
@@ -44,6 +46,8 @@ pub(crate) struct Switches {
     pub toward: bool,
     /// Regions that cost nothing: nobody a whole field does not reach is looked for, and no goal of only such is built.
     pub regions: bool,
+    /// A slot marked for longer than a hunter remembers is built before any goal, and for all its followers.
+    pub owed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +70,52 @@ fn number(name: &str) -> Option<u32> {
     asked(name).map(|value| value.parse().expect("a number"))
 }
 
-pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
+/// What a run goes by: what its environment asks for, or the pair a scenario took.
+pub(crate) struct Chosen;
+
+pub(crate) static SWITCHES: Chosen = Chosen;
+
+impl Deref for Chosen {
+    type Target = Switches;
+
+    fn deref(&self) -> &Switches {
+        DESIGNS.get(TAKEN.load(Ordering::Relaxed)).unwrap_or_else(|| &ASKED)
+    }
+}
+
+/// `GRAPH_UNIT` and `nav_work_per_tick`, as `take_pair` numbers them.
+pub const PAIRS: [(u32, u32); 5] = [(16, 4_000), (16, 6_000), (16, 8_000), (16, 12_000), (64, 12_000)];
+
+static DESIGNS: [Switches; PAIRS.len()] =
+    [design(PAIRS[0]), design(PAIRS[1]), design(PAIRS[2]), design(PAIRS[3]), design(PAIRS[4])];
+static TAKEN: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// The chosen design at one pair.
+const fn design((graph_unit, budget): (u32, u32)) -> Switches {
+    Switches {
+        columns: true,
+        layers: true,
+        stop: Stop::Spare,
+        graph_unit,
+        budget: Some(budget),
+        fields: None,
+        asked: false,
+        early: true,
+        order: Order::Waited,
+        carry: false,
+        toward: true,
+        regions: false,
+        owed: false,
+    }
+}
+
+/// Servers started from now on go by the chosen design at `PAIRS[at]`. None may be running.
+pub fn take_pair(at: usize) {
+    assert!(at < PAIRS.len());
+    TAKEN.store(at, Ordering::Relaxed);
+}
+
+static ASKED: LazyLock<Switches> = LazyLock::new(|| Switches {
     columns: asked("P_COLUMNS").is_some(),
     layers: asked("P_LAYERS").is_some(),
     stop: match asked("P_STOP").as_deref() {
@@ -87,6 +136,7 @@ pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
     carry: asked("P_CARRY").is_some(),
     toward: asked("P_TOWARD").is_some(),
     regions: asked("P_REGIONS").is_some(),
+    owed: asked("P_OWED").is_some(),
     order: match asked("P_ORDER").as_deref() {
         None | Some("since") => Order::Since,
         Some("routeless") => Order::Routeless,
@@ -205,9 +255,14 @@ pub(crate) struct Trace {
     pub marked: Vec<Mark>,
     pub marked_ticks: u64,
     pub followed_ticks: u64,
+    /// The same of the marks a follower left whom a stopped field gave no way.
+    pub misses: Vec<Mark>,
+    pub missed: Vec<Mark>,
+    /// Headings not given for an unbuilt column where a cell past it had a way.
+    pub past_unbuilt: u64,
 }
 
-pub(crate) const LOST: [&str; 5] = ["no_field", "no_cell", "outside_box", "not_reached", "no_edge"];
+pub(crate) const LOST: [&str; 5] = ["no_field", "no_cell", "unbuilt", "not_reached", "no_edge"];
 
 impl Trace {
     pub(crate) fn close(&mut self, tick: u64, end: End, stopped_at: u32) {
@@ -219,6 +274,17 @@ impl Trace {
 
     pub(crate) fn mark(&mut self, goal: CellRef, tick: u64) {
         self.marked.push(Mark { goal, since: tick, ended: tick, end: Unmarked::Open });
+    }
+
+    pub(crate) fn miss(&mut self, goal: CellRef, tick: u64) {
+        self.missed.push(Mark { goal, since: tick, ended: tick, end: Unmarked::Open });
+    }
+
+    pub(crate) fn unmiss(&mut self, goal: CellRef, tick: u64, end: Unmarked) {
+        if let Some(at) = self.missed.iter().position(|mark| mark.goal == goal) {
+            let mark = self.missed.swap_remove(at);
+            self.misses.push(Mark { ended: tick, end, ..mark });
+        }
     }
 
     /// The slot that holds `goal`'s field is marked no more, if it was.

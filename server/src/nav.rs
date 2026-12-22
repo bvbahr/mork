@@ -15,6 +15,7 @@ mod class;
 mod descent;
 mod field;
 mod graph;
+pub(crate) mod price;
 pub(crate) mod proto;
 mod routes;
 mod separation;

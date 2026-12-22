@@ -1,7 +1,9 @@
 //! The flow field over the graph: directed, cheapest by cost, finished under any budget and the same every time.
 
+use mork_core::world::ChunkPos;
+
 use super::{COSTS, Grid, Scene, built, cell_at, cost_from, field_for, zombie_class};
-use crate::nav::field::UNREACHED;
+use crate::nav::field::{Looked, Near, UNREACHED};
 use crate::nav::{BodyClass, EDGE_I, EdgeCosts, Field, FieldBuild, GRAPH_UNIT, GraphPool, Places, Progress};
 
 const EXTENT: [i32; 3] = [2, 1, 2];
@@ -189,6 +191,84 @@ fn the_field_is_the_same_over_two_builds_and_over_budget_splits() {
         assert_eq!(spent, work, "{split} units a call do the work of the whole build, no more and no less");
     }
     assert!(whole.costs().iter().any(|&cost| cost != 0 && cost != UNREACHED));
+}
+
+/// Prototype: the direction a descent takes from each cell `field` answers for, by `field` alone.
+fn steps_of(field: &Field, pool: &GraphPool, grid: &Grid) -> Vec<(ChunkPos, usize, usize, u32, Option<usize>)> {
+    let class = *pool.class();
+    let step = |chunk: ChunkPos, column: usize, level: usize| {
+        let slot = grid.slot(chunk).expect("held");
+        let cell = pool.column(slot, column)[level];
+        let (x, z) = (i32::try_from(column).expect("a column") % EDGE_I, i32::try_from(column).expect("one") / EDGE_I);
+        let totals = (0..8).filter_map(|direction| {
+            let (layers, rest) = cell.target(direction)?;
+            let [dx, dz] = crate::nav::DIRECTIONS[direction];
+            let to = [chunk.x * EDGE_I + x + dx, chunk.z * EDGE_I + z + dz];
+            let layer = (chunk.y + layers) * EDGE_I + i32::from(rest);
+            let next = cost_from(field, pool, grid, to[0], to[1], layer).filter(|&cost| cost != UNREACHED)?;
+            Some((next + class.edge_cost(direction, layer - chunk.y * EDGE_I - i32::from(cell.rest)), direction))
+        });
+        totals.min().map(|(_, direction)| direction)
+    };
+    // At the goal itself it has arrived.
+    let stepped = |(chunk, column, level, cost)| {
+        (chunk, column, level, cost, (cost != 0).then(|| step(chunk, column, level).expect("a way on")))
+    };
+    field.answered().map(stepped).collect()
+}
+
+#[test]
+fn a_drawn_build_answers_as_the_whole_field_wherever_it_stops_whatever_a_step_costs() {
+    let scene = ridge().with([20, 4, 20], [21, 5, 24]);
+    let (goal, grid) = ((6, 6, 4), Grid::of(EXTENT));
+    let places = usize::try_from(EXTENT.iter().product::<i32>()).expect("places");
+    // As content has it, a straight step dearer than a diagonal, and a diagonal dearer than the two steps round it.
+    for (walk, diagonal) in [(10, 14), (30, 10), (10, 30)] {
+        let class = BodyClass { costs: EdgeCosts { walk, diagonal, rise: 5, drop: 5 }, ..zombie_class() };
+        let mut pool = built(class, &grid, &scene);
+        let whole = field_for(&class, &mut pool, &grid, &scene, EXTENT, goal_at(goal));
+        let whole_steps = steps_of(&whole, &pool, &grid);
+        for stood in [vec![[28, 27]], vec![[24, 6], [27, 9]], vec![[6, 6]], vec![[-900, 40], [2, 25]]] {
+            let near = Near::of(&class, Grid::field_box(EXTENT), stood.iter().copied());
+            for (stop, split) in [(1, 500), (4, 1), (9, 7), (20, 500), (45, 90), (u32::MAX, 7), (u32::MAX, u32::MAX)] {
+                let mut build = FieldBuild::new(&class, places);
+                let mut field = Field::new(&class, places);
+                build.start(Grid::field_box(EXTENT), goal_at(goal)).expect("starts");
+                build.draw_to(near);
+                let (mut looks, mut owed) = (0u32, 0);
+                loop {
+                    let mut left = split;
+                    // Each look costs forty units: more than the least of these budgets hold.
+                    let progress = build.advance_until(&mut pool, &grid, &scene, &mut left, |build, _, left| {
+                        assert!(left > 0, "a look begins with something left");
+                        looks += 1;
+                        for &(chunk, column, level, cost, _) in whole_steps.iter().step_by(97) {
+                            let settled = build.settled(chunk, column, level);
+                            assert!(settled == UNREACHED || settled == cost, "a build under way answers {settled}");
+                        }
+                        Looked { enough: looks == stop, units: 40 }
+                    });
+                    owed += u64::from(build.take_debt());
+                    if progress == Progress::Done {
+                        break;
+                    }
+                    assert_eq!((progress, left), (Progress::Pending, 0));
+                }
+                assert!(looks > 0);
+                assert!(split >= 40 || owed >= u64::from(40 - split) * u64::from(looks), "what a budget did not hold");
+                assert!(split != u32::MAX || owed == 0);
+                build.finish_into(&mut field);
+                let steps = steps_of(&field, &pool, &grid);
+                assert!(!steps.is_empty());
+                if stop == u32::MAX {
+                    assert_eq!(steps.len(), whole_steps.len(), "one not stopped answers for every cell");
+                }
+                for step in &steps {
+                    assert!(whole_steps.contains(step), "walk {walk} diagonal {diagonal} to {stood:?}: {step:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
