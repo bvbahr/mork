@@ -155,6 +155,10 @@ fn a_lone_hunter_has_its_turn_beside_packs_that_change_between_goals() {
     let keepers = [alone + 1, alone + 2];
     let start = |packs: bool| {
         let mut chase = Chase::new(zombie_class(), alone + 3);
+        // Or the graphs that a pack's dropped build had asked for would be made in the lone hunter's turn.
+        for goal in built.iter().chain(&unbuilt).chain([&own]) {
+            chase.routes.warm_box(&chase.land, 0, goal);
+        }
         for (keeper, goal) in keepers.into_iter().zip(built) {
             chase.hunters[keeper] = Some((goal, stand(keeper)));
             while !chase.has_its_own(keeper) {
