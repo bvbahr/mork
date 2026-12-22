@@ -491,6 +491,8 @@ const MAX_REMOTE_CARRY_MS: u32 = 5000;
 /// The longest the own actor may take to rise up a step, in milliseconds: past it the view lags a walk up stairs by
 /// more than a step.
 const MAX_STEP_EASE_MS: u32 = 1000;
+/// The farthest behind what it is told that a silent actor may be drawn and still be eased there, in metres.
+const MAX_REMOTE_SNAP_M: u32 = 1000;
 
 /// How the players' actors follow the server, as the client draws them, its own too unless it is seen from its
 /// eyes, and how its own, seen from them, rises up a step: values that only mean something together, so one record,
@@ -512,6 +514,11 @@ pub struct MorkRemoteEasing {
     /// take to rise up a step the sim lifted it up at once (D-4DJW22T654YXHX4K): quick at first,
     /// settling at the end. The others are eased by `blend_per_s` already.
     pub step_ms: u32,
+    /// How far, in metres, another actor that missed a turn of the server's may be drawn from where the word that
+    /// ends the silence (two floor intervals or more after its last) puts it and still be eased there: farther, it is
+    /// drawn there at once. Every other word is eased however far it puts the actor, the punctual one that follows a
+    /// late word at once included.
+    pub snap_m: u32,
 }
 
 impl MorkRemoteEasing {
@@ -520,7 +527,8 @@ impl MorkRemoteEasing {
     pub fn validate(&self) -> Result<(), String> {
         within("blend_per_s", self.blend_per_s, MAX_REMOTE_BLEND_PER_S)?;
         within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)?;
-        within("step_ms", self.step_ms, MAX_STEP_EASE_MS)
+        within("step_ms", self.step_ms, MAX_STEP_EASE_MS)?;
+        within("snap_m", self.snap_m, MAX_REMOTE_SNAP_M)
     }
 }
 
@@ -1085,7 +1093,7 @@ mod tests {
                                      "coarse": [{shares}], "default_coarse": {shares}}},
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "remote_actors": 0,
-                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
+                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200, "snap_m": 3}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "input_lead_margin_ticks": 0,
                 "controls": {{"full_turn_ms": 2850, "hold_ms": 500, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],

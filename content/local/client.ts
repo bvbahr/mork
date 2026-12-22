@@ -26,7 +26,7 @@ export default {
     // The most of the server's actors the client draws, its own among them: a server announcing more is declined.
     // The milestone's horde of 256 is the bound; every set this repo ships announces at most it.
     remote_actors: 256,
-    remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
+    remote_easing: { blend_per_s: 12, carry_ms: 250, step_ms: 200, snap_m: 3 },
     mesh_pages_per_column: [72, 21, 13],
     // A build a tick for the round trips of the longest lead the server allows would need more; at the rtt a
     // player plays at, a tenth of a second, this holds the builds in flight, the landed ones waiting for their

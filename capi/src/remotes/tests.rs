@@ -21,7 +21,7 @@ use mork_core::world::coords::VOXEL_METRES;
 const OWN: u16 = 99;
 const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
-const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, carry_ms: 200, step_ms: 200 };
+const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, carry_ms: 200, step_ms: 200, snap_m: 3 };
 
 /// The slots of the server the tests hear: the own actor's, `OWN`, is the last.
 const SLOTS: usize = OWN as usize + 1;
@@ -34,13 +34,22 @@ fn eased(tick_hz: u32) -> Remotes<'static> {
 
 /// As `eased`, with room for `allowance` of the server's actors at once.
 fn eased_to(allowance: usize, tick_hz: u32) -> Remotes<'static> {
+    made(allowance, EASING, tick_hz)
+}
+
+/// As `eased`, eased as `easing` says.
+fn eased_with(easing: MorkRemoteEasing, tick_hz: u32) -> Remotes<'static> {
+    made(SLOTS, easing, tick_hz)
+}
+
+fn made(allowance: usize, easing: MorkRemoteEasing, tick_hz: u32) -> Remotes<'static> {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
     let bytes =
-        Arena::measure(|arena| Remotes::new(arena, SLOTS, allowance, Easing::new(EASING), &habitus, tick_hz).map(drop))
+        Arena::measure(|arena| Remotes::new(arena, SLOTS, allowance, Easing::new(easing), &habitus, tick_hz).map(drop))
             .expect("the footprint measures");
     let block = Box::leak(Box::new(OwnedBlock::new(bytes)));
-    Remotes::new(&block.arena(), SLOTS, allowance, Easing::new(EASING), &habitus, tick_hz)
+    Remotes::new(&block.arena(), SLOTS, allowance, Easing::new(easing), &habitus, tick_hz)
         .expect("the block is the footprint")
 }
 
@@ -1249,5 +1258,223 @@ fn a_relocated_climber_faces_as_it_is_put_not_turning_from_its_old_wall() {
         remotes.show_own(table, &climbing(toward_z), 0.05);
         frame(&mut remotes, table);
         assert_eq!(body_and_head(rigs, table, handle).0, heading_radians(toward_z.yaw()), "and the new wall at once");
+    });
+}
+
+/// An actor heard at a word other than its first: the tick, how far it was drawn from where the word put it as the
+/// word came, and whether hearing the word moved it there, which only placing it does; easing waits for a frame.
+#[derive(Debug)]
+struct Heard {
+    tick: u64,
+    off_m: f32,
+    placed: bool,
+}
+
+/// Plays an actor of `kind` in slot 5 against a 30 Hz server, a tick at a time and two frames to the tick: `moved`
+/// gives its place along z and its velocity at each tick, and `told` the ticks whose word of it reaches the client.
+/// The own actor is told every tick, so the set's clock runs.
+fn play(
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    trace: &mut Trace<'_>,
+    kind: u8,
+    ticks: impl IntoIterator<Item = u64>,
+    moved: impl Fn(u64) -> (f32, f32),
+    told: impl Fn(u64) -> bool,
+) -> Vec<Heard> {
+    let own = at(OWN, 0, kind, 0.0);
+    let mut heard = Vec::new();
+    for tick in ticks {
+        let (z, speed) = moved(tick);
+        let state = ActorState {
+            position: CAMERA.moved([0.0, 0.0, z]).expect("near"),
+            velocity: [0.0, 0.0, speed],
+            grounded: true,
+            ..ActorState::default()
+        };
+        let actor = ActorWire { state, ..at(5, 0, kind, 0.0) };
+        let word = told(tick).then_some(actor);
+        let drawn = |trace: &Trace<'_>, table: &Table<'_>| {
+            let remote = trace.remotes.entries[5].as_ref()?;
+            Some(table.position_of(remote.handle).expect("drawn"))
+        };
+        let before = drawn(trace, table);
+        trace.pump(rigs, table, own, &[(tick, word.as_slice(), &[])]);
+        if let (Some(before), Some(_)) = (before, word) {
+            let [x, y, off] = before.to(&state.position);
+            let off_m = x.hypot(y).hypot(off);
+            heard.push(Heard { tick, off_m, placed: drawn(trace, table) != Some(before) });
+        }
+        for _ in 0..2 {
+            advance(&mut trace.remotes, rigs, table, 1.0 / 60.0);
+        }
+    }
+    heard
+}
+
+/// The kind of the base content whose fastest is `speed`: a walker's, which neither flies nor climbs.
+fn kind_of_speed(rigs: &Rigs<'_>, trace: &Trace<'_>, speed: f32) -> u8 {
+    let kinds = 0..u8::try_from(rigs.kinds.len()).expect("wire kinds");
+    let mut found = kinds.filter(|&kind| {
+        trace.remotes.habitus.of(kind).is_some_and(|habitus| (habitus.highest_speed() - speed).abs() < f32::EPSILON)
+    });
+    found.next().expect("a kind of that speed")
+}
+
+/// The place along z and the velocity, at `tick` of a 30 Hz server, of an actor that walks at `speed` from tick
+/// `from` on.
+fn walking_from(from: u64, speed: f32) -> impl Fn(u64) -> (f32, f32) {
+    move |tick| {
+        #[allow(clippy::cast_precision_loss)] // a few hundred ticks
+        let seconds = tick.saturating_sub(from) as f32 / 30.0;
+        (speed * seconds, if tick >= from { speed } else { 0.0 })
+    }
+}
+
+/// A zombie told in its turn, once each floor interval, two of whose words are lost: it has walked 4.5 m between the
+/// words that arrive, which it could have, and is drawn a metre past the first of them.
+#[test]
+fn a_walker_out_of_word_until_it_is_metres_from_where_it_is_drawn_is_placed() {
+    with_trace(|rigs, table, trace, _| {
+        let kind = kind_of_speed(rigs, trace, 3.0);
+        let told = |tick: u64| tick.is_multiple_of(15) && tick != 60 && tick != 75;
+        let heard = play(rigs, table, trace, kind, 15..=90, walking_from(0, 3.0), told);
+        let last = heard.last().expect("words");
+        assert_eq!(last.tick, 90);
+        assert!(last.off_m > 3.0, "{last:?}");
+        assert!(last.placed, "drawn {} m from where it is told, after 45 ticks without word", last.off_m);
+    });
+}
+
+/// What `play` heard with a placement among it.
+fn placed(heard: &[Heard]) -> Vec<&Heard> {
+    heard.iter().filter(|word| word.placed).collect()
+}
+
+/// A walker's words as an impaired link and the sender's turns bring them: every tick with two lost in a row, or each
+/// floor interval with one lost. None leaves it far enough behind to be placed.
+#[test]
+fn a_walker_that_loses_a_word_or_two_is_eased() {
+    with_trace(|rigs, table, trace, _| {
+        let kind = kind_of_speed(rigs, trace, 3.0);
+        let told = |tick: u64| tick != 40 && tick != 41;
+        let heard = play(rigs, table, trace, kind, 1..=60, walking_from(0, 3.0), told);
+        assert!(placed(&heard).is_empty(), "told every tick: {:?}", placed(&heard));
+    });
+    with_trace(|rigs, table, trace, _| {
+        let kind = kind_of_speed(rigs, trace, 3.0);
+        let told = |tick: u64| tick.is_multiple_of(15) && tick != 60;
+        let heard = play(rigs, table, trace, kind, 15..=120, walking_from(0, 3.0), told);
+        let late = heard.iter().find(|word| word.tick == 75).expect("the word after the lost one");
+        assert!(late.off_m > 1.5, "silence past the floor interval leaves it well behind: {late:?}");
+        assert!(placed(&heard).is_empty(), "told in its turn: {:?}", placed(&heard));
+    });
+}
+
+/// An actor at rest, told in its turn, that starts to walk between two of its words, and one whose first moving word is
+/// lost: neither is drawn far enough from the next to be placed. Nor is one that stayed where it was through lost words,
+/// however long the silence.
+#[test]
+fn an_actor_at_rest_that_starts_to_walk_is_eased() {
+    for lost in [None, Some(60)] {
+        with_trace(|rigs, table, trace, _| {
+            let kind = kind_of_speed(rigs, trace, 3.0);
+            let told = |tick: u64| tick.is_multiple_of(15) && Some(tick) != lost;
+            let heard = play(rigs, table, trace, kind, 15..=105, walking_from(46, 3.0), told);
+            assert!(placed(&heard).is_empty(), "with {lost:?} lost: {:?}", placed(&heard));
+        });
+    }
+    with_trace(|rigs, table, trace, _| {
+        let kind = kind_of_speed(rigs, trace, 3.0);
+        let told = |tick: u64| tick == 15 || tick == 60;
+        let heard = play(rigs, table, trace, kind, 15..=60, walking_from(1000, 3.0), told);
+        assert!(placed(&heard).is_empty(), "at rest: {:?}", placed(&heard));
+    });
+}
+
+/// An actor heard on schedule is eased however far behind it is drawn, whatever `snap_m` content sets: here the
+/// tightest, with a flier at its fastest and a walker, each told once a floor interval.
+#[test]
+fn a_flier_and_a_runner_told_on_schedule_are_eased_however_far_they_are_drawn() {
+    for speed in [10.0, 20.0, 3.0] {
+        with_trace(|rigs, table, trace, player| {
+            // The player's kind flies at 10 m/s, and at 20 through blocks.
+            let kind = if speed > 3.0 { player } else { kind_of_speed(rigs, trace, speed) };
+            trace.remotes = eased_with(MorkRemoteEasing { snap_m: 1, ..EASING }, 30);
+            let told = |tick: u64| tick.is_multiple_of(15);
+            let heard = play(rigs, table, trace, kind, 15..=120, walking_from(0, speed), told);
+            // The flier is drawn past the snap distance at every word, so only its schedule keeps it from being placed.
+            assert!(speed <= 3.0 || heard.iter().all(|word| word.off_m > 1.0), "past the snap distance: {heard:?}");
+            assert!(placed(&heard).is_empty(), "at {speed} m/s: {:?}", placed(&heard));
+        });
+    }
+}
+
+/// A flier that loses one word of its turns is metres from where it is drawn, and placed.
+#[test]
+fn a_flier_that_loses_a_word_is_placed() {
+    with_trace(|rigs, table, trace, player| {
+        let told = |tick: u64| tick.is_multiple_of(15) && tick != 60;
+        let heard = play(rigs, table, trace, player, 15..=75, walking_from(0, 10.0), told);
+        let last = heard.last().expect("words");
+        assert!(last.placed && last.off_m > 3.0, "{last:?}");
+    });
+}
+
+/// A flier misses a turn, moves in short hops that leave it at rest at each word, then flies for an interval: its body
+/// is still settling from each hop when the next is told, and the flight, told on schedule, is eased.
+#[test]
+fn a_missed_turn_does_not_count_against_later_words() {
+    with_trace(|rigs, table, trace, player| {
+        let moved = |tick: u64| match tick {
+            0..=15 => (0.0, 0.0),
+            45 | 75 => (2.0, 0.0),
+            60 | 90 => (3.0, 0.0),
+            _ => (9.0, 10.0),
+        };
+        let told = |tick: u64| tick.is_multiple_of(15) && tick != 30;
+        let heard = play(rigs, table, trace, player, 15..=105, moved, told);
+        let flight = heard.iter().find(|word| word.tick == 105).expect("the word of the flight");
+        assert!(flight.off_m > 3.0, "past the snap distance on schedule: {flight:?}");
+        assert!(placed(&heard).is_empty(), "{:?}", placed(&heard));
+    });
+}
+
+/// A server that skips a period numbers it without issuing it, so that two words of one turn and the next lie one tick
+/// farther apart: the fastest flier, drawn past the snap distance at each of its words, is still eased.
+#[test]
+fn a_skipped_period_is_not_a_silence() {
+    with_trace(|rigs, table, trace, player| {
+        // Tick 31 is skipped: nothing is sent of it and nothing moves in it.
+        let flown = walking_from(0, 20.0);
+        let moved = |tick: u64| flown(tick - u64::from(tick > 31));
+        let told = |tick: u64| [15, 30, 46, 61].contains(&tick);
+        let heard = play(rigs, table, trace, player, (15..=61).filter(|&tick| tick != 31), moved, told);
+        let across = heard.iter().find(|word| word.tick == 46).expect("the word after the skip");
+        assert!(across.off_m > 3.0, "past the snap distance: {across:?}");
+        assert!(placed(&heard).is_empty(), "{:?}", placed(&heard));
+    });
+}
+
+/// A word some ticks old when it is heard puts its actor where its velocity carries it by now, which is what is judged
+/// and where it is placed: a flier whose old word is 2.8 m from where it is drawn is 4.8 m off by now.
+#[test]
+fn an_aged_word_is_judged_and_placed_where_easing_would_take_the_body() {
+    with_trace(|rigs, table, trace, player| {
+        let own = at(OWN, 0, player, 0.0);
+        let rest = at(5, 0, player, 0.0);
+        trace.pump(rigs, table, own, &[(15, &[rest], &[])]);
+        advance(&mut trace.remotes, rigs, table, 0.5);
+        let handle = entry(&trace.remotes, 5).handle;
+        let mut flying = at(5, 0, player, 2.8);
+        flying.state.velocity = [10.0, 0.0, 0.0];
+        // Tick 45's word, heard in one pump with the eight ticks after it, after the word of tick 30 was lost.
+        let told = [flying];
+        let ticks: Vec<(u64, &[ActorWire], &[Departure])> =
+            (45..=53).map(|tick| (tick, if tick == 45 { &told[..] } else { &[] }, &[][..])).collect();
+        trace.pump(rigs, table, own, &ticks);
+        // Carried for the content's 200 ms, not the whole 8 ticks.
+        let goal = flying.state.position.moved([2.0, 0.0, 0.0]).expect("near");
+        assert_eq!(table.position_of(handle), Ok(goal), "placed where easing would take it");
     });
 }

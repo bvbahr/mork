@@ -14,6 +14,11 @@
 //! which would jolt the view, so the own actor and the eye with it are drawn lagging below it and
 //! rise to it over the content's time (`StepLag`). The others' easing smooths their steps already.
 //!
+//! Another is not eased where easing would show a move nobody made: one that was put somewhere (`teleported`), and
+//! one that missed a turn of the server's and is drawn far from where the word that ends the silence puts it, which
+//! would slide it across what it did unheard (`MorkRemoteEasing::snap_m`). Only that word is judged: a move it does
+//! not yet show is eased, as after a late word followed at once by the punctual one.
+//!
 //! A climber's body faces its ladder whichever way it looks. The wire tells that an actor climbs and not which way
 //! its ladder faces, so the others' is read from the world held around them (`movement::ladder_seen`), and where it
 //! cannot be read their bodies face the look; the player's own is the one the core shows it holding, from its replay
@@ -30,12 +35,14 @@
 use mork_core::actors::arena::{Arena, Full};
 use mork_core::actors::compose::Action;
 use mork_core::actors::motion::Motion;
+use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
 use mork_core::movement::{ActorState, Ladders, Solids, heading_radians, ladder_seen};
 use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
+use mork_core::told::floor_interval;
 use mork_core::world::block::Facing;
 use mork_core::world::light::ActorLight;
 
@@ -54,16 +61,23 @@ pub struct Easing {
     carry_seconds: f32,
     /// How long the own actor seen from its eyes takes to rise up a step.
     step_seconds: f32,
+    /// How far from its next word a silent actor may be drawn and still be eased there.
+    snap_metres: f32,
 }
 
 impl Easing {
     pub fn new(easing: MorkRemoteEasing) -> Self {
-        let MorkRemoteEasing { blend_per_s, carry_ms, step_ms } = easing;
+        let MorkRemoteEasing { blend_per_s, carry_ms, step_ms, snap_m } = easing;
         // Small whole numbers of content, exact in an f32.
         #[allow(clippy::cast_precision_loss)]
         let seconds = |ms: u32| ms as f32 / MS_PER_SECOND as f32;
         #[allow(clippy::cast_precision_loss)]
-        Self { blend_per_second: blend_per_s as f32, carry_seconds: seconds(carry_ms), step_seconds: seconds(step_ms) }
+        Self {
+            blend_per_second: blend_per_s as f32,
+            carry_seconds: seconds(carry_ms),
+            step_seconds: seconds(step_ms),
+            snap_metres: snap_m as f32,
+        }
     }
 }
 
@@ -94,6 +108,17 @@ impl StepLag {
 /// to have moved there rather than teleported, in metres: room for the wire's rounding of the positions told, a
 /// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
 const MOVE_ROUNDING_METRES: f32 = 1e-3;
+
+/// Where easing takes the body of an actor last told as `state`, `age` seconds ago: there, carried on at its velocity
+/// for no longer than `carry_seconds`. `None` past the world's numbers.
+fn goal(state: &ActorState, age: f32, carry_seconds: f32) -> Option<MorkPosition> {
+    state.position.moved(state.velocity.map(|speed| speed * age.min(carry_seconds)))
+}
+
+fn metres_between(from: &MorkPosition, to: &MorkPosition) -> f32 {
+    let [x, y, z] = from.to(to);
+    x.hypot(y).hypot(z)
+}
 
 /// Whether an actor of `habitus`, told at `from` and `seconds` later at `to`, was put there rather than moved: it is
 /// farther across than its kind moves, or higher up from the ground than `steps` of its step, one for each tick it
@@ -197,6 +222,9 @@ pub struct Remotes<'a> {
     habitus: MorkHabitusTable,
     /// Seconds a tick of the server takes, which a build's age is told in.
     tick_seconds: f64,
+    /// The floor interval of the server (`told::floor_interval`): how many ticks it issues between one turn of a
+    /// member of the floor and the next.
+    floor_ticks: u64,
     /// Actors of the frame being read that are yet to arrive.
     expecting: u8,
     /// Header of the frame being read (`tick` dates remote actors' build actions).
@@ -224,6 +252,7 @@ impl<'a> Remotes<'a> {
             easing,
             habitus: *habitus,
             tick_seconds: 1.0 / f64::from(tick_hz),
+            floor_ticks: u64::from(floor_interval(tick_hz)),
             expecting: 0,
             heard: ActorsHeader::default(),
             own_build: None,
@@ -466,15 +495,33 @@ impl<'a> Remotes<'a> {
         let seconds = (elapsed as f64 * tick_seconds) as f32;
         let from = remote.told;
         let own = matches!(word, Word::Own);
+        let age = match word {
+            Word::Own => 0.0,
+            Word::Other { age, ladder } => {
+                remote.ladder = ladder;
+                age
+            }
+        };
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
             (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds),
             (Some(habitus), false) => {
                 remote.step = StepLag::default();
-                if teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
-                    // The handle is the table's own, and the position is the wire's.
-                    let _ = table.place(remote.handle, wire.state.position);
+                // A turn of the floor's missed leaves two intervals between the words on either side of it. Words
+                // carry the number of their period, and the server numbers a period it skips: punctual turns lie that
+                // much farther apart, which passes for a missed one only when a whole interval is skipped. An actor
+                // just moved to the floor may have its first turn sooner, and missing that one is not told apart.
+                // Only the word that ends the gap is judged: after a late word, the punctual one is eased.
+                let missed = elapsed >= 2 * self.floor_ticks;
+                let goal = goal(&wire.state, age, self.easing.carry_seconds).unwrap_or(wire.state.position);
+                let far = missed
+                    && table
+                        .position_of(remote.handle)
+                        .is_ok_and(|drawn| metres_between(&drawn, &goal) > self.easing.snap_metres);
+                if far || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
+                    // The handle is the table's own, and the position comes of the wire's finite numbers.
+                    let _ = table.place(remote.handle, goal);
                 }
             }
             (None, _) => remote.step = StepLag::default(),
@@ -483,13 +530,6 @@ impl<'a> Remotes<'a> {
         remote.told_tick = tick;
         remote.own = own;
         remote.chasing = wire.chasing;
-        let age = match word {
-            Word::Own => 0.0,
-            Word::Other { age, ladder } => {
-                remote.ladder = ladder;
-                age
-            }
-        };
         remote.age = age;
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, remote.motion());
@@ -533,10 +573,8 @@ impl<'a> Remotes<'a> {
             }
             remote.step.advance(dt);
             // What is shown is the pose at the horizon already: it is not carried on by its velocity.
-            let ahead =
-                if remote.shown.is_some() { [0.0; 3] } else { remote.told.velocity.map(|speed| speed * remote.age) };
-            let goal_from = remote.shown.unwrap_or(remote.told).position;
-            let Some(goal) = goal_from.moved(ahead) else { continue };
+            let shown = remote.shown.map(|shown| shown.position);
+            let Some(goal) = shown.or_else(|| goal(&remote.told, remote.age, carry_seconds)) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };
             let gap = here.to(&goal);
             // A gap past the world's numbers cannot be eased: the actor goes there. A teleport was placed when heard.
