@@ -57,7 +57,7 @@ use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
     NEIGHBOURS, NO_TOP,
 };
-use crate::world::mesh::{MAX_QUADS, Quad};
+use crate::world::mesh::{JobGround, MAX_QUADS, Quad};
 use crate::world::sky::Heights;
 use crate::world::voxel::Voxel;
 use crate::world::worldgen::MorkWorldgen;
@@ -316,6 +316,8 @@ pub struct MeshJob {
     pub sources: [u32; NEIGHBOURS],
     /// The column record of each neighbouring chunk column, by `light::neighbour_column`.
     pub columns: [u32; NEIGHBOUR_COLUMNS],
+    /// The longest run a slope of the mesh has, in cells (`slope::Ramps`); 0 draws none.
+    pub ramp_cap: u8,
 }
 
 /// What a column's tops are found from.
@@ -415,6 +417,8 @@ impl TopsChanged {
 pub struct MeshOutput {
     pub first_page: u32,
     pub quads: u32,
+    /// A quad of it is a slope's, so what is around the chunk shapes it.
+    pub sloped: bool,
 }
 
 #[repr(u32)]
@@ -507,6 +511,9 @@ struct MeshHeader {
     quads: AtomicU32,
     sources: [AtomicU32; NEIGHBOURS],
     columns: [AtomicU32; NEIGHBOUR_COLUMNS],
+    ramp_cap: AtomicU32,
+    /// The worker's output, as `MeshOutput::sloped`.
+    sloped: AtomicU32,
 }
 
 #[repr(C, align(64))]
@@ -882,6 +889,7 @@ impl Session {
             level: header.level.load(Relaxed),
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
+            ramp_cap: u8::try_from(header.ramp_cap.load(Relaxed)).expect("a cap was stored"),
         }
     }
 
@@ -1048,8 +1056,10 @@ impl ApiSide {
             for (cell, column) in header.columns.iter().zip(job.columns) {
                 cell.store(column, Relaxed);
             }
+            header.ramp_cap.store(u32::from(job.ramp_cap), Relaxed);
             header.first_page.store(NO_PAGE, Relaxed);
             header.quads.store(0, Relaxed);
+            header.sloped.store(0, Relaxed);
         })
     }
 
@@ -1218,7 +1228,11 @@ impl ApiSide {
     /// The mesh a delivered Ready mesh slot holds.
     pub fn mesh(&self, mesh: u32) -> MeshOutput {
         let header = self.mesh_header(mesh);
-        MeshOutput { first_page: header.first_page.load(Relaxed), quads: header.quads.load(Relaxed) }
+        MeshOutput {
+            first_page: header.first_page.load(Relaxed),
+            quads: header.quads.load(Relaxed),
+            sloped: header.sloped.load(Relaxed) != 0,
+        }
     }
 
     /// The page after `page` in its mesh's chain, or `NO_PAGE`.
@@ -1366,6 +1380,16 @@ impl WorkerSide<'_> {
         unsafe { &*self.session.tops(column) }
     }
 
+    /// The ground as the mesh job `job` holds it.
+    ///
+    /// # Safety
+    /// `job` is this side's own, whose source slots the API thread leaves alone until it finishes.
+    pub unsafe fn mesh_ground(&self, job: &MeshJob) -> JobGround<'_> {
+        // SAFETY: from the caller.
+        let held = |source| (source != NO_SLOT).then(|| unsafe { self.payload(source) });
+        JobGround::new(job.pos, job.sources.map(held))
+    }
+
     /// Writes `quads` of the chunk at `pos` into free pages (`paged`) and makes them mesh slot `mesh`'s
     /// output; false, with nothing taken, when there are not enough. `pages` is scratch, which never
     /// grows past `MAX_PAGES_PER_MESH`.
@@ -1391,6 +1415,7 @@ impl WorkerSide<'_> {
         let header = self.session.mesh_header(mesh);
         header.first_page.store(pages.first().copied().unwrap_or(NO_PAGE), Relaxed);
         header.quads.store(u32::try_from(quads.len()).expect("a chunk's quads"), Relaxed);
+        header.sloped.store(u32::from(quads.iter().any(|quad| quad.is_sloped())), Relaxed);
         true
     }
 
@@ -1566,6 +1591,7 @@ mod tests {
             level: 2,
             sources: [NO_SLOT; NEIGHBOURS],
             columns: [3; NEIGHBOUR_COLUMNS],
+            ramp_cap: 9,
         };
         assert!(api.request_mesh(4, &mesh, 12));
         assert_eq!(api.mesh_job(4), mesh);
@@ -1765,7 +1791,7 @@ mod tests {
         let mut pages = Vec::new();
         assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
         assert_eq!(pages, [0, 1, 2]);
-        assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129 });
+        assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129, sloped: false });
         assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
         // SAFETY: the pages were written above.
         assert_eq!(unsafe { api.page_regions().0.add(2).read() }, page_header(ChunkPos::new(1, 2, 3), &quads[..1]));

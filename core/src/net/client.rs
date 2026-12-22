@@ -589,8 +589,7 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
 fn connected(welcome: &Message, slots: u32) -> Option<Event> {
     let &Message::Welcome {
         tick_hz,
-        // Nothing in the client reads a slope yet. What does takes the cap from here, and never works it out.
-        ramp_cap: _,
+        ramp_cap,
         tick,
         terrain_seed,
         actor,
@@ -607,6 +606,7 @@ fn connected(welcome: &Message, slots: u32) -> Option<Event> {
         tick_hz,
         tick,
         terrain_seed,
+        ramp_cap,
         actor,
         input_lead_ticks,
         stale_after_ticks,
@@ -1380,7 +1380,7 @@ mod tests {
 
         let welcome = |actor| Message::Welcome {
             tick_hz: 30,
-            ramp_cap: 0,
+            ramp_cap: 3,
             tick: 1,
             terrain_seed: 1,
             actor,
@@ -1391,7 +1391,10 @@ mod tests {
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         };
         let last = u16::try_from(SLOTS - 1).expect("a slot");
-        assert!(matches!(connected(&welcome(last), SLOTS), Some(Event::Connected { actor, .. }) if actor == last));
+        assert!(matches!(
+            connected(&welcome(last), SLOTS),
+            Some(Event::Connected { actor, ramp_cap: 3, .. }) if actor == last
+        ));
         assert!(connected(&welcome(last + 1), SLOTS).is_none(), "the first slot past the announced");
         assert!(connected(&welcome(0), 0).is_none(), "a server that announced no slots has no actor for the player");
         assert!(connected(&Message::Join, SLOTS).is_none(), "only a welcome opens a session");

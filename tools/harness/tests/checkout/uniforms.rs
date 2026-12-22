@@ -1,6 +1,6 @@
 //! Sokol uploads a block in descriptor order. A successful shader link does not catch two fields
 //! swapped in the C struct. Derive the expected descriptor and GLSL declaration from each member,
-//! not a fourth list of uniforms. Like the lighting checks in core/src/world/mesh.rs, refuse a
+//! not a fourth list of uniforms. Like the lighting checks in core/src/world/mesh/tests.rs, refuse a
 //! spelling we don't know rather than passing over it.
 
 const TERRAIN: &str = include_str!("../../../../client/src/terrain.c");

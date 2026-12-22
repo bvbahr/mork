@@ -433,9 +433,10 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
     // its completion.
     let tops = job.columns.map(|column| unsafe { side.tops(column) });
     scratch.volume.begin(job.pos, tops);
-    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
-        // SAFETY: as above.
-        scratch.volume.lay(n, chunk::blocks(unsafe { side.payload(source) }), table);
+    // SAFETY: as above.
+    let ground = unsafe { side.mesh_ground(&job) };
+    for (n, slot) in ground.held() {
+        scratch.volume.lay(n, chunk::blocks(slot), table);
     }
     scratch.quads.clear();
     // A chunk none of whose voxels shows a face shows none coarser either.
@@ -583,8 +584,13 @@ const _: () = assert!(VOLUME <= u16::MAX as usize + 1, "an edit's voxel index fi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::coords::AREA;
-    use crate::world::light::NO_TOP;
+    use crate::session::tests_support::session_of;
+    use crate::session::{MeshJob, MorkSessionSpec};
+    use crate::world::coords::{AREA, EDGE, local_index};
+    use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour};
+    use crate::world::slope::Ramps;
+    use crate::world::voxel::{RampMode, Voxel};
+    use crate::world::{ChunkPos, VoxelPos};
 
     const SEED_TOP: i32 = 20;
 
@@ -638,6 +644,67 @@ mod tests {
             heights[index] = top;
         }
         heights
+    }
+
+    /// Marked stone to y 8, raised by one block where `x` is below 10, as the middle of a mesh job
+    /// with a slot of the same ground at y 8 beside it in +x, or none.
+    #[allow(unsafe_code)]
+    #[test]
+    fn a_marked_edge_beside_an_absent_neighbour_stays_down() {
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 1,
+            mesh_pages: 1,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let (api, block, memory) = session_of(&spec);
+        let table = crate::content::tests_support::test_shared().table();
+        let marked = Voxel::new(crate::content::tests_support::test_block("stone"), RampMode::On(5)).expect("a mode");
+        for (slot, edge) in [(0_u32, 10_usize), (1, 0)] {
+            let mut blocks: chunk::Blocks = [Voxel::default(); VOLUME];
+            for x in 0..EDGE {
+                for z in 0..EDGE {
+                    for y in 0..=8 + usize::from(x < edge) {
+                        blocks[local_index(x, y, z)] = marked;
+                    }
+                }
+            }
+            // SAFETY: the test plays the worker that owns the slot, before anything reads it.
+            unsafe {
+                let worker = api.worker_side(Task::Chunk(slot));
+                chunk::store(&blocks, worker.payload_mut(slot));
+            }
+        }
+        // SAFETY: the test plays the mesh job's worker.
+        let worker = unsafe { api.worker_side(Task::Mesh(0)) };
+        // The rises of the cells 10 to 12 at z 8, with the slot `beside` in +x.
+        let rises = |beside: u32| {
+            let mut sources = [NO_SLOT; NEIGHBOURS];
+            sources[neighbour(0, 0, 0)] = 0;
+            sources[neighbour(1, 0, 0)] = beside;
+            let job = MeshJob {
+                pos: ChunkPos::new(0, 0, 0),
+                version: 0,
+                level: 0,
+                sources,
+                columns: [0; NEIGHBOUR_COLUMNS],
+                ramp_cap: 5,
+            };
+            // SAFETY: both slots are written, and nothing writes them again.
+            let ground = unsafe { worker.mesh_ground(&job) };
+            let ramps = Ramps::new(&ground, &table, job.ramp_cap);
+            [10, 11, 12].map(|x| ramps.slope_by_corner(VoxelPos::new(x, 8, 8)).map(|slope| slope.rises))
+        };
+        assert_eq!(rises(1), [Some([64, 64, 51, 51]), Some([51, 51, 38, 38]), Some([38, 38, 26, 26])]);
+        // The corners at x 12 are 4 cells from the first column that is not held, nearer than the run
+        // of 5; those at x 11 are 5 from it, so the cell between x 10 and 11 is as it was.
+        assert_eq!(rises(NO_SLOT), [Some([64, 64, 51, 51]), Some([51, 51, 0, 0]), None]);
+        // SAFETY: allocated by `session_of` with this layout, and nothing reads the session after.
+        unsafe { std::alloc::dealloc(block, memory) };
     }
 
     #[test]

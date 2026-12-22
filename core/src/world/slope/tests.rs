@@ -694,6 +694,29 @@ fn queries_answer_from_the_triangles_of_the_slope_under_them() {
 }
 
 #[test]
+fn a_picture_keeps_a_corner_down_only_where_it_needs_ground_that_is_not_held() {
+    let table = table(4, 4);
+    let by_corner = |land: &Land, x: i32| {
+        let slope = Ramps::new(land, &table, 4).slope_by_corner(VoxelPos::new(x, 0, 0));
+        slope.map(|slope| slope.rises)
+    };
+    let land = Land::step(0, STONE, STONE).holding(|at| at.x < 6);
+    // The corners at x 3 are nearer to the column that is not held than the run of the ground
+    // there, and those at x 2 are as far from it as that run.
+    assert_eq!(
+        [0, 1, 2, 3, 6].map(|x| by_corner(&land, x)),
+        [Some([64, 64, 48, 48]), Some([48, 48, 32, 32]), Some([32, 32, 0, 0]), None, None]
+    );
+    // The cells 1 and 2 share the corners at x 2, and read different columns.
+    assert_eq!(slope_at(&land, &table, 4, [2, 0, 0]), Err(Unknown), "movement does not guess");
+    assert_eq!(rises(&land, &table, 4, [1, 0, 0]), by_corner(&land, 1));
+    let all = Land::step(0, STONE, STONE);
+    for x in -1..6 {
+        assert_eq!(by_corner(&all, x), rises(&all, &table, 4, [x, 0, 0]), "with all held, at x {x}");
+    }
+}
+
+#[test]
 fn unheld_ground_is_unknown_and_never_flat() {
     let table = table(4, 4);
     let low = Land::step(0, STONE, STONE).holding(|at| at.y < 3);

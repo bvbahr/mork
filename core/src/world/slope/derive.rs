@@ -40,6 +40,8 @@ enum Column {
     Raised { run: u8, block: MorkBlockId },
     /// A drop, a wall of two blocks or more, or a block that is not solid.
     Bare,
+    /// The blocks that say what it is are not all held.
+    Unheld,
 }
 
 impl Column {
@@ -47,6 +49,11 @@ impl Column {
     /// is made of. Every other column ends a stretch of flat ground.
     const fn bears(self) -> bool {
         matches!(self, Self::Flat { run, .. } | Self::Raised { run, .. } if run > 0)
+    }
+
+    /// Whether the column is ground that may slope.
+    const fn eases(self) -> bool {
+        matches!(self, Self::Flat { run, .. } if run > 0)
     }
 }
 
@@ -84,6 +91,8 @@ impl Source {
 struct Window {
     columns: [[Column; SIDE]; SIDE],
     reach: i32,
+    /// None of them is `Unheld`.
+    held: bool,
 }
 
 impl Window {
@@ -114,15 +123,16 @@ fn distance(squared: u32) -> u32 {
 }
 
 impl<G: Ground> Ramps<'_, G> {
-    /// A cell's run: the player's mark on it where there is one, drawn no longer than the longest,
-    /// else its block's, and none where the air over it carries an off mark and the cell has none of
-    /// its own (`RampMode`).
+    /// A cell's run: the player's mark on it where there is one, else its block's, and none where the
+    /// air over it carries an off mark and the cell has none of its own (`RampMode`). Neither is
+    /// drawn longer than the longest.
     fn run(&self, cell: Voxel, above: Voxel) -> u8 {
-        match (cell.mode(), above.mode()) {
+        let run = match (cell.mode(), above.mode()) {
             (RampMode::Off, _) | (RampMode::Default, RampMode::Off) => 0,
-            (RampMode::On(run), _) => run.min(self.longest),
+            (RampMode::On(run), _) => run,
             (RampMode::Default, _) => self.table.blocks[usize::from(cell.block())].ramp_length,
-        }
+        };
+        run.min(self.longest)
     }
 
     fn read(&self, at: VoxelPos) -> Result<Voxel, Unknown> {
@@ -153,16 +163,18 @@ impl<G: Ground> Ramps<'_, G> {
         })
     }
 
-    fn window(&self, ground: VoxelPos) -> Result<Window, Unknown> {
-        let mut window = Window { columns: [[Column::Bare; SIDE]; SIDE], reach: i32::from(self.longest) };
-        for dz in -window.reach..=window.reach {
-            for dx in -window.reach..=window.reach {
-                let column = self.classify(ground.x + dx, ground.y, ground.z + dz)?;
-                let at = |d: i32| usize::try_from(d + window.reach).expect("an offset inside the window");
+    fn window(&self, ground: VoxelPos) -> Window {
+        let reach = i32::from(self.longest);
+        let mut window = Window { columns: [[Column::Bare; SIDE]; SIDE], reach, held: true };
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let column = self.classify(ground.x + dx, ground.y, ground.z + dz).unwrap_or(Column::Unheld);
+                let at = |d: i32| usize::try_from(d + reach).expect("an offset inside the window");
                 window.columns[at(dz)][at(dx)] = column;
+                window.held &= !matches!(column, Column::Unheld);
             }
         }
-        Ok(window)
+        window
     }
 
     /// How far the point at `at` half cells from the cell's low corner stands above flat ground, in
@@ -187,10 +199,15 @@ impl<G: Ground> Ramps<'_, G> {
         // nearest column that bears no ramp.
         let mut raised = [u32::MAX; MAX_RUN as usize + 1];
         let mut bare = u32::MAX;
+        // Only a column nearer than the ground's run can bear on the corner. One of those not held
+        // leaves the corner down, and as they are the same for every cell at the corner, so do all.
+        let bearing = (2 * u32::from(ground)).pow(2);
         for dz in -window.reach..=window.reach {
             for dx in -window.reach..=window.reach {
                 let squared = gap(at[0], dx).pow(2) + gap(at[1], dz).pow(2);
                 match window.at([dx, dz]) {
+                    Column::Unheld if squared < bearing => return 0,
+                    Column::Unheld => {}
                     Column::Raised { run, block } if run > 0 => {
                         if source.admits(block) {
                             raised[usize::from(run)] = raised[usize::from(run)].min(squared);
@@ -235,23 +252,39 @@ impl<G: Ground> Ramps<'_, G> {
     /// The slope over the ground cell at `at`, if it is flat ground that bears one and a corner of it
     /// stands above its top; `None` for a cell that stays square.
     pub fn slope(&self, at: VoxelPos) -> Result<Option<Slope>, Unknown> {
-        let Column::Flat { run, .. } = self.classify(at.x, at.y, at.z)? else { return Ok(None) };
-        if run == 0 {
+        if !self.classify(at.x, at.y, at.z)?.eases() {
             return Ok(None);
         }
-        debug_assert!(run <= self.longest, "a run of {run} is longer than the longest, {}", self.longest);
-        let window = self.window(at)?;
-        let corner = |u: i32, v: i32| self.rise_at(&window, [2 * u, 2 * v]);
+        let window = self.window(at);
+        if !window.held {
+            return Err(Unknown);
+        }
+        Ok(self.shape(&window))
+    }
+
+    /// `slope` as it is drawn, which has to answer where ground is not held: there a corner that
+    /// needs it stays down, for every cell at the corner, so that no edge between two of them opens
+    /// while the ground is away. `None` also for a cell that is not held itself.
+    pub fn slope_by_corner(&self, at: VoxelPos) -> Option<Slope> {
+        if !self.classify(at.x, at.y, at.z).is_ok_and(Column::eases) {
+            return None;
+        }
+        self.shape(&self.window(at))
+    }
+
+    /// The slope the columns of `window` make over its middle cell, which is ground that eases.
+    fn shape(&self, window: &Window) -> Option<Slope> {
+        let corner = |u: i32, v: i32| self.rise_at(window, [2 * u, 2 * v]);
         let rises = [corner(0, 0), corner(0, 1), corner(1, 0), corner(1, 1)];
         if rises == [0; 4] {
-            return Ok(None);
+            return None;
         }
         // The diagonal whose chord ends nearest the surface's own height at the cell's middle keeps a
         // ridge's crest and a valley's floor.
-        let middle = i32::from(self.rise_at(&window, [1, 1]));
+        let middle = i32::from(self.rise_at(window, [1, 1]));
         let chord = |a: u8, b: u8| (i32::from(a) + i32::from(b) - 2 * middle).abs();
         let diagonal =
             if chord(rises[0], rises[3]) <= chord(rises[1], rises[2]) { Diagonal::Main } else { Diagonal::Anti };
-        Ok(Some(Slope { rises, diagonal }))
+        Some(Slope { rises, diagonal })
     }
 }

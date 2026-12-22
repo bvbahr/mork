@@ -49,7 +49,7 @@ use shown::{BuildingPhase, NO_SHOWN, ShownState};
 
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
-use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLimits};
+use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLimits, RAMPS_OPEN};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
@@ -199,6 +199,7 @@ struct Mesh {
 
 /// Where a chunk's mesh stands.
 #[derive(Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "facts of one mesh that hold in any combination")]
 struct Drawing {
     /// The mesh drawn of it.
     mesh: Option<Mesh>,
@@ -212,6 +213,8 @@ struct Drawing {
     listed: bool,
     /// The chunk waits for a column's tops, which list it when they are found.
     awaits_columns: bool,
+    /// A chunk next to it was let go while the mesh under way was being made from it.
+    lost_neighbour: bool,
 }
 
 /// What one chunk adds to the counts of what is within the view distance (`MorkWorldStats`), as
@@ -413,6 +416,7 @@ impl Entry {
                 due: false,
                 listed: drawing.listed,
                 awaits_columns: false,
+                lost_neighbour: false,
             },
             shown: NO_SHOWN,
             shown_slots: 0,
@@ -724,11 +728,22 @@ impl<'a> Tables<'a> {
     }
 }
 
+/// What the server's welcome told of the world a replica holds a part of.
+#[derive(Clone, Copy, Debug)]
+pub struct Welcomed {
+    pub terrain_seed: u64,
+    /// The longest run a ramp has, in cells (`Message::Welcome`).
+    pub ramp_cap: u8,
+}
+
 pub struct Replica {
     shared: &'static Shared,
     pool: &'static Pool,
     api: ApiSide,
     terrain_seed: u64,
+    /// The longest run a mesh draws a slope with, in cells: the server's, and none while the gate
+    /// is closed (`RAMPS_OPEN`).
+    ramp_cap: u8,
     tables: Tables<'static>,
     limits: MorkPumpLimits,
     /// What is within the view distance, once the client has said where the held volume is
@@ -800,17 +815,19 @@ impl Replica {
         shared: &'static Shared,
         pool: &'static Pool,
         api: ApiSide,
-        terrain_seed: u64,
+        welcomed: Welcomed,
         spec: &MorkSessionSpec,
         limits: MorkPumpLimits,
         edits_shown: &'static Histogram,
     ) -> Self {
         let tables = Tables::lay(&api.tables_arena(), spec).expect("the session's layout measured the tables");
+        let Welcomed { terrain_seed, ramp_cap } = welcomed;
         Self {
             shared,
             pool,
             api,
             terrain_seed,
+            ramp_cap: if RAMPS_OPEN { ramp_cap } else { 0 },
             tables,
             limits,
             within: None,
@@ -979,11 +996,18 @@ impl Replica {
             let neighbour = &mut self.tables.entries[other as usize];
             neighbour.neighbours[NEIGHBOURS - 1 - n] = NO_ENTRY;
             // A neighbour drawn keeps the mesh it has, which was made of more than is held now,
-            // unless it drew from a shown slot while this chunk held one. One that waited for this
-            // chunk to arrive waits no longer.
-            if entry.shown != NO_SHOWN && neighbour.drawing.mesh.is_some_and(|mesh| mesh.shown) {
+            // unless it drew from a shown slot while this chunk held one, or holds a slope. A slope
+            // is shaped by what is held: a neighbour meshed again keeps its side of their edge down,
+            // and a slope left as it was would not meet it. One that waited for this chunk to arrive
+            // waits no longer.
+            if neighbour
+                .drawing
+                .mesh
+                .is_some_and(|mesh| entry.shown != NO_SHOWN && mesh.shown || self.api.mesh(mesh.slot).sloped)
+            {
                 neighbour.drawing.due = true;
             }
+            neighbour.drawing.lost_neighbour |= neighbour.drawing.job.is_some();
             if neighbour.drawing.due {
                 self.list(other);
             }
@@ -1852,6 +1876,7 @@ impl Replica {
             level: u32::from(level),
             sources,
             columns: entry.columns,
+            ramp_cap: self.ramp_cap,
         };
         let Some(mesh) = self.tables.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
         if !self.api.request_mesh(mesh, &job, clock::now_ns()) || !self.pool.submit(Task::Mesh(mesh)) {
@@ -1867,7 +1892,7 @@ impl Replica {
         }
         self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the held volume is small");
         let drawing = &mut self.tables.entries[index].drawing;
-        (drawing.job, drawing.due, drawing.level) = (Some(mesh), false, level);
+        (drawing.job, drawing.due, drawing.level, drawing.lost_neighbour) = (Some(mesh), false, level, false);
         Ok(())
     }
 
@@ -1948,9 +1973,9 @@ impl Replica {
                 self.list(u32::try_from(index).expect("the held volume is small"));
                 return;
             }
-            let pos = self.tables.entries[index].pos;
             #[cfg(any(test, feature = "test-hooks"))]
             {
+                let pos = self.tables.entries[index].pos;
                 if own_from_shown {
                     self.drawn_checks.shown_meshes_drawn += 1;
                     self.drawn_observer.on_shown_drawn(pos);
@@ -1958,23 +1983,7 @@ impl Replica {
                     self.drawn_checks.resident_drawn_below_landed += 1;
                 }
             }
-            self.tables.pages.show(pos, self.api.page_chain(self.api.mesh(mesh).first_page));
-            if any_from_shown {
-                self.shown_meshes += 1;
-            }
-            match self.tables.entries[index].drawing.mesh.replace(Mesh {
-                slot: mesh,
-                version: job.version,
-                shown: any_from_shown,
-            }) {
-                Some(old) => {
-                    if old.shown {
-                        self.shown_meshes -= 1;
-                    }
-                    self.retire_mesh(old.slot, pos);
-                }
-                None => self.stats.chunks_meshed += 1,
-            }
+            self.draw(index, Mesh { slot: mesh, version: job.version, shown: any_from_shown });
             if own_from_shown {
                 self.tables.shown_states[state_idx as usize].drawn = true;
             } else {
@@ -2000,6 +2009,28 @@ impl Replica {
         }
         if self.tables.entries[index].drawing.due {
             self.list(u32::try_from(index).expect("the held volume is small"));
+        }
+    }
+
+    /// Draws `mesh`, just made for the chunk at `index`, in place of the one drawn of it.
+    fn draw(&mut self, index: usize, mesh: Mesh) {
+        let pos = self.tables.entries[index].pos;
+        let made = self.api.mesh(mesh.slot);
+        self.tables.pages.show(pos, self.api.page_chain(made.first_page));
+        if mesh.shown {
+            self.shown_meshes += 1;
+        }
+        let drawing = &mut self.tables.entries[index].drawing;
+        // As `unwant` marks a mesh drawn: this one was still being made then.
+        drawing.due |= drawing.lost_neighbour && made.sloped;
+        match drawing.mesh.replace(mesh) {
+            Some(old) => {
+                if old.shown {
+                    self.shown_meshes -= 1;
+                }
+                self.retire_mesh(old.slot, pos);
+            }
+            None => self.stats.chunks_meshed += 1,
         }
     }
 
@@ -2231,7 +2262,9 @@ mod tests {
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::light::{MAX_LIGHT, SkyLevels, carried_corner};
+    use crate::world::mesh::{Corner, JobGround};
     use crate::world::sky::encode_heights;
+    use crate::world::slope::{Diagonal, Ramps, Slope};
     use crate::world::voxel::{PLAYER_WORK, RampMode};
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
@@ -2292,6 +2325,14 @@ mod tests {
         blocks
     }
 
+    /// The job of a fine mesh of `ORIGIN` as first held, read from `sources`.
+    fn job_at_origin(columns: [u32; NEIGHBOUR_COLUMNS], sources: [u32; NEIGHBOURS]) -> MeshJob {
+        MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns, ramp_cap: 0 }
+    }
+
+    /// The longest run the server of these replicas has told of.
+    const SERVER_CAP: u8 = 5;
+
     // The session lives in a block the test allocates, as the client lends it one.
     #[allow(unsafe_code)]
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
@@ -2310,7 +2351,8 @@ mod tests {
         // SAFETY: the session is never freed. No worker serves it unless a test starts one.
         pool.attach(unsafe { session.as_ref() });
         let edits_shown = Box::leak(Box::new(Histogram::default()));
-        (Replica::new(shared, pool, api, 1, spec, base_pump(), edits_shown), &*pool)
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: SERVER_CAP };
+        (Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -2463,6 +2505,71 @@ mod tests {
         let mut due: Vec<_> = replica.tables.entries.iter().filter(|e| e.drawing.due).map(|e| e.pos).collect();
         due.sort();
         due
+    }
+
+    /// Asks a mesh of the chunk at `pos`.
+    fn ask_mesh(replica: &mut Replica, pos: ChunkPos) -> u32 {
+        let index = replica.entry_of(pos).expect("held");
+        replica.tables.entries[index].drawing.due = true;
+        assert!(replica.mesh(index).is_ok(), "a mesh of {pos:?}");
+        replica.tables.entries[index].drawing.job.expect("asked")
+    }
+
+    /// The worker's part of the job `mesh`, which makes one quad, a slope's or a square one.
+    #[allow(unsafe_code)]
+    fn make_mesh(replica: &mut Replica, mesh: u32, sloped: bool) {
+        let slope = Slope { rises: [64, 64, 0, 0], diagonal: Diagonal::Main };
+        let quad = if sloped { Quad::top([0; 3], 1, slope, [Corner { light: 0, ao: 3 }; 4]) } else { Quad::default() };
+        let pos = replica.api.mesh_job(mesh).pos;
+        // SAFETY: no worker thread started in `replica_of`.
+        let worker = unsafe { replica.api.worker_side(Task::Mesh(mesh)) };
+        assert!(worker.store_mesh(mesh, pos, &[quad], &mut Vec::new()), "a page");
+        worker.finish(crate::session::Outcome::Built);
+        replica.complete_mesh(mesh);
+    }
+
+    #[test]
+    fn letting_a_chunk_go_makes_its_sloped_neighbours_due() {
+        clock::start();
+        let mut replica = replica_of(&MorkSessionSpec { mesh_pages: 64, ..SPEC });
+        let [drawn_sloped, drawn_flat, made_sloped, made_flat, asked_after, apart] = [
+            ChunkPos::new(1, 0, 0),
+            ChunkPos::new(-1, 0, 0),
+            ChunkPos::new(0, 0, 1),
+            ChunkPos::new(0, 0, -1),
+            ChunkPos::new(0, 1, 0),
+            ChunkPos::new(3, 0, 0),
+        ];
+        for pos in [ORIGIN, drawn_sloped, drawn_flat, made_sloped, made_flat, asked_after, apart] {
+            hold(&mut replica, pos.x, pos.z, &[pos.y]);
+        }
+        for column in replica.tables.columns.iter_mut() {
+            column.topped = true;
+        }
+        for (pos, sloped) in [(drawn_sloped, true), (drawn_flat, false), (apart, true)] {
+            let mesh = ask_mesh(&mut replica, pos);
+            make_mesh(&mut replica, mesh, sloped);
+        }
+        let [sloped_job, flat_job] = [made_sloped, made_flat].map(|pos| ask_mesh(&mut replica, pos));
+        assert_eq!(due(&replica), []);
+
+        // `hold` made up its resident slot, which there is nothing to retire.
+        let index = replica.entry_of(ORIGIN).expect("held");
+        replica.tables.entries[index].resident = None;
+        replica.unwant(ORIGIN).expect("room");
+        assert_eq!(due(&replica), [drawn_sloped], "a slope drawn may not meet what is now meshed beside it");
+
+        make_mesh(&mut replica, sloped_job, true);
+        make_mesh(&mut replica, flat_job, false);
+        let mesh = ask_mesh(&mut replica, asked_after);
+        make_mesh(&mut replica, mesh, true);
+        let mut expected = [drawn_sloped, made_sloped];
+        expected.sort();
+        assert_eq!(due(&replica), expected, "one being made then is asked again, and one asked since is not");
+
+        let mesh = ask_mesh(&mut replica, made_sloped);
+        make_mesh(&mut replica, mesh, true);
+        assert_eq!(due(&replica), [drawn_sloped], "asked again once, not for ever");
     }
 
     #[test]
@@ -3441,6 +3548,53 @@ mod tests {
         }
         advance_until(&mut replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
         (replica, pool, worker)
+    }
+
+    /// Stone to y 8, raised by one block where `x` is below 10, the player's mode on every voxel of
+    /// it, meshed by a worker under a server whose cap would let the marks ease it.
+    #[test]
+    fn marked_ground_meshes_square_while_the_gate_is_closed() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let marked =
+            Voxel::new(crate::content::tests_support::test_block("stone"), RampMode::On(SERVER_CAP)).expect("a mode");
+        let mut blocks = crate::world::chunk::air();
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..=8 + usize::from(x < 10) {
+                    blocks[local_index(x, y, z)] = marked;
+                }
+            }
+        }
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let state = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        advance_until(&mut replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        pool.stop();
+        worker.join().expect("the worker ends");
+
+        let (_, _, quads) = drawn_quads(&replica).expect("drawn");
+        assert!(!quads.is_empty() && quads.iter().all(|quad| !quad.is_sloped()));
+        let mesh = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].drawing.mesh.expect("drawn");
+        assert!(!replica.api.mesh(mesh.slot).sloped);
+        // The job's ground holds the marks, and it is the cap alone that keeps them square.
+        let job = replica.api.mesh_job(mesh.slot);
+        let slots =
+            job.sources.map(|slot| (slot != NO_SLOT).then(|| replica.api.held_chunk(slot).expect("a source held")));
+        let ground = JobGround::new(job.pos, slots);
+        let table = replica.api.table();
+        let slope = |cap| Ramps::new(&ground, table, cap).slope_by_corner(VoxelPos::new(10, 8, 8));
+        assert!(slope(SERVER_CAP).is_some());
+        assert_eq!((job.ramp_cap, slope(job.ramp_cap)), (0, None));
     }
 
     #[test]
@@ -5039,6 +5193,7 @@ mod tests {
             level: 0,
             sources: [NO_SLOT; NEIGHBOURS],
             columns: replica.tables.entries[origin_idx].columns,
+            ramp_cap: 0,
         };
         assert!(replica.api.request_mesh(mesh_slot, &stale_job, 0));
         for col in stale_job.columns {
@@ -5338,8 +5493,14 @@ mod tests {
             let mesh_slot = r.tables.free_meshes.pop().expect("mesh slot");
             let mut sources = [NO_SLOT; NEIGHBOURS];
             sources[neighbour(0, 0, 0)] = shown_slot;
-            let job =
-                MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns: r.tables.entries[origin_idx].columns };
+            let job = MeshJob {
+                pos: ORIGIN,
+                version: 0,
+                level: 0,
+                sources,
+                columns: r.tables.entries[origin_idx].columns,
+                ramp_cap: 0,
+            };
             assert!(r.api.request_mesh(mesh_slot, &job, 0));
             r.tables.pins[shown_slot as usize] += 1;
             for col in job.columns {
@@ -5823,6 +5984,7 @@ mod tests {
                 level: 0,
                 sources: [NO_SLOT; NEIGHBOURS],
                 columns: replica.tables.entries[first_idx].columns,
+                ramp_cap: 0,
             };
             assert!(replica.api.request_mesh(mesh_slot, &job, 0));
             for col in job.columns {
@@ -5863,8 +6025,7 @@ mod tests {
             let mesh_slot = r.tables.free_meshes.pop().expect("mesh slot");
             let mut sources = [NO_SLOT; NEIGHBOURS];
             sources[neighbour(0, 0, 0)] = shown_slot;
-            let job =
-                MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns: r.tables.entries[origin_idx].columns };
+            let job = job_at_origin(r.tables.entries[origin_idx].columns, sources);
             assert!(r.api.request_mesh(mesh_slot, &job, 0));
             r.tables.pins[shown_slot as usize] += 1;
             for col in job.columns {
@@ -6008,8 +6169,14 @@ mod tests {
         let m1 = replica.tables.free_meshes.pop().expect("mesh slot");
         let mut sources = [NO_SLOT; NEIGHBOURS];
         sources[neighbour(0, 0, 0)] = s1;
-        let job =
-            MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns: replica.tables.entries[origin_idx].columns };
+        let job = MeshJob {
+            pos: ORIGIN,
+            version: 0,
+            level: 0,
+            sources,
+            columns: replica.tables.entries[origin_idx].columns,
+            ramp_cap: 0,
+        };
         assert!(replica.api.request_mesh(m1, &job, 0));
         replica.tables.pins[s1 as usize] += 1;
         for col in job.columns {
@@ -6126,6 +6293,7 @@ mod tests {
             level: 0,
             sources: [NO_SLOT; NEIGHBOURS],
             columns: replica.tables.entries[origin_idx].columns,
+            ramp_cap: 0,
         };
         assert!(replica.api.request_mesh(m_stale, &stale_job, 0));
         for col in stale_job.columns {
@@ -6303,6 +6471,7 @@ mod tests {
             level: 0,
             sources: n_sources,
             columns: replica.tables.entries[neighbour_idx].columns,
+            ramp_cap: 0,
         };
         assert!(replica.api.request_mesh(m_n, &n_job, 0));
         replica.tables.pins[n_sources[neighbour(0, 0, 0)] as usize] += 1;
@@ -6691,6 +6860,7 @@ mod tests {
             level: 0,
             sources: sources1,
             columns: replica.tables.entries[neighbour_idx].columns,
+            ramp_cap: 0,
         };
         assert!(replica.api.request_mesh(m1, &job1, 0));
         replica.tables.pins[sources1[neighbour(0, 0, 0)] as usize] += 1;
@@ -6736,6 +6906,7 @@ mod tests {
             level: 0,
             sources: sources2,
             columns: replica.tables.entries[neighbour_idx].columns,
+            ramp_cap: 0,
         };
         assert!(replica.api.request_mesh(m2, &job2, 0));
         replica.tables.pins[sources2[neighbour(0, 0, 0)] as usize] += 1;
@@ -6813,6 +6984,7 @@ mod tests {
                 level: 0,
                 sources,
                 columns: replica.tables.entries[neighbour_idx].columns,
+                ramp_cap: 0,
             };
             assert!(replica.api.request_mesh(mesh, &job, 0));
             replica.tables.pins[sources[neighbour(0, 0, 0)] as usize] += 1;

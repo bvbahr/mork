@@ -6,8 +6,9 @@ use crate::world::slope::reach::RampCap;
 /// Whether content may give a block a ramp. Closed until the slice's tracer, which opens it once
 /// every consumer of the ground (drawing, movement, rays, sight) meets slopes: a slope that is drawn
 /// but not walked is worse than none, so neither content nor a mod may draw one before then.
-/// Fixtures that exercise the model build their blocks directly and are not held to it.
-const RAMPS_OPEN: bool = false;
+/// A player's ramp mode needs no content, so until then a client draws no mark's slope either
+/// (`Replica`). Fixtures that exercise the model build their blocks directly and are not held to it.
+pub(crate) const RAMPS_OPEN: bool = false;
 
 impl BlocksContent {
     /// Fails with the reason when a block's ramp runs further than the loaded actor kinds leave

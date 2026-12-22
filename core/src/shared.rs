@@ -75,6 +75,8 @@ pub enum Event {
         tick_hz: u32,
         tick: u64,
         terrain_seed: u64,
+        /// The longest run a ramp has, in cells (`Message::Welcome`).
+        ramp_cap: u8,
         /// The actor the player is, among those the server tells of.
         actor: u16,
         /// How many ticks past the server's an input may be stamped.

@@ -1,5 +1,5 @@
 //! FNV-1a, written out so no digest depends on std or the platform (D-276Z5EFVMZJ73CIW): the
-//! server and every client must get the same value for the same blocks, and every build the same
+//! server and every client must get the same value for the same voxels, and every build the same
 //! digest for the same source.
 
 pub const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;

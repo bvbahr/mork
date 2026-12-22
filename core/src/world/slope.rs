@@ -18,6 +18,7 @@
 //!
 //! What the ground does not hold is `Unknown`, never flat: an answer is a `Result` whose error says
 //! the blocks it needs are not there, so a caller cannot take unknown ground for open or for level.
+//! A picture has to show something there all the same, and asks `Ramps::slope_by_corner`.
 
 use std::ops::RangeInclusive;
 
@@ -70,9 +71,8 @@ pub struct Ramps<'a, G> {
 
 impl<'a, G: Ground> Ramps<'a, G> {
     /// The model over `ground`, with slopes of at most `longest` cells, which is at most what a
-    /// chunk's mesh holds (`MAX_RUN`). A mark that asks for more is drawn at `longest`, as a
-    /// retune keeps a player's mark; a block that asks for more is one that validation refuses, so
-    /// it is a defect here.
+    /// chunk's mesh holds (`MAX_RUN`). A mark or a block that asks for more is drawn at `longest`,
+    /// as a retune keeps a player's mark; 0 keeps all ground square.
     pub fn new(ground: &'a G, table: &'a MorkBlockTable, longest: u8) -> Self {
         assert!(longest <= MAX_RUN, "a run of {longest} reads past a chunk's mesh, which holds {MAX_RUN}");
         Self { ground, table, longest }

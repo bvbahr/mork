@@ -42,7 +42,7 @@ use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::DrawnChecks;
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
-    MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError,
+    MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError, Welcomed,
 };
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_LADDERS, PAGE_QUADS,
@@ -845,6 +845,8 @@ pub struct CoreApi {
     told: Option<Told<'static>>,
     /// How many ticks a told actor may go unheard before it is let go (`Message::Welcome`).
     expiry_ticks: u8,
+    /// The longest run a ramp has, in cells (`Message::Welcome`), which a session's replica is made with.
+    ramp_cap: u8,
     /// The version of the told set the light slots were last reconciled against (`Told::shown_times`); none until the
     /// session's first.
     lit_times: Option<u64>,
@@ -1041,6 +1043,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             skipping: 0,
             told: None,
             expiry_ticks: 0,
+            ramp_cap: 0,
             lit_times: None,
             drawn_times: None,
             clock: Clock::default(),
@@ -1330,8 +1333,8 @@ impl CoreApi {
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
         let edits_shown = self.timings.edits_shown();
-        self.replica =
-            Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
+        let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
+        self.replica = Some(Replica::new(self.shared, self.pool, api, welcomed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement, self.view.server_tick_hz) };
         // SAFETY: from the caller; `told_at` is inside the block, at the block alignment, past what the world and the
@@ -2138,6 +2141,7 @@ impl CoreApi {
                 tick_hz,
                 tick,
                 terrain_seed,
+                ramp_cap,
                 actor,
                 input_lead_ticks,
                 stale_after_ticks,
@@ -2146,6 +2150,7 @@ impl CoreApi {
                 admissions,
             } => {
                 self.expiry_ticks = expiry_ticks;
+                self.ramp_cap = ramp_cap;
                 self.walking.begin_session(stale_after_ticks);
                 self.walk_report.reset();
                 self.own_word = None;
@@ -2740,6 +2745,7 @@ mod tests {
                 tick_hz: 30,
                 tick: 100,
                 terrain_seed: 0,
+                ramp_cap: 0,
                 actor: 1,
                 input_lead_ticks: 8,
                 stale_after_ticks: 8,
@@ -3900,6 +3906,7 @@ mod tests {
             tick_hz: 30,
             tick: 100,
             terrain_seed: 0,
+            ramp_cap: 0,
             actor: 1,
             input_lead_ticks: 8,
             stale_after_ticks: 8,

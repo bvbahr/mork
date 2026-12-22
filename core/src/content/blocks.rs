@@ -9,6 +9,8 @@ use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MorkBlockId}
 mod table;
 mod validate;
 
+pub(crate) use validate::RAMPS_OPEN;
+
 /// `blocks.json`: the blocks a world is made of, keyed `<content pack>:<name>`. A block's id is its rank among
 /// the keys plus one (D-KXNRJ3JUHPPXMNEZ), so adding one is a content change alone. Peer-shared:
 /// the server's perception and every client's picture must agree on what each id is.
