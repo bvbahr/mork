@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-18
 read_if:
   - you change what mobs hear, add a noise source or sense, or propagate sound

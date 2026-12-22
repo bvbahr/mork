@@ -6,7 +6,7 @@ Steps 1 to 4 and 6 are settled and can be built, step 4 once the owner has accep
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
-  - Why first: about 9 ms of the slowest ticks at the idle clock, for the smallest change. The report comes with it because every later step claims a stage, no two phases compare without the clock, and steps 3 and 5 are judged by first routes.
+  - Why first: about 9 ms of the slowest ticks at the idle clock, for the smallest change. The report comes with it because every later step claims a stage, and no two phases compare without the clock.
   - Done when: many pursuers of one place cost one lookup until ground that can change the answer changes; and the report gives, at hunt32 and hunt128, each stage's mean in the ticks at or over the p99 beside its own p99, a fixed spin timed outside the counted CPU, the tick each hunter first has a route, the hunters still without one, the age of routes, and steps without a route apart from stalls (B-IZCKTFB64LTVZQRD asks for these).
   - Tests, in the nav module: 60 pursuers of one place cost one lookup, and of several old places of one player one each; a change far off costs none; `none` becomes an answer when its chunk arrives, and an answer becomes `none` when it leaves; a nearer column that gains a cell, and a lower floor, are taken; over a few hundred random edits and chunks that come and go, the kept answer is the one a fresh lookup finds.
 - [x] 2. **Light only as far as it can be seen by** (1). DESIGN.md, 2.
@@ -48,13 +48,14 @@ Steps 1 to 4 and 6 are settled and can be built, step 4 once the owner has accep
     - a target that slips behind a wall after a look is followed to its one noise through the quiet ticks after, and a silent one only to its pose at the look (a held sight that deafens or takes the place back, a pose read between looks);
     - the count is 1 at the look that fails, and 0 again on a noise (a count that runs under a held sight);
     - a wall put up, or a light put out, just after a look changes the verdict at the next and not before (a kept light that outlives its world);
-    - and four that each check target, goal, movement, count and the hearing counters:
-      - between two looks at A, a mob hears A elsewhere, turns to the nearer B, and B leaves: it goes to A's pose at the look (a place carried across targets);
+    - and five that each check target, goal, movement, count and the hearing counters:
+      - between two looks at A, a mob turns to the nearer B, and B leaves: it goes to A's pose at the look (a place carried across targets);
+      - the same, but it hears A elsewhere before it turns: it never goes to A's pose at the look, and stands until A's next look or a noise (a look older than what it last heard);
       - its target leaves on the tick another player makes the only noise: it stands and hears nothing, and a noise on the next tick wakes it (a waking on the tick a target is let go);
       - its target makes a noise under a held sight: it stops at its reach from the noise's place, and the noise counts as heard and not as a target found again (the look's distance, a wrong counter);
       - its target makes a noise on the tick of a look that sees them: it hears nothing (ears asked beside a fresh sight).
-- [ ] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3.
-  - Done when: a field builds only the columns it asks for, a change marks only those it reaches, `GRAPH_UNIT` is 16, and `nav_work_per_tick` is the least that meets the floor step 3 recorded, 4,000 if it does. If step 4 has merged since, which changes when mobs notice a player, the floor is taken anew on the code just before this step.
+- [ ] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3, and the budget after the owner's answer on `route-work`.
+  - Done when: a field builds only the columns it asks for, a change marks only those it reaches, `GRAPH_UNIT` is 16, and `nav_work_per_tick` is the least with which step 3's hunts are no worse than its floor by its rule, 4,000 if they are not. The report's first route judges nothing here: it is when a hunter was given a slot, which may not cover it, on a server whose ticks follow the clock. If step 4 has merged since, which changes when mobs notice a player, the floor is taken anew on the code just before this step.
   - Tests, in the nav module: a whole field over columns built as it asks is the field over whole graphs, cell for cell, at budgets that cut a scan at every point of it, over diagonals that cross a chunk's layers; a field that stopped is compared by step 3's rule; after a few hundred edits, some reaching across chunks, a column read is the column built fresh; the sizing test counts the new tables with a saturated fixture, and the allocation test covers them.
 - [ ] 6. **A mob steps where its own step's ground is held** (0.7). DESIGN.md, 6. A player sees this one: none freezes at 8 m once the ground has loaded.
   - It promises the steps that are newly safe, and nothing for mobs beyond them.
