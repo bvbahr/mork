@@ -39,7 +39,7 @@ Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, 
 
 
 ## Next
-Hold: a run on a real Windows PC with a GPU (criterion 3), and the words of gpu-unfit (gpu-words, drive-calls/2026-12-22-cliffs-and-words of the shelf)
+Hold: a run on a real Windows PC with a GPU (criterion 3); the steps were given in chat on 2026-12-22
 
 On main as b9bc1c95. The steps for the PC were given in chat on 2026-12-22. Then close.
 
@@ -48,6 +48,7 @@ On main as b9bc1c95. The steps for the PC were given in chat on 2026-12-22. Then
 - Criterion 2, under wine, each with its line for the player, its cause in the log and exit 1: OpenGL held at 3.3; and, by faults put in for the run and taken out again, a missing function, a missing extension, no accelerated format, too few uniform components (272beee6), an address that is none for `glBindTexture` and for `wglGetExtensionsStringARB`, and a pixel format the driver does not describe (d1e6f569). The probe and sokol took the same pixel format.
 - Review (astra): FIX FIRST 3, then in verification two still open: an address that is none, and a search for a format unlike sokol's. Both are closed in d1e6f569, by the lead, by running sokol's own search; that commit has had no second reader.
 - On the merged tree (78c4e6a3): check, analysis, build-windows, the full suite (1955 passed, 22 skipped) and CI 51110037521 (linux, windows, windows-run) pass.
+- The owner (sheet cliffs-and-words, 2026-12-22): gpu-words = keep.
 
 ## Harvest
 - [x] decision: Windows draws with sokol's OpenGL and asks the machine first (D-W3SPMXD4LR43EUIB, for D-URTLLUTTZOJWYH3K)

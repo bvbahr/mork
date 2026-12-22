@@ -10,8 +10,6 @@ success_criteria:
   - 'A mob beyond the players'' 16 m reach moves instead of freezing, and its promotion to the full tier passes the support and clearance checks against held blocks: a module test covers a top over a cave, a non-solid opaque top and a gap too low for zombie_1, and the scenario counts promotions moved or held back'
   - Tiers, staggering and the walkability graph's regions follow tick, id and position only and replay identically on the same build; regions are sized at freeze with a saturated fixture, allocate nothing in steady ticks and ship with their first consumer
   - With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # slice/tiers
@@ -33,8 +31,6 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-Hold: may step 3b merge over its missed limit, and what a zombie does at a cliff (drive-calls/2026-12-22-cliffs-and-words of the shelf)
-
 Step 3b is built and reviewed (task/tiers-followers-code, df20d56e) and waits for the owner: cold ground, not hunted, is worse by 20.8 ± 10.6 ticks in 1,000 where +15 with its error is the most. The sheet is drive-calls/2026-12-22-cliffs-and-words of the shelf: `merge-following` (recommended: merge) and `cliff-behaviour` (recommended: over the edge after the player). On a yes, main goes into the branch, then CI, and 3 and 3b merge together with suite-named; the answers of the three older sheets are worked into the documents after that. The default map's shape is not ruled (the owner, 2026-12-22); the hunts on calm ground show that 3b and 5 are needed however steep it is made.
 
 
@@ -150,6 +146,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 **Step 6, a mob steps where its own step's ground is held** (task/tiers-held-step): astra's code review asked for one fix round over three findings, and its verification closed them and found nothing new. On the reference machine (6ef24704, 20261222T074711Z-scenario-world) the horde is raised in full, none waits for its ground or goes unwanted, and as many hunt as before: 31.39 of 32, 119.60 of 128 and 116.51 of 120, against 30.91 to 31.23, 119.97 to 123.72 and 113.41 to 116.10 in the runs before it. The same budgets break as on main. A first run (527351cd, 20261222T063624Z-scenario-world) had 109.98 of 128: the wider rule let the scenario place hunters two chunks above the players, past their 12 m sight, so a concentrated hunter now stands at most a chunk from some player's own.
 
 **Step 4, a look every fourth tick** (task/tiers-looks, 61a20025 on main): reviewed by astra and verified, the named suite 3 of 3 with main merged in, CI 51091509909 green on the squash's own tree.
+- The owner (sheet cliffs-and-words, 2026-12-22): merge-following = merge, so step 3b merges over its missed limit; cliff-behaviour = over-the-edge: a hunting zombie goes over the edge after its player, and takes a way round where that is short. It needs a design and its own measurements.
 
 ## Harvest
 - [ ] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall

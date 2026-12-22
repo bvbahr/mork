@@ -11,8 +11,6 @@ success_criteria:
   - Where a fine sloped mesh meets a coarse stepped one no hole shows, after an edit and across a level transition, tested on the adjoining meshes
   - A neighbour the mesh job does not hold is unknown ground and never air, tested with a marked edge beside an absent neighbour, and the longest run a mesh holds is confirmed or changed with SIDE_TRIM
   - 'Shipped content draws as before: the frame scenarios on the reference machine hold gpu-terrain at most 7 ms p99 and gpu at most 14 ms p99 with no measurable rise against main, and a ramp-bearing fixture''s cost is recorded beside them'
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/ramp-draw
@@ -40,8 +38,6 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-Hold: whether the eyes scene's small rise is accepted (slopes-cost, drive-calls/2026-12-22-cliffs-and-words of the shelf)
-
 All commits of DESIGN.md's order are on main. On accept: harvest and close, with task/ramp-draw-open and the worktrees.
 
 ## Evidence
@@ -78,6 +74,7 @@ All commits of DESIGN.md's order are on main. On accept: harvest and close, with
   **The rule failed**: 5759 without is above 5631 with, so the cost is not shown by it. Seen afterwards, and so no verdict: over the three sets of runs 8 of 9 with slopes in the build have a p99 above 5.5 ms, and 1 of 9 without
 - 2026-12-22 ten runs of frame-eyes in turn, by a rule fixed before them (a rise only if the median of terrain's p99 is over 128 us above that without the slope's branches in the fragment stage): with them 6079, 5183, 5247, 5311, 5119 us, without 5567, 6015, 5055, 5630, 5567. Medians 5247 and 5567, so there is no rise and no candidate was written. The fragment stage is not where the eyes scene's earlier rise comes from, and one build's p99 spreads by about 1 ms.
 - Sloped ground, on the branch that never merges (task/ramp-draw-open), scenario frame on the reference machine: terrain p99 4416 to 4479 us and mean 3543 (7000 allowed).
+- The owner (sheet cliffs-and-words, 2026-12-22): slopes-cost = accept: the eyes scene's small rise stands, well within the ground's 7 ms.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
