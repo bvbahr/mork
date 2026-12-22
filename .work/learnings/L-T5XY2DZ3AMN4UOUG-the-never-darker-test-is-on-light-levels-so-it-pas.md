@@ -5,7 +5,7 @@ read_if:
   - you rely on the never-darker test to judge how dark a place looks
 refs:
   - core/src/content/view.rs#LightCurveContent
-  - core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
+  - core/src/world/mesh/tests.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
 ---
 
 # L-T5XY2DZ3AMN4UOUG The never-darker test is on light levels, so it passes under any picture curve

@@ -10,7 +10,7 @@ read_if:
   - you add a replicated subject
 refs:
   - core/src/world/light.rs#perceived
-  - core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
+  - core/src/world/mesh/tests.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
   - core/src/replica/check.rs#LightCheck
 ---
 
