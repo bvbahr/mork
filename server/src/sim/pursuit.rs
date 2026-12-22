@@ -177,9 +177,7 @@ fn wall_course(
     let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
 
     // Until its first look at the player the mob has no sight of them.
-    while !arena.looks_next(player) {
-        arena.step_tick();
-    }
+    arena.run_until_look(player, Arena::step_tick);
     // In sight until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
     while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
@@ -193,9 +191,7 @@ fn wall_course(
     // The glass is closed: the player's next look is the first that fails, with the target still the player and the
     // place where it saw them. Until then the mob holds its sight; the course is timed from that look.
     window(&mut arena, at, "stone");
-    while !arena.looks_next(player) {
-        arena.step_tick();
-    }
+    arena.run_until_look(player, Arena::step_tick);
     arena.step_tick();
     let held = target_of(&arena).expect("it still has its target");
     assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");

@@ -262,11 +262,10 @@ fn a_mob_that_sees_a_player_hunts_the_one_it_sees_and_not_the_one_it_hears() {
     let walker = arena.add_player(1, 0.0, -3.0);
     arena.settle();
     let mob = arena.add_mob(NAVIGATOR, 0.0, 0.0);
+    // On the tick of the seen player's look, so that both reach the mob at once; the walker sets off on that tick, as
+    // its steps before would reach the mob first.
+    arena.run_until_look(seen, |arena| stand(arena, &[(0, None), (1, None)]));
     walking_already(&mut arena, walker, FACING_X);
-    // On the tick of the seen player's look, so that both reach the mob at once.
-    while !arena.looks_next(seen) {
-        stand(&mut arena, &[(0, None), (1, None)]);
-    }
     let noises = noises_made(&arena);
     drive(&arena, 0, FACING_Z, 0, None);
     walk(&mut arena, 1, FACING_X);
@@ -377,13 +376,13 @@ fn a_hunter_keeps_its_target_when_another_player_it_never_saw_makes_the_nearer_n
     walking_already(&mut arena, other, FACING_X);
     // Until the look that fails the mob holds its sight; the count starts at that one.
     let mut walked = 0;
-    while !arena.looks_next(target_player) {
-        drive(&arena, 0, FACING_Z, 0, None);
-        walk(&mut arena, 1, FACING_X);
+    arena.run_until_look(target_player, |arena| {
+        drive(arena, 0, FACING_Z, 0, None);
+        walk(arena, 1, FACING_X);
         walked += 1;
-        let held = hunted(&arena, mob).expect("still hunting");
+        let held = hunted(arena, mob).expect("still hunting");
         assert_eq!((held.handle, held.last_seen, held.ticks_unseen), (target_player, seen_at, 0), "held till the look");
-    }
+    });
     for unseen in 1..=ticks {
         drive(&arena, 0, FACING_Z, 0, None);
         walk(&mut arena, 1, FACING_X);
@@ -427,9 +426,7 @@ fn a_hunter_that_hears_nothing_forgets_its_target_as_before_and_a_deaf_one_hears
         arena.sim.actors.get_mut(player).expect("player").state = arena.standing_at(-3.0, -2.0);
         walking_already(&mut arena, player, FACING_X);
         // Through the look that fails, where the count starts, and four ticks after it.
-        while !arena.looks_next(player) {
-            walk(&mut arena, 0, FACING_X);
-        }
+        arena.run_until_look(player, |arena| walk(arena, 0, FACING_X));
         for _ in 0..5 {
             walk(&mut arena, 0, FACING_X);
         }
@@ -610,10 +607,10 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let (arena, ground, player, mob) = (&mut hall.arena, &hall.ground, hall.player, hall.mob);
     let mut staging = Vec::new();
     // Until its first look at the player the mob has no sight of them.
-    while !arena.looks_next(player) {
+    arena.run_until_look(player, |arena| {
         stand(arena, &[(0, None)]);
         staging.push(position_of(arena, mob));
-    }
+    });
     while arena.stats().nav.routes_adopted == 0 {
         assert!(
             arena.tick < STAGING_TICKS,
@@ -653,12 +650,12 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let mut stopped = None;
     // The mob holds its sight until the player's next look, which is the first that fails: what comes after the player
     // left is counted from it.
-    while !arena.looks_next(player) {
+    arena.run_until_look(player, |arena| {
         drive(arena, 0, FACING_Z, 0, None);
         arena.step_tick();
         let held = hunted(arena, mob).expect("it holds its sight");
         assert_eq!((held.handle, held.last_seen, held.ticks_unseen), (player, seen_at, 0), "until the look");
-    }
+    });
     for n in 0..give_up + 150 {
         let steer = steer_towards(&position_of(arena, player), &goal, 0.1, false, 0);
         if moves_on && n > 0 && steer.forward != 0 {

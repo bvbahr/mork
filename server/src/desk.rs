@@ -53,7 +53,7 @@ pub enum DespawnMobError {
 }
 
 /// What the server's perception table holds for `(mob, target)` as of the last completed tick. A mob looks at a player
-/// on one tick in four that the sim runs.
+/// on one tick of every `world.look_every_ticks` that the sim runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerceptionState {
     NoSuchMob,

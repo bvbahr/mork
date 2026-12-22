@@ -379,14 +379,11 @@ impl Mobs {
     }
 }
 
-/// A mob looks at a player on one tick of every this many that the sim runs.
-pub(crate) const LOOK_EVERY_TICKS: u32 = 4;
-
-/// Whether the player with actor id `id` is looked at on the tick after `ran` ticks the sim has run, so that players
-/// whose ids differ modulo `LOOK_EVERY_TICKS` are lit on different ticks. The count may wrap, which keeps every
-/// phase: it divides the count's range.
-pub(crate) fn looked_at(ran: u32, id: u16) -> bool {
-    ran.wrapping_add(u32::from(id)).is_multiple_of(LOOK_EVERY_TICKS)
+/// Whether the player with actor id `id` is looked at on the tick after `ran` ticks the sim has run, a mob looking at
+/// a player on one tick of every `every` (`world.look_every_ticks`), so that players whose ids differ modulo `every`
+/// are lit on different ticks. The count is wide enough never to wrap, so any `every` keeps every phase.
+pub(crate) fn looked_at(ran: u64, id: u16, every: u32) -> bool {
+    (ran + u64::from(id)).is_multiple_of(u64::from(every))
 }
 
 /// A player's last look: the tick it was on and where they stood at it. All mobs look at once, so what one saw of

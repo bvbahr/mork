@@ -38,8 +38,6 @@ use super::{FloorWindows, PeakRate, ScriptedClient, busiest, start_server_staged
 pub const TICK_HZ: u32 = 30;
 /// The players a server is sized for (D-CBCY4M2MH23FPM7A).
 pub const CROWD: usize = 8;
-/// A player is looked at on one tick in this many that the sim runs.
-const LOOK_EVERY_TICKS: u32 = 4;
 /// The crowd's view distance, in metres across and up: short enough for eight clients in one
 /// process, and still several times the answers each may have in flight.
 const CROWD_VIEW_M: (u32, u32) = (40, 24);
@@ -833,12 +831,13 @@ impl<'a> Crowd<'a> {
         // tick, so a window of `ticks` ticks may hold `ticks - 1` of the hunt's.
         let before = self.server.stats();
         let server = self.server;
-        let mut fours = None;
+        let every = super::server_content().world.look_every_ticks;
+        let mut turns = None;
         for_ticks(server, ticks + 1, &mut self.players, |_, player| {
             player.walk_once_a_tick(MoveInput::default());
             let since = server.stats().hunt.since(before.hunt);
-            if since.hunt_ticks > 0 && since.hunt_ticks.is_multiple_of(LOOK_EVERY_TICKS) {
-                fours = Some(since);
+            if since.hunt_ticks > 0 && since.hunt_ticks.is_multiple_of(every) {
+                turns = Some(since);
             }
         });
         let after = self.server.stats();
@@ -851,14 +850,14 @@ impl<'a> Crowd<'a> {
             self.restore_hands();
         }
 
-        HuntWindow { before, after, fours, unavail_before, unavail_after, dist_before, dist_after }
+        HuntWindow { before, after, turns, unavail_before, unavail_after, dist_before, dist_after }
     }
 
     /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
     /// hunting mob spawned from the loaded content. Verifies eight seated players at start and end,
-    /// `hunt_ticks >= ticks`, `perception_lights` from a look in every four of them (a hunter that sees ahead only
-    /// lights those it faces, at least its target) to 8 such looks, no `perception_unavailable` growth, and that
-    /// the hunter closed on the nearest player. The exact proof that every player is lit is the all-round
+    /// `hunt_ticks >= ticks`, `perception_lights` from a look in every `world.look_every_ticks` of them (a hunter that
+    /// sees ahead only lights those it faces, at least its target) to 8 such looks, no `perception_unavailable` growth,
+    /// and that the hunter closed on the nearest player. The exact proof that every player is lit is the all-round
     /// control's (`hunt_all_round`).
     pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
         let seated_start = self.server.stats().seats_taken;
@@ -869,8 +868,9 @@ impl<'a> Crowd<'a> {
         let (before, after) = (&window.before, &window.after);
         report_navigation("hunt", before, after, after.ticks - before.ticks);
         let hunt = after.hunt.since(before.hunt);
-        let fewest_lights = hunt.hunt_ticks / LOOK_EVERY_TICKS;
-        let most_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks.div_ceil(LOOK_EVERY_TICKS);
+        let every = super::server_content().world.look_every_ticks;
+        let fewest_lights = hunt.hunt_ticks / every;
+        let most_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks.div_ceil(every);
         let seated_end = self.server.stats().seats_taken;
         checks.check("hunt", self.players.len() == CROWD && seated_end == CROWD as u64, || {
             format!("expected {CROWD} seated players at end, got {} ({seated_end} seats)", self.players.len())
@@ -878,9 +878,9 @@ impl<'a> Crowd<'a> {
         checks.check("hunt", u64::from(hunt.hunt_ticks) >= ticks, || {
             format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
         });
-        // A player is lit at their look, one tick in four, if a hunter's sight takes them in then (range and field of
-        // view, before any light is looked up): at most all, at least its target, where the hunter sees ahead only
-        // and stands among them, its back to some. That bounds the work and proves no more than it says.
+        // A player is lit at their look, one tick of every `every`, if a hunter's sight takes them in then (range and
+        // field of view, before any light is looked up): at most all, at least its target, where the hunter sees ahead
+        // only and stands among them, its back to some. That bounds the work and proves no more than it says.
         checks.check("hunt", (fewest_lights..=most_lights).contains(&hunt.perception_lights), || {
             format!(
                 "perception_lights {} outside {fewest_lights} to {most_lights} over hunt_ticks ({})",
@@ -900,8 +900,9 @@ impl<'a> Crowd<'a> {
 
     /// The hunt's control (D-3YO6ARPK7A6DEFIM): the same crowd under a hunter that sees all round, so that each
     /// player is lit at each of their looks in its window, which no hunter that sees ahead only proves. Verifies
-    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks / 4` over a multiple of four of them, and no
-    /// `perception_unavailable` growth over the whole window. A content without one such kind has no control, and this does nothing.
+    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks / world.look_every_ticks` over a multiple of that
+    /// many of them, and no `perception_unavailable` growth over the whole window. A content without one such kind has
+    /// no control, and this does nothing.
     pub fn hunt_all_round(&mut self, ticks: u64, checks: &mut Checks) {
         let Ok(control) = super::shared().actors().all_round_hunting_kind() else {
             return;
@@ -912,9 +913,10 @@ impl<'a> Crowd<'a> {
             format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
         });
         let players = u32::try_from(CROWD).expect("small");
-        let exact = |since: HuntWord| since.perception_lights == players * since.hunt_ticks / LOOK_EVERY_TICKS;
-        checks.check("hunt.control", window.fours.is_some_and(exact), || {
-            format!("perception_lights is not {CROWD} * hunt_ticks / {LOOK_EVERY_TICKS}: {:?}", window.fours)
+        let every = super::server_content().world.look_every_ticks;
+        let exact = |since: HuntWord| since.perception_lights == players * since.hunt_ticks / every;
+        checks.check("hunt.control", window.turns.is_some_and(exact), || {
+            format!("perception_lights is not {CROWD} * hunt_ticks / {every}: {:?}", window.turns)
         });
         checks.check("hunt.control", window.unavail_after == window.unavail_before, || {
             format!("perception_unavailable grew ({} -> {})", window.unavail_before, window.unavail_after)
@@ -1334,8 +1336,8 @@ pub fn spawn_through_the_hold<T>(
 struct HuntWindow {
     before: ServerStats,
     after: ServerStats,
-    /// The hunt's figures over a positive multiple of `LOOK_EVERY_TICKS` of its ticks, the longest seen.
-    fours: Option<HuntWord>,
+    /// The hunt's figures over a positive multiple of `world.look_every_ticks` of its ticks, the longest seen.
+    turns: Option<HuntWord>,
     unavail_before: u64,
     unavail_after: u64,
     dist_before: f32,

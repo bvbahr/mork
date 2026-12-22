@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, STEP_REACH_CHUNKS, between,
-    columns_lighting, reach_chunks, validate_entry_key, within,
+    ActorsContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, STEP_REACH_CHUNKS, at_least,
+    between, columns_lighting, reach_chunks, validate_entry_key, within,
 };
+use crate::movement::duration_ticks;
 use crate::protocol::MAX_DIGESTS;
 use crate::told::budget::{Budget, BudgetFault};
 use crate::told::{self, ToldBound};
@@ -226,6 +227,7 @@ pub struct ServerWorldConfig {
     pub load_ticks: u32,
     pub interest: ExtentContent,
     pub told: ServerToldContent,
+    pub look_every_ticks: u32,
     pub nav_work_per_tick: Option<u32>,
 }
 
@@ -322,6 +324,12 @@ pub struct ServerWorldContent {
     pub interest: ExtentContent,
     /// The loss trace the told wire's expiry horizon covers.
     pub told: ServerToldContent,
+    /// A mob looks at a player on one tick of every this many that the sim runs, the players taking their turns by
+    /// their actor ids, and holds what the look told it until the next: how long one may cross its sight unseen, how
+    /// late it notices a wall put up or a light put out, and so when it starts to forget. At least 1, and no more
+    /// than the ticks of any hunting kind's `hunt.give_up_s`, or a mob woken by a noise could forget the player
+    /// before it looked at them (`ServerContent::validate_looks`).
+    pub look_every_ticks: u32,
     /// The most work navigation does in a tick, in units: one for each predecessor direction examined while a
     /// flow field settles a cell, sixty-four for each graph column scan or edge test. A step is paid for in
     /// full before it runs, across ticks where this is short of one. The graphs of edited places are rebuilt
@@ -354,6 +362,7 @@ impl ServerWorldContent {
             load_ticks: self.load_ticks,
             interest: self.interest,
             told: self.told,
+            look_every_ticks: self.look_every_ticks,
             nav_work_per_tick: self.nav_work_per_tick,
         }
     }
@@ -667,11 +676,44 @@ impl ServerContent {
     }
 
     /// Fails with the reason when a spawn in `world.mobs` names a kind `actors` does not have or
-    /// one without `hunt`, the first such spawn named by its key, or when a kind navigates and the
-    /// content does not size navigation.
+    /// one without `hunt`, the first such spawn named by its key, when a look comes later than a
+    /// hunting kind remembers a player, or when a kind navigates and the content does not size navigation.
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         self.resolve_mob_spawns(actors).map(drop)?;
+        self.validate_looks(actors)?;
         self.validate_navigation(actors)
+    }
+
+    /// Fails with the reason when `world.look_every_ticks` is longer than a hunting kind of `actors` remembers a
+    /// player for, at the server's tick rate.
+    pub fn validate_looks(&self, actors: &ActorsContent) -> Result<(), String> {
+        let every = self.world.look_every_ticks;
+        for (name, kind) in &actors.kinds {
+            let Some(hunt) = kind.hunt else { continue };
+            let remembered = duration_ticks(hunt.give_up_s, self.tick_hz);
+            if u64::from(every) > remembered {
+                return Err(format!(
+                    "world.look_every_ticks {every} is more than the {remembered} ticks that kind {name} remembers a \
+                     player for (hunt.give_up_s {} at {} Hz): it could forget them before it looked",
+                    hunt.give_up_s, self.tick_hz
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails with the reason when a stated size or budget of navigation is out of bounds.
+    fn validate_navigation_sizes(&self) -> Result<(), String> {
+        if let Some(fields) = self.capacity.nav_fields {
+            within("capacity.nav_fields", fields, MAX_NAV_FIELDS)?;
+        }
+        for (axis, side) in self.capacity.nav_field_box.into_iter().flatten().enumerate() {
+            within(&format!("capacity.nav_field_box[{axis}]"), side, MAX_NAV_FIELD_BOX_SIDE)?;
+        }
+        if let Some(work) = self.world.nav_work_per_tick {
+            within("world.nav_work_per_tick", work, MAX_NAV_WORK_PER_TICK)?;
+        }
+        Ok(())
     }
 
     /// Fails with the reason when a kind of `actors` navigates and `capacity.nav_fields`,
@@ -730,16 +772,9 @@ impl Content for ServerContent {
         within("capacity.operator_requests", capacity.operator_requests, MAX_QUEUE_DEPTH)?;
         between("capacity.actors", capacity.actors, capacity.players, MAX_SERVER_ACTORS)?;
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
-        if let Some(fields) = capacity.nav_fields {
-            within("capacity.nav_fields", fields, MAX_NAV_FIELDS)?;
-        }
-        for (axis, side) in capacity.nav_field_box.into_iter().flatten().enumerate() {
-            within(&format!("capacity.nav_field_box[{axis}]"), side, MAX_NAV_FIELD_BOX_SIDE)?;
-        }
+        self.validate_navigation_sizes()?;
         let world = &self.world;
-        if let Some(work) = world.nav_work_per_tick {
-            within("world.nav_work_per_tick", work, MAX_NAV_WORK_PER_TICK)?;
-        }
+        at_least("world.look_every_ticks", world.look_every_ticks, 1)?;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
         world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
@@ -819,7 +854,7 @@ mod tests {
                 "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest": {{"horizontal_m": 64, "vertical_m": 16}},
-                "told": {TOLD}, "nav_work_per_tick": 100, "mobs": {{}}}}"#
+                "told": {TOLD}, "look_every_ticks": 4, "nav_work_per_tick": 100, "mobs": {{}}}}"#
         )
     }
 
@@ -1244,6 +1279,40 @@ mod tests {
             Err(format!("world.mobs.t:a.z {} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}", -past))
         );
         assert_eq!(one("t:a", 0, 0, 400.0), Err("world.mobs.t:a.heading_deg 400 is outside -360..=360".to_string()));
+    }
+
+    #[test]
+    fn the_base_server_has_a_mob_look_at_a_player_every_fourth_tick() {
+        let base = ServerContent::load(&base()).expect("the base server content loads");
+        assert_eq!(base.world.look_every_ticks, 4, "the owner's choice: a change of it is a choice too");
+    }
+
+    #[test]
+    fn a_look_comes_at_least_every_tick_and_before_any_hunter_forgets() {
+        let actors = test_shared().actors();
+        let remembered = actors
+            .kinds
+            .values()
+            .filter_map(|kind| kind.hunt)
+            .map(|hunt| duration_ticks(hunt.give_up_s, 20))
+            .min()
+            .expect("a hunting kind");
+        let every = |ticks: u64| {
+            let world =
+                world(8, 64, 4, 1000).replace(r#""look_every_ticks": 4"#, &format!(r#""look_every_ticks": {ticks}"#));
+            server(20, 5000, &world)
+        };
+        let refused = every(0).expect_err("never looked at");
+        assert!(refused.contains("world.look_every_ticks"), "{refused}");
+        // Any count, not the powers of two alone.
+        for ticks in [1, 3, remembered] {
+            let server = every(ticks).expect("a turn of at least a tick");
+            assert_eq!(server.validate_looks(actors), Ok(()), "{ticks} ticks");
+        }
+        let server = every(remembered + 1).expect("whole on its own");
+        let refused = server.validate_looks(actors).expect_err("forgets before it looks");
+        assert!(refused.contains("world.look_every_ticks") && refused.contains("hunt.give_up_s"), "{refused}");
+        assert_eq!(server.validate_against_actors(actors), Err(refused));
     }
 
     #[test]

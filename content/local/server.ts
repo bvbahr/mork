@@ -68,6 +68,10 @@ export default {
       close_hunter_m: 6,
       close_turn_ticks: 3,
     },
+    // A mob looks at each player on every fourth tick the sim runs (the owner, 2026-12-22, `every-fourth`): it notices
+    // one who comes into view, or loses one behind a new wall or a light put out, up to 3 ticks late, may miss a
+    // glimpse shorter than 4, and a horde's looks cost a quarter of looking every tick.
+    look_every_ticks: 4,
     // A tuning target of about a millisecond and a half of the tick, not a bound on it: a predecessor direction
     // examined while a field settles a cell costs one unit, a graph column scan or edge test sixty-four, each paid
     // for in full across ticks before it runs.

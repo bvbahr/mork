@@ -227,9 +227,7 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
     let position = |arena: &Arena| arena.sim.actors.get(mob).expect("mob").state.position;
 
     // Until its first look at the player the mob has no sight of them.
-    while !arena.looks_next(player) {
-        arena.step_tick();
-    }
+    arena.run_until_look(player, Arena::step_tick);
     // In sight, until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
     while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {

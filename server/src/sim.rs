@@ -496,7 +496,7 @@ pub(crate) struct Sim {
     looks: Looks,
     /// How many ticks the sim has run since the server started, the one under way not counted: what says whose turn a
     /// look is. Not the tick's number, which skipped periods keep, and which would then starve some ids.
-    ran: u32,
+    ran: u64,
     perception: PerceptionScratch,
     /// What the players made noise of this tick, which the mobs that hear read.
     noises: Noises,
@@ -768,7 +768,7 @@ impl Sim {
         self.laps.lap(Stage::Telling);
         #[cfg(feature = "tap")]
         self.tap(shared, tick);
-        self.ran = self.ran.wrapping_add(1);
+        self.ran += 1;
         self.completed.complete(tick);
     }
 
@@ -852,9 +852,10 @@ impl Sim {
     /// a mob that takes no part has no verdict of this tick, and so no sight until the next.
     fn take_looks(&mut self, shared: &Shared, tick: u64) {
         let player_kind = shared.options.habitus_table.player_kind();
+        let every = shared.options.content.world.look_every_ticks;
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
-            if !looked_at(self.ran, id) {
+            if !looked_at(self.ran, id, every) {
                 continue;
             }
             let Some((handle, actor)) = self.actors.occupant(id).filter(|(_, actor)| actor.kind == player_kind) else {
@@ -2158,7 +2159,6 @@ mod tests {
     use crate::actors::search_columns;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
     use crate::gate::Outcome;
-    use crate::mobs::LOOK_EVERY_TICKS;
     use crate::residency::Building;
     use crate::stats::ServerStats;
 
@@ -3431,7 +3431,12 @@ mod tests {
 
         /// Whether the next tick looks at `player`.
         pub(super) fn looks_next(&self, player: ActorHandle) -> bool {
-            looked_at(self.sim.ran, player.id)
+            looked_at(self.sim.ran, player.id, self.look_every())
+        }
+
+        /// `world.look_every_ticks`, the ticks from one look at a player to the next.
+        pub(super) fn look_every(&self) -> u32 {
+            self.shared.options.content.world.look_every_ticks
         }
 
         /// Whether the look `mob` took at `player` was the tick just run's, and saw them. A mob holds that sight, its
@@ -3447,11 +3452,27 @@ mod tests {
             matches!(reply.state, PerceptionState::Evaluated { verdict: Verdict::Seen, .. })
         }
 
-        /// Steps up to and through the next tick that looks at `player`: one tick at least, four at most.
-        pub(super) fn step_to_look(&mut self, player: ActorHandle) {
-            while !self.looks_next(player) {
-                self.step_tick();
+        /// Runs `tick`, which steps the arena one tick, until `due` holds of the ticks ahead. The looks come round
+        /// every `look_every` ticks, so a phase of them that has not come by then never does.
+        pub(super) fn run_until_phase(&mut self, due: impl Fn(&Self) -> bool, mut tick: impl FnMut(&mut Self)) {
+            let every = self.look_every();
+            for _ in 0..every {
+                if due(self) {
+                    return;
+                }
+                tick(self);
             }
+            assert!(due(self), "the looks came round in {every} ticks without the phase the course waits for");
+        }
+
+        /// `run_until_phase` for the tick that looks at `player`, which is left to run.
+        pub(super) fn run_until_look(&mut self, player: ActorHandle, tick: impl FnMut(&mut Self)) {
+            self.run_until_phase(|arena| arena.looks_next(player), tick);
+        }
+
+        /// Steps up to and through the next tick that looks at `player`: one tick at least, `look_every` at most.
+        pub(super) fn step_to_look(&mut self, player: ActorHandle) {
+            self.run_until_look(player, Self::step_tick);
             self.step_tick();
         }
 
@@ -3492,10 +3513,13 @@ mod tests {
         assert!(p0.id < p1.id);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        // Four ticks, so that the mob has had its look at both.
-        for _ in 0..LOOK_EVERY_TICKS {
+        // Once round the players' turns, so that the mob has had its look at both.
+        for _ in 0..arena.look_every() {
             arena.step_tick();
         }
+        // Back to the middle, as near the one as the other, whichever of them it looked at first and walked towards.
+        arena.sim.actors.get_mut(mob).expect("mob").state = arena.standing_at(0.0, 0.0);
+        arena.step_tick();
         assert_eq!(arena.target_of(mob), Some(p0), "tie broken by lowest id");
 
         // Move p1 closer than p0; hunter switches to p1.
@@ -3732,8 +3756,10 @@ mod tests {
     }
 
     #[test]
-    fn hunt_lights_each_target_once_in_four_ticks_for_multiple_mobs() {
-        let mut arena = Arena::open();
+    fn hunt_lights_each_target_once_a_turn_for_multiple_mobs() {
+        // The two players are lit on different ticks only at an interval of two at least.
+        let mut arena = Arena::open_with(|options| options.content.world.look_every_ticks = 4);
+        let every = arena.look_every();
         let _p0 = arena.add_player(0, 3.0, 0.0);
         let _p1 = arena.add_player(1, -3.0, 0.0);
         arena.settle();
@@ -3741,15 +3767,15 @@ mod tests {
         let _m1 = arena.add_hunter(0.0, 1.0);
         let _m2 = arena.add_hunter(0.0, -1.0);
         let before = arena.stats();
-        for _ in 0..8 {
+        for _ in 0..2 * every {
             let lit = arena.stats().hunt.perception_lights;
             arena.step_tick();
             assert!(arena.stats().hunt.perception_lights - lit <= 1, "two ids in two phases, three mobs");
         }
         let after = arena.stats();
         let diff = after.hunt.since(before.hunt);
-        assert_eq!(diff.hunt_ticks, 8);
-        assert_eq!(diff.perception_lights, 4, "2 players, each lit twice in 8 ticks across 3 mobs");
+        assert_eq!(diff.hunt_ticks, 2 * every);
+        assert_eq!(diff.perception_lights, 4, "2 players, each lit twice in two turns across 3 mobs");
         assert_eq!(
             (
                 after.world_light_floods - before.world_light_floods,
@@ -3919,9 +3945,7 @@ mod tests {
         arena.settle();
         // Each counter wraps alone on a tick with a look, and the other keeps its remainder.
         for (hunt_ticks, perception_lights) in [(u32::MAX, 5), (5, u32::MAX)] {
-            while !arena.looks_next(p0) {
-                arena.step_tick();
-            }
+            arena.run_until_look(p0, Arena::step_tick);
             (arena.sim.hunt_ticks, arena.sim.perception_lights) = (hunt_ticks, perception_lights);
             arena.shared.stats.publish_hunt(HuntWord { hunt_ticks, perception_lights });
             let before = arena.stats().hunt;
@@ -4171,6 +4195,8 @@ mod tests {
     fn desk_perception_read_reports_every_verdict_and_error() {
         // Use a dark sky (level 0) so we can test Dark (0 lit), Dark (candle too far), Hidden, and Seen.
         let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+        // A read between two looks, which answers for the one before it, takes an interval of two at least.
+        options.content.world.look_every_ticks = 4;
         options.day = mork_core::world::day::Day::new(
             1,
             0,
@@ -4239,12 +4265,14 @@ mod tests {
         };
 
         // Steps through the player's next look, which the read answers.
-        let step_to_look = |sim: &mut Sim, tick: &mut u64| loop {
-            let looks = looked_at(sim.ran, p_handle.id);
-            step_tick(sim, tick);
-            if looks {
-                break;
-            }
+        let step_to_look = |sim: &mut Sim, tick: &mut u64| {
+            let every = options.content.world.look_every_ticks;
+            let looked = (0..every).any(|_| {
+                let looks = looked_at(sim.ran, p_handle.id, every);
+                step_tick(sim, tick);
+                looks
+            });
+            assert!(looked, "no tick of {every} looked at the player");
         };
 
         // Settle residency, catching an Unavailable verdict along the way.
@@ -4646,6 +4674,7 @@ mod tests {
         // Light up the player with a glowstick within range: mob immediately chases at full speed.
         let glowstick = test_shared().items().item_number("mork.test:glowstick").expect("glowstick");
         arena.sim.actors.get_mut(p0).expect("p0").wielded = glowstick;
+        arena.run_until_look(p0, Arena::step_tick);
         let mut max_chase_speed = 0.0_f32;
         for _ in 0..15 {
             arena.step_tick();

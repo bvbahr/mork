@@ -163,10 +163,10 @@ fn course(replay: Option<&Replay>) -> Course {
     let mut crossed = None;
     let mut adopted = None;
     // Until its first look at the player the zombie has no sight of them.
-    while !arena.looks_next(player) {
+    arena.run_until_look(player, |arena| {
         arena.step_tick();
-        keep(&arena);
-    }
+        keep(arena);
+    });
     let started = arena.tick;
     loop {
         arena.step_tick();

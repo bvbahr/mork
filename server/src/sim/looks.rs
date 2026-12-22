@@ -1,6 +1,6 @@
-//! Looks (slice/tiers, step 4): a player is looked at on one tick in four that the sim runs, by their actor id, and a
-//! mob holds a sight of one it saw at their last look. A course stages its ticks by the players' looks and judges
-//! what the mob hunts, where it goes, how it moves, its count and what it heard.
+//! Looks (slice/tiers, step 4): a player is looked at on one tick of every `world.look_every_ticks` that the sim runs,
+//! by their actor id, and a mob holds a sight of one it saw at their last look. A course stages its ticks by the
+//! players' looks and judges what the mob hunts, where it goes, how it moves, its count and what it heard.
 use mork_core::movement::FULL_INPUT;
 use mork_core::world::block::AIR;
 use mork_core::world::coords::VOXEL_METRES;
@@ -13,8 +13,9 @@ use crate::block::{test_block as block, test_shared};
 const STEERER: &str = "mork.test:steerer";
 const HUNTER: &str = "mork.test:hunter";
 
-/// The ticks from one look at a player to the next.
-const LOOKS_EVERY: u32 = 4;
+/// Intervals the guarantees over every phase are held at: the shortest, one that divides no power of two, and one that
+/// does.
+const INTERVALS: [u32; 3] = [1, 3, 4];
 
 /// Out of the 12 m a hunter sees, and in the reach its ground is held in.
 const AWAY: f32 = 15.0;
@@ -42,16 +43,20 @@ fn leaves(arena: &mut Arena, seat: usize, player: ActorHandle) {
 
 /// The ticks that run before the one that looks at `player`: 0 where the next does.
 fn ticks_to_look(arena: &Arena, player: ActorHandle) -> u32 {
-    (0..LOOKS_EVERY)
-        .find(|ahead| (arena.sim.ran.wrapping_add(*ahead) + u32::from(player.id)) % LOOKS_EVERY == 0)
-        .expect("one tick in four looks")
+    let every = arena.look_every();
+    (0..every)
+        .find(|ahead| (arena.sim.ran + u64::from(*ahead) + u64::from(player.id)).is_multiple_of(u64::from(every)))
+        .expect("one tick of every interval looks")
+}
+
+/// An arena whose mobs look at a player every `every` ticks.
+fn looking_every(every: u32) -> Arena {
+    Arena::open_with(|options| options.content.world.look_every_ticks = every)
 }
 
 /// Steps until `ahead` ticks are left before the one that looks at `player`.
 fn step_until_look_is(arena: &mut Arena, player: ActorHandle, ahead: u32) {
-    while ticks_to_look(arena, player) != ahead {
-        arena.step_tick();
-    }
+    arena.run_until_phase(|arena| ticks_to_look(arena, player) == ahead, Arena::step_tick);
 }
 
 /// A mob of the kind `key` at the arena's centre, with the test hunter's sight: 12 m all round.
@@ -135,10 +140,14 @@ enum Table {
 /// every tick against its own phase of the count of ticks run.
 #[test]
 fn a_player_is_looked_at_in_its_own_phase_of_the_ticks_run_with_mobs_or_without_and_from_a_restart() {
-    for table in [Table::Empty, Table::Stepped, Table::Stalled] {
-        // Each arena is a server started anew: its count of ticks run starts at 0 whatever its ticks are numbered.
-        for first_tick in [0, 1002] {
-            let mut arena = Arena::open();
+    for (every, table) in INTERVALS
+        .into_iter()
+        .flat_map(|every| [Table::Empty, Table::Stepped, Table::Stalled].map(|table| (every, table)))
+    {
+        // A server started anew counts its ticks run from 0 whatever its ticks are numbered; the other count is one a
+        // server comes to past what 32 bits hold.
+        for (first_tick, first_run) in [(0, 0), (1002, 0), (0, u64::from(u32::MAX) - 20)] {
+            let mut arena = looking_every(every);
             arena.tick = first_tick;
             let players: Vec<_> =
                 (0..5_u8).map(|seat| arena.add_player(usize::from(seat), f32::from(seat), 3.0)).collect();
@@ -152,15 +161,21 @@ fn a_player_is_looked_at_in_its_own_phase_of_the_ticks_run_with_mobs_or_without_
                     put(&mut arena, mob, 500.0, 0.0);
                 }
             }
+            assert_eq!(arena.sim.ran, 0, "a server started anew");
+            arena.sim.ran = first_run;
             let unwanted = arena.stats().mobs_unwanted;
-            for run in 0..48_u32 {
+            for run in first_run..first_run + 48 {
                 // A period the sim overran is skipped and keeps its number.
-                arena.tick += u64::from(run % 3);
+                arena.tick += run % 3;
                 arena.step_tick();
                 for player in &players {
-                    let due = (run + u32::from(player.id)) % LOOKS_EVERY == 0;
+                    let due = (run + u64::from(player.id)).is_multiple_of(u64::from(every));
                     let looked = arena.sim.looks.of(*player).is_some_and(|look| look.tick == arena.tick);
-                    assert_eq!(looked, due, "{table:?} from {first_tick}: player {} on tick run {run}", player.id);
+                    assert_eq!(
+                        looked, due,
+                        "every {every}, {table:?} from {first_tick}: player {} on tick run {run}",
+                        player.id
+                    );
                 }
             }
             let stalled = arena.stats().mobs_unwanted - unwanted;
@@ -170,10 +185,10 @@ fn a_player_is_looked_at_in_its_own_phase_of_the_ticks_run_with_mobs_or_without_
 }
 
 #[test]
-fn a_player_shown_for_four_ticks_is_noticed_from_every_phase_and_for_fewer_from_as_many_phases() {
-    for shown in 1..=LOOKS_EVERY {
-        for ahead in 0..LOOKS_EVERY {
-            let mut arena = Arena::open();
+fn a_player_shown_for_an_interval_is_noticed_from_every_phase_and_for_fewer_ticks_from_as_many_phases() {
+    for every in INTERVALS {
+        for (shown, ahead) in (1..=every).flat_map(|shown| (0..every).map(move |ahead| (shown, ahead))) {
+            let mut arena = looking_every(every);
             let player = arena.add_player(0, 0.0, 0.0);
             put_away(&mut arena, player, 0.0);
             arena.settle();
@@ -181,7 +196,7 @@ fn a_player_shown_for_four_ticks_is_noticed_from_every_phase_and_for_fewer_from_
             step_until_look_is(&mut arena, player, ahead);
             put(&mut arena, player, 3.0, 0.0);
             let mut noticed = Vec::new();
-            for tick in 0..shown + LOOKS_EVERY {
+            for tick in 0..shown + every {
                 if tick == shown {
                     put_away(&mut arena, player, 0.0);
                 }
@@ -192,9 +207,9 @@ fn a_player_shown_for_four_ticks_is_noticed_from_every_phase_and_for_fewer_from_
                     noticed.push(tick);
                 }
             }
-            // The look falls `ahead` ticks into the showing, so of the four phases as many notice as it lasts.
+            // The look falls `ahead` ticks into the showing, so of the interval's phases as many notice as it lasts.
             let expected: &[u32] = if ahead < shown { &[ahead] } else { &[] };
-            assert_eq!(noticed, expected, "shown {shown} ticks, the look {ahead} ahead");
+            assert_eq!(noticed, expected, "every {every}: shown {shown} ticks, the look {ahead} ahead");
             for mob in mobs {
                 assert_eq!(hunted(&arena, mob).map(|held| held.handle), (ahead < shown).then_some(player));
             }
@@ -218,7 +233,7 @@ fn one_who_takes_the_seat_or_the_slot_of_one_who_left_is_not_hunted_unseen() {
         let second = arena.add_player(0, 0.0, 0.0);
         put_away(&mut arena, second, 0.0);
         assert_eq!(second.id == first.id, wait, "the slot is held a while after one leaves");
-        for tick in 0..2 * LOOKS_EVERY {
+        for tick in 0..2 * arena.look_every() {
             arena.step_tick();
             assert_eq!(hunted(&arena, mob), None, "waited {wait}, tick {tick}: nobody is in sight");
         }
@@ -227,7 +242,8 @@ fn one_who_takes_the_seat_or_the_slot_of_one_who_left_is_not_hunted_unseen() {
 
 #[test]
 fn a_mob_not_stepped_at_a_look_has_no_sight_until_the_next_and_one_stepped_at_it_keeps_its_own() {
-    let mut arena = Arena::open();
+    // A tick left out and the one after it both lie between two looks only at an interval of three at least.
+    let mut arena = looking_every(4);
     let player = arena.add_player(0, 3.0, 0.0);
     arena.settle();
     let mob = arena.add_mob(HUNTER, 0.0, 0.0);
@@ -242,7 +258,7 @@ fn a_mob_not_stepped_at_a_look_has_no_sight_until_the_next_and_one_stepped_at_it
 
     step_until_look_is(&mut arena, player, 0);
     not_stepped(&mut arena);
-    for _ in 1..LOOKS_EVERY {
+    for _ in 1..arena.look_every() {
         assert_eq!(arena.sim.perception(mob, player).state, PerceptionState::NotEvaluated);
         arena.step_tick();
         assert_eq!(hunted(&arena, mob), None, "no sight till the next look");
@@ -270,19 +286,18 @@ fn a_mob_not_stepped_at_a_look_has_no_sight_until_the_next_and_one_stepped_at_it
 fn the_nearer_of_two_in_view_is_hunted_whatever_their_ids_and_seats_and_the_lower_id_of_two_as_near() {
     for seats in [[0, 1], [1, 0]] {
         for distances in [[3.0, 5.0], [5.0, 3.0], [4.0, 4.0]] {
-            let mut arena = Arena::open();
+            // A tick that looks at neither of two players takes an interval of three at least.
+            let mut arena = looking_every(4);
             let first = arena.add_player(seats[0], distances[0], 0.0);
             let second = arena.add_player(seats[1], -distances[1], 0.0);
             assert!(first.id < second.id);
             arena.settle();
             let mob = arena.add_mob(HUNTER, 0.0, 0.0);
-            for _ in 0..LOOKS_EVERY {
+            for _ in 0..arena.look_every() {
                 arena.step_tick();
             }
             // Between looks, so that it chooses by the sights it holds, from where it stands now.
-            while arena.looks_next(first) || arena.looks_next(second) {
-                arena.step_tick();
-            }
+            arena.run_until_phase(|arena| !arena.looks_next(first) && !arena.looks_next(second), Arena::step_tick);
             put(&mut arena, mob, 0.0, 0.0);
             arena.step_tick();
             let nearer = if distances[1] < distances[0] { second } else { first };
@@ -291,9 +306,7 @@ fn the_nearer_of_two_in_view_is_hunted_whatever_their_ids_and_seats_and_the_lowe
 
             // It comes nearer to the other between looks, and turns then.
             let (other, at) = if nearer == first { (second, -distances[1] + 1.0) } else { (first, distances[0] - 1.0) };
-            while arena.looks_next(first) || arena.looks_next(second) {
-                arena.step_tick();
-            }
+            arena.run_until_phase(|arena| !arena.looks_next(first) && !arena.looks_next(second), Arena::step_tick);
             put(&mut arena, mob, at, 0.0);
             arena.step_tick();
             assert_eq!(hunts(&arena), Some(other), "seats {seats:?} at {distances:?}, the mob at {at}");
@@ -304,7 +317,8 @@ fn the_nearer_of_two_in_view_is_hunted_whatever_their_ids_and_seats_and_the_lowe
 #[test]
 fn of_two_in_different_phases_the_first_looked_at_is_hunted_until_the_nearer_one_s_own_look() {
     for stays in [true, false] {
-        let mut arena = Arena::open();
+        // Two players are in different phases only at an interval of two at least.
+        let mut arena = looking_every(4);
         let far = arena.add_player(0, -5.0, 0.0);
         let near = arena.add_player(1, 3.0, 0.0);
         arena.settle();
@@ -317,10 +331,10 @@ fn of_two_in_different_phases_the_first_looked_at_is_hunted_until_the_nearer_one
         if !stays {
             put_away(&mut arena, near, 0.0);
         }
-        while !arena.looks_next(near) {
+        arena.run_until_look(near, |arena| {
             arena.step_tick();
-            assert_eq!(hunts(&arena), Some(far), "no sight of the other yet");
-        }
+            assert_eq!(hunts(arena), Some(far), "no sight of the other yet");
+        });
         arena.step_tick();
         assert_eq!(hunts(&arena), Some(if stays { near } else { far }), "the nearer stays in view: {stays}");
     }
@@ -340,7 +354,8 @@ fn wall_behind(arena: &mut Arena) {
 #[test]
 fn a_target_that_slips_behind_a_wall_is_followed_to_its_one_noise_and_a_silent_one_to_its_pose_at_the_look() {
     for noisy in [true, false] {
-        let mut arena = Arena::open();
+        // The noise falls between two looks only at an interval of two at least.
+        let mut arena = looking_every(4);
         let player = arena.add_player(0, 0.0, 5.0);
         arena.settle();
         wall_behind(&mut arena);
@@ -356,7 +371,7 @@ fn a_target_that_slips_behind_a_wall_is_followed_to_its_one_noise_and_a_silent_o
             quiet(&mut arena, &[0]);
             seen_at
         };
-        for tick in 0..2 * LOOKS_EVERY {
+        for tick in 0..2 * arena.look_every() {
             let from = position_of(&arena, mob);
             let held = hunted(&arena, mob).expect("still hunting");
             assert_eq!((held.handle, held.last_seen), (player, place), "noisy {noisy}, quiet tick {tick}");
@@ -377,7 +392,7 @@ fn the_count_is_1_at_the_look_that_fails_and_0_again_on_a_noise() {
     arena.step_to_look(player);
     put(&mut arena, player, 0.0, -4.0);
     let count = |arena: &Arena| hunted(arena, mob).map(|held| held.ticks_unseen);
-    for _ in 1..LOOKS_EVERY {
+    for _ in 1..arena.look_every() {
         quiet(&mut arena, &[0]);
         assert_eq!(count(&arena), Some(0), "its sight holds till the look");
     }
@@ -394,7 +409,7 @@ fn the_count_is_1_at_the_look_that_fails_and_0_again_on_a_noise() {
 /// look's until then, and is `then` at it.
 fn assert_seen_until_the_next_look(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, then: Verdict) {
     let look = arena.tick;
-    for _ in 1..LOOKS_EVERY {
+    for _ in 1..arena.look_every() {
         arena.step_tick();
         assert_eq!(verdict(arena, mob, player), Some((look, Verdict::Seen)), "the change is not seen before its look");
     }
@@ -439,7 +454,8 @@ fn a_light_put_out_after_a_look_changes_the_verdict_at_the_next_and_not_before()
 /// Between two looks at A the mob turns to the nearer B, who then leaves: it goes to where A stood at their look.
 #[test]
 fn a_mob_that_turns_back_goes_to_the_pose_of_its_prey_s_look_and_keeps_no_place_of_the_other_s() {
-    let mut arena = Arena::open();
+    // A's look, B's and the tick B is gone come before A's next only at an interval of three at least.
+    let mut arena = looking_every(4);
     let b = arena.add_player(1, 0.0, 0.0);
     put_away(&mut arena, b, 0.0);
     // A's look comes a tick before B's.
@@ -477,7 +493,8 @@ fn a_mob_that_turns_back_goes_to_the_pose_of_its_prey_s_look_and_keeps_no_place_
 
 #[test]
 fn a_mob_that_heard_its_prey_and_turned_never_goes_back_to_where_it_saw_them_before() {
-    let mut arena = Arena::open();
+    // The noise, the turn and B's leaving are the three ticks between two looks at A: an interval of four.
+    let mut arena = looking_every(4);
     let a = arena.add_player(0, 0.0, 4.0);
     // B's look comes a tick before A's, and B stands farther off.
     let b = arena.add_player(1, -6.0, 0.0);
@@ -547,7 +564,8 @@ fn a_mob_whose_target_leaves_stands_and_hears_nobody_that_tick_and_wakes_to_a_no
 
 #[test]
 fn a_mob_that_holds_a_sight_stops_at_its_reach_from_where_its_target_is_heard() {
-    let mut arena = Arena::open();
+    // The tick after the noise is heard is between two looks only at an interval of two at least.
+    let mut arena = looking_every(4);
     let player = arena.add_player(0, 0.0, 5.0);
     arena.settle();
     let mob = all_round(&mut arena, STEERER);

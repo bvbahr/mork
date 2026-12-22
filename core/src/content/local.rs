@@ -58,8 +58,8 @@ impl ServerLocal {
             .actors()
             .validate_against_sim_reach(server.world.sim_reach.horizontal_m)
             .map_err(|why| broken(folder, &why))?;
+        server.validate_against_actors(shared.actors()).map_err(|why| broken(folder, &why))?;
         let mob_spawns = server.resolve_mob_spawns(shared.actors()).map_err(|why| broken(folder, &why))?;
-        server.validate_navigation(shared.actors()).map_err(|why| broken(folder, &why))?;
         Ok(Self { server, mob_spawns, ramp_cap })
     }
 }

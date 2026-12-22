@@ -1853,6 +1853,7 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
+    content.validate_against_actors(served.actors()).expect("a scenario runs on content a server would load");
     let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
     let options = ServerOptions {
         listen,
