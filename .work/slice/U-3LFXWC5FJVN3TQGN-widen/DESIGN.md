@@ -6,7 +6,7 @@ A player on a slow link sees their own steps and builds at once, because the cli
 Three facts of the code shape the design.
 
 - **A frame shows two moments at once.** The own body is shown at the tick stamped on its newest input. Other bodies are shown at the newest tick heard, carried on by their last velocity for up to 250 ms and eased toward that goal. The client also steps every body by that velocity each frame after the easing, which keeps a walking body one frame's walk past the goal instead of trailing it; every line keeps that step, as it is neither the goal nor the easing. On the owner's rtt-100 link (50 ms and 2 % loss each way) the two are about an eighth of a second apart.
-- **Zombies are told in two classes.** The 16 that rank first (hunting this player, then in front, then near) are told every tick, every other one once in 15 ticks. How many are told every tick is content (`told`). The 15 ticks and the ranking are code.
+- **Other actors are told in two classes.** The 16 that rank first (hunting this player, then in front, then near) are told every tick, every other one once in 15 ticks. The other player is ranked among the zombies and below those that hunt, so in a pursuit that player too can fall out of the first class. How many are told every tick is content (`told`). The 15 ticks and the ranking are code.
 - **No held item is drawn.** So a switch is measured in what the client knows, not in a picture. What a held light adds, task/own-beam (U-OWJ7KIOLKJZPX46J) has measured.
 
 ## Approach
@@ -17,7 +17,7 @@ Two players on rtt-100 stand in the middle of 48 zombies raised in the `Concentr
 - **Route**: one player runs north and back, the other south and back, in legs of 1, 2 and 3 seconds, over and over, and stands 1.5 s after each leg. They face the way they last ran, and jump as the crowd's `Pace` does.
 - **Window**: 5 s after the last zombie is raised, 60 s are measured.
 - **Server and seeds**: every window has a fresh server, because a server's link is fixed when it starts. Window `w` (1, 2, 3) seeds the server's link with `10w` and the clients' with `10w + 1` and `10w + 2`.
-- **Settings**: three windows with 16 zombies told every tick, as today, then the same three with 20. Both are real servers with a content value of their own, so packing, loss and delay are the real ones.
+- **Settings**: three windows with 16 other actors told every tick, as today, then the same three with 20. Both are real servers with a content value of their own, so packing, loss and delay are the real ones.
 
 ### Where a zombie should have been shown
 The server's test build has a tap that keeps, after each tick it runs, every actor's state, the player each zombie hunts, and the class each client's sender holds it in. It is for scoring only: no client hears whom a zombie hunts. All comparison is by tick number.
@@ -38,7 +38,7 @@ After a window, its recording is replayed. The client's side of it holds, in ord
 |---|---|---|---|---|
 | 1 | 16 | today's | 12 (today's) | leave it |
 | 2, 3 | 16 | today's | 24, then 1000 (none in effect) | tune the easing |
-| 4, 5, 6 | 20 | today's | 12, 24, 1000 | tell more zombies every tick |
+| 4, 5, 6 | 20 | today's | 12, 24, 1000 | tell more actors every tick |
 | 7, 8, 9 | 16 | the last velocity, carried on to the judged tick, past today's limit of 250 ms | 12, 24, 1000 | predict mobs |
 
 Each line is one set of values the client or the server's content can really take, the same for every body.
@@ -76,10 +76,10 @@ A line **passes** when in each of its three windows at most 1 close pursuer in 2
 **Shown beside the shares, and never judged:**
 
 - the shares by class, and of zombies whose last word is 14 or more ticks old. The class is the one the sender held at the newest tick heard, so it is the same for every line replayed on a recording;
-- the distances' 50th, 95th and 99th percentile and the largest;
+- the distances' 50th, 95th and 99th percentile and the largest, of the judged group, of each class and of the old words;
 - the share if the client showed each zombie exactly where the server had it at the newest tick heard: what is left there is the link's doing;
 - for each line, the largest distance in the half second after a turn, stop or start, where a prediction overshoots;
-- the other player, whom nothing lets a client foresee.
+- the other player, whom nothing lets a client foresee, by the same classes and with the same tails: one good figure over both classes would hide a poor floor. A group with no samples is said to have none.
 
 A turn, stop or start compares a zombie's mean level velocity over the 8 ticks before a tick with that over the 8 after. A turn is more than 45° with both above 1 m/s; a stop or start is a change between above 1.5 and below 0.3 m/s. It is counted at the first tick where it holds, and not again within half a second.
 

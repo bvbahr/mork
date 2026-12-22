@@ -29,9 +29,9 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 - A mark longer than the cap keeps its word, and its reader shortens it (D-VRK6YNZQP772FXA3)
 
 ### Read radius
-- Task 1 establishes one combined bound: slope classification (vertical and diagonal reach included) and side trims, added to the farthest any consumer already reads: actor boxes and jump probes at the largest legal habitus, aim and sight rays
-- It is held against residency, prediction readiness (D-4CXQJOFPTWSCCYRH) and remesh invalidation (a mesh reads its 26 neighbours). Where the sum does not fit what is resident and remeshed today, the ramp-length cap, the content limits on habitus, or the residency and readiness bounds change, as task 1 shows; a change to a settled bound goes to the owner
-- Tested with the maximum legal actor reach and the maximum ramp length together, across chunk edges and corners, with neighbour edits
+- The longest ramp is what the loaded kinds' own movement, jump probes and aim leave, at the server's tick rate, of the ring a step holds (D-QZISIUP3SJF32466, `slope/reach.rs#run_allowed`): 5 cells with the shipped kinds. A mesh's side trims are held against its 26 neighbours the same way
+- Sight binds nothing: a slope it cannot work out is ground not held, which it takes for opaque. Movement and aim may never answer so, as the server and a prediction would then disagree
+- That guarantee rests on the ring (D-4CXQJOFPTWSCCYRH). slice/tiers' step 6 lets a mob step on less than the ring, and carries the longest run and `READS_ABOVE_GROUND` in the box it waits for instead. Whichever of the two lands last tests a mob at the edge of held ground beside a slope
 
 ### Drawing
 - The encoding is task/ramp-draw's DESIGN.md, reviewed before code: the rises packed in the quad's three words, and the page header as it is
@@ -69,6 +69,6 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 
 ## Risks & open questions
 - The largest unknown left is one geometry under every reader: movement, standing, rays and sight over views that each keep their own uncertainty
-- The combined read radius may force a ramp-length cap below skelly's 8 cells, or a change to residency or habitus bounds
+- The cap of 5 cells is below skelly's 8, and a faster kind or one with a longer reach shortens it for the whole content. The owner looks at the length again after play
 - Two backlog items may shrink or close once slopes exist: B-KISFOVBG2CZ3RQO7 (the doll stutters downhill) and B-F72HWL3DLI2HOHJE (aim trails the eye on a step). Each is judged when the tracer runs, not assumed
 - The ramp tool's interaction (which item, which input, how a length is chosen) is designed in its task, with the owner for anything felt in play
