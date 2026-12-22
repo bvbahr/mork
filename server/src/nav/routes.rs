@@ -1662,6 +1662,13 @@ impl Routes {
             .collect()
     }
 
+    /// Whether the slot mob `id` follows is marked by a change of ground; `None` where it follows none.
+    pub(crate) fn on_marked(&self, id: usize) -> Option<bool> {
+        let pursuer = self.pursuers[id];
+        let slot = pursuer.route.filter(|_| pursuer.active)?;
+        Some(self.pools[usize::from(pursuer.class)].slots[usize::from(slot)].dirty_since.is_some())
+    }
+
     /// The tick routing last ran for.
     pub(crate) fn now(&self) -> u64 {
         self.now

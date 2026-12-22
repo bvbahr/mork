@@ -127,6 +127,10 @@ struct Kept {
     edits: u64,
     /// The world's tick as the hunt ended, which its settling had gone before.
     ended: u64,
+    /// The ticks from a hunter's slot being marked until it followed a field built since, and how many still waited
+    /// as the hunt ended.
+    stale: Vec<u64>,
+    stale_to_the_end: usize,
     marks: Vec<Mark>,
     marked_ticks: u64,
     followed_ticks: u64,
@@ -500,6 +504,7 @@ fn hunt(seed: u64) -> Result<World, String> {
     let mut without = vec![0; hunters.len()];
     let stones = asked("P_EDIT").map(|_| ways(&arena, &places, &middles));
     let (mut set, mut turn) = ([None; SITES], [0; SITES]);
+    let mut stale = vec![0u64; HUNTERS];
     for tick in 1..=HUNT_TICKS {
         for &hunter in &hunters {
             stood[usize::from(hunter.id)] = arena.sim.actors.get(hunter).expect("hunter").state.position;
@@ -608,6 +613,15 @@ fn hunt(seed: u64) -> Result<World, String> {
                 fit[n] = fit[n] || sought(&arena, hunter);
             }
         }
+        for (&hunter, wait) in hunters.iter().zip(&mut stale) {
+            let hunting = arena.sim.mobs.get(hunter).expect("hunter").target.is_some();
+            match routes.on_marked(usize::from(hunter.id)) {
+                Some(true) => *wait += 1,
+                None if *wait > 0 && hunting => *wait += 1,
+                _ if *wait > 0 => kept.stale.push(std::mem::take(wait)),
+                _ => {}
+            }
+        }
         kept.goals.push(routes.goals_alive());
         for (hunter, before) in hunters.iter().zip(&mut without) {
             let now = routes.without(usize::from(hunter.id));
@@ -648,6 +662,8 @@ fn hunt(seed: u64) -> Result<World, String> {
     {
         kept.let_down.insert(u16::try_from(id).expect("an actor's id"));
     }
+    kept.stale_to_the_end = stale.iter().filter(|&&ticks| ticks > 0).count();
+    kept.stale.extend(stale.into_iter().filter(|&ticks| ticks > 0));
     kept.evicted = arena.stats().nav.routes_released_by_saturation;
     kept.first.clone_from(&first);
     kept.spells.extend(spell.into_iter().filter(|&ticks| ticks > 0));
@@ -845,6 +861,22 @@ fn print_kept(worlds: &[World]) {
                 println!("each {name} seed={} {:.4}", world.seed, waits.iter().sum::<f64>() / waits.len() as f64);
             }
         }
+        let mut waits: Vec<f64> = kept.iter().flat_map(|kept| kept.stale.iter().map(|&ticks| ticks as f64)).collect();
+        waits.sort_by(f64::total_cmp);
+        println!(
+            "kept hunters' waits for newer ground: {} mean {:.1} median {} p90 {} p99 {}, {} to the end; {:.1} ticks a hunter",
+            waits.len(),
+            waits.iter().sum::<f64>() / waits.len() as f64,
+            percentile(&waits, 0.5),
+            percentile(&waits, 0.9),
+            percentile(&waits, 0.99),
+            kept.iter().map(|kept| kept.stale_to_the_end).sum::<usize>(),
+            waits.iter().sum::<f64>() / (worlds.len() * HUNTERS) as f64,
+        );
+        for world in worlds {
+            let all = world.kept.stale.iter().sum::<u64>() as f64;
+            println!("each hunters_wait seed={} {:.4}", world.seed, all / world.kept.stale.len() as f64);
+        }
         let ended = |end: Unmarked| {
             kept.iter().map(|kept| kept.marks.iter().filter(|mark| mark.end == end).count()).sum::<usize>()
         };
@@ -909,6 +941,15 @@ fn print_kept(worlds: &[World]) {
         .iter()
         .map(|kept| (HUNTERS - kept.late.iter().sum::<usize>()) as f64 / (HUNTERS - kept.late[1]) as f64)
         .collect();
+    for (world, served) in worlds.iter().zip(&served) {
+        println!(
+            "each served seed={} {served:.4} late {:?} edges {} builds {}",
+            world.seed,
+            world.kept.late,
+            world.kept.evicted,
+            world.kept.builds.len()
+        );
+    }
     let (mean, error) = mean_and_error(&served);
     println!(
         "kept late at {REMEMBERS}: of {hunters} hunters {} with a way, {} without, {} with no goal; of those with a way or a heading, headed {mean:.3} less 2 errors {:.3}, worst {:.3}",
