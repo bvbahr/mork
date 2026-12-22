@@ -42,6 +42,8 @@ pub(crate) struct Switches {
     pub carry: bool,
     /// The search settles the cells nearest a way to its followers first.
     pub toward: bool,
+    /// Regions that cost nothing: nobody a whole field does not reach is looked for, and no goal of only such is built.
+    pub regions: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +86,7 @@ pub(crate) static SWITCHES: LazyLock<Switches> = LazyLock::new(|| Switches {
     early: asked("P_EARLY").is_some(),
     carry: asked("P_CARRY").is_some(),
     toward: asked("P_TOWARD").is_some(),
+    regions: asked("P_REGIONS").is_some(),
     order: match asked("P_ORDER").as_deref() {
         None | Some("since") => Order::Since,
         Some("routeless") => Order::Routeless,
