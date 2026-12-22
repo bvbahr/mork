@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-GDMOOBYYAQMSTGHX
 owner:
   - BR
@@ -39,6 +39,8 @@ Resume the walk from where it was, offset by the move, or walk the new rings fir
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Merged 8f7ee5df (counted 1 of 3 since the review at 9c8fa4d8; branch CI run 51137462404, main's CI green). Chunks of the view left unasked for at worst, simulated on the client's replica at the shipped limits, before and after: walking 5 m/s, none at any shipped view either way. Flying 10 m/s at 30 fps: 1,207 to 0 at 160 m, 9,290 to 0 at 184 m. Noclip 20 m/s at 60 fps: the same figures. Noclip 20 m/s at 30 fps: 9,414 to 2,887 at 128 m, 20,011 to 10,941 at 160 m, 27,180 to 18,538 at 184 m; what is left there, and in falls, is the limit of changes a pump may make (held_changes, 128), not the walk's order.
+- Bound, written before the runs: the view passed over once, and one step's chunks wanted, within the pumps between two steps. Tests in the replica: a_view_distance_that_keeps_moving_has_every_ring_of_it_wanted_in_time (fails on the old walk), a_walk_goes_past_what_was_walked_and_gives_the_rest_nearest_first, a_walk_recentred_part_way_round_a_ring_still_gives_every_chunk_not_given_and_kept. Runs against a server under varying load settled nothing either way.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
