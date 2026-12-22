@@ -4,14 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gl.h"
+#include "gl_needs.h"
 #include "gpu_errors.h"
 #include "shader_discards.h"
 #include "world_target.h"
-
-#ifdef SOKOL_GLCORE
-/* The storage block limit is core GL past what GL/gl.h declares, so its prototype is asked for. */
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
 
 /* The largest storage buffer a shader may read: GL guarantees only 16 MiB, short of a view distance's pages. */
 static uint64_t storage_block_limit(void)
@@ -41,23 +38,9 @@ static bool gpu_ran_out(void)
 {
     return gpu_errors_failed(next_gpu_error);
 }
-#else
-static uint64_t storage_block_limit(void)
-{
-    return 0;
-}
 
-static bool clear_gpu_errors(void)
-{
-    return true;
-}
-
-static bool gpu_ran_out(void)
-{
-    return false;
-}
-#endif
-
+static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS,
+              "gl_needs.h asks for every storage binding the shaders name");
 constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
 constexpr size_t HEADER_BYTES = TERRAIN_HEADER_INTS * sizeof(int32_t);
 /* A page's runs in one of the two lists drawn. */
@@ -642,11 +625,6 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
 void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content)
 {
     renderer->light = light_of(view, content);
-}
-
-bool terrain_supported(void)
-{
-    return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;
 }
 
 uint32_t terrain_most_pages(void)

@@ -257,11 +257,6 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
     });
 }
 
-bool actors_render_supported(void)
-{
-    return sg_query_backend() == SG_BACKEND_GLCORE;
-}
-
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
                         const MorkViewSettings *view, LightCheckShading check)
 {

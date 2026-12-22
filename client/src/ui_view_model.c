@@ -40,6 +40,7 @@ const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
     [MorkStartFailure_KeyMalformed] = "key-malformed",
     [MorkStartFailure_KeyExposed] = "key-exposed",
     [MorkStartFailure_PlayerFolderNotPrivate] = "player-folder-not-private",
+    [MorkStartFailure_GpuUnfit] = "gpu-unfit",
 };
 
 bool ui_is_key_failure(MorkStartFailure failure)

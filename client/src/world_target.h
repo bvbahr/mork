@@ -26,8 +26,6 @@ typedef struct WorldTarget {
     sg_view check_attachment;
 } WorldTarget;
 
-/* Whether the graphics backend in use is one the world has shaders for. */
-bool world_target_supported(void);
 
 /* With the check's target too when `checked`. False, after saying why on stderr, when the GPU
    refuses the target or its blit. */

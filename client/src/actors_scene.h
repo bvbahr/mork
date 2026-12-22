@@ -40,11 +40,10 @@ typedef struct ActorsScene {
 
 /* The asset folder the content's kinds are loaded from (host_load_content), in `assets_dir`, when
    `wanted` actors are to be drawn: nullptr, after saying on stdout why, when this client cannot show
-   them, as a backend with no actor shaders or no world to stand them in, or no unpacked assets at
-   the default folder, leaves them out of the session rather than failing a client that has no use
-   for them. False, after saying why on stderr, when --assets names a folder that is not there. Call
-   once the graphics context exists. */
-bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
+   them, as there are no unpacked assets at the default folder, leaves them out of the session rather
+   than failing a client that has no use for them. False, after saying why on stderr, when --assets
+   names a folder that is not there. */
+bool actors_scene_assets(const Options *options, bool wanted, const char **assets_dir);
 
 /* Holds a crowd of `count`, of the mix `content` states (MorkContent::actor_kind or ::actor_counts),
    lit and fogged as `view` says, which must outlive the scene, and drawn as `check` says for the light

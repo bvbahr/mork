@@ -32,6 +32,8 @@ FILE *open_file(const char *path, const char *mode);
 /* `text`, UTF-8, as UTF-16 into `out`, which holds `capacity` units, with its NUL; false when it is
    not UTF-8 or does not fit. Allocates nothing, so a path can be made ready for a crash handler. */
 bool windows_wide(const char *text, wchar_t *out, int capacity);
+/* Shows `text`, under `title`, in a message box, and returns once the player has closed it. */
+void windows_alert(const char *title, const char *text);
 #endif
 
 void sleep_ms(unsigned milliseconds);

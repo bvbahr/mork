@@ -29,7 +29,7 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "replaced" | "other-content" | "not-started" | "playing"
 export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "asset-pack-missing" | "content-unusable" | "content-mismatch" | "too-many-actors" | "no-view-distance-fits"
 -- Why the game did not start; each is the cause the player is told in content's own words.
-export type StartFailure = "key-unreadable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable" | "key-malformed" | "key-exposed" | "player-folder-not-private"
+export type StartFailure = "key-unreadable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable" | "key-malformed" | "key-exposed" | "player-folder-not-private" | "gpu-unfit"
 -- Why the server does not let the player use a tool: it grants its mode to no player of their
 -- standing (devtools.grant), or the player's kind cannot move so.
 export type Denial = "not-granted" | "kind-cannot"

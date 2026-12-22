@@ -32,6 +32,8 @@ void beam_exposure_checks(void);
 void settle_checks(void);
 /* Whether a GLSL stage keeps a discard once its conditionals are resolved (shader_discards_test.c). */
 void shader_discards_checks(void);
+/* What an OpenGL lacks of what the world needs (gl_needs_test.c). */
+void gl_needs_checks(void);
 /* The memory budget from the floor and the system's share, what is left of it, and the system's memory being read
    (budget_test.c). */
 void budget_checks(void);

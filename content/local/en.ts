@@ -30,6 +30,8 @@ export default keyed(ids.ui, {
     "Other users of this computer can read your key, which is who you are to every server, so it may have been copied and the game will not use it. The game's output says which file, and the command that makes it yours alone.",
   player_folder_not_private:
     "The game cannot keep your key private in your folder: its filesystem lets other users read any file made there, so the game made no key. Move your folder to a filesystem that keeps files private to their owner.",
+  gpu_unfit:
+    "This computer's graphics cannot draw the game's world. Update the graphics driver, then start the game again; the game's output says what is missing.",
   no_memory:
     'The game could not set aside the memory it needs. Close other programs, then start the game again.',
   config_error:

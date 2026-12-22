@@ -17,7 +17,7 @@ static bool core_failed(MorkResult result, const char *what)
     return true;
 }
 
-bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir)
+bool actors_scene_assets(const Options *options, bool wanted, const char **assets_dir)
 {
     *assets_dir = nullptr;
     bool there = is_directory(options->assets_dir);
@@ -29,11 +29,7 @@ bool actors_scene_assets(const Options *options, bool wanted, bool world, const 
     if (!wanted) {
         return true;
     }
-    if (!world) {
-        printf("actors: left out, as they stand in the world, which this client does not draw\n");
-    } else if (!actors_render_supported()) {
-        printf("actors: left out, as this graphics backend has no actor shaders yet\n");
-    } else if (!there) {
+    if (!there) {
         printf("actors: left out, as there are no unpacked assets at %s (mork-assets unpack makes them)\n",
                options->assets_dir);
     } else {

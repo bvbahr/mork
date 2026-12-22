@@ -14,14 +14,14 @@ success_criteria:
 # task/windows-gl
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A player on Windows sees the world, drawn by the same shaders as on Linux, or is told why their machine cannot draw it.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the Windows client on sokol's OpenGL backend; loading the OpenGL calls the client makes itself; asking the machine first and refusing in words.
+Out: a D3D11 path; the windowed client in the Windows package and in CI (Harvest).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The Linux client's picture and frame time stay as they are. wine with llvmpipe gives OpenGL 4.5 here, and `MESA_GL_VERSION_OVERRIDE=3.3` a machine that falls short; neither says anything of a real driver.
 
 ### Origin
 Promoted from backlog: B-QIIXAJKYZDVFKWZY Windows draws no world: run sokol's OpenGL backend on Windows (gl-first)
@@ -31,22 +31,20 @@ Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, 
 
 ### Notes
 - **Ruling (2026-12-13, `gl-first`):** run sokol's OpenGL backend on Windows now; port to D3D11 only if machines we support fall short. Needs GL 4.3 compute and storage-buffer capacity checked on a real Windows machine, and GL loading for the direct GL calls outside sokol.
-- **If D3D11 is ever needed later:** the order is the world target and its blit, sky, carried lights and the light check, then terrain, then actors (D-URTLLUTTZOJWYH3K).
+- **If D3D11 is ever needed later:** the order is the world target and its blit, sky, carried lights and the light check, then terrain, then actors (D-W3SPMXD4LR43EUIB).
 - **Checking it:** CI's `windows-run` is headless and proves no rendering; verifying GL 4.3 compute, adapter naming, timer queries and Windows thread-CPU timing (`QueryThreadCycleTime` vs `GetThreadTimes`'s ~15.6 ms tick) needs a real Windows host with a GPU.
 - Asked on sheet `drive-calls/2026-12-13-owner-calls/2026-12-13-owner-calls.ask.json` on the mork shelf (2026-12-13).
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+A run on a real Windows machine with a GPU, by the owner or on a machine they name (criterion 3); the steps were given in chat on 2026-12-22. Then harvest and close. The wording of `gpu-unfit` is the owner's to judge.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: the Windows client under wine draws terrain, sky, fog, a zombie and carried light; its shots against Linux's differ noticeably in 75 of 921,600 pixels (terrain, 32 m view) and in none (16 m view). The light check and the shot run there.
+- Criterion 2, under wine, each with its line for the player, its cause in the log and exit 1: OpenGL held at 3.3; and, by faults put in for the run and taken out again, a missing function, a missing extension, no accelerated format, too few uniform components (272beee6), an address that is none for `glBindTexture` and for `wglGetExtensionsStringARB`, and a pixel format the driver does not describe (d1e6f569). The probe and sokol took the same pixel format.
+- Review (astra): FIX FIRST 3, then in verification two still open: an address that is none, and a search for a format unlike sokol's. Both are closed in d1e6f569, by the lead, by running sokol's own search; that commit has had no second reader.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [x] decision: Windows draws with sokol's OpenGL and asks the machine first (D-W3SPMXD4LR43EUIB, for D-URTLLUTTZOJWYH3K)
+- [ ] backlog: `windows-stage.sh` stages no windowed client, content or assets, and CI never runs the windowed client
+- [ ] backlog: on Windows GPU memory reads `unknown`, and thread CPU times come in steps of about 10 ms (GetThreadTimes)

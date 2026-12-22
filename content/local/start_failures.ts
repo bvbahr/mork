@@ -9,4 +9,5 @@ export default {
   key_malformed: `${ids.ui}:key_malformed`,
   key_exposed: `${ids.ui}:key_exposed`,
   player_folder_not_private: `${ids.ui}:player_folder_not_private`,
+  gpu_unfit: `${ids.ui}:gpu_unfit`,
 };

@@ -4,12 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Room for gpu_describe's text: the adapter's description is the longest part, and Direct3D's is at
-   most 128 wide characters, three bytes each in UTF-8. */
+/* Room for gpu_describe's text: a driver's vendor, renderer and version strings. */
 constexpr size_t GPU_DESCRIPTION_BYTES = 512;
 
 /* Writes into `out` what names the GPU that draws, its vendor, renderer and version, cut to
-   `capacity`. Call once the graphics context exists. Where the adapter cannot be asked for, it says
+   `capacity`. Call once a graphics context is current. Where the adapter cannot be asked for, it says
    unknown instead of guessing. */
 void gpu_describe(char *out, size_t capacity);
 /* Prints the one line, starting `gpu `, that names the GPU that draws (gpu_describe), for the stamp
@@ -29,9 +28,9 @@ void gpu_report(void);
    figures trail the frame they are reported in by, which a profile names. */
 constexpr int GPU_TIMER_RING = 4;
 
-/* Call once the graphics context exists. False, after saying why, when the queries cannot be made;
-   the other calls then do nothing. */
-bool gpu_timer_init(void);
+/* Call once the graphics context exists and gl_load has been (gl.h); until then the other calls do
+   nothing. */
+void gpu_timer_init(void);
 void gpu_timer_shutdown(void);
 
 /* The parts of a frame the timer tells apart. The frame starts just after a pass that only clears

@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use super::{Content, LocalFile, named_text, validate_entry_key};
 
-/// Why the client could not start its core, so that it can tell its player. A code the client
+/// Why the client could not start, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
 /// decline's do: codes are appended, never renumbered, as the client compiles them in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,11 +27,13 @@ pub enum StartFailure {
     /// The player's folder cannot keep a key private, as its filesystem lets others read any file
     /// made there (`KeyError::NotPrivate`).
     PlayerFolderNotPrivate = 8,
+    /// The machine's graphics cannot draw the world, as its OpenGL lacks what the client needs.
+    GpuUnfit = 9,
 }
 
 impl StartFailure {
     /// Every failure, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 8] {
+    pub const fn all() -> [Self; 9] {
         [
             Self::KeyUnreadable,
             Self::NoMemory,
@@ -41,6 +43,7 @@ impl StartFailure {
             Self::KeyMalformed,
             Self::KeyExposed,
             Self::PlayerFolderNotPrivate,
+            Self::GpuUnfit,
         ]
     }
 }
@@ -58,6 +61,7 @@ pub struct StartFailureContent {
     pub key_malformed: String,
     pub key_exposed: String,
     pub player_folder_not_private: String,
+    pub gpu_unfit: String,
 }
 
 impl StartFailureContent {
@@ -78,6 +82,7 @@ impl StartFailureContent {
             StartFailure::KeyMalformed => named_text!(self, key_malformed),
             StartFailure::KeyExposed => named_text!(self, key_exposed),
             StartFailure::PlayerFolderNotPrivate => named_text!(self, player_folder_not_private),
+            StartFailure::GpuUnfit => named_text!(self, gpu_unfit),
         }
     }
 }
@@ -110,6 +115,7 @@ mod tests {
             key_malformed: "a:x".to_owned(),
             key_exposed: "a:x".to_owned(),
             player_folder_not_private: "a:x".to_owned(),
+            gpu_unfit: "a:x".to_owned(),
         };
         assert!(said("a:x").validate().is_ok());
         assert!(said("Cannot start").validate().is_err_and(|why| why.starts_with("cache_unusable ")));
@@ -124,7 +130,8 @@ mod tests {
                 "cache_unusable",
                 "key_malformed",
                 "key_exposed",
-                "player_folder_not_private"
+                "player_folder_not_private",
+                "gpu_unfit"
             ]
         );
         let keyed: serde_json::Map<String, serde_json::Value> =

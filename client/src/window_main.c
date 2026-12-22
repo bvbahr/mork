@@ -27,6 +27,7 @@
 #include "dig.h"
 #include "display.h"
 #include "figures.h"
+#include "gl.h"
 #include "gpu.h"
 #include "kit_keys.h"
 #include "launch.h"
@@ -100,9 +101,6 @@ static struct {
     MorkSettings settings;
     Host host;
     Visit visit;
-    /* Whether this client draws the world at all: a backend with no world shaders shows the text
-       alone. */
-    bool world;
     WorldTarget target;
     TerrainRenderer terrain;
     CarriedLights carried;
@@ -191,14 +189,10 @@ static LightCheckShading check_shading(CheckDarken part)
     return (LightCheckShading){ .on = app.options.check_light, .darken = darkened ? CHECK_DARKENED : 1.0f };
 }
 
-/* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
-   the held content's blocks. False, after saying why, when it should and cannot. */
+/* The world's target, terrain and camera, in the colours of the held content's blocks. False, after
+   saying why, when it cannot. */
 static bool open_world(void)
 {
-    if (!app.world) {
-        printf("world: left out, as this graphics backend has no world shaders yet\n");
-        return true;
-    }
     const MorkViewSettings *view = &app.settings.view;
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
@@ -218,9 +212,7 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     if (!host_hold_content(&app.host, &app.options, app.assets_dir, identity, decline, why, why_bytes)) {
         return false;
     }
-    if (app.world) {
-        terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
-    }
+    terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
     actors_scene_rekind(&app.actors, app.host.content);
     return true;
 }
@@ -264,6 +256,11 @@ static void init(void)
     });
     gpu_report();
     display_report();
+    if (!gl_load()) {
+        app.world_failed = true;
+        sapp_quit();
+        return;
+    }
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
@@ -278,11 +275,10 @@ static void init(void)
     }
     /* The content is loaded before the visit connects, with the kinds when actors are drawn: a client
        that cannot show them has none in its session. */
-    app.world = world_target_supported() && terrain_supported();
     uint32_t crowd = app.settings.tuning.actors;
     uint32_t remotes = app.settings.tuning.remote_actors;
     const char *assets_dir = nullptr;
-    if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, app.world, &assets_dir)
+    if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, &assets_dir)
         || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
         if (failure.kind != MorkStartFailure_None) {
             /* A cache that cannot be written is the player's to mend: the core is closed, so the
@@ -332,17 +328,15 @@ static void init(void)
     if (app.options.hand_given) {
         walk_hand(&app.walk, app.options.hand);
     }
-    VisitDrawing drawing = { .store = hold_store };
-    if (app.world) {
-        drawing.limits = (MorkSessionLimits){
-            .client_bytes_per_page = terrain_page_bytes(),
-            .client_bytes_per_chunk = terrain_chunk_bytes(),
-            .gpu_mesh_pages = terrain_most_pages(),
-            .least_horizontal_m = MORK_MIN_RENDERED_VIEW_METRES,
-        };
-    }
+    VisitDrawing drawing = { .store = hold_store,
+                             .limits = {
+                                 .client_bytes_per_page = terrain_page_bytes(),
+                                 .client_bytes_per_chunk = terrain_chunk_bytes(),
+                                 .gpu_mesh_pages = terrain_most_pages(),
+                                 .least_horizontal_m = MORK_MIN_RENDERED_VIEW_METRES,
+                             } };
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               &app.settings, true, app.options.settle, hold_content, nullptr, app.world ? &drawing : nullptr);
+               &app.settings, true, app.options.settle, hold_content, nullptr, &drawing);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
        actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
     report_launch_mark("launch-to-init-end");
@@ -455,7 +449,7 @@ static bool sees_from_eyes(void)
 /* Whether the camera holds the content's last viewpoint, where it stays. */
 static bool at_last_viewpoint(void)
 {
-    return app.world && app.path.started && !app.path.travelling
+    return app.path.started && !app.path.travelling
         && app.path.at + 1 == app.settings.view.viewpoint_count;
 }
 
@@ -518,7 +512,7 @@ static bool update_actors(const MorkView *view)
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
-    bool in_eyes = app.world && sees_from_eyes() && view->player.tick > 0;
+    bool in_eyes = sees_from_eyes() && view->player.tick > 0;
     MorkFirstPersonEye eye = { .position = app.camera.eye,
                                .yaw = walk_yaw_radians(&app.walk),
                                .pitch = walk_pitch_radians(&app.walk) };
@@ -978,7 +972,7 @@ static bool shown(void)
     if (app.host.core == nullptr) {
         return ui_window_settled(&app.ui);
     }
-    bool viewpoints_flown = app.options.viewpoint_shots_dir == nullptr || !app.world || !app.visit.ok
+    bool viewpoints_flown = app.options.viewpoint_shots_dir == nullptr || !app.visit.ok
                          || (camera_path_done(&app.path) && !app.check.waiting);
     return visit_done(&app.visit) && viewpoints_flown && ui_window_settled(&app.ui);
 }
@@ -1386,15 +1380,13 @@ static void frame(void)
     }
     app.drawn_beams = (BeamCounts){};
     int32_t viewpoint_ended = -1;
-    if (app.world && !place_camera(view, &viewpoint_ended)) {
+    if (!place_camera(view, &viewpoint_ended)) {
         fprintf(stderr, "the core gave an error for the camera's position\n");
         app.core_failed = true;
         sapp_request_quit();
     }
     check_wait(viewpoint_ended);
-    if (app.world) {
-        visit_look_from(&app.visit, app.camera.eye.chunk);
-    }
+    visit_look_from(&app.visit, app.camera.eye.chunk);
     if (!update_actors(view)) {
         app.actors_failed = true;
         sapp_request_quit();
@@ -1410,17 +1402,15 @@ static void frame(void)
     });
     sg_end_pass();
     gpu_span_begin(GPU_SPAN_FRAME);
-    if (app.world && !upload_world(core)) {
+    if (!upload_world(core)) {
         app.core_failed = true;
         sapp_request_quit();
     }
     CpuScope draw = cpu_scope_begin();
-    if (app.world) {
-        float aspect = world_aspect();
-        BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
-        app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
-        draw_world(view, &beams);
-    }
+    float aspect = world_aspect();
+    BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
+    app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
+    draw_world(view, &beams);
     draw_text(view, start);
     if (sees_from_eyes() && playing(view)) {
         draw_crosshair();
@@ -1431,9 +1421,7 @@ static void frame(void)
         .swapchain = sglue_swapchain(),
         .label = "window pass",
     });
-    if (app.world) {
-        world_target_blit(&app.target, sapp_width(), sapp_height());
-    }
+    world_target_blit(&app.target, sapp_width(), sapp_height());
     ui_window_draw(&app.ui);
     sg_end_pass();
     cpu_scope_end(core, MorkTiming_Draw, draw);
@@ -1526,6 +1514,30 @@ static void cleanup(void)
     }
 }
 
+#ifdef _WIN32
+/* Ends the process here when this machine's OpenGL cannot draw the world, before sokol_app makes the
+   window: it stops the process where the driver gives no context of the version it asks for. The log
+   says what is lacking, and a player is told in content's words; a scripted run only exits. */
+static void require_world_gl(const sapp_desc *wanted)
+{
+    char adapter[GPU_DESCRIPTION_BYTES] = "unknown";
+    GlCaps caps = gl_probe(wanted, adapter, sizeof adapter);
+    char why[GL_LACK_BYTES];
+    if (!gl_lacks(&caps, why, sizeof why)) {
+        return;
+    }
+    const char *told = app.settings.start_failure_texts[MorkStartFailure_GpuUnfit].chars;
+    printf("gpu %s\n", adapter);
+    fflush(stdout);
+    fprintf(stderr, "gpu: the world cannot be drawn: this machine's OpenGL lacks %s\n%s\n", why, told);
+    fflush(stderr);
+    if (for_play()) {
+        windows_alert("mork", told);
+    }
+    exit(1);
+}
+#endif
+
 sapp_desc sokol_main(int argc, char *argv[])
 {
     /* What the process took before the client's own code ran: its loading and linking. */
@@ -1565,12 +1577,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         fprintf(stderr, "--settle cannot be given with a measured viewpoint, whose window clears its own counts\n");
         exit(2);
     }
-    app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
-    /* From here to launch-to-init is sokol's: the window and the graphics context, whose making waits
-       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). Last in sokol_main, as the first-frame budget
-       leaves that span out. */
-    report_launch_mark("launch-to-main-end");
-    return (sapp_desc){
+    sapp_desc window = {
         .init_cb = init,
         .frame_cb = frame,
         .event_cb = event,
@@ -1581,4 +1588,13 @@ sapp_desc sokol_main(int argc, char *argv[])
         .window_title = "mork",
         .logger.func = slog_func,
     };
+#ifdef _WIN32
+    require_world_gl(&window);
+#endif
+    app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
+    /* From here to launch-to-init is sokol's: the window and the graphics context, whose making waits
+       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). Last in sokol_main, as the first-frame budget
+       leaves that span out. */
+    report_launch_mark("launch-to-main-end");
+    return window;
 }

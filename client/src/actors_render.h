@@ -64,8 +64,6 @@ typedef struct ActorsRenderer {
     MorkKindRange drawn[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
 } ActorsRenderer;
 
-/* Whether the graphics backend in use is one the renderer has shaders for. */
-bool actors_render_supported(void);
 
 /* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
    floats each, lit and fogged as `view` says, and drawn as `check` says for the light check. False,

@@ -41,11 +41,6 @@ static sg_pipeline make_blit_pipeline(void)
     return sg_make_pipeline(&(sg_pipeline_desc){ .shader = shader, .label = "world blit pipeline" });
 }
 
-bool world_target_supported(void)
-{
-    return sg_query_backend() == SG_BACKEND_GLCORE;
-}
-
 bool world_target_init(WorldTarget *target, int width, int height, bool checked)
 {
     memset(target, 0, sizeof *target);

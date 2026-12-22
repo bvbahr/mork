@@ -71,9 +71,6 @@ typedef struct TerrainRenderer {
     TerrainLight light;
 } TerrainRenderer;
 
-/* Whether the graphics backend in use is one the terrain has shaders for. */
-bool terrain_supported(void);
-
 /* Makes what draws terrain whatever a session's size, drawn as `view` says in the colours of `content`'s
    blocks, and as `check` says for the light check; it holds no pages yet. False, after saying why on stderr,
    when the GPU refuses. */

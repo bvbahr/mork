@@ -32,8 +32,10 @@ GL/gl.h
 # sends a window (window_close_main.c).
 X11/Xlib.h
 X11/Xatom.h
-d3d11.h
-dxgi.h
+# What OpenGL past 1.1 is declared by where the driver is asked for it (gl.h).
+GL/glext.h
+# WGL's extensions, which the Windows probe asks as sokol_app does (gl.c).
+GL/wglext.h
 # The UI script's thread, which the main thread never waits on (threads.c), and its hand-offs.
 stdatomic.h
 pthread.h

@@ -31,7 +31,7 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 pub const MORK_DECLINE_TEXTS: usize = 11;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
-pub const MORK_START_FAILURE_TEXTS: usize = 9;
+pub const MORK_START_FAILURE_TEXTS: usize = 10;
 pub const MORK_BLOCK_KINDS: usize = 64;
 /// `MorkBlock::shape` of a cube.
 pub const MORK_SHAPE_CUBE: u8 = 0;
@@ -100,7 +100,7 @@ const _: () = {
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
 };
 
-/// Why the client could not start the core (`content::StartFailure`), which it names to show its
+/// Why the client could not start (`content::StartFailure`), which it names to show its
 /// player the content's words for it.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +114,7 @@ pub enum MorkStartFailure {
     KeyMalformed = 6,
     KeyExposed = 7,
     PlayerFolderNotPrivate = 8,
+    GpuUnfit = 9,
 }
 
 impl MorkStartFailure {
@@ -128,6 +129,7 @@ impl MorkStartFailure {
             StartFailure::KeyMalformed => Self::KeyMalformed,
             StartFailure::KeyExposed => Self::KeyExposed,
             StartFailure::PlayerFolderNotPrivate => Self::PlayerFolderNotPrivate,
+            StartFailure::GpuUnfit => Self::GpuUnfit,
         }
     }
 }

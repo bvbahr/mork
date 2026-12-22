@@ -1,15 +1,10 @@
 #include "shot.h"
 
-#ifdef SOKOL_GLCORE
-
 #include <stdckdint.h>
 #include <stdint.h>
 #include <stdlib.h>
 
-/* Framebuffer objects are core GL past what GL/gl.h declares, so their prototypes are asked for. */
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
-
+#include "gl.h"
 #include "png.h"
 
 /* Reads the bound read framebuffer into a PNG. */
@@ -52,24 +47,3 @@ bool shot_save_image(const char *path, sg_image image, int width, int height)
     sg_reset_state_cache();
     return ok;
 }
-
-#else
-
-bool shot_save(const char *path, int width, int height)
-{
-    (void)path;
-    (void)width;
-    (void)height;
-    return false;
-}
-
-bool shot_save_image(const char *path, sg_image image, int width, int height)
-{
-    (void)path;
-    (void)image;
-    (void)width;
-    (void)height;
-    return false;
-}
-
-#endif

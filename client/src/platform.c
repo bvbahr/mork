@@ -181,6 +181,19 @@ FILE *open_file(const char *path, const char *mode)
 #endif
 }
 
+#ifdef _WIN32
+void windows_alert(const char *title, const char *text)
+{
+    wchar_t *wide_title = wide_copy(title);
+    wchar_t *wide_text = wide_copy(text);
+    if (wide_title != nullptr && wide_text != nullptr) {
+        MessageBoxW(nullptr, wide_text, wide_title, MB_OK | MB_ICONERROR);
+    }
+    free(wide_title);
+    free(wide_text);
+}
+#endif
+
 void sleep_ms(unsigned milliseconds)
 {
 #ifdef _WIN32

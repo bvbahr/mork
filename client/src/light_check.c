@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gl.h"
+
 const char *light_check_head(char *out, size_t capacity, const char *head, LightCheckShading shading)
 {
     int written = shading.on
@@ -35,12 +37,6 @@ void light_check_shutdown(LightCheck *check)
     memset(check, 0, sizeof *check);
 }
 
-#ifdef SOKOL_GLCORE
-
-/* Framebuffer objects are core GL past what GL/gl.h declares, so their prototypes are asked for. */
-#define GL_GLEXT_PROTOTYPES
-#include <GL/gl.h>
-
 /* Reads `image` into `out`, a pixel a sample, as shot.c reads a picture: sokol_gfx has no readback. */
 static bool read_image(sg_image image, int width, int height, MorkLightSample *out)
 {
@@ -64,19 +60,6 @@ static bool read_image(sg_image image, int width, int height, MorkLightSample *o
     sg_reset_state_cache();
     return ok;
 }
-
-#else
-
-static bool read_image(sg_image image, int width, int height, MorkLightSample *out)
-{
-    (void)image;
-    (void)width;
-    (void)height;
-    (void)out;
-    return false;
-}
-
-#endif
 
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image image, int width, int height,
                        const MorkLightFrame *frame, MorkLightCheck *out)

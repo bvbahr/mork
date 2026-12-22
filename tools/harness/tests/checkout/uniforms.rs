@@ -9,17 +9,21 @@ const SKY: &str = include_str!("../../../../client/src/sky.h");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
 const BEAMS: &str = include_str!("../../../../client/src/beams.h");
 
+fn without_comments(mut source: &str) -> String {
+    let mut code = String::new();
+    while let Some((before, comment)) = source.split_once("/*") {
+        code.push_str(before);
+        source = comment.split_once("*/").expect("end of comment").1;
+    }
+    code.push_str(source);
+    code
+}
+
 fn fields(source: &str, block: &str) -> Vec<String> {
     let start = format!("typedef struct {block} {{");
     let (_, body) = source.split_once(&start).unwrap_or_else(|| panic!("missing {start}"));
-    let (mut body, _) = body.split_once('}').expect("end of struct");
-    let mut declarations = String::new();
-    while let Some((before, comment)) = body.split_once("/*") {
-        declarations.push_str(before);
-        body = comment.split_once("*/").expect("end of comment").1;
-    }
-    declarations.push_str(body);
-    declarations.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+    let (body, _) = body.split_once('}').expect("end of struct");
+    without_comments(body).split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
 
 fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
@@ -128,4 +132,98 @@ fn the_actor_sampler_reads_the_bound_palette() {
     assert!(ACTORS.contains(".views = { renderer->palette_view,"));
     assert!(ACTORS.contains(".samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX,"));
     assert!(ACTORS.contains(".samplers[0] = renderer->nearest,"));
+}
+
+const GL_NEEDS: &str = include_str!("../../../../client/src/gl_needs.h");
+
+/// The storage buffers `renderer`'s shader reads in the stage named.
+fn storage_blocks(renderer: &str, stage: &str) -> usize {
+    renderer
+        .split("storage_buffer = {")
+        .skip(1)
+        .filter(|entry| entry.split('}').next().expect("an entry").contains(&format!("SG_SHADERSTAGE_{stage}")))
+        .count()
+}
+
+fn needed(name: &str) -> usize {
+    constant(GL_NEEDS, name)
+}
+
+/// The number `source` sets the constant `name` to.
+fn constant(source: &str, name: &str) -> usize {
+    let (_, after) = source.split_once(&format!("{name} = ")).unwrap_or_else(|| panic!("missing {name}"));
+    after.split(';').next().expect("a value").parse().expect("a number")
+}
+
+/// Windows refuses a GL that offers fewer storage blocks than `gl_needs.h` states, so it must state what
+/// the shaders read.
+#[test]
+fn gl_needs_states_the_storage_blocks_the_world_shaders_read() {
+    for (stage, name) in [("VERTEX", "GL_NEEDS_VERTEX_BLOCKS"), ("FRAGMENT", "GL_NEEDS_FRAGMENT_BLOCKS")] {
+        let most = [TERRAIN, ACTORS].map(|renderer| storage_blocks(renderer, stage)).into_iter().max();
+        assert_eq!(most, Some(needed(name)), "{name}");
+    }
+}
+
+const LIGHTS: &str = include_str!("../../../../capi/src/lights.rs");
+const SETTINGS: &str = include_str!("../../../../capi/src/settings.rs");
+
+/// The uniform components `source` declares outside blocks: four to a scalar or a vector, as each takes a
+/// vector's slot at worst, sixteen to a matrix, none to a sampler.
+fn components(source: &str) -> usize {
+    source
+        .split("\"uniform ")
+        .skip(1)
+        .map(|declared| {
+            let (declared, _) = declared.split_once(";\\n\"").expect("end of a uniform");
+            let (ty, declarator) = declared.split_once(' ').expect("type and name");
+            let size = match ty {
+                "float" | "int" | "vec4" | "ivec4" => 4,
+                "mat4" => 16,
+                "sampler2D" => 0,
+                _ => panic!("unknown uniform type: {declared}"),
+            };
+            let count = match declarator.split_once('[') {
+                None => 1,
+                Some((_, array)) => match array.strip_suffix(']').expect("end of an array") {
+                    "KINDS" => constant(SETTINGS, "MORK_BLOCK_KINDS: usize"),
+                    "\" CARRIED_VALUE(MORK_LIGHT_SLOTS) \"" | "\" BEAMS_VALUE(MORK_LIGHT_SLOTS) \"" => {
+                        constant(LIGHTS, "MORK_LIGHT_SLOTS: u32")
+                    }
+                    number => number.parse().unwrap_or_else(|_| panic!("unknown array: {declared}")),
+                },
+            };
+            size * count
+        })
+        .sum()
+}
+
+/// The components of `renderer`'s vertex and fragment stages, its vertex stage being what it writes from
+/// `vertex` up to `fragment`. The fragment stage takes the rest and the shared headers'.
+fn stage_components(renderer: &str, vertex: &str, fragment: &str) -> (usize, usize) {
+    let renderer = without_comments(renderer);
+    let (before, rest) = renderer.split_once(vertex).unwrap_or_else(|| panic!("missing {vertex}"));
+    let (stage, after) = rest.split_once(fragment).unwrap_or_else(|| panic!("missing {fragment}"));
+    for header in ["SKY_GLSL", "CARRIED_GLSL", "BEAMS_GLSL", "LIGHTING"] {
+        assert!(!stage.contains(header), "the vertex stage takes {header}, which this count gives the fragment");
+    }
+    let (_, faces) = TERRAIN.split_once("#define FACES_GLSL ").expect("the faces' uniform");
+    let faces = faces.lines().next().expect("its line");
+    let stage = stage.replace("FACES_GLSL", faces);
+    let fragment = [before, after, SKY, CARRIED, BEAMS].into_iter().map(components).sum();
+    (components(&stage), fragment)
+}
+
+/// Windows refuses a GL that offers fewer uniform components than `gl_needs.h` states, so it must state
+/// what the shaders declare.
+#[test]
+fn gl_needs_states_the_uniform_components_the_world_shaders_declare() {
+    let stages = [
+        stage_components(TERRAIN, "const TERRAIN_VS =", "const TERRAIN_FS_HEAD ="),
+        stage_components(ACTORS, "const ACTOR_VS =", "const ACTOR_FS_HEAD ="),
+    ];
+    let vertex = stages.iter().map(|(vertex, _)| *vertex).max();
+    let fragment = stages.iter().map(|(_, fragment)| *fragment).max();
+    assert_eq!(vertex, Some(needed("GL_NEEDS_VERTEX_COMPONENTS")), "GL_NEEDS_VERTEX_COMPONENTS");
+    assert_eq!(fragment, Some(needed("GL_NEEDS_FRAGMENT_COMPONENTS")), "GL_NEEDS_FRAGMENT_COMPONENTS");
 }
