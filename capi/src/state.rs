@@ -1683,6 +1683,12 @@ impl CoreApi {
         Ok(MorkBeams::of(replica))
     }
 
+    /// How many of the crowd drawn nearest a published beam lights (`Actors::near_crowd_lit`).
+    pub fn near_crowd_beamed(&self, camera: &MorkPosition) -> Result<u32, MorkResult> {
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at)))
+    }
+
     /// The client has copied the light slots' changes through `through`.
     pub fn light_slots_taken(&mut self, through: u64) -> MorkResult {
         match self

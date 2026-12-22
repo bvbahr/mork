@@ -89,6 +89,8 @@ pub enum RunGates {
     /// In every frame of the measured window the client drew the levels, and posed the share, that its content frames
     /// its crowd to.
     Framed,
+    /// `Framed`, and in every frame of the window a beam lit a share of the framing's nearest band.
+    Lit,
 }
 
 /// The words a run takes after its name.
@@ -531,6 +533,9 @@ pub const CROWD_D256_NIGHT: FrameRun =
 pub const CROWD_D256_NEAR: FrameRun = FrameRun { set: "trial-crowd-d256-near", gates: RunGates::Framed, ..CROWD_D256 };
 pub const CROWD_D256_NIGHT_NEAR: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near", gates: RunGates::Framed, ..CROWD_D256_NIGHT };
+/// `CROWD_D256_NIGHT_NEAR` where the bench's player stands on the crowd's ground, so that its beam falls on the horde.
+pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
+    FrameRun { set: "trial-crowd-d256-night-near-lit", gates: RunGates::Lit, ..CROWD_D256_NIGHT };
 
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
@@ -939,11 +944,13 @@ fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, 
         RunGates::Build => frame_gates::build(&report),
         RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
-        RunGates::Framed => {
+        RunGates::Framed | RunGates::Lit => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
             // Each of the run's players is drawn as a doll: its seats' and the bench's own.
             let dolls = def.seats.len() as u64 + 1;
-            frame_gates::framed(&report, &frame_gates::Framing::read(&client, dolls)?)
+            let framing = frame_gates::Framing::read(&client, dolls)?;
+            frame_gates::framed(&report, &framing)?;
+            if def.gates == RunGates::Lit { frame_gates::lit(&report, &framing) } else { Ok(()) }
         }
     });
     gated.map_err(|why| frames::frames_fail(&why, &text))
@@ -1432,7 +1439,13 @@ mod tests {
         Spelled { gates: RunGates::Framed, ..workload(set, seats) }
     }
 
+    /// A `framed` crowd workload's run, gated on its beam lighting the nearest band too.
+    fn lit(set: &'static str, seats: &[&str]) -> Spelled {
+        Spelled { gates: RunGates::Lit, ..workload(set, seats) }
+    }
+
     #[test]
+    #[allow(clippy::too_many_lines)] // one table, a row a run
     fn all_measured_frame_run_definitions_match_their_specification() {
         let players = |set| Spelled {
             sync: Sync::Unsynced,
@@ -1455,6 +1468,7 @@ mod tests {
             ("crowd-d256-night", workload("trial-crowd-d256-night", &[""])),
             ("crowd-d256-near", framed("trial-crowd-d256-near", &[])),
             ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
+            ("crowd-d256-night-near-lit", lit("trial-crowd-d256-night-near-lit", &[""])),
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },

@@ -46,14 +46,30 @@ const dollKind = `${ids.body}:player`;
 // corner, most of it in front (toward +z, `world.crowd_bands`), and the camera stands there at a player's eyes, as a
 // horde closing in on a player is seen. The shares, nearest first: half of the crowd has reached the player, under the
 // first distance its levels change at, a fifth is still past the last, and the rest is between.
-const CORNER_M = { x: 0, y: 8, z: 0 };
+type Corner = { x: number; y: number; z: number };
+const CORNER_M: Corner = { x: 0, y: 8, z: 0 };
 const EYE_M = 1.6;
-const nearViewpoint: Viewpoint = {
-  name: 'crowd',
-  eye_m: [CORNER_M.x, CORNER_M.y + EYE_M, CORNER_M.z],
-  target_m: [CORNER_M.x, CORNER_M.y + 1, CORNER_M.z + 20],
-};
 const NEAR_PERCENT = [50, 30, 20];
+
+function nearViewpoint(corner: Corner): Viewpoint {
+  return {
+    name: 'crowd',
+    eye_m: [corner.x, corner.y + EYE_M, corner.z],
+    target_m: [corner.x, corner.y + 1, corner.z + 20],
+  };
+}
+
+// A corner over a building whose roof is the crowd's plane, half a metre under it, where the near framing's own stands
+// tens of metres over a valley: the bench's player stands on the roof among the horde, so that the beam it carries,
+// level along +z from its eyes, crosses the nearest band (`harness run crowd-d256-night-near-lit`). About as much of
+// the far bands is behind terrain as from CORNER_M. A corner is a chunk's, 8 m.
+const LEVEL_CORNER_M: Corner = { x: -336, y: 24, z: -208 };
+// The bench's player, the second to join, a metre behind the camera so that its doll does not fill the view, and the
+// other doll 4 m beside it as in the other night runs; in voxels, two a metre.
+const LEVEL_SPAWN = {
+  spawn_x: LEVEL_CORNER_M.x * 2 - 8,
+  spawn_z: LEVEL_CORNER_M.z * 2 - 2,
+};
 
 // The workload's viewpoint over a grid of `columns` actors a row.
 function framing(columns: number): Viewpoint {
@@ -68,14 +84,15 @@ function framing(columns: number): Viewpoint {
 // By night the world starts at midnight and the crowd's doll is a second player instead, which joins the bench first
 // and carries the spawn kit's glowstick in view, beside the bench's own flashlight (the run's `--hand 1`): the two dolls
 // stand among the crowd, 4 m apart, so the drawn counts are the day's.
-export function workload(zombies: number, columns: number, night: boolean, near = false) {
+export function workload(zombies: number, columns: number, night: boolean, near = false, corner = CORNER_M) {
   const counts = {
     [zombieKind]: added(zombies),
     ...(night ? {} : { [dollKind]: added(1) }),
   };
   const actors = zombies + (night ? 0 : 1);
-  return trialSet(near ? nearViewpoint : framing(columns), {
+  return trialSet(near ? nearViewpoint(corner) : framing(columns), {
     'client.json': {
+      ...(near ? { visit: { centre: [corner.x / 8, corner.y / 8, corner.z / 8] } } : {}),
       world: { actors, actor_counts: counts, ...(near ? { crowd_bands: { percent: NEAR_PERCENT } } : {}) },
     },
     ...(night
@@ -85,6 +102,11 @@ export function workload(zombies: number, columns: number, night: boolean, near 
         }
       : { 'time.json': { day: { start_hour: 12 } } }),
   });
+}
+
+// The near framing by night where the beam falls on the horde (LEVEL_CORNER_M).
+export function lit(zombies: number, columns: number) {
+  return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), { 'server.json': { players: LEVEL_SPAWN } });
 }
 
 // The D128 workload told by the server by day (`harness run crowd-d128-told`): the zombies of a horde (horde.ts)

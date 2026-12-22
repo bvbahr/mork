@@ -176,26 +176,51 @@ impl Framing {
 /// An actors line's `<fewest> to <most>` and the words after them.
 type Spread<'a> = (u64, u64, Vec<&'a str>);
 
+fn unreadable(line: &str) -> String {
+    format!("the client's actors line is unreadable: {line}")
+}
+
+/// The actors line that starts with `prefix`, its `<fewest> to <most>` and the words after them.
+fn spread<'a>(report: &'a ClientReport, prefix: &str) -> Result<Option<Spread<'a>>, String> {
+    let Some(line) = report.actors.iter().find(|line| line.starts_with(prefix)) else { return Ok(None) };
+    let mut words = line[prefix.len()..].split(' ');
+    match (words.next().map(str::parse), words.next(), words.next().map(str::parse)) {
+        (Some(Ok(fewest)), Some("to"), Some(Ok(most))) => Ok(Some((fewest, most, words.collect()))),
+        _ => Err(unreadable(line)),
+    }
+}
+
+/// What part of the framing's nearest band a beam must light in every frame of `lit`'s window, a quarter: the band
+/// stands mostly in the 90 degrees before the eye and a flashlight's cone takes 60 of them, so a beam turned at the
+/// horde lights about half of it, and one beside it next to none.
+const LIT_PART: u64 = 4;
+
+/// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
+/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box.
+pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+    let (fewest, most, _) =
+        spread(report, "actors: window beamed ")?.ok_or("the client reported no `actors: window beamed` line")?;
+    let near = framing.levels[0];
+    let least = near.div_ceil(LIT_PART);
+    if fewest < least {
+        return Err(format!(
+            "a beam lit {fewest} to {most} of the crowd drawn nearest in a frame, not at least {least} of the nearest \
+             band's {near}"
+        ));
+    }
+    Ok(())
+}
+
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
 /// and that in each it drew the framed crowd and the run's dolls, the framing's count at each level, and posed the
 /// framing's share afresh, the near every frame and the far once in `every`. The dolls stand where the server has
 /// them and so may add to any level and to those posed.
 pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
-    let unreadable = |line: &str| format!("the client's actors line is unreadable: {line}");
-    // The line that starts with `prefix`, its `<fewest> to <most>` and the words after them.
-    let spread = |prefix: &str| -> Result<Option<Spread<'_>>, String> {
-        let Some(line) = report.actors.iter().find(|line| line.starts_with(prefix)) else { return Ok(None) };
-        let mut words = line[prefix.len()..].split(' ');
-        match (words.next().map(str::parse), words.next(), words.next().map(str::parse)) {
-            (Some(Ok(fewest)), Some("to"), Some(Ok(most))) => Ok(Some((fewest, most, words.collect()))),
-            _ => Err(unreadable(line)),
-        }
-    };
     let Some(WindowReport::Opened(window)) = &report.window else {
         return Err("the client reported no measured window".to_owned());
     };
     let (fewest, most, over) =
-        spread("actors: window drawn ")?.ok_or("the client reported no `actors: window drawn` line")?;
+        spread(report, "actors: window drawn ")?.ok_or("the client reported no `actors: window drawn` line")?;
     let ["over", frames, "frames"] = over[..] else { return Err(unreadable(&over.join(" "))) };
     let frames: u64 = frames.parse().map_err(|_| unreadable(frames))?;
     if frames != window.frames {
@@ -214,8 +239,8 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
         ));
     }
     for (level, &framed) in framing.levels.iter().enumerate() {
-        let (fewest, most) =
-            spread(&format!("actors: window level {level} drawn "))?.map_or((0, 0), |(fewest, most, _)| (fewest, most));
+        let (fewest, most) = spread(report, &format!("actors: window level {level} drawn "))?
+            .map_or((0, 0), |(fewest, most, _)| (fewest, most));
         if fewest < framed || most > framed + dolls {
             return Err(format!(
                 "the client drew {fewest} to {most} actors at level {level}, where the framing stands {framed} \
@@ -224,7 +249,7 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
         }
     }
     let (fewest, most, _) =
-        spread("actors: window posed ")?.ok_or("the client reported no `actors: window posed` line")?;
+        spread(report, "actors: window posed ")?.ok_or("the client reported no `actors: window posed` line")?;
     let least = near + far / every;
     let at_most = near + far.div_ceil(every) + dolls;
     if fewest < least || most > at_most {
@@ -413,6 +438,23 @@ mod tests {
         assert_eq!(
             Framing::read(&grid, 1),
             Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_lit_gate_wants_a_quarter_of_the_nearest_band_beamed_in_every_frame() {
+        let framing = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 2 };
+        let report = |line: &str| ClientReport { actors: vec![line.to_owned()], ..ClientReport::default() };
+        assert_eq!(lit(&report("actors: window beamed 32 to 60"), &framing), Ok(()));
+        assert_eq!(
+            lit(&report("actors: window beamed 0 to 60"), &framing),
+            Err("a beam lit 0 to 60 of the crowd drawn nearest in a frame, not at least 32 of the nearest band's 127"
+                .to_owned()),
+            "one frame the beam missed"
+        );
+        assert_eq!(
+            lit(&ClientReport::default(), &framing),
+            Err("the client reported no `actors: window beamed` line".to_owned())
         );
     }
 

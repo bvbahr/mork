@@ -124,6 +124,8 @@ void actors_scene_report(const ActorsScene *scene)
         }
         printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
                scene->window_posed.most);
+        printf("actors: window beamed %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed.fewest,
+               scene->window_beamed.most);
     }
 }
 
@@ -162,10 +164,14 @@ static void spread_over(ActorsSpread *spread, uint64_t count, bool first)
     }
 }
 
-void actors_scene_window_frame(ActorsScene *scene)
+bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
 {
     if (!scene->started) {
-        return;
+        return true;
+    }
+    uint32_t beamed = 0;
+    if (core_failed(mork_core_near_crowd_beamed(scene->core, eye, &beamed), "the beamed actors")) {
+        return false;
     }
     ActorsLoad load = actors_render_load(&scene->renderer);
     bool first = scene->window_frames == 0;
@@ -174,7 +180,9 @@ void actors_scene_window_frame(ActorsScene *scene)
         spread_over(&scene->window_levels[level], load.by_level[level], first);
     }
     spread_over(&scene->window_posed, scene->posed, first);
+    spread_over(&scene->window_beamed, beamed, first);
     scene->window_frames++;
+    return true;
 }
 
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
