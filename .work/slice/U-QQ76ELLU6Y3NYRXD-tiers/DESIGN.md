@@ -48,7 +48,7 @@ Written after the fourth run, in which the first claim above failed again (the b
 |---|---|
 | The burst's slow ticks are the harness's: 64 threads ask the desk for the edits and take the processor from the sim | the same edits at the same cadence, taken from a list inside the sim with no thread asking, leave the burst's ticks over 8 ms at p99; or as many threads that ask without editing leave the tick within 1 ms of the pursuit without them |
 | The chunk a mob last read kept at hand makes its step and its sight lines cheaper | sensing, steering, jumping and stepping together cost a mob less than a fifth less at the idle clock |
-| A build that looks for each follower once, and 3,000 units a tick, are enough | a larger share of the pursuers' steps go without a route than today at 12,000 units, in the pursuit as in R128 concentrated |
+| Graphs built by the column, where a field asks for one, a build that looks for each follower once, and 3,000 units a tick, are enough | a larger share of the pursuers' steps go without a route than today at 12,000 units, in the pursuit as in R128 concentrated; or graphs still take more than half of the units in the pursuit |
 
 ## Approach
 TODO
