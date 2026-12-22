@@ -2740,7 +2740,7 @@ fn a_timings_line_is_its_summary_named_and_empty_until_it_counts() {
 }
 
 #[test]
-fn the_process_block_holds_the_frames_kept() {
+fn the_process_block_holds_the_frames_kept_and_each_workers_scratch() {
     let kept = |frames_kept: u32| {
         let profiling = MorkProfiling { frames_kept, ..config().profiling };
         footprint(&MorkConfig { profiling, ..config() })
@@ -2749,6 +2749,9 @@ fn the_process_block_holds_the_frames_kept() {
     // A row's start more than makes up for the block's rounding.
     assert!(more.bytes - two.bytes >= 1000 * 2 * 4 * MORK_TIMINGS, "a row holds a sum and a count per timing");
     assert_eq!(kept(1).err(), Some(MorkResult::BadArgument), "a row for the frame under way alone");
+
+    let workers = |worker_threads| footprint(&MorkConfig { worker_threads, ..config() }).expect("accepted").bytes;
+    assert_eq!(workers(3) - workers(1), 2 * mork_core::workers::scratch_bytes());
 }
 
 /// What `mork_core_recent_frames` says of the timings of `codes` over `window_ms`, and its result;

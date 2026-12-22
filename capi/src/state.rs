@@ -914,15 +914,20 @@ const _: () = assert!(BLOCK_ALIGNMENT.is_multiple_of(align_of::<FrameRow>()));
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
-    let check_bytes = if config.check_pixels > 0 { LightCheck::bytes(config.check_pixels) } else { 0 };
-    Ok(MorkFootprint { bytes: check_at(config) + check_bytes, alignment: BLOCK_ALIGNMENT })
+    let scratch_bytes = config.worker_threads as usize * workers::scratch_bytes();
+    Ok(MorkFootprint { bytes: scratch_at(config) + scratch_bytes, alignment: BLOCK_ALIGNMENT })
 }
 
-/// Where the never-darker check's storage starts in the process block: past the frames' rows, to
-/// the block's end.
+/// Where the never-darker check's storage starts in the process block: past the frames' rows.
 fn check_at(config: &MorkConfig) -> usize {
     let rows = config.profiling.frames_kept as usize * size_of::<FrameRow>();
     (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT)
+}
+
+/// Where the workers' scratch starts in the process block: past the check's storage, to the block's end.
+fn scratch_at(config: &MorkConfig) -> usize {
+    let check_bytes = if config.check_pixels > 0 { LightCheck::bytes(config.check_pixels) } else { 0 };
+    check_at(config) + check_bytes
 }
 
 /// The link conditions the config asks for, clean ones included; `None` when they are out of range.
@@ -1013,8 +1018,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
     // in its place, because `api` refers to it, as it does to the pool and the timings, which are
     // made in their places too, the timings over the frames' rows past the core, which zeroed bytes
-    // make empty, and the check's storage past them; the block outlives the runtime, which `shutdown`
-    // ends before the client frees it, and the check, which lives in the API beside it.
+    // make empty, and the check's storage past them, and the workers' scratch past that; the block
+    // outlives the runtime, which `shutdown` ends before the client frees it, the check, which lives
+    // in the API beside it, and the workers, which `shutdown` joins.
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
@@ -1022,7 +1028,10 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         let shared: &'static Shared = &*addr_of!((*at).shared);
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
         let pool: &'static Pool = &*pool_at.as_ptr();
-        let workers = match workers::start(config.worker_threads, pool, &shared.inbox) {
+        let at_scratch = scratch_at(config);
+        let scratch =
+            Arena::fill(block.add(at_scratch), needed - at_scratch).expect("the block and its places are aligned");
+        let workers = match workers::start(config.worker_threads, pool, &shared.inbox, &scratch) {
             Ok(workers) => workers,
             Err(error) => {
                 // Only these fields are live. All started workers have joined and the network task
@@ -1040,7 +1049,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         let timings: &'static Timings = &*addr_of!((*at).timings);
         let check = (config.check_pixels > 0).then(|| {
             let at = check_at(config);
-            let arena = Arena::fill(block.add(at), needed - at).expect("the block and its places are aligned");
+            let arena = Arena::fill(block.add(at), at_scratch - at).expect("the block and its places are aligned");
             let storage = LightCheck::in_arena(&arena, config.check_pixels).expect("the footprint measured the check");
             Check { storage, light_exponent: config.check_light_exponent }
         });

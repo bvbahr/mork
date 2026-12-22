@@ -2599,7 +2599,7 @@ mod tests {
         let pos = replica.api.mesh_job(mesh).pos;
         // SAFETY: no worker thread started in `replica_of`.
         let worker = unsafe { replica.api.worker_side(Task::Mesh(mesh)) };
-        assert!(worker.store_mesh(mesh, pos, &[quad], &mut Vec::new()), "a page");
+        assert!(worker.store_mesh(mesh, pos, &[quad], &mut [0]), "a page");
         worker.finish(crate::session::Outcome::Built);
         replica.complete_mesh(mesh);
     }

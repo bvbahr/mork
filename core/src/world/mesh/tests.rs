@@ -213,10 +213,7 @@ fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within
     assert!(ladders > 0 && !(quads.len() - ladders).is_multiple_of(PAGE_QUADS), "{ladders} ladders' faces");
     assert_eq!(paged(&quads).count(), MAX_PAGES_PER_MESH, "the bound is reached");
     assert_eq!((quads.as_ptr(), quads.capacity()), (at, capacity), "the quads' scratch did not grow");
-    let mut pages = Vec::with_capacity(MAX_PAGES_PER_MESH);
-    let (at, capacity) = (pages.as_ptr(), pages.capacity());
-    assert!(store_alone(&quads, &mut pages), "the mesh's pages fit a session of the bound");
-    assert_eq!((pages.as_ptr(), pages.capacity()), (at, capacity), "the pages' scratch did not grow");
+    assert!(store_alone(&quads), "the mesh's pages fit a session of the bound");
 }
 
 /// The mesh of the volume's centre chunk at `level`, 0 being every voxel.
