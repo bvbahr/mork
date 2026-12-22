@@ -21,6 +21,7 @@ use super::tests::Arena;
 use super::*;
 use crate::actors::{ActorHandle, Interest, spawn_state};
 use crate::desk::PerceptionState;
+use crate::nav::proto::{Mark, Unmarked};
 
 /// The worlds of a run, and of the longer one a run that is left open is settled by.
 const WORLDS: usize = 16;
@@ -121,6 +122,32 @@ struct Kept {
     evicted: u64,
     /// The spells hunters held a goal and no route, in ticks, those still open at the end among them.
     without: Vec<u32>,
+    /// The changes of ground made, the marks they left on followed slots, and the ticks followers spent on a slot,
+    /// marked and any.
+    edits: u64,
+    /// The world's tick as the hunt ended, which its settling had gone before.
+    ended: u64,
+    marks: Vec<Mark>,
+    marked_ticks: u64,
+    followed_ticks: u64,
+}
+
+impl Kept {
+    /// How long each mark lasted: as somebody followed it, and with one no newer field replaced lasting to the end.
+    fn marked(&self, to_the_end: bool) -> Vec<f64> {
+        let mut waits: Vec<f64> = self
+            .marks
+            .iter()
+            .map(|mark| {
+                let ended = if to_the_end && mark.end != Unmarked::Replaced { self.ended } else { mark.ended };
+                #[allow(clippy::cast_precision_loss, reason = "at most a thousand ticks")]
+                let wait = (ended - mark.since) as f64;
+                wait
+            })
+            .collect();
+        waits.sort_by(f64::total_cmp);
+        waits
+    }
 }
 
 impl World {
@@ -368,6 +395,72 @@ fn check_layout(
     Ok(())
 }
 
+/// Prototype: the ticks between one change of a voxel at a site and the next, and how much later each site's is.
+const EDIT_EVERY: u32 = 30;
+const EDIT_APART: u32 = 7;
+
+/// Prototype: for each site, the voxels a stone can be set in on the way of its hunters: on the ground half way from
+/// where each starts to the site's middle, under open air.
+fn ways(arena: &Arena, places: &[Place], middles: &[MorkPosition; SITES]) -> Vec<Vec<VoxelPos>> {
+    let solid = |x: i32, y: i32, z: i32| {
+        arena.shared.options.blocks.solid(arena.sim.store.voxel(VoxelPos::new(x, y, z)).block())
+    };
+    places
+        .chunks(HUNTERS_A_SITE)
+        .enumerate()
+        .map(|(site, places)| {
+            let [middle_x, middle_z] = site_column(site);
+            let level = middles[site].voxel()[1];
+            places
+                .iter()
+                .filter_map(|place| {
+                    let (x, z) = (i32::midpoint(place.x, middle_x), i32::midpoint(place.z, middle_z));
+                    (level - 12..level + 8)
+                        .filter(|&y| solid(x, y, z) && (1..=4).all(|up| !solid(x, y + up, z)))
+                        .min_by_key(|y| (y - level).abs())
+                        .map(|y| VoxelPos::new(x, y + 1, z))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Prototype: the changes of ground of one tick. Each site's stone is set, and dug away at its next turn; `set` holds
+/// the stones that lie and `turn` the next of `ways` to be used.
+fn edit(arena: &mut Arena, tick: u32, ways: &[Vec<VoxelPos>], set: &mut [Option<VoxelPos>], turn: &mut [usize]) -> u64 {
+    let mut edits = 0;
+    for site in 0..SITES {
+        let later = u32::try_from(site).expect("a few sites") * EDIT_APART;
+        if tick <= later || !(tick - later).is_multiple_of(EDIT_EVERY) {
+            continue;
+        }
+        let shared = Arc::clone(&arena.shared);
+        if let Some(at) = set[site].take() {
+            let event = arena.sim.edit(at, mork_core::world::block::AIR, &shared).expect("a stone dug");
+            assert!(event.is_some(), "the stone was there");
+            edits += 1;
+            continue;
+        }
+        let free = |at: &VoxelPos| {
+            let at = MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
+            !arena.sim.actors.iter().any(|(_, actor)| {
+                let [x, y, z] = at.to(&actor.state.position);
+                x.abs() < 1.0 && z.abs() < 1.0 && y.abs() < 3.0
+            })
+        };
+        let ways = &ways[site];
+        let Some(next) = (0..ways.len()).find(|ahead| free(&ways[(turn[site] + ahead) % ways.len()])) else { continue };
+        let at = ways[(turn[site] + next) % ways.len()];
+        turn[site] += next + 1;
+        let under = arena.sim.store.voxel(VoxelPos::new(at.x, at.y - 1, at.z)).block();
+        let event = arena.sim.edit(at, under, &shared).expect("a stone set");
+        assert!(event.is_some(), "there was air");
+        set[site] = Some(at);
+        edits += 1;
+    }
+    edits
+}
+
 /// The hunt of the world of `seed`, or why the world is passed over.
 fn hunt(seed: u64) -> Result<World, String> {
     let places = places_of(seed)?;
@@ -394,7 +487,7 @@ fn hunt(seed: u64) -> Result<World, String> {
     let mut kept = Kept::default();
     let mut spell = vec![0u64; HUNTERS];
     let mut pending: Vec<Option<u64>> = vec![None; arena.sim.actors.capacity()];
-    let mut ways = arena.sim.navigation.as_ref().expect("navigation").scratch();
+    let mut whole = arena.sim.navigation.as_ref().expect("navigation").scratch();
     let explain = asked("P_WHY").is_some();
     let mut scratch = explain.then(|| arena.sim.navigation.as_ref().expect("navigation").scratch());
     let mut beside = asked("P_LOST").map(|_| arena.sim.navigation.as_ref().expect("navigation").scratch());
@@ -405,9 +498,14 @@ fn hunt(seed: u64) -> Result<World, String> {
         }
     }
     let mut without = vec![0; hunters.len()];
+    let stones = asked("P_EDIT").map(|_| ways(&arena, &places, &middles));
+    let (mut set, mut turn) = ([None; SITES], [0; SITES]);
     for tick in 1..=HUNT_TICKS {
         for &hunter in &hunters {
             stood[usize::from(hunter.id)] = arena.sim.actors.get(hunter).expect("hunter").state.position;
+        }
+        if let Some(stones) = &stones {
+            kept.edits += edit(&mut arena, tick, stones, &mut set, &mut turn);
         }
         pace(&mut arena, u64::from(tick - 1));
         let routes = arena.sim.navigation.as_ref().expect("navigation");
@@ -526,7 +624,7 @@ fn hunt(seed: u64) -> Result<World, String> {
                 .map(|(hunter, _)| usize::from(hunter.id))
                 .map(|id| (id, stood[id]))
                 .collect();
-            for way in routes.have_a_way(&mut ways, &arena.sim.residency, &late) {
+            for way in routes.have_a_way(&mut whole, &arena.sim.residency, &late) {
                 kept.late[way.map_or(2, |way| usize::from(!way))] += 1;
             }
         }
@@ -554,7 +652,8 @@ fn hunt(seed: u64) -> Result<World, String> {
     kept.first.clone_from(&first);
     kept.spells.extend(spell.into_iter().filter(|&ticks| ticks > 0));
     let routes = arena.sim.navigation.as_mut().expect("navigation");
-    for trace in routes.traces(u64::from(HUNT_TICKS)) {
+    kept.ended = routes.now();
+    for trace in routes.traces() {
         kept.builds.extend(&trace.builds);
         for (sum, lost) in kept.lost.iter_mut().zip(trace.lost) {
             *sum += lost;
@@ -565,6 +664,12 @@ fn hunt(seed: u64) -> Result<World, String> {
         kept.mended += trace.mended;
         kept.idle_ticks += trace.idle_ticks;
         kept.idle_units += trace.idle_units;
+        // A mark on a slot nobody followed at the next count was on no followed slot.
+        kept.marks.extend(
+            trace.marks.iter().filter(|mark| mark.end != Unmarked::Unfollowed || mark.ended - mark.since > 1),
+        );
+        kept.marked_ticks += trace.marked_ticks;
+        kept.followed_ticks += trace.followed_ticks;
     }
     Ok(World {
         seed,
@@ -677,6 +782,83 @@ fn print_kept(worlds: &[World]) {
                 sum(&|built| u64::from(built.stopped_at != u32::MAX)) as f64 / count,
             );
         }
+    }
+    // Builds that found nobody, as they looked: with somebody missing at the last look, and with nobody to look for.
+    // Then what the others spent past the last follower they found, while another was missing.
+    let of_spent = |units: u64| units as f64 / spent as f64;
+    let alone = |missing: Option<bool>, end: Option<End>| {
+        let these = || {
+            builds.iter().filter(move |built| {
+                built.found == 0 && built.missing == missing && end.is_none_or(|end| built.end == end)
+            })
+        };
+        let units = these().map(|built| built.units()).sum::<u64>();
+        let restarts = these().map(|built| built.restarts).sum::<u32>();
+        format!("{} builds {:.4} of the units, {restarts} restarts", these().count(), of_spent(units))
+    };
+    let tails: u64 = builds
+        .iter()
+        .filter(|built| built.found > 0 && built.missing == Some(true))
+        .map(|built| built.units() - built.found_at)
+        .sum();
+    println!(
+        "kept found nobody: somebody missing {} | nobody to look for {} | never looked {} | past the last found, another missing {:.4} | of {} builds",
+        alone(Some(true), None),
+        alone(Some(false), None),
+        alone(None, None),
+        of_spent(tails),
+        builds.len(),
+    );
+    for end in [End::Placed, End::Discarded, End::NoGoal, End::Running] {
+        println!(
+            "kept nobody {end:?}: missing {} | none to look for {} | never looked {}",
+            alone(Some(true), Some(end)),
+            alone(Some(false), Some(end)),
+            alone(None, Some(end))
+        );
+    }
+    // The same by where followers stood as fields were placed, which today's code, that never looks, can be asked too.
+    let (mut nobody, mut units) = (0, 0);
+    for kept in &kept {
+        let placed = kept.builds.iter().filter(|built| built.end == End::Placed);
+        for (built, _) in placed.zip(&kept.fields).filter(|(_, field)| field.0.is_empty()) {
+            nobody += 1;
+            units += built.units();
+        }
+    }
+    println!("kept placed with nobody in reach: {nobody} fields, {:.4} of the units spent", of_spent(units));
+    if kept.iter().any(|kept| !kept.marks.is_empty()) {
+        for to_the_end in [true, false] {
+            let mut waits: Vec<f64> = kept.iter().flat_map(|kept| kept.marked(to_the_end)).collect();
+            waits.sort_by(f64::total_cmp);
+            println!(
+                "kept marked {}: mean {:.1} median {} p90 {} p99 {}",
+                if to_the_end { "to the end" } else { "as followed" },
+                waits.iter().sum::<f64>() / waits.len() as f64,
+                percentile(&waits, 0.5),
+                percentile(&waits, 0.9),
+                percentile(&waits, 0.99),
+            );
+            for world in worlds {
+                let waits = world.kept.marked(to_the_end);
+                let name = if to_the_end { "marked_to_the_end" } else { "marked_as_followed" };
+                println!("each {name} seed={} {:.4}", world.seed, waits.iter().sum::<f64>() / waits.len() as f64);
+            }
+        }
+        let ended = |end: Unmarked| {
+            kept.iter().map(|kept| kept.marks.iter().filter(|mark| mark.end == end).count()).sum::<usize>()
+        };
+        println!(
+            "kept marks {} by {} edits: replaced {} evicted {} unfollowed {} no goal {} open {}; of followers' ticks on a slot, on a marked one {:.3}",
+            kept.iter().map(|kept| kept.marks.len()).sum::<usize>(),
+            sum(&|kept| kept.edits),
+            ended(Unmarked::Replaced),
+            ended(Unmarked::Evicted),
+            ended(Unmarked::Unfollowed),
+            ended(Unmarked::NoGoal),
+            ended(Unmarked::Open),
+            sum(&|kept| kept.marked_ticks) as f64 / sum(&|kept| kept.followed_ticks) as f64,
+        );
     }
     let fields: Vec<_> = kept.iter().flat_map(|kept| kept.fields.iter()).collect();
     let followers: usize = fields.iter().map(|field| field.0.len() + field.1).sum();
@@ -812,8 +994,9 @@ fn hunts(seeds: &[u64], threads: usize) -> Vec<Result<World, String>> {
 /// The first `count` worlds from seed 1 on that hold the layout and hunt enough.
 fn first_worlds(count: usize, threads: usize) -> Vec<World> {
     let mut worlds = Vec::new();
-    let mut seed = 1;
-    let most = count as u64 * SEEDS_A_WORLD;
+    let from = number("P_FROM", 1) as u64;
+    let mut seed = from;
+    let most = from - 1 + count as u64 * SEEDS_A_WORLD;
     while worlds.len() < count {
         assert!(
             seed <= most,

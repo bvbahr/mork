@@ -25,7 +25,7 @@ use super::class::{BodyClass, BodyClasses, EdgeCosts};
 use super::descent::{Standing, descend, narrow_within};
 use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Near, Progress, UNREACHED, meets_read};
 use super::graph::{Cell, GraphPool, Places, SlotState, column_cells, columns_near, standing_at};
-use super::proto::{Built, End, Order, SWITCHES, Stop, Trace};
+use super::proto::{Built, End, Order, SWITCHES, Stop, Trace, Unmarked};
 use super::separation::{Crowd, Spacing, moved};
 use super::sizing::{NavLimits, NavSizing, SizingError};
 use super::{COLUMNS, EDGE_I};
@@ -943,9 +943,13 @@ impl Routes {
     }
 
     /// Prototype: what routing kept of its builds, class by class.
-    pub(crate) fn traces(&mut self, tick: u64) -> impl Iterator<Item = &super::proto::Trace> {
+    pub(crate) fn traces(&mut self) -> impl Iterator<Item = &super::proto::Trace> {
+        let tick = self.now;
         for pool in &mut self.pools {
             pool.trace.close(tick, End::Running, UNREACHED);
+            while let Some(mark) = pool.trace.marked.last().copied() {
+                pool.trace.unmark(mark.goal, tick, Unmarked::Open);
+            }
         }
         self.pools.iter().map(|pool| &pool.trace)
     }
@@ -1131,6 +1135,11 @@ impl Pool {
         self.trace.changes += 1;
         for slot in &mut self.slots {
             if slot.field.area().is_some_and(|area| meets_read(&area, slot.field.read, low, high)) {
+                if slot.dirty_since.is_none()
+                    && let Some(goal) = slot.field.goal()
+                {
+                    self.trace.mark(goal, tick);
+                }
                 slot.dirty_since.get_or_insert(tick);
             }
         }
@@ -1225,9 +1234,10 @@ fn step_class<W: Held>(
         if let Some(open) = pool.trace.open.as_mut() {
             open.restarts += 1;
             open.thrown_units = open.field_units;
+            (open.found, open.found_at, open.missing) = (0, 0, None);
         }
     }
-    release_unfollowed(pool, pursuers, class, stats);
+    release_unfollowed(pool, pursuers, class, tick, stats);
     for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
         pursuer.without = if pursuer.goal.is_some() && pursuer.route.is_none() { pursuer.without + 1 } else { 0 };
     }
@@ -1251,7 +1261,7 @@ fn ours(pursuer: &Pursuer, class: u8) -> bool {
 }
 
 /// Counts each slot's followers, and empties the slots that have none.
-fn release_unfollowed(pool: &mut Pool, pursuers: &[Pursuer], class: u8, stats: &mut NavStats) {
+fn release_unfollowed(pool: &mut Pool, pursuers: &[Pursuer], class: u8, tick: u64, stats: &mut NavStats) {
     for slot in &mut *pool.slots {
         slot.followers = 0;
     }
@@ -1261,7 +1271,14 @@ fn release_unfollowed(pool: &mut Pool, pursuers: &[Pursuer], class: u8, stats: &
         }
     }
     for slot in &mut *pool.slots {
-        if slot.followers == 0 && slot.field.goal().is_some() {
+        pool.trace.followed_ticks += u64::from(slot.followers);
+        if slot.dirty_since.is_some() {
+            pool.trace.marked_ticks += u64::from(slot.followers);
+        }
+        if slot.followers == 0
+            && let Some(goal) = slot.field.goal()
+        {
+            pool.trace.unmark(goal, tick, Unmarked::Unfollowed);
             slot.field.clear();
             slot.dirty_since = None;
             slot.missed_since = None;
@@ -1341,6 +1358,9 @@ fn place_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, tick: u64, 
     }
     pool.trace.close(tick, End::Placed, stopped_at);
     let slot = &mut pool.slots[target];
+    if let Some(goal) = slot.field.goal() {
+        pool.trace.unmark(goal, tick, if same.is_some() { Unmarked::Replaced } else { Unmarked::Evicted });
+    }
     pool.build.finish_into(&mut slot.field);
     slot.dirty_since = None;
     slot.missed_since = None;
@@ -1442,6 +1462,8 @@ fn advance_build<W: Held>(
     let mut farthest = pool.farthest;
     let area = pool.build.area();
     let margin = 6 * u32::from(pool.graphs.class().costs.walk);
+    let spent = pool.trace.open.map_or(0, |open| open.units());
+    let mut looked = pool.trace.open.map_or((0, 0, None), |open| (open.found, open.found_at, open.missing));
     let progress = pool.build.advance_until(&mut pool.graphs, world, world, budget, |build, graphs, now, budget| {
         if SWITCHES.stop == Stop::Never {
             return false;
@@ -1461,6 +1483,8 @@ fn advance_build<W: Held>(
                     UNREACHED => missing = true,
                     cost => {
                         pursuer.found = true;
+                        looked.0 += 1;
+                        looked.1 = spent + u64::from(before.0 - *budget);
                         farthest = farthest.max(Some(cost + build.least(from.chunk, from.column)));
                     }
                 },
@@ -1469,6 +1493,7 @@ fn advance_build<W: Held>(
                 return false;
             }
         }
+        looked.2 = Some(missing);
         let past = now > farthest.unwrap_or(0) + margin;
         match SWITCHES.stop {
             _ if !missing => past,
@@ -1486,6 +1511,7 @@ fn advance_build<W: Held>(
         open.field_units += u64::from(before.0 - *budget) - graph_units;
         open.graphs += pool.graphs.graphs_done - before.2;
         open.columns += pool.graphs.columns_done - before.3;
+        (open.found, open.found_at, open.missing) = looked;
     }
     match progress {
         Progress::Done => run.done = true,
@@ -1507,6 +1533,7 @@ fn advance_build<W: Held>(
             for (number, slot) in pool.slots.iter_mut().enumerate().filter(|(_, slot)| slot.field.goal() == Some(goal))
             {
                 slot.field.clear();
+                pool.trace.unmark(goal, tick, Unmarked::NoGoal);
                 slot.dirty_since = None;
                 slot.missed_since = None;
                 let number = slot_number(number);
@@ -1633,6 +1660,11 @@ impl Routes {
                 Some(from.is_some_and(|from| whole[at].1.settled(from.chunk, from.column, from.level) != UNREACHED))
             })
             .collect()
+    }
+
+    /// The tick routing last ran for.
+    pub(crate) fn now(&self) -> u64 {
+        self.now
     }
 
     /// The ticks mob `id` has held a goal and no route.

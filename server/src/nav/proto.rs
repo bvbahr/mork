@@ -122,6 +122,11 @@ pub(crate) struct Built {
     pub still: u32,
     /// The cost it stopped at, `u32::MAX` where it ran to its end.
     pub stopped_at: u32,
+    /// The followers it has found since its last restart, and its units when it found the last of them.
+    pub found: u32,
+    pub found_at: u64,
+    /// Whether somebody it looks for was still missing at its last look; `None` before its first since a restart.
+    pub missing: Option<bool>,
 }
 
 impl Built {
@@ -140,8 +145,38 @@ impl Built {
             cohort: 0,
             still: 0,
             stopped_at: u32::MAX,
+            found: 0,
+            found_at: 0,
+            missing: None,
         }
     }
+
+    pub(crate) fn units(&self) -> u64 {
+        self.graph_units + self.field_units
+    }
+}
+
+/// How a slot that a change of ground had marked came to be marked no more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unmarked {
+    /// A newer field of its goal took its place.
+    Replaced,
+    /// Another goal's field took its slot.
+    Evicted,
+    Unfollowed,
+    /// Its goal was no cell any more.
+    NoGoal,
+    /// Still marked when the hunt ended.
+    Open,
+}
+
+/// One slot's time under a mark.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    pub goal: CellRef,
+    pub since: u64,
+    pub ended: u64,
+    pub end: Unmarked,
 }
 
 /// What a run keeps of routing.
@@ -162,6 +197,11 @@ pub(crate) struct Trace {
     pub to_old: u64,
     /// Ticks on which a mark or a restart came from a change of ground.
     pub changes: u64,
+    /// The marks that ended, those that last yet, and the ticks followers spent on a slot, marked and any.
+    pub marks: Vec<Mark>,
+    pub marked: Vec<Mark>,
+    pub marked_ticks: u64,
+    pub followed_ticks: u64,
 }
 
 pub(crate) const LOST: [&str; 5] = ["no_field", "no_cell", "outside_box", "not_reached", "no_edge"];
@@ -171,6 +211,18 @@ impl Trace {
         if let Some(mut built) = self.open.take() {
             (built.ended, built.end, built.stopped_at) = (tick, end, stopped_at);
             self.builds.push(built);
+        }
+    }
+
+    pub(crate) fn mark(&mut self, goal: CellRef, tick: u64) {
+        self.marked.push(Mark { goal, since: tick, ended: tick, end: Unmarked::Open });
+    }
+
+    /// The slot that holds `goal`'s field is marked no more, if it was.
+    pub(crate) fn unmark(&mut self, goal: CellRef, tick: u64, end: Unmarked) {
+        if let Some(at) = self.marked.iter().position(|mark| mark.goal == goal) {
+            let mark = self.marked.swap_remove(at);
+            self.marks.push(Mark { ended: tick, end, ..mark });
         }
     }
 }
