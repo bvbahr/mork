@@ -115,7 +115,7 @@ Each step is one task with its tests, in order.
    - After `stand8`, the desk spawns 32 hunters within the 16 m reach of the crowd while the players walk, despawns them, then spawns 128 the same way and despawns them at the end. Spawning at runtime keeps `world.mobs` out of the earlier phases and the control.
    - Report:
      - tick CPU p99 and p95;
-     - active hunters and stalled mobs;
+     - active hunters, and mobs that wait for their ground apart from those not wanted;
      - world-light floods, counted apart from light computations that reused the cached world light;
      - actors in interest against actors told a tick.
    - Add a phase of eight concurrent full-view (128/48 m) clients standing, and record the busiest connection after settling. The crowd's reduced-view figure stays as the control.

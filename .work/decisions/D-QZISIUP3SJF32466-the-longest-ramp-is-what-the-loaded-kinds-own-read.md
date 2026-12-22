@@ -13,7 +13,7 @@ refs:
 # D-QZISIUP3SJF32466 The longest ramp is what the loaded kinds' own reads leave of a step's neighbourhood
 
 ## Context
-A slope is worked out from blocks some cells away, so every read of the ground reaches further once it can meet one. A step holds a fixed ring of chunks around an actor, and widening it costs every server and client.
+A slope is worked out from blocks some cells away, so every read of the ground reaches further once it can meet one. A player's step holds a fixed ring of chunks, and widening it costs every server and client; a mob's waits for less, and takes the longest run into it (D-7ZSMOGYIDFXYGOEJ).
 
 ## Decision
 The cap on a ramp's length follows the loaded content: the least that any kind's movement, jump probes or aim leaves of the ring at the server's tick rate. Content that asks for more is refused at load. Sight binds no cap, and a velocity restored from a save is held to what the loaded kind can reach.
