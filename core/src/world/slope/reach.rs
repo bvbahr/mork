@@ -137,17 +137,20 @@ pub fn run_allowed(habitus: &MorkHabitus, tick_hz: u32) -> (u8, &'static str) {
 /// beside it, and the open air over that.
 pub const READS_ABOVE_GROUND: u32 = 2;
 
-/// How far past a slope's own reads a chunk's mesh looks to trim the side faces of the blocks beside
-/// it: one cell, since a face is trimmed by the slope of the cell next to it.
-pub const SIDE_TRIM: u32 = 1;
+/// The cells past its own for which a chunk's mesh keeps a slope's reads in reach, one: a normal
+/// smoothed over the columns around a corner reads the rises a cell out. Today's mesh works out
+/// slopes for its own voxels only and needs nothing for it; kept, so that smoothing later shortens
+/// no ramp.
+pub const NORMAL_RING: u32 = 1;
 
 /// How far past its faces a chunk's mesh reads: its 26 neighbours (`Replica::touch`), one chunk.
 pub const MESH_READS_BEYOND_CHUNK: u32 = CHUNK;
 
-/// The longest a run may be for a chunk's mesh to hold what its slopes and side trims read, in
-/// cells: what the mechanism bounds a block to, whatever the loaded actor kinds leave (`run_allowed`).
+/// The longest a run may be for a chunk's mesh to hold what its slopes and their normals' ring
+/// read, in cells: what the mechanism bounds a block to, whatever the loaded actor kinds leave
+/// (`run_allowed`).
 pub const MAX_RUN: u8 = {
-    let run = MESH_READS_BEYOND_CHUNK - SIDE_TRIM;
+    let run = MESH_READS_BEYOND_CHUNK - NORMAL_RING;
     assert!(run <= u8::MAX as u32);
     run as u8
 };

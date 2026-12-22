@@ -3,7 +3,7 @@
 ## Problem
 A tick with a horde near moving players takes about 16 ms of CPU at p99 on the reference machine, twice the budget, whether 32 or 128 zombies hunt. The horde's count does not lead it: the same 128 round standing players take 4.8 ms. What leads it is work done again for every player that moved, the light on them first, then where each can be walked to. So tiers alone, which step fewer mobs, would not make the tick fit. The same work makes a poor hunt: four sites of 64 hunters finish nine fields in 1,000 ticks, and 95 % of the steps that ask for a heading get none.
 
-This design settles what makes the tick fit near players (sections 1 to 6) and its gates. Sections 3 and 4 each end with what is still open in them, which is settled and reviewed before their step's code. The reduced tier cannot be settled without a price nobody has measured, so it is a design step of its own (section 7). Criterion 2 stands and waits for it.
+This design settles what makes the tick fit near players (sections 1 to 6) and its gates. The reduced tier cannot be settled without a price nobody has measured, so it is a design step of its own (section 7). Criterion 2 stands and waits for it.
 
 ## Where the tick goes
 
@@ -80,28 +80,31 @@ A build ends when it has settled every follower's cell and six plain steps (3 m)
 Turned down: followers' cells found from the blocks as a build starts, the work section 1 removes, and old before a cold build ends; the least cost in a follower's column, perhaps another floor's; its goal put among the wanted ones, a second build of it.
 
 ### 4. Mobs look at a player every fourth tick, all of them together
-A player is looked at on the ticks where `(tick + id) % 4` is 0, `id` being their actor's. It is the server's own, lasts as long as they are in, and is what criterion 3 names; a seat passes from one player to the next. All mobs look at once so that standing before more of them is not worse than the sum of them.
+A player is looked at on the ticks where `(n + id) % 4` is 0. `id` is their actor's: it is what criterion 3 names, and lasts as long as they are in, where a seat passes from one player to the next. `n` is how many ticks the sim has run since the server started, the one under way not counted, with mobs and players or without. It is a new counter in the sim's own state, 32 bits wide, and may wrap, as 4 divides 2^32. The tick's number would not do: a period the sim overran is skipped and keeps its number, so on a server that misses every other one, half of the ids would never be looked at. All mobs look at once so that standing before more of them is not worse than the sum of them.
 
-Between looks:
-- A mob holds a sight of a player while their last look saw them. A sight carries the full actor handle and the tick of the look, and counts only if both are that player's last, so one who leaves, and one who takes the slot after, never inherits it.
-- Which player it hunts is chosen by looks alone: the nearest it holds a sight of, by the pose each had when looked at, ties by actor id. Where it goes for them is the newest place a look or their noise gave.
-- Ears are asked on every tick whose look did not see its own target, as today; so a noise between looks is not lost.
-- The count toward giving up starts at the look that fails.
-- `Sim::perception` answers the last look and the tick it was taken, and `NotEvaluated` once that is no longer the player's last.
+A mob holds a sight of a player while it saw them at their last look: that look's tick and their full handle, so that one who leaves, and one who takes the slot after, never passes it on. A mob that was not stepped at the look, or has come since, holds none until the next.
 
-**What it changes in play, for the owner to accept.** By a mob whose ground is held, one who stays in view is noticed, and one who leaves it is lost, up to 3 ticks (100 ms) later than today. A glimpse shorter than four ticks may be missed, and whether it is depends on the player's id: of the four phases, one misses a glimpse of three ticks and three miss one of a single tick. A mob also turns toward whom it saw first, so a nearer player who leaves its field of view by that turn can go unhunted. Today neither depends on anything but positions. Looking every tick instead would add about 2.5 ms to R128, by adding up its stages, and take it from 5.8 to over the budget.
+Each tick a mob settles, in this order:
+- **Whom it hunts.** The nearest it holds a sight of, from where the mob stands now to each player's pose at their look, ties to the lower actor id. On a look's tick that is today's rule, and no mob has to keep a pose. With no sight it keeps the target it has; if they have left, it lets them go, and for that tick stands and hears nobody, as today.
+- **What it hears.** Its target's noise, unless this very tick's look saw them; with no target, the nearest noise, which wakes it. A held sight does not deafen it, or a landing between two looks would be lost, which today is heard. Others' noise does not reach a mob that has a target, as today.
+- **Where it goes.** To the newest place a look or its target's noise gave since it took this target, never to where a player went unseen and unheard. Turning to another drops the place and the count kept for the one before, as today, and turning back starts from their last look. A noise's place outlasts the quiet ticks after it, or the mob would turn from where it just heard them. While it holds a sight it stops at its reach from that place, a noise's too, or it would creep up on a standing player between looks.
+- **When it gives up.** The count is 0 on a tick with a sight or a noise of its target, and one more on every other the mob steps, so it starts at the look that fails. A noise under a held sight counts as heard, not as a target found again.
+
+A change of ground or light is seen at the player's next look, by the world as it is then, and one whose box is not held at their look is unseen until the next (D-V7BDVW6K5X63QNOG). Collision takes new ground at once.
+
+**What proves it** (D-3YO6ARPK7A6DEFIM). A test in the sim's module proves *the schedule*: over many fours of ticks in a row, each handle is looked at in its own phase, once in each four and never twice. The all-round control of the shared world proves *the total*: it reads the hunt's word on until two samples lie a positive multiple of four `hunt_ticks` apart, and between them lights are exactly players times ticks / 4. That holds for a crowd that stays the same and in sight throughout, with nothing unavailable in the window and the mob in the table, so that every tick run is counted. A total is all it proves: one player left out and another lit twice would pass. The hunt that sees ahead lies between ticks / 4 and that total, which are bounds and prove no one player's look. The allocation scenario still asks that some light was made.
+
+**What time a verdict carries** (D-REOPG6HUGDUPRJMU). `Sim::perception` answers the player's last look with its tick, or `NotEvaluated` where the mob has no verdict of it. The last completed tick stays beside that, since scenarios wait out an edit by it. The night's checks go by the look's tick: they wait past one from before the phase, and count each target's looks apart, as two players' fall on different ticks.
+
+**What it changes in play, for the owner to accept.** A mob takes in what it sees up to 3 ticks later than today: a tenth of a second at the server's pace, and longer when the server runs late or the ground about the mob or the player is not held. What follows from that can last longer.
+- So much later is one who comes into view noticed, and one who leaves it, or is hidden by a new wall or a light put out, lost from sight. Giving up is counted from then, and comes as much later.
+- Between looks it goes to where it last saw or heard its prey. On them, it may stand a moment at the place they have left, before it closes in or gives chase.
+- Of two players it chooses by where they stood at their last look, so it can go for the one who was nearer a moment ago. It also turns toward whom it saw or heard first, so a nearer player who leaves its field of view by that turn can go unhunted.
+- A glimpse shorter than four ticks may be missed, and whether it is depends on the player's id: of the four phases, one misses a glimpse of three ticks and three miss one of a single tick.
+
+Looking every tick instead would add about 2.5 ms to R128, by adding up its stages, and take it from 5.8 to over the budget.
 
 Ids can share a phase: at worst eight players are lit in one tick, 2.5 ms and not 0.6. The report carries the most lit in a tick.
-
-Open, and settled before step 4's code, since each answer changes whom a mob hunts and for how long. Today a mob listens only while it sees nobody, and what it hears of its target starts its forgetting anew:
-- the order between a fresh sight, one held from the last look, a noise of its own target and one that wakes it: whether a held sight keeps it from hearing, and whether the place of a noise outlives the next tick without a look;
-- which of the mob's poses the nearest is judged from, today's or the one at the look;
-- what each of them does to the count toward giving up.
-
-Settled with them, since today's proofs and readers rest on a look every tick:
-- **What proves that every player was lit** (D-3YO6ARPK7A6DEFIM). The hunts of the shared world, its all-round control and the sim's own counts take lights equal to players times ticks, or one a tick at least. What replaces that has to show every look that was due, and must not pass on a window in which none was. Loosening the counts would lose the proof. The allocation scenario asks only that some light was made, and goes on doing so.
-- **What time a verdict carries** (D-REOPG6HUGDUPRJMU). The desk stamps it with the last completed tick, and the night's checks tell their phases and their samples apart by that. A verdict up to three ticks old needs the look's own tick, or a check judges light from before its phase.
-- **When a change of ground or light is seen** (D-V7BDVW6K5X63QNOG says on the tick it lands). A held sight outlives a wall put up between two looks, for up to three ticks, and this belongs to the trade the owner is asked about.
 
 ### 5. Graphs by the column, and the route budget
 - A graph is built a column at a time, where a field asks. Today a change drops every graph it can reach whole, and in a pursuit graphs eat 94 to 98 % of the budget. A field over columns is the field over whole graphs, cell for cell, on three conditions: the columns of all three layers a cell is reached from are built before it is relaxed, a change marks every column it can reach, across chunks too, and a scan the budget cuts short goes on where it stopped. A follower whose way leads through a stale column has no heading there until a build asks for it, and is counted, as with a graph being rebuilt today.
@@ -148,11 +151,12 @@ All sized at freeze from content. The shipped content has 16 actors, 8 players, 
 | Where a column's scan was cut short | 4 B a class | 4 B | 4 B |
 | Verdicts by pair, and kept light by actor, as today | 24 B a pair, 568 B an actor | 6 KB, 9 KB | 6.7 MB, 300 KB |
 
-The last row could shrink if it were kept by seat. It is not, because a seat's next holder would inherit it. The reduced tier's tables are for its own design.
+The last row could shrink if it were kept by seat. It is not, because a seat's next holder would inherit it. A held sight takes nothing more: it is the pair's verdict, for as long as its tick and handle are those of the player's last look. The count of ticks run is 4 B of the sim's. The reduced tier's tables are for its own design.
 
 ## What a player would notice
 - A zombie within about 13 m no longer stands frozen where today one can at 8 m, once the ground there has loaded. Farther ones still stand, until the reduced tier.
-- Being noticed, and shaking a zombie off, can take a tenth of a second longer, and a glimpse shorter than that may go unseen.
+- Being noticed, and getting out of a zombie's sight, behind a new wall or by putting out a light too, can take a tenth of a second longer, and more when the server runs late; it gives up that much later as well. A glimpse shorter than that may go unseen.
+- Between looks a zombie goes to where it last saw its prey, so it may stand a moment at the place they have just left. Of two players it may take the one it noticed first, or who was nearer a moment ago. What it hears of its prey it follows at once, as today.
 - Hunters have a route more of the time. By how much, and how soon on new ground, is not known until steps 3 and 5 count it with builds that restart. One who strays past what its pack's field covers goes straight at its player until the next field takes it in.
 - A horde of 128 at a crowd no longer overruns the server's share of the machine.
 

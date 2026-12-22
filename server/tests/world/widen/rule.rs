@@ -388,6 +388,41 @@ impl Shares {
     }
 }
 
+/// Shares, and each distance from its place at the judged tick, level, for those shown.
+#[derive(Default)]
+pub struct Sample {
+    pub shares: Shares,
+    pub distances_m: Vec<f32>,
+}
+
+impl Sample {
+    fn add(&mut self, judged: bool, next: Option<bool>, distance_m: Option<f32>) {
+        self.shares.add(judged, next);
+        self.distances_m.extend(distance_m);
+    }
+}
+
+/// A group by the class its sender held it in at the newest tick heard, and those of it whose last word is old.
+#[derive(Default)]
+pub struct Classes {
+    pub every: Sample,
+    pub floor: Sample,
+    pub stale: Sample,
+}
+
+impl Classes {
+    fn add(&mut self, held: Option<Held>, stale: bool, judged: bool, next: Option<bool>, distance_m: Option<f32>) {
+        match held {
+            Some(Held::Every) => self.every.add(judged, next, distance_m),
+            Some(Held::Floor) => self.floor.add(judged, next, distance_m),
+            Some(Held::Departing) | None => {}
+        }
+        if stale {
+            self.stale.add(judged, next, distance_m);
+        }
+    }
+}
+
 /// What one way of showing a recording's actors came to, over the measured frames of both clients.
 #[derive(Default)]
 pub struct Figures {
@@ -397,23 +432,18 @@ pub struct Figures {
     pub others: Shares,
     /// Every zombie within that sight, the close pursuers among them.
     pub sight: Shares,
-    /// The judged group by the class its sender held it in at the newest tick heard.
-    pub every: Shares,
-    pub floor: Shares,
-    /// Of the judged group, those whose last word is old.
-    pub stale: Shares,
-    /// Each distance from its place at the judged tick, level, for those shown: of the judged group, and of those
-    /// of it in each class.
+    /// The judged group by class.
+    pub classes: Classes,
+    /// Each distance of the judged group from its place at the judged tick, level, for those shown.
     pub distances_m: Vec<f32>,
-    pub every_m: Vec<f32>,
-    pub floor_m: Vec<f32>,
     /// The judged group had it been shown where the server had it at the newest tick heard.
     pub at_newest: Shares,
     /// The largest distance of the judged group in the half second after a turn, stop or start.
     pub after_event_m: f32,
-    /// The other player, and each distance of it.
+    /// The other player, each distance of it, and the same by class.
     pub player: Shares,
     pub player_m: Vec<f32>,
+    pub player_classes: Classes,
 }
 
 /// What the fight itself was, whatever is shown of it.
@@ -509,10 +539,14 @@ pub fn figures(
                 let later = after.and_then(|moment| moment.actors.get(&zombie.id)).map(|later| &later.state.position);
                 let off_next = later.map(|place| misplaced(at, place));
                 let count = |shares: &mut Shares| shares.add(off, off_next);
+                let distance = at.map(|at| level(&zombie.state.position, at));
+                let class = newest.and_then(|moment| moment.holds.get(&(recording.viewer, zombie.id))).copied();
+                let stale = held.get(&zombie.id).is_some_and(|&word| frame.newest - word >= STALE_TICKS);
                 if !zombie.mob {
                     if zombie.id != recording.viewer {
                         count(&mut figures.player);
-                        figures.player_m.extend(at.map(|at| level(&zombie.state.position, at)));
+                        figures.player_m.extend(distance);
+                        figures.player_classes.add(class, stale, off, off_next, distance);
                     }
                     continue;
                 }
@@ -529,21 +563,7 @@ pub fn figures(
                 if !(close || (sight && !close_alone)) {
                     continue;
                 }
-                let distance = at.map(|at| level(&zombie.state.position, at));
-                match newest.and_then(|moment| moment.holds.get(&(recording.viewer, zombie.id))) {
-                    Some(Held::Every) => {
-                        count(&mut figures.every);
-                        figures.every_m.extend(distance);
-                    }
-                    Some(Held::Floor) => {
-                        count(&mut figures.floor);
-                        figures.floor_m.extend(distance);
-                    }
-                    Some(Held::Departing) | None => {}
-                }
-                if held.get(&zombie.id).is_some_and(|&word| frame.newest - word >= STALE_TICKS) {
-                    count(&mut figures.stale);
-                }
+                figures.classes.add(class, stale, off, off_next, distance);
                 let exact = newest.and_then(|moment| moment.actors.get(&zombie.id)).map(|actor| &actor.state.position);
                 figures
                     .at_newest

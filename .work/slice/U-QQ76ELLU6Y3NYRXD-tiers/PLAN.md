@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1, 2 and 6 are settled and can be built. Steps 3 and 4 begin by settling what DESIGN.md leaves open in their sections, and their code starts once a review has passed that. Steps 5 and 7 follow them. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
+Steps 1 to 4 and 6 are settled and can be built, step 4 once the owner has accepted its trade. Steps 5 and 7 follow 3 and 4. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
 
 ## Steps
 - [ ] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -29,11 +29,26 @@ Steps 1, 2 and 6 are settled and can be built. Steps 3 and 4 begin by settling w
     - one that cannot be reached ends the search once and asks no more until the ground changes.
   - `sim/pursuit.rs#an_edit_during_a_build_restarts_it` stays. `sim/replan.rs` keeps its outcomes and its time ceilings, and the costs it compares have to be covered ones; only its counts of whole boxes change.
 - [ ] 4. **Mobs look by the player's id** (1.2). DESIGN.md, 4. After the owner accepts the trade it names; they judge it at close quarters on the demo servers.
-  - Before its code: section 4's open points are settled there, reviewed.
-  - Done when: a player is lit at most once in four ticks, a sight ends with the handle it was of, and `Sim::perception` says which look it answers; the hunts of the shared world prove every look that was due, never on a window without one, and the night's checks tell their phases by the look's tick.
-  - Tests, in the server's mob module: a player shown for four ticks is noticed from every phase, by every mob in view in the same tick, and one shown for one to three from exactly the phases DESIGN.md says; one leaves and another takes the seat at once, or the slot once it is free, and is not hunted unseen; of two players who both stay in the field of view the nearer is hunted whichever ids they have, and at equal distance the lower id; a target that slips away between looks and is heard is followed to the noise; a noise while a sight is held, and two players whose looks fall in different phases, go as section 4 comes to say; giving up is counted from the look that fails.
+  - Before its code: section 4 as settled has passed a review.
+  - Done when: a player is lit at most once in four ticks the sim runs, a sight ends with the handle it was of, and `Sim::perception` says which look it answers; the schedule and the total are each proved as DESIGN.md says; the night's checks go by the look's tick, with five looks or more of each target in a hold; and the named suite passes, since it alone runs the shared world's hunts and the night's.
+  - Readers that take a remembered sight for a fresh one: in `server/src/sim`, `hearing.rs` (`After::sees`, and the courses' first unseen tick), `pursuit.rs#wall_course` and `#walks_to_last_seen_stands_and_forgets`, `doorway.rs#course`, `staircase.rs#run`, `replan.rs#in_sight`; `sim.rs`'s own hunt tests; `server/tests/allocation.rs#hide_behind_corner` and `#assert_last_seen_arrival_and_stand`. In all of them a fresh sight is told by the verdict's tick, never by a count of 0, and losing and giving up are measured from the first look that failed. The courses' time bounds stay. Two bounds time the look itself and move: the doorway's `FIRST_UNSEEN_TICKS` from 3 to 6, since the failing look comes up to 3 ticks after the wall hides the player; and in allocation the last look that saw and the first that failed go from 1 completed tick apart to 4.
+  - Tests, in the sim's module, each with the fault it catches:
+    - the schedule as DESIGN.md has it (a look left out that another makes up for in the total), through ticks with an empty mob table, ticks in which every mob stalls and skipped tick numbers, and from `n` = 0 again after a restart (a clock that stops with the mobs, or goes by the tick's number);
+    - a player shown for four ticks is noticed from every phase, by every mob in view in the same tick, and one shown for one to three from exactly the phases DESIGN.md says (a stagger by mob);
+    - one leaves and another takes the seat at once, or the slot once it is free, and is not hunted unseen (a sight kept by seat or slot);
+    - a mob not stepped at a look has no sight and reads `NotEvaluated` until the next, and one that missed only ticks between looks keeps its own (a look credited to a mob that took no part);
+    - of two in view the nearer is hunted whichever ids and seats they have, at equal distance the lower id, and a mob that comes nearer to the other between looks turns then (a nearest from the mob's pose at the look, or by seat);
+    - of two in different phases the farther is hunted if looked at first, and the nearer from their own look if still in view (a first target kept though a nearer one is seen);
+    - a target that slips behind a wall after a look is followed to its one noise through the quiet ticks after, and a silent one only to its pose at the look (a held sight that deafens or takes the place back, a pose read between looks);
+    - the count is 1 at the look that fails, and 0 again on a noise (a count that runs under a held sight);
+    - a wall put up, or a light put out, just after a look changes the verdict at the next and not before (a kept light that outlives its world);
+    - and four that each check target, goal, movement, count and the hearing counters:
+      - between two looks at A, a mob hears A elsewhere, turns to the nearer B, and B leaves: it goes to A's pose at the look (a place carried across targets);
+      - its target leaves on the tick another player makes the only noise: it stands and hears nothing, and a noise on the next tick wakes it (a waking on the tick a target is let go);
+      - its target makes a noise under a held sight: it stops at its reach from the noise's place, and the noise counts as heard and not as a target found again (the look's distance, a wrong counter);
+      - its target makes a noise on the tick of a look that sees them: it hears nothing (ears asked beside a fresh sight).
 - [ ] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3.
-  - Done when: a field builds only the columns it asks for, a change marks only those it reaches, `GRAPH_UNIT` is 16, and `nav_work_per_tick` is the least that meets the floor step 3 recorded on fresh servers, 4,000 if it does.
+  - Done when: a field builds only the columns it asks for, a change marks only those it reaches, `GRAPH_UNIT` is 16, and `nav_work_per_tick` is the least that meets the floor step 3 recorded, 4,000 if it does.
   - Tests, in the nav module: a whole field over columns built as it asks is the field over whole graphs, cell for cell, at budgets that cut a scan at every point of it, over diagonals that cross a chunk's layers; a field that stopped is compared by step 3's rule; after a few hundred edits, some reaching across chunks, a column read is the column built fresh; the sizing test counts the new tables with a saturated fixture, and the allocation test covers them.
 - [ ] 6. **A mob steps where its own step's ground is held** (0.7). DESIGN.md, 6. A player sees this one: none freezes at 8 m once the ground has loaded.
   - It promises the steps that are newly safe, and nothing for mobs beyond them.

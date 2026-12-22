@@ -95,6 +95,9 @@ struct Window {
     held: bool,
 }
 
+/// A thread that derives a slope holds a window on its stack, a mesh worker's among them.
+const _: () = assert!(size_of::<Window>() <= 6 * SIDE * SIDE + 8);
+
 impl Window {
     fn at(&self, [dx, dz]: [i32; 2]) -> Column {
         let at = |d: i32| usize::try_from(d + self.reach).expect("an offset inside the window");

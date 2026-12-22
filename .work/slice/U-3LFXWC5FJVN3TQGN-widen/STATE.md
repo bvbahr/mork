@@ -32,11 +32,12 @@ Out:
 - A feature extends a scenario before it adds a test (D-XZPKTZAKR3B25SHE), and a measurement names its machine, load and commit (D-RD4M4XKIL3AKTVZI)
 
 ## Next
-- Steps 1 to 3 of DESIGN.md's order of work are on main: the tap, the shares with the rule, the window.
-- Before step 4, on task/widen-hunters: find why two of the three windows tried held too few hunters (37 and 22 on average, where 40 count), and repair the set-up. Nothing in it keeps 40 hunting: placement checks height and not sight, zombies give up after five seconds, and the players walk their route whether or not they are where it wants them. Lines 4 to 6 stay unknown otherwise.
-- The four questions are with the owner: slow-link-bodies/slow-link-bodies.ask.json on the shelf. All four are answered before the runs (step 4): 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
+- Steps 1 to 3 of DESIGN.md's order of work are on main: the tap, the shares with the rule, the window, and the level floor that keeps the horde hunting.
+- Step 4, the runs, waits for the owner: four questions on slow-link-bodies/slow-link-bodies.ask.json of the shelf, all answered before the runs, as 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
 
 ## Evidence
+The fight holds its hunters on the level floor: 48.00 of 48 on average in each of ten windows on a loaded build host, with 15.58 close pursuers a player at the fewest, where 40 and 4 count. On the world's own ground two windows of three had held 37 and 22.
+
 What telling more zombies every tick takes, 2026-12-22, from the server's own packer (`Budget::derive` and `Budget::layout` at 931b0dd4, in a test that was not kept). Bytes are a tick's fullest, envelopes included; kbit/s are a tick's mean, with the 303 bytes of the other datagrams a player who stands is sent.
 
 | told every tick, bytes a tick allowed | 49 others | 127 others | 255 others | slots without dropping anyone |
@@ -84,3 +85,7 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
 - [ ] backlog: an unverified concern: a zombie's wandering is drawn from a stream seeded from the secret seed without a one-way step, and a client sees where the zombie goes. Nobody has shown that the seed can be worked out from that. Find out, or seed the stream through a one-way hash
 - [ ] backlog: no client draws the item in anyone's hand though the core fills it for every figure, and the own figure's is never set (`Remotes::tell` returns before it)
 - [ ] perf: nothing the game runs changes; one named run of about eight minutes, once, on demand, none in the suite, no budget moved
+- [ ] learning: a test whose players walk by the clock needs a laid floor (support::level): the world is nowhere level for the length of a leg, so they drop off ledges the zombies will not follow over, and the hunt ends without a word
+- [ ] backlog: a player shakes a horde off by dropping from a ledge of about 11 m, since zombies look for no way down to a player they no longer see; whether that is wanted is a question of play
+- [ ] backlog: the other horde scenarios on the spawn's own ground may lose hunters over ledges the same way; not looked at
+- [ ] backlog, if the measured runs agree: in a fight the other player is told in turn for over 90 % of the frames, even with 20 told every tick, and so is shown far worse than the zombies that are judged (about 71 % of the frames misplaced, on a loaded host)

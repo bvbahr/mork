@@ -30,7 +30,7 @@ use crate::world::codec::{self, chunk_hash};
 use crate::world::cone::OpacityBoxWriter;
 use crate::world::coords::VOLUME;
 use crate::world::light::{ActorBox, ColumnTops, LightVolume};
-use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
+use crate::world::mesh::{MAX_QUADS, Mesher, Quad, Slopes};
 use crate::world::sky::{Heights, SEEDED};
 use crate::world::worldgen::Generator;
 use crate::{clock, thread_cpu};
@@ -312,6 +312,7 @@ struct Scratch {
     volume: LightVolume,
     actor_box: ActorBox,
     mesher: Mesher,
+    slopes: Slopes,
     quads: Vec<Quad>,
     pages: Vec<u32>,
 }
@@ -335,6 +336,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         volume: LightVolume::new(),
         actor_box: ActorBox::new(),
         mesher: Mesher::new(),
+        slopes: Slopes::default(),
         quads: Vec::with_capacity(MAX_QUADS),
         pages: Vec::with_capacity(MAX_PAGES_PER_MESH),
     };
@@ -439,11 +441,14 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
         scratch.volume.lay(n, chunk::blocks(slot), table);
     }
     scratch.quads.clear();
+    // Coarse meshes keep plain steps.
+    let cap = if job.level == 0 { job.ramp_cap } else { 0 };
+    scratch.slopes.derive(&scratch.volume, &ground, table, cap);
     // A chunk none of whose voxels shows a face shows none coarser either.
-    if Mesher::has_faces(&scratch.volume) {
+    if Mesher::has_faces(&scratch.volume, &scratch.slopes) {
         scratch.volume.flood(table);
         match job.level as usize {
-            0 => scratch.mesher.mesh(&scratch.volume, &mut scratch.quads),
+            0 => scratch.mesher.mesh(&scratch.volume, &scratch.slopes, &mut scratch.quads),
             level => scratch.mesher.mesh_coarse(&scratch.volume, level, &mut scratch.quads),
         }
     }

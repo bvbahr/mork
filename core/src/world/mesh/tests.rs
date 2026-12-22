@@ -1,3 +1,4 @@
+use super::slopes::slope_corners;
 use super::*;
 use crate::content::tests_support::{test_block, test_ladder, test_shared};
 use crate::session::tests_support::store_alone;
@@ -15,6 +16,8 @@ use crate::world::light::{
 };
 use crate::world::voxel::{RampMode, Voxel};
 use crate::world::worldgen::Generator;
+
+mod sloped;
 
 /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
 fn generated(seed: u64, centre: ChunkPos) -> (LightVolume, Vec<Quad>) {
@@ -50,7 +53,7 @@ fn generated_marked(seed: u64, centre: ChunkPos, mode: impl Fn(usize) -> RampMod
     }
     volume.flood(&table);
     let mut quads = Vec::with_capacity(MAX_QUADS);
-    Mesher::new().mesh(&volume, &mut quads);
+    Mesher::new().mesh(&volume, &Slopes::default(), &mut quads);
     (volume, quads)
 }
 
@@ -193,7 +196,8 @@ fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within
     let mut quads = Vec::with_capacity(MAX_QUADS);
     let (at, capacity) = (quads.as_ptr(), quads.capacity());
     let mut mesher = Mesher::new();
-    mesher.mesh(&volume, &mut quads);
+    let flat = Slopes::default();
+    mesher.mesh(&volume, &flat, &mut quads);
     assert_eq!(quads.len(), MAX_QUADS, "every face of every block shows");
     for level in 1..=COARSE_LEVELS {
         mesher.mesh_coarse(&volume, level, &mut quads);
@@ -204,7 +208,7 @@ fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within
     volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
     volume.lay(neighbour(0, 0, 0), checkerboard(Some(VOLUME / 2)), &table);
     volume.flood(&table);
-    mesher.mesh(&volume, &mut quads);
+    mesher.mesh(&volume, &flat, &mut quads);
     let ladders = quads.iter().filter(|quad| quad.is_ladder()).count();
     assert!(ladders > 0 && !(quads.len() - ladders).is_multiple_of(PAGE_QUADS), "{ladders} ladders' faces");
     assert_eq!(paged(&quads).count(), MAX_PAGES_PER_MESH, "the bound is reached");
@@ -219,7 +223,7 @@ fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within
 fn meshed(volume: &LightVolume, level: usize) -> Vec<Quad> {
     let mut quads = Vec::with_capacity(MAX_QUADS);
     match level {
-        0 => Mesher::new().mesh(volume, &mut quads),
+        0 => Mesher::new().mesh(volume, &Slopes::default(), &mut quads),
         coarse => Mesher::new().mesh_coarse(volume, coarse, &mut quads),
     }
     assert!(quads.iter().all(|quad| quad.level() == level), "each quad says the level it was meshed at");
@@ -2083,7 +2087,7 @@ fn a_lone_ladder_has_faces_and_a_coarse_mesh_takes_it_as_air() {
     let stone = test_block("stone");
     let ladder_at = [CENTRE + 5, CENTRE + 1, CENTRE + 5];
     let lone = laid(|at| if at == ladder_at { test_ladder(0) } else { AIR });
-    assert!(Mesher::has_faces(&lone), "its panel and its top");
+    assert!(Mesher::has_faces(&lone, &Slopes::default()), "its panel and its top");
     assert_eq!(meshed(&lone, 0).len(), 2);
     for level in 1..=COARSE_LEVELS {
         assert!(meshed(&lone, level).is_empty(), "level {level}: no cell is drawn for a ladder");

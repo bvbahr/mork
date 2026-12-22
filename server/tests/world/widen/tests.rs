@@ -142,7 +142,7 @@ fn a_share_counts_the_close_pursuer_out_of_its_radius_or_step_or_not_drawn() {
     assert_eq!(figures.close.judged, Tally { pairs: 5, misplaced: 3 });
     assert_eq!(figures.sight.judged, figures.close.judged);
     assert_eq!(figures.others.judged, Tally::default());
-    assert_eq!(figures.every.judged, figures.close.judged, "as the sender held it");
+    assert_eq!(figures.classes.every.shares.judged, figures.close.judged, "as the sender held it");
 }
 
 #[test]
@@ -160,8 +160,9 @@ fn the_judged_tick_is_the_last_run_before_the_stamp_and_a_walk_shown_late_is_mis
     assert_eq!(figures.at_newest.judged, Tally { pairs: 1, misplaced: 0 });
     assert_eq!(figures.at_newest.next, Tally { pairs: 1, misplaced: 0 });
     // The class shares are of the same pairs, against both ticks.
-    assert_eq!((figures.every.judged, figures.every.next), (figures.close.judged, figures.close.next));
-    assert_eq!(figures.every_m, figures.distances_m);
+    let every = &figures.classes.every;
+    assert_eq!((every.shares.judged, every.shares.next), (figures.close.judged, figures.close.next));
+    assert_eq!(every.distances_m, figures.distances_m);
     // A recording that ends before the tick before the stamp cannot say which was judged.
     assert_eq!((judged_tick(&truth, 31), judged_tick(&truth, 32), judged_tick(&truth, 0)), (Some(30), None, None));
 }
@@ -260,6 +261,34 @@ fn other_zombies_are_those_in_sight_that_are_no_close_pursuers() {
         assert_eq!(figures.close.judged.pairs, 0);
         assert_eq!((figures.others.judged.pairs, figures.sight.judged.pairs), (others, sight));
     }
+}
+
+#[test]
+fn another_player_held_at_the_floor_with_an_old_word_is_counted_apart_from_the_zombies() {
+    const OTHER: u16 = 1;
+    let mut truth = truth(40, |_| (2.0, 0.0));
+    for moment in truth.values_mut() {
+        moment.actors.insert(OTHER, actor(OTHER, false, 3.0, 0.0));
+        moment.holds.insert((PLAYER, OTHER), Held::Floor);
+    }
+    // The other player's one word is of tick 0, and the frame's newest is 20 ticks past it; the zombie's is new.
+    let mut first = frame(0, 2.0, 0.0);
+    first.words.push((0, ActorWire { id: OTHER, state: state(at(3.0, 0.0, 0.0), 0.0), ..wire(0.0, 0.0) }));
+    first.measured = false;
+    let recording = [Recording { viewer: PLAYER, frames: vec![first, frame(20, 2.0, 0.0)] }];
+    let shown = [vec![Vec::new(), vec![(ZOMBIE, at(2.0, 0.0, 0.0)), (OTHER, at(3.5, 0.0, 0.0))]]];
+    let figures = figures(&truth, &recording, &shown, true);
+    // The zombie, a close pursuer, is the one pair of the zombies' groups: the other player is within sight too.
+    assert_eq!((figures.others.judged.pairs, figures.sight.judged.pairs), (0, 1));
+    let (player, zombies) = (&figures.player_classes, &figures.classes);
+    let one_misplaced = Tally { pairs: 1, misplaced: 1 };
+    assert_eq!((player.floor.shares.judged, player.stale.shares.judged), (one_misplaced, one_misplaced));
+    assert_eq!(player.every.shares.judged, Tally::default());
+    for sample in [&player.floor, &player.stale] {
+        assert!(matches!(sample.distances_m.as_slice(), [off] if (off - 0.5).abs() < 1e-3));
+    }
+    assert_eq!(zombies.every.shares.judged, Tally { pairs: 1, misplaced: 0 });
+    assert_eq!((zombies.floor.shares.judged, zombies.stale.shares.judged), (Tally::default(), Tally::default()));
 }
 
 fn event_ticks(track: impl Fn(u64) -> (f32, f32)) -> Vec<u64> {
