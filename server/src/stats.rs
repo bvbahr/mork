@@ -243,6 +243,8 @@ pub struct ServerStats {
     pub actors_told: u64,
     pub actors_client_ticks: u64,
     pub actors_parts: u64,
+    /// The records of soon actors sent between their turns, on top of what the schedule sends.
+    pub actors_repeated: u64,
     /// The actors within a client's interest and not in its told set, added up the same way: those the tick had no
     /// room for, those overload kept out, and those shed.
     pub actors_untold: u64,
@@ -348,21 +350,22 @@ impl ServerStats {
         )?;
         writeln!(
             f,
-            "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {}",
+            "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {} repeated {}",
             self.actors_client_ticks,
             self.actors_parts,
             self.actors_in_interest,
             self.actors_told,
             self.actors_untold,
             self.actors_exhausted,
-            self.actors_shed
+            self.actors_shed,
+            self.actors_repeated
         )
     }
 }
 
 /// What a tick of the actors told one client came to: the actors within its interest, those in its told set, the
 /// parts (datagrams) it took, those within the interest the set does not hold, of those the ones no shedding made
-/// room for, and those overload shed.
+/// room for, those overload shed, and the records repeated between turns.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ActorsTold {
     pub(crate) in_interest: usize,
@@ -371,6 +374,7 @@ pub(crate) struct ActorsTold {
     pub(crate) untold: usize,
     pub(crate) exhausted: usize,
     pub(crate) shed: usize,
+    pub(crate) repeated: usize,
 }
 
 /// What the ticks of actors were made of, added up: how many client ticks, and what each came to.
@@ -383,6 +387,7 @@ struct Tally {
     untold: u64,
     exhausted: u64,
     shed: u64,
+    repeated: u64,
 }
 
 #[derive(Debug)]
@@ -725,6 +730,7 @@ impl Counters {
         totals.untold += tick.untold as u64;
         totals.exhausted += tick.exhausted as u64;
         totals.shed += tick.shed as u64;
+        totals.repeated += tick.repeated as u64;
         totals.client_ticks += 1;
     }
 
@@ -891,6 +897,7 @@ impl Counters {
             actors_untold: told.untold,
             actors_exhausted: told.exhausted,
             actors_shed: told.shed,
+            actors_repeated: told.repeated,
             perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
@@ -1106,7 +1113,15 @@ mod tests {
             let (counters, done) = (counters.clone(), done.clone());
             std::thread::spawn(move || {
                 for _ in 0..200_000 {
-                    let tick = ActorsTold { in_interest: 136, told: 31, parts: 2, untold: 105, exhausted: 4, shed: 3 };
+                    let tick = ActorsTold {
+                        in_interest: 136,
+                        told: 31,
+                        parts: 2,
+                        untold: 105,
+                        exhausted: 4,
+                        shed: 3,
+                        repeated: 5,
+                    };
                     counters.actors_told(tick);
                 }
                 done.store(true, Relaxed);
@@ -1124,6 +1139,7 @@ mod tests {
             assert_eq!(stats.actors_untold, 105 * stats.actors_client_ticks, "untold keeps pace with client ticks");
             assert_eq!(stats.actors_exhausted, 4 * stats.actors_client_ticks, "exhausted keeps pace with client ticks");
             assert_eq!(stats.actors_shed, 3 * stats.actors_client_ticks, "shed keeps pace with client ticks");
+            assert_eq!(stats.actors_repeated, 5 * stats.actors_client_ticks, "repeats keep pace with client ticks");
         }
         writer.join().expect("writer ends");
         let stats = counters.snapshot(MorkLinkStats::default(), Vec::new());

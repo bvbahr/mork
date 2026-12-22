@@ -935,6 +935,50 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     report("allocation.steady.network_floor_rise", rise(risen), "bytes");
 }
 
+/// Hunters close to a player and past those told every tick have their words repeated between their turns, from a
+/// list sized with the sender: ticks that repeat them allocate nothing. One other is told every tick here, so that
+/// of three hunters two are past it, which the crowd the other counted spans raise does not give: few of it hunt.
+#[test]
+fn steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_sim_and_generation_threads() {
+    name_server_groups();
+    registers(Group::Sim, threads::SIM);
+    registers(Group::Generation, threads::GENERATION);
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.world.told.others_every_tick = 1;
+        content
+    });
+    let mut clients = vec![join(&server)];
+    clients.iter_mut().for_each(warm_up_control);
+    let [mx, _, mz] = clients[0].player().position.voxel();
+    // Facing west, to the player, as a kind that sees ahead only needs to.
+    let hunters: Vec<_> = [-2, 0, 2]
+        .into_iter()
+        .map(|aside| {
+            server.spawn_mob(support::hunting_kind(), mx + 4, mz + aside, -90.0).expect("a hunter spawns").handle
+        })
+        .collect();
+    let mut stand =
+        |ticks| pump_ticks(&mut clients, ticks, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+    let spawned = server.stats().actors_repeated;
+    wait_for(
+        "a close hunter's word to be repeated",
+        || {
+            stand(1);
+            server.stats().actors_repeated
+        },
+        |&repeated| repeated > spawned,
+    );
+    stand(WARM_UP_TICKS);
+    let (stats_before, before) = (server.stats(), owned_threads_allocations());
+    stand(SPAN_TICKS);
+    let (after, stats) = (owned_threads_allocations(), server.stats());
+    assert!(stats.actors_repeated > stats_before.actors_repeated, "no word was repeated in the window");
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0), "a thread that owns the world allocated");
+    for hunter in hunters {
+        server.despawn_mob(hunter).expect("a hunter despawns");
+    }
+}
+
 /// A content seed, footprint, fill and release each leave the heap as they found it
 /// (D-VJ4AJBXXRDPTBKNA): what they read, and the seed's placing and pruning of the cache, is freed
 /// before they return, and what they place is in the client's content block, which the caller lends

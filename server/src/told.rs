@@ -10,7 +10,8 @@
 //! passes the class budget Q (B less what the every-tick records and the parts' headers reserve). So a tick's
 //! mandatory sends always fit B. What a tick sends beyond them is optional and sent only when the packed tick has
 //! room: the first telling of an actor admitted that tick, and the early repeat of a departure that arose in it.
-//! Spare bytes buy no refresh.
+//! What is left after those repeats the word of the actors `Interest::soon` names, longest unheard first, once their
+//! last is `close_turn_ticks` old, and never in a part the tick would not have had.
 //!
 //! A tick's changes are one plan, built against the tick's starting state and applied whole after its last
 //! candidate. The plan seats the K highest priorities of what stays told and of the candidates accepted so far;
@@ -150,6 +151,8 @@ pub(crate) struct Plan {
     pub overloaded: bool,
     /// The actors shed by overload this tick, each a counted departure.
     pub shed: usize,
+    /// The records sent on top of the schedule's: soon actors whose word was due.
+    pub repeated: usize,
 }
 
 /// What a plan makes of one slot.
@@ -231,6 +234,10 @@ pub(crate) struct Sender {
     class: Box<[u8]>,
     /// The tick a floor member was first told, or a departure arose.
     since: Box<[u64]>,
+    /// The tick an actor of the told set was last sent. `since` is when its state began.
+    sent: Box<[u64]>,
+    /// How many ticks old a soon actor's last word is when it is due again.
+    close_turn: u64,
     /// Whether overload shed the actor and it has not been told since.
     shed: Box<[bool]>,
     /// What each class carries.
@@ -262,7 +269,7 @@ pub(crate) struct Sender {
 }
 
 impl Sender {
-    pub(crate) fn new(budget: Budget, expiry: u8, capacity: usize) -> Self {
+    pub(crate) fn new(budget: Budget, expiry: u8, close_turn: u32, capacity: usize) -> Self {
         let others = budget.others();
         let marks = || vec![false; capacity].into_boxed_slice();
         Self {
@@ -271,6 +278,8 @@ impl Sender {
             kind: vec![Kind::Untold; capacity].into_boxed_slice(),
             class: vec![UNPLACED; capacity].into_boxed_slice(),
             since: vec![0; capacity].into_boxed_slice(),
+            sent: vec![0; capacity].into_boxed_slice(),
+            close_turn: u64::from(close_turn),
             shed: marks(),
             charge: vec![0; budget.interval()].into_boxed_slice(),
             turn: 0,
@@ -299,7 +308,7 @@ impl Sender {
     /// The heap of a sender, besides the struct itself, which lives in its client.
     pub(crate) const fn bytes(budget: &Budget, capacity: usize) -> usize {
         let (others, interval) = (budget.others(), budget.interval());
-        let per_slot = size_of::<Kind>() + size_of::<u8>() + size_of::<u64>() + 4 * size_of::<bool>();
+        let per_slot = size_of::<Kind>() + size_of::<u8>() + 2 * size_of::<u64>() + 4 * size_of::<bool>();
         let lists = (5 * others + 4 * capacity) * size_of::<u16>();
         capacity * per_slot + interval * size_of::<usize>() + lists + 2 * Draft::bytes(capacity, interval)
     }
@@ -398,7 +407,7 @@ impl Sender {
         }
 
         self.apply();
-        self.collect(tick, table, interest, own, out);
+        let repeated = self.collect(tick, table, interest, own, out);
         self.turn = (self.turn + 1) % self.budget.interval();
         let first = usize::from(interest.own_present()) + self.draft.every;
         let layout = self
@@ -414,6 +423,7 @@ impl Sender {
             exhausted,
             overloaded,
             shed: sheds,
+            repeated,
         }
     }
 
@@ -704,9 +714,17 @@ impl Sender {
     }
 
     /// Lays the records of the tick in `out`: the own actor and the best first, then the floor members of the
-    /// served class and those first told, then the departures of the served class, and last those that arose this
-    /// tick in another class, as far as the packed tick has room.
-    fn collect(&self, tick: u64, table: &ActorTable, interest: &Interest, own: ActorHandle, out: &mut Outbox) {
+    /// served class and those first told, then the departures of the served class, then those that arose this
+    /// tick in another class, as far as the packed tick has room, and last the soon actors whose word is due. How
+    /// many of those there were.
+    fn collect(
+        &mut self,
+        tick: u64,
+        table: &ActorTable,
+        interest: &Interest,
+        own: ActorHandle,
+        out: &mut Outbox,
+    ) -> usize {
         let served = self.served();
         (out.actors_len, out.departures_len) = (0, 0);
         if let Some(actor) = table.get(own) {
@@ -717,6 +735,7 @@ impl Sender {
         for &id in every.take(self.draft.every) {
             if let Some((handle, actor)) = table.occupant(id) {
                 out.push_actor(actor.wire(handle, tick));
+                self.sent[usize::from(id)] = tick;
             }
         }
         let mut departures = self.draft.departures;
@@ -727,6 +746,7 @@ impl Sender {
                 Kind::Floor if in_turn || self.since[slot] == tick => {
                     if let Some((handle, actor)) = table.occupant(id) {
                         out.push_actor(actor.wire(handle, tick));
+                        self.sent[slot] = tick;
                     }
                 }
                 Kind::Departing if in_turn => out.push_departure(Departure { slot: id, tick: self.since[slot] }),
@@ -739,6 +759,52 @@ impl Sender {
                 _ => {}
             }
         }
-        debug_assert_eq!(first + self.draft.actors, out.actors_len, "the records collected are the records counted");
+        let repeated = self.repeat_due(tick, table, interest, first, out);
+        debug_assert_eq!(
+            first + self.draft.actors + repeated,
+            out.actors_len,
+            "the records collected are the records counted"
+        );
+        repeated
+    }
+
+    /// Repeats the word of the actors `Interest::soon` names that the floor holds and whose last is `close_turn`
+    /// ticks old, longest unheard first and then by rank, one at a time while the tick stays within its bytes and
+    /// takes no part it did not take without them. How many it repeated.
+    fn repeat_due(
+        &mut self,
+        tick: u64,
+        table: &ActorTable,
+        interest: &Interest,
+        first: usize,
+        out: &mut Outbox,
+    ) -> usize {
+        let Self { budget, kind, sent, close_turn, needs, .. } = self;
+        // The plan is settled, so its list of what needs a class is free.
+        needs.clear();
+        needs.extend(interest.soon().iter().copied().filter(|&id| {
+            let slot = usize::from(id);
+            kind[slot] == Kind::Floor && tick - sent[slot] >= *close_turn
+        }));
+        needs.sort_unstable_by_key(|&id| (sent[usize::from(id)], Reverse(interest.of(id))));
+        let parts = budget
+            .layout(first, out.actors_len, out.departures_len)
+            .expect("the records the tick packed lie in its parts")
+            .used;
+        let mut repeated = 0;
+        for &id in needs.iter() {
+            let room = budget
+                .layout(first, out.actors_len + 1, out.departures_len)
+                .is_some_and(|layout| layout.bytes <= budget.bytes() && layout.used <= parts);
+            if !room {
+                break;
+            }
+            if let Some((handle, actor)) = table.occupant(id) {
+                out.push_actor(actor.wire(handle, tick));
+                sent[usize::from(id)] = tick;
+                repeated += 1;
+            }
+        }
+        repeated
     }
 }

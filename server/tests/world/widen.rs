@@ -1,17 +1,16 @@
-//! The measurement slice/widen decides by, which goes when the slice's verdict has been acted on: two players on
-//! the owner's rtt-100 link among 48 zombies, how far from where the server had it each client showed a zombie a
-//! player can act on, what each of nine ways of showing it would have made of the same words, and how long a switch
-//! of the held item took. The run prints its own verdict (`rule`).
+//! The measurement slice/told-close decides by, which goes at the unit's close: two players on the owner's rtt-100
+//! link among 48 zombies, how far from where the server had it each client showed a zombie hunting its player close
+//! by, and the other player, with each of the slice's two changes on and off (`rule::Setting`). Each switches its
+//! held item as it goes, since a flashlight lights the other player and light decides whom a zombie hunts. The run
+//! prints its own verdict (`rule`).
 //!
-//! Run through `scripts/world.sh`: `--ignored --exact widen::windows`. `MORK_WIDEN` gives the owner's answers where
-//! they differ from the recommended, and `windows=1` to try the run out, as in
-//! `bound=20,first=telling,item=yes,close=yes,windows=3`: `bound` is question 1's one in so many, `first` is
-//! question 2's `telling` or `predicting`, `item` and `close` are questions 3 and 4.
+//! Run through `scripts/world.sh`: `--ignored --exact widen::windows`. `MORK_WIDEN` takes `windows=1` to try the run
+//! out on the first seed alone.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use mork_capi::state::{MorkPlayer, MorkResult, MorkWalkOutcome};
+use mork_capi::state::{MorkResult, MorkWalkOutcome};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkActorHandle;
 use mork_core::content::{ClientContent, Local};
@@ -28,7 +27,7 @@ mod rule;
 #[path = "widen/tests.rs"]
 mod tests;
 
-use rule::{Answers, Figures, Frame, Heard, LINES, Recording, Replayed, Switch, TOLD, Truth};
+use rule::{Figures, Frame, Heard, Recording, Setting, Truth, Window};
 
 const PLAYERS: usize = 2;
 const ZOMBIES: usize = 48;
@@ -36,7 +35,8 @@ const ZOMBIES: usize = 48;
 const LATENCY: Duration = Duration::from_millis(50);
 const LOSS: f64 = 0.02;
 const FRAME: Duration = Duration::from_micros(16_667);
-const WINDOWS: u64 = 3;
+/// The seeds, one for each row of `rule::ORDER`.
+const WINDOWS: usize = rule::ORDER.len();
 const WARMUP: Duration = Duration::from_secs(5);
 const MEASURED: Duration = Duration::from_secs(60);
 /// Recorded past the window, so that the server has run the judged tick of the window's last frames.
@@ -53,30 +53,24 @@ const FLOOR_REACH_VOXELS: [i32; 2] = [32, 60];
 const FLOOR_HEADROOM_VOXELS: i32 = 8;
 const LEG_SECONDS: [u64; 3] = [1, 2, 3];
 const STAND: Duration = Duration::from_millis(1500);
-/// A switch comes this long after the one before it, and none this close to the window's end.
+/// A switch comes this long after the one before it.
 const SWITCH_EVERY_MS: (u64, u64) = (1200, 1800);
-const NO_SWITCH_BEFORE_END: Duration = Duration::from_secs(1);
-const SWITCH_ANSWERED_WITHIN: Duration = Duration::from_secs(1);
 
 fn link(seed: u64) -> LinkConditions {
     LinkConditions::new(LATENCY, LOSS, seed).expect("rtt-100 link is valid")
 }
 
-/// What the run was asked for: the owner's answers and how many windows of each setting.
-fn options(given: &str) -> (Answers, u64) {
-    let (mut answers, mut windows) = (Answers::default(), WINDOWS);
+/// How many seeds the run was asked for.
+fn options(given: &str) -> usize {
+    let mut windows = WINDOWS;
     for option in given.split(',').filter(|option| !option.is_empty()) {
         match option.split_once('=') {
-            Some(("bound", one_in)) => answers.one_in = one_in.parse().expect("bound is a number"),
-            Some(("first", "telling")) => answers.telling_first = true,
-            Some(("first", "predicting")) => answers.telling_first = false,
-            Some(("item", answer @ ("yes" | "no"))) => answers.item_from_key = answer == "yes",
-            Some(("close", answer @ ("yes" | "no"))) => answers.close_alone = answer == "yes",
             Some(("windows", count)) => windows = count.parse().expect("windows is a number"),
             _ => panic!("MORK_WIDEN does not take `{option}`"),
         }
     }
-    (answers, windows)
+    assert!((1..=WINDOWS).contains(&windows), "MORK_WIDEN takes 1 to {WINDOWS} windows");
+    windows
 }
 
 /// The keys of player `player` `at` this long into the route: out along its way, north for the first and south for
@@ -98,27 +92,19 @@ fn route(player: usize, at: Duration) -> MoveInput {
     unreachable!("the legs make up the cycle")
 }
 
-/// A switch under way: the slot and item asked for, when the key was taken, and the input that carried it.
-struct Asked {
-    slot: u8,
-    item: u8,
-    at: Instant,
-    seq: Option<u32>,
-}
-
 /// One player's switches of the held item.
 struct Hand {
     random: u64,
     /// When in the route the next key falls.
     next: Duration,
     slot: u8,
-    asked: Option<Asked>,
-    switches: Vec<Switch>,
+    /// The slot of the last key, until an input has carried it.
+    pending: Option<u8>,
 }
 
 impl Hand {
     fn new(seed: u64) -> Self {
-        let mut hand = Self { random: seed, next: WARMUP, slot: 0, asked: None, switches: Vec::new() };
+        let mut hand = Self { random: seed, next: WARMUP, slot: 0, pending: None };
         let first = hand.interval();
         hand.next += first;
         hand
@@ -135,38 +121,13 @@ impl Hand {
         Duration::from_micros(low * 1000 + mixed % ((high - low) * 1000))
     }
 
-    /// Judges the switch under way by what the frame at `now` has heard. An answer first heard too late is not an
-    /// answer as asked.
-    fn hear(&mut self, now: Instant, player: &MorkPlayer) {
-        let Some(asked) = &self.asked else { return };
-        let waited = now.duration_since(asked.at); // wall: measure
-        let answer = match asked.seq {
-            Some(seq) if player.refused_seq == seq => {
-                println!("widen.switch: input {seq} refused");
-                Some(Switch::Refused)
-            }
-            _ if waited > SWITCH_ANSWERED_WITHIN => Some(Switch::Otherwise),
-            Some(seq) if player.applied_seq >= seq && player.wielded == asked.item => {
-                Some(Switch::Answered { ms: waited.as_secs_f64() * 1000.0 })
-            }
-            Some(seq) if player.applied_seq >= seq => Some(Switch::Otherwise),
-            _ => None,
-        };
-        if let Some(answer) = answer {
-            self.switches.push(answer);
-            self.asked = None;
-        }
-    }
-
-    /// Takes the key if it is due `at` this long into the route, in the frame at `now`.
-    fn press(&mut self, at: Duration, now: Instant, items: [u8; 2]) {
-        if at < self.next || at + NO_SWITCH_BEFORE_END >= WARMUP + MEASURED {
+    /// Takes the key if it is due `at` this long into the route.
+    fn press(&mut self, at: Duration) {
+        if at < self.next {
             return;
         }
-        self.switches.extend(self.asked.take().map(|_| Switch::Overtaken));
         self.slot ^= 1;
-        let item = items[usize::from(self.slot)];
-        self.asked = Some(Asked { slot: self.slot, item, at: now, seq: None });
+        self.pending = Some(self.slot);
         let interval = self.interval();
         self.next += interval;
     }
@@ -184,7 +145,7 @@ struct Witness {
 impl Witness {
     /// One frame of the client, as the C client has it: a pump, its view moved to where it stands, its walk, then
     /// the actors' advance by `dt`.
-    fn frame(&mut self, player: &mut ScriptedClient, keys: MoveInput, at: Duration, now: Instant, dt: f32) {
+    fn frame(&mut self, player: &mut ScriptedClient, keys: MoveInput, at: Duration, dt: f32) {
         let heard = player.view().player;
         // Without it the client would not hold the ground it walks to, and could not predict its walk over it.
         let [x, y, z] = heard.position.chunk;
@@ -201,16 +162,11 @@ impl Witness {
         let actors = player.core().actors().expect("the core runs");
         self.heard.take(&mut frame, told.into_iter().map(|(tick, wire)| (tick, wire, actors.body_of(wire.id))));
 
-        self.hand.hear(now, &heard);
-        let kit = super::support::shared().items().spawn_kit();
-        self.hand.press(at, now, [kit.items()[0], kit.items()[1]]);
-        let slot = self.hand.asked.as_ref().filter(|asked| asked.seq.is_none()).map(|asked| asked.slot);
-        let walked = player.play_holding(keys, slot);
+        self.hand.press(at);
+        let walked = player.play_holding(keys, self.hand.pending);
         if walked.outcome == MorkWalkOutcome::Sent {
             self.stamp = Some(walked.tick);
-            if let Some(asked) = self.hand.asked.as_mut() {
-                asked.seq.get_or_insert(walked.seq);
-            }
+            self.hand.pending = None;
         }
         let view = player.core().view();
         let own = view.player.position;
@@ -279,13 +235,18 @@ fn checked(truth: &Truth, recordings: &[Recording]) -> (u64, u64) {
     (words, wrong)
 }
 
-/// One run of a window: each client's recording, what the server held, and the switches.
+/// One run of a window: each client's recording, what the server held, and what it sent.
 struct Run {
     truth: Truth,
     recordings: Vec<Recording>,
-    switches: Vec<Switch>,
-    /// The inputs the server counted as refused while the switches were taken.
-    server_refused: u64,
+    sent: Sent,
+}
+
+/// What the server sent over the measured span of a window.
+struct Sent {
+    before: ServerStats,
+    after: ServerStats,
+    took: Wall,
 }
 
 /// Lays the floor, before anyone joins: a seat is on the highest solid voxel of its column.
@@ -296,15 +257,17 @@ fn lay_floor(server: &Server) {
     super::support::level(server, x - reach_x..=x + reach_x, z - reach_z..=z + reach_z, FLOOR_Y, FLOOR_HEADROOM_VOXELS);
 }
 
-/// Runs window `window` with `others_every_tick` told: a server of its own, the players seated among the zombies on
-/// its floor, and the route walked.
-fn run(window: u64, others_every_tick: u32) -> Run {
-    let server = world::start_world_server_over(ZOMBIES, Some(link(10 * window)), 0, |mut content| {
-        content.world.told.others_every_tick = others_every_tick;
+/// Runs seed `seed`'s window of `setting`: a server of its own, the players seated among the zombies on its floor,
+/// and the route walked.
+fn run(seed: u64, setting: Setting) -> Run {
+    let (close_hunter_m, near_player_m) = setting.distances_m();
+    let server = world::start_world_server_over(ZOMBIES, Some(link(10 * seed)), 0, |mut content| {
+        content.world.told.close_hunter_m = close_hunter_m;
+        content.world.told.near_player_m = near_player_m;
         content
     });
     lay_floor(&server);
-    let links: [LinkConditions; PLAYERS] = [link(10 * window + 1), link(10 * window + 2)];
+    let links: [LinkConditions; PLAYERS] = [link(10 * seed + 1), link(10 * seed + 2)];
     let mut crowd = Crowd::start_linked(&server, &links);
     crowd.players.iter_mut().for_each(ScriptedClient::load_actors);
     crowd.seat();
@@ -314,20 +277,17 @@ fn run(window: u64, others_every_tick: u32) -> Run {
     }
     let _horde = crowd.raise_horde(ZOMBIES, world::Layout::Concentrated);
     server.tap(TAP_TICKS);
-    // Both settings switch held items alike, though only today's answers for them: a flashlight can light the other
-    // player, and light decides how far a zombie sees and whom it hunts, so switches at one setting alone would part
-    // the two pursuits for a reason other than the number told.
     let mut witnesses: Vec<Witness> = (0..PLAYERS as u64)
         .map(|player| Witness {
             recording: Recording::default(),
             heard: Heard::default(),
             stamp: None,
-            hand: Hand::new(10 * window + 1 + player),
+            hand: Hand::new(10 * seed + 1 + player),
             view_distance: crowd.view_distance(),
         })
         .collect();
 
-    let refused_before = server.stats().inputs_refused;
+    let (mut before_span, mut span) = (None, None);
     let start = Instant::now(); // wall: pace
     let (mut due, mut before) = (start, start);
     loop {
@@ -336,10 +296,20 @@ fn run(window: u64, others_every_tick: u32) -> Run {
         if at >= WARMUP + MEASURED + TAIL {
             break;
         }
+        if at >= WARMUP {
+            before_span.get_or_insert_with(|| (server.stats(), Stopwatch::start()));
+        }
+        if at >= WARMUP + MEASURED && span.is_none() {
+            span = before_span.take().map(|(before, took): (ServerStats, Stopwatch)| Sent {
+                before,
+                after: server.stats(),
+                took: took.wall(),
+            });
+        }
         let dt = now.duration_since(before).as_secs_f32(); // wall: pace
         before = now;
         for (n, (witness, player)) in witnesses.iter_mut().zip(&mut crowd.players).enumerate() {
-            witness.frame(player, route(n, at), at, now, dt);
+            witness.frame(player, route(n, at), at, dt);
         }
         // A frame that runs long is followed at once by the next, and no more: a client drops frames.
         due = (due + FRAME).max(now);
@@ -348,17 +318,9 @@ fn run(window: u64, others_every_tick: u32) -> Run {
 
     let tap = server.tapped().expect("the tap was asked for");
     assert!(!tap.full(), "the tap's room ran out");
-    let mut switches = Vec::new();
-    let recordings: Vec<Recording> = witnesses
-        .into_iter()
-        .map(|mut witness| {
-            witness.hand.switches.extend(witness.hand.asked.take().map(|_| Switch::Otherwise));
-            switches.append(&mut witness.hand.switches);
-            witness.recording
-        })
-        .collect();
-    let server_refused = server.stats().inputs_refused - refused_before;
-    Run { truth: truth_of(&tap), recordings, switches, server_refused }
+    let recordings = witnesses.into_iter().map(|witness| witness.recording).collect();
+    let sent = span.expect("the loop ran past the measured span");
+    Run { truth: truth_of(&tap), recordings, sent }
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -370,17 +332,27 @@ fn percent(tally: rule::Tally) -> String {
 }
 
 /// Prints what one way of showing a window came to.
-fn print(at: &str, name: &str, figures: &Figures, answers: Answers) {
+fn print(at: &str, name: &str, figures: &Figures) {
     let both = |shares: rule::Shares| format!("{} next {}", percent(shares.judged), percent(shares.next));
-    println!("widen.{at}.{name}: judged {}; others {}", both(figures.group(answers)), both(figures.others));
     println!(
-        "widen.{at}.{name}: every {}; floor {}; stale {}; at newest {}; other player {}",
+        "widen.{at}.{name}: close pursuers {}; other player {}; other zombies {}",
+        both(figures.close),
+        both(figures.player),
+        both(figures.others),
+    );
+    println!(
+        "widen.{at}.{name}: close pursuers told every tick {}; in turn {}; stale {}; at newest {}",
         both(figures.classes.every.shares),
         both(figures.classes.floor.shares),
         both(figures.classes.stale.shares),
         both(figures.at_newest),
-        both(figures.player),
     );
+    let ages: Vec<String> = rule::AGE_BANDS
+        .iter()
+        .zip(figures.ages)
+        .map(|(from, tally)| format!("from {from} ticks {}", percent(tally)))
+        .collect();
+    println!("widen.{at}.{name}: close pursuers by the age of the last word: {}", ages.join("; "));
     println!(
         "widen.{at}.{name}: distance {}; every {}; floor {}; stale {}; other player {}; after an event {:.3} m",
         tails(&figures.distances_m),
@@ -418,21 +390,37 @@ fn tails(distances_m: &[f32]) -> String {
     }
 }
 
-/// What one run of a window came to under the rule.
-struct Judged {
-    /// Why it does not count; empty where it does.
-    why: Vec<String>,
-    lines: BTreeMap<usize, Replayed>,
+/// Prints what the server sent each client a tick over the measured span, and the busiest connection's rate.
+#[allow(clippy::cast_precision_loss)]
+fn print_sent(at: &str, sent: &Sent) {
+    let Sent { before, after, took } = sent;
+    let ticks = (after.ticks - before.ticks).max(1) as f64;
+    let client_ticks = (after.actors_client_ticks - before.actors_client_ticks).max(1) as f64;
+    let bytes: u64 = before
+        .connections
+        .iter()
+        .zip(&after.connections)
+        .map(|(before, after)| after.sent_bytes.saturating_sub(before.sent_bytes))
+        .sum();
+    println!(
+        "widen.{at}.sent: {:.0} bytes a client a tick, all traffic; {:.3} parts of actors and {:.2} repeated words a \
+         client a tick",
+        bytes as f64 / ticks / after.connections.len().max(1) as f64,
+        (after.actors_parts - before.actors_parts) as f64 / client_ticks,
+        (after.actors_repeated - before.actors_repeated) as f64 / client_ticks,
+    );
+    super::support::busiest(&before.connections, &after.connections, *took).report(&format!("widen.{at}.busiest"));
 }
 
-/// Judges a run of a window that told `others_every_tick`, printing every figure and count of it.
+/// Judges a run of a window, printing every figure and count of it: what it came to, or nothing where it does not
+/// count.
 #[allow(clippy::cast_precision_loss)]
-fn judge(at: &str, run: &Run, others_every_tick: u32, answers: Answers) -> Judged {
-    let Run { truth, recordings, .. } = run;
+fn judge(at: &str, run: &Run) -> Option<Window> {
+    let Run { truth, recordings, sent } = run;
     let (words, wrong) = checked(truth, recordings);
     println!("widen.{at}.words: {words} checked, {wrong} unlike the server's");
     assert!(words > 0 && wrong == 0, "{wrong} of {words} words are not the server's");
-    println!("widen.{at}.hands: {} switches", run.switches.len());
+    print_sent(at, sent);
 
     let fought = rule::fight(truth, recordings);
     let judged = (fought.frames - fought.left_out).max(1) as f64;
@@ -470,43 +458,21 @@ fn judge(at: &str, run: &Run, others_every_tick: u32, answers: Answers) -> Judge
 
     let shown: Vec<Vec<_>> =
         recordings.iter().map(|recording| recording.frames.iter().map(|frame| frame.shown.clone()).collect()).collect();
-    let real = rule::figures(truth, recordings, &shown, answers.close_alone);
-    print(at, "shown", &real, answers);
-    let replayed: Vec<_> = LINES
-        .iter()
-        .filter(|line| line.told_every_tick == others_every_tick)
-        .map(|&line| {
-            let drawn: Vec<_> =
-                recordings.iter().map(|recording| rule::replay(recording, line, easing, gait)).collect();
-            let apart = furthest(recordings, &shown, &drawn);
-            (line, rule::figures(truth, recordings, &drawn, answers.close_alone), apart)
-        })
-        .collect();
-    let (_, today, apart) = replayed
-        .iter()
-        .find(|(line, ..)| line.goal == rule::Goal::Today && line.blend_per_s == rule::BLEND_PER_S)
-        .expect("each setting has today's easing and goal");
-    println!("widen.{at}.replay: today's is at most {apart:.4} m from what the client showed");
-    for (line, figures, _) in &replayed {
-        print(at, &format!("line{}", line.number), figures, answers);
-    }
-    let why = rule::uncounted(&fought, &real, today, answers);
+    let real = rule::figures(truth, recordings, &shown);
+    print(at, "shown", &real);
+    let drawn: Vec<_> = recordings.iter().map(|recording| rule::replay(recording, easing, gait)).collect();
+    let today = rule::figures(truth, recordings, &drawn);
+    println!(
+        "widen.{at}.replay: today's is at most {:.4} m from what the client showed",
+        furthest(recordings, &shown, &drawn)
+    );
+    print(at, "replay", &today);
+    let why = rule::uncounted(&fought, &real, &today);
     match why.as_slice() {
         [] => println!("widen.{at}.counts: yes"),
         why => println!("widen.{at}.counts: no: {}", why.join("; ")),
     }
-    let lines = replayed
-        .iter()
-        .map(|(line, figures, _)| {
-            let replayed = Replayed {
-                group: figures.group(answers).judged,
-                others: figures.others.judged,
-                today_others: today.others.judged,
-            };
-            (line.number, replayed)
-        })
-        .collect();
-    Judged { why, lines }
+    why.is_empty().then(|| Window::from(&real))
 }
 
 /// The farthest a replay draws any actor from where the client showed it, over the measured frames.
@@ -532,65 +498,58 @@ fn furthest(
     apart
 }
 
-/// The measurement: every window of both settings, a window that does not count run once more, and the verdict.
+/// The average and the windows of one share of a setting's windows.
+fn shares(windows: &[Window], share: fn(&Window) -> rule::Tally) -> String {
+    let each: Vec<String> = windows.iter().map(|window| percent(share(window))).collect();
+    let spread = rule::spread(windows, share);
+    format!(
+        "average {:.2}%, spread {:.2} points ({})",
+        100.0 * spread.average,
+        100.0 * (spread.worst - spread.best),
+        each.join(", ")
+    )
+}
+
+/// The measurement: every window of the four settings in the rule's order, a window that does not count run once
+/// more after them, and the verdict.
 #[test]
 #[ignore = "a measurement, run by name through scripts/world.sh"]
 fn windows() {
-    let (answers, windows) = options(&std::env::var("MORK_WIDEN").unwrap_or_default());
-    println!("widen.options: {answers:?}, {windows} windows a setting");
-    let mut settings = [None, None];
-    let mut switches = Vec::new();
-    let (mut server_refused, mut refused_in) = (0, Vec::new());
-    for (setting, others_every_tick) in settings.iter_mut().zip(TOLD) {
-        let mut counted = Vec::new();
-        for window in 1..=windows {
-            let mut again = false;
-            loop {
-                let at = format!("told{others_every_tick}.window{window}{}", if again { ".again" } else { "" });
-                let ran = run(window, others_every_tick);
-                let judged = judge(&at, &ran, others_every_tick, answers);
-                if judged.why.is_empty() {
-                    counted.push(judged.lines);
-                } else if !again {
-                    again = true;
-                    continue;
-                }
-                // Held items are answered for by what is told today, on the first of the settings.
-                if others_every_tick == TOLD[0] {
-                    switches.extend(ran.switches);
-                    server_refused += ran.server_refused;
-                    if ran.server_refused > 0 {
-                        refused_in.push(format!("{at} ({})", ran.server_refused));
-                    }
-                }
-                break;
-            }
-        }
-        let all = u64::try_from(counted.len()) == Ok(windows);
-        if !all {
-            println!("widen.told{others_every_tick}: unknown, as a window of it did not count");
-        }
-        *setting = all.then_some(counted);
-    }
+    let windows = options(&std::env::var("MORK_WIDEN").unwrap_or_default());
+    println!("widen.options: {windows} windows a setting");
+    let settings = rule::in_order(windows, |seed, setting, again| {
+        let at = format!("{}.window{seed}{}", setting.name(), if again { ".again" } else { "" });
+        judge(&at, &run(seed, setting))
+    });
 
-    let statuses = rule::statuses([settings[0].as_deref(), settings[1].as_deref()], answers);
-    for (line, status) in LINES.iter().zip(statuses) {
-        println!("widen.line{}: {status:?}", line.number);
+    for (setting, counted) in Setting::ALL.into_iter().zip(&settings) {
+        let name = setting.name();
+        match counted {
+            Some(counted) => {
+                println!("widen.{name}.close: {}", shares(counted, |window| window.close));
+                println!("widen.{name}.player: {}", shares(counted, |window| window.player));
+                println!("widen.{name}.others: {}", shares(counted, |window| window.others));
+            }
+            None => println!("widen.{name}: unknown, as a window of it did not count twice"),
+        }
     }
-    let items = rule::items(&switches, server_refused, answers);
-    println!(
-        "widen.items: {} switches, {} overtaken and left out, {} answered otherwise, {} heard refused; p50 {:.1} ms, \
-         p95 {:.1} ms",
-        items.left, items.overtaken, items.otherwise, items.refused, items.p50_ms, items.p95_ms,
-    );
-    println!("widen.items.refused: the server counted {server_refused} inputs refused");
-    if server_refused > 0 {
-        let so =
-            if items.answer == rule::ItemAnswer::Inconclusive { ", so the item's answer is inconclusive" } else { "" };
-        println!("widen.items.refused: they fell in {}{so}", refused_in.join(", "));
+    let of = |setting: Setting| {
+        let at = Setting::ALL.iter().position(|&each| each == setting)?;
+        settings[at].as_deref()
+    };
+    for (with, without) in [(Setting::Players, Setting::Neither), (Setting::Both, Setting::Turn)] {
+        if let (Some(a), Some(b)) = (of(with), of(without)) {
+            let cost = rule::spread(a, |window| window.close).average - rule::spread(b, |window| window.close).average;
+            println!(
+                "widen.players_cost: {:+.2} points of the close pursuers' share, {} against {}",
+                100.0 * cost,
+                with.name(),
+                without.name()
+            );
+        }
     }
-    println!("widen.verdict.items: {:?}", items.answer);
-    println!("widen.verdict: {:?}", rule::verdict(statuses, answers));
+    let verdict = rule::verdict(std::array::from_fn(|at| settings[at].as_deref()));
+    println!("widen.verdict: {verdict:?}");
     if windows != WINDOWS {
         println!("widen.verdict: not the rule's run, which has {WINDOWS} windows a setting");
     }

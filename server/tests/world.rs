@@ -1157,7 +1157,8 @@ fn viewer() {
 /// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
 /// and standing again at the client's own view distance (`full8`), where R128 follows with the
 /// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
-/// of the shared world is, followed by the dearest cut of the save (`checkpoint`) and the
+/// of the shared world is, the told wire's data limit at 256 actors (`r256`, and `r256.without` with slice/told-close's
+/// two changes off), followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
@@ -1282,9 +1283,40 @@ mod scenario {
             measured(&roof.server, roof.link.phase(), || roof.lay_and_lift(&mut checks));
             roof.server.stop();
         }
+        data_limit(&mut checks);
         checkpoint(&mut checks);
         predict_build(&mut checks);
         checks.print();
+    }
+
+    /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
+    const R256_MOBS: usize = 248;
+
+    /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
+    /// standing at the full view among 248 mobs that hunt it, placed where the sim steps them as `r128.concentrated`'s
+    /// are. `r256` runs the content's told wire, and its busiest connection is held to the steady downlink's limit;
+    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it.
+    /// No tick figure is taken: the tick's budget is set for 128.
+    fn data_limit(checks: &mut Checks) {
+        for (name, changed) in [("r256", true), ("r256.without", false)] {
+            let server = world::start_world_server_over(R256_MOBS, None, STAGE_TICKS, |mut content| {
+                if !changed {
+                    content.world.told.close_hunter_m = 0;
+                    content.world.told.near_player_m = 0;
+                }
+                content
+            });
+            let mut crowd = Crowd::start_full_view(&server, world::CROWD);
+            crowd.seat();
+            crowd.gather();
+            crowd.empty_hands();
+            let mut horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+            phase(name, || crowd.hold_horde(&mut horde, world::MEASURED.hunt, name, checks));
+            crowd.disperse_horde(horde, name);
+            crowd.leave();
+            drop(crowd);
+            server.stop();
+        }
     }
 
     /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the
@@ -1876,7 +1908,7 @@ mod scenario {
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
 
-/// What slice/widen's verdict is measured by, in a file of its own.
+/// What slice/told-close's verdict is measured by, in a file of its own.
 #[path = "world/widen.rs"]
 mod widen;
 

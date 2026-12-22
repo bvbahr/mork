@@ -27,7 +27,7 @@ On a slow link a player's own steps and builds are shown at once, and every othe
 - A client was to predict from no more than it is told already (places, velocities, facing, kind, mode, the blocks it holds and the players' paths), so that what the secret seed drives stays underivable (D-FM5HROUS7T3JWQNK). A prediction taken up later keeps to that.
 
 ## Consequences
-- What to try next is in what the server tells. It ranks hunters first already, and the nearest of them first, so a close hunter is told in turn only when 16 others are nearer. Two things were not tried: a shorter interval for close hunters past the 16, and another ranking, such as players first.
+- What the server tells was the next thing to try, and it was enough: a shorter interval for close hunters past the 16, and players near the client's player ranked before hunters, brought the misplaced close pursuers under the bound without any prediction (D-PLHL4VJV6T22U665).
 - 20 told every tick is the most today's tick of 1536 bytes holds with every one of 256 actors kept told (257 slots, against 313 with 16).
-- The other player is told in turn for most of a fight, and was misplaced in 69 to 74 % of the frames; told every tick, with 20 told, it was still misplaced in 37 to 54 % of 466 to 488 frames a window. With 16 told it was so in too few frames to say (78, none and 22).
+- The other player was told in turn for most of these fights, and was misplaced in 69 to 74 % of the frames; told every tick, with 20 told, it was still misplaced in 37 to 54 % of 466 to 488 frames a window. With 16 told it was so in too few frames to say (78, none and 22).
 - The figures hold for a scripted fight on level ground, 24 hunters a player, on a link of 50 ms and 2 % loss each way. Rough ground was not measured.

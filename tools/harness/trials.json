@@ -38,7 +38,7 @@
       "kpi": "world.steady", "limit_kbit": 500, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": [
         "walk.steady", "stand.busiest", "r128.concentrated.busiest", "r128.spread.busiest",
-        "roof.clean.steady", "roof.lossy.steady"
+        "roof.clean.steady", "roof.lossy.steady", "r256.busiest"
       ]
     },
     {

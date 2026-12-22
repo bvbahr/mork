@@ -1,6 +1,7 @@
-//! What a recording of a fight says, and the rule slice/widen set before any figure of it: where each zombie should
-//! have been shown, what each of the nine lines would have shown in its place, the share misplaced, whether a window
-//! counts, which line passes, and the answer for held items. Plain functions of what was recorded, with no server.
+//! What a recording of a fight says, and the rule slice/told-close set before any figure of it: where each zombie and
+//! the other player should have been shown, what today's easing would have shown, the shares misplaced, whether a
+//! window counts, whether each of the two changes helps, and which setting is kept. Plain functions of what was
+//! recorded, with no server.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,9 +36,10 @@ const LEAST_CLOSE: u64 = 4;
 const LEAST_EVENTS: u64 = 100;
 /// At most one frame in this many may be left out.
 const LEFT_OUT_ONE_IN: u64 = 100;
-/// An item is shown from the key where the switch takes longer than this at the 95th percentile.
-const ITEM_LIMIT_MS: f64 = 100.0;
-const LEAST_SWITCHES: usize = 150;
+/// The aim: at most one close pursuer's sample in this many is misplaced.
+const AIM_ONE_IN: u64 = 20;
+/// The ages of a word, in ticks, at which the next band of the split by age begins.
+pub const AGE_BANDS: [u64; 5] = [0, 1, 3, 6, 15];
 
 /// What the server held after one tick.
 #[derive(Default)]
@@ -138,62 +140,8 @@ pub struct Easing {
     pub tick_hz: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Goal {
-    /// The last word carried on by its velocity for as long as has passed, up to the limit.
-    Today,
-    /// The last velocity carried on to the judged tick, with no limit.
-    Predicted,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Line {
-    pub number: usize,
-    pub told_every_tick: u32,
-    pub goal: Goal,
-    pub blend_per_s: u32,
-}
-
-const fn line(number: usize, told_every_tick: u32, goal: Goal, blend_per_s: u32) -> Line {
-    Line { number, told_every_tick, goal, blend_per_s }
-}
-
 /// Today's easing, times a second.
 pub const BLEND_PER_S: u32 = 12;
-/// What is told every tick today, and what the lines that tell more would tell.
-pub const TOLD: [u32; 2] = [16, 20];
-
-/// The nine lines in the design's order.
-pub const LINES: [Line; 9] = [
-    line(1, 16, Goal::Today, BLEND_PER_S),
-    line(2, 16, Goal::Today, 24),
-    line(3, 16, Goal::Today, 1000),
-    line(4, 20, Goal::Today, BLEND_PER_S),
-    line(5, 20, Goal::Today, 24),
-    line(6, 20, Goal::Today, 1000),
-    line(7, 16, Goal::Predicted, BLEND_PER_S),
-    line(8, 16, Goal::Predicted, 24),
-    line(9, 16, Goal::Predicted, 1000),
-];
-
-/// The owner's four answers, each as recommended unless the run is told otherwise.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Answers {
-    /// Question 1: at most one close pursuer in this many may be misplaced.
-    pub one_in: u64,
-    /// Question 2: whether telling more comes before predicting.
-    pub telling_first: bool,
-    /// Question 3: whether a held item may be shown from the key.
-    pub item_from_key: bool,
-    /// Question 4: whether the close pursuers must meet the bound on their own.
-    pub close_alone: bool,
-}
-
-impl Default for Answers {
-    fn default() -> Self {
-        Self { one_in: 20, telling_first: true, item_from_key: true, close_alone: true }
-    }
-}
 
 /// Calls `frame` with each frame of a recording and the tick of the last word held of each actor after it.
 fn follow(recording: &Recording, mut frame: impl FnMut(&Frame, &BTreeMap<u16, u64>)) {
@@ -218,17 +166,12 @@ struct Drawn {
     at: MorkPosition,
 }
 
-/// Where a client that eased as `line` says would have shown each actor in each frame of `recording`: its own
-/// operations on the same words and the same time steps, with only the goal or the easing changed. Those include the
+/// Where today's client would have shown each actor in each frame of `recording`, by its own operations on the same
+/// words and the same time steps, which checks the recording against what the client showed. Those include the
 /// step the actor table takes after the easing, by the last velocity (`core/src/actors/table.rs`), which shows an
 /// actor past its goal; without it the replay of today's is not what the client showed.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // ticks of a few seconds
-pub fn replay(
-    recording: &Recording,
-    line: Line,
-    easing: Easing,
-    gait: impl Fn(u8) -> Gait,
-) -> Vec<Vec<(u16, MorkPosition)>> {
+pub fn replay(recording: &Recording, easing: Easing, gait: impl Fn(u8) -> Gait) -> Vec<Vec<(u16, MorkPosition)>> {
     let tick_s = 1.0 / f64::from(easing.tick_hz);
     let mut drawn: BTreeMap<u16, Drawn> = BTreeMap::new();
     recording
@@ -255,19 +198,13 @@ pub fn replay(
                     drawn.insert(wire.id, Drawn { incarnation, kind, state: wire, tick, age_s, at });
                 }
             }
-            let ease = 1.0 - (-(line.blend_per_s as f32) * frame.dt).exp();
+            let ease = 1.0 - (-(BLEND_PER_S as f32) * frame.dt).exp();
             drawn
                 .iter_mut()
                 .map(|(&id, held)| {
                     held.age_s = (held.age_s + frame.dt).min(easing.carry_seconds);
-                    let seconds = match (line.goal, frame.stamp) {
-                        (Goal::Predicted, Some(stamp)) => {
-                            ((stamp.saturating_sub(1).saturating_sub(held.tick)) as f64 * tick_s) as f32
-                        }
-                        _ => held.age_s,
-                    };
                     let state = &held.state.state;
-                    if let Some(goal) = state.position.moved(state.velocity.map(|speed| speed * seconds)) {
+                    if let Some(goal) = state.position.moved(state.velocity.map(|speed| speed * held.age_s)) {
                         let gap = held.at.to(&goal);
                         held.at = held.at.moved(gap.map(|metres| metres * ease)).unwrap_or(goal);
                     }
@@ -430,15 +367,15 @@ pub struct Figures {
     pub close: Shares,
     /// Every other zombie within a zombie's sight of the player.
     pub others: Shares,
-    /// Every zombie within that sight, the close pursuers among them.
-    pub sight: Shares,
-    /// The judged group by class.
+    /// The close pursuers by class.
     pub classes: Classes,
-    /// Each distance of the judged group from its place at the judged tick, level, for those shown.
+    /// The close pursuers by the age of their last word, in the bands of `AGE_BANDS`; one never heard is in the last.
+    pub ages: [Tally; AGE_BANDS.len()],
+    /// Each distance of a close pursuer from its place at the judged tick, level, for those shown.
     pub distances_m: Vec<f32>,
-    /// The judged group had it been shown where the server had it at the newest tick heard.
+    /// The close pursuers had they been shown where the server had them at the newest tick heard.
     pub at_newest: Shares,
-    /// The largest distance of the judged group in the half second after a turn, stop or start.
+    /// The largest distance of a close pursuer in the half second after a turn, stop or start.
     pub after_event_m: f32,
     /// The other player, each distance of it, and the same by class.
     pub player: Shares,
@@ -512,14 +449,13 @@ fn judgeable<'a>(truth: &'a Truth, recording: &Recording, frame: &Frame) -> Opti
     Some((tick, truth[&tick].actors.get(&recording.viewer)?))
 }
 
-/// The figures of `shown`, one list for each recording and each of its frames; `close_alone` says which group is
-/// judged.
-pub fn figures(
-    truth: &Truth,
-    recordings: &[Recording],
-    shown: &[Vec<Vec<(u16, MorkPosition)>>],
-    close_alone: bool,
-) -> Figures {
+/// The band of `AGE_BANDS` a word of `age` ticks is in.
+pub fn age_band(age: u64) -> usize {
+    AGE_BANDS.iter().rposition(|&from| age >= from).unwrap_or_default()
+}
+
+/// The figures of `shown`, one list for each recording and each of its frames.
+pub fn figures(truth: &Truth, recordings: &[Recording], shown: &[Vec<Vec<(u16, MorkPosition)>>]) -> Figures {
     let mut figures = Figures::default();
     let events = events(truth);
     for (recording, shown) in recordings.iter().zip(shown) {
@@ -541,7 +477,8 @@ pub fn figures(
                 let count = |shares: &mut Shares| shares.add(off, off_next);
                 let distance = at.map(|at| level(&zombie.state.position, at));
                 let class = newest.and_then(|moment| moment.holds.get(&(recording.viewer, zombie.id))).copied();
-                let stale = held.get(&zombie.id).is_some_and(|&word| frame.newest - word >= STALE_TICKS);
+                let age = held.get(&zombie.id).map(|&word| frame.newest - word);
+                let stale = age.is_some_and(|age| age >= STALE_TICKS);
                 if !zombie.mob {
                     if zombie.id != recording.viewer {
                         count(&mut figures.player);
@@ -557,12 +494,10 @@ pub fn figures(
                 } else if sight {
                     count(&mut figures.others);
                 }
-                if sight {
-                    count(&mut figures.sight);
-                }
-                if !(close || (sight && !close_alone)) {
+                if !close {
                     continue;
                 }
+                figures.ages[age.map_or(AGE_BANDS.len() - 1, age_band)].add(off);
                 figures.classes.add(class, stale, off, off_next, distance);
                 let exact = newest.and_then(|moment| moment.actors.get(&zombie.id)).map(|actor| &actor.state.position);
                 figures
@@ -581,13 +516,6 @@ pub fn figures(
     figures
 }
 
-impl Figures {
-    /// The group judged: the close pursuers, or, where the owner wants no group of their own, all within sight.
-    pub fn group(&self, answers: Answers) -> Shares {
-        if answers.close_alone { self.close } else { self.sight }
-    }
-}
-
 /// The value the nearest rank of `percent` picks among `sorted`.
 pub fn nearest_rank<T: Copy>(sorted: &[T], percent: usize) -> Option<T> {
     sorted.get((sorted.len() * percent).div_ceil(100).checked_sub(1)?).copied()
@@ -595,19 +523,23 @@ pub fn nearest_rank<T: Copy>(sorted: &[T], percent: usize) -> Option<T> {
 
 /// Why a window does not count; empty where it does. That `scripts/world.sh` did not void the run is its own to
 /// say, of the whole run.
-pub fn uncounted(fight: &Fight, shown: &Figures, today: &Figures, answers: Answers) -> Vec<String> {
+pub fn uncounted(fight: &Fight, shown: &Figures, today: &Figures) -> Vec<String> {
     let mut why = Vec::new();
-    let (real, replayed) = (shown.group(answers).judged, today.group(answers).judged);
-    if !real.near(replayed) || real.within(answers.one_in) != replayed.within(answers.one_in) {
-        why.push(format!("the replay of today's gives {:.4}, the client showed {:.4}", replayed.share(), real.share()));
-    }
-    let (real, replayed) = (shown.others.judged, today.others.judged);
-    if answers.close_alone && !real.near(replayed) {
-        why.push(format!(
-            "the replay of today's gives the others {:.4}, the client showed {:.4}",
-            replayed.share(),
-            real.share()
-        ));
+    // The shares the verdict reads, each of which needs samples and a replay that agrees with the client.
+    for (name, real, replayed) in [
+        ("the close pursuers", shown.close.judged, today.close.judged),
+        ("the other player", shown.player.judged, today.player.judged),
+        ("the other zombies", shown.others.judged, today.others.judged),
+    ] {
+        if real.pairs == 0 {
+            why.push(format!("no samples of {name}"));
+        } else if !real.near(replayed) {
+            why.push(format!(
+                "the replay of today's gives {name} {:.4}, the client showed {:.4}",
+                replayed.share(),
+                real.share()
+            ));
+        }
     }
     let judged = fight.frames - fight.left_out;
     if judged == 0 || fight.hunting < LEAST_HUNTING * judged {
@@ -625,133 +557,177 @@ pub fn uncounted(fight: &Fight, shown: &Figures, today: &Figures, answers: Answe
     why
 }
 
-/// One line's shares in one window, and today's on the same recording.
-#[derive(Clone, Copy)]
-pub struct Replayed {
-    pub group: Tally,
-    pub others: Tally,
-    pub today_others: Tally,
-}
-
-impl Replayed {
-    pub fn passes(&self, answers: Answers) -> bool {
-        self.group.within(answers.one_in) && (!answers.close_alone || self.others.share() <= self.today_others.share())
-    }
-}
-
+/// Which of the two changes a server runs with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    Passes,
-    Fails,
-    Unknown,
+pub enum Setting {
+    Neither,
+    Turn,
+    Players,
+    Both,
 }
 
-/// A line's status from its windows: unknown unless every window of its setting counts.
-pub fn status(windows: Option<&[Replayed]>, answers: Answers) -> Status {
-    match windows {
-        None => Status::Unknown,
-        Some(windows) if windows.iter().all(|window| window.passes(answers)) => Status::Passes,
-        Some(_) => Status::Fails,
-    }
-}
+impl Setting {
+    pub const ALL: [Self; 4] = [Self::Neither, Self::Turn, Self::Players, Self::Both];
 
-/// Each line's status, in the design's order. `settings` gives, for each of `TOLD`, the windows of that setting with
-/// each of its lines' shares by number, or nothing where one of them did not count, which leaves the setting unknown.
-pub fn statuses(settings: [Option<&[BTreeMap<usize, Replayed>]>; 2], answers: Answers) -> [Status; 9] {
-    LINES.map(|line| {
-        let setting = TOLD.iter().position(|&told| told == line.told_every_tick).and_then(|at| settings[at]);
-        let windows: Option<Vec<Replayed>> =
-            setting.map(|windows| windows.iter().map(|window| window[&line.number]).collect());
-        status(windows.as_deref(), answers)
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Verdict {
-    Line(usize),
-    NoneEnough,
-    Inconclusive,
-}
-
-/// The verdict of the lines' statuses, given in the design's order.
-pub fn verdict(statuses: [Status; 9], answers: Answers) -> Verdict {
-    let order = if answers.telling_first { [1, 2, 3, 4, 5, 6, 7, 8, 9] } else { [1, 2, 3, 7, 8, 9, 4, 5, 6] };
-    let mut unknown = false;
-    for number in order {
-        match statuses[number - 1] {
-            Status::Passes if unknown => return Verdict::Inconclusive,
-            Status::Passes => return Verdict::Line(number),
-            Status::Unknown => unknown = true,
-            Status::Fails => {}
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Neither => "none",
+            Self::Turn => "turn",
+            Self::Players => "players",
+            Self::Both => "both",
         }
     }
-    if unknown { Verdict::Inconclusive } else { Verdict::NoneEnough }
+
+    /// `close_hunter_m` and `near_player_m`, each as content's `world.told` takes it: 0 turns its change off.
+    pub const fn distances_m(self) -> (u32, u32) {
+        match self {
+            Self::Neither => (0, 0),
+            Self::Turn => (6, 0),
+            Self::Players => (0, 32),
+            Self::Both => (6, 32),
+        }
+    }
 }
 
-/// What a switch of the held item came to.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Switch {
-    /// Answered as asked, this long after the key.
-    Answered { ms: f64 },
-    /// The hand held another item once the input was applied, or nothing came in time.
-    Otherwise,
-    /// The input was refused or dropped.
-    Refused,
-    /// Another switch overtook it before its answer: left out.
-    Overtaken,
+/// The settings of each seed's windows in the order they run, the first seed's first: each pair the rule compares
+/// runs in both orders, so that a slow drift of the machine favours neither side in every window.
+pub const ORDER: [[Setting; 4]; 3] = [
+    [Setting::Neither, Setting::Turn, Setting::Both, Setting::Players],
+    [Setting::Players, Setting::Both, Setting::Turn, Setting::Neither],
+    [Setting::Turn, Setting::Neither, Setting::Players, Setting::Both],
+];
+
+/// Runs `windows` seeds of the four settings in `ORDER`, then once more, on its own seed, each window `run` gave
+/// nothing for. What each setting's windows came to, in `Setting::ALL`'s order: none where one gave nothing twice.
+pub fn in_order<W>(windows: usize, mut run: impl FnMut(u64, Setting, bool) -> Option<W>) -> [Option<Vec<W>>; 4] {
+    let mut counted: [Vec<W>; 4] = std::array::from_fn(|_| Vec::new());
+    let mut again = Vec::new();
+    let at = |setting| Setting::ALL.iter().position(|&each| each == setting).expect("a setting of all");
+    for (seed, order) in (1..).zip(ORDER).take(windows) {
+        for setting in order {
+            match run(seed, setting, false) {
+                Some(window) => counted[at(setting)].push(window),
+                None => again.push((seed, setting)),
+            }
+        }
+    }
+    for (seed, setting) in again {
+        counted[at(setting)].extend(run(seed, setting, true));
+    }
+    counted.map(|counted| (counted.len() == windows).then_some(counted))
+}
+
+/// The shares one window's verdict reads, each over both players.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Window {
+    pub close: Tally,
+    pub player: Tally,
+    pub others: Tally,
+}
+
+impl From<&Figures> for Window {
+    fn from(figures: &Figures) -> Self {
+        Self { close: figures.close.judged, player: figures.player.judged, others: figures.others.judged }
+    }
+}
+
+/// The average of some windows' shares, and their spread, the worst less the best.
+#[derive(Clone, Copy, Debug)]
+pub struct Spread {
+    pub average: f64,
+    pub best: f64,
+    pub worst: f64,
+}
+
+pub fn spread(windows: &[Window], share: fn(&Window) -> Tally) -> Spread {
+    let shares = windows.iter().map(|window| share(window).share());
+    Spread {
+        average: shares.clone().sum::<f64>() / f64::from(u32::try_from(windows.len()).unwrap_or(u32::MAX).max(1)),
+        best: shares.clone().fold(f64::INFINITY, f64::min),
+        worst: shares.fold(f64::NEG_INFINITY, f64::max),
+    }
+}
+
+/// Whether `a` lowers a share against `b`: `a`'s worst window is below `b`'s best, and the difference of their
+/// averages is at least the larger of the two spreads. Reckoned in whole numbers, each share as so many parts of the
+/// product of all the windows' pairs, since rounding would decide a difference that equals the spread.
+pub fn lowers(a: &[Window], b: &[Window], share: fn(&Window) -> Tally) -> bool {
+    let pairs = |window: &Window| u128::from(share(window).pairs.max(1));
+    let whole = a.iter().chain(b).map(pairs).try_fold(1, u128::checked_mul).expect("the windows' pairs multiply");
+    let parts = |window: &Window| u128::from(share(window).misplaced) * (whole / pairs(window));
+    // Of some windows' parts: how many windows, the sum, the best and the worst.
+    let of = |windows: &[Window]| {
+        let parts = windows.iter().map(parts);
+        let count = u128::try_from(windows.len()).expect("fits");
+        Some((count, parts.clone().sum::<u128>(), parts.clone().min()?, parts.max()?))
+    };
+    let (Some((a_count, a_sum, a_best, a_worst)), Some((b_count, b_sum, b_best, b_worst))) = (of(a), of(b)) else {
+        return false;
+    };
+    let spread = (a_worst - a_best).max(b_worst - b_best);
+    a_worst < b_best && b_sum * a_count >= a_sum * b_count + spread * a_count * b_count
+}
+
+/// What the rule keeps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kept {
+    Setting(Setting),
+    /// Both changes help, and together they do not lower the close pursuers' share: the owner chooses.
+    OwnerChooses,
+    /// Only players first helps, which does not establish fewer close pursuers misplaced: nothing before the owner
+    /// answers.
+    OwnerFirst,
+    Nothing,
+    /// A comparison needs a setting that is unknown.
+    Undecided,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ItemAnswer {
-    ShowFromKey,
-    Leave,
-    Inconclusive,
+pub struct Verdict {
+    pub turn_helps: Option<bool>,
+    pub players_help: Option<bool>,
+    pub kept: Kept,
+    /// The kept setting raises the close pursuers' share, or the other zombies', against none: not merged before the
+    /// owner answers.
+    pub harm: bool,
+    /// Whether every window of the kept setting has at most one close pursuer's sample in `AIM_ONE_IN` misplaced.
+    pub aim: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Items {
-    pub left: usize,
-    pub overtaken: usize,
-    pub otherwise: usize,
-    pub refused: usize,
-    /// Infinite where the 95th percentile falls among those not answered as asked.
-    pub p50_ms: f64,
-    pub p95_ms: f64,
-    pub answer: ItemAnswer,
-}
-
-/// `server_refused` is how many inputs of the two players the server counted as refused while the switches were
-/// taken, those that carried no switch among them. Any of them leaves the answer open: a later refusal overwrites the
-/// one before it in what the client hears, and a switch refused unheard can look answered.
-pub fn items(switches: &[Switch], server_refused: u64, answers: Answers) -> Items {
-    let mut times: Vec<f64> = switches
-        .iter()
-        .filter_map(|switch| match switch {
-            Switch::Answered { ms } => Some(*ms),
-            Switch::Otherwise | Switch::Refused => Some(f64::INFINITY),
-            Switch::Overtaken => None,
-        })
-        .collect();
-    times.sort_by(f64::total_cmp);
-    let count = |kind: Switch| switches.iter().filter(|&&switch| switch == kind).count();
-    let (left, refused) = (times.len(), count(Switch::Refused));
-    let (p50_ms, p95_ms) = (nearest_rank(&times, 50).unwrap_or(f64::NAN), nearest_rank(&times, 95).unwrap_or(f64::NAN));
-    let answer = if !answers.item_from_key {
-        ItemAnswer::Leave
-    } else if server_refused > 0 || left < LEAST_SWITCHES {
-        ItemAnswer::Inconclusive
-    } else if p95_ms > ITEM_LIMIT_MS {
-        ItemAnswer::ShowFromKey
-    } else {
-        ItemAnswer::Leave
+/// The verdict of the windows of each setting, in `Setting::ALL`'s order: none for a setting that is unknown, one of
+/// whose windows did not count twice.
+pub fn verdict(settings: [Option<&[Window]>; 4]) -> Verdict {
+    let of = |setting: Setting| Setting::ALL.iter().position(|&each| each == setting).and_then(|at| settings[at]);
+    let compare = |a: Setting, b: Setting, share: fn(&Window) -> Tally| Some(lowers(of(a)?, of(b)?, share));
+    // A change helps when it lowers its share in both comparisons; one known not to settles that it does not.
+    let both_of = |first: Option<bool>, second: Option<bool>| match (first, second) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (first, second) => first.zip(second).map(|(first, second)| first && second),
     };
-    Items {
-        left,
-        overtaken: count(Switch::Overtaken),
-        otherwise: count(Switch::Otherwise),
-        refused,
-        p50_ms,
-        p95_ms,
-        answer,
+    let close: fn(&Window) -> Tally = |window| window.close;
+    let player: fn(&Window) -> Tally = |window| window.player;
+    let others: fn(&Window) -> Tally = |window| window.others;
+    let turn_helps =
+        both_of(compare(Setting::Turn, Setting::Neither, close), compare(Setting::Both, Setting::Players, close));
+    let players_help =
+        both_of(compare(Setting::Players, Setting::Neither, player), compare(Setting::Both, Setting::Turn, player));
+    let kept = match (turn_helps, players_help) {
+        (None, _) | (_, None) => Kept::Undecided,
+        (Some(true), Some(true)) => match compare(Setting::Both, Setting::Neither, close) {
+            Some(true) => Kept::Setting(Setting::Both),
+            Some(false) => Kept::OwnerChooses,
+            None => Kept::Undecided,
+        },
+        (Some(true), Some(false)) => Kept::Setting(Setting::Turn),
+        (Some(false), Some(true)) => Kept::OwnerFirst,
+        (Some(false), Some(false)) => Kept::Nothing,
+    };
+    let (mut harm, mut aim) = (false, None);
+    if let Kept::Setting(setting) = kept
+        && let (Some(windows), Some(neither)) = (of(setting), of(Setting::Neither))
+    {
+        harm = lowers(neither, windows, close) || lowers(neither, windows, others);
+        aim = Some(windows.iter().all(|window| window.close.within(AIM_ONE_IN)));
     }
+    Verdict { turn_helps, players_help, kept, harm, aim }
 }

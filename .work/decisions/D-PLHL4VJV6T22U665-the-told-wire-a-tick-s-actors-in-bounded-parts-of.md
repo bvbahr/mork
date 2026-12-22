@@ -24,6 +24,8 @@ One datagram a tick could tell a client of 31 actors, every consumer took it as 
 - Every record is the actor's whole state, versioned by its tick; the client acknowledges nothing for actors and expires an actor it has not heard for the horizon.
 - Leaving a client's told set travels as a departure stamped with its own tick.
 - The sender keeps its mandatory sends within the budget on every tick by construction, not on average.
+- Bytes a tick's mandatory sends, first tellings and early departure repeats leave may repeat the word of an actor told in turn: a near player, or a zombie that hunts the client's player up close. A repeat never opens another part, is charged to no class, and is promised to nobody.
+- Players near the client's player rank before zombies.
 - The client trusts its told set as complete only on evidence that holds within the loss trace, and otherwise stays conservative.
 
 ## Why
@@ -31,7 +33,10 @@ One datagram a tick could tell a client of 31 actors, every consumer took it as 
 - A budget in bytes, not a count, because actors share the link with other traffic and the link is judged in bits; charging each datagram its envelope keeps the budget comparable with what is measured, while the measured gate stays the proof, since the connection carries more than these datagrams.
 - A departure carries its own tick so that a late repeat removes neither the same actor told again nor a new occupant; the watermark orders it, so it needs no incarnation.
 - A per-tick invariant, not an average, because departures arrive when actors leave, not when bytes are free; an average admits ticks over budget, and a late refresh would break the trace that E_t is derived from.
-- Completeness is judged conservatively because a false "complete" lets a predicted placement through beside an actor the client was never told of; a missed word, a dropped one, overload or a skipped period must each read as incomplete.
+- Repeats are optional because the once-in-an-interval word is what expiry and completeness are derived from. A repeat replaces none of those words, so losing or omitting one breaks no guarantee. It opens no part because each part more makes the told set read incomplete more often on a lossy link.
+- Repeats and the players' rank are there because the actors told seldom were the ones misplaced on a slow link (D-RCY6ZJRXVPRCO5TQ). In the same fight, 50 ms and 2 % loss each way with 24 hunters a player, they took the misplaced close pursuers from 15.1 % to 2.4, and the other player from 69.7 % to 22.9.
+- Players rank first within 32 m only, since each takes a place told every tick from the farthest of the zombies that have one.
+ a false "complete" lets a predicted placement through beside an actor the client was never told of; a missed word, a dropped one, overload or a skipped period must each read as incomplete.
 
 ## Consequences
 - D-X64KZJS6PXJEYSZI's actor-delta consequence is amended to this decision.
