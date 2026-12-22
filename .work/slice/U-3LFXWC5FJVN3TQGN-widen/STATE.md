@@ -33,7 +33,7 @@ Out:
 
 ## Next
 - Steps 1 to 3 of DESIGN.md's order of work are on main: the tap, the shares with the rule, the window, and the level floor that keeps the horde hunting.
-- Step 4, the runs, waits for the owner: four questions on slow-link-bodies/slow-link-bodies.ask.json of the shelf, all answered before the runs, as 1 and 4 set what is judged, 2 the order of the lines, 3 what a late answer leads to.
+- Step 4, the runs: six windows on the reference machine, then the verdict. The owner answered the four questions before any run (2026-12-22, slow-link-bodies sheet; DESIGN.md, For the owner): 1 in 20, telling first, the hand changes when the server confirms, the close pursuers judged on their own.
 
 ## Evidence
 The fight holds its hunters on the level floor: 48.00 of 48 on average in each of ten windows on a loaded build host, with 15.58 close pursuers a player at the fewest, where 40 and 4 count. On the world's own ground two windows of three had held 37 and 22.
@@ -77,7 +77,7 @@ A throwaway look for the design, 2026-12-22, on a build host at a load of 15 to 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: the verdict, by the rule in DESIGN.md, for zombies and for held items; with what a client may predict from
-- [ ] decision: an item in the own hand changes at the key when it is first drawn, as the own strike does, and goes back when the server says otherwise (the owner's question 3)
+- [ ] decision: an item in the own hand changes when the server confirms it, not at the key, whatever the measured wait (the owner's answer to question 3, 2026-12-22, against the recommendation: a switch the server has not confirmed is never shown)
 - [ ] learning: a player's act that arrives in time meets the zombies as the last tick run before its own left them, since the sim steps players first; compare a shown body with that tick, not with the newest one heard
 - [ ] learning: the actor table steps every body by its velocity after the easing, so a replay of what a client shows must take that step too (1.8 m off without it, exact with it), and easing alone would trail a walking body
 - [ ] learning, if the measured runs agree: easing toward a goal that jumps with each word costs more than carrying the goal to the judged tick wins; a prediction needs an easing of its own

@@ -120,6 +120,8 @@ The bounds (0.35 m, 0.6 m, 1 in 20, 100 ms) were committed before any figure of 
 - **1 in 20 is a tolerance, not a measured limit of what a player notices.** The one-tick-later share shows how firmly a verdict stands.
 
 ## For the owner
+Answered 2026-12-22 (slow-link-bodies sheet), before any run: 1, at most one in twenty; 2, telling first; 3, **no**, the hand changes when the server confirms, so the times are reported and decide nothing; 4, yes, on their own. The rule above stands as written, with lines 4 to 6 before 7 to 9.
+
 1. **How often may a zombie that is on you be drawn in the wrong place, more than half its width to the side or more than a step (0.6 m) too high or low?** Recommended: at most one frame in twenty.
 2. **If both would do, should the server tell you of more zombies every tick, or should your own game guess where they go?** Telling takes more of the link (299 instead of 266 kbit/s in a fight with 48 zombies, 344 instead of 311 in a world of 128 zombies and players, 432 instead of 400 with 256, of the 500 a player may be sent) and nearly all the spare slots in a world of 256. Guessing takes some of your processor and is wrong for a moment at each turn. Recommended: telling first, because it also puts right what your game cannot foresee, such as a zombie that is shoved or changes its prey. You leaned to guessing earlier.
 3. **When you switch what you hold, should your hand change at the key press?** The server may say otherwise, and then it changes back. Recommended: yes.
