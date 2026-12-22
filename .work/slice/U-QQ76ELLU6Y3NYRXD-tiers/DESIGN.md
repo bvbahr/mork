@@ -3,7 +3,7 @@
 ## Problem
 A tick with a horde near moving players takes about 16 ms of CPU at p99 on the reference machine, twice the budget, whether 32 or 128 zombies hunt. The horde's count does not lead it: the same 128 round standing players take 4.8 ms. What leads it is work done again for every player that moved, the light on them first, then where each can be walked to. So tiers alone, which step fewer mobs, would not make the tick fit. The same work makes a poor hunt: four sites of 64 hunters finish nine fields in 1,000 ticks, and 95 % of the steps that ask for a heading get none.
 
-This design settles what makes the tick fit near players (sections 1 to 6) and its gates. The reduced tier cannot be settled without a price nobody has measured, so it is a design step of its own (section 7). Criterion 2 stands and waits for it.
+This design settles what makes the tick fit near players (sections 1 to 6) and its gates. Sections 3 and 4 each end with what is still open in them, which is settled and reviewed before their step's code. The reduced tier cannot be settled without a price nobody has measured, so it is a design step of its own (section 7). Criterion 2 stands and waits for it.
 
 ## Where the tick goes
 
@@ -24,7 +24,7 @@ A p99 is the gate's: the 990th of 1,000 ticks in ascending order. It is given *r
 | Stepping | 0.7 | 0.8 |
 | Holding ground, telling clients | 0.9 | 1.1 |
 
-In every one of those 11 ticks the first three are each above their own median, since one player's move drives all three. With 309 mobs stepped (`b.504close.jump`) sensing takes 3.8 ms and stepping 1.4, so they lead once the first three are cut. The pacing is the game's own and not the harness's: players who only walk cause 77 % of the floods, and one moving player alone makes 12.4 ms raw.
+In every one of those 11 ticks the first three are each above their own median, since one player's move drives all three. With 309 mobs stepped (`b.504close.jump`) sensing takes 3.8 ms and stepping 1.5, so they lead once the first three are cut. The pacing is the game's own and not the harness's: players who only walk cause 77 % of the floods, and one moving player alone makes 12.4 ms raw.
 
 ### What the prototypes showed
 
@@ -59,12 +59,16 @@ Light loses a level at every open voxel, so none from farther than `MAX_LIGHT - 
 The exception is the sky's floor, which lifts any sky light at all to `sky_floor`. Where a phase of the day sets it to the threshold or above, the faintest glimmer is seen, so such content keeps today's whole reach. That is decided once, over every phase, because a body's kept light outlives a change of the sky's level. The shipped floors are 1 and 2 under a threshold of 4. If kinds ever differ in threshold, the lowest decides. Whether light is `Unavailable` is judged over today's box either way.
 
 ### 3. A field stops at its followers
-A build ends when it has settled every follower's cell and six plain steps (3 m) more. A search settles in the order of cost, so one number, the cost it stopped at, tells settled cells from tentative ones: the field keeps it and answers "not covered" from there on. Where it does answer, the heading and the look ahead through a passage are the whole field's, since both read only cheaper cells.
+A build ends when it has settled every follower's cell and six plain steps (3 m) more. A search settles in the order of cost, so one number, the cost it stopped at, tells settled cells from tentative ones: the field keeps it and answers "not covered" from there on, that cost itself included, since cells of equal cost lie on both sides of the stop. Where it does answer, the heading and the look ahead through a passage are the whole field's, since both read only cheaper cells.
 - A follower the field does not cover marks it as a change of ground does today, and so is in the cohort of the build that replaces it; until then it steers straight and is counted. Late joiners and those who walk out need no rule of their own.
 - A follower with no cell, or one that cannot be reached, lets the build run to its end, as today, and a build that ran to its end is not asked for again.
 - A change of ground under a build restarts it, as today. The prototypes let it go on, but its queue then names cells that may be gone or renumbered. Going on needs a snapshot of what it reads; that would be a step of its own and is not promised.
 
 What stopping early gives by itself on ground nobody has hunted is not known: no kept count tells it from builds that went on. Step 3 counts it.
+
+Open, and settled before step 3's code:
+- **How a build knows its followers' cells.** `standing_cell` looks among built graphs alone, so a follower beyond the build's frontier has no cell until the build comes to it, and what a pursuer asks with carries its target's place and not its own. Read to the letter, every cold build would run to its end, or stop at a cell that only stands in for the follower's. So it needs a snapshot of where the followers are, counted in Memory, and a rule that tells a column not built yet from one that has no cell.
+- **Which slot an uncovered follower marks.** It has to be the published field's, and must not restart a replacement already on its way at every read.
 
 ### 4. Mobs look at a player every fourth tick, all of them together
 A player is looked at on the ticks where `(tick + id) % 4` is 0, `id` being their actor's. It is the server's own, lasts as long as they are in, and is what criterion 3 names; a seat passes from one player to the next. All mobs look at once so that standing before more of them is not worse than the sum of them.
@@ -80,15 +84,20 @@ Between looks:
 
 Ids can share a phase: at worst eight players are lit in one tick, 2.5 ms and not 0.6. The report carries the most lit in a tick.
 
+Open, and settled before step 4's code, since each answer changes whom a mob hunts and for how long. Today a mob listens only while it sees nobody, and what it hears of its target starts its forgetting anew:
+- the order between a fresh sight, one held from the last look, a noise of its own target and one that wakes it: whether a held sight keeps it from hearing, and whether the place of a noise outlives the next tick without a look;
+- which of the mob's poses the nearest is judged from, today's or the one at the look;
+- what each of them does to the count toward giving up.
+
 ### 5. Graphs by the column, and the route budget
 - A graph is built a column at a time, where a field asks. Today a change drops every graph it can reach whole, and in a pursuit graphs eat 94 to 98 % of the budget. A field over columns is the field over whole graphs, cell for cell, on three conditions: the columns of all three layers a cell is reached from are built before it is relaxed, a change marks every column it can reach, across chunks too, and a scan the budget cuts short goes on where it stopped. A follower whose way leads through a stale column has no heading there until a build asks for it, and is counted, as with a graph being rebuilt today.
-- `GRAPH_UNIT` becomes 16, from 64: a graph's unit costs 106 ns today where a field's costs 455, so the budget bounds units and not time.
+- `GRAPH_UNIT` becomes 16, from 64: a graph's unit costs 106 ns today where a field's costs 456, so the budget bounds units and not time.
 - `nav_work_per_tick` becomes 4,000, from 12,000, as a *candidate*: 2.6 to 2.9 ms at p99 at the idle clock. It stands only if hunters on fresh ground get routes no later than today, and the burst's gate holds at it. If the gate fails, the budget is not lowered past that floor without the owner, since that would trade the hunt for the tick unseen.
 
 ### 6. A mob steps where its own step's ground is held
 Today a mob steps where all 27 chunks about its own are held, which is sure only within 8 m of a player, so a zombie can stand frozen 8 m away (L-EGNTXGUIBVJQPXUD). Its step reads less than that.
-- **What a step can read** is a box taken from the shared movement's own bounds: to each side, the body's radius and the farthest it goes across in a tick; up, its height above the highest of its ledge step, its jump's apex and a tick's rise; down, the farthest it can fall or descend in a tick; and for a kind that climbs, its ladder probe. The pack's push only changes the wish. Sight takes ground that is not held as opaque, as today.
-- **Wanted** in the full tier is a mob whose box lies in chunks that are each within the sim's reach of a player. That is position alone, and ground left over from earlier visitors does not count. For zombie_1 it takes in every place within 15.5 m of a player across, 13.5 m above and 14.3 m below; it sees 12 m from its eye, so wherever it could see a player it is wanted.
+- **What a step can read** is a box taken from the shared movement's own bounds: to each side, the body's radius and the farthest it goes across in a tick; up, what the slopes' reach already derives (`core/src/world/slope/reach.rs#consumers`), its height over a ledge along each axis and then a tick's rise, or its jump's probe where that is higher, since a tick walks the two axes one after the other and can climb on both; down, the farthest it can fall or descend in a tick; and for a kind that climbs, its ladder probe. The pack's push only changes the wish. Sight takes ground that is not held as opaque, as today.
+- **Wanted** in the full tier is a mob whose box lies in chunks that are each within the sim's reach of a player. That is position alone, and ground left over from earlier visitors does not count. For zombie_1 it takes in every place within 15.5 m of a player across, 12.8 m above and 14.3 m below; it sees 12 m from its eye, so wherever it could see a player it is wanted.
 - **Ready** is a wanted mob whose box is held. Only such a mob is stepped. Ground comes six chunks a tick, nearest first: a lone player who crosses a chunk's edge waits about seven ticks for the far row, and several who move at once wait longer. No bound is promised.
 - A mob that waits stands, is told, and perceives nothing, as a stalled one does today. Those wanted and not ready are counted apart from those not wanted.
 
@@ -97,13 +106,14 @@ Nothing moves on ground that is not held, so nothing needs checking when a mob i
 ### 7. The reduced tier: a design step of its own
 Decided, and carried into that step:
 - Which tier a mob is wanted in is position alone, as in section 6; ready to be promoted is a wanted mob whose ground is held and whose place has passed the checks criterion 2 names. Until then it goes on taking reduced turns, so a player who sees it sees it move.
-- Only a mob that stands on its ground is demoted. One in the air waits for held ground.
+- Only a mob that stands on its ground is demoted.
 - It moves only between standing places, its whole body cleared all along the way by the shared collision predicates. That one rule answers slits, cut corners, drops, and walls between two places. The prototype moved a centre alone, which can pass all four.
 - Promotion goes on from the last id served, so none waits longer than a round, and one that fails tries again at its next turn.
 - Pace, pauses, timeouts and giving up count the ticks passed and not the turns. A reduced mob joins neither the routes nor the pack.
 
 Open, and the reason for the split:
 - What a cleared turn and a promotion check cost on generated ground read cold, among edits, in buildings and caves, with places that fail, and in the busiest phase of the ids; then the interval and the reads allowed a turn that hold L512's turns to 1 ms a tick, an eighth of the budget. The prototype's 1.8 us a turn, at 53 turns a tick, is a centre's and does not carry over.
+- How a mob in the air comes down when the last player near it leaves. Its ground may never be held again, so waiting for that would hang it there for good; its fall has to end within a bound, with nobody coming back.
 - What a reduced mob does when its support is taken, or a player builds where it stands.
 - What it perceives while a player is in its sight and its ground is not yet held, and what may act on it then.
 
@@ -142,7 +152,7 @@ The last row could shrink if it were kept by seat. It is not, because a seat's n
 - **A cap on the mobs stepped fully.** It would freeze some of those nearest a player.
 
 ## Risks and open questions
-- **504 mobs all close to players do not fit**: 9.1 ms raw at 3,000 units, 10.6 at 4,000. L512's row spreads its mobs over 48 m, but a hunt gathers them, and four close groups satisfy the row's written bounds too. It is a recorded overload and not headroom; where L512's mobs stand, and for how long, is the owner's to confirm.
+- **504 mobs all close to players do not fit**: 9.1 ms raw at 3,000 units, 10.6 at 4,000. L512's row spreads its mobs over 48 m, but a hunt gathers them, and four close groups satisfy the row's written bounds too. It is a recorded overload and not headroom; where L512's mobs stand, and for how long, is proposed to the owner (STATE.md, Next).
 - **A pursuit edited in every tick does not fit** either: 9.9 ms raw with one edit a tick, 11.3 with 24. The criterion's burst ends after some 80 ticks. Which stage leads there is not known, because the harness's threads preempted the sim and the stage timers count that. Step 7 runs it beside the gate, reported and not judged.
 - **The burst is at the bound at 4,000 units**: 7.4 raw in one variant, and 7.995 in a later one, inside by less than the width of the gate's bucket. It was never run there with graphs by the column.
 - **Threads that ask the desk take 3 ms from the tick** without a single edit (9.0 against 6.0 raw). That does not make the edits free: with nobody asking, most of the ticks that had edits were still over 8 ms at the idle clock.
