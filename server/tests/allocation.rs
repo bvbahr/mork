@@ -751,7 +751,8 @@ fn establish_a_navigator_and_replan_it(
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let pad = prepare_hunt_pad(server, clients);
     let [px, floor_y, pz] = pad;
-    let stalled = server.stats().mobs_stalled;
+    let stood = |stats: mork_server::stats::ServerStats| (stats.mobs_waiting, stats.mobs_unwanted);
+    let before = stood(server.stats());
     let (navigator, nav_before) = establish_a_navigator_and_replan_it(server, clients, pad);
     let [c0, c1] = clients else { panic!("expected two clients") };
     let p0_origin = c0.player().position;
@@ -821,7 +822,7 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     );
     server.despawn_mob(navigator).expect("navigator despawns");
     server.despawn_mob(hunter).expect("hunter despawns");
-    assert_eq!(server.stats().mobs_stalled, stalled, "the hunter's pad stayed resident throughout");
+    assert_eq!(stood(server.stats()), before, "the hunter's pad stayed wanted and resident throughout");
 }
 
 /// What the sim and the generation threads have allocated so far.

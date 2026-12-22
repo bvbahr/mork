@@ -26,6 +26,7 @@ use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::slope::reach::StepBox;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stages::{Pursuit, Stage, StageLog, TickStages};
 use mork_server::stats::ServerStats;
@@ -68,10 +69,13 @@ const HUNTER_HEADING_DEG: f32 = 180.0;
 /// 16 m reach, which holds the ground they stand on, with the paced crowd's few metres to spare.
 const HORDE_NEAR_M: f32 = 3.0;
 const HORDE_FAR_M: f32 = 11.0;
-/// How far above or below the crowd a hunter may stand, in metres: the sim's vertical reach. The
-/// ground about the crowd is steep, and a hunter that stands on a ledge or in a pit past a client's
-/// interest (48 m) is no part of the horde that client is told.
-const HORDE_VERTICAL_M: f32 = 16.0;
+/// How far above or below the crowd a spread horde's hunter may stand, in metres, the clients
+/// standing `margin` metres from the midpoint at most: the ground about the crowd is steep, and a
+/// hunter on a ledge or in a pit past a client's interest is no part of the horde it is told.
+#[allow(clippy::cast_precision_loss)] // metres of a content value
+fn spread_vertical_m(margin: f32) -> f32 {
+    super::server_content().world.interest.vertical_m as f32 - margin
+}
 /// The places a horde of `count` is picked from, a multiple of `count`, walked in strides of
 /// `HORDE_STRIDE` places so that the ones tried first are spread over the ground.
 const HORDE_PLACES_PER_HUNTER: usize = 16;
@@ -98,10 +102,11 @@ pub const R128_MOBS: usize = 120;
 /// Where a horde stands about the crowd.
 #[derive(Clone, Copy)]
 pub enum Layout {
-    /// Within the sim's reach of the crowd, each hunter placed on ground the sim holds; the hunters
-    /// range as they hunt, so a stall later is reported, not judged.
+    /// Within the sim's reach of the crowd, each hunter placed where the sim steps it; the hunters
+    /// range as they hunt, so one that waits later is reported, not judged.
     Concentrated,
-    /// As `Concentrated`, and no mob-tick of the hold may stall: R128's workload, in which every mob is stepped.
+    /// As `Concentrated`, and no mob may wait or go unwanted in the hold: R128's workload, in which
+    /// every mob is stepped.
     Reached,
     /// Through the crowd's interest cell by cell, mostly past the sim's reach, where nothing steps a mob:
     /// the told wire's load at that spread, not the simulation's.
@@ -109,16 +114,6 @@ pub enum Layout {
 }
 
 impl Layout {
-    /// How far above or below the crowd a hunter may stand, in metres, the clients standing `margin`
-    /// metres from the midpoint at most.
-    #[allow(clippy::cast_precision_loss)] // metres of a content value
-    fn vertical_m(self, margin: f32) -> f32 {
-        match self {
-            Self::Concentrated | Self::Reached => HORDE_VERTICAL_M,
-            Self::Spread => super::server_content().world.interest.vertical_m as f32 - margin,
-        }
-    }
-
     /// Whether the players stand still among the horde: those among a spread one stand where they
     /// gathered, which is what its ring is measured from, while a concentrated one is hunting them.
     fn stands_still(self) -> bool {
@@ -912,13 +907,14 @@ impl<'a> Crowd<'a> {
     /// Spawns `count` hunters through the desk around the crowd: a horde for `hold_horde`, and
     /// `disperse_horde` to end it. The players pace (`Pace`) all the while, except among a spread
     /// horde, where they stand. The desk takes one spawn a tick, so the hunters arrive over a few
-    /// times `count` ticks, which no phase measures. A hunter that stands more than the layout's
-    /// vertical reach from the crowd's height is sent away again, and another place tried: of the
-    /// spiral within the sim's reach for a concentrated horde, whose hunter must also be stepped
-    /// for `REACH_TICKS` ticks without a stall, the proof that the ground about it is held; of its
-    /// own cell for a spread one (`spread_cells`). A spawn that finds only held slots (the told
-    /// wire's hold on a slot just freed) is asked again a tick later, for at most the hold's ticks
-    /// and one more, which are counted in the horde (`Horde::held_retries`).
+    /// times `count` ticks, which no phase measures. A hunter not fit is sent away again, and another
+    /// place tried: of the spiral within the sim's reach for a concentrated horde, whose hunter must
+    /// stand beside a player (`beside_a_player`), be wanted from where the players are estimated to
+    /// pace and be stepped for its first `REACH_TICKS` ticks; of its own cell for a spread one
+    /// (`spread_cells`), within the layout's vertical reach.
+    /// A spawn that finds only held slots (the told wire's hold on a slot just freed) is asked again
+    /// a tick later, for at most the hold's ticks and one more, which are counted in the horde
+    /// (`Horde::held_retries`).
     pub fn raise_horde(&mut self, count: usize, layout: Layout) -> Horde {
         self.settle();
         let centre = self.midpoint();
@@ -959,7 +955,7 @@ impl<'a> Crowd<'a> {
                 assert!(
                     !cells.is_empty(),
                     "no cell of the interest holds ground within {} m of the crowd",
-                    layout.vertical_m(horde.margin)
+                    spread_vertical_m(horde.margin)
                 );
                 for turn in 0..cells.len() * SPREAD_CANDIDATES {
                     if horde.hunters.len() == count {
@@ -977,17 +973,44 @@ impl<'a> Crowd<'a> {
                 return horde;
             }
         }
-        panic!(
-            "only {} of {count} hunters found ground within {} m of the crowd",
-            horde.hunters.len(),
-            layout.vertical_m(horde.margin)
-        );
+        panic!("only {} of {count} hunters found a place the sim steps them at", horde.hunters.len());
+    }
+
+    /// Whether `position` is at most one chunk above, below or beside some player's own. The hunt's figures
+    /// compare only between hordes of one workload, and theirs was recorded with every hunter's whole ring
+    /// held, which in effect put it no farther out than that. Hunters far up stand past their sight of
+    /// the players and hold no target.
+    fn beside_a_player(&mut self, position: &MorkPosition) -> bool {
+        self.players.iter_mut().any(|player| {
+            let own = player.player().position.chunk;
+            (0..3).all(|axis| (position.chunk[axis] - own[axis]).abs() <= 1)
+        })
+    }
+
+    /// Whether a hunter at `position` should be wanted from every place the players pace to: every chunk
+    /// its step reads is within the sim's reach of both ends of some player's leg, and so of the
+    /// whole leg. The legs are an estimate, worked out from the inputs sent and not from where the server
+    /// has the players, so the hold still counts each hunter's waits.
+    fn wanted_from_the_pace(&mut self, pace: &Pace, position: &MorkPosition) -> bool {
+        let table = super::shared().actors().habitus_table();
+        let habitus = table.of(super::hunting_kind()).expect("the hunting kind's habitus");
+        let longest_run = super::shared().table().blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
+        let (low, high) = StepBox::of(habitus, TICK_HZ, longest_run).chunks(position);
+        let (across, up) = super::server_content().world.sim_reach_chunks();
+        let reach = [across, up, across];
+        let legs: Vec<[MorkPosition; 2]> =
+            self.players.iter_mut().enumerate().map(|(n, player)| pace.ends(n, &player.player().position)).collect();
+        let taken_in = |chunk: [i32; 3]| {
+            let near = |end: &MorkPosition| (0..3).all(|axis| (chunk[axis] - end.chunk[axis]).abs() <= reach[axis]);
+            legs.iter().any(|leg| leg.iter().all(near))
+        };
+        (low.x..=high.x).all(|x| (low.y..=high.y).all(|y| (low.z..=high.z).all(|z| taken_in([x, y, z]))))
     }
 
     /// Spawns one hunter `[dx, dz]` metres from the crowd's midpoint, facing it, and keeps it in
-    /// the horde if it stands at a fit height, inside `cell` where there is one and, with none,
-    /// where the sim steps it (the counter of stalled mobs does not move for `REACH_TICKS` ticks
-    /// after it is spawned); else sends it away. Whether it was kept.
+    /// the horde if it is fit: inside `cell` and at a fit height where there is a cell, and with
+    /// none, beside a player, wanted from the players' pace and never waiting nor unwanted in its
+    /// first `REACH_TICKS` ticks, by its own count; else sends it away. Whether it was kept.
     #[allow(clippy::cast_possible_truncation)] // metres to voxels
     fn place_hunter(&mut self, horde: &mut Horde, [dx, dz]: [f32; 2], cell: Option<Cell>) -> bool {
         let [centre_x, _, centre_z] = horde.centre.voxel();
@@ -1012,16 +1035,21 @@ impl<'a> Crowd<'a> {
             Err(SpawnMobError::NoPlace(_)) => return false,
             Err(refused) => panic!("a hunter was refused: {refused:?}"),
         };
-        let stalled = self.server.stats().mobs_stalled;
-        let until = self.server.stats().ticks + REACH_TICKS;
-        while self.server.stats().ticks < until {
-            horde.pace.frame(&mut self.players);
-            std::thread::sleep(Duration::from_millis(1)); // wall: pace
-        }
-        let offset = horde.centre.to(&spawned.position);
-        let unfit = offset[1].abs() > horde.layout.vertical_m(horde.margin)
-            || cell.map_or_else(|| self.server.stats().mobs_stalled != stalled, |cell| !cell.holds(offset));
-        if unfit {
+        let fit = if let Some(cell) = cell {
+            let offset = horde.centre.to(&spawned.position);
+            offset[1].abs() <= spread_vertical_m(horde.margin) && cell.holds(offset)
+        } else {
+            self.beside_a_player(&spawned.position) && self.wanted_from_the_pace(&horde.pace, &spawned.position) && {
+                let until = self.server.stats().ticks + REACH_TICKS;
+                while self.server.stats().ticks < until {
+                    horde.pace.frame(&mut self.players);
+                    std::thread::sleep(Duration::from_millis(1)); // wall: pace
+                }
+                let idle = self.server.mob_idle(spawned.handle).expect("the hunter just spawned");
+                (idle.unwanted_ticks, idle.waited_ticks) == (0, 0)
+            }
+        };
+        if !fit {
             self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
             return false;
         }
@@ -1030,9 +1058,10 @@ impl<'a> Crowd<'a> {
     }
 
     /// The players pace among the horde (or stand among a spread one) for `ticks`, and the figures of the hunt over them are
-    /// reported under `name`: the hunters holding a target and the mobs stalled, how many lights of
-    /// targets were flooded and how many reused the world light they had, and what a client's
-    /// tick of actors was made of, the actors within its interest, those it was told and the parts it took.
+    /// reported under `name`: the hunters holding a target, the mobs that waited for their ground
+    /// and those not wanted, how many lights of targets were flooded and how many reused the world
+    /// light they had, and what a client's tick of actors was made of, the actors within its
+    /// interest, those it was told and the parts it took.
     pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
         let before = self.server.stats();
         let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
@@ -1056,12 +1085,15 @@ impl<'a> Crowd<'a> {
             None => checks.check(name, false, || "the horde never settled".to_owned()),
         }
         let counted = after.ticks - before.ticks;
-        let (hunting, stalled) = (after.mobs_hunting - before.mobs_hunting, after.mobs_stalled - before.mobs_stalled);
+        let hunting = after.mobs_hunting - before.mobs_hunting;
+        let (waiting, unwanted) =
+            (after.mobs_waiting - before.mobs_waiting, after.mobs_unwanted - before.mobs_unwanted);
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
         let in_interest = after.actors_in_interest - before.actors_in_interest;
         let told = after.actors_told - before.actors_told;
         report(&format!("{name}.hunters.active"), per(hunting, counted), "hunters");
-        report(&format!("{name}.mobs.stalled"), stalled, "mob-ticks");
+        report(&format!("{name}.mobs.waiting"), waiting, "mob-ticks");
+        report(&format!("{name}.mobs.unwanted"), unwanted, "mob-ticks");
         report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
         report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");
@@ -1073,7 +1105,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), per(parts, client_ticks), "datagrams");
         report_navigation(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
-        horde.check_layout(name, (hunting, stalled, counted), checks);
+        horde.check_layout(name, (hunting, waiting, unwanted, counted), checks);
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= client_ticks * (hunters + players), || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
@@ -1118,12 +1150,18 @@ impl<'a> Crowd<'a> {
         }
     }
 
-    /// Despawns the horde's hunters through the desk, the players pacing (or standing) till the last is gone.
-    pub fn disperse_horde(&mut self, mut horde: Horde) {
+    /// Despawns the horde's hunters through the desk, the players pacing (or standing) till the last is gone,
+    /// and reports under `name` the longest any of them ever waited for its ground. That is asked of
+    /// each as it goes: a question a hunter costs a tick each, which no measured phase may hold.
+    pub fn disperse_horde(&mut self, mut horde: Horde, name: &str) {
+        let mut longest = 0;
         for hunter in horde.hunters.drain(..) {
+            longest = longest.max(self.server.mob_idle(hunter).expect("a hunter of the horde").longest_wait_ticks);
+            horde.pace.frame(&mut self.players);
             self.server.despawn_mob(hunter).expect("hunter despawns");
             horde.pace.frame(&mut self.players);
         }
+        report(&format!("{name}.mobs.wait.longest"), longest, "ticks");
     }
 
     /// The players, standing where they spawned (so before `gather`), each following the chunks around itself, break and
@@ -1389,25 +1427,33 @@ impl Horde {
         println!("{name}.nav.first_route.ticks by hunter: {}", each.join(" "));
     }
 
-    /// What the layout owes, of the hold's `(hunting, stalled, counted)` mob-ticks and ticks.
+    /// What the layout owes, of the hold's `(hunting, waiting, unwanted, counted)` mob-ticks and ticks.
     ///
     /// A reached horde stands where the sim steps it, so a cheap tick is no frozen horde: no
-    /// mob-tick stalled for want of held ground over the span. How many held a target is reported
-    /// (`hunters.active`), not judged; nor are the stalls of a concentrated horde, whose hunters
-    /// range as they hunt and are reported (`mobs.stalled`), though some hunter must hold a target.
+    /// mob-tick waited for its ground over the span, and fewer went unwanted than one hunter has in
+    /// it, since a hunt and its players move, and one at the edge of their reach may be out of it for
+    /// a tick. How many held a target is reported (`hunters.active`), not judged; nor is either count
+    /// of a concentrated horde (`mobs.waiting`, `mobs.unwanted`), though some hunter must hold a
+    /// target.
     /// A spread one stands mostly past the sim's reach, where no mob is stepped, and says so in its
     /// figures, not its checks: it is the told wire's load, and neither where its hunters stand nor
     /// how evenly is judged.
-    fn check_layout(&self, name: &str, (hunting, stalled, counted): (u64, u64, u64), checks: &mut Checks) {
+    fn check_layout(
+        &self,
+        name: &str,
+        (hunting, waiting, unwanted, counted): (u64, u64, u64, u64),
+        checks: &mut Checks,
+    ) {
         let hunters = self.hunters.len() as u64;
         match self.layout {
             Layout::Concentrated => {
                 checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
             }
             Layout::Reached => {
-                checks.check(name, stalled == 0, || {
+                checks.check(name, waiting == 0 && unwanted < counted, || {
                     format!(
-                        "{stalled} of {} mob-ticks stalled, where every hunter was placed on held ground",
+                        "of {} mob-ticks, {waiting} waited for their ground and {unwanted} were not wanted, \
+                         where every hunter was placed where it is stepped",
                         hunters * counted
                     )
                 });
@@ -1475,15 +1521,37 @@ impl Pace {
         Self { sent: vec![0; players], still }
     }
 
+    /// Which way player `n` sets out along its leg.
+    fn way(&self, n: usize) -> u16 {
+        let way = u16::try_from(65536 / self.sent.len()).expect("a turn is shared among a few");
+        way * u16::try_from(n).expect("a few players")
+    }
+
+    /// The two ends of the leg player `n` paces, which it is at `position` on; a player standing
+    /// still has both where it is.
+    #[allow(clippy::cast_precision_loss)] // ticks of a leg
+    fn ends(&self, n: usize, position: &MorkPosition) -> [MorkPosition; 2] {
+        if self.still {
+            return [*position; 2];
+        }
+        let metres_a_tick = super::player_habitus().walk_speed / TICK_HZ as f32;
+        let (leg, along) = (self.sent[n] / PACE_LEG_TICKS, self.sent[n] % PACE_LEG_TICKS);
+        let walked = if leg.is_multiple_of(2) { along } else { PACE_LEG_TICKS - along };
+        let (sin, cos) = (f32::from(self.way(n)) / 65536.0 * std::f32::consts::TAU).sin_cos();
+        [0, PACE_LEG_TICKS].map(|at| {
+            let metres = (at as f32 - walked as f32) * metres_a_tick;
+            position.moved([sin * metres, 0.0, cos * metres]).expect("in the world")
+        })
+    }
+
     /// Player `n` offers its input for the next tick, unless it has done so.
     fn step(&mut self, n: usize, player: &mut ScriptedClient) {
         if self.still {
             player.walk_once_a_tick(MoveInput::default());
             return;
         }
-        let way = u16::try_from(65536 / self.sent.len()).expect("a turn is shared among a few");
         let outward = (self.sent[n] / PACE_LEG_TICKS).is_multiple_of(2);
-        let yaw = (way * u16::try_from(n).expect("a few players")).wrapping_add(if outward { 0 } else { HALF_TURN });
+        let yaw = self.way(n).wrapping_add(if outward { 0 } else { HALF_TURN });
         let input =
             MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false, ..MoveInput::neutral() };
         if player.walk_once_a_tick(input) {
@@ -1612,7 +1680,7 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
         "routes",
     );
     // Of the steps that asked their route which way, those that got none; a mob that waits for its ground asks
-    // nothing and is counted as stalled instead.
+    // nothing and is counted as waiting instead.
     report(&format!("{name}.nav.headings_asked"), after.headings_asked - before.headings_asked, "mob-ticks");
     report(
         &format!("{name}.nav.steered_without_route"),

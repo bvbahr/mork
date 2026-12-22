@@ -15,6 +15,7 @@ use mork_core::world::voxel::RampMode;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{ActorHandle, SearchTally};
+use crate::mobs::MobIdle;
 
 /// The handle of a mob spawned through the desk, where it stands, and the search tally of standing it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +77,7 @@ pub(crate) enum Request {
     SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
     DespawnMob { handle: ActorHandle },
     Occupant { id: u16, incarnation: u8 },
+    MobIdle { handle: ActorHandle },
     Perception { mob: ActorHandle, target: ActorHandle },
 }
 
@@ -104,6 +106,7 @@ pub(crate) enum Reply {
     SpawnMob(Result<SpawnedMob, SpawnMobError>),
     DespawnMob(Result<(), DespawnMobError>),
     Occupant(Option<ActorHandle>),
+    MobIdle(Option<MobIdle>),
     Perception(PerceptionReply),
 }
 
@@ -226,6 +229,14 @@ impl Desk {
         }
     }
 
+    /// How long the mob `handle` names has stood unstepped, as of the sim's next tick.
+    pub(crate) fn mob_idle(&self, handle: ActorHandle) -> Option<MobIdle> {
+        match self.call(Request::MobIdle { handle }) {
+            Reply::MobIdle(idle) => idle,
+            _ => unreachable!("the sim answers a mob's read with a mob's reply"),
+        }
+    }
+
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
         match self.call(Request::Perception { mob, target }) {
@@ -334,6 +345,7 @@ mod tests {
                     Request::SpawnMob { .. } => Reply::SpawnMob(Err(SpawnMobError::NoRoom)),
                     Request::DespawnMob { .. } => Reply::DespawnMob(Err(DespawnMobError::NotFound)),
                     Request::Occupant { .. } => Reply::Occupant(None),
+                    Request::MobIdle { .. } => Reply::MobIdle(None),
                     Request::Perception { .. } => {
                         Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
                     }

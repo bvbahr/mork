@@ -18,7 +18,7 @@ use std::time::Instant;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
 use mork_core::content::{
-    HuntTable, LightContent, LightShape, MAX_PLAYERS, MorkHabitus, MorkHabitusTable, ServerConfig, SpawnKit,
+    HuntTable, LightContent, LightShape, MAX_PLAYERS, MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds, stepping_mode,
@@ -30,19 +30,21 @@ use mork_core::protocol::{
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
-use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::block::MorkBlockId;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
+use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
 use mork_core::world::voxel::{PLAYER_WORK, RampMode, Voxel};
-use mork_core::world::worldgen::{Generator, MorkWorldgen};
+use mork_core::world::worldgen::Generator;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
+use crate::ServerOptions;
 use crate::actors::{
     Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, rejoin_state, spawn_mob_state, spawn_state,
 };
@@ -57,8 +59,8 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, WanderParams, WanderState,
-    WanderStream, steer_towards,
+    LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, NotStepped, PerceptionScratch, Target, Verdicts, WanderParams,
+    WanderState, WanderStream, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -486,6 +488,8 @@ pub(crate) struct Sim {
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
+    /// What a mob's step can read, by the kind's number.
+    step_boxes: [Option<StepBox>; MORK_MAX_ACTOR_KINDS],
     /// The routes of the mobs whose kinds navigate; `None` where no kind does.
     navigation: Option<Routes>,
     /// How the actors rank for the client being told, made afresh for each.
@@ -519,18 +523,22 @@ impl Sim {
     }
 
     pub(crate) fn new(
-        content: &ServerConfig,
-        blocks: &MorkBlockTable,
-        worldgen: MorkWorldgen,
-        spawn_kit: SpawnKit,
+        options: &ServerOptions,
         store: ChunkStore,
         navigation: Option<&Plan>,
         sight_reach_voxels: usize,
     ) -> Self {
+        let ServerOptions { content, blocks, habitus_table: habitus, worldgen, spawn_kit, .. } = options;
+        let (worldgen, spawn_kit) = (*worldgen, *spawn_kit);
         let most = Follows::of(content);
         let input_room = input_room(content);
         let world = &content.world;
         let edited = world.max_edited_chunks as usize;
+        let longest_run = blocks.blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
+        let step_boxes = std::array::from_fn(|kind| {
+            let kind = u8::try_from(kind).expect("a kind's number is a byte");
+            habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
+        });
         Self {
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
@@ -567,6 +575,7 @@ impl Sim {
                 u64::from(content.world.load_ticks),
                 blocks,
             ),
+            step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
@@ -828,12 +837,34 @@ impl Sim {
         }
     }
 
+    /// Whether the mob at `position` is stepped this tick, counted where it is not. It is wanted where
+    /// every chunk its step can read is within the sim's reach of a player, which follows position alone,
+    /// and ready where they are held too; until then it stands, is told and perceives nothing, so that
+    /// nothing moves on ground that is not held.
+    fn ready(&mut self, handle: ActorHandle, kind: u8, position: &MorkPosition, shared: &Shared) -> bool {
+        let read = self.step_boxes[usize::from(kind)].expect("a mob is only spawned of a kind the content has");
+        let (low, high) = read.chunks(position);
+        let not_stepped = if !self.residency.wants(low, high) {
+            Some(NotStepped::Unwanted)
+        } else if !self.residency.holds(low, high) {
+            Some(NotStepped::Waiting)
+        } else {
+            None
+        };
+        let idle = &mut self.mobs.get_mut(handle).expect("mob exists").idle;
+        idle.count(not_stepped);
+        match not_stepped {
+            Some(NotStepped::Unwanted) => shared.stats.mob_unwanted(),
+            Some(NotStepped::Waiting) => shared.stats.mob_waited(idle.waiting_ticks),
+            None => {}
+        }
+        not_stepped.is_none()
+    }
+
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
         let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
         let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
-        let [cx, cy, cz] = state.position.chunk;
-        if !self.residency.holds_around(ChunkPos::new(cx, cy, cz)) {
-            shared.stats.mob_stalled();
+        if !self.ready(handle, kind, &state.position, shared) {
             return;
         }
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
@@ -1045,6 +1076,7 @@ impl Sim {
             }
             Request::DespawnMob { handle } => Reply::DespawnMob(self.despawn_mob(handle)),
             Request::Occupant { id, incarnation } => Reply::Occupant(self.occupant(id, incarnation)),
+            Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
         });
     }
@@ -2026,6 +2058,9 @@ mod restart;
 mod staircase;
 
 #[cfg(test)]
+mod waking;
+
+#[cfg(test)]
 mod tests {
     use std::pin::pin;
     use std::task::{Context, Poll, Waker};
@@ -2061,11 +2096,11 @@ mod tests {
     /// How many ticks the walks below run.
     const WALK_TICKS: u64 = 160;
 
-    /// What the one player's actor was at the end of each tick of a walk, the stats of it, and how
-    /// many loads fell due within the walk, with the chunks built as `building` says: the inputs are
-    /// the same in every walk. The input made at a tick is stamped `stamp(tick, lead)`, `lead` being
-    /// the content's.
-    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats, u64) {
+    /// What the one player's actor and two hunters spawned ahead of it were at the end of each tick
+    /// of a walk, the stats of it, and how many loads fell due within the walk, with the chunks built
+    /// as `building` says: the inputs are the same in every walk. The input made at a tick is stamped
+    /// `stamp(tick, lead)`, `lead` being the content's.
+    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<[ActorState; 3]>, ServerStats, u64) {
         let options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to stall the player for longer than its queue of inputs is deep.
@@ -2078,6 +2113,17 @@ mod tests {
         let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state.expect("room to stand")));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        // Ahead of the player and to its sides, in voxels: spawned before any ground is held, so that
+        // each waits for it, and then walks after a target it remembers a chunk's edge off.
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let hunters = [([12, 20], [8.0, 0.0]), ([-14, 6], [0.0, 8.0])].map(|([x, z], [dx, dz])| {
+            let spawned = sim.spawn_mob(&shared, hunter, players.spawn_x + x, players.spawn_z + z, 180.0);
+            let spawned = spawned.expect("room to stand");
+            let last_seen = spawned.position.moved([dx, 0.0, dz]).expect("in the world");
+            let target = Target { handle: actor, last_seen, ticks_unseen: 0 };
+            sim.mobs.get_mut(spawned.handle).expect("a mob").target = Some(target);
+            spawned.handle
+        });
         let mut states = Vec::new();
         let mut due_loads = 0;
         shared.loads.with_builder(building, test_worldgen(), seed, &shared.options.blocks, |on_load| {
@@ -2096,7 +2142,7 @@ mod tests {
                 }));
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
-                states.push(sim.actors.get(actor).expect("the actor stays").state);
+                states.push([actor, hunters[0], hunters[1]].map(|of| sim.actors.get(of).expect("stays").state));
                 while let Some(job) = shared.jobs.take() {
                     let Job::Load { slot } = job else {
                         unreachable!("the walk wants no chunk of a client");
@@ -2122,7 +2168,16 @@ mod tests {
             early_stats.steps_stalled > 0,
             "the walk waits for its chunks, so it has a stall to be the same through"
         );
-        assert!(early_stats.steps_stalled < WALK_TICKS && early.last() != early.first(), "and then it walks");
+        let player_walked = early.last().expect("ticks")[0] != early[0][0];
+        assert!(early_stats.steps_stalled < WALK_TICKS && player_walked, "and then it walks");
+        assert!(early_stats.mobs_waiting > 0, "a hunter waits for its ground, to be the same through");
+        let crossed =
+            |hunter: usize| early.iter().any(|tick| tick[hunter].position.chunk != early[0][hunter].position.chunk);
+        assert!(crossed(1) || crossed(2), "and one crosses from a chunk to another");
+        assert_eq!(
+            (late_stats.mobs_waiting, late_stats.mobs_unwanted),
+            (early_stats.mobs_waiting, early_stats.mobs_unwanted)
+        );
         assert_eq!(early_due, late_due, "both walks dispatch the same loads");
         assert!(early_due > 0, "the walk dispatches loads that fall due within it");
         // Built on the ticking thread between ticks, none is late, whatever the host.
@@ -2944,7 +2999,7 @@ mod tests {
         let (walk, counted, _) = walked(Building::Promptly, |tick, lead| tick + lead);
         assert!(counted.steps_stalled > 2 * u64::from(test_options(|_| {}).content.players.input_lead_ticks));
         assert_eq!(counted.inputs_refused, 0);
-        assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");
+        assert_ne!(walk.last().expect("ticks")[0], walk[0][0], "and the player walks once its chunks are held");
     }
 
     #[test]
@@ -3228,6 +3283,21 @@ mod tests {
             ActorState { position: pos, grounded: true, ..ActorState::default() }
         }
 
+        /// `standing_at` past the floor `open` lays, with a patch of floor under it: a player left in the
+        /// air falls out of the reach that mobs are stepped in.
+        #[allow(clippy::cast_possible_truncation)] // metres within a few chunks
+        pub(super) fn standing_past_the_floor_at(&mut self, dx: f32, dz: f32) -> ActorState {
+            let voxel = |at: i32, metres: f32| at + (metres / mork_core::world::coords::VOXEL_METRES).round() as i32;
+            let (x, z) = (voxel(self.centre.0, dx), voxel(self.centre.1, dz));
+            for across in -1..=1 {
+                for along in -1..=1 {
+                    let _ =
+                        self.sim.edit(VoxelPos::new(x + across, self.floor_y, z + along), block("stone"), &self.shared);
+                }
+            }
+            self.standing_at(dx, dz)
+        }
+
         pub(super) fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> ActorHandle {
             let kind = self.shared.options.habitus_table.player_kind();
             let handle = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
@@ -3340,7 +3410,7 @@ mod tests {
         let last_seen = target.last_seen;
 
         // Move p0 15 m away (inside 16 m sim_reach so residency stays held, outside 12 m sight).
-        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
         let dist_to_last_seen = |arena: &Arena| {
             let d = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen);
@@ -3459,7 +3529,7 @@ mod tests {
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
 
         // Lose sight for half of give_up, then return into sight: ticks_unseen resets to 0.
-        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
         for _ in 0..give_up / 2 {
             arena.step_tick();
         }
@@ -3468,8 +3538,9 @@ mod tests {
         arena.step_tick();
         assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").ticks_unseen, 0);
 
-        // Lose sight past give_up, then return into sight: reacquired cleanly.
-        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        // Lose sight past give_up, then return into sight: reacquired cleanly. Off to the side, as the
+        // mob walks toward where it last saw the player and would see it again straight past there.
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(0.0, 15.0);
         for _ in 0..give_up {
             arena.step_tick();
         }
@@ -3492,7 +3563,8 @@ mod tests {
         arena.step_tick();
         assert!(chasing(&arena, mob), "a target in sight");
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
-        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        // Off to the side, as the mob would see the player again straight past where it goes.
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(0.0, 15.0);
         for _ in 0..give_up - 1 {
             arena.step_tick();
             assert!(chasing(&arena, mob), "still after where it was last seen");
@@ -3524,7 +3596,7 @@ mod tests {
     }
 
     #[test]
-    fn hunt_stalls_when_residency_does_not_hold_around_mob() {
+    fn a_mob_far_from_every_player_stands_counted_apart_from_those_that_wait() {
         let mut arena = Arena::open();
         let _p0 = arena.add_player(0, 0.0, 0.0);
         arena.settle();
@@ -3535,7 +3607,8 @@ mod tests {
             arena.step_tick();
         }
         let after = arena.stats();
-        assert_eq!(after.mobs_stalled - before.mobs_stalled, 5);
+        assert_eq!(after.mobs_unwanted - before.mobs_unwanted, 5);
+        assert_eq!(after.mobs_waiting - before.mobs_waiting, 0, "not one of those that wait for their ground");
         assert_eq!(after.steps_stalled - before.steps_stalled, 0, "counted apart from players' stalls");
         assert_eq!(arena.sim.actors.get(mob).expect("mob").state.position, initial_pos);
         let diff = after.hunt.since(before.hunt);
@@ -3758,7 +3831,7 @@ mod tests {
                 None,
             ),
         );
-        // Load just enough ticks that holds_around(mob) is true, while columns are still pending (not settled).
+        // Load just enough ticks that the mob's box is held, while columns are still pending (not settled).
         let seed = options.content.world.terrain_seed;
         let mut tick = 0u64;
         let mut saw_unavailable = false;
@@ -4332,7 +4405,8 @@ mod tests {
                 trace.push(actor.state);
             }
             let allocs = thread_allocations() - allocs_before;
-            assert_eq!(arena.stats().mobs_stalled, 0, "residency held across the whole wander disk");
+            let stats = arena.stats();
+            assert_eq!((stats.mobs_waiting, stats.mobs_unwanted), (0, 0), "stepped across the whole wander disk");
             (trace, max_dist, max_speed, walk_ticks, legs_started, pause_runs, allocs)
         };
 

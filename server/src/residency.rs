@@ -303,6 +303,18 @@ fn around(centre: ChunkPos, reach: (i32, i32)) -> impl Iterator<Item = ChunkPos>
     (0..=reach.0.max(reach.1)).flat_map(move |ring| ring_of(centre, reach, ring))
 }
 
+/// Whether `is` holds for every chunk of the world from `low` to `high`, each inclusive.
+fn all_of_world(low: ChunkPos, high: ChunkPos, is: impl Fn(ChunkPos) -> bool) -> bool {
+    (low.y..=high.y).all(|y| {
+        (low.z..=high.z).all(|z| {
+            (low.x..=high.x).all(|x| {
+                let pos = ChunkPos::new(x, y, z);
+                !pos.in_world() || is(pos)
+            })
+        })
+    })
+}
+
 /// The chunk columns that are `ring` columns from `centre` in the square reaching `reach`.
 fn column_ring_of(centre: ColumnPos, reach: i32, ring: i32) -> impl Iterator<Item = ColumnPos> {
     (-reach..=reach).flat_map(move |dz| {
@@ -610,6 +622,18 @@ impl Residency {
         around(centre, (STEP_REACH, STEP_REACH)).all(|pos| !pos.in_world() || self.index.get(pos).is_some())
     }
 
+    /// Whether every chunk of the world from `low` to `high` is within the sim's reach of a player:
+    /// a matter of where the players are and never of what happens to be held, so that ground left
+    /// over from a player who has gone on wants nothing to be done on it (D-JVZKFAZKHJMQBQBJ).
+    pub(crate) fn wants(&self, low: ChunkPos, high: ChunkPos) -> bool {
+        all_of_world(low, high, |pos| self.centres.iter().flatten().any(|&centre| near(centre, pos, self.reach)))
+    }
+
+    /// Whether every chunk of the world from `low` to `high` is held.
+    pub(crate) fn holds(&self, low: ChunkPos, high: ChunkPos) -> bool {
+        all_of_world(low, high, |pos| self.index.get(pos).is_some())
+    }
+
     fn held_chunk(&self, pos: ChunkPos) -> Option<&Blocks> {
         let held = pos.in_world().then(|| self.index.get(pos)).flatten()?;
         Some(&self.places[held as usize].blocks)
@@ -701,6 +725,9 @@ impl Ladders for Residency {
         self.voxel(at).and_then(|voxel| self.table.ladder(voxel.block()))
     }
 }
+
+#[cfg(test)]
+mod step_box;
 
 #[cfg(test)]
 mod tests {

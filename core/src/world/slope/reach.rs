@@ -3,10 +3,11 @@
 //! A cell's slope depends on the blocks within its run's reach, and everything that stands on or looks at
 //! ground reads slopes at the far end of its own reach. So the reads add: a read at the farthest voxel a
 //! consumer may reach needs the slope there, and the slope needs a run's more blocks sideways and
-//! `READS_ABOVE_GROUND` above, none below. They add against the ring a step already holds
-//! (D-4CXQJOFPTWSCCYRH), which is not widened for them, so what a run may be is what an actor kind's own
+//! `READS_ABOVE_GROUND` above, none below. They are counted against the ring a player's step holds
+//! (D-7ZSMOGYIDFXYGOEJ), which is not widened for them, so what a run may be is what an actor kind's own
 //! reads leave of it: they come from its habitus at the server's tick, not from the most any habitus may
-//! state.
+//! state. A mob's step waits for less than the ring, only the box it can read (`StepBox`), which carries
+//! the longest run the content has, so that the slopes under its farthest reads are held too.
 //!
 //! Distances are voxels past the faces of the chunk the actor's feet are in, counted as the number of
 //! voxels a read enters past a face (a read of the voxel just past it is 1), from feet as far into the
@@ -27,9 +28,13 @@
 //! which sight already takes for opaque (`Residency::opaque`): it depends on availability and
 //! binds no cap.
 
+use crate::actors::position::MorkPosition;
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
-use crate::movement::{MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_up, jump_apex_y, step_seconds};
-use crate::world::coords::{EDGE, VOXELS_PER_METRE};
+use crate::movement::{
+    MAX_JUMP_NEIGHBOURHOOD_M, SKIN, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
+};
+use crate::world::ChunkPos;
+use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, VOXELS_PER_METRE};
 
 /// A chunk's edge in voxels.
 const CHUNK: u32 = EDGE as u32;
@@ -87,23 +92,134 @@ fn voxels_entered(metres: f32) -> u32 {
     (metres * VOXELS_PER_METRE as f32).floor() as u32 + 1
 }
 
+/// How far a tick's step and a mob's jump probe take a body's box from where its feet stand, in metres,
+/// the one source of what `consumers` counts and what a `StepBox` holds.
+#[derive(Clone, Copy)]
+struct BodyReads {
+    /// The box to each side, moved by a tick.
+    sideways: f32,
+    /// The box's top after it has lifted over a ledge along each horizontal axis, which one tick walks one
+    /// after the other.
+    lifted: f32,
+    /// `lifted` and then a tick's rise.
+    risen: f32,
+    /// The top of the box a jump probe lifts to its apex, before the ring caps it.
+    probed: f32,
+}
+
+#[allow(clippy::float_arithmetic, reason = "a habitus is in metres and seconds")]
+fn body_reads(habitus: &MorkHabitus, tick_hz: u32) -> BodyReads {
+    let MorkHabitus { step_height, radius, height, .. } = *habitus;
+    let dt = step_seconds(tick_hz);
+    let lifted = height + 2.0 * step_height;
+    let (rise, _) = jump_apex_y(0.0, MAX_JUMP_NEIGHBOURHOOD_M, habitus, dt);
+    BodyReads {
+        sideways: radius + fastest_across(habitus) * dt,
+        lifted,
+        risen: lifted + fastest_up(habitus) * dt,
+        probed: rise + height,
+    }
+}
+
+/// The box around a mob's feet that its step can read, in metres: what its ground has to be held in before
+/// it may be stepped. It takes a body of the kind wherever it stands, moving as fast as its habitus lets it
+/// (`movement::held_to_speeds`), and every way a mob's tick reads the world: the step itself, the jump probe
+/// and, for a kind that climbs, the ladder's. Where the content has a ramp, the blocks the slope under the
+/// farthest voxel is worked out from are in it too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepBox {
+    /// To each side.
+    pub sideways_m: f32,
+    /// Above the feet, apart from a jump probe.
+    pub above_m: f32,
+    /// Above the feet as a jump probe lifts, which never goes past the neighbourhood
+    /// `movement::MAX_JUMP_NEIGHBOURHOOD_M` caps it at.
+    pub probe_m: f32,
+    /// Below the feet.
+    pub below_m: f32,
+    /// What a slope under the farthest voxel reads above it.
+    pub slope_above_m: f32,
+}
+
+#[allow(
+    clippy::float_arithmetic,
+    clippy::cast_precision_loss,
+    reason = "a habitus is in metres and seconds, and the counts are a few voxels"
+)]
+impl StepBox {
+    /// The box of a kind of `habitus` at `tick_hz`, in a content whose longest ramp has `longest_run` cells.
+    #[must_use]
+    pub fn of(habitus: &MorkHabitus, tick_hz: u32, longest_run: u8) -> Self {
+        let dt = step_seconds(tick_hz);
+        let reads = body_reads(habitus, tick_hz);
+        let mut read = Self {
+            sideways_m: reads.sideways,
+            above_m: reads.risen,
+            probe_m: reads.probed,
+            below_m: (fastest_down(habitus) * dt).max(3.0 * SKIN),
+            slope_above_m: 0.0,
+        };
+        if let Some(part) = habitus.climbing() {
+            // The panel a grab looks for lies along a line from the eyes; the run that holds the body lies
+            // within the part's reach of its sides, and is read a tick's climb of rows up and down, and the
+            // row under the feet's.
+            let rows = rows_read(part, dt) as f32;
+            read.sideways_m = read.sideways_m.max(habitus.radius + part.reach).max(habitus.reach);
+            read.above_m = read.above_m.max(habitus.eye_height + habitus.reach).max(rows * VOXEL_METRES);
+            read.below_m = read.below_m.max((rows + 1.0) * VOXEL_METRES).max(habitus.reach - habitus.eye_height);
+        }
+        if longest_run > 0 {
+            read.sideways_m += f32::from(longest_run) * VOXEL_METRES;
+            read.slope_above_m = READS_ABOVE_GROUND as f32 * VOXEL_METRES;
+        }
+        read
+    }
+
+    /// The lowest and the highest corner of the box of feet standing at `offset` within their chunk, in
+    /// metres from that chunk's low corner.
+    #[must_use]
+    pub fn corners(&self, offset: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+        let [x, y, z] = offset;
+        let probed = (y + self.probe_m).min(MAX_JUMP_NEIGHBOURHOOD_M - SKIN);
+        let top = (y + self.above_m).max(probed) + self.slope_above_m;
+        // A skin past the low sides, as a ray that ends on a face there enters the voxel behind it.
+        let side = self.sideways_m + SKIN;
+        ([x - side, y - self.below_m - SKIN, z - side], [x + self.sideways_m, top, z + self.sideways_m])
+    }
+
+    /// The lowest and the highest chunk, each inclusive, the box of a mob standing at `position` lies in.
+    /// The tallest and fastest kinds content lets load read into the second chunk above their own, past the
+    /// ring a player's step holds, so a mob of one waits for that chunk too.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "a few chunks either way of the body's own")]
+    pub fn chunks(&self, position: &MorkPosition) -> (ChunkPos, ChunkPos) {
+        let (low, high) = self.corners(position.offset);
+        let chunk = |corner: [f32; 3]| {
+            let [x, y, z] = std::array::from_fn(|axis| {
+                position.chunk[axis] + (corner[axis] / CHUNK_EDGE_METRES as f32).floor() as i32
+            });
+            ChunkPos::new(x, y, z)
+        };
+        (chunk(low), chunk(high))
+    }
+}
+
 /// Everything that reads slopes at the far end of its own reach and is guaranteed what it reads, as far
 /// as an actor of `habitus` takes each at `tick_hz`.
 #[allow(clippy::float_arithmetic, reason = "a habitus is in metres and seconds")]
 pub fn consumers(habitus: &MorkHabitus, tick_hz: u32) -> [Consumer; 3] {
-    let MorkHabitus { step_height, radius, height, eye_height, reach, .. } = *habitus;
-    let dt = step_seconds(tick_hz);
-    let (across, up) = (fastest_across(habitus), fastest_up(habitus));
-    let sideways = voxels_overlapped(radius + across * dt);
-    let lifted = height + 2.0 * step_height;
-
-    let (rise, _) = jump_apex_y(0.0, MAX_JUMP_NEIGHBOURHOOD_M, habitus, dt);
+    let MorkHabitus { eye_height, reach, .. } = *habitus;
+    let reads = body_reads(habitus, tick_hz);
+    let sideways = voxels_overlapped(reads.sideways);
     let neighbourhood_top = voxels_overlapped(MAX_JUMP_NEIGHBOURHOOD_M) - CHUNK;
-    let probed = voxels_overlapped(rise + height).min(neighbourhood_top);
+    let probed = voxels_overlapped(reads.probed).min(neighbourhood_top);
 
     [
-        Consumer { name: "movement", reads: Beyond { sideways, above: voxels_overlapped(lifted + up * dt) } },
-        Consumer { name: "jump probes", reads: Beyond { sideways, above: probed.max(voxels_overlapped(lifted)) } },
+        Consumer { name: "movement", reads: Beyond { sideways, above: voxels_overlapped(reads.risen) } },
+        Consumer {
+            name: "jump probes",
+            reads: Beyond { sideways, above: probed.max(voxels_overlapped(reads.lifted)) },
+        },
         Consumer {
             name: "aim",
             reads: Beyond { sideways: voxels_entered(reach), above: voxels_entered(eye_height + reach) },
