@@ -270,11 +270,6 @@ impl<'a> JobGround<'a> {
     pub fn new(centre: ChunkPos, slots: [Option<&'a [u8]>; NEIGHBOURS]) -> Self {
         Self { centre, slots }
     }
-
-    /// The slots held, each with its number (`light::neighbour`).
-    pub fn held(&self) -> impl Iterator<Item = (usize, &'a [u8])> {
-        self.slots.into_iter().enumerate().filter_map(|(n, slot)| Some((n, slot?)))
-    }
 }
 
 impl Ground for JobGround<'_> {

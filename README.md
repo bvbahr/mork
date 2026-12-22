@@ -47,8 +47,8 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   morning with 48 zombies standing 3 to 11 m about the spawn, which is moved to open ground of the base terrain, so
   that the whole horde is within the server's reach of the first player to join, and hunts whoever it sees. Players
   near the spawn are told the whole horde once their ground has settled, past the 31 others a client was once told,
-  and each zombie is drawn: run the client with `--content "$O/content/demo-horde"`, as the base set's client draws
-  only 15 others. The demo servers run it twice, a clean one on port 7777 and an impaired one on 7778 at the owner's
+  and each zombie is drawn, by the base set's client too, which draws up to 256 of a server's actors, its own among
+  them. The demo servers run it twice, a clean one on port 7777 and an impaired one on 7778 at the owner's
   link (below), which a client joins with the same numbers. The horde is placed only when the server makes a new
   world; a reused `--data` folder brings back the mobs it saved, not the horde anew, so this demo starts each server on
   a fresh one. The `horde-lead-trial` set is the same horde with a client that stamps its inputs up to four ticks further

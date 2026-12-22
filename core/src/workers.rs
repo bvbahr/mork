@@ -435,12 +435,15 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
     // its completion.
     let tops = job.columns.map(|column| unsafe { side.tops(column) });
     scratch.volume.begin(job.pos, tops);
-    // SAFETY: as above.
-    let ground = unsafe { side.mesh_ground(&job) };
-    for (n, slot) in ground.held() {
-        scratch.volume.lay(n, chunk::blocks(slot), table);
+    // Over the job's own sources, not the slots of its `JobGround`: that form made a whole job about a fifth
+    // slower, and `mesh_job::bench`, which lays with a loop of its own, does not show it.
+    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+        // SAFETY: as above.
+        scratch.volume.lay(n, chunk::blocks(unsafe { side.payload(source) }), table);
     }
     scratch.quads.clear();
+    // SAFETY: as above.
+    let ground = unsafe { side.mesh_ground(&job) };
     // Coarse meshes keep plain steps.
     let cap = if job.level == 0 { job.ramp_cap } else { 0 };
     scratch.slopes.derive(&scratch.volume, &ground, table, cap);

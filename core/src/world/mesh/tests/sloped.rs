@@ -616,30 +616,32 @@ fn a_corner_is_one_height_from_every_job() {
     }
 }
 
+/// `broken(16)`'s blocks with marks that differ by `age`: an edit of marks alone.
+fn marked(age: i32) -> impl Fn(VoxelPos) -> Voxel {
+    let ground = broken(16);
+    move |at| {
+        let voxel = ground(at);
+        let mode = match hashed(at.x + 57 * age, at.z + 31 * at.y) % 6 {
+            0 => RampMode::Off,
+            1 => RampMode::On(2),
+            2 => RampMode::On(9),
+            _ => RampMode::Default,
+        };
+        if voxel.block() == STONE { Voxel::new(STONE, mode).expect("a mode") } else { voxel }
+    }
+}
+
+/// Which of eight meshes are the newer ones: halves along each axis, and every other one.
+const NEWER: [fn([i32; 3]) -> i32; 4] = [|c| c[0], |c| c[1], |c| c[2], |c| (c[0] + c[1] + c[2]) % 2];
+
 #[test]
 fn meshes_of_two_ages_leave_no_hole() {
     // The same blocks, marked over since: nothing is added or taken, so flat ground would show no
     // hole whichever meshes were old.
-    let ground = broken(16);
-    let marked = |age: u32| {
-        let ground = &ground;
-        move |at: VoxelPos| {
-            let voxel = ground(at);
-            let mode = match hashed(at.x + 57 * age as i32, at.z + 31 * at.y) % 6 {
-                0 => RampMode::Off,
-                1 => RampMode::On(2),
-                2 => RampMode::On(9),
-                _ => RampMode::Default,
-            };
-            if voxel.block() == STONE { Voxel::new(STONE, mode).expect("a mode") } else { voxel }
-        }
-    };
     let mut ages = [Scene::new(marked(1)), Scene::new(marked(2))];
-    // Which of the eight meshes are the newer ones: halves along each axis, and every other one.
-    let newer: [fn([i32; 3]) -> i32; 4] = [|c| c[0], |c| c[1], |c| c[2], |c| (c[0] + c[1] + c[2]) % 2];
     let [mut crossing, mut ends] = [0; 2];
     for run in [5, MAX_RUN] {
-        for (split, newer) in newer.into_iter().enumerate() {
+        for (split, newer) in NEWER.into_iter().enumerate() {
             for flip in 0..2 {
                 let meshes: Vec<Made> = eight([0; 3])
                     .map(|chunk| {
@@ -719,6 +721,35 @@ fn a_slope_meets_a_chunk_of_any_level() {
             }
         }
     }
+}
+
+#[test]
+fn an_edited_slope_meets_a_chunk_of_any_level() {
+    // As `meshes_of_two_ages_leave_no_hole`, with one of the eight coarse: the fine ones beside it are of
+    // either age, as an edit's meshes arrive one by one while the level changes.
+    let mut ages = [Scene::new(marked(1)), Scene::new(marked(2))];
+    let mut differ = 0;
+    for level in 1..=COARSE_LEVELS {
+        for coarse in 0..8 {
+            for (split, newer) in NEWER.into_iter().enumerate() {
+                let meshes: Vec<Made> = eight([0; 3])
+                    .enumerate()
+                    .map(|(n, chunk)| {
+                        let level = if n == coarse { level } else { 0 };
+                        let age = usize::from(newer(chunk) != 0);
+                        Made { chunk, level, quads: ages[age].mesh(chunk, 5, level, None) }
+                    })
+                    .collect();
+                differ += meshes
+                    .iter()
+                    .filter(|made| made.level == 0 && made.quads != ages[0].mesh(made.chunk, 5, 0, None))
+                    .count();
+                // The marks alone differ, so either scene says what is solid.
+                assert_closed(&Drawn::new(&ages[0], &meshes), &format!("level {level} coarse {coarse} split {split}"));
+            }
+        }
+    }
+    assert!(differ > 50, "only {differ} fine meshes changed with the edit");
 }
 
 #[test]
