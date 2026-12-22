@@ -1451,6 +1451,145 @@ impl Hearing {
     }
 }
 
+/// THROWAWAY: players of a site.
+pub const SITE_PLAYERS: usize = 2;
+
+impl Crowd<'_> {
+    /// The players pace, jumping, for `ticks`.
+    pub fn drive(&mut self, ticks: u64) {
+        let mut pace = Pace::new(self.players.len(), false);
+        let before = self.server.stats();
+        for_ticks(self.server, ticks, &mut self.players, |n, player| pace.step(n, player));
+        let after = self.server.stats();
+        report("drive.hunting", per(after.mobs_hunting - before.mobs_hunting, after.ticks - before.ticks), "hunters");
+        report("drive.stalled", per(after.mobs_stalled - before.mobs_stalled, after.ticks - before.ticks), "mobs");
+    }
+
+    /// The midpoints of the pairs of players.
+    pub fn sites(&mut self) -> Vec<MorkPosition> {
+        let mut stood: Vec<[i32; 3]> = self.players.iter_mut().map(|player| player.player().position.voxel()).collect();
+        stood.sort_unstable();
+        println!("players stand at {stood:?}");
+        stood
+            .chunks(SITE_PLAYERS)
+            .map(|pair| {
+                let [a, b] = [pair[0], pair[1]];
+                MorkPosition::of_voxel_centre([i32::midpoint(a[0], b[0]), a[1], i32::midpoint(a[2], b[2])])
+            })
+            .collect()
+    }
+
+    /// Stands every player's view about itself.
+    pub fn look_about(&mut self) {
+        let (_, _, view_distance) = self.view;
+        for player in &mut self.players {
+            let [x, y, z] = player.player().position.chunk;
+            player.look_from(ChunkPos::new(x, y, z), view_distance);
+        }
+        all_drawn(&mut self.players, "the chunks around each player");
+        self.settle();
+    }
+
+    /// `each` mobs from 3 to 11 m of each of the sites, spawned as fast as the desk takes them while the players stand.
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn raise_sites(&mut self, each: usize) -> Vec<ActorHandle> {
+        let mut raised = Vec::new();
+        for centre in self.sites() {
+            let [cx, _, cz] = centre.voxel();
+            let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;
+            let (places, wanted) = (each * HORDE_PLACES_PER_HUNTER, raised.len() + each);
+            let (mut unfit, mut no_place, mut held) = (0, 0, 0);
+            for n in 0..places {
+                if raised.len() == wanted {
+                    break;
+                }
+                let [dx, dz] = horde_place(n * HORDE_STRIDE % places, places);
+                let heading = (-dx).atan2(-dz).to_degrees().rem_euclid(360.0);
+                match self.server.spawn_mob(super::hunting_kind(), cx + voxel(dx), cz + voxel(dz), heading) {
+                    Ok(spawned) => {
+                        if centre.to(&spawned.position)[1].abs() > 10.0 {
+                            unfit += 1;
+                            self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
+                        } else {
+                            raised.push(spawned.handle);
+                        }
+                    }
+                    Err(SpawnMobError::NoPlace(_)) => no_place += 1,
+                    Err(SpawnMobError::Held) => held += 1,
+                    Err(refused) => panic!("a hunter was refused: {refused:?}"),
+                }
+                for player in &mut self.players {
+                    player.walk_once_a_tick(MoveInput::default());
+                }
+            }
+            let found = each - (wanted - raised.len());
+            println!(
+                "site {:?}: {found} of {each} raised, {unfit} unfit, {no_place} no place, {held} held",
+                centre.voxel()
+            );
+        }
+        raised
+    }
+
+    pub fn clear(&mut self, raised: Vec<ActorHandle>) {
+        for mob in raised {
+            self.server.despawn_mob(mob).expect("a mob despawns");
+            for player in &mut self.players {
+                player.walk_once_a_tick(MoveInput::default());
+            }
+        }
+    }
+}
+
+/// THROWAWAY: a server whose seats are pairs, 200 m apart, with room for `mobs`.
+pub fn start_sites_server(mobs: usize) -> Server {
+    super::start_server_with(TICK_HZ, None, |mut content| {
+        content.players.spawn_spacing_voxels = 400;
+        let room = content.capacity.players + u32::try_from(mobs + HORDE_HEADROOM).expect("a few mobs");
+        content.capacity.actors = content.capacity.actors.max(room);
+        super::laying_desk(content)
+    })
+}
+
+/// THROWAWAY: the ticks' rows since `route_price::keep`, a row a tick in `MORK_PROFILE_DIR`.
+pub fn keep_rows(phase: &str) {
+    use mork_server::route_price::{PARTS, take};
+    use std::fmt::Write as _;
+
+    let rows = take();
+    let mut text = String::from(
+        "tick\tcpu\tspin_before\tspin_after\tbuilds_cpu\tunits\tgraph_units\tsought\tbudget\thunters\trouted\twanted",
+    );
+    for part in PARTS {
+        let _ = write!(text, "\t{part}\t{part}_times\t{part}_longest");
+    }
+    for row in &rows {
+        let _ = write!(
+            text,
+            "\n{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            row.tick,
+            row.cpu,
+            row.spin_before,
+            row.spin_after,
+            row.builds_cpu,
+            row.units,
+            row.graph_units,
+            row.sought,
+            row.budget,
+            row.hunters,
+            row.routed,
+            row.wanted,
+        );
+        for part in 0..PARTS.len() {
+            let _ = write!(text, "\t{}\t{}\t{}", row.spent[part], row.times[part], row.longest[part]);
+        }
+    }
+    text.push('\n');
+    let folder = std::env::var_os("MORK_PROFILE_DIR").expect("world.sh gives the rows a folder");
+    std::fs::write(std::path::Path::new(&folder).join(format!("{phase}.tsv")), text).expect("the rows are written");
+    println!("{phase}: {} rows", rows.len());
+}
+
 /// Ticks of a leg the players pace before they turn back.
 const PACE_LEG_TICKS: u64 = 30;
 /// A half turn of the yaw's `u16`.

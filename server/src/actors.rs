@@ -325,8 +325,11 @@ pub(crate) fn spawn_state(
     table: &MorkBlockTable,
 ) -> Option<ActorState> {
     let seat = i32::try_from(seat).expect("content bounds the seats");
-    let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
-    let search = search_columns(players.spawn_spacing_voxels, habitus);
+    // THROWAWAY: a wide spacing is between sites of two players each.
+    let spacing = players.spawn_spacing_voxels;
+    let x = players.spawn_x + if spacing >= 100 { seat / 2 * spacing + seat % 2 * 6 } else { seat * spacing };
+    let z = players.spawn_z;
+    let search = search_columns(if spacing >= 100 { 6 } else { spacing }, habitus);
     spawn_state_at(x, z, search, Ground::Seed, habitus, world, table).0
 }
 

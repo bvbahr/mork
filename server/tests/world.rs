@@ -1142,6 +1142,68 @@ mod scenario {
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
+    /// THROWAWAY: what the design's route budgets cost a tick, each pair on servers of its own, so that no field one
+    /// built serves the next; and the longest parts, in phases of their own, as a clock round each costs what it times.
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn route_budgets() {
+        use mork_server::route_price::{PAIRS, ask_choice, clock_cost, keep, take_pair};
+
+        println!("a clock read costs {} ns", clock_cost());
+        ask_choice();
+        let span: u64 = std::env::var("MORK_ATTR_TICKS").ok().and_then(|ticks| ticks.parse().ok()).unwrap_or(1000);
+        let priced = |server: &Server, name: &str, clocks: bool, run: &mut dyn FnMut()| {
+            keep(clocks);
+            measured(server, name, run);
+            world::keep_rows(name);
+        };
+        for (at, (unit, budget)) in PAIRS.into_iter().enumerate() {
+            take_pair(at);
+            let pair = format!("{unit}-{budget}");
+            let clocked = unit == 16 && matches!(budget, 4_000 | 12_000);
+
+            // The players drift as they pace, so that they do not gather twice.
+            for (name, count, layout, clocks) in [
+                ("r128", world::R128_MOBS, world::Layout::Reached, false),
+                ("hunt128", 128, world::Layout::Concentrated, false),
+                ("hunt128.clocks", 128, world::Layout::Concentrated, true),
+            ] {
+                if clocks && !clocked {
+                    continue;
+                }
+                let server = world::start_world_server_for(128, STAGE_TICKS);
+                let mut crowd = Crowd::start(&server, world::CROWD);
+                crowd.seat();
+                crowd.gather();
+                crowd.empty_hands();
+                let horde = crowd.raise_horde(count, layout);
+                priced(&server, &format!("{name}.{pair}"), clocks, &mut || crowd.drive(span));
+                crowd.disperse_horde(horde);
+                crowd.leave();
+                drop(crowd);
+                server.stop();
+            }
+
+            let server = world::start_sites_server(504);
+            let mut crowd = Crowd::start(&server, world::CROWD);
+            crowd.seat();
+            crowd.empty_hands();
+            crowd.look_about();
+            let raised = crowd.raise_sites(64);
+            priced(&server, &format!("p256.{pair}"), false, &mut || crowd.drive(span));
+            crowd.clear(raised);
+            if clocked {
+                let raised = crowd.raise_sites(126);
+                priced(&server, &format!("504close.{pair}.clocks"), true, &mut || crowd.drive(span));
+                crowd.clear(raised);
+            }
+            crowd.leave();
+            drop(crowd);
+            server.stop();
+        }
+        println!("route budgets: done");
+    }
+
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
     fn world() {

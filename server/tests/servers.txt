@@ -55,6 +55,7 @@ scenarios::cache::a_fetching_client_holds_a_connection_but_no_seat_and_a_strange
 scenarios::handshake::a_full_server_takes_back_a_player_whose_link_died_declines_a_stranger_at_its_hello_and_gives_a_freed_seat_again a full server of two seats and one join in flight, which no shared world is, where the refusal past the connection places, a stranger's decline at its hello and a dead link's takeover each need every place taken
 mork_server::sim::restart::periodic_publication_and_blocked_exit the parent must survive killing its server at writer barriers; only the library test build can hold publication and expire the supervisor without shipping fault controls
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
+world::scenario::route_budgets THROWAWAY (U-QQ76ELLU6Y3NYRXD), a measurement never merged
 world::crowd the shared world itself (support/world.rs), its crowd
 world::viewer the shared world itself (support/world.rs), its viewer, a test of its own as one client at the full view distance, since eight of them in one process starve the server (L-2F3F3OPZ7SQ2PKS6)
 world::widen::windows slice/widen's measurement: two players on rtt-100 among 48 zombies, on a server with a link and a told count of its own, which no shared world is; ignored, run by name through scripts/world.sh

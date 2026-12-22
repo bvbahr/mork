@@ -161,6 +161,16 @@ struct Since {
     /// Its last heading as it was last stepped, and the reason it does not hunt now.
     had_heading: bool,
     why: usize,
+    /// Whether its ground was not held as it was last to be stepped, and its target as it last held one.
+    stalled: bool,
+    target: Option<crate::mobs::Target>,
+    /// The ticks of those headed that it stood in the goal of what it went by, that this was not its own goal, and
+    /// that it came less than a centimetre a tick.
+    arrived: u32,
+    to_old: u32,
+    waits: u32,
+    still: u32,
+    was: MorkPosition,
 }
 
 impl Kept {
@@ -642,6 +652,28 @@ fn hunt(seed: u64) -> Result<World, String> {
                 }
             }
             let since = &mut since[n];
+            if stepped == since.stalled {
+                since.stalled = !stepped;
+                if asked("P_STALL").is_some() {
+                    let nearest = players
+                        .iter()
+                        .map(|&player| arena.sim.actors.get(player).expect("player").state.position)
+                        .min_by(|a, b| {
+                            let far =
+                                |to: &MorkPosition| before.to(to).iter().map(|metres| metres * metres).sum::<f32>();
+                            far(a).total_cmp(&far(b))
+                        })
+                        .expect("a player");
+                    let away: [i32; 3] = std::array::from_fn(|axis| before.chunk[axis] - nearest.chunk[axis]);
+                    println!(
+                        "stall seed={seed} tick={tick} mob={} {} headed={} chunks_away={away:?} metres={:?}",
+                        hunter.id,
+                        if stepped { "moves" } else { "stops" },
+                        since.had_heading,
+                        nearest.to(&before).map(|metres| metres.round()),
+                    );
+                }
+            }
             match target {
                 _ if !stepped => {
                     since.why = usize::from(!since.had_heading);
@@ -654,8 +686,36 @@ fn hunt(seed: u64) -> Result<World, String> {
                     since.ticks += 1;
                     since.headed += u32::from(headed);
                     since.had_heading = headed;
+                    since.target = Some(target);
+                    let (arrived, to_old, waits) = routes.went(usize::from(hunter.id));
+                    since.arrived += u32::from(arrived);
+                    since.waits += u32::from(headed && waits);
+                    since.to_old += u32::from(to_old);
+                    since.still += u32::from(headed && since.was.to(&before).iter().all(|metres| metres.abs() < 0.01));
+                    since.was = before;
                 }
                 None => {
+                    if let Some(target) = since.target.filter(|_| since.held && asked("P_STALL").is_some()) {
+                        let flat = |[x, _, z]: [f32; 3]| x.hypot(z);
+                        let sensed = before.to(&target.last_seen);
+                        let player =
+                            arena.sim.actors.get(target.handle).map(|player| before.to(&player.state.position));
+                        println!(
+                            "gave_up seed={seed} tick={tick} mob={} of={} headed={} arrived={} to_old={} waits={} still={} came={:.1} left={:.1} left_up={:.1} player={:.1} player_up={:.1}",
+                            hunter.id,
+                            since.ticks,
+                            since.headed,
+                            since.arrived,
+                            since.to_old,
+                            since.waits,
+                            since.still,
+                            flat(since.from.to(&before)),
+                            flat(sensed),
+                            sensed[1],
+                            player.map_or(f32::NAN, flat),
+                            player.map_or(f32::NAN, |player| player[1]),
+                        );
+                    }
                     if since.held {
                         let [x, _, z] = since.from.to(&before);
                         kept.given_up.push((since.headed, f64::from(x.hypot(z))));
@@ -743,9 +803,8 @@ fn hunt(seed: u64) -> Result<World, String> {
         kept.idle_ticks += trace.idle_ticks;
         kept.idle_units += trace.idle_units;
         // A mark on a slot nobody followed at the next count was on no followed slot.
-        kept.marks.extend(
-            trace.marks.iter().filter(|mark| mark.end != Unmarked::Unfollowed || mark.ended - mark.since > 1),
-        );
+        kept.marks
+            .extend(trace.marks.iter().filter(|mark| mark.end != Unmarked::Unfollowed || mark.ended - mark.since > 1));
         kept.marked_ticks += trace.marked_ticks;
         kept.followed_ticks += trace.followed_ticks;
         kept.misses.extend(&trace.misses);
@@ -839,7 +898,8 @@ fn print_kept(worlds: &[World]) {
         on_a_route.len(),
         on_a_route.iter().sum::<f64>() / on_a_route.len().max(1) as f64,
     );
-    for (at, name) in ["idle_not_held_headed", "idle_not_held", "idle_gave_up_routed", "idle_gave_up"].iter().enumerate()
+    for (at, name) in
+        ["idle_not_held_headed", "idle_not_held", "idle_gave_up_routed", "idle_gave_up"].iter().enumerate()
     {
         for world in worlds {
             println!("each {name} seed={} {:.4}", world.seed, world.kept.idle_for[at] as f64 / HUNTERS as f64);
@@ -889,7 +949,10 @@ fn print_kept(worlds: &[World]) {
     for (at, why) in LOST.iter().enumerate() {
         print!(" {why} {:.3}", sum(&|kept| kept.lost[at]) as f64 / headings);
     }
-    println!("; for an unbuilt column where one past it had a way {:.5}", sum(&|kept| kept.past_unbuilt) as f64 / headings);
+    println!(
+        "; for an unbuilt column where one past it had a way {:.5}",
+        sum(&|kept| kept.past_unbuilt) as f64 / headings
+    );
     let builds: Vec<&Built> = kept.iter().flat_map(|kept| kept.builds.iter()).collect();
     let all = |of: &dyn Fn(&Built) -> u64| builds.iter().map(|&built| of(built)).sum::<u64>();
     let mend = sum(&|kept| kept.mend_units);
@@ -1105,8 +1168,7 @@ fn print_kept(worlds: &[World]) {
         builds.len(),
     );
     if asked("P_LOST").is_some() {
-        let mut waits: Vec<f64> =
-            kept.iter().flat_map(|kept| kept.waits.iter().map(|&ticks| ticks as f64)).collect();
+        let mut waits: Vec<f64> = kept.iter().flat_map(|kept| kept.waits.iter().map(|&ticks| ticks as f64)).collect();
         waits.sort_by(f64::total_cmp);
         if !waits.is_empty() {
             println!(
@@ -1120,8 +1182,7 @@ fn print_kept(worlds: &[World]) {
                 kept.iter().map(|kept| kept.let_down.len()).sum::<usize>(),
             );
         }
-        let (cells, toward) =
-            kept.iter().fold((0, 0), |sum, kept| (sum.0 + kept.settled.0, sum.1 + kept.settled.1));
+        let (cells, toward) = kept.iter().fold((0, 0), |sum, kept| (sum.0 + kept.settled.0, sum.1 + kept.settled.1));
         println!("kept toward: {toward} of {cells} cells settled, {:.3}", toward as f64 / cells as f64);
         let followers = kept.iter().map(|kept| kept.stopped_followers).sum::<usize>();
         let detours: Vec<_> = kept.iter().flat_map(|kept| kept.detours.iter()).collect();
@@ -1198,19 +1259,24 @@ fn first_worlds(count: usize, threads: usize) -> Vec<World> {
     worlds
 }
 
-/// The worlds an earlier run took, on its places.
-fn same_worlds(earlier: &[Earlier], threads: usize) -> Vec<World> {
+/// The worlds an earlier run took, on its places. Prototype: one that breaks the layout is named and left out.
+fn same_worlds(earlier: Vec<Earlier>, threads: usize) -> (Vec<Earlier>, Vec<World>) {
     let seeds: Vec<u64> = earlier.iter().map(|world| world.seed).collect();
     earlier
-        .iter()
+        .into_iter()
         .zip(hunts(&seeds, threads))
-        .map(|(before, world)| {
-            let world = world.unwrap_or_else(|why| panic!("seed {}: {why}", before.seed));
-            println!("{}", world.line());
-            assert_eq!(world.places, before.places, "seed {}: the hunters' places differ", before.seed);
-            world
+        .filter_map(|(before, world)| match world {
+            Ok(world) => {
+                println!("{}", world.line());
+                assert_eq!(world.places, before.places, "seed {}: the hunters' places differ", before.seed);
+                Some((before, world))
+            }
+            Err(why) => {
+                println!("left out seed={} {why}", before.seed);
+                None
+            }
         })
-        .collect()
+        .unzip()
 }
 
 /// The value below or at which `share` of the sorted values lie, by the nearest rank.
@@ -1286,7 +1352,7 @@ fn how_well_hunters_are_served() {
         let lines = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{path}: {why}"));
         let earlier = earlier_of(&lines);
         assert!(earlier.len() > 1, "{path} has the lines of two worlds or more");
-        let worlds = same_worlds(&earlier, threads);
+        let (earlier, worlds) = same_worlds(earlier, threads);
         print_totals(&worlds);
         print_kept(&worlds);
         print_comparison(&earlier, &worlds);

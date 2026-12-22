@@ -46,7 +46,7 @@ pub use desk::{DespawnMobError, PerceptionReply, PerceptionState, SpawnMobError,
 pub use mobs::LAST_SEEN_ARRIVAL_M;
 /// Throwaway: the prototype's numbers and its rows, for `scenario::route_budgets`.
 pub mod route_price {
-    pub use crate::nav::price::{PARTS, Row, clock_cost, keep, take};
+    pub use crate::nav::price::{PARTS, Row, ask_choice, clock_cost, keep, take};
     pub use crate::nav::proto::{PAIRS, take_pair};
 }
 pub use server::{Server, ServerOptions, block_bytes};

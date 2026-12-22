@@ -34,9 +34,9 @@ pub(crate) use graph::GRAPH_UNIT;
 pub(crate) use graph::Places;
 #[cfg(test)]
 pub(crate) use graph::{Cell, GraphPool};
+pub(crate) use routes::{Heading, Held, Plan, Routes, Want};
 #[cfg(test)]
 pub(crate) use routes::{Why, edit_region, why_not};
-pub(crate) use routes::{Heading, Held, Plan, Routes, Want};
 pub(crate) use sizing::SizingError;
 #[cfg(test)]
 use sizing::{NavLimits, NavSizing};

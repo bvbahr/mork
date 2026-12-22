@@ -58,6 +58,9 @@ pub(crate) enum Order {
     Routeless,
     /// The one whose pursuers without a route have together gone longest without.
     Waited,
+    /// The one whose pursuers have together gone longest since they last had a route to it, one with a route to an
+    /// older place counted past `past` ticks.
+    Behind { past: u32 },
     /// The one of the pursuer that has gone longest without a route, the most of them on a tie.
     Oldest,
 }
@@ -101,7 +104,7 @@ const fn design((graph_unit, budget): (u32, u32)) -> Switches {
         fields: None,
         asked: false,
         early: true,
-        order: Order::Waited,
+        order: Order::Behind { past: 0 },
         carry: false,
         toward: true,
         regions: false,
@@ -142,6 +145,8 @@ static ASKED: LazyLock<Switches> = LazyLock::new(|| Switches {
         Some("routeless") => Order::Routeless,
         Some("waited") => Order::Waited,
         Some("oldest") => Order::Oldest,
+        Some("behind") => Order::Behind { past: 0 },
+        Some("behind75") => Order::Behind { past: 75 },
         Some(other) => panic!("no order {other}"),
     },
 });

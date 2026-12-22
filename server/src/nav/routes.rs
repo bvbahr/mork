@@ -193,6 +193,8 @@ struct Run {
     dirty: bool,
     /// Prototype: for a slot marked so long that it goes on for all its followers, whoever waits.
     owed: bool,
+    /// Prototype: the tick it was chosen at.
+    started: u64,
 }
 
 /// A goal that pursuers wait for a build of, and since when.
@@ -290,6 +292,8 @@ struct Pursuer {
     found: bool,
     /// Prototype: the ticks it has held a goal and no route, since it last had one.
     without: u32,
+    /// Prototype: the ticks it has held a goal and no route to it, since it last had one.
+    behind: u32,
     /// Prototype: the goal whose whole field did not reach it when the last build was chosen.
     sealed: Option<CellRef>,
     /// What the hunts' floor reads, which the server keeps nothing of: the ticks its heading was asked and gave a
@@ -298,6 +302,11 @@ struct Pursuer {
     asked_at: u64,
     #[cfg(test)]
     headed_at: u64,
+    /// The tick it last stood in the goal of what it went by, and the tick that was last another than its own.
+    #[cfg(test)]
+    arrived_at: u64,
+    #[cfg(test)]
+    to_old_at: u64,
     #[cfg(test)]
     placed: Option<(u64, u8)>,
 }
@@ -317,11 +326,16 @@ const IDLE: Pursuer = Pursuer {
     at: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
     found: false,
     without: 0,
+    behind: 0,
     sealed: None,
     #[cfg(test)]
     asked_at: 0,
     #[cfg(test)]
     headed_at: 0,
+    #[cfg(test)]
+    arrived_at: 0,
+    #[cfg(test)]
+    to_old_at: 0,
     #[cfg(test)]
     placed: None,
 };
@@ -507,15 +521,17 @@ impl Routes {
                     field_box: limits.field_box,
                     farthest: None,
                     trace: Trace::default(),
-                    regions: SWITCHES.regions.then(|| {
-                        Box::new(Regions {
-                            graphs: GraphPool::new(body, limits.places),
-                            whole: Vec::new(),
-                        })
-                    }),
+                    regions: SWITCHES
+                        .regions
+                        .then(|| Box::new(Regions { graphs: GraphPool::new(body, limits.places), whole: Vec::new() })),
                 }
             })
             .collect();
+        if super::price::choice_asked() {
+            for (hunters, goals) in [(128, 8), (128, 46), (504, 16), (504, 46)] {
+                price_choice(plan, hunters, goals);
+            }
+        }
         Self {
             pools,
             class_of_kind: plan.class_of_kind,
@@ -860,8 +876,22 @@ impl Routes {
             if heading != Heading::Lost {
                 pursuer.headed_at = self.now;
             }
+            if heading == Heading::Arrived {
+                pursuer.arrived_at = self.now;
+            }
         }
         heading
+    }
+
+    /// Whether mob `id` stood in the goal of what it went by this tick, whether that was not its own goal, and
+    /// whether its own waits for a build to start.
+    #[cfg(test)]
+    pub(crate) fn went(&self, id: usize) -> (bool, bool, bool) {
+        let pursuer = &self.pursuers[id];
+        let pool = &self.pools[usize::from(pursuer.class)];
+        let waits =
+            pursuer.goal.is_some_and(|goal| pool.wanted[..pool.wanted_len].iter().any(|entry| entry.goal == goal));
+        (pursuer.arrived_at == self.now, pursuer.to_old_at == self.now, waits)
     }
 
     /// Whether mob `id` asked for a heading this tick, and whether it was given one (`Arrived` is one).
@@ -1027,6 +1057,10 @@ impl Routes {
         if bound {
             self.pursuers[id].bound_at = Some(self.now);
         }
+        #[cfg(test)]
+        if self.pursuers[id].goal != Some(goal) {
+            self.pursuers[id].to_old_at = self.now;
+        }
         let pursuer = &self.pursuers[id];
         let trace = &mut self.pools[usize::from(pursuer.class)].trace;
         if pursuer.goal == Some(goal) {
@@ -1085,12 +1119,7 @@ fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, 
 }
 
 /// Prototype: the cell a lookup that passes over unbuilt columns gives, to count what the strict one costs.
-fn stands_past<W: Held>(
-    graphs: &GraphPool,
-    area: FieldBox,
-    position: &MorkPosition,
-    world: &W,
-) -> Option<Standing> {
+fn stands_past<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, world: &W) -> Option<Standing> {
     look_up(graphs, position, world, |chunk| area.index(chunk).is_some(), &mut false)
 }
 
@@ -1210,12 +1239,7 @@ fn goal_cell<W: Held>(class: &BodyClass, place: &MorkPosition, world: &W) -> Opt
 }
 
 /// The same within `area`, where there is one.
-fn ground_cell<W: Held>(
-    class: &BodyClass,
-    area: Option<FieldBox>,
-    place: &MorkPosition,
-    world: &W,
-) -> Option<CellRef> {
+fn ground_cell<W: Held>(class: &BodyClass, area: Option<FieldBox>, place: &MorkPosition, world: &W) -> Option<CellRef> {
     let mut found = [Cell::default(); MOST_LEVELS];
     let levels = class.levels();
     find_cell(class, place, |chunk, column| {
@@ -1396,6 +1420,8 @@ fn step_class<W: Held>(
         release_unfollowed(pool, pursuers, class, tick, stats);
         for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
             pursuer.without = if pursuer.goal.is_some() && pursuer.route.is_none() { pursuer.without + 1 } else { 0 };
+            let to = pursuer.route.and_then(|slot| pool.slots[usize::from(slot)].field.goal());
+            pursuer.behind = if pursuer.goal.is_some() && pursuer.goal != to { pursuer.behind + 1 } else { 0 };
         }
     });
     rebuild_graphs(pool, world, budget, stats);
@@ -1548,6 +1574,8 @@ fn place_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, tick: u64, 
         pursuer.in_cohort = false;
         pursuer.route = Some(target_number);
         pursuer.route_since = tick;
+        // It wanted this goal as the build started.
+        pursuer.behind = pursuer.behind.min(u32::try_from(tick - run.started).expect("a build ends"));
         stats.routes_adopted += 1;
     }
     #[cfg(test)]
@@ -1768,14 +1796,13 @@ fn start_build<W: Held>(
         .enumerate()
         .map(|(slot, held)| {
             let Some(goal) = held.field.goal() else { return false };
-            pursuers
-                .iter()
-                .filter(|pursuer| ours(pursuer, class) && pursuer.route == Some(slot_number(slot)))
-                .any(|pursuer| {
+            pursuers.iter().filter(|pursuer| ours(pursuer, class) && pursuer.route == Some(slot_number(slot))).any(
+                |pursuer| {
                     regions
                         .as_mut()
                         .is_none_or(|regions| regions.reaches(pool.box_around(&goal), goal, &pursuer.at, world))
-                })
+                },
+            )
         })
         .collect();
     pool.regions = regions;
@@ -1804,6 +1831,11 @@ fn start_build<W: Held>(
             .filter(|pursuer| wants(pursuer, goal) && pursuer.route.is_none())
             .map(|pursuer| pursuer.without as usize)
             .sum(),
+        Order::Behind { past } => pursuers
+            .iter()
+            .filter(|pursuer| wants(pursuer, goal) && (pursuer.route.is_none() || pursuer.behind > past))
+            .map(|pursuer| pursuer.behind as usize)
+            .sum(),
         Order::Oldest => {
             let mut waits: Vec<usize> = pursuers
                 .iter()
@@ -1823,7 +1855,14 @@ fn start_build<W: Held>(
         .min_by_key(|(_, entry)| (std::cmp::Reverse(routeless(&entry.goal)), entry.since, key(&entry.goal)))
         .map(|(at, entry)| (at, *entry));
     let owed = SWITCHES.owed && dirty.is_some_and(|(since, _)| tick - since > OWED_AFTER);
-    let dirty = dirty.filter(|_| owed || wanted.is_none_or(|(_, entry)| routeless(&entry.goal) == 0));
+    // A marked slot goes after the goals of those who have no route, not after those of ones with an older.
+    let none_without = || !pursuers.iter().any(|pursuer| ours(pursuer, class) && pursuer.without > 0);
+    let dirty = dirty.filter(|_| {
+        owed || match SWITCHES.order {
+            Order::Behind { .. } => wanted.is_none() || none_without(),
+            _ => wanted.is_none_or(|(_, entry)| routeless(&entry.goal) == 0),
+        }
+    });
     let (goal, replaced) = match (dirty, wanted) {
         (Some((since, slot)), wanted) if owed || wanted.is_none_or(|(_, entry)| since <= entry.since) => {
             (pool.slots[slot].field.goal().expect("a dirty slot holds a field"), Some(slot_number(slot)))
@@ -1842,9 +1881,87 @@ fn start_build<W: Held>(
     timed(Part::Clear, || {
         pool.build.start(pool.box_around(&goal), goal).expect("a box centred on the goal holds it");
     });
-    pool.run = Some(Run { goal, done: false, dirty: false, owed });
+    pool.run = Some(Run { goal, done: false, dirty: false, owed, started: tick });
     look_afresh(pool, pursuers, class);
     stats.builds_started += 1;
+}
+
+/// Prototype: what the bookkeeping of goals, the choice of the next and the clearing of its box take, where `hunters`
+/// want `goals` goals nothing holds and every other of them follows one of the slots: 500 times, 2 ms apart, so that
+/// the caches cool as they do between ticks.
+#[allow(clippy::all, clippy::pedantic, clippy::disallowed_methods, reason = "a prototype, never merged")]
+fn price_choice(plan: &Plan, hunters: usize, goals: usize) {
+    struct Nowhere;
+    impl Solids for Nowhere {
+        fn solid(&self, _voxel: [i32; 3]) -> bool {
+            false
+        }
+    }
+    impl Places for Nowhere {
+        fn slot(&self, _chunk: ChunkPos) -> Option<usize> {
+            None
+        }
+    }
+    impl Held for Nowhere {
+        fn places(&self) -> usize {
+            0
+        }
+        fn chunk_at(&self, _place: usize) -> Option<ChunkPos> {
+            None
+        }
+    }
+    let goal_of = |n: usize| CellRef {
+        chunk: ChunkPos::new((n % 7) as i32, 4, (n / 7) as i32),
+        column: (n * 37 % 256) as u8,
+        rest: 3,
+    };
+    let mut routes = Routes::new(plan, hunters);
+    let Routes { pools, pursuers, stats, .. } = &mut routes;
+    let pool = &mut pools[0];
+    let slots = pool.slots.len();
+    for at in 0..slots {
+        let goal = goal_of(1000 + at);
+        let area = pool.box_around(&goal);
+        pool.slots[at].field.hold(area, goal);
+    }
+    for (n, pursuer) in pursuers.iter_mut().enumerate() {
+        pursuer.active = true;
+        pursuer.goal = Some(goal_of(n % goals));
+        pursuer.route = (n % 2 == 0).then(|| slot_number(n / 2 % slots));
+        pursuer.without = n as u32;
+    }
+    let mut took: [Vec<u128>; 3] = Default::default();
+    for _ in 0..500 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        (pool.wanted_len, pool.run) = (0, None);
+        for pursuer in pursuers.iter_mut() {
+            pursuer.in_cohort = false;
+        }
+        let started = std::time::Instant::now();
+        release_unfollowed(pool, pursuers, 0, 1, stats);
+        resolve(pool, pursuers, 0, 1, stats);
+        took[0].push(started.elapsed().as_nanos());
+        assert_eq!(pool.wanted_len, goals);
+        let started = std::time::Instant::now();
+        start_build(pool, pursuers, 0, &Nowhere, 1, stats);
+        let whole = started.elapsed().as_nanos();
+        let run = pool.run.expect("a goal was wanted");
+        let area = pool.build.area();
+        let started = std::time::Instant::now();
+        pool.build.start(area, run.goal).expect("it just did");
+        let clearing = started.elapsed().as_nanos();
+        took[1].push(whole.saturating_sub(clearing));
+        took[2].push(clearing);
+    }
+    for (name, mut took) in ["bookkeeping", "choice", "clearing"].into_iter().zip(took) {
+        took.sort_unstable();
+        println!(
+            "choice {hunters} hunters {goals} goals {name}: median {:.1} p99 {:.1} most {:.1} us",
+            took[250] as f64 / 1e3,
+            took[495] as f64 / 1e3,
+            took[499] as f64 / 1e3,
+        );
+    }
 }
 
 const _: () = assert!(COLUMNS <= 256, "a column fits a byte");

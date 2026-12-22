@@ -38,6 +38,8 @@ harness stamp begin "$stamp" release $$ \
 
 log=$run_dir/world.log
 status=0
+export MORK_PROFILE_DIR=$run_dir/profile
+mkdir -p "$MORK_PROFILE_DIR"
 # Each line a test prints starts its own line in the log (libtest_lines); pipefail keeps the
 # binary's failure as the status.
 "$(variant_dir linux)/world-test" --nocapture --test-threads 1 "$@" 2>&1 | libtest_lines > "$log" || status=$?

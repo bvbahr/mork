@@ -136,6 +136,17 @@ pub(crate) fn timed_builds(run: impl FnOnce()) {
     note(|row| row.builds_cpu = took);
 }
 
+static CHOICE: AtomicBool = AtomicBool::new(false);
+
+/// The next server started first prints what the choice of the next goal takes at sizes no scenario reaches.
+pub fn ask_choice() {
+    CHOICE.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn choice_asked() -> bool {
+    CHOICE.swap(false, Ordering::Relaxed)
+}
+
 /// What `timed` reads into a part that takes no time, the median of a thousand.
 pub fn clock_cost() -> u64 {
     let mut reads: Vec<u64> = (0..1000).map(|_| nanos(Instant::now().elapsed())).collect();

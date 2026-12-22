@@ -226,6 +226,11 @@ impl Field {
         })
     }
 
+    /// Prototype: a field held for `goal`, whatever it costs, to time what goes by goals alone.
+    pub(crate) fn hold(&mut self, area: FieldBox, goal: CellRef) {
+        (self.area, self.goal) = (Some(area), Some(goal));
+    }
+
     /// The goal the field was built for; `None` until a build has completed into it.
     pub(crate) fn goal(&self) -> Option<CellRef> {
         self.goal
@@ -620,7 +625,8 @@ impl FieldBuild {
             let rest = i32::from(settling.rest);
             // The layers a cell that steps up to this one, or drops to it, can rest in.
             let layers = if SWITCHES.layers && !self.all_layers {
-                (rest - self.class.step_layers()).div_euclid(EDGE_I)..=(rest + self.class.drop_layers()).div_euclid(EDGE_I)
+                (rest - self.class.step_layers()).div_euclid(EDGE_I)
+                    ..=(rest + self.class.drop_layers()).div_euclid(EDGE_I)
             } else {
                 -1..=1
             };
