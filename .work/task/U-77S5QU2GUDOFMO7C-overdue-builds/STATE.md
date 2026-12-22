@@ -6,11 +6,9 @@ owner:
   - claude
 created: 2026-12-22
 success_criteria:
-  - A client that stalls and then sends the inputs it owed, builds among them, gets every build it could have had pending judged by the build rules, none refused for a full queue; a test shows the loss before the change
+  - A client that stalls and then sends the inputs it owed, builds among them, gets every build it could have had pending judged by the build rules, none refused for a full queue unless more than lead + 2 ladder actions wait beside 64 builds (the owner, 2026-12-22, late-builds = merge-simple); a test shows the loss before the change
   - The queue's room follows from declared limits, is allocated up front, and a client that sends more than that is still refused
   - A build lost with a refused input is counted apart on the server, beside the denied and stalled ones
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/overdue-builds
@@ -37,9 +35,7 @@ An overdue input that carries a build keeps its place in the player's queue (`se
 
 
 ## Next
-Hold: the owner's answer to late-builds, drive-calls/2026-12-22-late-builds of the shelf: may the simple fix merge with the ladder case open (criterion 1)
-
-On merge-simple: reword criterion 1 for the open case, merge main in, CI, counted merge, harvest, close. On close-it-all: a planner's design for what the queue keeps, first.
+Main in, CI, counted merge, harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

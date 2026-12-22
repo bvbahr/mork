@@ -40,9 +40,7 @@ Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-On main as c2951a67. The owner is asked, on drive-calls/2026-12-22-view-and-gates/view-and-gates.ask.json on the shelf: the wording of the notices and the decline (`content/local/en.ts`), and what of a client's limits a decline may tell the server, where criterion 2's amount in the server's log and D-4SQBHPR4NLSROU5T ("carrying nothing local") disagree. Then apply the answers, harvest, close.
+Task/view-told: the decline sends the need and the limit's name only; criterion 2's amount in the server's log is what the world needs. Then harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +50,7 @@ On main as c2951a67. The owner is asked, on drive-calls/2026-12-22-view-and-gate
   - terrain store 148.8 MB on the GPU, worked out, though the client's join log prints it: 60,792 pages (`ClientTuning::mesh_pages` at the finest coarse option offered) of 816 bytes, three times over with the staging buffers;
   - join: joined 147 ms after connecting, the first chunk at 255 ms, meshed near the player at 3.75 s, playable at 5.89 s. The stall of the block's init has no mark of its own, so the design's 78 to 187 ms stays an estimate;
   - 136.4 frames a second over 20 s with sync off; GPU p99 6.85 ms, terrain 5.25 ms, frame CPU p99 2.5 ms; 27,225 chunks held, 28,229 pages in use.
+- The owner, 2026-12-22 (sheet view-and-gates): view-words = keep; what-the-server-hears = needs-only: a decline tells the server what the world needs and which limit it passed, nothing of the player's computer.
 
 ## Harvest
 - [ ] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)

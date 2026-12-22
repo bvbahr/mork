@@ -6,11 +6,9 @@ owner:
   - claude
 created: 2026-12-22
 success_criteria:
-  - '`Replica::heard` and `Entry::heard_version` follow one rule: edits count only while contiguous from `resident` and while the entry does not need a full chunk.'
-  - The doc comment on `Replica::heard_version` says what that rule reflects.
-  - A unit test of `Overlaid::block` with a post-repair edit of the same voxel queued behind a held repair parcel fails on the old rule.
-awaiting: owner
-awaiting_since: 2026-12-22
+  - A landed build yields to a newer edit heard of its voxel, and a build older than one landed at the voxel writes no more (the owner, 2026-12-22, aim-rules = merge-and-split, in place of the one rule first written here)
+  - The doc comments of the code that applies these rules say them.
+  - Unit tests of the aim with a newer edit queued behind a held repair fail on the old rule.
 ---
 
 # task/aim-heard
@@ -42,14 +40,13 @@ The aim reads edits heard ahead of the chunk's rebuild (D-A3PKFAYI5N7Q5QMI), and
 
 
 ## Next
-Hold: the owner's answer to aim-rules, drive-calls/2026-12-22-view-and-gates of the shelf: whether the two rules built replace criteria 1 and 2, and whether the case left open (B-GG3RANHGL2CNU2BB) may be a task of its own
-
-The criteria's first rule does not do it (Evidence). Another is being built on task/aim-heard: a landed build yields to a heard edit of the same voxel newer than the build's own version, and heard and heard_version keep their rules. It replaces criteria 1 and 2, so it merges only on the owner's yes, asked in chat on 2026-12-22.
+Main in, CI, counted merge, harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Probed with a real replica at b9bc1c95. With a gap (own place landed at 1, 2 missed, the repair held, a break heard at 3) the aim reads the placed block where the replica reads it gone: the fault. With one rule for both, the aim still reads it placed, and after a same-version hash mismatch it reads it placed too, where today it is rightly gone.
 - Built on task/aim-heard at 253688c1 (pushed): a landed build yields to a newer edit heard of its voxel, noted on the entry, and builds older than one landed at the voxel write no more. Seven cases failed before their fix and pass now; check passes, suite 1967 passed and 22 skipped, C 4519, UI 727. The one review and its one verification are used: finding 2 is closed, and finding 1 is closed for the player's own builds and open where the replica itself forgets the edit, which main does too, for anyone's edit (B-GG3RANHGL2CNU2BB). By the drive's rule that stops the merge until its scope is settled (briefs/aim-heard-verify-result.md on the shelf).
+- The owner, 2026-12-22 (sheet view-and-gates): aim-rules = merge-and-split. The two rules built replace criteria 1 and 2 and the open case is B-GG3RANHGL2CNU2BB.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

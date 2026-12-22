@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -8,8 +8,6 @@ created: 2026-12-22
 success_criteria:
   - A crowd bench framing puts a stated share of the crowd inside each distance of `world.actor_lod` and `world.actor_pose`, and its GPU share, frame and actors-pump are recorded on the reference machine beside the far framing's.
   - If a limit breaks there, the smallest cut that restores it is made and measured; if none does, nothing more is built.
-awaiting: owner
-awaiting_since: 2026-12-22
 ---
 
 # task/near-crowd
@@ -41,7 +39,7 @@ The crowd bench stands every actor past 35 m, so its frame of 256 is drawn at th
 
 
 ## Next
-Hold: the owner's answers on how-dense and keep-checking, drive-calls/2026-12-22-near-horde of the shelf
+Nothing: delivered.
 
 ## Evidence
 - Merged at 1643a26c: runs `crowd-d256-near` and `crowd-d256-night-near`. 50, 30 and 20 % of the crowd stand at 2 to 20, 20 to 35 and 35 to 50 m, 80 % of each in the 90 degrees before the eye. Each run fails unless every frame of its window drew all 256 actors, at the framing's levels (127, 78 and 51) and poses (230 to 231).
@@ -57,8 +55,9 @@ Hold: the owner's answers on how-dense and keep-checking, drive-calls/2026-12-22
 
 - No limit breaks, so no cut was built.
 - Review FIX FIRST 4, all four closed by the verification (briefs/near-crowd-* of the shelf). Overarching review 77 read the merge.
+- The owner, 2026-12-22 (sheet near-horde): the framing as measured is the horde to hold, and the runs join the judged set (backlog).
 
 ## Harvest
 - [x] decision: the two framings do not compare; the far one stays the baseline (D-SMS3YQGY5HXLLELU, amended)
 - [x] backlog: a near horde lit by the carried beam; the terrain upload's p50 in the near view (both recorded)
-- [ ] backlog, with the answers: about 35 more actors in the nearest band would break the actors' 4 ms, by estimate; actors behind the eye are drawn, as the client culls none off screen, which is the first cut to try
+- [x] backlog (taken up by task/lit-draw, which leaves out what is behind the eye): about 35 more actors in the nearest band would break the actors' 4 ms, by estimate; actors behind the eye are drawn, as the client culls none off screen, which is the first cut to try
