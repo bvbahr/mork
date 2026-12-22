@@ -7,8 +7,7 @@ owner:
 created: 2026-12-22
 success_criteria:
   - The world scenario, which holds the busiest player's steady downlink to 500 kbit/s (done by slice/told), also measures steady per-player uplink (receive deltas per player) over the same phases, join excluded, names the busiest player, and holds it to 64 kbit/s.
-  - Burst rates (edit bursts, joins) are reported separately from the steady figures.
-  - Edit bursts are measured separately against 500 kbit/s with a build pattern denser than the harness dig's, and sky deltas are batched per column if a measured burst exceeds it.
+  - Burst rates (joins) are reported separately from the steady figures.
 ---
 
 # task/link-budgets
@@ -17,10 +16,9 @@ success_criteria:
 A player on the connection the owner named, 1 Mbit/s with half of it for the game, can play among a horde and builders: what they send and what an edit burst costs them is measured per player and held to a limit, as their steady downlink already is.
 
 ## Scope
-In: the busiest player's steady uplink against 64 kbit/s, over the same settled phases as the downlink; the joins' and
-edit bursts' rates reported apart; an edit burst denser than the harness dig's against 500 kbit/s; sky deltas batched
-per column, only if a measured burst is over it.
-Out: the steady downlink (held since slice/told), any change of a limit (the owner's), what a join may take.
+In: the busiest player's steady uplink against 64 kbit/s, over the same settled phases as the downlink; the joins' rates
+reported apart.
+Out: the edit burst, its measurement and its fix (split off to task/edit-burst, U-ERP4JCLODBGSZ55N, 2026-12-22); the steady downlink (held since slice/told), any change of a limit (the owner's), what a join may take.
 
 ## Context & constraints
 - The limits are the owner's (2026-12-13, link-1m). Steady downlink is held at 500 as `world.steady` in tools/harness/trials.json, the one place budgets are written; `world.burst`, 8,000, is a join's.
@@ -54,7 +52,7 @@ Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. w
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
-Being built on task/link-budgets.
+Being narrowed to the steady uplink and the joins on task/steady-uplink; then one review, as its scope is new.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
