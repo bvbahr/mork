@@ -676,10 +676,13 @@ impl Sim {
             }
             let missed = clock.end(finished);
             // Kept before the tick is counted, so that whoever has read the count finds its stages.
-            if let Some(busy_cpu) = busy_cpu.filter(|_| self.laps.is_on()) {
+            if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let figures =
                     TickStages { tick, busy_cpu, spin: stages::spin(), cpu: self.laps.cpu, routes: self.laps.routes };
-                shared.stats.with_stages(|log| log.keep(figures));
+                // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
+                // only where the crowd stood them, and no actor comes or goes after routing.
+                let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
+                shared.stats.keep_stages(recording, figures, pursuits);
             }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
@@ -698,7 +701,7 @@ impl Sim {
     /// around the players, the players' steps, and then what each client is told. Clients go in
     /// an order that rotates a place each tick, so that none is always last.
     pub(crate) fn run_tick(&mut self, shared: &Shared, tick: u64) {
-        self.laps.start(shared.stats.keeps_stages());
+        self.laps.start(shared.stats.recording_stages());
         self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
         self.admit_joins(shared, tick);
@@ -721,7 +724,7 @@ impl Sim {
         }
         self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);
-        self.note_pursuits(shared, tick);
+        self.note_route_ages(tick);
         self.step_mobs(shared, tick);
         self.laps.lap(Stage::Stepping);
         self.publish_navigation(shared);
@@ -758,23 +761,30 @@ impl Sim {
         shared.stats.record_nav_cpu(thread_cpu::since(cpu_started));
     }
 
-    /// Notes what each pursuer holds of its route this tick, where the tick's stages are kept.
-    fn note_pursuits(&mut self, shared: &Shared, tick: u64) {
-        let Some(navigation) = self.navigation.as_ref().filter(|_| self.laps.is_on()) else { return };
-        let (actors, ages) = (&self.actors, &mut self.laps.routes);
-        shared.stats.with_stages(|log| {
-            for id in 0..actors.capacity() {
+    /// Each pursuer, with the tick it was given the route it follows, where it has one.
+    fn pursuits(&self) -> impl Iterator<Item = (ActorHandle, Option<u64>)> {
+        self.navigation.iter().flat_map(move |navigation| {
+            (0..self.actors.capacity()).filter_map(move |id| {
                 let id = u16::try_from(id).expect("actor id fits");
-                let Some(pursuing) = navigation.pursuit(usize::from(id)) else { continue };
-                let Some((mob, _)) = actors.occupant(id) else { continue };
-                if let Some(since) = pursuing.route_since {
-                    ages.routed += 1;
-                    ages.age_sum += tick - since;
-                    ages.age_max = ages.age_max.max(tick - since);
-                }
-                log.pursues(mob, tick, pursuing.route_since.is_some());
-            }
-        });
+                let pursuing = navigation.pursuit(usize::from(id))?;
+                let (mob, _) = self.actors.occupant(id)?;
+                Some((mob, pursuing.route_since))
+            })
+        })
+    }
+
+    /// Takes the ages of the routes the pursuers hold this tick, where the tick's stages are kept.
+    fn note_route_ages(&mut self, tick: u64) {
+        if self.laps.recording().is_none() {
+            return;
+        }
+        let mut ages = stages::RouteAges::default();
+        for since in self.pursuits().filter_map(|(_, since)| since) {
+            ages.routed += 1;
+            ages.age_sum += tick - since;
+            ages.age_max = ages.age_max.max(tick - since);
+        }
+        self.laps.routes = ages;
         self.laps.skip();
     }
 

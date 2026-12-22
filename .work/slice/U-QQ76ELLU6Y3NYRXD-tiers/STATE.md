@@ -113,6 +113,7 @@ On the reference machine it passes. The raw p99 hides a single cut behind the cl
 **By a module test of the prototypes**, whose log was not kept: a field over columns built as it asks equals the field over whole graphs. Step 5 proves it again in the product.
 
 **Not known:** what stopping early gives with builds that restart; routes on fresh ground at any budget; the burst, L512 and 504 close with the last cuts at 4,000 units; which stage leads a pursuit edited in every tick; the price of a reduced turn that clears a whole body; R256's downlink.
+- Step 6 before its fix round, 527351cd on the reference machine (20261222T063624Z-scenario-world): the horde is raised in full and none waits for its ground, but fewer hold a target, 109.98 of 128 against 119.97 to 123.72 in every earlier run, and 29.65 of 32 against 30.91 to 31.23. The change's own and not the host's (110.20 and 29.65 here); to be explained and brought back before it merges.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -10,7 +10,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, Denied};
@@ -20,7 +20,7 @@ use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::protocol::Decline;
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::StageLog;
+use crate::stages::{Pursued, StageLog, TickStages};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -407,8 +407,9 @@ pub(crate) struct Counters {
     targets_reacquired_by_hearing: AtomicU64,
     mobs_woken_by_hearing: AtomicU64,
     nav: Mutex<NavStats>,
-    /// Whether stages are being kept, read once a tick without the lock.
-    keeps_stages: AtomicBool,
+    /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
+    /// written only under it.
+    recording: AtomicU64,
     stages: Mutex<StageLog>,
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
@@ -483,7 +484,7 @@ impl Default for Counters {
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
             nav: Mutex::default(),
-            keeps_stages: AtomicBool::default(),
+            recording: AtomicU64::default(),
             stages: Mutex::default(),
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
@@ -649,24 +650,36 @@ impl Counters {
     pub(crate) fn record_stages(&self) -> bool {
         let mut log = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
         log.clear();
-        self.keeps_stages.store(log.has_room(), Relaxed);
+        // The next odd number, or the next even one where there is no room.
+        let next = (self.recording.load(Relaxed) + 1) | 1;
+        self.recording.store(if log.has_room() { next } else { next + 1 }, Relaxed);
         log.has_room()
     }
 
-    /// Ends the keeping and gives a copy of what was kept, if stages were being kept.
+    /// Ends the recording under way, if there is one, and gives a copy of what it kept.
     pub(crate) fn take_stages(&self) -> Option<StageLog> {
-        self.keeps_stages
-            .swap(false, Relaxed)
-            .then(|| self.stages.lock().unwrap_or_else(PoisonError::into_inner).clone())
+        let log = self.stages.lock().unwrap_or_else(PoisonError::into_inner);
+        let recording = self.recording_stages()?;
+        self.recording.store(recording + 1, Relaxed);
+        Some(log.clone())
     }
 
-    pub(crate) fn keeps_stages(&self) -> bool {
-        self.keeps_stages.load(Relaxed)
+    /// The number of the recording under way, if there is one.
+    pub(crate) fn recording_stages(&self) -> Option<u64> {
+        Some(self.recording.load(Relaxed)).filter(|recording| recording % 2 == 1)
     }
 
-    /// Does `note` with the log.
-    pub(crate) fn with_stages(&self, note: impl FnOnce(&mut StageLog)) {
-        note(&mut self.stages.lock().unwrap_or_else(PoisonError::into_inner));
+    /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
+    /// recording has ended or another holds the log. It never waits, as the sim calls it.
+    pub(crate) fn keep_stages(&self, recording: u64, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep(tick, pursuits);
+        }
     }
 
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
@@ -1003,6 +1016,52 @@ mod tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     use super::*;
+    use crate::actors::ActorHandle;
+    use crate::stages::{RouteAges, Stage};
+
+    fn keep(counters: &Counters, recording: u64, tick: u64, mob: ActorHandle) {
+        let cpu = [Duration::ZERO; Stage::COUNT];
+        let figures =
+            TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default() };
+        counters.keep_stages(recording, figures, [(mob, true)]);
+    }
+
+    #[test]
+    fn a_tick_that_runs_while_the_log_is_taken_is_in_no_recording() {
+        let mob = ActorHandle { id: 0, generation: 1 };
+        let counters = Counters::with_stage_room(StageLog::new(2, 1));
+        assert!(counters.record_stages());
+        let began = counters.recording_stages().expect("recording");
+        let taken = counters.take_stages().expect("recording");
+        keep(&counters, began, 1, mob);
+        assert!(taken.ticks().is_empty() && taken.pursuit(mob).is_none());
+        assert!(counters.record_stages());
+        keep(&counters, began, 1, mob);
+        let next = counters.take_stages().expect("recording");
+        assert!(next.ticks().is_empty() && next.pursuit(mob).is_none(), "a tick that began before the recording");
+    }
+
+    #[test]
+    fn a_tick_that_finds_the_log_held_is_left_out_whole_without_waiting() {
+        let [first, held_out, last] = [0, 1, 2].map(|id| ActorHandle { id, generation: 1 });
+        let counters = Arc::new(Counters::with_stage_room(StageLog::new(3, 3)));
+        assert!(counters.record_stages());
+        let recording = counters.recording_stages().expect("recording");
+        keep(&counters, recording, 1, first);
+        let held = counters.stages.lock().expect("no panic under it");
+        let (done, returned) = std::sync::mpsc::channel();
+        let sim = counters.clone();
+        std::thread::spawn(move || {
+            keep(&sim, recording, 2, held_out);
+            done.send(()).expect("the test waits");
+        });
+        returned.recv_timeout(Duration::from_secs(10)).expect("keeping a tick waited for the log"); // wall: guard
+        drop(held);
+        keep(&counters, recording, 3, last);
+        let log = counters.take_stages().expect("recording");
+        assert_eq!(log.ticks().iter().map(|tick| tick.tick).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!([first, held_out, last].map(|mob| log.pursuit(mob).is_some()), [true, false, true]);
+    }
 
     #[test]
     fn a_snapshot_of_the_actors_told_holds_every_client_tick_with_its_actors() {
