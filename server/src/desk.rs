@@ -52,13 +52,19 @@ pub enum DespawnMobError {
     StaleHandle,
 }
 
-/// What the server's perception table holds for `(mob, target)` as of the last completed tick.
+/// What the server's perception table holds for `(mob, target)` as of the last completed tick. A mob looks at a player
+/// on one tick in four that the sim runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerceptionState {
     NoSuchMob,
     NoSuchTarget,
     NotEvaluated,
-    Evaluated { verdict: Verdict, lit_voxels: u16 },
+    /// The mob's verdict at the target's last look, which was on tick `look`.
+    Evaluated {
+        look: u64,
+        verdict: Verdict,
+        lit_voxels: u16,
+    },
 }
 
 /// Reply to `Server::perception(mob, target)`: the last completed tick and that pair's state.

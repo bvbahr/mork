@@ -59,8 +59,8 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, NotStepped, PerceptionScratch, Target, Verdicts, WanderParams,
-    WanderState, WanderStream, steer_towards,
+    LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark, Target,
+    Verdicts, WanderParams, WanderState, WanderStream, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -411,14 +411,24 @@ impl Client {
     }
 }
 
+/// A sight a mob holds of a player: it saw them at their last look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sight {
+    target: ActorHandle,
+    /// Where they stood at that look.
+    place: MorkPosition,
+    /// Whether that look was this tick's.
+    fresh: bool,
+}
+
 /// What a mob's senses gave one tick, which its hunt decides on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Senses {
-    /// The nearest player it sees: the square of its distance, who and where.
-    seen: Option<(f32, ActorHandle, MorkPosition)>,
+    /// Of the players it holds a sight of, the one nearest where it stands now.
+    seen: Option<Sight>,
     /// With none in sight and a target, whether the target is gone from the actor table.
     target_gone: bool,
-    /// With none in sight, the noise its target made that it hears.
+    /// The noise the player it hunts made that it hears, unless this very tick's look saw them.
     heard: Option<Noise>,
     /// With none in sight and no target, the nearest noise that wakes it.
     woken_by: Option<Noise>,
@@ -479,6 +489,11 @@ pub(crate) struct Sim {
     mobs: Mobs,
     light_cache: LightCache,
     verdicts: Verdicts,
+    /// The last look at each player, which the verdicts of its tick are read with.
+    looks: Looks,
+    /// How many ticks the sim has run since the server started, the one under way not counted: what says whose turn a
+    /// look is. Not the tick's number, which skipped periods keep, and which would then starve some ids.
+    ran: u32,
     perception: PerceptionScratch,
     /// What the players made noise of this tick, which the mobs that hear read.
     noises: Noises,
@@ -552,6 +567,8 @@ impl Sim {
             mobs: Mobs::new(content.capacity.actors as usize, content.capacity.mob_room()),
             light_cache: LightCache::new(content.capacity.actors as usize),
             verdicts: Verdicts::new(content.capacity.actors as usize),
+            looks: Looks::new(content.capacity.players as usize),
+            ran: 0,
             perception: PerceptionScratch::new(content.capacity.actors as usize, sight_reach_voxels),
             noises: Noises::new(content.capacity.players as usize),
             #[cfg(test)]
@@ -597,6 +614,7 @@ impl Sim {
             + Mobs::bytes(content.capacity.actors as usize)
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
+            + Looks::bytes(content.capacity.players as usize)
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -676,6 +694,7 @@ impl Sim {
             #[cfg(test)]
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
+            let lit_before = self.perception_lights;
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -686,8 +705,9 @@ impl Sim {
             let missed = clock.end(finished);
             // Kept before the tick is counted, so that whoever has read the count finds its stages.
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
-                let figures =
-                    TickStages { tick, busy_cpu, spin: stages::spin(), cpu: self.laps.cpu, routes: self.laps.routes };
+                let lit = self.perception_lights.wrapping_sub(lit_before);
+                let (cpu, routes) = (self.laps.cpu, self.laps.routes);
+                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
@@ -745,6 +765,7 @@ impl Sim {
         self.laps.lap(Stage::Telling);
         #[cfg(feature = "tap")]
         self.tap(shared, tick);
+        self.ran = self.ran.wrapping_add(1);
         self.completed.complete(tick);
     }
 
@@ -809,6 +830,7 @@ impl Sim {
     /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
     /// least one mob is in the table.
     fn step_mobs(&mut self, shared: &Shared, tick: u64) {
+        self.take_looks(shared, tick);
         if self.mobs.count() == 0 {
             return;
         }
@@ -821,6 +843,23 @@ impl Sim {
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
+    }
+
+    /// Keeps the look of each player whose turn this tick is, where they stand as the mobs begin to step, mobs or none:
+    /// a mob that takes no part has no verdict of this tick, and so no sight until the next.
+    fn take_looks(&mut self, shared: &Shared, tick: u64) {
+        let player_kind = shared.options.habitus_table.player_kind();
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            if !looked_at(self.ran, id) {
+                continue;
+            }
+            let Some((handle, actor)) = self.actors.occupant(id).filter(|(_, actor)| actor.kind == player_kind) else {
+                continue;
+            };
+            let actors = &self.actors;
+            self.looks.keep(Look { handle, tick, place: actor.state.position }, |held| actors.get(held).is_some());
+        }
     }
 
     /// Gathers the pack of this tick: the navigating mobs that hold a target, where they stand as mob stepping
@@ -882,14 +921,27 @@ impl Sim {
         let senses = self.tape.pass(handle, senses);
         let tick_hz = shared.options.content.tick_hz;
         let mob = self.mobs.get_mut(handle).expect("mob exists");
-        let mut intent = if let Some((dist_sq, target, target_pos)) = senses.seen {
+        let mut intent = if let Some(sight) = senses.seen {
             // A mob that turns to another target goes by no route until routing has one for it: the route it has
             // is for the first's places.
-            let turned = mob.target.is_some_and(|held| held.handle != target);
-            mob.target = Some(Target { handle: target, last_seen: target_pos, ticks_unseen: 0 });
-            let straight = steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw);
+            let held = mob.target;
+            let turned = held.is_some_and(|held| held.handle != sight.target);
+            if let Some(from) = held.filter(|_| turned) {
+                self.verdicts.spend_heard(handle, from.handle);
+            }
+            // The place is the newest a look or a noise gave: a look's on its own tick and on taking the target, and
+            // between looks whatever the mob has.
+            let mut place = held.filter(|_| !turned && !sight.fresh).map_or(sight.place, |held| held.last_seen);
+            if let Some(noise) = senses.heard {
+                place = noise.place;
+                self.verdicts.mark_heard(handle, sight.target);
+                shared.stats.noise_heard_in_sight();
+            }
+            mob.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
+            let straight = steer_towards(&state.position, &place, habitus.reach, true, state.yaw);
             // A target within reach is stood before, whatever route there is.
-            if turned || dist_sq <= habitus.reach * habitus.reach {
+            let [dx, dy, dz] = state.position.to(&place);
+            if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
                 straight
             } else {
                 routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
@@ -958,8 +1010,9 @@ impl Sim {
         }
     }
 
-    /// What `handle`'s senses give this tick, which its hunt decides on: the player it sees; and with none in sight,
-    /// the noise its target made that it hears, or, with no target, the nearest noise that wakes it.
+    /// What `handle`'s senses give this tick, which its hunt decides on: the player it holds a sight of; the noise its
+    /// target made that it hears, unless this very tick's look saw them; and, with no target and none in sight, the
+    /// nearest noise that wakes it. A player it turns to by sight is its target from this tick.
     #[allow(clippy::too_many_arguments)]
     fn sense(
         &mut self,
@@ -971,43 +1024,64 @@ impl Sim {
         shared: &Shared,
         tick: u64,
     ) -> Senses {
-        let seen = self.perceive_targets(handle, position, viewer, shared, tick);
+        self.perceive_targets(handle, viewer, shared, tick);
+        let seen = self.held_sight(handle, mob, position, tick);
         let (mut target_gone, mut heard, mut woken_by) = (false, None, None);
-        if seen.is_none() {
-            let hearing = shared.options.hearing_table.of(kind);
-            match mob.target {
-                Some(target) if self.actors.get(target.handle).is_some() => {
-                    heard =
-                        hearing.and_then(|ear| self.noises.heard_of(target.handle, position, ear.range_scale)).copied();
+        let hearing = shared.options.hearing_table.of(kind);
+        let heard_of =
+            |source| hearing.and_then(|ear| self.noises.heard_of(source, position, ear.range_scale)).copied();
+        match (seen, mob.target) {
+            (Some(sight), _) => {
+                if !sight.fresh {
+                    heard = heard_of(sight.target);
                 }
-                Some(_) => target_gone = true,
-                None => {
-                    woken_by = hearing.and_then(|ear| self.noises.nearest(position, ear.range_scale)).copied();
-                }
+            }
+            (None, Some(target)) if self.actors.get(target.handle).is_some() => heard = heard_of(target.handle),
+            (None, Some(_)) => target_gone = true,
+            (None, None) => {
+                woken_by = hearing.and_then(|ear| self.noises.nearest(position, ear.range_scale)).copied();
             }
         }
         Senses { seen, target_gone, heard, woken_by }
     }
 
-    fn perceive_targets(
-        &mut self,
-        viewer_handle: ActorHandle,
-        mob_pos: &mork_core::actors::position::MorkPosition,
-        viewer: &Viewer,
-        shared: &Shared,
-        tick: u64,
-    ) -> Option<(f32, ActorHandle, mork_core::actors::position::MorkPosition)> {
-        let capacity = self.actors.capacity();
-        let player_kind = shared.options.habitus_table.player_kind();
-        let seen_from = shared.options.sight_table.seen_from_level();
-        let mut best: Option<(f32, ActorHandle, mork_core::actors::position::MorkPosition)> = None;
-        for target_idx in 0..capacity {
-            let target_id = u16::try_from(target_idx).expect("actor id fits");
-            let Some((target, target_actor)) = self.actors.occupant(target_id) else { continue };
-            if target == viewer_handle || target_actor.kind != player_kind {
+    /// Of the players `viewer_handle` holds a sight of, the one nearest where it stands now to where they stood at
+    /// their look, the lower actor id of two at the same distance.
+    fn held_sight(&self, viewer_handle: ActorHandle, mob: &Mob, position: &MorkPosition, tick: u64) -> Option<Sight> {
+        let mut best: Option<(f32, Sight)> = None;
+        for look in self.looks.all() {
+            if self.actors.get(look.handle).is_none() {
                 continue;
             }
-            let target_pos = target_actor.state.position;
+            let entry = self.verdicts.get(viewer_handle.id, look.handle.id);
+            let counts = match entry.mark {
+                SightMark::Unmarked => true,
+                SightMark::Heard => mob.target.is_some_and(|target| target.handle == look.handle),
+                SightMark::Spent => false,
+            };
+            if !entry.is_of(viewer_handle, look.handle, look.tick) || entry.verdict != Verdict::Seen || !counts {
+                continue;
+            }
+            let [dx, dy, dz] = position.to(&look.place);
+            let dist_sq = dx * dx + dy * dy + dz * dz;
+            if best.is_none_or(|(best_sq, held)| {
+                dist_sq.total_cmp(&best_sq).then(look.handle.id.cmp(&held.target.id)).is_lt()
+            }) {
+                best = Some((dist_sq, Sight { target: look.handle, place: look.place, fresh: look.tick == tick }));
+            }
+        }
+        best.map(|(_, sight)| sight)
+    }
+
+    /// Records `viewer_handle`'s verdict on every player whose look is this tick's.
+    fn perceive_targets(&mut self, viewer_handle: ActorHandle, viewer: &Viewer, shared: &Shared, tick: u64) {
+        let seen_from = shared.options.sight_table.seen_from_level();
+        for index in 0..self.looks.all().len() {
+            let Look { handle: target, tick: looked, place: target_pos } = self.looks.all()[index];
+            if looked != tick {
+                continue;
+            }
+            let Some(target_actor) = self.actors.get(target) else { continue };
             let target_habitus = shared.options.habitus_table.of(target_actor.kind).expect("player kind has habitus");
             let Some(body) = Body::of_actor(target_habitus, &target_pos) else { continue };
             if !viewer.in_range_and_fov(body) {
@@ -1052,15 +1126,7 @@ impl Sim {
             let verdict = viewer.judge_lit(&cached.light, |v| self.residency.opaque(v));
             let lit_voxels = cached.light.lit_count(seen_from);
             self.verdicts.record(viewer_handle, target, tick, verdict, lit_voxels);
-            if verdict == Verdict::Seen {
-                let d = mob_pos.to(&target_pos);
-                let dist_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if best.is_none_or(|(best_sq, _, _)| dist_sq < best_sq) {
-                    best = Some((dist_sq, target, target_pos));
-                }
-            }
         }
-        best
     }
 
     fn take_operator_requests(&mut self, shared: &Shared) {
@@ -1163,7 +1229,7 @@ impl Sim {
         self.actors.occupant(id).map(|(handle, _)| handle).filter(|handle| handle.incarnation() == incarnation)
     }
 
-    /// Copies the last completed tick's perception verdict for `(mob, target)`.
+    /// Copies `mob`'s verdict at `target`'s last look, with that look's tick, and the last completed tick.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
         let tick = self.completed.last();
         if !self.mobs.is_mob(mob.id) || self.actors.get(mob).is_none() {
@@ -1173,14 +1239,11 @@ impl Sim {
             return PerceptionReply { tick, state: PerceptionState::NoSuchTarget };
         }
         let entry = self.verdicts.get(mob.id, target.id);
-        let state = if tick == 0
-            || entry.tick != tick
-            || entry.viewer_generation != mob.generation
-            || entry.target_generation != target.generation
-        {
-            PerceptionState::NotEvaluated
-        } else {
-            PerceptionState::Evaluated { verdict: entry.verdict, lit_voxels: entry.lit_voxels }
+        let state = match self.looks.of(target) {
+            Some(look) if entry.is_of(mob, target, look.tick) => {
+                PerceptionState::Evaluated { look: look.tick, verdict: entry.verdict, lit_voxels: entry.lit_voxels }
+            }
+            _ => PerceptionState::NotEvaluated,
         };
         PerceptionReply { tick, state }
     }
@@ -2043,6 +2106,9 @@ mod hearing;
 mod ladder;
 
 #[cfg(test)]
+mod looks;
+
+#[cfg(test)]
 mod pack;
 
 #[cfg(test)]
@@ -2080,6 +2146,7 @@ mod tests {
     use crate::actors::search_columns;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
     use crate::gate::Outcome;
+    use crate::mobs::LOOK_EVERY_TICKS;
     use crate::residency::Building;
     use crate::stats::ServerStats;
 
@@ -3350,6 +3417,32 @@ mod tests {
             }
         }
 
+        /// Whether the next tick looks at `player`.
+        pub(super) fn looks_next(&self, player: ActorHandle) -> bool {
+            looked_at(self.sim.ran, player.id)
+        }
+
+        /// Whether the look `mob` took at `player` was the tick just run's, and saw them. A mob holds that sight, its
+        /// count at 0, until the player's next look, so neither says that the tick saw them.
+        pub(super) fn saw_at(&self, mob: ActorHandle, player: ActorHandle) -> bool {
+            let reply = self.sim.perception(mob, player);
+            matches!(reply.state, PerceptionState::Evaluated { look, verdict: Verdict::Seen, .. } if look == reply.tick)
+        }
+
+        /// Whether `mob` saw `player` at their last look, which is while it holds a sight of them.
+        pub(super) fn holds_sight(&self, mob: ActorHandle, player: ActorHandle) -> bool {
+            let reply = self.sim.perception(mob, player);
+            matches!(reply.state, PerceptionState::Evaluated { verdict: Verdict::Seen, .. })
+        }
+
+        /// Steps up to and through the next tick that looks at `player`: one tick at least, four at most.
+        pub(super) fn step_to_look(&mut self, player: ActorHandle) {
+            while !self.looks_next(player) {
+                self.step_tick();
+            }
+            self.step_tick();
+        }
+
         pub(super) fn settle(&mut self) {
             let start = self.tick;
             self.step_tick();
@@ -3368,7 +3461,7 @@ mod tests {
 
         /// Lets the hold of every slot freed so far run out: the ticks it takes pass unrun, as a
         /// tick the server missed does.
-        fn wait_out_the_hold(&mut self) {
+        pub(super) fn wait_out_the_hold(&mut self) {
             self.tick += u64::from(self.shared.options.content.expiry_ticks()) + 1;
             self.sim.actors.begin_tick(self.tick);
         }
@@ -3387,12 +3480,15 @@ mod tests {
         assert!(p0.id < p1.id);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        arena.step_tick();
+        // Four ticks, so that the mob has had its look at both.
+        for _ in 0..LOOK_EVERY_TICKS {
+            arena.step_tick();
+        }
         assert_eq!(arena.target_of(mob), Some(p0), "tie broken by lowest id");
 
         // Move p1 closer than p0; hunter switches to p1.
         arena.sim.actors.get_mut(p1).expect("p1").state = arena.standing_at(2.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p1);
         assert_eq!(arena.target_of(mob), Some(p1), "nearer player takes over");
     }
 
@@ -3404,13 +3500,16 @@ mod tests {
         let p0 = arena.add_player(0, 2.5, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p0);
         let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
         assert_eq!(target.handle, p0);
         let last_seen = target.last_seen;
 
         // Move p0 15 m away (inside 16 m sim_reach so residency stays held, outside 12 m sight).
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
+        // The first look that fails is where it starts to count.
+        arena.step_to_look(p0);
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("remembered").ticks_unseen, 1);
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
         let dist_to_last_seen = |arena: &Arena| {
             let d = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen);
@@ -3422,7 +3521,7 @@ mod tests {
         // Step through the unseen window: mob walks toward last_seen, arrives within
         // LAST_SEEN_ARRIVAL_M with ticks to spare, then stands still while still remembering.
         let mut arrived_at_tick = None;
-        for unseen in 1..give_up {
+        for unseen in 2..give_up {
             arena.step_tick();
             assert!(
                 arena.sim.mobs.get(mob).expect("mob").target.is_some(),
@@ -3469,11 +3568,13 @@ mod tests {
     #[test]
     fn hunt_drops_target_on_despawn_and_when_another_actor_takes_its_slot() {
         let mut arena = Arena::open();
-        let _anchor = arena.add_player(0, 15.0, 0.0); // keeps residency held, out of 12 m sight
+        // Keeps the mob's ground held, out of its 12 m sight, on a patch of floor so that it does not fall away.
+        let anchor = arena.add_player(0, 13.0, 0.0);
+        arena.sim.actors.get_mut(anchor).expect("anchor").state = arena.standing_past_the_floor_at(13.0, 0.0);
         let p1 = arena.add_player(1, 4.0, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p1);
         assert_eq!(arena.target_of(mob), Some(p1));
 
         // Despawn p1: target is dropped on the next tick.
@@ -3486,7 +3587,7 @@ mod tests {
         arena.wait_out_the_hold();
         let p1_new = arena.add_player(1, 4.0, 0.0);
         assert_eq!(p1_new.id, p1.id);
-        arena.step_tick();
+        arena.step_to_look(p1_new);
         assert_eq!(arena.target_of(mob), Some(p1_new));
         arena.sim.actors.despawn(p1_new);
         arena.wait_out_the_hold();
@@ -3505,7 +3606,7 @@ mod tests {
         let seen = arena.add_player(1, 4.0, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(seen);
         assert_eq!(arena.target_of(mob), Some(seen));
 
         let mut stranger = seen;
@@ -3525,7 +3626,7 @@ mod tests {
         let p0 = arena.add_player(0, 4.0, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p0);
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
 
         // Lose sight for half of give_up, then return into sight: ticks_unseen resets to 0.
@@ -3535,18 +3636,19 @@ mod tests {
         }
         assert!(arena.sim.mobs.get(mob).expect("mob").target.expect("still tracking").ticks_unseen > 0);
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p0);
         assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").ticks_unseen, 0);
 
         // Lose sight past give_up, then return into sight: reacquired cleanly. Off to the side, as the
         // mob walks toward where it last saw the player and would see it again straight past there.
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(0.0, 15.0);
-        for _ in 0..give_up {
+        arena.step_to_look(p0);
+        for _ in 0..give_up - 1 {
             arena.step_tick();
         }
         assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
-        arena.step_tick();
+        arena.step_to_look(p0);
         assert_eq!(arena.target_of(mob), Some(p0), "reacquired after give_up");
     }
 
@@ -3560,12 +3662,13 @@ mod tests {
         let mob = arena.add_hunter(0.0, 0.0);
         let chasing = |arena: &Arena, id| arena.sim.actors.get(id).expect("actor").chasing;
         assert!(!chasing(&arena, mob), "no target before its first tick");
-        arena.step_tick();
+        arena.step_to_look(p0);
         assert!(chasing(&arena, mob), "a target in sight");
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
         // Off to the side, as the mob would see the player again straight past where it goes.
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(0.0, 15.0);
-        for _ in 0..give_up - 1 {
+        arena.step_to_look(p0);
+        for _ in 0..give_up - 2 {
             arena.step_tick();
             assert!(chasing(&arena, mob), "still after where it was last seen");
         }
@@ -3584,6 +3687,7 @@ mod tests {
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         let initial_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        arena.step_to_look(p0);
         let before = arena.stats().mobs_hunting;
         for _ in 0..30 {
             arena.step_tick();
@@ -3616,7 +3720,7 @@ mod tests {
     }
 
     #[test]
-    fn hunt_computes_each_targets_light_once_per_tick_for_multiple_mobs() {
+    fn hunt_lights_each_target_once_in_four_ticks_for_multiple_mobs() {
         let mut arena = Arena::open();
         let _p0 = arena.add_player(0, 3.0, 0.0);
         let _p1 = arena.add_player(1, -3.0, 0.0);
@@ -3625,19 +3729,21 @@ mod tests {
         let _m1 = arena.add_hunter(0.0, 1.0);
         let _m2 = arena.add_hunter(0.0, -1.0);
         let before = arena.stats();
-        for _ in 0..5 {
+        for _ in 0..8 {
+            let lit = arena.stats().hunt.perception_lights;
             arena.step_tick();
+            assert!(arena.stats().hunt.perception_lights - lit <= 1, "two ids in two phases, three mobs");
         }
         let after = arena.stats();
         let diff = after.hunt.since(before.hunt);
-        assert_eq!(diff.hunt_ticks, 5);
-        assert_eq!(diff.perception_lights, 10, "2 players lit once per tick across 3 mobs");
+        assert_eq!(diff.hunt_ticks, 8);
+        assert_eq!(diff.perception_lights, 4, "2 players, each lit twice in 8 ticks across 3 mobs");
         assert_eq!(
             (
                 after.world_light_floods - before.world_light_floods,
                 after.world_light_reuses - before.world_light_reuses
             ),
-            (2, 8),
+            (2, 2),
             "each standing player's world is flooded once, and kept after"
         );
     }
@@ -3672,8 +3778,9 @@ mod tests {
             (self.body.low.x, self.body.low.z)
         }
 
+        /// Steps through the target's next look, which is when its light is made.
         fn step(&mut self) {
-            self.arena.step_tick();
+            self.arena.step_to_look(self.player);
         }
 
         /// The light the hunter holds of the target.
@@ -3797,17 +3904,26 @@ mod tests {
 
         // Independent 32-bit wrapping of hunt_ticks and perception_lights.
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(3.0, 0.0);
-        let _p1 = arena.add_player(1, -3.0, 0.0);
         arena.settle();
-        arena.sim.hunt_ticks = u32::MAX;
-        arena.sim.perception_lights = u32::MAX;
-        arena.shared.stats.publish_hunt(HuntWord { hunt_ticks: u32::MAX, perception_lights: u32::MAX });
-        let before = arena.stats().hunt;
-        arena.step_tick();
-        let after = arena.stats().hunt;
-        assert_eq!(after.hunt_ticks, 0, "hunt_ticks wrapped");
-        assert_eq!(after.perception_lights, 1, "perception_lights wrapped by 2");
-        assert_eq!(after.since(before), HuntWord { hunt_ticks: 1, perception_lights: 2 });
+        // Each counter wraps alone on a tick with a look, and the other keeps its remainder.
+        for (hunt_ticks, perception_lights) in [(u32::MAX, 5), (5, u32::MAX)] {
+            while !arena.looks_next(p0) {
+                arena.step_tick();
+            }
+            (arena.sim.hunt_ticks, arena.sim.perception_lights) = (hunt_ticks, perception_lights);
+            arena.shared.stats.publish_hunt(HuntWord { hunt_ticks, perception_lights });
+            let before = arena.stats().hunt;
+            arena.step_tick();
+            let after = arena.stats().hunt;
+            assert_eq!(
+                after,
+                HuntWord {
+                    hunt_ticks: hunt_ticks.wrapping_add(1),
+                    perception_lights: perception_lights.wrapping_add(1)
+                }
+            );
+            assert_eq!(after.since(before), HuntWord { hunt_ticks: 1, perception_lights: 1 });
+        }
 
         // Unavailable target: adds 1 to hunt_ticks, 0 to perception_lights, and counts perception_unavailable.
         let options = test_options(|content| {
@@ -4110,6 +4226,15 @@ mod tests {
             }
         };
 
+        // Steps through the player's next look, which the read answers.
+        let step_to_look = |sim: &mut Sim, tick: &mut u64| loop {
+            let looks = looked_at(sim.ran, p_handle.id);
+            step_tick(sim, tick);
+            if looks {
+                break;
+            }
+        };
+
         // Settle residency, catching an Unavailable verdict along the way.
         let mut saw_unavailable = false;
         let settle_start = tick;
@@ -4118,7 +4243,7 @@ mod tests {
             step_tick(&mut sim, &mut tick);
             if matches!(
                 sim.perception(m_handle, p_handle).state,
-                PerceptionState::Evaluated { verdict: Verdict::Unavailable, lit_voxels: 0 }
+                PerceptionState::Evaluated { verdict: Verdict::Unavailable, lit_voxels: 0, .. }
             ) {
                 saw_unavailable = true;
             }
@@ -4129,10 +4254,13 @@ mod tests {
         sim.actors.get_mut(p_handle).expect("p").wielded = 0;
         sim.actors.get_mut(p_handle).expect("p").state = standing(4.0, 0.0);
         sim.actors.get_mut(m_handle).expect("m").state = standing(0.0, 0.0);
-        step_tick(&mut sim, &mut tick);
+        step_to_look(&mut sim, &mut tick);
         assert_eq!(
             sim.perception(m_handle, p_handle),
-            PerceptionReply { tick, state: PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 } }
+            PerceptionReply {
+                tick,
+                state: PerceptionState::Evaluated { look: tick, verdict: Verdict::Dark, lit_voxels: 0 }
+            }
         );
 
         // 2. Dark with lit_voxels > 0: candle carrier beyond candle's range (~5.5 m) but within 12 m.
@@ -4148,9 +4276,13 @@ mod tests {
             );
             step_tick(&mut sim, &mut tick);
         }
+        step_to_look(&mut sim, &mut tick);
         match sim.perception(m_handle, p_handle) {
-            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels } } => {
-                assert_eq!(t, tick);
+            PerceptionReply {
+                tick: t,
+                state: PerceptionState::Evaluated { look, verdict: Verdict::Dark, lit_voxels },
+            } => {
+                assert_eq!((t, look), (tick, tick));
                 assert!(lit_voxels > 0, "candle lights body voxels even when too far");
             }
             other => panic!("expected Dark with lit_voxels > 0, got {other:?}"),
@@ -4169,9 +4301,13 @@ mod tests {
             );
             step_tick(&mut sim, &mut tick);
         }
+        step_to_look(&mut sim, &mut tick);
         match sim.perception(m_handle, p_handle) {
-            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } } => {
-                assert_eq!(t, tick);
+            PerceptionReply {
+                tick: t,
+                state: PerceptionState::Evaluated { look, verdict: Verdict::Seen, lit_voxels },
+            } => {
+                assert_eq!((t, look), (tick, tick));
                 assert!(lit_voxels > 0);
             }
             other => panic!("expected Seen, got {other:?}"),
@@ -4185,10 +4321,13 @@ mod tests {
                 let _ = sim.edit(VoxelPos::new(cx + 5, floor_y + dy, cz + dz), block("stone"), &shared);
             }
         }
-        step_tick(&mut sim, &mut tick);
+        step_to_look(&mut sim, &mut tick);
         match sim.perception(m_handle, p_handle) {
-            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Hidden, lit_voxels } } => {
-                assert_eq!(t, tick);
+            PerceptionReply {
+                tick: t,
+                state: PerceptionState::Evaluated { look, verdict: Verdict::Hidden, lit_voxels },
+            } => {
+                assert_eq!((t, look), (tick, tick));
                 assert!(lit_voxels > 0);
             }
             other => panic!("expected Hidden, got {other:?}"),
@@ -4196,10 +4335,24 @@ mod tests {
 
         // 5. OutOfSight beyond 12 m.
         sim.actors.get_mut(p_handle).expect("p").state = standing(15.0, 0.0);
+        step_to_look(&mut sim, &mut tick);
+        assert_eq!(
+            sim.perception(m_handle, p_handle),
+            PerceptionReply {
+                tick,
+                state: PerceptionState::Evaluated { look: tick, verdict: Verdict::OutOfSight, lit_voxels: 0 }
+            }
+        );
+
+        // Between looks the answer is the last look's, beside the last completed tick.
+        let looked = tick;
         step_tick(&mut sim, &mut tick);
         assert_eq!(
             sim.perception(m_handle, p_handle),
-            PerceptionReply { tick, state: PerceptionState::Evaluated { verdict: Verdict::OutOfSight, lit_voxels: 0 } }
+            PerceptionReply {
+                tick,
+                state: PerceptionState::Evaluated { look: looked, verdict: Verdict::OutOfSight, lit_voxels: 0 }
+            }
         );
 
         // 6. Stale handles after slot reuse report NoSuchMob / NoSuchTarget.
@@ -4493,7 +4646,8 @@ mod tests {
         // Player goes dark: mob gives up, pauses in slack stance, then resumes wandering near where it stopped.
         arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
-        for _ in 0..give_up {
+        arena.step_to_look(p0);
+        for _ in 0..give_up - 1 {
             arena.step_tick();
         }
         assert!(!arena.sim.actors.get(mob).expect("mob").chasing, "gave up chase");

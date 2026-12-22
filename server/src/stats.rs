@@ -233,7 +233,8 @@ pub struct ServerStats {
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
-    /// Of those heard, the noises a hunter took of its target to re-acquire it, and those that woke a wandering mob.
+    /// Of those heard, the noises a hunter took of its target to re-acquire it, and those that woke a wandering mob:
+    /// the rest a hunter took of a target it still held a sight of.
     pub targets_reacquired_by_hearing: u64,
     pub mobs_woken_by_hearing: u64,
     /// The actors within a client's interest, and those in its told set, added up over every tick the sim told a
@@ -646,6 +647,11 @@ impl Counters {
         self.targets_reacquired_by_hearing.fetch_add(1, Relaxed);
     }
 
+    /// Counts a noise a hunter took of a target it holds a sight of, which finds nothing again.
+    pub(crate) fn noise_heard_in_sight(&self) {
+        self.noises_heard.fetch_add(1, Relaxed);
+    }
+
     /// Counts a noise that woke a wandering mob.
     pub(crate) fn mob_woken_by_hearing(&self) {
         self.noises_heard.fetch_add(1, Relaxed);
@@ -1044,8 +1050,14 @@ mod tests {
 
     fn keep(counters: &Counters, recording: u64, tick: u64, mob: ActorHandle) {
         let cpu = [Duration::ZERO; Stage::COUNT];
-        let figures =
-            TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default() };
+        let figures = TickStages {
+            tick,
+            busy_cpu: Duration::ZERO,
+            spin: Duration::ZERO,
+            cpu,
+            routes: RouteAges::default(),
+            lit: 0,
+        };
         counters.keep_stages(recording, figures, [(mob, true)]);
     }
 

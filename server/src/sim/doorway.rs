@@ -6,17 +6,18 @@
 //!
 //! The course asks of the route what the flow criterion does: the player stays in sight, nothing written into what
 //! the zombie remembers, until the route is adopted, and the zombie holds them as its target on every tick of it;
-//! then they step aside, two metres from where the zombie last saw them, behind the wall's solid beside the door,
-//! so that the navigator, on the frame, loses them on the first tick, remembering the place in the room, and sees
-//! them again as it comes to the lane, before it is through. It arrives within its reach of the player, within
-//! 1.5 L / walk speed + 2 s of the tick it lost sight, L being the shortest walkable route worked by hand: from
-//! where it stands, straight to the doorway's lane a body's half width out from the wall, along the lane, the only
-//! one its box fits, and straight on to the player, less the reach.
+//! then they step aside, 2.5 m from where the zombie last saw them, behind the wall's solid beside the door. A mob
+//! holds its sight until the player's next look, so the navigator goes on for the ticks until then and loses them at
+//! it, remembering the place in the room, and sees them again as it comes to the lane, before it is through. It
+//! arrives within its reach of the player, within 1.5 L / walk speed + 2 s of that failing look, L being the
+//! shortest walkable route worked by hand: from where it stands at the look, straight to the doorway's lane a body's
+//! half width out from the wall, along the lane, the only one its box fits, and straight on to the player, less the
+//! reach.
 //!
 //! The steerer is the control the criterion names: the same knowledge of the target, and no route. What its senses
 //! give its hunt each tick is replaced, before the hunt decides, by what the navigator's gave, so that the two differ
-//! by the navigation entry alone: the player seen until they step aside, then the room's place with the count of
-//! unseen ticks and the sight regained as the navigator had them. It goes straight, and stalls.
+//! by the navigation entry alone: the player seen until the navigator's failing look, then the room's place with the
+//! count of unseen ticks and the sight regained as the navigator had them. It goes straight, and stalls.
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::worldgen::{Building, building_at};
 
@@ -33,16 +34,16 @@ const LAST_SEEN: [i32; 3] = [165, -67, 17];
 
 /// The most ticks after the player steps aside that the navigator, which the wall beside the door hides them from on
 /// the frame, may take to lose sight of them.
-const FIRST_UNSEEN_TICKS: u64 = 3;
+const FIRST_UNSEEN_TICKS: u64 = 6;
 
 /// The most ticks the player is kept in sight waiting for a route: the first route over the building's chunks is
 /// adopted a little after two hundred ticks at the shipped budget.
 const SIGHT_TICKS: u64 = 600;
 
 /// Where the player steps to, in voxels east of the column they were seen in: hidden by the wall beside the door
-/// from a zombie stalled on the frame, in view of it once it is on its way through (it sees them again as it
-/// comes to the lane, before it is through).
-const ASIDE: i32 = 4;
+/// from a zombie stalled on the frame and for the few ticks it goes on before its next look, in view of it once it
+/// is on its way through (it sees them again as it comes to the lane, before it is through).
+const ASIDE: i32 = 5;
 
 /// The lane through the doorway a zombie's box fits, in metres either side of its middle line.
 const LANE_HALF_WIDTH: f32 = 0.15;
@@ -61,17 +62,17 @@ struct Course {
     adopted: Option<u64>,
     /// The tick the player stepped out of sight.
     lost: u64,
-    /// The ticks, counted from `lost`, until the zombie first did not sense the player.
+    /// The ticks, counted from `lost`, until the zombie first did not sense the player: the look that failed.
     first_unseen: Option<u64>,
-    /// The ticks, counted from `lost`, until the zombie sensed the player again.
+    /// The ticks, counted from the look that failed, until the zombie sensed the player again.
     regained: Option<u64>,
     /// The most ticks it went without sensing them.
     unseen_most: u64,
-    /// The bound, in ticks from `lost`, on its arrival: 1.5 L / walk speed + 2 s.
+    /// The bound, in ticks from the look that failed, on its arrival: 1.5 L / walk speed + 2 s.
     bound: f32,
     /// The tick the zombie first stood in the doorway.
     crossed: Option<u64>,
-    /// The ticks, counted from `lost`, until it first came within reach of the player.
+    /// The ticks, counted from the look that failed, until it first came within reach of the player.
     arrived: Option<u64>,
     /// Where it last saw the player, as the sim kept it, on the first tick it did not sense them.
     remembered: Option<[i32; 3]>,
@@ -123,6 +124,7 @@ struct Replay<'a> {
 /// navigates by no route, and what its senses gave, before it decides what to do, is replaced by what the navigator's
 /// gave, tick by tick, so that its seen and unseen branches, its hearing and its giving up run on the navigator's
 /// knowledge. The player stays in sight for as long as the navigator had them, and steps aside on the same tick.
+#[allow(clippy::too_many_lines)] // one course, told from its start to its end
 fn course(replay: Option<&Replay>) -> Course {
     let mut arena = Arena::generated(SET);
     let building = building_of(&arena);
@@ -160,12 +162,19 @@ fn course(replay: Option<&Replay>) -> Course {
 
     let mut crossed = None;
     let mut adopted = None;
+    // Until its first look at the player the zombie has no sight of them.
+    while !arena.looks_next(player) {
+        arena.step_tick();
+        keep(&arena);
+    }
     let started = arena.tick;
     loop {
         arena.step_tick();
         keep(&arena);
         let held = arena.sim.mobs.get(mob).expect("mob").target.expect("the zombie senses the player");
-        assert!(held.handle == player && held.ticks_unseen == 0, "in sight at tick {}: {held:?}", arena.tick - started);
+        // The senses are what the hunt was given, which for a control are the navigator's.
+        let sighted = arena.sim.senses_given().last().is_some_and(|senses| senses.seen.is_some());
+        assert!(held.handle == player && sighted, "in sight at tick {}: {held:?}", arena.tick - started);
         let here = arena.sim.actors.get(mob).expect("mob").state.position;
         if crossed.is_none() && in_doorway(&building, &here) {
             crossed = Some(arena.tick - started);
@@ -183,12 +192,32 @@ fn course(replay: Option<&Replay>) -> Course {
     // Out of sight: aside, behind the wall beside the door, near where the zombie last saw them.
     let aside = standing([mid_x + ASIDE, floor, building.min_z + 3]);
     arena.sim.actors.get_mut(player).expect("player").state.position = aside;
+    // The zombie holds its sight until the look that fails, which is where losing it is counted from: `first_unseen`
+    // in ticks from the move, and the arrival and the sight regained in ticks from that look.
+    let mut waited = 0;
+    loop {
+        arena.step_tick();
+        keep(&arena);
+        waited += 1;
+        let here = arena.sim.actors.get(mob).expect("mob").state.position;
+        if crossed.is_none() && in_doorway(&building, &here) {
+            crossed = Some(arena.tick - started);
+        }
+        if arena.sim.mobs.get(mob).expect("mob").target.is_none_or(|target| target.ticks_unseen > 0) {
+            break;
+        }
+        assert!(waited < remembered, "its sight of the player is cut");
+    }
+    // The first tick the zombie does not sense the player, with the target still the player and the place where it saw
+    // them.
+    let held = arena.sim.mobs.get(mob).expect("mob").target.expect("it still has its target");
+    assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");
+    let (first_unseen, remembered_at_loss) = (Some(waited), Some(held.last_seen.voxel()));
     let here = arena.sim.actors.get(mob).expect("mob").state.position;
     let door = standing([mid_x, floor, building.min_z]);
     let bound = (1.5 * route_m(&here, &aside, &door, reach) / walk_speed + 2.0) * hz;
-    let (mut arrived, mut regained, mut unseen_most) = (None, None, 0);
-    let (mut first_unseen, mut remembered_at_loss) = (None, None);
-    for tick in 1..remembered {
+    let (mut arrived, mut regained, mut unseen_most) = (None, None, 1);
+    for tick in 1..remembered - 1 {
         arena.step_tick();
         keep(&arena);
         let here = arena.sim.actors.get(mob).expect("mob").state.position;
@@ -196,15 +225,8 @@ fn course(replay: Option<&Replay>) -> Course {
             crossed = Some(arena.tick - started);
         }
         let unseen = arena.sim.mobs.get(mob).expect("mob").target.map(|target| target.ticks_unseen);
-        if first_unseen.is_none() && unseen > Some(0) {
-            // The first tick the zombie does not sense the player, with the target still the player and the place
-            // where it saw them.
-            let held = arena.sim.mobs.get(mob).expect("mob").target.expect("it still has its target");
-            assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");
-            first_unseen = Some(tick);
-            remembered_at_loss = Some(held.last_seen.voxel());
-        }
-        if regained.is_none() && unseen_most > 0 && unseen == Some(0) {
+        let fresh = arena.sim.senses_given().last().is_some_and(|senses| senses.seen.is_some_and(|sight| sight.fresh));
+        if regained.is_none() && fresh {
             regained = Some(tick);
         }
         unseen_most = unseen_most.max(unseen.unwrap_or(0));
@@ -240,14 +262,17 @@ fn a_zombie_stalled_on_the_doorway_frame_goes_through_it_to_a_player_it_lost_sig
     );
     assert!(
         navigator.arrived.is_some_and(|ticks| tick(ticks) <= navigator.bound),
-        "it comes within reach of the player within the bound of losing sight: {navigator:?}"
+        "it comes within reach of the player within the bound of the look that failed: {navigator:?}"
     );
     assert!(navigator.regained.is_some(), "and it sees them again on arriving: {navigator:?}");
 
     // Straight at what it is told, which is what the navigator holds on every tick, it stalls on the frame for as
-    // long as the navigator saw the player, and after. The navigator, whose sight the wall cuts at once, remembers the
+    // long as the navigator saw the player, and after. The navigator, whose sight the wall cuts at its next look, remembers the
     // place in the room.
-    assert!(navigator.first_unseen.is_some_and(|tick| tick <= FIRST_UNSEEN_TICKS), "lost at once: {navigator:?}");
+    assert!(
+        navigator.first_unseen.is_some_and(|tick| tick <= FIRST_UNSEEN_TICKS),
+        "lost at its first look once the wall hides them: {navigator:?}"
+    );
     assert_eq!(navigator.remembered, Some(LAST_SEEN), "where it last saw the player: {navigator:?}");
     let steerer = course(Some(&Replay { lost: navigator.lost, senses: &navigator.senses }));
     assert_eq!(steerer.senses, navigator.senses, "the steerer's hunt is given the navigator's senses on every tick");

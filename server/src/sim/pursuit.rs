@@ -176,6 +176,10 @@ fn wall_course(
     let hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
     let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
 
+    // Until its first look at the player the mob has no sight of them.
+    while !arena.looks_next(player) {
+        arena.step_tick();
+    }
     // In sight until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
     while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
@@ -183,12 +187,15 @@ fn wall_course(
         arena.step_tick();
         staged += 1;
         let held = target_of(&arena).expect("the mob sees the player");
-        assert!(held.handle == player && held.ticks_unseen == 0, "in sight at staging tick {staged}: {held:?}");
+        assert!(held.handle == player && arena.holds_sight(mob, player), "in sight at staging tick {staged}: {held:?}");
     }
 
-    // The glass is closed: the first tick after it is the first the mob does not sense the player, with the target
-    // still the player and the place where it saw them, which is not a tick of the staging.
+    // The glass is closed: the player's next look is the first that fails, with the target still the player and the
+    // place where it saw them. Until then the mob holds its sight; the course is timed from that look.
     window(&mut arena, at, "stone");
+    while !arena.looks_next(player) {
+        arena.step_tick();
+    }
     arena.step_tick();
     let held = target_of(&arena).expect("it still has its target");
     assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");
@@ -206,7 +213,7 @@ fn wall_course(
     let (mut arrived, mut regained) = (None, None);
     for tick in 1..remembers - 1 {
         arena.step_tick();
-        if regained.is_none() && target_of(&arena).is_some_and(|held| held.ticks_unseen == 0) {
+        if regained.is_none() && arena.saw_at(mob, player) {
             regained = Some(tick);
         }
         if arrived.is_none() && distance_to(&arena, mob, &place) <= habitus.reach {
@@ -278,7 +285,7 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     let mob = arena.add_mob(kind, 0.0, 0.0);
     let ahead = arena.sim.actors.get(p0).expect("p0").state.position;
     face(&mut arena, mob, &ahead);
-    arena.step_tick();
+    arena.step_to_look(p0);
     let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
     assert_eq!(target.handle, p0);
     let last_seen = target.last_seen;
@@ -291,8 +298,11 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     // 15 m away is inside the 16 m the sim holds and outside the 12 m the mob sees.
     arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
     let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    // The first look that fails is where it starts to count.
+    arena.step_to_look(p0);
+    assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("remembered").ticks_unseen, 1);
     let mut arrived = None;
-    for unseen in 1..give_up {
+    for unseen in 2..give_up {
         arena.step_tick();
         assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "remembers at unseen tick {unseen}");
         if distance_to(&arena, mob, &last_seen) <= LAST_SEEN_ARRIVAL_M {

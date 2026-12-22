@@ -72,6 +72,8 @@ pub struct TickStages {
     /// The CPU of each stage, by `Stage`.
     pub cpu: [Duration; Stage::COUNT],
     pub routes: RouteAges,
+    /// The targets lit on the tick: several where the players whose turn it is are in mobs' sight.
+    pub lit: u32,
 }
 
 /// A mob that has wanted a route: since when, and since when it has been given one.
@@ -219,7 +221,7 @@ mod tests {
 
     fn figures(tick: u64) -> TickStages {
         let cpu = [Duration::ZERO; Stage::COUNT];
-        TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default() }
+        TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default(), lit: 0 }
     }
 
     #[test]

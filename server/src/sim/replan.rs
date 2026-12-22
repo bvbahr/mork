@@ -216,15 +216,20 @@ fn floor_voxels(arena: &Arena, mob: ActorHandle) -> [f32; 2] {
     [x / VOXEL_METRES, z / VOXEL_METRES]
 }
 
-/// Whether `player` is the target `mob` holds and sees now.
+/// Whether `player` is the target `mob` holds, seen at their last look.
 fn in_sight(arena: &Arena, mob: ActorHandle, player: ActorHandle) -> bool {
-    arena.sim.mobs.get(mob).expect("mob").target.is_some_and(|held| held.handle == player && held.ticks_unseen == 0)
+    arena.sim.mobs.get(mob).expect("mob").target.is_some_and(|held| held.handle == player)
+        && arena.holds_sight(mob, player)
 }
 
 /// Staging by real sight: steps until `mob`, which sees `player` through A, is within `NEAR_M` of A's mouth. How
 /// many ticks that took.
 fn approach(arena: &mut Arena, at: i32, mob: ActorHandle, player: ActorHandle) -> u64 {
     let mouth = [voxels_f(at) - 1.5, voxels_f(A_Z) + 0.5];
+    // Until its first look at the player the mob has no sight of them.
+    while !arena.looks_next(player) {
+        arena.step_tick();
+    }
     let mut staged = 0;
     loop {
         arena.step_tick();

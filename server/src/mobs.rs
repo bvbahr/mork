@@ -379,6 +379,64 @@ impl Mobs {
     }
 }
 
+/// A mob looks at a player on one tick of every this many that the sim runs.
+pub(crate) const LOOK_EVERY_TICKS: u32 = 4;
+
+/// Whether the player with actor id `id` is looked at on the tick after `ran` ticks the sim has run, so that players
+/// whose ids differ modulo `LOOK_EVERY_TICKS` are lit on different ticks. The count may wrap, which keeps every
+/// phase: it divides the count's range.
+pub(crate) fn looked_at(ran: u32, id: u16) -> bool {
+    ran.wrapping_add(u32::from(id)).is_multiple_of(LOOK_EVERY_TICKS)
+}
+
+/// A player's last look: the tick it was on and where they stood at it. All mobs look at once, so what one saw of
+/// them is its verdict of that tick.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Look {
+    /// The player, whose generation is 0, which is no actor's, where the entry has not been used.
+    pub(crate) handle: ActorHandle,
+    pub(crate) tick: u64,
+    pub(crate) place: MorkPosition,
+}
+
+/// The last look of each player, `capacity.players` of them. An entry is found by the player's full handle and not by
+/// seat or slot, so that whoever takes either after one who left has no look of theirs.
+pub(crate) struct Looks {
+    entries: Box<[Look]>,
+}
+
+impl Looks {
+    pub(crate) fn new(players: usize) -> Self {
+        Self { entries: vec![Look::default(); players].into_boxed_slice() }
+    }
+
+    pub(crate) const fn bytes(players: usize) -> usize {
+        players * size_of::<Look>()
+    }
+
+    /// Keeps a look, in the entry of the slot's last holder or else in one whose player is gone. `present` says
+    /// whether a handle still names an actor. There is an entry for every seat, and a player's actor is a seat's: only
+    /// a test that puts more players in the actor table than there are seats finds none, and those are not looked at.
+    pub(crate) fn keep(&mut self, look: Look, present: impl Fn(ActorHandle) -> bool) {
+        let at = self
+            .entries
+            .iter()
+            .position(|entry| entry.handle.id == look.handle.id && entry.handle.generation != 0)
+            .or_else(|| self.entries.iter().position(|entry| !present(entry.handle)));
+        if let Some(at) = at {
+            self.entries[at] = look;
+        }
+    }
+
+    pub(crate) fn of(&self, player: ActorHandle) -> Option<&Look> {
+        self.entries.iter().find(|entry| entry.handle == player && player.generation != 0)
+    }
+
+    pub(crate) fn all(&self) -> &[Look] {
+        &self.entries
+    }
+}
+
 /// One target's cached `BodyLight` for a single tick, keyed by actor slot, and the revision of the
 /// held world its world light was made from.
 #[derive(Clone, Copy, Debug, Default)]
@@ -391,8 +449,8 @@ pub(crate) struct CachedLight {
     pub(crate) light: BodyLight,
 }
 
-/// Per-tick light cache of `capacity.actors` entries so each target's light is computed at most
-/// once per tick regardless of how many mobs evaluate it.
+/// Light cache of `capacity.actors` entries, so that each target's light is computed at most once on the tick it is
+/// looked at, regardless of how many mobs evaluate it.
 pub(crate) struct LightCache {
     entries: Box<[CachedLight]>,
 }
@@ -411,6 +469,19 @@ impl LightCache {
     }
 }
 
+/// What a mob has made of a held sight since its look, beside the verdict, which it does not change: what the look saw
+/// is still what the desk is told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SightMark {
+    #[default]
+    Unmarked,
+    /// A noise of the target came after the look: the sight counts only while the mob still hunts them.
+    Heard,
+    /// The mob has turned from a target heard since the look: the sight counts no more, or turning back to them would
+    /// go to a place older than the last the mob knew.
+    Spent,
+}
+
 /// One viewer-target pair's recorded perception verdict from the tick it was last evaluated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VerdictEntry {
@@ -419,11 +490,26 @@ pub(crate) struct VerdictEntry {
     pub(crate) target_generation: u32,
     pub(crate) verdict: Verdict,
     pub(crate) lit_voxels: u16,
+    pub(crate) mark: SightMark,
 }
 
 impl Default for VerdictEntry {
     fn default() -> Self {
-        Self { tick: 0, viewer_generation: 0, target_generation: 0, verdict: Verdict::Unavailable, lit_voxels: 0 }
+        Self {
+            tick: 0,
+            viewer_generation: 0,
+            target_generation: 0,
+            verdict: Verdict::Unavailable,
+            lit_voxels: 0,
+            mark: SightMark::Unmarked,
+        }
+    }
+}
+
+impl VerdictEntry {
+    /// Whether it is the verdict of `viewer` on `target` at the look of tick `tick`.
+    pub(crate) fn is_of(&self, viewer: ActorHandle, target: ActorHandle, tick: u64) -> bool {
+        self.tick == tick && self.viewer_generation == viewer.generation && self.target_generation == target.generation
     }
 }
 
@@ -457,7 +543,28 @@ impl Verdicts {
             target_generation: target.generation,
             verdict,
             lit_voxels,
+            mark: SightMark::Unmarked,
         };
+    }
+
+    /// Marks the pair's verdict as heard since its look, unless it is already spent.
+    pub(crate) fn mark_heard(&mut self, viewer: ActorHandle, target: ActorHandle) {
+        let entry = self.entry_mut(viewer.id, target.id);
+        if entry.mark == SightMark::Unmarked {
+            entry.mark = SightMark::Heard;
+        }
+    }
+
+    /// Spends the pair's sight where it has been heard since its look, as the mob turns from the target.
+    pub(crate) fn spend_heard(&mut self, viewer: ActorHandle, target: ActorHandle) {
+        let entry = self.entry_mut(viewer.id, target.id);
+        if entry.mark == SightMark::Heard {
+            entry.mark = SightMark::Spent;
+        }
+    }
+
+    fn entry_mut(&mut self, viewer: u16, target: u16) -> &mut VerdictEntry {
+        &mut self.entries[usize::from(viewer) * self.stride + usize::from(target)]
     }
 
     pub(crate) fn get(&self, viewer: u16, target: u16) -> VerdictEntry {
