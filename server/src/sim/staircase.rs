@@ -226,6 +226,10 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
     let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
     let position = |arena: &Arena| arena.sim.actors.get(mob).expect("mob").state.position;
 
+    // Until its first look at the player the mob has no sight of them.
+    while !arena.looks_next(player) {
+        arena.step_tick();
+    }
     // In sight, until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
     while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
@@ -233,7 +237,7 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
         arena.step_tick();
         staged += 1;
         let held = target_of(&arena).expect("the pursuer sees the player");
-        assert!(held.handle == player && held.ticks_unseen == 0, "in sight at staging tick {staged}: {held:?}");
+        assert!(held.handle == player && arena.holds_sight(mob, player), "in sight at staging tick {staged}: {held:?}");
     }
 
     // The glass is closed: the first tick it does not see the player begins its count, with the target still the
@@ -262,7 +266,7 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
         if left_tower.is_none() && y < top - 0.1 && course.height > 0 && start_height > 0 {
             left_tower = Some([x, z]);
         }
-        if regained.is_none() && target_of(&arena).is_some_and(|held| held.ticks_unseen == 0) {
+        if regained.is_none() && arena.saw_at(mob, player) {
             regained = Some((tick, [x, z]));
         }
         let to_place = position(&arena).to(&place);

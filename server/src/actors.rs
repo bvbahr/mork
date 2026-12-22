@@ -65,7 +65,7 @@ impl Actor {
 /// past its actor reaches nobody, until the slot's generation counter wraps past `u32::MAX` back
 /// to 1 and an old handle could name a new occupant. The wire keeps only the slot as the actor's id, and the low bits
 /// of the generation as its incarnation (`ActorHandle::incarnation`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActorHandle {
     /// The slot, which is the id clients are told.
     pub id: u16,

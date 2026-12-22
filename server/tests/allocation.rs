@@ -361,7 +361,7 @@ fn fresh_actor_pos(
     (tick, wire.state.position)
 }
 
-/// Waits for a completed-tick perception verdict strictly after `barrier_tick`.
+/// Waits for a perception verdict of a look strictly after `barrier_tick`, and returns the look's tick.
 fn wait_perception(
     server: &Server,
     mob: ActorHandle,
@@ -370,9 +370,16 @@ fn wait_perception(
     what: &str,
     accept: impl Fn(PerceptionState) -> bool,
 ) -> u64 {
-    let reply =
-        wait_for(what, || server.perception(mob, target), |reply| reply.tick > barrier_tick && accept(reply.state));
-    reply.tick
+    let looked = |state| match state {
+        PerceptionState::Evaluated { look, .. } => Some(look),
+        _ => None,
+    };
+    let reply = wait_for(
+        what,
+        || server.perception(mob, target),
+        |reply| looked(reply.state).is_some_and(|look| look > barrier_tick) && accept(reply.state),
+    );
+    looked(reply.state).expect("an evaluated look was waited for")
 }
 
 /// Horizontal (XZ) distance in metres between two positions.
@@ -440,14 +447,16 @@ fn prepare_hunt_pad(server: &Server, clients: &mut [ScriptedClient]) -> [i32; 3]
 /// Tick-qualified loss snapshot captured when `c0` steps behind the corner screen wall.
 struct LossSnapshot {
     t_last_seen: u64,
+    /// The tick of the first look that failed.
+    t_lost: u64,
     last_seen: MorkPosition,
     t_h_lost: u64,
     h_lost: MorkPosition,
 }
 
 /// Walks `c0` north behind the corner screen wall while sampling perception and actors frames
-/// every tick, capturing `c0`'s position on the exact last `Seen` tick and the hunter's position
-/// on or after the immediately following `Hidden` tick, then seals the corridor north of
+/// every tick, capturing `c0`'s position on the tick of the last `Seen` look and the hunter's position
+/// on or after the tick of the immediately following `Hidden` look, then seals the corridor north of
 /// `last_seen`.
 fn hide_behind_corner(
     server: &Server,
@@ -472,10 +481,10 @@ fn hide_behind_corner(
             std::thread::sleep(PUMP_INTERVAL); // wall: pace
         }
         match reply.state {
-            PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0 => {
-                last_seen_tick = Some(reply.tick);
+            PerceptionState::Evaluated { look, verdict: Verdict::Seen, lit_voxels, .. } if lit_voxels > 0 => {
+                last_seen_tick = Some(look);
             }
-            PerceptionState::Evaluated { verdict: Verdict::Hidden, .. } => break reply.tick,
+            PerceptionState::Evaluated { look, verdict: Verdict::Hidden, .. } => break look,
             PerceptionState::NoSuchMob | PerceptionState::NoSuchTarget => {
                 panic!("allocation hunt: unexpected perception state {:?}", reply.state);
             }
@@ -493,8 +502,8 @@ fn hide_behind_corner(
     let t_last_seen = last_seen_tick.expect("allocation hunt: c0 was Seen before Hidden");
     assert_eq!(
         server.ticks_issued(t_last_seen, t_lost),
-        Some(1),
-        "allocation hunt: missed perception sample between last Seen tick {t_last_seen} and Hidden tick {t_lost}"
+        Some(4),
+        "allocation hunt: missed a look between last Seen look {t_last_seen} and Hidden look {t_lost}"
     );
     let &(last_seen, _) = frames
         .get(&t_last_seen)
@@ -516,7 +525,7 @@ fn hide_behind_corner(
     support::lay(server, &seal_wall, support::rock());
     support::lay(server, &clear_corner, AIR);
     stand_still(server, c0);
-    LossSnapshot { t_last_seen, last_seen, t_h_lost, h_lost }
+    LossSnapshot { t_last_seen, t_lost, last_seen, t_h_lost, h_lost }
 }
 
 /// Proves the hunter moves from `loss.h_lost` to within `LAST_SEEN_ARRIVAL_M` of `loss.last_seen`
@@ -540,9 +549,9 @@ fn assert_last_seen_arrival_and_stand(
         |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M),
     )
     .expect("hunter arrived at last_seen");
-    // A mob increments ticks_unseen only when it steps, never for a skipped period.
-    let since_seen = |tick| server.ticks_issued(loss.t_last_seen, tick).expect("hunt in recent tick history");
-    let arrived = since_seen(t_arrived);
+    // A mob increments ticks_unseen only when it steps, never for a skipped period, from 1 at the look that fails.
+    let unseen_at = |tick| server.ticks_issued(loss.t_lost, tick).expect("hunt in recent tick history") + 1;
+    let arrived = unseen_at(t_arrived);
     assert!(arrived < give_up_ticks, "hunter arrived after {arrived} ticks, give-up at {give_up_ticks}");
     let moved_after_loss = horiz_dist(&loss.h_lost, &h_arrived);
     assert!(
@@ -552,10 +561,10 @@ fn assert_last_seen_arrival_and_stand(
     );
 
     let mut after = |ticks, what: &str| {
-        let mut next = loss.t_last_seen + ticks;
+        let mut next = loss.t_lost + ticks - 1;
         loop {
             let (tick, pos) = fresh_actor_pos(c0, c1, hunter_id, next, what);
-            let elapsed = since_seen(tick);
+            let elapsed = unseen_at(tick);
             if elapsed >= ticks {
                 break (elapsed, pos);
             }
@@ -782,7 +791,7 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
         p0_handle,
         edit_barrier,
         "allocation hunt: hunter sees c0",
-        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
+        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels, .. } if lit_voxels > 0),
     );
     let (t_h0, h_seen) = fresh_actor_pos(c0, c1, hunter.id, t_seen, "allocation hunt: hunter at seen");
     assert_eq!(h_seen.voxel()[1], floor_y, "the hunter must stand on the pad");

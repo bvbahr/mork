@@ -55,12 +55,12 @@ fn stand(arena: &mut Arena, seats: &[(usize, Option<Build>)]) {
     arena.step_tick();
 }
 
-fn position_of(arena: &Arena, actor: ActorHandle) -> MorkPosition {
+pub(super) fn position_of(arena: &Arena, actor: ActorHandle) -> MorkPosition {
     arena.sim.actors.get(actor).expect("actor").state.position
 }
 
 /// Makes the player already walking along `yaw` at the kind's whole speed, as one that has walked for a while is.
-fn walking_already(arena: &mut Arena, player: ActorHandle, yaw: u16) {
+pub(super) fn walking_already(arena: &mut Arena, player: ActorHandle, yaw: u16) {
     let speed = arena.shared.options.habitus_table.player().walk_speed;
     let state = &mut arena.sim.actors.get_mut(player).expect("player").state;
     let (sin, cos) = mork_core::movement::heading_sin_cos(yaw);
@@ -78,7 +78,7 @@ fn within(ticks: usize, limit: f32) -> bool {
 }
 
 /// The target `mob` holds, as the player it hunts, where it last had it and how long it has been without it.
-fn hunted(arena: &Arena, mob: ActorHandle) -> Option<Target> {
+pub(super) fn hunted(arena: &Arena, mob: ActorHandle) -> Option<Target> {
     arena.sim.mobs.get(mob).expect("mob").target
 }
 
@@ -106,7 +106,7 @@ pub(super) fn placing_against(
     Build::Place { at, block: block(name), look }
 }
 
-fn noises_made(arena: &Arena) -> u64 {
+pub(super) fn noises_made(arena: &Arena) -> u64 {
     arena.stats().noises_made
 }
 
@@ -263,9 +263,14 @@ fn a_mob_that_sees_a_player_hunts_the_one_it_sees_and_not_the_one_it_hears() {
     arena.settle();
     let mob = arena.add_mob(NAVIGATOR, 0.0, 0.0);
     walking_already(&mut arena, walker, FACING_X);
+    // On the tick of the seen player's look, so that both reach the mob at once.
+    while !arena.looks_next(seen) {
+        stand(&mut arena, &[(0, None), (1, None)]);
+    }
+    let noises = noises_made(&arena);
     drive(&arena, 0, FACING_Z, 0, None);
     walk(&mut arena, 1, FACING_X);
-    assert_eq!(noises_made(&arena), 1);
+    assert_eq!(noises_made(&arena), noises + 1);
     assert_eq!(hunted(&arena, mob).map(|target| target.handle), Some(seen));
 }
 
@@ -362,7 +367,7 @@ fn a_hunter_keeps_its_target_when_another_player_it_never_saw_makes_the_nearer_n
         let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
         state.yaw = steer_towards(&state.position, &ahead, 0.0, false, state.yaw).yaw;
     }
-    stand(&mut arena, &[(0, None), (1, None)]);
+    arena.step_to_look(target_player);
     let held = hunted(&arena, mob).expect("seen");
     assert_eq!(held.handle, target_player);
     let seen_at = held.last_seen;
@@ -370,9 +375,19 @@ fn a_hunter_keeps_its_target_when_another_player_it_never_saw_makes_the_nearer_n
     arena.sim.actors.get_mut(target_player).expect("player").state = arena.standing_at(-4.0, -3.0);
     let ticks = 6;
     walking_already(&mut arena, other, FACING_X);
+    // Until the look that fails the mob holds its sight; the count starts at that one.
+    let mut walked = 0;
+    while !arena.looks_next(target_player) {
+        drive(&arena, 0, FACING_Z, 0, None);
+        walk(&mut arena, 1, FACING_X);
+        walked += 1;
+        let held = hunted(&arena, mob).expect("still hunting");
+        assert_eq!((held.handle, held.last_seen, held.ticks_unseen), (target_player, seen_at, 0), "held till the look");
+    }
     for unseen in 1..=ticks {
         drive(&arena, 0, FACING_Z, 0, None);
         walk(&mut arena, 1, FACING_X);
+        walked += 1;
         let held = hunted(&arena, mob).expect("still hunting");
         assert_eq!(held.handle, target_player);
         assert_eq!(
@@ -381,7 +396,7 @@ fn a_hunter_keeps_its_target_when_another_player_it_never_saw_makes_the_nearer_n
             "the other's noise is not heard: tick {unseen}"
         );
     }
-    assert_eq!(noises_made(&arena), ticks, "though it made one a tick, nearer than the target");
+    assert_eq!(noises_made(&arena), walked, "though it made one a tick, nearer than the target");
     assert_eq!(arena.stats().noises_heard, 0);
 
     // The target's own step moves the place and starts the count again.
@@ -406,11 +421,15 @@ fn a_hunter_that_hears_nothing_forgets_its_target_as_before_and_a_deaf_one_hears
             let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
             state.yaw = steer_towards(&state.position, &ahead, 0.0, false, state.yaw).yaw;
         }
-        stand(&mut arena, &[(0, None)]);
+        arena.step_to_look(player);
         assert!(hunted(&arena, mob).is_some());
         // Behind the mob and out of its view, walking in earshot for a while.
         arena.sim.actors.get_mut(player).expect("player").state = arena.standing_at(-3.0, -2.0);
         walking_already(&mut arena, player, FACING_X);
+        // Through the look that fails, where the count starts, and four ticks after it.
+        while !arena.looks_next(player) {
+            walk(&mut arena, 0, FACING_X);
+        }
         for _ in 0..5 {
             walk(&mut arena, 0, FACING_X);
         }
@@ -557,16 +576,11 @@ struct After {
     held: Option<Target>,
     /// Whether the mob heard a noise this tick.
     heard: bool,
+    /// Whether this tick's look saw the player.
+    saw: bool,
     mob: MorkPosition,
     player: MorkPosition,
     graph_units: u64,
-}
-
-impl After {
-    /// Whether the mob sensed the player by sight this tick.
-    fn sees(&self) -> bool {
-        !self.heard && self.held.is_some_and(|target| target.ticks_unseen == 0)
-    }
 }
 
 /// What a course of the hall came to: the mob's places while the player was kept in its view, where the player
@@ -595,6 +609,11 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let mut hall = Hall::built(kind, false);
     let (arena, ground, player, mob) = (&mut hall.arena, &hall.ground, hall.player, hall.mob);
     let mut staging = Vec::new();
+    // Until its first look at the player the mob has no sight of them.
+    while !arena.looks_next(player) {
+        stand(arena, &[(0, None)]);
+        staging.push(position_of(arena, mob));
+    }
     while arena.stats().nav.routes_adopted == 0 {
         assert!(
             arena.tick < STAGING_TICKS,
@@ -632,6 +651,14 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
     let mut after = Vec::new();
     let mut stopped = None;
+    // The mob holds its sight until the player's next look, which is the first that fails: what comes after the player
+    // left is counted from it.
+    while !arena.looks_next(player) {
+        drive(arena, 0, FACING_Z, 0, None);
+        arena.step_tick();
+        let held = hunted(arena, mob).expect("it holds its sight");
+        assert_eq!((held.handle, held.last_seen, held.ticks_unseen), (player, seen_at, 0), "until the look");
+    }
     for n in 0..give_up + 150 {
         let steer = steer_towards(&position_of(arena, player), &goal, 0.1, false, 0);
         if moves_on && n > 0 && steer.forward != 0 {
@@ -647,6 +674,7 @@ fn course(kind: &str, moves_on: bool) -> Course {
         after.push(After {
             held: hunted(arena, mob),
             heard: arena.stats().noises_heard > heard_before,
+            saw: arena.saw_at(mob, player),
             mob: position_of(arena, mob),
             player: position_of(arena, player),
             graph_units: arena.stats().nav.graph_units,
@@ -734,17 +762,14 @@ impl Course {
         assert_eq!(last_heard + 1, stopped, "it hears the last step the player takes");
 
         // From then on it remembers the last place it heard, until it sees the player.
-        let seen = (stopped..self.after.len()).find(|&n| self.after[n].sees()).expect("it sees the player again");
+        let seen = (stopped..self.after.len()).find(|&n| self.after[n].saw).expect("it sees the player again");
         for tick in &self.after[stopped..seen] {
             let held = tick.held.expect("it holds its target until it sees the player");
             assert!(!tick.heard);
             assert_eq!(held.last_seen, place, "the place stays at the last noise");
             assert!(held.ticks_unseen < self.give_up);
         }
-        assert!(
-            self.after[..seen].iter().all(|tick| !tick.sees()),
-            "sight returns only once it has gone round the wall"
-        );
+        assert!(self.after[..seen].iter().all(|tick| !tick.saw), "sight returns only once it has gone round the wall");
         let arrived = self.arrived(goal, self.reach).expect("it came within reach of where the player stopped");
         let ticks = |seconds: f32| seconds * f32::from(u16::try_from(self.tick_hz).expect("a rate"));
         let from = self.corner.to(&self.after[first_heard].mob);
@@ -796,6 +821,7 @@ const HIDING_AT: [i32; 2] = [17, 14];
 struct Woken {
     held: Option<Target>,
     heard: bool,
+    saw: bool,
     route: bool,
     mob: MorkPosition,
     player: MorkPosition,
@@ -808,6 +834,7 @@ impl Woken {
         Self {
             held: hunted(arena, waker),
             heard: arena.stats().noises_heard > heard_before,
+            saw: arena.saw_at(waker, player),
             route: arena.sim.navigation.as_ref().expect("navigation").route_of(usize::from(waker.id)).is_some(),
             mob: position_of(arena, waker),
             player: position_of(arena, player),
@@ -933,7 +960,7 @@ fn an_idle_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_alr
             (keeps, held) => panic!("tick {n}: unseen {unseen}, remembers {keeps}, holds {held:?}"),
         }
     }
-    let in_sight = ticks.iter().position(|tick| tick.held.is_some_and(|held| held.ticks_unseen == 0 && !tick.heard));
+    let in_sight = ticks.iter().position(|tick| tick.saw);
     assert_eq!(in_sight, None, "never in sight (first heard {first_heard}, last {last_heard}, ticks {})", ticks.len());
 
     // From the last noise it walks to where it was, on the graphs already built, within the time its way takes and
