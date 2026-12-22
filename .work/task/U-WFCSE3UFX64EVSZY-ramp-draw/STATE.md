@@ -38,11 +38,12 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commit 1 of DESIGN.md's order is being built on `task/ramp-draw-quad`, and merges alone. Commits 3 and 4 may start after it, 5 to 7 once step 2 is on main.
+- Commit 1 of DESIGN.md's order is on main. Commits 3 and 4 are being built on `task/ramp-draw-forms`; 5 to 7 start once they and step 2 are on main.
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
 - 2026-12-22 the count in DESIGN.md: a throwaway test over three generated places at both views, never committed. Runs of 5 against today: quads -2.8 to -3.9 %, listed runs -0.7 to +2.2 %. Counted again after the review, with each slope drawn by the chunk that holds it. Counts only; nothing was timed
+- Commit 1, the quad's new layout: an ordinary quad's decoded vertices keep the digest taken before the layout moved. On the reference machine at the measured view, commit 27740562bf against main's 6ea2727f79: GPU frame p99 6.66 to 6.72 ms on both (14 allowed), terrain p99 4.35 to 4.41 against 4.29 to 4.35 ms (7 allowed).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,10 +54,12 @@ Out:
 -->
 - [ ] decision: a slope's four corner rises are packed in the terrain's three-word quad, which drops its size and wide corner to hold them; a buffer a chunk and a finer split lost (DESIGN.md)
 - [ ] decision: a slope's lifted edge is closed by a riser quad of its own, drawn at every chunk side whatever the neighbour is meshed as, and no side face is stretched, so meshes of one snapshot have no T-junction
-- [ ] decision: a slope is drawn by the chunk that holds the air voxel it lies in, not by its ground's, so every chunk draws only inside its own volume: no mesh needs a neighbour's level, and no box or bound grows.- [ ] decision: an interior of a slope is lit from the point itself in the voxel it lies in, a face on the lattice from the voxel in front; the vertex stage tells them apart in the triangle's flat bits
+- [ ] decision: a slope is drawn by the chunk that holds the air voxel it lies in, not by its ground's, so every chunk draws only inside its own volume: no mesh needs a neighbour's level, and no box or bound grows
+- [ ] decision: an interior of a slope is lit from the point itself in the voxel it lies in, a face on the lattice from the voxel in front; the vertex stage tells them apart in the triangle's flat bits
 - [ ] decision: ground that is not held keeps down the corners that need it, for every cell at the corner, where movement answers `Unknown`
 - [ ] learning: easing one-block rises costs the terrain no quads, as the sides the slopes hide outnumber the risers they add (-3 to -4 % on generated ground)
 - [ ] learning: a sloped top can be seen from under its chunk's floor, so a run's facing mask needs the sides it tilts toward, not +y alone
 - [ ] backlog: smoothed corner normals as the quad's fourth word, when the look asks for them; the one cell `NORMAL_RING` keeps is for this
 - [ ] backlog: content refuses a cube that is opaque and can be entered, as every face of the ground beside it is left out and an eye inside it looks through the world
 - [ ] backlog: B-M2JZ2DIJE4SPQOWB's draft names the old bit places; its seven bits are now the field's 6 to 12, and a cell beside a stair must stay square
+- [ ] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
