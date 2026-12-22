@@ -34,6 +34,14 @@ Written after the first two runs and before the third, which has every cut of th
 | The reduced tier is cheap with no table of ground | more than 1 ms for the turns of 480 mobs, an eighth of the budget |
 | A smaller budget for routes still leads a hunter to its prey | the routes lead on average more than 2.5 m from the place wanted, half a second of a player's walk, which is how old a pose the wire already lets a client be told |
 
+Written after the third run, which disproved the first claim above in the walled pursuit (edits, and graphs dropped whole by them), and before the fourth:
+
+| Claim of the approach | What would disprove it |
+|---|---|
+| A chunk's hash kept up by the edit, not made again from its 4,096 voxels, lets the desk's edits fit beside a pursuit | edits at the roof phase's cadence, 48 a tick, still take more than 1 ms in the slowest ticks; or P256 with its burst is over 8 ms at p99 at the idle clock |
+| Graphs mended by the columns a change can reach, not dropped by the chunk, leave the route budget to the routes | graphs still take more than half of the units while walls go up or players cross chunk edges; or no field is finished in a second of either |
+| A field that stops once its followers' cells are reached makes 4,000 units a tick enough | in R128 concentrated a larger share of the pursuers' steps go without a route than today at 12,000 units |
+
 ## Approach
 TODO
 
