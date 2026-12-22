@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-DESIGN.md is written and in review (astra, one round); then the code in its five steps on task/told-close.
+DESIGN.md is reviewed and closed. The code goes in its five steps on task/told-close: a worker does steps 1 to 3, the lead the runs (4), then the outcome (5).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -168,7 +168,7 @@ For scale: today's windows are 11.0, 12.3 and 13.1 %, a spread of 2.1 points.
 |---|---|---|
 | yes | yes | both, if "both" also lowers the close pursuers' share against none; otherwise the owner chooses |
 | yes | no | the turn |
-| no | yes | nothing before the owner answers: the unit's first criterion, fewer close pursuers misplaced, is not met, so they choose with what players first costs those pursuers in hand |
+| no | yes | nothing before the owner answers: the unit's first criterion, fewer close pursuers misplaced, is not established by these two verdicts, so they choose with what players first costs those pursuers in hand |
 | no | no | nothing |
 
 - **Harm**: if the setting to be kept raises the close pursuers' share, or that of the other zombies in sight (within 12 m), against none, by the same rule turned round, it is not merged before the owner answers.
