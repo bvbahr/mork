@@ -8,7 +8,7 @@ This design settles what makes the tick fit near players (sections 1 to 6) and i
 ## Where the tick goes
 
 ### How it was measured
-Five runs on the reference machine, each of a throwaway prototype. STATE.md, Evidence, gives the source of every figure here, and every claim that was committed before its run, with its outcome.
+Six runs on the reference machine, each of a throwaway prototype. STATE.md, Evidence, gives the source of every figure here, and every claim that was committed before its run, with its outcome.
 
 A p99 is the gate's: the 990th of 1,000 ticks in ascending order. It is given *raw*, which is what the gate judges, and *at the idle clock*, which is what compares work: a mostly idle sim thread runs at the processor's idle clock and speeds up by a factor of four as its work grows, so each tick is scaled by a fixed spin timed beside it. The scaling overstates memory-bound work, and ticks whose clock other threads warmed.
 
@@ -24,7 +24,7 @@ A p99 is the gate's: the 990th of 1,000 ticks in ascending order. It is given *r
 | Stepping | 0.7 | 0.8 |
 | Holding ground, telling clients | 0.9 | 1.1 |
 
-In every one of those 11 ticks the first three are each above their own median, since one player's move drives all three. With 309 mobs stepped (`b.504close.jump`) sensing takes 3.8 ms and stepping 1.5, so they lead once the first three are cut. The pacing is the game's own and not the harness's: players who only walk cause 77 % of the floods, and one moving player alone makes 12.4 ms raw.
+In every one of those 11 ticks the first three are each above their own median, since one player's move drives all three. With 309 mobs stepped (`b.504close.jump`) sensing takes 3.8 ms and stepping 1.5, so they lead next. The pacing is not the harness's: players who only walk cause 77 % of the floods, and one moving player alone makes 12.4 ms raw.
 
 ### What the prototypes showed
 
@@ -43,39 +43,52 @@ In every one of those 11 ticks the first three are each above their own median, 
 | 504 mobs close | 16.3 `b.504close.jump`, 309 stepped | **10.6 / 12.4**, 503 stepped | `f.504close.most`, 4,000 |
 | | | **9.1 / 10.2**, 504 stepped | `g.504close.whole.u03`, 3,000 |
 
-The rows in bold are over the budget; none is a criterion, and Risks takes them up. The prototypes are not the approach to the letter. From the fourth run their builds went on through a change of ground, where the approach restarts them; the third run's and `f.p256.burst.all` restarted. Their looks went by seat, and their reduced mobs moved by their centres alone. No phase ran the last cuts at 4,000 units for the burst, L512 or 504 close.
+The rows in bold are over the budget, and Risks takes them up. The prototypes are not quite the approach: from the fourth run most of their builds went on through a change of ground, their looks went by seat, and their reduced mobs moved by their centres alone. No phase ran the last cuts at 4,000 units for the burst, L512 or 504 close.
 
 ## Approach
 In the order the figures pay. A cut is exact unless it says what it changes in play.
 
 ### 1. A goal's cell is found once
 Many pursuers hold the same remembered place, and today each finds its cell for itself, again whenever a chunk arrives anywhere.
-- A pursuer keeps its answer, `none` included, until its place changes or a change of ground reaches the answer. One does when the region that already drops graphs (`edit_region` for an edit; for a chunk that arrives or leaves, it and its neighbours) meets a chunk the answer can come from: those of the up to four columns nearest the place, in its own layer and the one below. That region is the one flow proved to hold every cell a change can alter, and an answer is read from nothing but such cells.
-- Answers found in a tick are shared within it, by body class and exact place, in a table with room for one an actor. So nothing is evicted, and a tick looks up at most the distinct places its pursuers hold. That is not one a player: a pack can remember several places of the same one.
+- A pursuer keeps its answer, `none` included, until its place changes or a change of ground reaches the answer. One does when the region that already drops graphs, which flow proved to hold every cell a change can alter, meets a chunk the answer can come from: those of the up to four columns nearest the place, in its own layer and the one below.
+- Answers found in a tick are shared within it, by body class and exact place, in a table with room for one an actor. So a tick looks up at most the distinct places its pursuers hold, which can be several of one player.
 
 ### 2. Light goes only as far as it can be seen by
-Light loses a level at every open voxel, so none from farther than `MAX_LIGHT - seen_from_level` steps, 11 at the shipped content, reaches a body at a level mobs see at. The flood stops there. A lit player then costs 0.31 ms, not 1.45. Carried lights are the same; beams are walked and do not change.
+Light loses a level at every open voxel, so none from farther than `MAX_LIGHT - seen_from_level` steps, 11 at the shipped content, reaches a body at a level mobs see at. The flood stops there. A lit player then costs 0.31 ms, not 1.45.
 
-The exception is the sky's floor, which lifts any sky light at all to `sky_floor`. Where a phase of the day sets it to the threshold or above, the faintest glimmer is seen, so such content keeps today's whole reach. That is decided once, over every phase, because a body's kept light outlives a change of the sky's level. The shipped floors are 1 and 2 under a threshold of 4. If kinds ever differ in threshold, the lowest decides. Whether light is `Unavailable` is judged over today's box either way.
+The exception is the sky's floor, which lifts any sky light at all to `sky_floor`. Where a phase of the day sets it to the threshold or above, the faintest glimmer is seen, so such content keeps today's whole reach. That is decided once, over every phase, because a body's kept light outlives a change of the sky's level. The shipped floors are 1 and 2 under a threshold of 4.
 
 ### 3. A field stops at its followers
-A build ends when it has settled every follower's cell and six plain steps (3 m) more. A search settles in the order of cost, so one number, the cost it stopped at, tells settled cells from tentative ones. The field keeps it, and `Field::cost` itself gives none from there on, that cost included: cells of equal cost lie on both sides of the stop, and a descent probes neighbours of any cost. Where it gives one, the heading and the look ahead through a passage are the whole field's, since both go only to cheaper cells.
+Nearly nine tenths of what today's builds spend on fields they finish goes to goals their hunters have left by then. So fields are small, and first for those who have waited.
 
-**One lookup gives a follower's cell** to its heading and to the build, within the field's box. A column outside the box or not held has no cell, in the layer below too, whatever other fields built there. One held in the box without a finished graph is not built yet: the heading makes do without it, as today, and the build takes no answer past it. It gets there, since settling a cell builds the columns round it, a lookup's other corners among them.
+**It is drawn to its followers.** Cells are settled by their *key*: the cost, and the least a walk from there to the columns the followers stood in at the start can cost. That least goes by the class's own costs, whatever content sets: a straight column costs at least the cheaper of a plain and a diagonal step, a diagonal one the cheaper of a diagonal and two plain. No edge costs less than it brings that down, so a cell is still settled at its final cost, and after all a heading from it leads to.
 
-**A build finds its followers as it goes.** Each time its cost passes another plain step it looks for those not found yet, by ascending id, each where it stands on that tick, and waits at the first whose cell is not settled. It stops at the first look that misses nobody and is more than six plain steps past the farthest found.
-- One found stays marked: the six steps are for what it walks meanwhile, and a second look would let one who walks off hold the field back. Joining, leaving and a restart clear the mark.
-- One with no cell, and no column left to build, is passed over, or a hunter frozen on ground that has gone would hold up every build.
-- One that cannot be reached lets the build run to its end. Such a field is never marked as below, so that is one whole build until the ground changes.
-- A change of ground restarts a build: its queue names cells that may be gone.
+**A build ends once all is settled up to six plain steps past its farthest follower's key**, 3 m for what they walk meanwhile. That one number tells settled cells from tentative ones: `Field::cost` gives none from it on, since a descent probes neighbours of any cost. Where it gives one, the heading and the look ahead through a passage are the whole field's.
 
-**A pursuer takes its goal's slot whether covered or not**, as today. While a field that stopped gives it no heading, its cell without a cost or not built yet, it marks that slot, and no other, as a change of ground does, steers straight and is counted.
-- The mark never touches the build, and a marked slot keeps its turn while it has followers. So asking every tick restarts nothing, and however many walk out, one replacement is on its way. Placing it takes the mark off; whoever it misses marks it anew, behind goals already waiting.
-- Eviction costs a marked slot its turn, as a changed one today: its goal waits anew, where nothing evicts it.
+**One lookup gives a follower's cell** to look and heading alike. It reads the field's box and no more, and answers a cell, none, or *not built yet* where a held column without its graph comes first. Nobody takes an answer past such a column, or what other fields built would turn a hunter.
 
-**Hunters may not go without a way for noticeably longer than today**: half a second, in which a zombie walks its own reach. Hunts driven by ticks judge it, since a server's first routes depend on which ticks ran late. One hunter that cannot be reached makes its pack's builds whole, so fields that stopped are counted apart.
+**What a lookup needs is ground its build must have.** Where a look or a heading comes to *not built yet*, that column is asked for and built on the budget before a search goes on, for a heading the columns its step leads to as well, and no look ends a build while it waits for one. Nothing else may ever ask: one on a ledge can have its only cell in the chunk below, and a search from there has no use for the ledge's own column. So *not built yet* is always for a while. Headings spend under 1 % of the units on it.
 
-Turned down: followers' cells found from the blocks as a build starts, old before a cold one ends; the least cost in a follower's column, perhaps another floor's; an old route kept until the new field covers, which leads where the prey no longer is.
+**A build looks for its followers as it goes**, where they stand on that tick, at every plain step past its goal's key. A look costs a unit for each follower not yet found, beside the ground it asks for. None begins with the budget spent, and what one costs over the budget the next ticks pay, or the budget would move where a build stops.
+- One found stays marked, for its class and this start of the build, or one who walks off would hold the field back.
+- One with no cell and no column left to build is passed over, or a hunter frozen on ground that has gone would hold up every build.
+- One follower in six cannot be reached, mostly under a cliff or in a pocket, and nothing tells it from one with a long way round. Once a build has found somebody, it goes on for the others only while no hunter without a route waits for another goal.
+- A change of ground restarts it, for its queue names cells that may be gone. So where the ground changes on every tick, nothing is promised.
+
+**A follower reads the build under way** where its cell is settled, for that is final until a restart.
+
+**Next is the goal whose hunters have together waited longest for a route to it**, those with a route to an older place among them, or a pack whose prey drops down a cliff stands above it until it forgets. Slots that ground or a follower marked wait until every hunter has some route.
+- A hunter's wait is over on every tick it has a route to its own goal, however it came by it, a slot it shares included. It is counted once the tick's goals and slots are settled, or packs that change between goals would never be seen served, and a lone hunter would wait for good.
+- A follower whose new goal has a field leaves the build for it. One whose new goal has none stays, since a route to an older place is better than none, and once it has that route its wait runs from the build's start. A build that all have left is dropped on that tick.
+- So a lone hunter without a route has its turn: beside packs of `n`, none of whom has waited longer than `k` ticks, its goal is next once it has waited longer than `n` times `k`.
+
+**A pursuer takes its goal's slot whether covered or not**, as today. While a stopped field gives it no heading it marks that slot, and no other, steers straight and is counted. The mark touches no build, so asking every tick restarts nothing.
+
+**What changes in play, for the owner to accept:** a hunter with a long way round can go without it while others wait. Its marked slot waits while any hunter has no route at all, and nothing bounds that. On new ground 5 hunters in 100 were left so at least once for over 150 ticks, longer than they remember: 613 of 11,520 at 16 and 4,000, 582 of 11,264 at 16 and 6,000. Spells that long of hunters who have a way, whatever the reason, come to 7 for 100 hunters, where today it is 25. Waiting for everybody loses none, but serves half of the hunters in time.
+
+**What judges it.** Today's hunters mostly have no route, so to be no worse is little. A route is of use while its hunter remembers (`hunt.give_up_s`, 150 ticks). So of a world's hunters who by then have had a heading, or whom a whole field of their goal would give one, nine in ten shall have had one. That says they set out in time, not that they arrive, so how long they then go without is judged beside it. Sections 3 and 5 get there only together.
+
+Turned down: a set distance past the farthest found, and the goal of the one hunter who has waited longest, both under the bar; a turn owed to a slot marked for 150 ticks, whose longest wait stayed; restarts only where a build read the changed ground, no route sooner; an old route kept until the new field covers, which leads where the prey no longer is.
 
 ### 4. Mobs look at a player every fourth tick, all of them together
 A player is looked at on the ticks where `(n + id) % 4` is 0. `id` is their actor's: it is what criterion 3 names, and lasts as long as they are in, where a seat passes from one player to the next. `n` is how many ticks the sim has run since the server started, the one under way not counted, with mobs and players or without. It is a new counter in the sim's own state, 32 bits wide, and may wrap, as 4 divides 2^32. The tick's number would not do: a period the sim overran is skipped and keeps its number, so on a server that misses every other one, half of the ids would never be looked at. All mobs look at once so that standing before more of them is not worse than the sum of them.
@@ -105,10 +118,21 @@ Looking every tick instead would add about 2.5 ms to R128, by adding up its stag
 Ids can share a phase: at worst eight players are lit in one tick, 2.5 ms and not 0.6. The report carries the most lit in a tick.
 
 ### 5. Graphs by the column, and the route budget
-- A graph is built a column at a time, where a field asks. Today a change drops every graph it can reach whole, and in a pursuit graphs eat 94 to 98 % of the budget. A field over columns is the field over whole graphs, cell for cell, on three conditions: the columns of all three layers a cell is reached from are built before it is relaxed, a change marks every column it can reach, across chunks too, and a scan the budget cuts short goes on where it stopped. A follower whose way leads through a stale column has no heading there until a build asks for it, and is counted, as with a graph being rebuilt today.
-- `GRAPH_UNIT` becomes 16, from 64: a graph's unit costs 106 ns today where a field's costs 456, so the budget bounds units and not time.
-- `nav_work_per_tick` becomes 4,000, from 12,000, as a *candidate*: 2.6 to 2.9 ms at p99 at the idle clock. It stands only if step 3's hunts are no worse for it by their own rule, and the burst's gate holds at it. If the gate fails, the budget is not lowered past that floor without the owner, since that would trade the hunt for the tick unseen.
-- Both numbers are the owner's (B-IZCKTFB64LTVZQRD). They are asked whether these two gates may set them once step 3 has been weighed again, since "no worse than today" promises them little where today's hunters mostly have no route (STATE.md, Evidence). Until they have said yes, the figures go to them before either number changes.
+A graph is built a column at a time, where a field asks. Today a change drops every graph it can reach whole, and graphs eat nine tenths of the budget. A field over columns is the field over whole graphs, cell for cell, on three conditions: the columns a cell can be stepped or dropped to from are built before it is relaxed, seldom in all three layers; a change marks every column it can reach, across chunks too; and a scan the budget cuts short goes on where it stopped. A follower whose way leads through a stale column asks for it, and is counted until it is built.
+
+**The two numbers are the owner's** (B-IZCKTFB64LTVZQRD). A graph's unit costs 106 ns today where a field's costs 456, so the budget bounds units and not time; 16 for `GRAPH_UNIT` mends that. With both sections built, `nav_work_per_tick` trades the hunt for the tick. In bold is what falls short of the bar or is over the estimate below:
+
+| `GRAPH_UNIT`, `nav_work_per_tick` | Served in time on cold ground, less two errors: 26 worlds the order was not chosen by | With the 31 it was | Of these 57, under 90 %, and the worst | Ticks of 1,000 without a heading, cold and routed | Builds, p99 ms, raw / idle clock, the worse of R128 concentrated and hunt128 | In P256 |
+|---|---|---|---|---|---|---|
+| 64, 12,000, unchanged | 91 % | **88 %** | 20, 34 % | 253, 169 | **4.7 / 4.7** | 3.4 / **5.2** |
+| 16, 4,000 | 94 % | 92 % | 9, 34 % | 249, 180 | 2.1 / 2.1 | 1.6 / 2.4 |
+| 16, 6,000 | 96 % | 96 % | 2, 85 % | 229, 159 | 2.8 / 2.9 | 2.2 / **3.4** |
+| 16, 8,000 | 97 % | 96 % | 2, 73 % | 208, 161 | 3.6 / 3.6 | 2.8 / **4.1** |
+| 16, 12,000 | 98 % | 97 % | 1, 77 % | 189, 160 | **5.2 / 5.3** | **3.8 / 5.6** |
+
+On routed ground every pair gives 99 %. The estimate is what run `g`'s other stages leave of 8 ms for builds: 4.5 in R128, and in P256 3.5 raw and 2.9 at the idle clock. It judges no tick, which step 7 does, and counts on section 4: with mobs that look every tick, ticks took 11 to 14 ms at every pair. What the budget does not cut is small: at 128 hunters and at 504 the choice of the next goal takes 0.15 and 0.23 ms at p99, a look 0.07 and 0.10.
+
+**To the owner: 16 and 4,000 first, and 16 and 6,000 beside it.** Both reach the bar, and only 4,000 fits every estimate. 6,000 serves more evenly, with 2 worlds of 57 under nine in ten for 9, and is over in P256 at the idle clock alone, which no gate reads. But the burst was at its bound at 4,000. So if its gate leaves some 0.6 ms there, it is run at 6,000 too, and 6,000 is taken if it holds. Also theirs: 16 `nav_fields` for 8 save 12 of those ticks at 4,000 on cold ground and 23 on routed, for 4 MB a class; a longer memory buys little.
 
 ### 6. A mob steps where its own step's ground is held
 Before this step a mob stepped where all 27 chunks about its own were held, which is sure only within 8 m of a player, so a zombie could stand frozen 8 m away. Its step reads less than that (D-7ZSMOGYIDFXYGOEJ).
@@ -129,13 +153,15 @@ Decided, and carried into that step:
 - Pace, pauses, timeouts and giving up count the ticks passed and not the turns. A reduced mob joins neither the routes nor the pack.
 
 Open, and the reason for the split:
-- What a cleared turn and a promotion check cost on generated ground read cold, among edits, in buildings and caves, with places that fail, and in the busiest phase of the ids; then the interval and the reads allowed a turn that hold L512's turns to 1 ms a tick, an eighth of the budget. The prototype's 1.8 us a turn, at 53 turns a tick, is a centre's and does not carry over.
+- What a cleared turn and a promotion check cost on generated ground read cold, among edits, in buildings and caves, with places that fail, and in the busiest phase of the ids; then the interval and the reads allowed a turn that hold L512's turns to 1 ms a tick, an eighth of the budget.
 - How a mob in the air comes down when the last player near it leaves. Its ground may never be held again, so waiting for that would hang it there for good; its fall has to end within a bound, with nobody coming back.
 - What a reduced mob does when its support is taken, or a player builds where it stands.
 - What it perceives while a player is in its sight and its ground is not yet held, and what may act on it then.
 
-### Regions: not in this slice
-Nothing in the figures needs them: the reduced tier searches nothing, and a sealed-in pursuer's cost is bounded by the budget. What a region prepass would save is the build that relaxes a whole box before it finds a follower sealed in, which no measured workload has. They would cost 1.1 and 1.6 of flow's step 4a-i, and about 6.1 MB a class at 1,000 places. Proposed to the owner: they move out, with both open findings unresolved, to the unit that has a search too long for a field. Labels made a column at a time would answer neither connection across columns nor negative reachability. The criterion stands until the owner says so.
+### Regions: priced before they are built
+**The owner's criterion stands.** The proposal to move them out is withdrawn: it said that no workload has the builds they save, and the hunts have them. On the 26 worlds, 16 to 27 % of the units go to builds that end having found none of the followers they still have, since a whole box is searched for hunters nothing can reach.
+
+A trial with regions that cost nothing took 44 of the 275 ticks without a heading off on cold ground, and 23 to 31 of 190 on routed. That is no bound: their answer came at once, where real ones need the graphs of the whole box first, which on cold ground is what such a build pays for. They would cost 1.1 and 1.6 of flow's step 4a-i, and about 6.1 MB a class at 1,000 places. Labels made a column at a time would answer neither connection across columns nor negative reachability. So the plan prices real ones within the budget once section 5 is built. 16 and 4,000 reaches the bar without them and fits what is estimated to be left for builds, which is what the owner can weigh putting them off by.
 
 ## Memory
 All sized at freeze from content. The shipped content has 16 actors, 8 players, 8 fields and one navigating class; L512 needs 528 actors (504, 8, and the scenario's 16 held back).
@@ -144,35 +170,37 @@ All sized at freeze from content. The shipped content has 16 actors, 8 players, 
 |---|---|---|---|
 | Goals found in a tick | 48 B an actor | 768 B | 25 KB |
 | Each player's last look: handle, tick, pose | 40 B a player | 320 B | 320 B |
-| The cost each field, and the build in hand, stopped at | 4 B each, a class | 36 B | 36 B |
-| Whom the build in hand has found, and the farthest of them | 1 B an actor, 4 B a class | 20 B | 532 B |
+| Where each field, and the build in hand, stopped, with its followers' bounds | 20 B each, a class | 180 B | 180 B |
+| Where each hunter stands, and whose ground its lookup asks for | 25 B an actor | 400 B | 13 KB |
+| Whom the build in hand has found, the farthest of them, and what a look owes | 1 B an actor, 8 B a class | 24 B | 536 B |
+| How long each hunter has had no route to its goal, and when the build in hand began | 4 B an actor, 8 B a class | 72 B | 2.1 KB |
+| What a drawn build's queue is longer by | 4 B for each unit the least of a diagonal column costs, a class | 56 B at zombie_1's 14 | the same |
 | Stale columns | 32 B a place, a class | 32 KB at 1,000 places | the same |
 | Where a column's scan was cut short | 4 B a class | 4 B | 4 B |
 | Verdicts by pair, and kept light by actor, as today | 24 B a pair, 568 B an actor | 6 KB, 9 KB | 6.7 MB, 300 KB |
 
-The last row could shrink if it were kept by seat. It is not, because a seat's next holder would inherit it. A held sight is the pair's verdict, for as long as its tick and handle are those of the player's last look, and takes one bit more beside it, the mark of a noise since. The count of ticks run is 4 B of the sim's. The reduced tier's tables are for its own design.
+The last row is not kept by seat, since a seat's next holder would inherit it. A held sight is the pair's verdict, for as long as its tick and handle are those of the player's last look, and takes one bit more beside it, the mark of a noise since. The count of ticks run is 4 B of the sim's.
 
 ## What a player would notice
-- A zombie within about 13 m no longer stands frozen where today one can at 8 m, once the ground there has loaded. Farther ones still stand, until the reduced tier.
+- A zombie within about 13 m no longer stands frozen, as one could at 8 m, once the ground there has loaded. Farther ones still stand, until the reduced tier.
 - Being noticed, and getting out of a zombie's sight, behind a new wall or by putting out a light too, can take a tenth of a second longer, and more when the server runs late; it gives up that much later as well. A glimpse shorter than that may go unseen.
 - Between looks a zombie goes to where it last saw its prey, so it may stand a moment at the place they have just left. Of two players it may take the one it noticed first, or who was nearer a moment ago. What it hears of its prey it follows at once, as today.
-- Hunters have a route more of the time. By how much, and how soon on new ground, is not known until steps 3 and 5 count it with builds that restart. One who strays past what its pack's field covers, or comes to it from farther off, goes straight at its player until the next field takes it in.
+- Hunters have a route most of the time: four packs of 64 on new ground go without one, out of reach of their prey, for about 250 ticks in 1,000, where today it is 700. Of those who have a way, some nineteen in twenty set out on it within the 5 s they remember their prey; today none does. One who strays past what its pack's field covers, or comes to it from farther off, goes straight at its player until the next field takes it in.
 - A horde of 128 at a crowd no longer overruns the server's share of the machine.
 
 ## Alternatives considered
 - **Tiers first, as the milestone planned.** With today's light and lookups the tick takes 16.7 ms with 26 mobs stepped.
 - **A stagger by mob.** It still lights every player every tick, so it does not cut what leads.
-- **Keeping a flood across neighbouring voxels**, as B-YHZKS4NJBEIHOW4T suggests. It keeps 50,653 voxels a player and must be mended at every edge the body crosses; the short flood keeps nothing.
+- **Keeping a flood across neighbouring voxels**, as B-YHZKS4NJBEIHOW4T suggests. It keeps 50,653 voxels a player and must be mended at every edge the body crosses.
 - **Mending whole graphs after an edit.** Graphs still took 68 % of the units in a pursuit, and 92 % with an edit a tick.
 - **A chunk's hash kept up by the edit.** Out of the plan: it saved 43 us an edit, and the burst's raw p99 was no lower with it. It comes back only if the burst's gate fails at the real cadence.
-- **The chunk a mob last read, kept at hand.** It saved 12 % of a mob's step and senses, under the fifth it was to be worth.
 - **Seed tops for the reduced tier's ground**, the milestone's plan. They know no interior, and would put a mob on the roof it was walking under.
 - **A cap on the mobs stepped fully.** It would freeze some of those nearest a player.
 
 ## Risks and open questions
+- **Section 3's bar is a mean, and new ground has bad worlds.** At 16 and 4,000 the 31 worlds alone leave it open, at 89 % less two errors. The worst of them serves a third of its hunters there, all at 6,000 and three quarters at 8,000 and 12,000, so a single world tells little of a pair. Lasting pursuits, spells without a heading longer than a hunter remembers, fall from 123 ticks a hunter to 78 on the 26, but grow in the two worst, from 254 and 228 to 312 and 301.
+- **Ground that keeps changing** was tried at one voxel a second at each of four sites. Hunters are served as without it, and wait 10 ticks on average for a newer field on routed ground and 14 on cold, one in a hundred 2.5 and 5 s. Digging without a pause restarts the builds about it each time, and is not covered.
 - **504 mobs all close to players do not fit**: 9.1 ms raw at 3,000 units, 10.6 at 4,000. L512's row spreads its mobs over 48 m, but a hunt gathers them, and four close groups satisfy the row's written bounds too. It is a recorded overload and not headroom; where L512's mobs stand, and for how long, is proposed to the owner (STATE.md, Next).
-- **A pursuit edited in every tick does not fit** either: 9.9 ms raw with one edit a tick, 11.3 with 24. The criterion's burst ends after some 80 ticks. Which stage leads there is not known, because the harness's threads preempted the sim and the stage timers count that. Step 7 runs it beside the gate, reported and not judged.
+- **A pursuit edited in every tick does not fit** either: 9.9 ms raw with one edit a tick, 11.3 with 24. The criterion's burst ends after some 80 ticks. Step 7 runs it beside the gate, reported and not judged.
 - **The burst is at the bound at 4,000 units**: 7.4 raw in one variant, and 7.995 in a later one, inside by less than the width of the gate's bucket. It was never run there with graphs by the column.
-- **Threads that ask the desk take 3 ms from the tick** without a single edit (9.0 against 6.0 raw). That does not make the edits free: with nobody asking, most of the ticks that had edits were still over 8 ms at the idle clock.
 - **R256's downlink is not measured**, and mobs beyond 16 m will move once the reduced tier is built.
-- **A route's quality** was judged by how far it ends from the place wanted: on average 1.3 to 2.0 m in the last run, but 2.6 and 2.7 in two phases of the third, over the 2.5 m it was held to. How a hunt looks is for the demo servers.
