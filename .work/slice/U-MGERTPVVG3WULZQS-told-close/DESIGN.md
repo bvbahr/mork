@@ -64,7 +64,7 @@ What the turn then comes to (sums). The kbit/s are (bytes + 303) × 0.24. The 30
 
 - The fight has 16 to 21 close hunters a player (STATE.md). With the other player in the 16, that is 1 to 6 past it, and 9 if all 24 of a player's share came close.
 - In the largest crowds the turn grows longer instead of passing the limit.
-- **At most 500 kbit/s**: B caps a tick, and a full 1536 bytes every tick is 441 kbit/s. This holds for that standing player only; the world scenario judges the rest.
+- **At most 500 kbit/s**: B caps a tick, and a full 1536 bytes every tick is 441 kbit/s. This is a calculation, for that standing player only. The world scenario stops at 128 actors today, so it gets a phase at 256 that measures it (section 7).
 - **At least each 0.5 s**: the class turn still sends every floor member once in 15 ticks, whatever the extra words do.
 
 Turned down:
@@ -135,14 +135,23 @@ If only one half is kept, only its bullet goes in. D-RCY6ZJRXVPRCO5TQ says the r
 | players | 0 | 32 |
 | both | 6 | 32 |
 
-Three windows of each, with the same three seeds. The order goes window by window, and each window starts with a different setting, so that a slow drift of the machine does not favour one. Widen's six windows took 518 s, so twelve take about 17 minutes, plus any run again.
+Three windows of each, with the same three seeds, in this order, fixed here:
+
+| Seed | Order |
+|---|---|
+| 1 | none, turn, both, players |
+| 2 | players, both, turn, none |
+| 3 | turn, none, players, both |
+
+So each pair the rule compares (turn and none, both and players, players and none, both and turn) runs in both orders, and a slow drift of the machine cannot favour one side in every window. A window that does not count is run again once, after the twelve, on its own seed. Widen's six windows took 518 s, so twelve take about 17 minutes, plus any run again.
 
 **Kept from widen**: what counts as close (hunts this player, within 5 m, level), what counts as misplaced, the conditions for a window to count, one more run of a window that does not, the check of the clients' words against the server's, and the key presses, since a flashlight affects whom zombies hunt.
 
 **Changed**:
 - Lines 2 to 9, the setting of 20 told and the held item's verdict go. Today's line stays, to check the recording.
 - The verdict reads what the clients showed, not the replay.
-- `uncounted` drops one condition: that the replay and the client fall on the same side of 1 in 20. A setting that comes out near 5 % could fail it by chance. The condition that the two agree within 1 in 1000 stays.
+- `uncounted` drops one condition: that the replay and the client fall on the same side of 1 in 20. A setting that comes out near 5 % could fail it by chance. The condition that the two agree within 1 in 1000 stays, and holds for the other player's share too, which is a verdict now and is not checked today.
+- A window with no samples in a share the verdict reads does not count; it is not a share of zero.
 
 **The rule, fixed before any run.** A window's share is misplaced samples over all samples, over both players.
 
@@ -159,15 +168,17 @@ For scale: today's windows are 11.0, 12.3 and 13.1 %, a spread of 2.1 points.
 |---|---|---|
 | yes | yes | both, if "both" also lowers the close pursuers' share against none; otherwise the owner chooses |
 | yes | no | the turn |
-| no | yes | players first |
+| no | yes | nothing before the owner answers: the unit's first criterion, fewer close pursuers misplaced, is not met, so they choose with what players first costs those pursuers in hand |
 | no | no | nothing |
 
-- **Harm**: if the setting to be kept raises the share of the other zombies in sight (within 12 m) against none, by the same rule turned round, it is not merged before the owner answers.
+- **Harm**: if the setting to be kept raises the close pursuers' share, or that of the other zombies in sight (within 12 m), against none, by the same rule turned round, it is not merged before the owner answers.
 - **Unknown**: if a window does not count twice, its setting is unknown. A comparison that needs it is undecided, and nothing that rests on it is merged.
 - **The aim** of 1 in 20 is reached when every window of the kept setting is at most 5 %. If the change helps but misses the aim, it is kept, and the owner is told the figure reached.
 - No number is changed after seeing a result and judged on the same run. Another turn or distance is a new run, with its values written down first.
 
-**Reported to the owner**: for each setting and window, the close pursuers' share, the other player's, the other zombies'; the close pursuers' share split into told every tick and in turn, and by the age of the last word (0, 1–2, 3–5, 6–14, 15 or more ticks); what players first costs the close pursuers (both against turn); bytes, parts and kbit/s.
+**Reported to the owner**: for each setting and window, the close pursuers' share, the other player's, the other zombies'; the close pursuers' share split into told every tick and in turn, and by the age of the last word (0, 1–2, 3–5, 6–14, 15 or more ticks); what players first costs the close pursuers (players against none, and both against turn); bytes, parts and kbit/s.
+
+**The data limit at 256.** The world scenario gets a phase `r256`, on a server of its own as the roof's phases are: eight standing clients at the full view and 248 mobs that hunt them, crowded as in `r128.concentrated`, once every client is told all of them. Its busiest connection joins the figures `world.steady` holds to 500 kbit/s. Only that is judged there: the tick's budget is set for 128. It runs with the change and without it.
 
 **What to expect.** Widen found 1.0 to 1.7 % misplaced among those told every tick and 39 to 45 % among those told in turn, so the turn aims at the right group. How far 3 ticks brings it down is not known. The other player was still misplaced in 37 to 54 % of frames with 20 told every tick, so players first should lower that share but not bring it near 1 in 20.
 
@@ -190,9 +201,9 @@ In `server/src/told/tests.rs`. The `Rig` ranks with nobody hunting today, so it 
 | The same random joins, leaves and moves with the turn on and off give the same told set, classes, departures, untold and shed each tick | extra words that disturb admission or charges |
 | In those runs every tick is within B, and every told actor is heard within 15 ticks | extra words that displace mandatory ones |
 | No tick has more parts with the turn on than off | a part opened for spare words |
-| 49 others with 6 past the 16: each is heard every 3 ticks exactly | a wrong due test |
+| 49 others with 6 past the 16: once settled, none waits more than 3 ticks | a wrong due test |
 | 255 others with 22 past the 16: none waits more than 6 ticks | the same ones losing each time |
-| An actor sent in its class's turn, or just moved out of the 16, is not sent again for 3 ticks | `sent` not written on every path |
+| An extra word never goes to an actor sent less than 3 ticks before, in its class's turn, among the 16, or as extra. Its class's own word may follow an extra one sooner, and does | `sent` not written on every path; or an ordinary turn dropped because of an extra word |
 | No record appears twice in a tick | a class member sent again as due |
 | A slot given to a new actor is timed from the new one's first word | `sent` kept from the old one |
 | `Sender::bytes` counts `sent` | memory missing from the total |
@@ -203,8 +214,8 @@ Elsewhere:
 |---|---|
 | Content refuses each value in section 5's last column and accepts the limits | a turn of 0, or one longer than the floor's |
 | `server/tests/allocation.rs`: steady ticks with close hunters past the 16 allocate nothing | a list that grows in a tick |
-| The fight's rule on made-up shares: each row of the table, an overlap, a gap smaller than the spread, an unknown setting, harm | a verdict that says "helps" for noise |
-| World scenario, existing checks: no actor shed or untold, floor interval, `world.steady` at most 500 kbit/s, `world.tick` | the real server parting from the module tests |
+| The fight's rule on made-up shares: each row of the table, players first helping while the close pursuers get worse, no samples, an overlap, a gap smaller than the spread, an unknown setting, harm | a verdict that says "helps" for noise |
+| World scenario, existing checks: no actor shed or untold, floor interval, `world.steady` at most 500 kbit/s with the new phase `r256`, `world.tick` | the real server parting from the module tests |
 
 ## Steps
 
@@ -212,7 +223,7 @@ Each builds and passes the suite alone.
 
 1. **Players first.** `near_player_m` with its checks, tier 3 in `Interest::rank`, `Sim::tell` saying which actors are players, the ranking tests. The module doc of `actors.rs`.
 2. **The shorter turn.** `close_hunter_m` and `close_turn_ticks` with their checks, `Interest::soon`, `sent`, the last stage of `collect` (its closing `debug_assert` must count the extra records), the sender's tests, the allocation test, the module doc of `told.rs`.
-3. **The fight.** The four settings, their order, the ages, the rule and its tests, and what is dropped from `widen.rs` and `widen/rule.rs`. Reviewed and committed before any measured run, as it holds the rule.
+3. **The fight and the phase `r256`.** The four settings, their order, the ages, the rule and its tests, and what is dropped from `widen.rs` and `widen/rule.rs`. Reviewed and committed before any measured run, as it holds the rule.
 4. **The runs, by the lead.** The fight, then the world scenario with and without the change. The verdict goes into STATE.md.
 5. **The outcome.** What did not help is taken out with its content and tests. D-PLHL4VJV6T22U665 is amended for what stays. At the unit's close the fight and its tap go, as STATE.md's Harvest says.
 
