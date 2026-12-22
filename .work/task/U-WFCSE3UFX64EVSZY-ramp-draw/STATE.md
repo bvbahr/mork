@@ -39,8 +39,8 @@ Out:
 
 ## Next
 - Commits 1 and 3 to 6 of DESIGN.md's order are on main, and the mesh job's loop is mended (4ad66e97). What is left is the last criterion: the eyes scene's terrain costs more with the slopes' code than without (Evidence, the paired runs), so "no measurable rise" is not met, though both budgets are.
-  - nine runs of three builds in turn say whether the shader is the cause and which of its stages (rule in U-WFCSE3UFX64EVSZY-stages.sh, fixed before the runs): 25bb9de1, its parent, and 25bb9de1 with the slope's branches out of the fragment stage
-  - then the cheaper form of that stage, judged by the same scene; or, if none is found, the owner's word on the rise
+  - the nine runs in turn did not part the shader from its parent by their rule (Evidence), but all runs together point at the slope's branches in the fragment stage. Next is a cheaper form of that stage, for when a slot is free (L-2G656AQKKVCIR4PQ, L-Q3SNOLQFDSZW5XB5), judged in frame-eyes by a rule fixed before it
+  - if none is found, the owner's word on the rise
 - The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
 
 ## Evidence
@@ -66,6 +66,15 @@ Out:
 
   So terrain's rise in the eyes scene counts, the whole frame's there does not (one tie), and players in view cost less. Both budgets hold. One run of the seven of eyes was left out, as it exited 1 without the mark `connect-to-near-meshed`; it is not known why
 - 2026-12-22 25bb9de1, the shader's sloped forms with nothing making one, against its parent in frame-eyes, by a rule on terrain's mean: 4067, 3800 and 4119 us with it, 3694, 3624 and 3841 without. **The rule failed**, as 3800 is under 3841. The p99 does part them (6015, 5951, 5695 against 5055 three times), but was not the measure named, so it is only what the next runs' rule was made from
+- 2026-12-22 nine runs of frame-eyes in turn, terrain's p99 in us, by a rule fixed before them (the shader costs if every run with it is above every run without):
+
+  | Build | Runs |
+  |---|---|
+  | without the slopes' shader (25bb9de1's parent) | 5055, 5119, 5759 |
+  | with it (25bb9de1) | 5631, 5695, 6015 |
+  | with it, the slope's branches out of the fragment stage | 5119, 5055, and one that does not count, as it exited 1 without `connect-to-near-meshed` |
+
+  **The rule failed**: 5759 without is above 5631 with, so the cost is not shown by it. Seen afterwards, and so no verdict: over the three sets of runs 8 of 9 with slopes in the build have a p99 above 5.5 ms, and 1 of 9 without
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
