@@ -26,18 +26,20 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 - The reduced tier waits for a design of its own (DESIGN.md, 7): what moves a whole body safely over ground that is not held has no measured price, and the cheap move the prototypes priced can pass through walls.
 - A step stays deterministic and the same for every actor (D-276Z5EFVMZJ73CIW, D-PEN2IMC2LDAPWBO2); pools are sized at freeze (D-PSG42SGCEEZ762OS).
 - The sim loads blocks and column tops only for the chunks and columns within 16 m of players. That says what is wanted and not what is held: wanted ground may not have come yet, and ground an earlier visitor left stays until its place is needed. So a read that succeeds never proves a player near, and a mob's tier may not follow from one (D-7ZSMOGYIDFXYGOEJ).
-- Regions carried from flow have two open findings to resolve before they start (horde PLAN.md, section 5). They stay in this slice, as the owner placed them: the hunts of step 3's second weighing spend 28 to 42 % of the route budget on builds that end having found none of their followers. What real regions cost within the budget is found out before they are built.
+- Regions carried from flow have two open findings to resolve before they start (horde PLAN.md, section 5). They stay in this slice, as the owner placed them: in the last hunts on new ground, 16 to 27 % of the route budget goes to builds that end having found none of their followers. What real regions cost within the budget is found out before they are built.
 - Raw CPU of two phases does not compare their work: the sim thread's clock moves by a factor of four with its load (DESIGN.md, How it was measured).
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3 and 5 cut. Step 3 was settled, and its hunts (task/tiers-floor) sent it back to be weighed before its code: of the fields placed, 61 % have a follower they cannot reach, and on ground nobody has walked today's hunters mostly get no route at all (Evidence). The new design of steps 3 and 5 is on task/tiers-routes, its prototype on proto/tiers-routes. astra's review asked for one fix round over eight findings, and its verification closed six. Two highs stayed open, both in rules the redesign brought: a hunter's cell can depend on ground no build asks for, and a hunter served by a slot it shares goes on counting as one who waits. So the lead splits step 3 instead of a new round: first the one lookup and whose turn it is, on whole fields, then the field that stops at its followers, each with a code review of its own. The documents get those rules and their tests, the figures are taken again with both mended, and then the documents merge and the first half's code starts. Step 4 is settled and waits for the owner: whether mobs may look at a player every fourth tick is asked on the sheet zombie-looks/zombie-looks.ask.json of the shelf. Two more answers are wanted, on horde-tick/horde-tick.ask.json, and steps 1 to 6 wait on neither:
-- **The reduced tier's ground** (`far-zombies-ground`) is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
-- **504 mobs all close to players** (`how-the-500-stand`) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
+Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3, 3b and 5 cut. Their design is settled, with its prototype on proto/tiers-routes, which never merges. Step 3's code comes next, on task/tiers-lookup, which takes the hunts of task/tiers-floor with it. If its own hunts do not pass, it waits for 3b and the two merge together.
 
-A fourth is not asked yet: which `GRAPH_UNIT` and `nav_work_per_tick` step 5 takes, the owner's numbers (B-IZCKTFB64LTVZQRD). It is put to them with what each pair serves and what it takes of a tick, once both are measured on the repaired prototype. With it go the hunters who lose a long way round, and the lever of B-4OPG7C7TW2V3CIVT.
+What waits for the owner, and what waits on the answer:
+- **Whether mobs may look at a player every fourth tick**, on zombie-looks/zombie-looks.ask.json of the shelf. Step 4's code.
+- **How much route-finding a tick may do, and whether one with a long way round may lose its turn**, on zombie-routes/zombie-routes.ask.json. Step 3b's code waits for the second, step 5's for the first (B-IZCKTFB64LTVZQRD), and a yes answers the lever of B-4OPG7C7TW2V3CIVT.
+- **The reduced tier's ground** (`far-zombies-ground`, on horde-tick/horde-tick.ask.json) is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
+- **504 mobs all close to players** (`how-the-500-stand`, on the same sheet) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,7 +55,24 @@ On the reference machine it passes. The raw p99 hides a single cut behind the cl
 
 **Today's hunts, by ticks alone** (387c5958 on task/tiers-floor, not merged; 16 worlds of 256 hunters and eight players, 1,000 ticks from spawning on ground no graph was built for): a hunter's first heading comes at tick 913 in the mean, 1,000 standing for never, and from 769 to 1,000 over the worlds; 702 ticks have neither a heading nor the player within reach. A world places four fields in all, 65 over the sixteen, and 40 of these have a follower out of their reach (134 of 221 over 48 worlds). Where all can be reached, the farthest one's cost is 0.12 of the field's largest at the median and 0.52 at the 90th percentile. It is B-4OPG7C7TW2V3CIVT's cold start, four sites at once: one hunter's box alone takes some 430 ticks to build. Counts are the same idle and under load.
 
-**The runs**, each exit 0 on the reference machine, otherwise idle. Phases are named by their run's letter: `a`, `b` are `953e0b80c1` (today's tick by stage), `c` is `96d7ed2892` (each cut alone), `d` is `d556b092a9` and `f` is `e1b1d40a6d` (the cuts together), `g` is `e95e7e8a2f` (graphs by the column, and the burst taken apart).
+**Sections 3 and 5 weighed again**, since step 3's own hunts sent it back: 61 % of the fields placed have a follower they cannot reach. astra's review asked for one fix round over eight findings, and its verification closed six. The two highs left were in rules the new design brought, so the lead split step 3 instead of a new round and moved them into its first half, where a review of the code judges them. Both are in the documents with their tests, and mended in the prototype before the figures were taken.
+
+The hunts are ticks alone, 256 hunters and eight players a world for 1,000 ticks, cold and on ground routed beforehand, of 9b937fa0 on proto/tiers-routes. What each run would have disproved was written before it. Three groups of worlds: sixteen the design was made on, 31 the order of goals was chosen on (seeds 69 to 110), 26 nobody had chosen by (111 to 154), which now inform the pair, so step 5's gate takes seeds from 155 on.
+
+| Figure | From |
+|---|---|
+| Served in time; worlds under nine in ten | the share a world, less two errors, over the 26, and over 57 with the 31 |
+| Ticks without a heading, 249 and 180 at 16 and 4,000 | the 26, cold and routed; today's code there 700 cold |
+| Builds in R128 and P256; the choice of a goal; a look | on the reference machine, 50e48fa0, exit 0; R128 is the worse of concentrated and hunt128. The mends since moved the units a world by 0.2 to 3.3 %, so it was not run again |
+| What is left for builds, 4.5, 3.5 and 2.9 ms | 8 ms less the other stages of run `g` |
+| 613 of 11,520 and 582 of 11,264 let down for over 150 ticks | each stopped field held against the whole one, over the sixteen and the fresh worlds: 186 of 4,096 and 427 of 7,424 at 4,000, 172 and 410 of 7,168 at 6,000. The longest was 892 ticks |
+| 7 and 25 for 100 hunters | hunters with a way who came to a spell over 150 ticks, 812 and today's 3,077, over 12,288 |
+| 16 to 27 % of the units on builds that find nobody | the 26, every pair, both grounds |
+| Lasting pursuits 123 to 78; the worst two 254 and 228 to 312 and 301 | the 26, today's code and 16 and 4,000 |
+
+Against today's code no pair is worse in any of the four measures. Step 3 alone, over whole fields, is open on routed ground in the ticks not hunted: 20 ± 19 more on the sixteen, 7.7 ± 7.5 with the 31, over the bound of 15 by 0.2. Its prototype lacks step 6, so its own hunts on main judge it. The order of goals was changed against the letter of a rule written before its runs (one measure of fourteen open, by 1.4 ticks): the older order fails the bound against today's code and the chosen one passes it, and on the fresh worlds the chosen one is no worse in any measure at any pair.
+
+**The runs**, each exit 0 on the reference machine, otherwise idle. Phases are named by their run's letter: `a`, `b` are `953e0b80c1` (today's tick by stage), `c` is `96d7ed2892` (each cut alone), `d` is `d556b092a9` and `f` is `e1b1d40a6d` (the cuts together), `g` is `e95e7e8a2f` (graphs by the column, and the burst taken apart). The sixth, `50e48fa061`, timed each pair's builds.
 
 **The conventions.** p99 is the 990th of 1,000 ticks ascending (`core/src/metrics.rs`), raw CPU; the idle clock is a value times 298 us over the mean of the tick's two spins; the slowest ticks are the 11 at or over the idle-clock p99. A phase has 1,000 ticks, but `b.p256.walled`, `c.p256.walled.all`, `d.p256.walled` and `f.p256.dug.most` 1,011 and `f.r128.run.most` 500. Stages were timed by the wall clock. It agrees with the CPU to the hundredth, to 7 % in the burst's phases, but reads 1.3 to 1.8 times it in the four phases of 1,011, where the harness's threads preempt the sim; no stage is cited from those.
 
@@ -73,11 +92,6 @@ On the reference machine it passes. The raw p99 hides a single cut behind the cl
 | Mended graphs 68 and 92 % | the same, `f.p256.most`, `f.p256.dug.most` |
 | Looking every tick adds 2.5 ms | R128: 5.5 lit at 0.31 for 1.9, sensing at `a.128.jump`'s cost a mob for `g.r128.whole.u04`'s |
 | The kept hash saves 43 us an edit | the store's part of an edit, 45.2 `f.p256.burst.all`, 2.2 `f.p256.burst.most` |
-| The chunk at hand saves 12 % | sensing and stepping, 1.30 ms `g.r128.most.u04`, 1.15 `g.r128.whole.u04` |
-| A reduced turn 1.8 us, 53 a tick | the reduced stage over turns, `d.504far`, 422 mobs outside the full tier |
-| Asking threads take 3 ms | raw p99, 9.0 `g.p256.knock.u03`, 6.0 `g.p256.whole.u03` |
-| Edits are not free | `g.p256.script.u03`: 60 of its 75 ticks with edits over 8 ms at the idle clock |
-| Routes end 1.3 to 2.0 m off; 2.6, 2.7 | mean distance to the place wanted, the prototypes' phases of `g`; `d.254one`, `d.504far` |
 | 15.5, 12.8 and 14.3 m | derived: 16 m of held chunks less 0.35 + 3.0/30; less 1.8 + two steps of 0.6 + a tick's rise, 3.2 in whole voxels; less 50/30 |
 | Seven ticks for the far row | derived: 25 chunks and 5 columns at 6 a tick, 2 ticks to arrive |
 
@@ -107,11 +121,11 @@ On the reference machine it passes. The raw p99 hides a single cut behind the cl
 | The chunk at hand saves a fifth | less than a fifth | 12 % | **disproved** |
 | A build that looks for each follower once makes 3,000 units enough, over whole graphs | more steps without a route than at 12,000, in the pursuit or R128 | not run at 3,000, as the next claim replaced it before the run; at 4,000 in R128 69 % `g.r128.most.u04`, 77 at 12,000 `f.r128.none` | not judged |
 | Graphs by the column at 3,000 units are enough | more steps without a route than at 12,000, in the pursuit or R128; or graphs over half | 55 against 95 %, 58 against 77; graphs 0 % of the units in the pursuit, 1.6 % in R128 | holds only on ground an earlier phase had built, with builds that went on |
-| *After run 5.* The same on fresh ground | the first route, or half of the hunters with one, over a second later than today | counted on the build host, the counts not kept | unknown; step 3 counts it anew |
+| *After run 5.* The same on fresh ground | the first route, or half of the hunters with one, over a second later than today | counted on the build host, the counts not kept | answered by the hunts above: the first heading comes some 800 ticks sooner than today |
 
 **By a module test of the prototypes**, whose log was not kept: a field over columns built as it asks equals the field over whole graphs. Step 5 proves it again in the product.
 
-**Not known:** what stopping early gives with builds that restart; routes on fresh ground at any budget; the burst, L512 and 504 close with the last cuts at 4,000 units; which stage leads a pursuit edited in every tick; the price of a reduced turn that clears a whole body; R256's downlink.
+**Not known:** the burst, L512 and 504 close with the last cuts at 4,000 units; which stage leads a pursuit edited in every tick; the price of a reduced turn that clears a whole body; R256's downlink.
 **Step 6, a mob steps where its own step's ground is held** (task/tiers-held-step): astra's code review asked for one fix round over three findings, and its verification closed them and found nothing new. On the reference machine (6ef24704, 20261222T074711Z-scenario-world) the horde is raised in full, none waits for its ground or goes unwanted, and as many hunt as before: 31.39 of 32, 119.60 of 128 and 116.51 of 120, against 30.91 to 31.23, 119.97 to 123.72 and 113.41 to 116.10 in the runs before it. The same budgets break as on main. A first run (527351cd, 20261222T063624Z-scenario-world) had 109.98 of 128: the wider rule let the scenario place hunters two chunks above the players, past their 12 m sight, so a concentrated hunter now stands at most a chunk from some player's own.
 
 ## Harvest
@@ -127,7 +141,9 @@ On the reference machine it passes. The raw p99 hides a single cut behind the cl
 - [ ] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
 - [ ] learning: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
 - [x] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
-- [ ] decision: a field stops at its followers and answers only below the cost it stopped at; a build looks for its followers as it goes, and an uncovered one marks the slot it read, never the build (with step 3).
+- [ ] decision: one lookup, inside the field's box, gives a follower's cell, and what it finds unbuilt is ground its build must have; the next goal is the one whose hunters have together waited longest for a route to it, a wait that ends however the route came (with step 3).
+- [ ] decision: a field stops at its followers and answers only below the key it stopped at; a build looks for its followers as it goes, and an uncovered one marks its own goal's slot, never the build (with step 3b).
+- [ ] learning: a cohort that has chosen anything cannot judge it; each choice between arms used up its worlds, so a gate names seeds nobody has run (with step 5)
 - [ ] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU, D-3YO6ARPK7A6DEFIM, D-REOPG6HUGDUPRJMU and D-V7BDVW6K5X63QNOG (with step 4).
 - [ ] decision: a graph is built by the column where a field asks (with step 5).
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
