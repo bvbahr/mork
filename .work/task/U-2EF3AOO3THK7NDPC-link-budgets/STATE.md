@@ -1,19 +1,44 @@
 ---
-created: 2026-12-08
-priority: '3'
+phase: execute
+parent: U-B532JDNQTHES4YSY
+owner:
+  - BR
+  - claude
+created: 2026-12-22
+success_criteria:
+  - The world scenario, which holds the busiest player's steady downlink to 500 kbit/s (done by slice/told), also measures steady per-player uplink (receive deltas per player) over the same phases, join excluded, names the busiest player, and holds it to 64 kbit/s.
+  - Burst rates (edit bursts, joins) are reported separately from the steady figures.
+  - Edit bursts are measured separately against 500 kbit/s with a build pattern denser than the harness dig's, and sky deltas are batched per column if a measured burst exceeds it.
 ---
 
-# B-2A7BOWBMRMBGMAOP Set the per-player downlink and uplink budgets from a stated target connection, and hold them in a test
+# task/link-budgets
 
-## Why
+## Purpose
+A player on the connection the owner named, 1 Mbit/s with half of it for the game, can play among a horde and builders: what they send and what an edit burst costs them is measured per player and held to a limit, as their steady downlink already is.
+
+## Scope
+In: the busiest player's steady uplink against 64 kbit/s, over the same settled phases as the downlink; the joins' and
+edit bursts' rates reported apart; an edit burst denser than the harness dig's against 500 kbit/s; sky deltas batched
+per column, only if a measured burst is over it.
+Out: the steady downlink (held since slice/told), any change of a limit (the owner's), what a join may take.
+
+## Context & constraints
+- The limits are the owner's (2026-12-13, link-1m). Steady downlink is held at 500 as `world.steady` in tools/harness/trials.json, the one place budgets are written; `world.burst`, 8,000, is a join's.
+- slice/told-close (9c8fa4d8) tells close mobs more often, and the acknowledgements a client sends are part of its uplink.
+- Rates are counted bytes, but a rate over wall time leans on the host: D-XZPKTZAKR3B25SHE says what the suite may judge and what the measured run does. A shared scenario is extended before a test is added.
+
+### Origin
+Promoted from backlog: B-2A7BOWBMRMBGMAOP Set the per-player downlink and uplink budgets from a stated target connection, and hold them in a test
+
+### Why
 D-CBCY4M2MH23FPM7A's 256 kbit/s down (64 up) in steady play was an estimate when the budgets were set (2026-12-04), never derived from a target connection. The world scenario checks the 256 placeholder at reduced view, leaving steady play at full view unverified. With the datagram ceiling from QUIC (1150 B), a full actors datagram at 30 Hz (`MAX_ACTORS` of `ACTOR_BYTES` records, core/src/protocol.rs) is about 276 kbit/s on its own, reachable once mobs come near players, and no test holds that load to a target.
 
-## Done-when
+### Done-when
 - The world scenario, which holds the busiest player's steady downlink to 500 kbit/s (done by slice/told), also measures steady per-player uplink (receive deltas per player) over the same phases, join excluded, names the busiest player, and holds it to 64 kbit/s.
 - Burst rates (edit bursts, joins) are reported separately from the steady figures.
 - Edit bursts are measured separately against 500 kbit/s with a build pattern denser than the harness dig's, and sky deltas are batched per column if a measured burst exceeds it.
 
-## Notes
+### Notes
 Perf: measure steady per-player downlink at 128/48 m for eight players. U-25AUAKLX5ZM3LGZ3 measured 40/24 m only: seven walking or standing at 142 or 132 kbit/s, eight standing at 151. Full-view viewer burst does not establish steady downlink.
 
 Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. weak home DSL or a mobile hotspot), then a test measures the steady downlink against it and the activity tiers (D-JVZKFAZKHJMQBQBJ) or a per-tick actor cap keep it there. Amend D-CBCY4M2MH23FPM7A when set. Before mobs (B-AKJYSKDQR6PKSYQO).
@@ -23,3 +48,21 @@ Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. w
 - Absorbed B-ZE4HUINVRC2FSWMX (uplink): the server received 1,222,780 B over 20.007 s in U-25AUAKLX5ZM3LGZ3, but that includes joining; the resulting 489 kbit/s cannot judge the 64 kbit/s budget. Measure per-player receive deltas over the same settled phases as downlink, excluding join and identifying the busiest player; keep burst rates separate.
 - Absorbed the batching half of B-JSYFN2YQEJG2PN7A: sky deltas go one datagram per changed top, about 57 bytes each. The 1.4 Mbit/s burst was measured before the desk was capped (D-6SOY4R5SXJMLFWWL, 24 a tick: about 330 kbit/s at most by arithmetic). Batch sky deltas per column only if a measured edit burst exceeds the 500 kbit/s budget; measure with a build pattern denser than the harness dig's.
 - 2026-12-15: slice/told (U-O6ZRFZEWIYDI3LLB) takes the steady downlink criterion (the busiest of eight full-view players, held in world.steady) and D-CBCY4M2MH23FPM7A's amendment; the steady uplink and the edit-burst criteria stay here, and so the owner's edit-burst limit is applied from this item.
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+
+Being built on task/link-budgets.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
