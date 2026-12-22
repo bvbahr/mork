@@ -589,6 +589,8 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
 fn connected(welcome: &Message, slots: u32) -> Option<Event> {
     let &Message::Welcome {
         tick_hz,
+        // Nothing in the client reads a slope yet. What does takes the cap from here, and never works it out.
+        ramp_cap: _,
         tick,
         terrain_seed,
         actor,
@@ -1378,6 +1380,7 @@ mod tests {
 
         let welcome = |actor| Message::Welcome {
             tick_hz: 30,
+            ramp_cap: 0,
             tick: 1,
             terrain_seed: 1,
             actor,
@@ -1520,6 +1523,7 @@ mod tests {
                     assert!(matches!(s1.next_message().await, Ok(Message::Join)));
                     s1.welcome(Welcome {
                         tick_hz: 30,
+                        ramp_cap: 0,
                         tick: 1,
                         terrain_seed: 1,
                         actor: 0,
@@ -1766,6 +1770,7 @@ mod tests {
                     session
                         .welcome(Welcome {
                             tick_hz: 30,
+                            ramp_cap: 0,
                             tick: 1,
                             terrain_seed: 1,
                             actor: 0,
@@ -2049,6 +2054,7 @@ mod tests {
         use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
         super::super::server::Welcome {
             tick_hz: 30,
+            ramp_cap: 0,
             tick: 1,
             terrain_seed: 1,
             actor: 0,

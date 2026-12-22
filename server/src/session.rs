@@ -21,7 +21,7 @@ use crate::devtools::admissions;
 use crate::gate::{Full, Outcome};
 use crate::lane::{AnswerKind, Lane, Phase, Want, every_seat_held_by_another};
 use crate::pacer::Pacer;
-use crate::server::{Active, InFlight};
+use crate::server::{Active, InFlight, ServerOptions};
 
 /// How a client's join ended.
 enum Joined {
@@ -227,11 +227,12 @@ async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
     }
 }
 
-/// Welcomes the client to its seat, then carries its two streams until it leaves.
-async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
-    let (options, content) = (&shared.options, &shared.options.content);
-    let welcome = session.welcome(Welcome {
+/// What a server of `options` tells the client it seats on `tick` as `actor`.
+pub(crate) fn welcome_to(options: &ServerOptions, tick: u64, actor: u16) -> Welcome {
+    let content = &options.content;
+    Welcome {
         tick_hz: content.tick_hz,
+        ramp_cap: options.ramp_cap,
         tick,
         terrain_seed: content.world.terrain_seed,
         actor,
@@ -240,7 +241,12 @@ async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, ac
         expiry_ticks: content.expiry_ticks(),
         game_time_at_start_ms: options.game_time_at_start_ms,
         admissions: admissions(content.devtools.grant, options.habitus_table.player()),
-    });
+    }
+}
+
+/// Welcomes the client to its seat, then carries its two streams until it leaves.
+async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
+    let welcome = session.welcome(welcome_to(&shared.options, tick, actor));
     if welcome.await.is_err() {
         return SessionEnd::Lost;
     }

@@ -102,6 +102,7 @@ mod tests {
     use mork_core::movement::ActorState;
     use mork_core::world::block::AIR;
     use mork_core::world::store::generated_chunk;
+    use mork_core::world::voxel::{RampMode, Voxel};
     use mork_core::world::{ChunkPos, VoxelPos};
     use mork_test_support::Scratch;
 
@@ -156,9 +157,11 @@ mod tests {
             WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 3, secret: 4 }).expect("create");
         let (at, terrain, worldgen) = (EDITED, store.terrain_seed(), *store.worldgen());
         let solid = test_block("stone");
-        let changed = if store.block(at) == solid { AIR } else { solid };
+        let changed = if store.voxel(at).block() == solid { AIR } else { solid };
         store
-            .edit(at, changed, |out| out.copy_from_slice(&*generated_chunk(&worldgen, terrain, at.chunk())))
+            .edit(at, changed, RampMode::Default, |out| {
+                out.copy_from_slice(&*generated_chunk(&worldgen, terrain, at.chunk()));
+            })
             .expect("room")
             .expect("changed");
         let mut table = table(content);
@@ -188,7 +191,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     struct TheRest {
         /// Position, version and blocks of each edited chunk.
-        chunks: Vec<(ChunkPos, u32, Vec<u16>)>,
+        chunks: Vec<(ChunkPos, u32, Vec<Voxel>)>,
         mobs: Vec<SavedMob>,
         cut: Cut,
         seeds: (u64, u64),

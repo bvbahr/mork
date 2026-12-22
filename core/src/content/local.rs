@@ -38,6 +38,9 @@ fn broken(folder: &Path, why: &str) -> ContentError {
 pub struct ServerLocal {
     pub server: ServerContent,
     pub mob_spawns: Vec<MobSpawn>,
+    /// The longest run a ramp is drawn with on this server, in cells: what its content was held to,
+    /// and what its welcomes tell (`ActorsContent::ramp_cap`).
+    pub ramp_cap: u8,
 }
 
 impl ServerLocal {
@@ -48,17 +51,16 @@ impl ServerLocal {
     pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
         let server = ServerContent::load(folder)?;
         shared.actors().validate_against_tick(server.tick_hz).map_err(|why| broken(folder, &why))?;
-        shared
-            .blocks()
-            .validate_against_ramp_cap(&shared.actors().ramp_cap(server.tick_hz))
-            .map_err(|why| broken(folder, &why))?;
+        let ramp_cap = shared.actors().ramp_cap(server.tick_hz);
+        shared.blocks().validate_against_ramp_cap(&ramp_cap).map_err(|why| broken(folder, &why))?;
+        let ramp_cap = ramp_cap.cells;
         shared
             .actors()
             .validate_against_sim_reach(server.world.sim_reach.horizontal_m)
             .map_err(|why| broken(folder, &why))?;
         let mob_spawns = server.resolve_mob_spawns(shared.actors()).map_err(|why| broken(folder, &why))?;
         server.validate_navigation(shared.actors()).map_err(|why| broken(folder, &why))?;
-        Ok(Self { server, mob_spawns })
+        Ok(Self { server, mob_spawns, ramp_cap })
     }
 }
 

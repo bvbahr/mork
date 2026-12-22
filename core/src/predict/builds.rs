@@ -15,7 +15,8 @@ use crate::content::MAX_PREDICTED_BUILDS;
 use crate::protocol::BUILD_OUTCOME_REPEATS;
 use crate::replica::ChunkHeld;
 use crate::session::OverlayVoxel;
-use crate::world::block::{AIR, MorkBlockId};
+use crate::world::block::AIR;
+use crate::world::voxel::{PLAYER_WORK, Voxel};
 use crate::world::{ChunkPos, VoxelPos};
 
 /// The table's room in entries.
@@ -333,12 +334,14 @@ impl Entry {
         self.writes
     }
 
-    /// The block a build that landed leaves where it was aimed.
-    fn block(&self) -> MorkBlockId {
-        match self.build {
+    /// The voxel a build that landed leaves where it was aimed.
+    fn voxel(&self) -> Voxel {
+        let block = match self.build {
             Build::Break { .. } => AIR,
             Build::Place { block, .. } => block,
-        }
+        };
+        // An entry writes only for a build the judge or the server allowed.
+        Voxel::new(block, PLAYER_WORK).expect("an allowed block has a word")
     }
 
     fn chunk(&self) -> ChunkPos {
@@ -439,9 +442,9 @@ impl Builds {
         self.position(seq).map(|at| *self.entry(at))
     }
 
-    /// The block the newest entry that writes at `at` leaves there, if one does and is not already
+    /// The voxel the newest entry that writes at `at` leaves there, if one does and is not already
     /// covered by the replica's contiguous `heard_version` for that chunk.
-    pub fn written(&self, at: VoxelPos, heard_version: impl FnOnce() -> Option<u32>) -> Option<MorkBlockId> {
+    pub fn written(&self, at: VoxelPos, heard_version: impl FnOnce() -> Option<u32>) -> Option<Voxel> {
         if self.len == 0 {
             return None;
         }
@@ -460,7 +463,7 @@ impl Builds {
         {
             return None;
         }
-        Some(entry.block())
+        Some(entry.voxel())
     }
 
     /// Whether `chunk` currently has any entry that would write an overlay override when its
@@ -488,7 +491,7 @@ impl Builds {
     }
 
     /// Visits each chunk that has entries writing the view (or landed entries), passing its
-    /// deduplicated `(voxel_index, block)` overrides in sequence order (newest wins) and the
+    /// deduplicated `(voxel_index, voxel)` overrides in sequence order (newest wins) and the
     /// highest landed chunk version among its entries (0 if none have landed yet).
     ///
     /// A `State::Landed { version }` entry whose chunk is already resident at `>= version` never
@@ -517,11 +520,11 @@ impl Builds {
                 }
                 if entry.writes {
                     let index = u16::try_from(entry.build.at().index()).expect("voxel index fits u16");
-                    let block = entry.block();
+                    let voxel = entry.voxel();
                     if let Some(existing) = voxels[..count].iter_mut().find(|v| v.index == index) {
-                        existing.block = block;
+                        existing.voxel = voxel;
                     } else {
-                        voxels[count] = OverlayVoxel { index, block };
+                        voxels[count] = OverlayVoxel { index, voxel };
                         count += 1;
                     }
                 }
@@ -773,6 +776,11 @@ mod tests {
     use crate::build::Look;
     use crate::content::tests_support::test_block;
 
+    /// The voxel a build of `block` leaves.
+    fn built(block: crate::world::block::MorkBlockId) -> Voxel {
+        Voxel::new(block, PLAYER_WORK).expect("it fits")
+    }
+
     fn look() -> Look {
         Look::new([0, 0, 1]).expect("a look")
     }
@@ -834,11 +842,11 @@ mod tests {
             "nothing writes before a judgement says it lands"
         );
         judged(&mut table, 1, Judgement::Landed);
-        assert_eq!(table.written(voxel(in_chunk(0, 5)), || None), Some(AIR), "a break leaves air");
+        assert_eq!(table.written(voxel(in_chunk(0, 5)), || None), Some(built(AIR)), "a break leaves air");
         judged(&mut table, 2, Judgement::Landed);
         assert_eq!(
             table.written(voxel(in_chunk(0, 5)), || None),
-            Some(test_block("stone")),
+            Some(built(test_block("stone"))),
             "the newer applies over the older"
         );
         judged(&mut table, 3, Judgement::Denied(Denied::Taken));
@@ -848,7 +856,7 @@ mod tests {
         judged(&mut table, 2, Judgement::Denied(Denied::Floating));
         assert_eq!(
             table.written(voxel(in_chunk(0, 5)), || None),
-            Some(AIR),
+            Some(built(AIR)),
             "the older is what is left when the newer is denied"
         );
     }
@@ -861,7 +869,7 @@ mod tests {
         assert!(table.insert(2, breaking(in_chunk(0, 5)), Some(Judgement::Landed)));
         table.retire(1);
         assert!(table.land(2, 11));
-        assert_eq!(table.written(at, || Some(10)), Some(AIR), "heard behind V: landed entry still writes");
+        assert_eq!(table.written(at, || Some(10)), Some(built(AIR)), "heard behind V: landed entry still writes");
         assert_eq!(
             table.written(at, || Some(11)),
             None,
@@ -875,7 +883,7 @@ mod tests {
         // A newer writing pending entry after seq 2 still applies over the heard version.
         assert!(table.insert(3, placing(in_chunk(0, 5)), None));
         judged(&mut table, 3, Judgement::Landed);
-        assert_eq!(table.written(at, || Some(12)), Some(test_block("stone")));
+        assert_eq!(table.written(at, || Some(12)), Some(built(test_block("stone"))));
     }
 
     #[test]
@@ -981,7 +989,7 @@ mod tests {
         );
         assert_eq!(
             table.written(VoxelPos::new(1, 0, 0), || None),
-            Some(test_block("stone")),
+            Some(built(test_block("stone"))),
             "the block the build places, as the server's word has it"
         );
         assert_eq!(

@@ -176,7 +176,7 @@ fn periodic_publication_and_blocked_exit() {
         assert!(!file.created);
         assert_eq!(file.cut().stopped_at, None);
         assert_eq!(file.cut().game_ms > 0, new);
-        assert_eq!(sim.store.block(AT), if new { 0 } else { stone });
+        assert_eq!(sim.store.voxel(AT).block(), if new { 0 } else { stone });
         assert_eq!(sim.store.edited_state(AT.chunk()).expect("edited").version, if new { 2 } else { 1 });
         let row = sim.characters.find(PLAYER).expect("saved row");
         assert_eq!(sim.characters.seat(row), None);
@@ -283,8 +283,8 @@ fn restarts_agree_on_seeds_terrain_light_versions_and_the_clock() {
     let sim = block.sim;
     assert_eq!(file.cut(), later);
     assert_eq!(block.shared.options.game_time_at_start_ms, later.game_ms);
-    assert_eq!(sim.store.block(REMOVED), 0);
-    assert_eq!(sim.store.block(KEPT), stone);
+    assert_eq!(sim.store.voxel(REMOVED).block(), 0);
+    assert_eq!(sim.store.voxel(KEPT).block(), stone);
     assert_eq!(live(&sim, KEPT), kept, "the roof still standing is as before");
     assert_eq!(live(&sim, REMOVED).0, after.0, "the removal keeps its chunk version");
     assert!(

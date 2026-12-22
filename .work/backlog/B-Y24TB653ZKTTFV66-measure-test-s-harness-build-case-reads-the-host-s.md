@@ -13,3 +13,4 @@ scripts/measure-test.sh's --harness-build case (suite-measure.sh --harness-build
 ## Notes
 Seen in the same merge: main's content folder lost the new playtest set and kept the deleted devtools-denied during a suite run, as if a second content compile from the old tree ran concurrently, though content.sh holds a lock. Not reproduced; watch for it.
 - 2026-12-15 backlog cull: priority cleared, as the cull ranks game-facing work first; pick it up when the case fails a merge again.
+- 2026-12-22: failed a merge gate again (task/ramp-modes, others 102.9 %), and it runs before the game's tests, so none of them ran. Rerun until it is fixed.

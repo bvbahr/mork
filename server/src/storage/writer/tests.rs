@@ -185,7 +185,7 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     let (_, store) = WorldFile::open(&folder, content, room, || unreachable!()).expect("reopen");
     assert_eq!(store.edited_chunks(), places.len());
     for at in places {
-        assert_eq!(store.block(at), solid, "the final cut has the last edit");
+        assert_eq!(store.voxel(at).block(), solid, "the final cut has the last edit");
         assert_eq!(store.edited_state(at.chunk()).expect("saved").version, CUTS + 1);
     }
 }
@@ -537,7 +537,7 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
 
         // Committed cut 1 holds ONLY A v1, never B or A v2.
         let (_, store1) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 1");
-        assert_eq!(store1.block(a), stone);
+        assert_eq!(store1.voxel(a).block(), stone);
         assert_eq!(store1.edited_state(a.chunk()).expect("A").version, 1);
         assert_eq!(store1.edited_state(b.chunk()), None);
 
@@ -548,9 +548,9 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         saves.await_result();
         assert!(saves.collect(None));
         let (_, store2) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 2");
-        assert_eq!(store2.block(a), AIR);
+        assert_eq!(store2.voxel(a).block(), AIR);
         assert_eq!(store2.edited_state(a.chunk()).expect("A").version, 2);
-        assert_eq!(store2.block(b), stone);
+        assert_eq!(store2.voxel(b).block(), stone);
         assert_eq!(store2.edited_state(b.chunk()).expect("B").version, 1);
 
         // Cut 3 captures C=stone (clearing C's dirty flag in ChunkStore) then fails mid-write while D is edited.
@@ -580,8 +580,8 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         assert!(saves.collect(None));
         assert!(!saves.schedule.retry);
         let (_, store_retried) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect retried");
-        assert_eq!(store_retried.block(c), stone);
-        assert_eq!(store_retried.block(d), stone);
+        assert_eq!(store_retried.voxel(c).block(), stone);
+        assert_eq!(store_retried.voxel(d).block(), stone);
     });
     assert!(shared.saves.finish(|| {}));
 }
@@ -655,7 +655,7 @@ fn failures_before_and_after_replacement_respect_retry_limits_and_never_claim_un
         });
         assert!(shared.saves.finish(|| {}));
         let (_, reread) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
-        assert_eq!(reread.block(a), stone);
+        assert_eq!(reread.voxel(a).block(), stone);
         assert_eq!(reread.edited_state(b.chunk()), None);
     }
 
@@ -691,8 +691,8 @@ fn failures_before_and_after_replacement_respect_retry_limits_and_never_claim_un
         assert!(shared.saves.finish(|| {}));
         // Atomic replacement succeeded before the post-replace error, so restart sees one complete cut.
         let (reopened, reread) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
-        assert_eq!(reread.block(a), stone);
-        assert_eq!(reread.block(b), stone);
+        assert_eq!(reread.voxel(a).block(), stone);
+        assert_eq!(reread.voxel(b).block(), stone);
         assert!(reopened.cut().stopped_at.is_some());
     }
 }

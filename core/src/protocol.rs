@@ -62,13 +62,15 @@ use crate::movement::{
     Action, ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid,
 };
 use crate::told;
-use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST, MorkBlockId};
+use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
 use crate::world::hash::source_digest;
 use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
+use crate::world::slope::MAX_RUN;
 use crate::world::store::{ChunkState, EditEvent};
+use crate::world::voxel::Voxel;
 
 /// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
 /// the compiler, so that nobody assigns it and no two branches can pick the same one
@@ -80,16 +82,17 @@ use crate::world::store::{ChunkState, EditEvent};
 /// file, moves the digest.
 pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 
-/// The source that lays the messages out: the messages, the chunk and heights payloads, and the
-/// hashes their digests compare; and the shared content, which is a payload too: its one load, how
+/// The source that lays the messages out: the messages, the chunk and heights payloads, the word a
+/// voxel is in them and the hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 14] = [
+const PROTOCOL_SOURCES: [&[u8]; 15] = [
     include_bytes!("protocol.rs"),
     include_bytes!("told.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("world/sky.rs"),
+    include_bytes!("world/voxel.rs"),
     include_bytes!("content/shared.rs"),
     include_bytes!("identity.rs"),
     include_bytes!("content/actors.rs"),
@@ -693,6 +696,10 @@ pub enum Message {
     /// The answer to a `Join` the server admits.
     Welcome {
         tick_hz: u32,
+        /// The longest run a ramp is drawn with, at most `MAX_RUN`: what the server's actor kinds leave at
+        /// that tick rate (`ActorsContent::ramp_cap`). Told, so that a client never works it out, and
+        /// builds that would work it out differently still draw one surface.
+        ramp_cap: u8,
         tick: u64,
         terrain_seed: u64,
         /// The actor the player is.
@@ -897,7 +904,7 @@ impl Tag {
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
-            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
+            Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
             Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + KEYS_BYTES + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::ActorsPart => ACTORS_PART_HEADER_BYTES - 1,
@@ -1789,6 +1796,7 @@ impl Message {
             }
             Self::Welcome {
                 tick_hz,
+                ramp_cap,
                 tick,
                 terrain_seed,
                 actor,
@@ -1799,6 +1807,7 @@ impl Message {
                 admissions,
             } => {
                 out.put_u32_le(*tick_hz);
+                out.put_u8(*ramp_cap);
                 out.put_u64_le(*tick);
                 out.put_u64_le(*terrain_seed);
                 out.put_u16_le(*actor);
@@ -1825,7 +1834,7 @@ impl Message {
                 put_pos(out, edit.pos);
                 out.put_u32_le(edit.version);
                 out.put_u16_le(edit.index);
-                out.put_u16_le(edit.block);
+                out.put_u16_le(edit.voxel.bits());
                 out.put_u64_le(edit.hash);
             }
         }
@@ -1861,6 +1870,7 @@ impl Message {
                 let tick_hz = reader.u32()?;
                 Self::Welcome {
                     tick_hz,
+                    ramp_cap: Some(reader.u8()?).filter(|cap| *cap <= MAX_RUN)?,
                     tick: reader.u64()?,
                     terrain_seed: reader.u64()?,
                     actor: reader.u16()?,
@@ -1927,7 +1937,7 @@ impl Message {
                 pos: reader.pos()?,
                 version: reader.u32()?,
                 index: reader.u16()?,
-                block: MorkBlockId::from_le_bytes(reader.array()?),
+                voxel: Voxel::from_bits(reader.u16()?)?,
                 hash: reader.u64()?,
             }),
             Tag::Digests => {
@@ -1980,11 +1990,13 @@ impl Message {
 mod tests {
     use super::*;
     use crate::movement::MAX_PITCH;
+    use crate::world::block::MorkBlockId;
     use crate::world::chunk::air;
     use crate::world::codec;
     use crate::world::coords::AREA;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
     use crate::world::sky::{SEEDED, encode_heights};
+    use crate::world::voxel::RampMode;
 
     fn pos() -> ChunkPos {
         ChunkPos::new(-3, 7, i32::MAX)
@@ -2105,6 +2117,7 @@ mod tests {
             Message::Join,
             Message::Welcome {
                 tick_hz: 30,
+                ramp_cap: MAX_RUN,
                 tick: u64::MAX,
                 terrain_seed: 7,
                 actor: 3,
@@ -2193,7 +2206,13 @@ mod tests {
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
             Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
             Message::Tick { tick: 7 },
-            Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
+            Message::Edit(EditEvent {
+                pos: pos(),
+                version: 9,
+                index: 4095,
+                voxel: Voxel::new(3, RampMode::On(15)).expect("it fits"),
+                hash: 5,
+            }),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::Digests(Vec::new()),
             Message::WantColumn { column: column() },
@@ -2273,6 +2292,20 @@ mod tests {
             let trailing = tag.trailing_len(body).expect("a bounded payload");
             assert_eq!(body.len(), tag.fixed_body_len() + trailing, "{message:?}");
         }
+    }
+
+    #[test]
+    fn a_word_with_no_such_mode_is_refused() {
+        // Mode 16, on with a run of 15, is the last there is; 17 is none. Block 1 in both.
+        let (last, past) = (0x8001_u16, 0x8801_u16);
+        let voxel = Voxel::new(1, RampMode::On(15)).expect("it fits");
+        let edit = EditEvent { pos: pos(), version: 1, index: 0, voxel, hash: 0 };
+        let mut bytes = Message::Edit(edit).encode();
+        // The word is what the hash follows.
+        let at = bytes.len() - size_of::<u64>() - size_of::<u16>();
+        assert_eq!(bytes[at..at + 2], last.to_le_bytes());
+        bytes[at..at + 2].copy_from_slice(&past.to_le_bytes());
+        assert_eq!(Message::decode(&bytes), None);
     }
 
     #[test]
@@ -2537,7 +2570,13 @@ mod tests {
                 actors: vec![actor(0); MAX_PART_ACTORS],
                 departures: Vec::new(),
             },
-            Message::Edit(EditEvent { pos: pos(), version: 9, index: 4095, block: 3, hash: 5 }),
+            Message::Edit(EditEvent {
+                pos: pos(),
+                version: 9,
+                index: 4095,
+                voxel: Voxel::bare(3).expect("it fits"),
+                hash: 5,
+            }),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
@@ -2716,10 +2755,33 @@ mod tests {
     }
 
     #[test]
+    fn a_welcome_that_says_a_cap_past_what_a_mesh_holds_is_refused() {
+        let welcome = |ramp_cap| {
+            Message::Welcome {
+                tick_hz: 30,
+                ramp_cap,
+                tick: 0,
+                terrain_seed: 0,
+                actor: 0,
+                input_lead_ticks: 0,
+                stale_after_ticks: 0,
+                expiry_ticks: 48,
+                game_time_at_start_ms: 0,
+                admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+            }
+            .encode()
+        };
+        assert!(Message::decode(&welcome(0)).is_some(), "no ramps at all");
+        assert!(Message::decode(&welcome(15)).is_some());
+        assert_eq!(Message::decode(&welcome(16)), None);
+    }
+
+    #[test]
     fn a_welcome_that_says_an_intent_outlasts_what_a_server_allows_is_refused() {
         let welcome = |stale_after_ticks| {
             Message::Welcome {
                 tick_hz: 30,
+                ramp_cap: 0,
                 tick: 0,
                 terrain_seed: 0,
                 actor: 0,
@@ -2742,6 +2804,7 @@ mod tests {
         let welcome = |tick_hz, expiry_ticks| {
             Message::Welcome {
                 tick_hz,
+                ramp_cap: 0,
                 tick: 0,
                 terrain_seed: 0,
                 actor: 0,
@@ -2923,6 +2986,7 @@ mod tests {
     fn a_welcome_s_admission_the_wire_does_not_name_is_refused() {
         let welcome = Message::Welcome {
             tick_hz: 30,
+            ramp_cap: 0,
             tick: 0,
             terrain_seed: 0,
             actor: 0,
@@ -3270,10 +3334,11 @@ mod tests {
         let mut bytes: Vec<u8> = unannounced.flat_map(|message| message.encode()).collect();
         // A chunk of runs, and one whose blocks all differ from their neighbours, which goes raw.
         let mut blocks = air();
-        blocks[..3].fill(MorkBlockId::MAX);
+        // 2047 is the largest id a word holds.
+        blocks[..3].fill(Voxel::bare(2047).expect("it fits"));
         codec::encode(&blocks, &mut bytes);
         for (index, block) in blocks.iter_mut().enumerate() {
-            *block = MorkBlockId::try_from(index % 2).expect("0 or 1");
+            *block = Voxel::bare(u16::try_from(index % 2).expect("0 or 1")).expect("it fits");
         }
         codec::encode(&blocks, &mut bytes);
         let mut heights = [SEEDED; AREA];
@@ -3281,7 +3346,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 16_950_242_423_152_132_698, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 15_366_785_810_371_415_903, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
@@ -3317,6 +3382,7 @@ mod tests {
             "world/codec.rs",
             "world/hash.rs",
             "world/sky.rs",
+            "world/voxel.rs",
             "content/shared.rs",
             "identity.rs",
         ];

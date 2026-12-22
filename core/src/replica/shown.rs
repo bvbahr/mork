@@ -18,6 +18,8 @@ use crate::clock;
 use crate::content::MAX_PREDICTED_BUILDS;
 use crate::session::{Job, JobKind, OverlayVoxel, SlotState, Task};
 use crate::world::ChunkPos;
+use crate::world::block::AIR;
+use crate::world::voxel::Voxel;
 
 use super::{NO_ENTRY, Replica};
 
@@ -50,6 +52,9 @@ pub struct DrawnChecks {
 }
 
 const MAX_VOXELS: usize = MAX_PREDICTED_BUILDS as usize;
+
+/// A place in a list of overrides that holds none.
+const NO_VOXEL: OverlayVoxel = OverlayVoxel { index: 0, voxel: Voxel::bare(AIR).unwrap() };
 
 #[cfg(any(test, feature = "test-hooks"))]
 const MAX_OBSERVED: usize = 256;
@@ -237,9 +242,9 @@ impl ShownState {
         resident_version: 0,
         sync_gen: 0,
         built_len: 0,
-        built: [OverlayVoxel { index: 0, block: 0 }; MAX_VOXELS],
+        built: [NO_VOXEL; MAX_VOXELS],
         desired_len: 0,
-        desired: [OverlayVoxel { index: 0, block: 0 }; MAX_VOXELS],
+        desired: [NO_VOXEL; MAX_VOXELS],
     };
 
     fn built_slice(&self) -> &[OverlayVoxel] {
@@ -404,7 +409,7 @@ impl Replica {
         let mut filtered = [OverlayVoxel::default(); MAX_VOXELS];
         let mut filtered_len = 0usize;
         for &voxel in voxels.iter().take(MAX_VOXELS) {
-            if self.api.chunk_block(resident.slot, usize::from(voxel.index)) != Some(voxel.block) {
+            if self.api.chunk_voxel(resident.slot, usize::from(voxel.index)) != Some(voxel.voxel) {
                 filtered[filtered_len] = voxel;
                 filtered_len += 1;
             }
@@ -554,7 +559,7 @@ impl Replica {
             source: resident.slot,
             input_len: 0,
             edit_index: 0,
-            edit_block: 0,
+            edit_voxel: Voxel::default(),
         };
         let desired_len = shown.desired_len as usize;
         let submitted = self.api.request_overlay(slot, &job, &shown.desired[..desired_len], clock::now_ns())

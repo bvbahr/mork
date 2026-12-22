@@ -23,6 +23,7 @@ use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
+use mork_core::world::voxel::{PLAYER_WORK, RampMode};
 use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
@@ -70,6 +71,9 @@ pub struct ServerOptions {
     pub day: Day,
     /// The carried light of each item number from shared content, which perception reads.
     pub item_lights: WieldedLights,
+    /// The longest run a ramp is drawn with, which every welcome tells: the one the content was
+    /// held to when it was loaded (`ServerLocal`).
+    pub ramp_cap: u8,
     /// The kit a new character starts with, from the items content, whose slots size the kit table.
     pub spawn_kit: SpawnKit,
     /// Impairs what the server sends, for tests and playtests of a bad link.
@@ -223,10 +227,16 @@ impl Server {
         self.shared.desk.ticks(after, through)
     }
 
-    /// Sets a voxel in the world, at the sim's next tick, and tells the clients that hold its
-    /// chunk. `Ok(None)` when the voxel already had that block.
+    /// Sets a voxel in the world as a player's digging and placing do, at the sim's next tick, and
+    /// tells the clients that hold its chunk. `Ok(None)` when the voxel already had that block and
+    /// that mode.
     pub fn edit(&self, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {
-        self.shared.desk.edit(at, block)
+        self.set_voxel(at, block, PLAYER_WORK)
+    }
+
+    /// `edit`, with the voxel's ramp mode given.
+    pub fn set_voxel(&self, at: VoxelPos, block: MorkBlockId, mode: RampMode) -> Result<Option<EditEvent>, EditError> {
+        self.shared.desk.edit(at, block, mode)
     }
 
     /// The state the server holds a chunk in; an unedited chunk costs a generation.

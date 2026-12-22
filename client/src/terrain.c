@@ -55,11 +55,14 @@ static const char *const TERRAIN_VS =
     /* The strip's vertices, by corner: triangles 1 2 0 and 0 2 3, split along the diagonal from
        corner 0, which light is interpolated across. */
     "const uint CORNERS[4] = uint[4](1u, 2u, 0u, 3u);\n"
+    /* A quad's bit (core/src/world/mesh.rs) that says its field holds a slope's rises, which set the
+       bits that hold a level and a ladder's elsewhere. */
+    "const uint SLOPED = 1u << 31u;\n"
     "#ifdef LADDERS\n"
-    /* A ladder's face's bit (core/src/world/mesh.rs) that says its rungs lie along z, not x. */
-    "const uint RUNGS_ALONG_Z_BIT = 1u << 27u;\n"
+    /* A ladder's face's bit of the field that says its rungs lie along z, not x. */
+    "const uint RUNGS_ALONG_Z_BIT = 1u << 3u;\n"
     /* And those that say a ladder adjoins it across, on either side. */
-    "const uint JOINED_BITS = 3u << 28u;\n"
+    "const uint JOINED_BITS = 3u << 4u;\n"
     /* How far a ladder's panel is drawn off its wall, in voxels: a ladder's rails stand off a wall, and
        the panel and the wall's face never meet at one depth. */
     "const float PANEL_GAP = 1.0 / 16.0;\n"
@@ -75,8 +78,8 @@ static const char *const TERRAIN_VS =
     /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
        no varying more (L-Q3SNOLQFDSZW5XB5). */
     "out vec3 v_seen;\n"
-    /* The block, above it the steps coarser than every voxel the quad was meshed at, and above those
-       a ladder's RUNGS_ALONG_Z and joined sides, so that no varying is added. */
+    /* The block, above it the steps coarser than every voxel the quad was meshed at, and at bit 24 on
+       a ladder's RUNGS_ALONG_Z, joined sides and parity, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
     "void main() {\n"
@@ -98,17 +101,30 @@ static const char *const TERRAIN_VS =
     "  uint shape = quads[at];\n"
     "  uint look = quads[at + 1u];\n"
     "  uint light = quads[at + 2u];\n"
-    "  uint face = shape >> 15 & 7u;\n"
+    "  uint face = look >> 28 & 7u;\n"
     "  uint axis = face >> 1;\n"
+    /* The level and ladder bits are a quad's that is no slope: none are taken from a slope's. */
+    "  uint plain = (look & SLOPED) == 0u ? look : 0u;\n"
+    "  uint level = plain & 3u;\n"
+    "  uint size = 1u << level;\n"
     "  uint k = CORNERS[gl_VertexID];\n"
     /* The corners go round counter-clockwise seen from the positive side of the axis; a negative
        face is seen from the other side, so its triangles go round the other way. */
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
     "    k = 4u - k;\n"
     "  }\n"
-    "  uvec3 corner = uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
-    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? (shape >> 18 & 15u) + 1u : 0u;\n"
-    "  corner[(axis + 2u) % 3u] += k >= 2u ? (shape >> 22 & 15u) + 1u : 0u;\n"
+    /* The quad lies on the side of its voxel, or coarse cell, that its face points to. */
+    "  uvec3 corner = uvec3(shape & 15u, shape >> 4 & 15u, shape >> 8 & 15u);\n"
+    "  uint side = face & 1u;\n"
+    "#ifdef LADDERS\n"
+    /* A ladder's panel lies on the far side of its own voxel, against the wall. */
+    "  if (axis != 1u) {\n"
+    "    side ^= 1u;\n"
+    "  }\n"
+    "#endif\n"
+    "  corner[axis] += side * size;\n"
+    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? size : 0u;\n"
+    "  corner[(axis + 2u) % 3u] += k >= 2u ? size : 0u;\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
@@ -118,12 +134,12 @@ static const char *const TERRAIN_VS =
     "  }\n"
     "#endif\n"
     "  uint lit = light >> (8u * k);\n"
-    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
-    "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
+    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(shape >> (23u + 2u * k) & 3u));\n"
+    "  v_block = shape >> 12 & 2047u | level << 16;\n"
     "#ifdef LADDERS\n"
-    "  v_block |= (shape & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) >> 3;\n"
-    /* The parity of the voxel's coordinate across the ladder, x's bits of corner 0 or z's. */
-    "  v_block |= (shape >> ((shape & RUNGS_ALONG_Z_BIT) != 0u ? 10u : 0u) & 1u) << 27u;\n"
+    "  v_block |= (plain & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) << 21;\n"
+    /* The parity of the voxel's coordinate across the ladder, x's or z's. */
+    "  v_block |= (shape >> ((plain & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n"
     "#endif\n"
     "  v_face = face;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
@@ -202,14 +218,9 @@ static const char *const TERRAIN_FS_HEAD =
     "  return !rail && !rung;\n"
     "}\n"
     "#endif\n"
-    /* The steps coarser than every voxel a quad of `v_block` `block` was meshed at, below a ladder's
-       bit. */
+    /* The steps coarser than every voxel a quad of `v_block` `block` was meshed at. */
     "int coarse_of(uint block) {\n"
-    "#ifdef LADDERS\n"
-    "  return int(block >> 16 & 255u);\n"
-    "#else\n"
-    "  return int(block >> 16);\n"
-    "#endif\n"
+    "  return int(block >> 16 & 3u);\n"
     "}\n"
     /* The outward normal of a face of `face`: its axis, then its side. */
     "vec3 normal_of(uint face) {\n"

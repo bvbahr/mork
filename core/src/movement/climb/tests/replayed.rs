@@ -11,6 +11,7 @@ use crate::held::Held;
 use crate::predict::{Base, Crowd, Other, Predictor, Rules, Sent, Shown, Terrain};
 use crate::replica::{ChunkHeld, Collision};
 use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
+use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
 /// The tick the first base is after.
@@ -72,11 +73,15 @@ impl Terrain for Replayed<'_> {
 
     fn collision(&self, at: VoxelPos) -> Collision {
         let voxel = [at.x, at.y, at.z];
-        if self.unready.contains(&voxel) { Collision::Unready } else { Collision::Block(self.at(voxel)) }
+        if self.unready.contains(&voxel) {
+            Collision::Unready
+        } else {
+            Collision::Voxel(Voxel::bare(self.at(voxel)).expect("it fits"))
+        }
     }
 
-    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-        Some(self.at([at.x, at.y, at.z]))
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        Voxel::bare(self.at([at.x, at.y, at.z]))
     }
 
     fn chunk_held(&self, _chunk: ChunkPos) -> ChunkHeld {

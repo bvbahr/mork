@@ -25,7 +25,7 @@ use crate::metrics::{Distribution, Histogram};
 use crate::session::{
     ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
 };
-use crate::world::chunk::{Blocks, air};
+use crate::world::chunk::{self, Blocks, air};
 use crate::world::codec::{self, chunk_hash};
 use crate::world::cone::OpacityBoxWriter;
 use crate::world::coords::VOLUME;
@@ -379,7 +379,6 @@ fn work(pool: &Pool, inbox: &Inbox) {
 
 fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, scratch: &mut Scratch) -> Outcome {
     let job = session.job(slot);
-    let width = session.width();
     match job.kind {
         JobKind::Generate => {
             scratch.generator.generate_chunk(session.worldgen(), job.seed, job.pos, &mut scratch.blocks);
@@ -395,31 +394,31 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         }
         JobKind::Edit => {
             // SAFETY: the API thread keeps the source slot as it is until this job's completion.
-            width.load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
+            chunk::load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
             let Some(block) = scratch.blocks.get_mut(usize::from(job.edit_index)) else {
                 return Outcome::Failed;
             };
-            *block = job.edit_block;
+            *block = job.edit_voxel;
         }
         JobKind::Overlay => {
             // SAFETY: the API thread keeps the source slot and overlay record untouched until completion.
-            width.load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
+            chunk::load(unsafe { side.payload(job.source) }, &mut scratch.blocks);
             // SAFETY: as above; `slot` owns its 1-to-1 overlay record.
             let overlay = unsafe { side.overlay_input(slot) };
             for voxel in &overlay.voxels[..overlay.len as usize] {
                 let Some(block) = scratch.blocks.get_mut(usize::from(voxel.index)) else {
                     return Outcome::Failed;
                 };
-                *block = voxel.block;
+                *block = voxel.voxel;
             }
         }
     }
-    // Ids the announcement does not name would not fit the slot's width, or mean anything to the client.
-    if scratch.blocks.iter().any(|&id| u32::from(id) >= session.kinds()) {
+    // Ids the announcement does not name would mean nothing to the client.
+    if scratch.blocks.iter().any(|&voxel| u32::from(voxel.block()) >= session.kinds()) {
         return Outcome::Failed;
     }
     // SAFETY: the slot is Writing and this worker's alone.
-    width.store(&scratch.blocks, unsafe { side.payload_mut(slot) });
+    chunk::store(&scratch.blocks, unsafe { side.payload_mut(slot) });
     if job.kind == JobKind::Overlay {
         return Outcome::Built;
     }
@@ -436,7 +435,7 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
     scratch.volume.begin(job.pos, tops);
     for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
         // SAFETY: as above.
-        scratch.volume.lay(n, session.width().blocks(unsafe { side.payload(source) }), table);
+        scratch.volume.lay(n, chunk::blocks(unsafe { side.payload(source) }), table);
     }
     scratch.quads.clear();
     // A chunk none of whose voxels shows a face shows none coarser either.
@@ -452,7 +451,7 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
 
 fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.light_job(light);
-    let (table, width) = (session.table(), session.width());
+    let table = session.table();
     // SAFETY: the API thread keeps the job's column records and chunk slots as they are until its
     // completion.
     let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { unsafe { side.tops(column) } });
@@ -460,7 +459,7 @@ fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut S
     for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
         // SAFETY: as above.
         let bytes = unsafe { side.payload(source) };
-        scratch.actor_box.lay(n, |index| width.block(bytes, index), table);
+        scratch.actor_box.lay(n, |index| chunk::voxel(bytes, index).block(), table);
     }
     side.set_actor_light(light, scratch.actor_box.actor_light(table, job.body));
     if job.level > 0 {
@@ -473,7 +472,7 @@ fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut S
 
 fn build_beam_box(side: &WorkerSide, session: &Session, cone: u32) -> Outcome {
     let job = session.cone_job(cone);
-    let (table, width) = (session.table(), session.width());
+    let table = session.table();
     // SAFETY: the record is Writing and this worker's alone, its job names the buffer, which the
     // API thread reads only once the job is delivered.
     let words = unsafe { side.beam_buffer_mut(job.light, job.buffer) };
@@ -484,7 +483,7 @@ fn build_beam_box(side: &WorkerSide, session: &Session, cone: u32) -> Outcome {
     for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
         // SAFETY: as above.
         let bytes = unsafe { side.payload(source) };
-        writer.lay(n, |index| width.block(bytes, index), table);
+        writer.lay(n, |index| chunk::voxel(bytes, index).block(), table);
     }
     writer.finish();
     Outcome::Built

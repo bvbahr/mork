@@ -9,9 +9,10 @@
 //! stated where they are made, so every build agrees on every corner.
 
 use super::reach::MAX_RUN;
-use super::{Diagonal, Ground, RISE_ONE, RampMode, Ramps, Slope, Unknown, Voxel};
+use super::{Diagonal, Ground, RISE_ONE, Ramps, Slope, Unknown};
 use crate::world::block::{AIR, MorkBlockId};
 use crate::world::coords::VoxelPos;
+use crate::world::voxel::{RampMode, Voxel};
 
 /// Distances are kept in these to a cell: fine enough that the rise they set is rounded once, at its
 /// own precision, not twice.
@@ -113,13 +114,14 @@ fn distance(squared: u32) -> u32 {
 }
 
 impl<G: Ground> Ramps<'_, G> {
-    /// A cell's run: the player's mark on it where there is one, else its block's, and none where the
-    /// air over it carries an off mark and the cell has none of its own (`RampMode`).
+    /// A cell's run: the player's mark on it where there is one, drawn no longer than the longest,
+    /// else its block's, and none where the air over it carries an off mark and the cell has none of
+    /// its own (`RampMode`).
     fn run(&self, cell: Voxel, above: Voxel) -> u8 {
-        match (cell.mode, above.mode) {
+        match (cell.mode(), above.mode()) {
             (RampMode::Off, _) | (RampMode::Default, RampMode::Off) => 0,
-            (RampMode::On(run), _) => run,
-            (RampMode::Default, _) => self.table.blocks[usize::from(cell.block)].ramp_length,
+            (RampMode::On(run), _) => run.min(self.longest),
+            (RampMode::Default, _) => self.table.blocks[usize::from(cell.block())].ramp_length,
         }
     }
 
@@ -131,23 +133,23 @@ impl<G: Ground> Ramps<'_, G> {
     /// that a roof far above it changes nothing.
     fn classify(&self, x: i32, y: i32, z: i32) -> Result<Column, Unknown> {
         let cell = self.read(VoxelPos::new(x, y, z))?;
-        if !self.table.solid(cell.block) {
+        if !self.table.solid(cell.block()) {
             return Ok(Column::Bare);
         }
         let above = self.read(VoxelPos::new(x, y + 1, z))?;
-        if above.block == AIR {
-            let own = self.table.blocks[usize::from(cell.block)].own_slopes != 0;
-            let takes = if own { Takes::Own(cell.block) } else { Takes::Any };
+        if above.block() == AIR {
+            let own = self.table.blocks[usize::from(cell.block())].own_slopes != 0;
+            let takes = if own { Takes::Own(cell.block()) } else { Takes::Any };
             return Ok(Column::Flat { run: self.run(cell, above), takes });
         }
-        if !self.table.solid(above.block) {
+        if !self.table.solid(above.block()) {
             return Ok(Column::Flat { run: 0, takes: Takes::Any });
         }
         let over = self.read(VoxelPos::new(x, y + 2, z))?;
-        Ok(if self.table.solid(over.block) {
+        Ok(if self.table.solid(over.block()) {
             Column::Bare
         } else {
-            Column::Raised { run: self.run(above, over), block: above.block }
+            Column::Raised { run: self.run(above, over), block: above.block() }
         })
     }
 

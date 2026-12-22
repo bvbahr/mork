@@ -4,11 +4,14 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use mork_core::content::ServerLocal;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 use mork_core::world::chunk::air;
 use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
+use mork_core::world::slope::{Ground, Ramps};
 use mork_core::world::store::{EditError, generated_chunk};
+use mork_core::world::voxel::{RampMode, Voxel};
 use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 
 use super::*;
@@ -39,11 +42,13 @@ fn refusal(folder: &Path, room: Room) -> String {
 fn change(store: &mut ChunkStore) {
     let solid = test_block("stone");
     for at in PLACES {
-        let id = if store.block(at) == solid { AIR } else { solid };
+        let id = if store.voxel(at).block() == solid { AIR } else { solid };
         let seed = store.terrain_seed();
         let worldgen = *store.worldgen();
         store
-            .edit(at, id, |out| out.copy_from_slice(&*generated_chunk(&worldgen, seed, at.chunk())))
+            .edit(at, id, RampMode::Default, |out| {
+                out.copy_from_slice(&*generated_chunk(&worldgen, seed, at.chunk()));
+            })
             .expect("room")
             .expect("changed");
     }
@@ -73,6 +78,152 @@ fn compare(folder: &Path, expected: &ChunkStore, cut: Cut) {
             assert_eq!(state.version, 2);
             assert_eq!(got, generated_chunk(store.worldgen(), store.terrain_seed(), pos));
         }
+    }
+}
+
+/// Saves a new world in `folder` with stone in `mode` at each of `PLACES`, and lets go of it.
+fn save_marked(folder: &Path, modes: [RampMode; 2]) {
+    let (mut file, mut store) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
+    for (at, mode) in PLACES.into_iter().zip(modes) {
+        let (seed, worldgen) = (store.terrain_seed(), *store.worldgen());
+        store
+            .edit(at, test_block("stone"), mode, |out| {
+                out.copy_from_slice(&*generated_chunk(&worldgen, seed, at.chunk()));
+            })
+            .expect("room")
+            .expect("changed");
+    }
+    file.capture(&mut store, OLD);
+    file.publish().expect("save");
+}
+
+/// Puts `bytes`, their checksum made right, where the world is saved.
+fn put_resigned(folder: &Path, mut bytes: Vec<u8>) {
+    let body_len = bytes.len() - size_of::<u64>();
+    let (body, trailer) = bytes.split_at_mut(body_len);
+    trailer.copy_from_slice(&body.iter().copied().fold(OFFSET_BASIS, fnv1a_step).to_le_bytes());
+    fs::write(folder.join("world.save"), bytes).expect("place the save");
+}
+
+#[test]
+fn marks_survive_a_save_and_an_older_format_is_refused() {
+    let dir = Scratch::new("world-marks");
+    let folder = dir.path();
+    let modes = [RampMode::Off, RampMode::On(15)];
+    save_marked(folder, modes);
+    let (file, store) = open(folder);
+    for (at, mode) in PLACES.into_iter().zip(modes) {
+        let marked = Voxel::new(test_block("stone"), mode).expect("it fits");
+        assert_eq!(store.voxel(at), marked);
+    }
+    drop(file);
+    // The format before marks: every dig of such a save would read as never marked.
+    let mut bytes = fs::read(folder.join("world.save")).expect("saved");
+    bytes[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    put_resigned(folder, bytes);
+    let message = refusal(folder, ROOM);
+    assert!(message.contains("save format") && message.contains("saved 2, expected 3"), "{message}");
+}
+
+#[test]
+fn a_save_with_no_such_mode_is_refused() {
+    let dir = Scratch::new("world-no-mode");
+    let folder = dir.path();
+    save_marked(folder, [RampMode::On(15), RampMode::Off]);
+    let mut bytes = fs::read(folder.join("world.save")).expect("saved");
+    // The first chunk's words follow the header of 69 bytes and the chunk's position and version.
+    let at = 69 + 16 + 2 * PLACES[0].index();
+    let word = Voxel::new(test_block("stone"), RampMode::On(15)).expect("it fits").bits();
+    assert_eq!(bytes[at..at + 2], word.to_le_bytes(), "the marked voxel");
+    // The mode after the last there is.
+    let none = word + (1 << 11);
+    bytes[at..at + 2].copy_from_slice(&none.to_le_bytes());
+    put_resigned(folder, bytes);
+    let message = refusal(folder, ROOM);
+    assert!(message.contains(&format!("{none:#06x} is no voxel")), "{message}");
+}
+
+/// A store as the slope model reads it.
+struct Stored<'a>(&'a ChunkStore);
+
+impl Ground for Stored<'_> {
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        Some(self.0.voxel(at))
+    }
+}
+
+/// The test content with the player reaching `metres`, which is tuning: it keeps the save's identity.
+fn reaching(metres: u8) -> SharedContent {
+    let mut payload = test_shared().payload().to_vec();
+    let reach = b"\"reach\": 5,";
+    let at: Vec<usize> = (0..payload.len()).filter(|&at| payload[at..].starts_with(reach)).collect();
+    assert_eq!(at.len(), 1, "the player's reach, and no other kind's");
+    payload[at[0] + reach.len() - 2] = b'0' + metres;
+    SharedContent::from_payload(&payload).expect("tuned")
+}
+
+#[test]
+fn a_retune_keeps_every_marks_word_and_changes_only_the_slope_drawn() {
+    // Three lanes of floor along z, each before a wall one block high at x 12: its mark on every voxel
+    // of it, and the row in its middle, along which the slope is measured.
+    const LANES: [(std::ops::Range<i32>, RampMode, i32); 3] =
+        [(0..11, RampMode::On(5), 5), (11..22, RampMode::On(3), 16), (22..32, RampMode::Default, 27)];
+    const WALL: i32 = 12;
+    // Far above the terrain, so that all but the floor and the wall is air.
+    const FLOOR: i32 = 800;
+    const OFF: VoxelPos = VoxelPos::new(WALL - 1, FLOOR, 30);
+    let room = Room { chunks: 4, ..ROOM };
+    let rock = test_block("stone");
+    let dir = Scratch::new("world-retune");
+    let folder = dir.path();
+    let (mut file, mut store) = WorldFile::open(folder, test_shared(), room, seeds).expect("new");
+    let mut saved = Vec::new();
+    for (lane, mode, _) in LANES {
+        for z in lane {
+            let floor = (0..16).map(|x| VoxelPos::new(x, FLOOR, z));
+            for at in floor.chain([VoxelPos::new(WALL, FLOOR + 1, z)]) {
+                let mode = if at == OFF { RampMode::Off } else { mode };
+                let (seed, worldgen) = (store.terrain_seed(), *store.worldgen());
+                store
+                    .edit(at, rock, mode, |out| {
+                        out.copy_from_slice(&*generated_chunk(&worldgen, seed, at.chunk()));
+                    })
+                    .expect("room");
+                saved.push((at, Voxel::new(rock, mode).expect("it fits")));
+            }
+        }
+    }
+    file.capture(&mut store, OLD);
+    file.publish().expect("save");
+    drop((file, store));
+
+    let server = mork_test_support::content::compiled("test");
+    for (reach, cap) in [(5, 5), (6, 0), (5, 5)] {
+        let tuned = reaching(reach);
+        assert_eq!(ServerLocal::load(&server, &tuned).expect("legal tuning").ramp_cap, cap, "a reach of {reach} m");
+        let (mut file, mut store) = WorldFile::open(folder, &tuned, room, existing).expect("tuning opens the save");
+        for &(at, word) in &saved {
+            assert_eq!(store.voxel(at), word, "at {at:?} with a reach of {reach} m");
+        }
+        // Content refuses a block's run while the gate is closed, so the table is given one here, and
+        // none past the cap.
+        let mut table = tuned.table();
+        table.blocks[usize::from(rock)].ramp_length = cap.min(2);
+        let ground = Stored(&store);
+        let ramps = Ramps::new(&ground, &table, cap);
+        let sloped = |at| ramps.slope(at).expect("the store holds the world").is_some();
+        for (_, mode, row) in LANES {
+            let run = match mode {
+                RampMode::On(run) => run.min(cap),
+                _ => cap.min(2),
+            };
+            let drawn: Vec<bool> = (1..=7).map(|back| sloped(VoxelPos::new(WALL - back, FLOOR, row))).collect();
+            let expected: Vec<bool> = (1..=7).map(|back| back <= run).collect();
+            assert_eq!(drawn, expected, "{mode:?} with a reach of {reach} m");
+        }
+        assert!(!sloped(OFF), "marked off");
+        file.capture(&mut store, NEW);
+        file.publish().expect("save again");
     }
 }
 
@@ -202,13 +353,13 @@ fn the_last_two_versions_survive_and_the_next_change_cannot_wrap() {
         let (mut file, mut store) = open(folder);
         let before = store.edited_state(at.chunk()).expect("stored");
         assert_eq!(before.version, version);
-        let block = store.block(at);
+        let block = store.voxel(at).block();
         let other = if block == AIR { test_block("stone") } else { AIR };
-        assert_eq!(store.edit(at, block, |_| unreachable!()), Ok(None));
-        let result = store.edit(at, other, |_| unreachable!());
+        assert_eq!(store.edit(at, block, RampMode::Default, |_| unreachable!()), Ok(None));
+        let result = store.edit(at, other, RampMode::Default, |_| unreachable!());
         if version == u32::MAX {
             assert_eq!(result, Err(EditError::VersionExhausted));
-            assert_eq!(store.block(at), block);
+            assert_eq!(store.voxel(at).block(), block);
             assert_eq!(store.edited_state(at.chunk()), Some(before));
         } else {
             assert_eq!(result.expect("room").expect("changed").version, version + 1);
@@ -229,7 +380,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     image.used = 1;
     image.chunks[0].pos = mork_core::world::ChunkPos::new(1, -2, 3);
     image.chunks[0].version = 4;
-    image.chunks[0].blocks[0] = 1;
+    image.chunks[0].blocks[0] = Voxel::bare(1).expect("it fits");
     let position = MorkPosition { chunk: [2, 0, -1], offset: [0.25, 0.5, 0.75] };
     let mut played = Play { seconds: 12, ..Play::ZERO };
     played.fraction[0] = 17;
@@ -252,7 +403,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (2, 8729, 0xef12_81cd_2671_8cf0));
+    assert_eq!((format, body.len(), hash), (3, 8729, 0x9506_c274_6007_c52f));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -424,7 +575,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
         for (slot, at) in PLACES.into_iter().enumerate() {
             image.chunks[slot].pos = at.chunk();
             image.chunks[slot].version = u32::try_from(slot).expect("few") + 1;
-            image.chunks[slot].blocks[at.index()] = stone;
+            image.chunks[slot].blocks[at.index()] = Voxel::bare(stone).expect("it fits");
         }
         let pos0 = MorkPosition { chunk: [1, 2, -1], offset: [0.25, 0.5, 0.75] };
         let pos1 = MorkPosition { chunk: [-2, 0, 3], offset: [1.5, 2.0, 3.5] };
@@ -551,7 +702,8 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     }
     {
         let mut img = valid_image();
-        img.chunks[0].blocks[0] = u16::try_from(shared.table().kinds).expect("small palette");
+        let past = u16::try_from(shared.table().kinds).expect("small palette");
+        img.chunks[0].blocks[0] = Voxel::bare(past).expect("it fits");
         refuse(&encode(&img), room, "UnknownBlock");
     }
 

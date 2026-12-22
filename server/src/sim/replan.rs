@@ -199,13 +199,15 @@ fn edit(arena: &mut Arena, by: By, player: ActorHandle, at: VoxelPos) {
             arena.step_tick();
         }
         By::Desk => {
-            let ids = arena.shared.desk.enqueue_batch_for_test(&[Request::Edit { at, block: block("stone") }]);
+            let request = Request::Edit { at, block: block("stone"), mode: PLAYER_WORK };
+            let ids = arena.shared.desk.enqueue_batch_for_test(&[request]);
             arena.step_tick();
             let replies = arena.shared.desk.take_replies_for_test(&ids);
             assert!(matches!(replies[..], [Reply::Edit(Ok(Some(_)))]), "the desk changed the voxel: {replies:?}");
         }
     }
-    assert_eq!(arena.sim.residency.block(at), Some(block("stone")), "the edit landed on this tick");
+    let landed = arena.sim.residency.voxel(at).map(mork_core::world::voxel::Voxel::block);
+    assert_eq!(landed, Some(block("stone")), "the edit landed on this tick");
 }
 
 /// Where `mob` stands, in voxels across the floor from the arena's centre.

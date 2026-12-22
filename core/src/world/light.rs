@@ -408,7 +408,8 @@ impl<S: Store> LightVolume<S> {
     /// Lays neighbour `n`'s blocks in, in voxel order.
     pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = MorkBlockId>, table: &MorkBlockTable) {
         let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
-        for (i, id) in blocks.take(VOLUME).enumerate() {
+        // One counter for the bound and the index: this runs for every voxel a mesh job lays.
+        for (i, id) in (0..VOLUME).zip(blocks) {
             let (x, y, z) = local_xyz(i);
             let v = volume_index(dx + x, dy + y, dz + z);
             self.ids[v] = id;

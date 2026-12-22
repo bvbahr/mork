@@ -248,15 +248,20 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
 
     let folder = mork_test_support::content::compiled("test");
     let shared = test_shared();
-    let ServerLocal { server, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
+    let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
     let mut content = server.config();
     change(&mut content);
-    options_of(shared, content)
+    options_of(shared, content, ramp_cap)
 }
 
-/// Options for `content`, a server config of the set whose shared content is `shared`.
+/// Options for `content`, a server config of the set whose shared content is `shared`, which was
+/// held to `ramp_cap` when it was loaded.
 #[cfg(test)]
-pub(crate) fn options_of(shared: &mork_core::content::SharedContent, content: ServerConfig) -> ServerOptions {
+pub(crate) fn options_of(
+    shared: &mork_core::content::SharedContent,
+    content: ServerConfig,
+    ramp_cap: u8,
+) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
 
     ServerOptions {
@@ -272,6 +277,7 @@ pub(crate) fn options_of(shared: &mork_core::content::SharedContent, content: Se
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
+        ramp_cap,
         spawn_kit: shared.items().spawn_kit(),
         link: None,
         stop_after_sessions: None,

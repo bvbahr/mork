@@ -59,7 +59,6 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
 use crate::workers::Pool;
-use crate::world::block::MorkBlockId;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -68,7 +67,8 @@ use crate::world::mesh::{COARSE_LEVELS, Quad};
 use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
 use crate::world::store::{ChunkState, EditEvent};
 use crate::world::table::{self, PosTable};
-use crate::world::{ChunkPos, ColumnPos, VoxelPos, VoxelWidth};
+use crate::world::voxel::Voxel;
+use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 const NO_ENTRY: u32 = u32::MAX;
 /// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
@@ -451,8 +451,8 @@ impl Entry {
 #[derive(Clone, Copy, Debug)]
 pub struct ChunkView {
     pub state: ChunkState,
+    /// `chunk::SLOT_BYTES` of them.
     pub data: *const u8,
-    pub width: VoxelWidth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1288,24 +1288,24 @@ impl Replica {
             return None;
         }
         let resident = self.tables.entries[self.entry_of(pos)?].resident?;
-        Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot), width: self.api.width() })
+        Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
     }
 
-    /// The block at `at` in the world as the server last said, which what the player aims at reads,
+    /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
     /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
     /// has it only once a job builds it in. `None` where the client holds no chunk.
-    pub fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+    pub fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
         if self.ending {
             return None;
         }
         let resident = self.tables.entries[self.entry_of(at.chunk())?].resident?;
-        self.heard(at).or_else(|| self.api.chunk_block(resident.slot, at.index()))
+        self.heard(at).or_else(|| self.api.chunk_voxel(resident.slot, at.index()))
     }
 
-    /// The block the newest edit heard of the voxel at `at` makes it, while that edit waits for
+    /// The voxel the newest edit heard of the voxel at `at` makes it, while that edit waits for
     /// the job that builds it into the chunk held or is in it. `None` where no edit of the voxel is
     /// on its way.
-    fn heard(&self, at: VoxelPos) -> Option<MorkBlockId> {
+    fn heard(&self, at: VoxelPos) -> Option<Voxel> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
         let held = entry.resident.map(|held| held.state.version);
         let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
@@ -1317,7 +1317,7 @@ impl Replica {
             .chain(&building)
             .filter(|queued| held.is_none_or(|held| queued.edit.version > held))
             .find(|queued| queued.edit.index == index)
-            .map(|queued| queued.edit.block)
+            .map(|queued| queued.edit.voxel)
     }
 
     /// Takes one event of the session's stream; others are not the replica's.
@@ -1486,9 +1486,12 @@ impl Replica {
 
     /// An edit that follows the chunk's newest version is queued behind whatever is under way, and
     /// built when that is done; any other is a gap, which the server's state turns into a refetch.
+    /// So is one of a block the palette lacks: it is not queued, since what waits in the queue is
+    /// read as the world.
     fn on_edit(&mut self, edit: &EditEvent) {
         let Some(index) = self.entry_of(edit.pos) else { return };
-        // What the player aims at reads it at once (`block`), before a job builds it in.
+        let known = self.api.table().knows(edit.voxel.block());
+        // What the player aims at reads it at once (`voxel`), before a job builds it in.
         self.unsettle();
         let entry = &mut self.tables.entries[index];
         let target = ChunkState { version: edit.version, hash: edit.hash };
@@ -1496,7 +1499,7 @@ impl Replica {
         let unseen = entry.server.is_none_or(|known| known.version <= edit.version);
         let follows = entry.head().is_some_and(|head| head + 1 == edit.version);
         // A queue that is full leaves a gap, which the state set below turns into a refetch.
-        if follows && unseen {
+        if follows && unseen && known {
             entry.queued.push(*edit, clock::now_ns());
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
@@ -1571,7 +1574,7 @@ impl Replica {
                 source: parcel.buffer,
                 input_len: parcel.len,
                 edit_index: 0,
-                edit_block: 0,
+                edit_voxel: Voxel::default(),
             };
             if self.request(index, &job, None) {
                 self.tables.entries[index].parcel = None;
@@ -1592,7 +1595,7 @@ impl Replica {
                 source: 0,
                 input_len: 0,
                 edit_index: 0,
-                edit_block: 0,
+                edit_voxel: Voxel::default(),
             };
             self.request(index, &job, None);
         } else if !entry.asked_full {
@@ -1625,7 +1628,7 @@ impl Replica {
             source: held.slot,
             input_len: 0,
             edit_index: edit.index,
-            edit_block: edit.block,
+            edit_voxel: edit.voxel,
         };
         if self.request(index, &job, Some(queued)) {
             self.tables.entries[index].queued.pop_first();
@@ -2220,13 +2223,14 @@ mod tests {
     use super::*;
     use crate::content::tests_support::base_pump;
     use crate::session::{
-        BLOCK_ALIGNMENT, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
+        BLOCK_ALIGNMENT, MorkSessionSpec, OverlayVoxel, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
     };
-    use crate::world::block::AIR;
+    use crate::world::block::{AIR, MorkBlockId};
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::light::{MAX_LIGHT, SkyLevels, carried_corner};
     use crate::world::sky::encode_heights;
+    use crate::world::voxel::{PLAYER_WORK, RampMode};
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
 
@@ -2264,6 +2268,19 @@ mod tests {
         replica_and_pool(spec).0
     }
 
+    fn bare(block: MorkBlockId) -> Voxel {
+        Voxel::bare(block).expect("it fits")
+    }
+
+    fn override_of(index: u16, block: MorkBlockId) -> OverlayVoxel {
+        OverlayVoxel { index, voxel: bare(block) }
+    }
+
+    /// A voxel of another block than `voxel`'s.
+    fn other(voxel: Voxel) -> Voxel {
+        bare(if voxel.block() == 1 { 2 } else { 1 })
+    }
+
     /// The chunk at `ORIGIN` as the test world's seed 1 makes it: the state the server tells of one
     /// never edited.
     fn generated_at_origin() -> Box<Blocks> {
@@ -2278,7 +2295,7 @@ mod tests {
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
-        let size = footprint(spec, &table).expect("accepted");
+        let size = footprint(spec).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
@@ -2786,17 +2803,117 @@ mod tests {
 
         let (at, beside) = (VoxelPos::new(0, 0, 0), VoxelPos::new(1, 0, 0));
         let (was, by) = (blocks[at.index()], blocks[beside.index()]);
-        let block = if was == 1 { 2 } else { 1 };
-        blocks[at.index()] = block;
+        let voxel = other(was);
+        blocks[at.index()] = voxel;
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
-        assert_eq!(replica.block(at), Some(was));
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block, hash }));
-        assert_eq!((replica.heard(at), replica.block(at)), (Some(block), Some(block)), "heard before its job is done");
-        assert_eq!(replica.block(beside), Some(by), "only the voxel edited");
+        assert_eq!(replica.voxel(at), Some(was));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel, hash }));
+        assert_eq!((replica.heard(at), replica.voxel(at)), (Some(voxel), Some(voxel)), "heard before its job is done");
+        assert_eq!(replica.voxel(beside), Some(by), "only the voxel edited");
         advance_until(&mut replica, "the edit to be held", |replica| replica.stats().edits_applied == 1);
-        assert_eq!((replica.heard(at), replica.block(at)), (None, Some(block)), "the chunk held has it");
-        assert_eq!(replica.block(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
+        assert_eq!((replica.heard(at), replica.voxel(at)), (None, Some(voxel)), "the chunk held has it");
+        assert_eq!(replica.voxel(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    fn marked(voxel: Voxel, mode: RampMode) -> Voxel {
+        Voxel::new(voxel.block(), mode).expect("it fits")
+    }
+
+    #[test]
+    fn an_edit_heard_shows_its_mode_before_and_after_it_is_built_in() {
+        use super::Collision::Voxel as Block;
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let untouched = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+
+        // Edits of the mode alone: the first goes to a job at once, and the second waits in the queue.
+        let edits = [(VoxelPos::new(0, 0, 0), RampMode::On(3)), (VoxelPos::new(1, 0, 0), RampMode::Off)];
+        for (version, (at, mode)) in (1..).zip(edits) {
+            let voxel = marked(blocks[at.index()], mode);
+            blocks[at.index()] = voxel;
+            let index = u16::try_from(at.index()).expect("a voxel index");
+            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, voxel, hash: hash(&blocks) }));
+        }
+        let shows = |replica: &Replica| {
+            for (at, _) in edits {
+                let voxel = blocks[at.index()];
+                assert_eq!((replica.voxel(at), replica.collision(at)), (Some(voxel), Block(voxel)), "{at:?}");
+            }
+        };
+        shows(&replica);
+        advance_until(&mut replica, "the edits to be held", |replica| replica.stats().edits_applied == 2);
+        assert!(edits.iter().all(|&(at, _)| replica.heard(at).is_none()), "read from the chunk held");
+        // The hash covers the marks, so a chunk that lost one in being built is not read.
+        shows(&replica);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// An unknown block reads as nothing to stand on, so one that was shown while it waited for a
+    /// job to refuse it would open the ground.
+    #[test]
+    fn an_edit_of_a_block_past_the_palette_is_never_shown() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let blocks = generated_at_origin();
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash }, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        // No job can run from here, so what is read is what hearing the edit alone did.
+        pool.stop();
+        worker.join().expect("the worker ends");
+
+        let table = replica.api.table();
+        let index = blocks.iter().position(|voxel| table.solid(voxel.block())).expect("ground to open");
+        let past = MorkBlockId::try_from(table.kinds).expect("the palette is small");
+        let (x, y, z) = local_xyz(index);
+        let [x, y, z] = [x, y, z].map(|c| i32::try_from(c).expect("within a chunk"));
+        let at = VoxelPos::new(x, y, z);
+        let voxel = Voxel::bare(past).expect("it fits the word");
+        let index = u16::try_from(index).expect("a voxel index");
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel, hash }));
+        // The aim still reads the ground held; the chunk, now behind, is not ready to be stood on.
+        assert_eq!(replica.voxel(at), Some(blocks[usize::from(index)]));
+        assert!(matches!(replica.collision(at), Collision::Unready));
+    }
+
+    #[test]
+    fn a_guess_that_changes_only_the_mode_is_laid_over() {
+        clock::start();
+        let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
+        let (mut replica, pool) = replica_and_pool(&spec);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let blocks = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        let entry = replica.entry_of(ORIGIN).expect("held");
+
+        let guess = marked(blocks[1], RampMode::Off);
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: 1, voxel: guess }], 0);
+        replica.finish_overlay_sync();
+        let shown = replica.tables.entries[entry].shown as usize;
+        advance_until(&mut replica, "the guess to be built", |replica| {
+            let state = &replica.tables.shown_states[shown];
+            state.current.is_some() && state.building == BuildingPhase::None
+        });
+        let slot = replica.tables.shown_states[shown].current.expect("built");
+        assert_eq!(replica.api.chunk_voxel(slot, 1), Some(guess));
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -2807,7 +2924,7 @@ mod tests {
     #[test]
     fn a_prediction_reads_a_chunk_only_where_it_is_what_the_server_told() {
         use super::ChunkHeld::{Absent, Loading, Resident};
-        use super::Collision::{Block, Outside, Unready};
+        use super::Collision::{Outside, Unready, Voxel as Block};
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
@@ -2815,13 +2932,12 @@ mod tests {
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
         let (at, beside) = (VoxelPos::new(0, 0, 0), VoxelPos::new(1, 0, 0));
         let (was, by) = (blocks[at.index()], blocks[beside.index()]);
-        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
-        let edit = |version, at: VoxelPos, block, blocks: &Blocks| {
+        let edit = |version, at: VoxelPos, voxel, blocks: &Blocks| {
             Event::Edit(EditEvent {
                 pos: ORIGIN,
                 version,
                 index: u16::try_from(at.index()).expect("a voxel index"),
-                block,
+                voxel,
                 hash: hash(blocks),
             })
         };
@@ -2926,13 +3042,12 @@ mod tests {
     /// one before refetching.
     #[test]
     fn an_edit_burst_past_the_queue_marks_collision_unready_drops_queued_edits_and_refetches_at_once() {
-        use super::Collision::{Block, Unready};
+        use super::Collision::{Unready, Voxel as Block};
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = generated_at_origin();
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
-        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
         let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
 
         replica.want(ORIGIN).expect("room");
@@ -2953,7 +3068,7 @@ mod tests {
                 pos: ORIGIN,
                 version: u32::try_from(step).expect("small"),
                 index: u16::try_from(at.index()).expect("a voxel index"),
-                block: next,
+                voxel: next,
                 hash: hash(&blocks),
             }));
             assert_eq!(replica.collision(at), Block(next), "edit {step} within the queue stays current");
@@ -2971,7 +3086,7 @@ mod tests {
             pos: ORIGIN,
             version: overflow_version,
             index: u16::try_from(overflow_at.index()).expect("a voxel index"),
-            block: overflow_block,
+            voxel: overflow_block,
             hash: hash(&blocks),
         }));
         assert_eq!(replica.collision(overflow_at), Unready, "overflow leaves the chunk behind the server's word");
@@ -3024,7 +3139,7 @@ mod tests {
             pos: ORIGIN,
             version: after_install_version,
             index: u16::try_from(after_install_at.index()).expect("a voxel index"),
-            block: after_install_block,
+            voxel: after_install_block,
             hash: after_install.hash,
         }));
         assert_eq!(replica.stats().refetches, 2, "contiguous edit during needs_full install asks no second refetch");
@@ -3048,13 +3163,12 @@ mod tests {
     /// free slot stays queued, triggers no second refetch, and applies once the repair installs.
     #[test]
     fn a_contiguous_edit_behind_a_held_needs_full_repair_parcel_waits_and_applies() {
-        use super::Collision::{Block, Unready};
+        use super::Collision::{Unready, Voxel as Block};
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = generated_at_origin();
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
-        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
         let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
 
         replica.want(ORIGIN).expect("room");
@@ -3077,7 +3191,7 @@ mod tests {
         let index = replica.entry_of(ORIGIN).expect("wanted");
         replica.tables.entries[index]
             .queued
-            .push(EditEvent { pos: ORIGIN, version: 1, index: 0, block: 1, hash: 0 }, 0);
+            .push(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 }, 0);
         assert!(!replica.start_queued_edit(index), "start_queued_edit refuses a needs_full resident");
         assert_eq!(entry(&replica).queued.len, 0, "refused queued edit is cleared");
 
@@ -3100,7 +3214,7 @@ mod tests {
             pos: ORIGIN,
             version: 1,
             index: u16::try_from(next_at.index()).expect("a voxel index"),
-            block: next_block,
+            voxel: next_block,
             hash: after_held.hash,
         }));
         assert_eq!(replica.stats().refetches, 1, "contiguous edit during held repair asks no second refetch");
@@ -3129,13 +3243,12 @@ mod tests {
     /// triggering an unnecessary refetch.
     #[test]
     fn a_newer_chunk_parcel_drops_superseded_queued_edits_and_accepts_following_edits() {
-        use super::Collision::Block;
+        use super::Collision::Voxel as Block;
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = generated_at_origin();
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
-        let other = |block: MorkBlockId| if block == 1 { 2 } else { 1 };
         let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
 
         replica.want(ORIGIN).expect("room");
@@ -3155,7 +3268,7 @@ mod tests {
                 pos: ORIGIN,
                 version: step,
                 index: u16::try_from(at.index()).expect("a voxel index"),
-                block: next,
+                voxel: next,
                 hash: hash(&blocks),
             }));
         }
@@ -3185,7 +3298,7 @@ mod tests {
             pos: ORIGIN,
             version: 4,
             index: u16::try_from(at_v4.index()).expect("a voxel index"),
-            block: block_v4,
+            voxel: block_v4,
             hash: state_v4.hash,
         }));
         assert_eq!(entry(&replica).queued.len, 1, "edit following the held parcel is queued");
@@ -3224,9 +3337,9 @@ mod tests {
         assert_eq!(replica.mesh_version(ORIGIN), Some(0), "at rest, the chunk held is drawn");
 
         let at = VoxelPos::new(0, 0, 0);
-        blocks[at.index()] = if blocks[at.index()] == 1 { 2 } else { 1 };
+        blocks[at.index()] = other(blocks[at.index()]);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block: blocks[at.index()], hash }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: blocks[at.index()], hash }));
         assert!(!replica.is_at_rest(), "the edit is being applied");
         advance_until(&mut replica, "the replica to rest", Replica::is_at_rest);
         assert_eq!(replica.mesh_version(ORIGIN), Some(1), "at rest, the edit held is drawn");
@@ -3299,7 +3412,7 @@ mod tests {
         drawn(&mut replica);
         let source = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].resident.expect("held").slot;
         // The job is an orphan before its result is looked at, so the edit's hash is never compared.
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block: 1, hash: 0 }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 }));
         assert_eq!(replica.tables.pins[source as usize], 1, "the edit reads the chunk held");
         replica.unwant(ORIGIN).expect("queue room");
         assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
@@ -3450,10 +3563,10 @@ mod tests {
         // Places a block in the air at the first voxel `fits` takes, as a player would.
         let mut place = |replica: &mut Replica, version: u32, fits: &dyn Fn(&Blocks, usize) -> bool| {
             let index = (0..VOLUME).find(|&index| fits(&blocks, index)).expect("the ground has such a voxel");
-            blocks[index] = 1;
+            blocks[index] = bare(1);
             let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
             let index = u16::try_from(index).expect("a chunk's voxel");
-            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, block: 1, hash }));
+            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, voxel: bare(1), hash }));
         };
         // Drawn at each level in turn, from view distances of one chunk away from the one held.
         let far = MorkViewDistance { coarse_beyond: [1, 3], ..MorkViewDistance::cube(0) };
@@ -3472,7 +3585,7 @@ mod tests {
         replica.look_from(ChunkPos::new(2, 0, 0), far).expect("the view distance fits");
         place(&mut replica, 1, &|blocks, index| {
             let (x, y, z) = local_xyz(index);
-            blocks[index] == AIR && y > 0 && blocks[local_index(x, y - 1, z)] != AIR
+            blocks[index].block() == AIR && y > 0 && blocks[local_index(x, y - 1, z)].block() != AIR
         });
         let edited = drawn_at(&mut replica, 0, 1);
         assert_ne!(edited, fine, "the block placed is drawn");
@@ -3487,7 +3600,7 @@ mod tests {
             let corner = [x, y, z].map(|c| c / cell * cell);
             (0..cell * cell * cell).all(|i| {
                 let [dx, dy, dz] = [i % cell, i / cell / cell, i / cell % cell];
-                blocks[local_index(corner[0] + dx, corner[1] + dy, corner[2] + dz)] == AIR
+                blocks[local_index(corner[0] + dx, corner[1] + dy, corner[2] + dz)].block() == AIR
             })
         });
         let coarse = drawn_at(&mut replica, 2, 2);
@@ -3579,7 +3692,7 @@ mod tests {
     /// for two voxels: where a carrier stands and steps, and a wall goes beside its eye.
     fn standing_place() -> VoxelPos {
         let blocks = generated_at_origin();
-        let open = |x: usize, y: usize, z: usize| blocks[local_index(x, y, z)] == AIR;
+        let open = |x: usize, y: usize, z: usize| blocks[local_index(x, y, z)].block() == AIR;
         (0..VOLUME)
             .find(|&index| {
                 let (x, y, z) = local_xyz(index);
@@ -3649,10 +3762,10 @@ mod tests {
 
         let mut blocks = generated_at_origin();
         let stone = crate::content::tests_support::test_block("stone");
-        blocks[wall.index()] = stone;
+        blocks[wall.index()] = bare(stone);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(wall.index()).expect("a chunk's voxel");
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, block: stone, hash }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash }));
         advance_until(&mut replica, "the shadow published", |replica| {
             replica.light_slots().next().is_some_and(|view| grid_at(&view, wall) == 0)
         });
@@ -3853,10 +3966,10 @@ mod tests {
         let mut blocks = generated_at_origin();
         let stone = crate::content::tests_support::test_block("stone");
         let wall = VoxelPos::new(beside.x + 1, beside.y, beside.z);
-        blocks[wall.index()] = stone;
+        blocks[wall.index()] = bare(stone);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(wall.index()).expect("a chunk's voxel");
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, block: stone, hash }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash }));
         assert_eq!(judged_at_midnight(&replica, &mut check, &drawn, &black), Ok(MorkLightCheck::default()));
         advance_until(&mut replica, "the edit settled", Replica::settled);
         assert_eq!(
@@ -4008,7 +4121,7 @@ mod tests {
         let table = crate::content::tests_support::test_shared().table();
         let slot = replica.entry_of(ORIGIN).and_then(|index| replica.tables.entries[index].resident);
         let slot = slot.expect("the chunk is held").slot;
-        let opaque = |v: VoxelPos| table.opaque(replica.api.chunk_block(slot, v.index()).expect("held"));
+        let opaque = |v: VoxelPos| table.opaque(replica.api.chunk_voxel(slot, v.index()).expect("held").block());
         let mut lit = 0;
         for index in 0..VOLUME {
             let v = ORIGIN.voxel(index);
@@ -4719,8 +4832,6 @@ mod tests {
     /// is drawn (with zero API-thread heap allocations).
     #[test]
     fn a_shown_slot_is_built_read_by_chunk_and_neighbour_meshes_keeps_settled_false_and_releases_after_landed_mesh() {
-        use crate::session::OverlayVoxel;
-
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 256, predicted_slots: 2, ..SPEC };
         let (mut replica, pool) = replica_and_pool(&spec);
@@ -4761,8 +4872,8 @@ mod tests {
 
         let target = VoxelPos::new(15, 4, 4);
         let old_block = origin_blocks[target.index()];
-        let new_block = if old_block == 1 { 2 } else { 1 };
-        let voxel = OverlayVoxel { index: u16::try_from(target.index()).expect("u16"), block: new_block };
+        let new_block = other(old_block);
+        let voxel = OverlayVoxel { index: u16::try_from(target.index()).expect("u16"), voxel: new_block };
 
         let before_allocs = thread_allocations();
         // Sync predicted overlay on ORIGIN: allocates 1 shown slot and starts JobKind::Overlay.
@@ -4780,7 +4891,7 @@ mod tests {
         });
         assert!(!replica.settled(), "settled stays false even at rest while shown slot is drawn");
         assert_eq!(replica.mesh_version(ORIGIN), None, "shown-slot mesh is not a resident version");
-        assert_eq!(replica.collision(target), Collision::Block(old_block), "collision keeps reading the resident slot");
+        assert_eq!(replica.collision(target), Collision::Voxel(old_block), "collision keeps reading the resident slot");
         // Verify the drawn mesh of both ORIGIN and neighbour_pos read ORIGIN's shown slot as source.
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
@@ -4808,7 +4919,7 @@ mod tests {
             pos: ORIGIN,
             version: 1,
             index: voxel.index,
-            block: new_block,
+            voxel: new_block,
             hash: v1_hash,
         }));
         advance_until(&mut replica, "resident advances to v1", |r| {
@@ -4841,7 +4952,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn a_pinned_shown_slot_waits_and_rebuilds_when_unpinned_and_pool_exhaustion_is_per_chunk() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
@@ -4852,8 +4963,8 @@ mod tests {
         assert!(replica.can_show_chunk(ORIGIN));
         assert!(replica.can_show_chunk(other));
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -4943,12 +5054,12 @@ mod tests {
         assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
     }
 
-    /// Must 2: Place(p, rock) followed by Break(p) while resident still lags at v0 (AIR) yields
+    /// Must 2: Place(p, rock) followed by Break(p) while resident still lags at marked air yields
     /// `filtered_len == 0`, yet must keep the chunk's `ShownState` active with a 0-override copy so
-    /// the chunk never meshes from resident v1 (rock) when Place's Edit arrives.
+    /// the chunk never meshes from the resident rock when Place's Edit arrives. The air is marked
+    /// before the place, as a break's is, or the break could not repeat the resident word.
     #[test]
     fn place_then_break_matching_resident_keeps_shown_slot_and_blocks_resident_flicker() {
-        use crate::session::OverlayVoxel;
         use crate::world::block::AIR;
 
         clock::start();
@@ -4957,10 +5068,15 @@ mod tests {
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
 
         let mut origin_blocks = generated_at_origin();
-        let target = origin_blocks.iter().position(|&b| b == AIR).expect("an air voxel in ORIGIN");
-        let rock: u16 = 1;
+        let target = origin_blocks.iter().position(|b| b.block() == AIR).expect("an air voxel in ORIGIN");
+        let [placed, broken] = [1, AIR].map(|block| marked(bare(block), PLAYER_WORK));
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
         let origin_state = ChunkState { version: 0, hash: hash(&origin_blocks) };
+        let shown_word = |replica: &Replica| {
+            let entry = replica.entry_of(ORIGIN).expect("held");
+            let state = &replica.tables.shown_states[replica.tables.entries[entry].shown as usize];
+            replica.api.chunk_voxel(state.current.expect("built"), target)
+        };
 
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: origin_state, parcel: None });
@@ -4982,18 +5098,29 @@ mod tests {
         }
         advance_until(&mut replica, "ORIGIN meshed and settled", |r| r.mesh_version(ORIGIN) == Some(0) && r.settled());
 
-        // Step 1: Place(target, rock) -> shown slot built and drawn.
+        // The air to build in was broken before, so it is marked.
         let idx = u16::try_from(target).expect("u16");
+        let mut edit = |replica: &mut Replica, version, voxel| {
+            origin_blocks[target] = voxel;
+            let hash = hash(&origin_blocks);
+            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index: idx, voxel, hash }));
+        };
+        edit(&mut replica, 1, broken);
+        advance_until(&mut replica, "the marked air meshed and settled", |r| {
+            r.mesh_version(ORIGIN) == Some(1) && r.settled()
+        });
+
+        // Step 1: Place(target, rock) -> shown slot built and drawn.
         replica.begin_overlay_sync();
-        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, block: rock }], 0);
+        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, voxel: placed }], 1);
         replica.finish_overlay_sync();
         advance_until(&mut replica, "Place shown mesh drawn", |r| {
             r.drawn_checks().shown_meshes_drawn >= 1 && r.is_at_rest()
         });
 
-        // Step 2: Break(target) while resident is still v0 (AIR) -> net override equals resident.
+        // Step 2: Break(target) while resident is still v1 (marked air) -> net override equals resident.
         replica.begin_overlay_sync();
-        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, block: AIR }], 0);
+        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, voxel: broken }], 1);
         replica.finish_overlay_sync();
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let state_idx = replica.tables.entries[origin_idx].shown;
@@ -5010,42 +5137,31 @@ mod tests {
             r.drawn_checks().shown_meshes_drawn >= 2 && r.is_at_rest()
         });
 
-        // Step 3: Place's Edit(v1, rock) arrives while Break is still in flight.
-        origin_blocks[target] = rock;
-        replica.on_event(Event::Edit(EditEvent {
-            pos: ORIGIN,
-            version: 1,
-            index: idx,
-            block: rock,
-            hash: hash(&origin_blocks),
-        }));
-        advance_until(&mut replica, "resident reaches v1", |r| r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1));
-        assert_eq!(replica.mesh_version(ORIGIN), None, "resident v1 (rock) must not be drawn while Break writes AIR");
+        assert_eq!(shown_word(&replica), Some(broken));
+
+        // Step 3: Place's Edit(v2, rock) arrives while Break is still in flight.
+        edit(&mut replica, 2, placed);
+        advance_until(&mut replica, "resident reaches v2", |r| r.chunk(ORIGIN).is_some_and(|c| c.state.version == 2));
+        assert_eq!(replica.mesh_version(ORIGIN), None, "resident v2 (rock) must not be drawn while Break writes AIR");
         assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
         assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
 
-        // Sync after v1: rebuilds overlay from v1 with (target, AIR).
+        // Sync after v2: rebuilds overlay from v2 with the broken word.
         replica.begin_overlay_sync();
-        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, block: AIR }], 1);
+        replica.set_overlay(ORIGIN, &[OverlayVoxel { index: idx, voxel: broken }], 2);
         replica.finish_overlay_sync();
-        advance_until(&mut replica, "shown mesh over v1 drawn", Replica::is_at_rest);
+        advance_until(&mut replica, "shown mesh over v2 drawn", Replica::is_at_rest);
         assert_eq!(replica.mesh_version(ORIGIN), None);
+        assert_eq!(shown_word(&replica), Some(broken));
 
-        // Step 4: Break's Edit(v2, AIR) arrives and entries leave -> releases cleanly at v2.
-        replica.note_landed(ORIGIN, 2);
-        origin_blocks[target] = AIR;
-        replica.on_event(Event::Edit(EditEvent {
-            pos: ORIGIN,
-            version: 2,
-            index: idx,
-            block: AIR,
-            hash: hash(&origin_blocks),
-        }));
-        advance_until(&mut replica, "resident reaches v2", |r| r.chunk(ORIGIN).is_some_and(|c| c.state.version == 2));
+        // Step 4: Break's Edit(v3, AIR) arrives and entries leave -> releases cleanly at v3.
+        replica.note_landed(ORIGIN, 3);
+        edit(&mut replica, 3, broken);
+        advance_until(&mut replica, "resident reaches v3", |r| r.chunk(ORIGIN).is_some_and(|c| c.state.version == 3));
         replica.begin_overlay_sync();
         replica.finish_overlay_sync();
-        advance_until(&mut replica, "resident v2 drawn and settled", |r| {
-            r.mesh_version(ORIGIN) == Some(2) && r.settled()
+        advance_until(&mut replica, "resident v3 drawn and settled", |r| {
+            r.mesh_version(ORIGIN) == Some(3) && r.settled()
         });
         assert_eq!(replica.drawn_checks().resident_source_while_writing, 0);
         assert_eq!(replica.drawn_checks().resident_drawn_below_landed, 0);
@@ -5087,8 +5203,6 @@ mod tests {
     /// entering `releasing`, allowing `Y` to build and both to make progress to rest.
     #[test]
     fn a_releasing_chunk_with_an_idle_neighbour_at_pool_exhaustion_makes_progress() {
-        use crate::session::OverlayVoxel;
-
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 128, predicted_slots: 1, ..SPEC };
         let (mut replica, pool) = replica_and_pool(&spec);
@@ -5134,8 +5248,8 @@ mod tests {
             r.mesh_version(x_pos) == Some(0) && r.mesh_version(y_pos) == Some(0) && r.settled()
         });
 
-        let vx = OverlayVoxel { index: 5, block: if x_blocks[5] == 1 { 2 } else { 1 } };
-        let vy = OverlayVoxel { index: 5, block: if y_blocks[5] == 1 { 2 } else { 1 } };
+        let vx = OverlayVoxel { index: 5, voxel: other(x_blocks[5]) };
+        let vy = OverlayVoxel { index: 5, voxel: other(y_blocks[5]) };
 
         // X takes the only shown slot and draws from it.
         replica.begin_overlay_sync();
@@ -5153,12 +5267,12 @@ mod tests {
 
         // X's build lands at v1 and Edit(X, v1) arrives; X's entries leave -> X enters releasing.
         replica.note_landed(x_pos, 1);
-        x_blocks[5] = vx.block;
+        x_blocks[5] = vx.voxel;
         replica.on_event(Event::Edit(EditEvent {
             pos: x_pos,
             version: 1,
             index: vx.index,
-            block: vx.block,
+            voxel: vx.voxel,
             hash: hash(&x_blocks),
         }));
         advance_until(&mut replica, "X resident reaches v1", |r| r.chunk(x_pos).is_some_and(|c| c.state.version == 1));
@@ -5195,7 +5309,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn an_in_flight_shown_mesh_is_discarded_after_rollback_or_release() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 2, ..SPEC };
@@ -5204,7 +5318,7 @@ mod tests {
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
         // Build a ready shown slot.
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -5285,7 +5399,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn resident_edit_completion_does_not_dirty_shown_or_drop_wait_count() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
@@ -5293,7 +5407,7 @@ mod tests {
         hold(&mut replica, 0, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -5309,7 +5423,7 @@ mod tests {
 
         // Pin the shown slot (as an in-flight mesh would), then complete a resident Edit(v1).
         replica.tables.pins[shown_slot as usize] += 1;
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, block: 1, hash: 0 }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 }));
         let edit_slot = replica.tables.entries[origin_idx].inflight.expect("edit inflight").slot;
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash: 0 });
@@ -5336,7 +5450,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn failed_overlay_submit_on_rebuild_keeps_existing_slot_reserved() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
@@ -5344,8 +5458,8 @@ mod tests {
         hold(&mut replica, 0, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -5387,8 +5501,6 @@ mod tests {
     /// must not bury chunk `X`'s queued `reconcile` in the LIFO `retry_entries` worklist.
     #[test]
     fn lifo_starved_shown_slot_does_not_bury_reconcile_in_retry_entries() {
-        use crate::session::OverlayVoxel;
-
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 128, predicted_slots: 1, ..SPEC };
         let (mut replica, pool) = replica_and_pool(&spec);
@@ -5435,8 +5547,8 @@ mod tests {
         });
 
         let x_idx = replica.entry_of(x_pos).expect("X held");
-        let vx = OverlayVoxel { index: 5, block: if x_blocks[5] == 1 { 2 } else { 1 } };
-        let vy = OverlayVoxel { index: 5, block: if y_blocks[5] == 1 { 2 } else { 1 } };
+        let vx = OverlayVoxel { index: 5, voxel: other(x_blocks[5]) };
+        let vy = OverlayVoxel { index: 5, voxel: other(y_blocks[5]) };
 
         // X takes the only shown slot and draws from it.
         replica.begin_overlay_sync();
@@ -5452,12 +5564,12 @@ mod tests {
             drained_slots.push(s);
         }
         replica.note_landed(x_pos, 1);
-        x_blocks[5] = vx.block;
+        x_blocks[5] = vx.voxel;
         replica.on_event(Event::Edit(EditEvent {
             pos: x_pos,
             version: 1,
             index: vx.index,
-            block: vx.block,
+            voxel: vx.voxel,
             hash: hash(&x_blocks),
         }));
         assert!(replica.tables.entries[x_idx].inflight.is_none(), "X edit queued while regular slots empty");
@@ -5506,7 +5618,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn set_overlay_rebuilds_idle_slot_on_empty_filter_and_clears_dirty_on_revert() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
@@ -5519,12 +5631,12 @@ mod tests {
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(resident_slot)) }.finish(Outcome::Ready { hash: 0 });
         replica.complete(resident_slot);
-        let resident_block = replica.api.chunk_block(resident_slot, 1).expect("block");
-        let other_block = if resident_block == 1 { 2 } else { 1 };
+        let resident_block = replica.api.chunk_voxel(resident_slot, 1).expect("block");
+        let other_block = other(resident_block);
 
-        let v1 = OverlayVoxel { index: 1, block: other_block };
-        let v2 = OverlayVoxel { index: 2, block: other_block };
-        let v_same = OverlayVoxel { index: 1, block: resident_block };
+        let v1 = OverlayVoxel { index: 1, voxel: other_block };
+        let v2 = OverlayVoxel { index: 2, voxel: other_block };
+        let v_same = OverlayVoxel { index: 1, voxel: resident_block };
 
         // Part A: build Ready slot, fail submit on rebuild -> BuildingPhase::Reserved with built_len == 0.
         replica.begin_overlay_sync();
@@ -5621,7 +5733,7 @@ mod tests {
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn releasing_chunks_past_old_state_capacity_do_not_starve_landed_overlay() {
         use crate::content::MAX_PREDICTED_BUILDS;
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let predicted_slots = 1u32;
@@ -5645,7 +5757,7 @@ mod tests {
             while replica.shared.try_next_command().is_some() {}
         }
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         for i in 0..releasing_count {
             let pos = pos_of(i);
             let idx = replica.entry_of(pos).expect("chunk held");
@@ -5737,7 +5849,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn an_in_flight_shown_mesh_of_retired_slot_is_discarded_after_reactivation() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 2, ..SPEC };
@@ -5777,8 +5889,8 @@ mod tests {
             (state, slot)
         };
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
 
         // Case A: B1 meshes from S1; B1 is denied and S1 retired while M1 is pinned; B2 reactivates X;
         // M1 completes and must be discarded with `drawn` not latched on B2's ShownState.
@@ -5865,7 +5977,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn rebuild_on_resident_advance_uses_second_slot_while_first_is_pinned_and_remeshes() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -5877,7 +5989,7 @@ mod tests {
         let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
 
         // Build S1 at resident v0 and pin it with an in-flight own mesh M1.
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -5906,7 +6018,7 @@ mod tests {
         replica.tables.entries[origin_idx].drawing.due = false;
 
         // Resident advances to v1 (another player's edit on voxel 2).
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, block: 1, hash: 0 }));
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 }));
         let edit_slot = replica.tables.entries[origin_idx].inflight.expect("edit inflight").slot;
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash: 0 });
@@ -5951,7 +6063,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn release_without_flicker_across_two_slots_waits_for_landed_resident_mesh() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -5960,8 +6072,8 @@ mod tests {
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
         // Build S1, pin it, rebuild into S2, complete S2, mark drawn, and land at V = 2.
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6047,8 +6159,6 @@ mod tests {
     /// touches the chunk and its neighbours, and remeshes them from the resident slot.
     #[test]
     fn rollback_remesh_reverts_chunk_and_neighbour_to_resident_and_frees_both_slots() {
-        use crate::session::OverlayVoxel;
-
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 256, predicted_slots: 4, ..SPEC };
         let (mut replica, pool) = replica_and_pool(&spec);
@@ -6092,10 +6202,10 @@ mod tests {
         // Predict a first build into S1 and wait until both ORIGIN and neighbour draw from it.
         let target1 = VoxelPos::new(3, 3, 3);
         let target2 = VoxelPos::new(4, 3, 3);
-        let new_block1 = if origin_blocks[target1.index()] == 1 { 2 } else { 1 };
-        let new_block2 = if origin_blocks[target2.index()] == 1 { 2 } else { 1 };
-        let v1 = OverlayVoxel { index: u16::try_from(target1.index()).expect("u16"), block: new_block1 };
-        let v2 = OverlayVoxel { index: u16::try_from(target2.index()).expect("u16"), block: new_block2 };
+        let new_block1 = other(origin_blocks[target1.index()]);
+        let new_block2 = other(origin_blocks[target2.index()]);
+        let v1 = OverlayVoxel { index: u16::try_from(target1.index()).expect("u16"), voxel: new_block1 };
+        let v2 = OverlayVoxel { index: u16::try_from(target2.index()).expect("u16"), voxel: new_block2 };
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6154,7 +6264,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn pinned_old_slots_wait_at_two_and_run_one_rebuild_from_latest_entries_with_wait_length() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -6165,10 +6275,10 @@ mod tests {
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
-        let v3 = OverlayVoxel { index: 3, block: 2 };
-        let v4 = OverlayVoxel { index: 4, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
+        let v3 = override_of(3, 2);
+        let v4 = override_of(4, 2);
 
         // Build S1 and pin it with a neighbour mesh M_N.
         replica.begin_overlay_sync();
@@ -6278,7 +6388,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn a_landed_guess_when_both_released_slots_are_still_pinned_is_drawn_late() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -6286,9 +6396,9 @@ mod tests {
         hold(&mut replica, 0, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
-        let v3 = OverlayVoxel { index: 3, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
+        let v3 = override_of(3, 2);
 
         // Acquire S1 (pinned) and S2 (pinned), then clear_overlay so both are retired & pinned.
         replica.begin_overlay_sync();
@@ -6372,7 +6482,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn a_chunk_drawing_from_a_shown_slot_waits_with_pool_empty_and_never_falls_back_to_resident() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 1, ..SPEC };
@@ -6380,8 +6490,8 @@ mod tests {
         hold(&mut replica, 0, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6422,7 +6532,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn unpredicted_only_when_chunk_has_no_shown_slot_and_pool_is_empty() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 2, ..SPEC };
@@ -6432,8 +6542,8 @@ mod tests {
         hold(&mut replica, 1, 0, &[0]);
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
 
         // Fill the 2-slot pool with ORIGIN's two slots (both pinned), then release ORIGIN's ShownState.
         replica.begin_overlay_sync();
@@ -6477,8 +6587,6 @@ mod tests {
     /// `light_changes` while `resident` is unchanged.
     #[test]
     fn overlay_completion_and_release_do_not_relight_unchanged_resident() {
-        use crate::session::OverlayVoxel;
-
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 256, predicted_slots: 4, ..SPEC };
         let (mut replica, pool) = replica_and_pool(&spec);
@@ -6518,8 +6626,8 @@ mod tests {
 
         // Build and draw a shown overlay over ORIGIN while resident is unchanged.
         let target = VoxelPos::new(3, 3, 3);
-        let new_block = if origin_blocks[target.index()] == 1 { 2 } else { 1 };
-        let v1 = OverlayVoxel { index: u16::try_from(target.index()).expect("u16"), block: new_block };
+        let new_block = other(origin_blocks[target.index()]);
+        let v1 = OverlayVoxel { index: u16::try_from(target.index()).expect("u16"), voxel: new_block };
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6546,7 +6654,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn an_in_flight_neighbour_mesh_of_retired_or_superseded_shown_slot_is_discarded() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -6557,8 +6665,8 @@ mod tests {
         let origin_idx = replica.entry_of(ORIGIN).expect("held");
         let neighbour_idx = replica.entry_of(neighbour_pos).expect("held");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
-        let v2 = OverlayVoxel { index: 2, block: 2 };
+        let v1 = override_of(1, 2);
+        let v2 = override_of(2, 2);
 
         // Case A: ORIGIN builds S1, neighbour starts M1 reading S1, ORIGIN supersedes S1 with S2.
         replica.begin_overlay_sync();
@@ -6662,7 +6770,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn neighbour_mesh_from_shown_slot_marks_mesh_shown_and_holds_settled_false() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -6681,7 +6789,7 @@ mod tests {
         }
         assert!(replica.settled(), "baseline replica is settled");
 
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6782,7 +6890,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code, reason = "test completes worker-side handoffs directly with no worker thread")]
     fn unwanting_shown_slot_owner_remeshes_shown_sourced_neighbour_and_settles() {
-        use crate::session::{Outcome, OverlayVoxel};
+        use crate::session::Outcome;
 
         clock::start();
         let spec = MorkSessionSpec { mesh_pages: 64, predicted_slots: 4, ..SPEC };
@@ -6805,7 +6913,7 @@ mod tests {
         assert!(replica.settled(), "baseline replica is settled");
 
         // Build shown slot S1 on ORIGIN.
-        let v1 = OverlayVoxel { index: 1, block: 2 };
+        let v1 = override_of(1, 2);
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &[v1], 0);
         replica.finish_overlay_sync();
@@ -6871,8 +6979,6 @@ mod tests {
     /// from V=0 to V=1 and triggers a shown-slot rebuild over V=1 so both edits appear in the shown slot.
     #[test]
     fn another_players_edit_into_a_predicted_chunk_rebuilds_shown_slot_over_new_resident() {
-        use crate::session::OverlayVoxel;
-
         let spec = MorkSessionSpec {
             resident_chunks: 4,
             spare_slots: 2,
@@ -6898,8 +7004,8 @@ mod tests {
 
         // Player A predicts a stone block at voxel X = (2, 2, 2).
         let x = VoxelPos::new(2, 2, 2);
-        let x_block = if origin_blocks[x.index()] == stone { AIR } else { stone };
-        let overlay = [OverlayVoxel { index: u16::try_from(x.index()).expect("u16"), block: x_block }];
+        let x_block = bare(if origin_blocks[x.index()].block() == stone { AIR } else { stone });
+        let overlay = [OverlayVoxel { index: u16::try_from(x.index()).expect("u16"), voxel: x_block }];
         replica.begin_overlay_sync();
         replica.set_overlay(ORIGIN, &overlay, 0);
         replica.finish_overlay_sync();
@@ -6907,14 +7013,14 @@ mod tests {
 
         // Player B edits voxel Z = (4, 4, 4) in ORIGIN, advancing resident to V=1.
         let z = VoxelPos::new(4, 4, 4);
-        let z_block = if origin_blocks[z.index()] == stone { AIR } else { stone };
+        let z_block = bare(if origin_blocks[z.index()].block() == stone { AIR } else { stone });
         origin_blocks[z.index()] = z_block;
         let v1_hash = hash(&origin_blocks);
         replica.on_event(Event::Edit(EditEvent {
             pos: ORIGIN,
             version: 1,
             index: u16::try_from(z.index()).expect("u16"),
-            block: z_block,
+            voxel: z_block,
             hash: v1_hash,
         }));
         advance_until(&mut replica, "resident edit to V=1 applied", |r| {
@@ -6933,12 +7039,12 @@ mod tests {
         assert_eq!(shown.resident_version, 1, "shown slot rebuilt against resident V=1");
         let slot = shown.current.expect("shown slot ready");
         assert_eq!(
-            replica.api.chunk_block(slot, x.index()),
+            replica.api.chunk_voxel(slot, x.index()),
             Some(x_block),
             "predicted voxel X still present in rebuilt shown slot"
         );
         assert_eq!(
-            replica.api.chunk_block(slot, z.index()),
+            replica.api.chunk_voxel(slot, z.index()),
             Some(z_block),
             "other player's voxel Z present in rebuilt shown slot"
         );

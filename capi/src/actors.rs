@@ -423,8 +423,7 @@ impl Actors {
         if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
-        let world =
-            session::footprint(spec, &content.blocks).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
+        let world = session::footprint(spec).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         let Some(drawn) = Drawn::of(spec, announcement)? else {
             return Ok((world, world));
         };

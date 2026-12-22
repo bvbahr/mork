@@ -395,6 +395,7 @@ impl StubServer {
                         Ok(Message::Join) => {
                             let welcome = Welcome {
                                 tick_hz: 30,
+                                ramp_cap: 0,
                                 tick: 0,
                                 terrain_seed: 1,
                                 actor: 0,
@@ -735,7 +736,7 @@ fn the_session_footprint_writes_on_success_only() {
 /// A call of the session API from where it must be an error, as `(what, result)`.
 fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 6] {
     let spec = SPEC;
-    let mut chunk = MorkChunk { version: 0, hash: 0, voxel_bytes: 0, voxels: null() };
+    let mut chunk = MorkChunk { version: 0, hash: 0, voxels: null() };
     // SAFETY: the handle is live or one the API gives an error for; the pointers are valid or null
     // as each call allows.
     unsafe {
@@ -845,9 +846,9 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(unsafe { mork_core_unwant_chunk(core, 0, 0, 1) }, MorkResult::Ok, "not wanted is let go already");
     assert_eq!(look(1 << 20), MorkResult::NoRoom, "wider than the session was sized for");
     assert_eq!(look(0), MorkResult::Ok);
-    let mut chunk = MorkChunk { version: 7, hash: 7, voxel_bytes: 7, voxels: null() };
+    let mut chunk = MorkChunk { version: 7, hash: 7, voxels: null() };
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::NotHeld);
-    assert_eq!((chunk.version, chunk.hash, chunk.voxel_bytes), (7, 7, 7), "an error writes nothing");
+    assert_eq!((chunk.version, chunk.hash), (7, 7), "an error writes nothing");
     assert_eq!(chunk_at(null_mut()), MorkResult::BadArgument);
 
     // Ending returns at once; the block is the client's when the view says so.

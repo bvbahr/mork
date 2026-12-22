@@ -235,6 +235,7 @@ mod tests {
     use crate::content::tests_support::{test_block, test_shared};
     use crate::world::block::AIR;
     use crate::world::coords::MIN_Y;
+    use crate::world::voxel::RampMode;
     use crate::world::worldgen::{Generator, surface_height};
 
     const SEED: u64 = 9;
@@ -284,7 +285,7 @@ mod tests {
 
     /// The topmost opaque voxel of a voxel column, found voxel by voxel as the world has it.
     fn scanned(world: &ChunkStore, table: &MorkBlockTable, x: i32, z: i32) -> i32 {
-        (MIN_Y..MAX_Y).rev().find(|&y| table.opaque(world.block(VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
+        (MIN_Y..MAX_Y).rev().find(|&y| table.opaque(world.voxel(VoxelPos::new(x, y, z)).block())).unwrap_or(NO_TOP)
     }
 
     struct Rig {
@@ -306,10 +307,10 @@ mod tests {
         }
 
         fn set(&mut self, at: VoxelPos, block: MorkBlockId) -> Option<ColumnEdit> {
-            let old = self.world.block(at);
+            let old = self.world.voxel(at).block();
             let generator = &mut self.generator;
             let unedited = |blocks: &mut _| generator.generate_chunk(&worldgen(), SEED, at.chunk(), blocks);
-            self.world.edit(at, block, unedited).expect("the edit is allowed")?;
+            self.world.edit(at, block, RampMode::Default, unedited).expect("the edit is allowed")?;
             self.sky.edit(at, old, block, &self.world)
         }
 
@@ -425,7 +426,8 @@ mod tests {
             assert_eq!(restored.state(col).hash, heights_hash(heights));
         }
         // Subsequent removal of the roof at (0, 0) drops the restored column to the lower block and bumps version to 2.
-        let removed = rig.world.edit(roof_voxels[3], AIR, |_| unreachable!()).expect("room").expect("removed");
+        let gone = rig.world.edit(roof_voxels[3], AIR, RampMode::Default, |_| unreachable!());
+        let removed = gone.expect("room").expect("removed");
         assert!(removed.version >= 2);
         let change = restored.edit(roof_voxels[3], stone, AIR, &rig.world).expect("height lowered");
         assert_eq!((change.version, change.top), (2, lower.y));

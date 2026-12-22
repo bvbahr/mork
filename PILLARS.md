@@ -63,7 +63,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `harness run client-test` other-digest client |
 | `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
-| `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
+| `core/src/protocol.rs` ↔ `world/{codec,hash,sky,voxel}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
 | `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
 | Asset packs and stamp ↔ `tools/harness/src/layout.rs` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
 | `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
@@ -138,7 +138,8 @@ workspace opts out only of a lint whose findings are noise everywhere, and says 
 
 ## Pinned assets
 
-The art comes from a skelly-assets release, named by content and pinned by `assets/skelly-release.json`
+mork is to build its own models in this repository (D-CY5FH4CY3BX7P2ZV). What it still takes from
+outside, today a skelly-assets release, is named by content and pinned by `assets/skelly-release.json`
 so that a moved tag, a changed download or a content edit that outruns the pin is an error, not a
 surprise in play; a moved tag is caught by `fetch --remote`, which CI runs. Downloads are cached by
 digest (`tools/assets`), so a hit needs no network and one release never overwrites another's files.

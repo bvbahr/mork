@@ -280,7 +280,7 @@ pub(crate) fn spawn_state_at(
         };
         let mut solid_at = |cx, cy, cz| {
             voxels_read.set(voxels_read.get() + 1);
-            solid(world.block(VoxelPos::new(cx, cy, cz)))
+            solid(world.voxel(VoxelPos::new(cx, cy, cz)).block())
         };
         if let Some(found) = stand(habitus, x + along, z, &mut top, &mut solid_at) {
             state = Some(found);
@@ -339,13 +339,16 @@ struct WorldSolids<'a> {
 
 impl Solids for WorldSolids<'_> {
     fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
-        !(MIN_Y..MAX_Y).contains(&y) || self.table.solid(self.world.block(VoxelPos::new(x, y, z)))
+        !(MIN_Y..MAX_Y).contains(&y) || self.table.solid(self.world.voxel(VoxelPos::new(x, y, z)).block())
     }
 }
 
 impl Ladders for WorldSolids<'_> {
     fn ladder(&self, [x, y, z]: [i32; 3]) -> Option<Facing> {
-        (MIN_Y..MAX_Y).contains(&y).then(|| self.table.ladder(self.world.block(VoxelPos::new(x, y, z)))).flatten()
+        (MIN_Y..MAX_Y)
+            .contains(&y)
+            .then(|| self.table.ladder(self.world.voxel(VoxelPos::new(x, y, z)).block()))
+            .flatten()
     }
 }
 
@@ -518,6 +521,7 @@ mod tests {
     use mork_core::world::block::{AIR, Facing, MorkBlockId};
     use mork_core::world::coords::VOXEL_METRES;
     use mork_core::world::store::generated_chunk;
+    use mork_core::world::voxel::RampMode;
     use mork_core::world::worldgen::surface_height;
 
     use super::*;
@@ -765,7 +769,7 @@ mod tests {
 
     /// Whether `state` stands on what its box covers, with nothing solid in its box or above it.
     fn stands_clear(habitus: &MorkHabitus, state: &ActorState, world: &ChunkStore, table: &MorkBlockTable) -> bool {
-        let solid = |(x, z): (i32, i32), y| table.solid(world.block(VoxelPos::new(x, y, z)));
+        let solid = |(x, z): (i32, i32), y| table.solid(world.voxel(VoxelPos::new(x, y, z)).block());
         let [x, feet, z] = state.position.voxel();
         let columns = covered(habitus, x, z);
         columns.clone().any(|column| solid(column, feet - 1))
@@ -806,7 +810,9 @@ mod tests {
         let mut world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 512);
         for (at, block) in edits {
             world
-                .edit(at, block, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                .edit(at, block, RampMode::Default, |blocks| {
+                    *blocks = *generated_chunk(test_worldgen(), seed, at.chunk());
+                })
                 .expect("room for the edit");
         }
         (options, world)
@@ -1013,7 +1019,7 @@ mod tests {
         );
         let stood = rejoin_state(left, habitus, &world, &table);
         assert_eq!(stood.position.voxel(), [x, feet - 2 * tall - 1, z], "on the floor dug out, in its column");
-        let solid = |(x, z): (i32, i32), y| table.solid(world.block(VoxelPos::new(x, y, z)));
+        let solid = |(x, z): (i32, i32), y| table.solid(world.voxel(VoxelPos::new(x, y, z)).block());
         let clear =
             covered(habitus, x, z).all(|column| (feet - 2 * tall..feet - 2 * tall + tall).all(|y| !solid(column, y)));
         assert!(clear, "nothing in the box");
@@ -1040,7 +1046,7 @@ mod tests {
             let [_, feet, _] = state.position.voxel();
             // A rock floats over the ground with air under it; the ground has rock under it for as
             // deep as a few metres down.
-            let solid = |(x, z): (i32, i32), y| table.solid(world.block(VoxelPos::new(x, y, z)));
+            let solid = |(x, z): (i32, i32), y| table.solid(world.voxel(VoxelPos::new(x, y, z)).block());
             let on_ground = covered(options.habitus_table.player(), x, players.spawn_z)
                 .filter(|&column| solid(column, feet - 1))
                 .all(|column| (feet - 12..feet).all(|y| solid(column, y)));
@@ -1073,7 +1079,9 @@ mod tests {
                 while y > st {
                     let at = VoxelPos::new(cx, y, cz);
                     world
-                        .edit(at, stone, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                        .edit(at, stone, RampMode::Default, |blocks| {
+                            *blocks = *generated_chunk(test_worldgen(), seed, at.chunk());
+                        })
                         .expect("fixture edit fits in store");
                     y -= tall;
                 }
@@ -1098,9 +1106,11 @@ mod tests {
         for (cx, cz) in covered(habitus, last_x, z) {
             for dy in 1..=tall {
                 let at = VoxelPos::new(cx, last_ground + dy, cz);
-                if table.solid(world.block(at)) {
+                if table.solid(world.voxel(at).block()) {
                     world
-                        .edit(at, air, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                        .edit(at, air, RampMode::Default, |blocks| {
+                            *blocks = *generated_chunk(test_worldgen(), seed, at.chunk());
+                        })
                         .expect("clear headroom");
                 }
             }

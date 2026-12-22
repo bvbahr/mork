@@ -19,7 +19,8 @@ use crate::held::{Held, applied_at};
 use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
 use crate::protocol::{BuildOutcome, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkHeld, Collision, Replica};
-use crate::world::block::{Facing, MorkBlockId, MorkBlockTable};
+use crate::world::block::{Facing, MorkBlockTable};
+use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
 mod builds;
@@ -190,8 +191,8 @@ pub trait Terrain: Solids + Ladders {
     fn table(&self) -> &MorkBlockTable;
     /// What a prediction may read of the voxel (`Replica::collision`).
     fn collision(&self, at: VoxelPos) -> Collision;
-    /// The block at the voxel as the edits heard make it, where the client holds the chunk (`Replica::block`).
-    fn block(&self, at: VoxelPos) -> Option<MorkBlockId>;
+    /// The voxel as the edits heard make it, where the client holds the chunk (`Replica::voxel`).
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel>;
     /// Whether the replica tracks `chunk`, and its resident version if one has arrived (`Replica::chunk_held`).
     fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld;
     /// The highest version of `chunk` contiguously reflected by `block` and `collision` (`Replica::heard_version`).
@@ -239,7 +240,7 @@ impl<'a, C: Crowd> ReplicaTerrain<'a, C> {
 impl<C: Crowd> Solids for ReplicaTerrain<'_, C> {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
-            Collision::Block(block) => self.table.solid(block),
+            Collision::Voxel(voxel) => self.table.solid(voxel.block()),
             // The world's edge stops an actor as it does on the server.
             Collision::Outside => true,
             Collision::Unready => {
@@ -253,7 +254,7 @@ impl<C: Crowd> Solids for ReplicaTerrain<'_, C> {
 impl<C: Crowd> Ladders for ReplicaTerrain<'_, C> {
     fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
         match self.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
-            Collision::Block(block) => self.table.ladder(block),
+            Collision::Voxel(voxel) => self.table.ladder(voxel.block()),
             Collision::Outside => None,
             // As `solid` does, so a replay that read what it cannot vouch for gives up.
             Collision::Unready => {
@@ -281,8 +282,8 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
         self.replica.collision(at)
     }
 
-    fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
-        self.replica.block(at)
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        self.replica.voxel(at)
     }
 
     fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld {
@@ -1190,6 +1191,7 @@ mod tests {
     use super::*;
     use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
     use crate::movement::MorkMovementMode;
+    use crate::world::block::MorkBlockId;
     use crate::world::block::{AIR, MORK_SHAPE_LADDER_FIRST};
 
     const DT: f32 = 1.0 / 30.0;
@@ -1264,12 +1266,12 @@ mod tests {
             if self.unready([at.x, at.y, at.z]) {
                 return Collision::Unready;
             }
-            Collision::Block(if at.y < 8 { self.stone } else { AIR })
+            Collision::Voxel(Voxel::bare(if at.y < 8 { self.stone } else { AIR }).expect("it fits"))
         }
 
-        fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
+        fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
             match self.collision(at) {
-                Collision::Block(block) => Some(block),
+                Collision::Voxel(voxel) => Some(voxel),
                 Collision::Outside | Collision::Unready => None,
             }
         }

@@ -5,15 +5,15 @@
 //! pose, never to invented ground.
 
 use super::{Entry, Replica};
-use crate::world::block::MorkBlockId;
 use crate::world::store::ChunkState;
+use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
 /// What the replica can say of one voxel for a prediction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Collision {
-    /// The block there, as the server's edits heard so far make it.
-    Block(MorkBlockId),
+    /// The voxel there, as the server's edits heard so far make it.
+    Voxel(Voxel),
     /// Outside the world, which stops an actor as the server's residency does.
     Outside,
     /// In the world, but not known to be what the server judges by: not held, behind, or in repair.
@@ -113,7 +113,7 @@ impl Replica {
         entry.heard_version()
     }
 
-    /// The block a prediction reads at `at`: what the chunk held and the edits heard of it make, where
+    /// The voxel a prediction reads at `at`: what the chunk held and the edits heard of it make, where
     /// that is the server's own word (`Entry::is_current`), the world's edge where there is no world,
     /// and `Unready` for anything else, which the prediction treats as a reason to show the server's
     /// pose, not as ground.
@@ -130,7 +130,7 @@ impl Replica {
         };
         let Some(held) = entry.resident.filter(|_| entry.is_current()) else { return Collision::Unready };
         self.heard(at)
-            .or_else(|| self.api.chunk_block(held.slot, at.index()))
-            .map_or(Collision::Unready, Collision::Block)
+            .or_else(|| self.api.chunk_voxel(held.slot, at.index()))
+            .map_or(Collision::Unready, Collision::Voxel)
     }
 }

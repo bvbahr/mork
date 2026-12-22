@@ -20,6 +20,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
+use mork_core::world::voxel::{RampMode, Voxel};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
@@ -300,6 +301,66 @@ impl Scenario {
     }
 }
 
+impl Scenario {
+    /// Sets voxels of the chunk at `pos` to each kind of mark, from `first` along it, and returns
+    /// what each was set to.
+    fn mark(&mut self, pos: ChunkPos, first: usize) -> Vec<(VoxelPos, Voxel)> {
+        let block = support::rock();
+        [RampMode::Off, RampMode::On(1), RampMode::On(15)]
+            .into_iter()
+            .zip(first..)
+            .map(|(mode, place)| {
+                let at = pos.voxel(place % VOLUME);
+                if let Some(edit) = self.server.set_voxel(at, block, mode).expect("the edit is allowed") {
+                    self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
+                }
+                (at, Voxel::new(block, mode).expect("it fits"))
+            })
+            .collect()
+    }
+
+    fn assert_held(&mut self, marked: &[(VoxelPos, Voxel)]) {
+        for client in &mut self.clients {
+            for &(at, word) in marked {
+                assert_eq!(client.held_voxel(at), Some(word), "at {at:?}");
+            }
+        }
+    }
+}
+
+/// A phase: a player who leaves and joins again is answered each chunk whole, marks included.
+fn a_player_who_rejoins_holds_the_marks_it_left(scenario: &mut Scenario) {
+    let marked = scenario.mark(held_volume()[1], 0);
+    scenario.settle("the marks");
+    let client = &mut scenario.clients[0];
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    client.end_world();
+    let server = &scenario.server;
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == CLIENTS as u64 - 1);
+    join_and_stream(&mut scenario.clients[0], &scenario.server);
+    scenario.settle("a player joining again");
+    scenario.assert_held(&marked);
+}
+
+/// A phase on a lossy link: a chunk whose edit was lost on the way is fetched whole, and the marks
+/// come with it.
+fn a_chunk_mended_after_a_lost_edit_holds_its_marks(scenario: &mut Scenario) {
+    let refetches = |scenario: &mut Scenario| -> u64 {
+        scenario.clients.iter_mut().map(|client| client.view().world.refetches).sum()
+    };
+    let before = refetches(scenario);
+    let mut marked = Vec::new();
+    let guard = HangGuard::start();
+    // Which datagrams are lost is the dice's, so marks go on until one was.
+    while refetches(scenario) == before {
+        guard.check("the lossy link to lose an edit");
+        marked.extend(scenario.mark(held_volume()[1], marked.len()));
+        scenario.settle("the marks");
+    }
+    scenario.assert_held(&marked);
+}
+
 /// The horde's retry of a spawn that finds only held slots, with a scripted spawn and no server: it
 /// takes the answer given on the last ask it is allowed (the hold's ticks and one more), gives up
 /// after that with what it was told, and counts each wait with a frame of the players.
@@ -336,6 +397,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
+    a_player_who_rejoins_holds_the_marks_it_left(&mut scenario);
     let (seen, last_walked, centre) = dig::run_on(&scenario.server, &mut scenario.clients, true);
     assert_eq!(seen.refetches, 0, "nothing was lost, so every edit is applied where it arrives");
     dig::contested(&scenario.server, &mut scenario.clients, &last_walked, centre);
@@ -349,6 +411,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     // may lose none (one in some hundreds did), so edits go on until one went missing and a digest
     // found it out, and a link that never loses one is a hang.
     let measured = scenario.run(|measured| measured.refetches > 0 && measured.differing > 0);
+    a_chunk_mended_after_a_lost_edit_holds_its_marks(&mut scenario);
     dig::run_on(&scenario.server, &mut scenario.clients, false);
     scenario.finish("world.edits.lossy", &measured);
 }
@@ -2570,8 +2633,7 @@ mod dig {
 /// `scripts/world.sh`: `--ignored --exact mesh_job::bench`.
 mod mesh_job {
     use mork_core::thread_cpu;
-    use mork_core::world::VoxelWidth;
-    use mork_core::world::chunk::air;
+    use mork_core::world::chunk::{self, SLOT_BYTES, air};
     use mork_core::world::coords::SHIFT;
     use mork_core::world::light::{
         ColumnTops, LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, neighbour_column_offset, neighbour_offset,
@@ -2597,8 +2659,7 @@ mod mesh_job {
     fn bench() {
         let world = support::shared();
         let (table, worldgen) = (world.table(), world.worldgen());
-        // Chunks are laid from slots at the width the palette gives them, as a session holds them.
-        let width = VoxelWidth::for_kinds(table.kinds).expect("the palette fits a width");
+        // Chunks are laid from slots, as a session holds them.
         let mut generator = Generator::new();
         let mut blocks = air();
         let mut tops: HashMap<(i32, i32), ColumnTops> = HashMap::new();
@@ -2621,8 +2682,8 @@ mod mesh_job {
                 let pos = offset(*centre, neighbour_offset(n));
                 slots.entry(pos).or_insert_with(|| {
                     generator.generate_chunk(&worldgen, SEED, pos, &mut blocks);
-                    let mut slot = vec![0; width.chunk_bytes()];
-                    width.store(&blocks, &mut slot);
+                    let mut slot = vec![0; SLOT_BYTES];
+                    chunk::store(&blocks, &mut slot);
                     slot
                 });
             }
@@ -2644,7 +2705,7 @@ mod mesh_job {
                 let started = thread_cpu::used();
                 volume.begin(centre, columns);
                 for (n, source) in sources.into_iter().enumerate() {
-                    volume.lay(n, width.blocks(source), &table);
+                    volume.lay(n, chunk::blocks(source), &table);
                 }
                 quads.clear();
                 let has_faces = Mesher::has_faces(&volume);
@@ -2750,13 +2811,13 @@ mod cone_query {
         let in_world = |v: VoxelPos| {
             let at = v.chunk();
             let (_, blocks) = &chunks[beam_chunk_number(first, at)];
-            table.opaque(blocks[v.index()])
+            table.opaque(blocks[v.index()].block())
         };
         let build = |words: &mut [u32]| {
             let columns: [&ColumnTops; BEAM_BOX_COLUMNS] = std::array::from_fn(|c| &tops[c]);
             let mut writer = OpacityBoxWriter::begin(words, eye_voxel, columns);
             for (n, (_, blocks)) in chunks.iter().enumerate() {
-                writer.lay(n, |index| blocks[index], &table);
+                writer.lay(n, |index| blocks[index].block(), &table);
             }
             writer.finish();
         };

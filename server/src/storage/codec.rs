@@ -8,6 +8,7 @@ use mork_core::world::ChunkPos;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
 use mork_core::world::store::ChunkStore;
+use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::WORLDGEN_VERSION;
 
 use super::{Cut, Image, Room, SavedMob, Seeds};
@@ -17,8 +18,9 @@ use mork_core::movement::{ActorState, MorkMovementMode, pitch_is_valid};
 use mork_core::net::trust::Fingerprint;
 
 const MAGIC: &[u8; 8] = b"MORKSAVE";
-const FORMAT: u32 = 2;
-// One chunk's worth of block ids on the codec's stack regardless of the store capacity.
+// 3: a voxel's word holds its ramp mode, and a dig of an older save would read as never marked.
+const FORMAT: u32 = 3;
+// One chunk's worth of voxels on the codec's stack regardless of the store capacity.
 type Scratch = [u8; size_of::<Blocks>()];
 
 struct Stream<T> {
@@ -103,8 +105,8 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
             out.put(&axis.to_le_bytes())?;
         }
         out.put(&chunk.version.to_le_bytes())?;
-        for (pair, id) in scratch.as_chunks_mut::<2>().0.iter_mut().zip(chunk.blocks.iter()) {
-            *pair = id.to_le_bytes();
+        for (pair, voxel) in scratch.as_chunks_mut::<2>().0.iter_mut().zip(chunk.blocks.iter()) {
+            *pair = voxel.bits().to_le_bytes();
         }
         out.put(&scratch)?;
     }
@@ -203,8 +205,12 @@ pub(super) fn read(
         );
         chunk.version = u32::from_le_bytes(input.take()?);
         input.fill(&mut scratch)?;
-        for (id, pair) in chunk.blocks.iter_mut().zip(scratch.as_chunks::<2>().0) {
-            *id = u16::from_le_bytes(*pair);
+        for (voxel, pair) in chunk.blocks.iter_mut().zip(scratch.as_chunks::<2>().0) {
+            let bits = u16::from_le_bytes(*pair);
+            *voxel = Voxel::from_bits(bits).ok_or_else(|| {
+                let why = format!("invalid chunk {:?}: {bits:#06x} is no voxel", chunk.pos);
+                io::Error::new(ErrorKind::InvalidData, why)
+            })?;
         }
         store
             .restore(chunk)
