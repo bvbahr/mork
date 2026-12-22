@@ -31,15 +31,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3, 3b and 5 cut. Their design is settled, with its prototype on proto/tiers-routes, which never merges. Step 3's code comes next, on task/tiers-lookup, which takes the hunts of task/tiers-floor with it. If its own hunts do not pass, it waits for 3b and the two merge together.
-
-What waits for the owner, and what waits on the answer:
-- **Whether mobs may look at a player every fourth tick**, on zombie-looks/zombie-looks.ask.json of the shelf. Step 4's code.
-- **How much route-finding a tick may do, and whether one with a long way round may lose its turn**, on zombie-routes/zombie-routes.ask.json. Step 3b's code waits for the second, step 5's for the first (B-IZCKTFB64LTVZQRD), and a yes answers the lever of B-4OPG7C7TW2V3CIVT.
-- **The reduced tier's ground** (`far-zombies-ground`, on horde-tick/horde-tick.ask.json) is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
-- **504 mobs all close to players** (`how-the-500-stand`, on the same sheet) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
+The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Steps 3 and 4 are finished as they stand. Before 3b and 5 are begun: the relief answer, or hunts on calm ground beside today's that show what of them it would still need.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
