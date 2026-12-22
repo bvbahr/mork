@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-22
 read_if:
   - you change how other actors are eased, or think of predicting them
@@ -15,7 +16,7 @@ refs:
 On a slow link a player's own steps and builds are shown at once, and every other body and the item in the hand when the server's word arrives. Whether to widen what a client predicts was to be decided once, from measurements, by a rule and bounds set before any run (task widen's design; the owner's four answers of 2026-12-22 came before the runs too).
 
 ## Decision
-- No client predicts zombies, and D-ZCXI4AUT53R6AEKI stands: clients ease other actors toward the server's word.
+- No client predicts zombies, and D-ZCXI4AUT53R6AEKI stands: clients ease other actors toward the server's word, except where one is placed there at once (D-KCYC5KS6ADOPLJ67), which predicts nothing.
 - None of the nine ways tried is enough: today's goal or the last velocity carried on to the moment judged, each eased as today, twice as fast or not at all with 16 others told every tick; and today's goal eased those three ways with 20 told. The bound was that at most 1 close pursuer in 20 (a hunter within 5 m, a frame) is misplaced: missing, or shown more than 0.35 m to the side or 0.6 m above or below where a player's act meets it.
 - An item in the own hand changes when the server confirms it and not at the key, however long that takes: the owner's ruling, against the recommendation, so that a switch the server has not confirmed is never shown.
 

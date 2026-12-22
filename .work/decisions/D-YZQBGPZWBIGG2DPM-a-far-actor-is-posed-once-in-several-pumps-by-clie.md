@@ -25,4 +25,4 @@ Beyond a distance the client's content sets, an actor is posed once in several p
 - It is content, so choppiness is answered by a larger distance or by posing every pump, not by code.
 
 ## Consequences
-A pump's cost depends on how much of the crowd is near. The bench's crowd is all far, so its figures are not a bound for a crowd around the player.
+A pump's cost depends on how much of the crowd is near. The bench's far framing holds only far actors, so its figures are not a bound for a crowd around the player: the near framing's runs measure that one (D-SMS3YQGY5HXLLELU).
