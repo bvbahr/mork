@@ -15,14 +15,14 @@ success_criteria:
 # task/worker-scratch
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Everything the client's core owns lies in its fixed blocks, so that its stated memory total is the whole of it.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the scratch of each meshing worker laid in the process block, counted in the footprint, and held there by the counting-allocator test.
+Out: how workers mesh and light, the kinds of job, and any budget.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+D-PSG42SGCEEZ762OS (static allocation) is a cornerstone and stands. Light's types are already generic over their store.
 
 ### Origin
 Promoted from backlog: B-YPZKNWQ6F4WOIWVI The last Rust-heap table moves into its block: worker scratch
