@@ -40,7 +40,7 @@ Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner
 
 
 ## Next
-Task/view-told: the decline sends the need and the limit's name only; criterion 2's amount in the server's log is what the world needs. Then harvest, close.
+Ready: main in, CI, counted merge in its turn, then the harvest and close, remote-slide's with it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,7 @@ Task/view-told: the decline sends the need and the limit's name only; criterion 
   - 136.4 frames a second over 20 s with sync off; GPU p99 6.85 ms, terrain 5.25 ms, frame CPU p99 2.5 ms; 27,225 chunks held, 28,229 pages in use.
 - The owner, 2026-12-22 (sheet view-and-gates): view-words = keep; what-the-server-hears = needs-only: a decline tells the server what the world needs and which limit it passed, nothing of the player's computer.
 - task/view-told c1539be4, 122c88ee, 3e527a9b: the server is told the need and the limit's name, for the view distance and for the content; every text a decline sends was audited; check, analysis and the suite (2008) pass.
+- astra's review of 3e527a9b: MERGE, one low finding let go (the handshake test's digits could turn up in a random fingerprint, about 1 in 300,000).
 
 ## Harvest
 - [ ] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)
