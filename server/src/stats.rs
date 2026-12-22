@@ -211,8 +211,14 @@ pub struct ServerStats {
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
     pub steps_stalled: u64,
-    /// Ticks a mob stood still for want of the chunks around it, counted apart from players' stalls.
-    pub mobs_stalled: u64,
+    /// Ticks a mob within the sim's reach of the players stood still because the ground its step reads
+    /// was not held yet, counted apart from players' stalls.
+    pub mobs_waiting: u64,
+    /// Ticks a mob stood still because what its step reads was not all within the sim's reach of a
+    /// player, so nothing was to be done on it.
+    pub mobs_unwanted: u64,
+    /// The most ticks in a row any mob has waited for its ground.
+    pub mob_wait_longest_ticks: u64,
     /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
     pub mobs_hunting: u64,
     /// Completed ticks with at least one mob in the table, and successful target light evaluations,
@@ -301,7 +307,11 @@ impl ServerStats {
 
     /// The mobs' stepping and the actors told, as the stop's lines give them.
     fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "mobs: hunting {} stalled {} mob-ticks", self.mobs_hunting, self.mobs_stalled)?;
+        writeln!(
+            f,
+            "mobs: hunting {} waiting {} not wanted {} mob-ticks, longest wait {} ticks",
+            self.mobs_hunting, self.mobs_waiting, self.mobs_unwanted, self.mob_wait_longest_ticks,
+        )?;
         writeln!(
             f,
             "hearing: noises made {} heard {} (targets re-acquired {}, mobs woken {})",
@@ -397,7 +407,9 @@ pub(crate) struct Counters {
     input_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
     steps_stalled: AtomicU64,
-    mobs_stalled: AtomicU64,
+    mobs_waiting: AtomicU64,
+    mobs_unwanted: AtomicU64,
+    mob_wait_longest_ticks: AtomicU64,
     mobs_hunting: AtomicU64,
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
@@ -474,7 +486,9 @@ impl Default for Counters {
             input_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
             steps_stalled: AtomicU64::default(),
-            mobs_stalled: AtomicU64::default(),
+            mobs_waiting: AtomicU64::default(),
+            mobs_unwanted: AtomicU64::default(),
+            mob_wait_longest_ticks: AtomicU64::default(),
             mobs_hunting: AtomicU64::default(),
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
@@ -608,8 +622,14 @@ impl Counters {
         self.steps_stalled.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn mob_stalled(&self) {
-        self.mobs_stalled.fetch_add(1, Relaxed);
+    /// A mob waited this tick, the `in_a_row`th in a row.
+    pub(crate) fn mob_waited(&self, in_a_row: u32) {
+        self.mobs_waiting.fetch_add(1, Relaxed);
+        self.mob_wait_longest_ticks.fetch_max(u64::from(in_a_row), Relaxed);
+    }
+
+    pub(crate) fn mob_unwanted(&self) {
+        self.mobs_unwanted.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn mob_hunting(&self) {
@@ -846,7 +866,9 @@ impl Counters {
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
             steps_stalled: self.steps_stalled.load(Relaxed),
-            mobs_stalled: self.mobs_stalled.load(Relaxed),
+            mobs_waiting: self.mobs_waiting.load(Relaxed),
+            mobs_unwanted: self.mobs_unwanted.load(Relaxed),
+            mob_wait_longest_ticks: self.mob_wait_longest_ticks.load(Relaxed),
             mobs_hunting: self.mobs_hunting.load(Relaxed),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),

@@ -219,19 +219,57 @@ pub(crate) struct Target {
     pub(crate) ticks_unseen: u64,
 }
 
+/// Why a mob was not stepped on a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotStepped {
+    /// What its step reads is not all within the sim's reach of a player.
+    Unwanted,
+    /// It is wanted, and the ground is not held yet.
+    Waiting,
+}
+
+/// The ticks a mob has not been stepped on since it was made, as `Server::mob_idle` reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MobIdle {
+    /// Ticks it was not wanted.
+    pub unwanted_ticks: u32,
+    /// Ticks it waited for its ground.
+    pub waited_ticks: u32,
+    /// How many ticks in a row the wait it is in now has lasted, 0 while it is in none.
+    pub waiting_ticks: u32,
+    /// The longest of its waits.
+    pub longest_wait_ticks: u32,
+}
+
+impl MobIdle {
+    /// Counts a tick the mob was stepped on (`None`) or not.
+    pub(crate) fn count(&mut self, tick: Option<NotStepped>) {
+        match tick {
+            Some(NotStepped::Waiting) => self.waited_ticks = self.waited_ticks.saturating_add(1),
+            Some(NotStepped::Unwanted) => self.unwanted_ticks = self.unwanted_ticks.saturating_add(1),
+            None => {}
+        }
+        self.waiting_ticks = if tick == Some(NotStepped::Waiting) { self.waiting_ticks.saturating_add(1) } else { 0 };
+        self.longest_wait_ticks = self.longest_wait_ticks.max(self.waiting_ticks);
+    }
+}
+
 /// What a mob carries beyond its `Actor` entry: its resolved sight parameters, its give-up
-/// duration in ticks, its hunt brain state, and its optional idle wander state.
+/// duration in ticks, its hunt brain state, its optional idle wander state and how long it has
+/// stood unstepped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Mob {
     pub(crate) sight: KindSight,
     pub(crate) give_up_ticks: u64,
     pub(crate) target: Option<Target>,
     pub(crate) wander: Option<WanderState>,
+    pub(crate) idle: MobIdle,
 }
 
 impl Mob {
     pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>) -> Self {
-        Self { sight, give_up_ticks: duration_ticks(give_up_s, tick_hz), target: None, wander }
+        let give_up_ticks = duration_ticks(give_up_s, tick_hz);
+        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default() }
     }
 }
 
@@ -302,6 +340,7 @@ impl Mobs {
         self.count
     }
 
+    #[allow(clippy::large_types_passed_by_value, reason = "a spawn moves the mob into its slot, once")]
     pub(crate) fn insert(&mut self, actor: ActorHandle, mob: Mob) {
         let slot = &mut self.slots[usize::from(actor.id)];
         assert!(self.count < self.room, "mob room exceeded");

@@ -1,0 +1,326 @@
+//! The box a mob waits for (`StepBox`) against what its step reads: a world that records every voxel it is
+//! asked, stepped by the shared movement itself. Each side's farthest read is met exactly, so a box a voxel
+//! short there fails, and none goes past it.
+
+use std::cell::RefCell;
+
+use mork_core::actors::position::MorkPosition;
+use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus};
+use mork_core::movement::{Action, ActorState, Ladders, MorkMovementMode, MoveInput, Solids};
+use mork_core::movement::{jump_clears_step, step, step_seconds};
+use mork_core::world::VoxelPos;
+use mork_core::world::block::{Facing, MorkBlock, MorkBlockTable};
+use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::slope::reach::StepBox;
+use mork_core::world::slope::{Ground, Ramps};
+use mork_core::world::voxel::{RampMode, Voxel};
+
+const HZ: u32 = 30;
+/// A body's chunks, one on either side of the world's zero, where voxel arithmetic turns over.
+const CHUNKS: [[i32; 3]; 2] = [[0, 0, 0], [-3, -2, -1]];
+/// Where in its chunk a body starts, along each axis: at either face and between.
+const PLACES_M: [f32; 3] = [0.0, 3.5, 7.5];
+/// How many places within a voxel each start is shifted through, so that some start meets every rounding.
+const PHASES: u8 = 25;
+/// The six sides of a box: the low and the high end of each axis.
+const SIDES: [(usize, bool); 6] = [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)];
+
+const NO_FLIGHT: MorkFlight = MorkFlight { able: 0, speed: 0.0, climb_speed: 0.0, acceleration: 0.0 };
+const NO_CLIMBING: MorkClimbing = MorkClimbing { able: 0, speed: 0.0, climb_speed: 0.0, acceleration: 0.0, reach: 0.0 };
+
+/// The widest, tallest and fastest of kinds that content lets load at 30 Hz. Its gravity is all but nothing
+/// to its speeds, so that a tick keeps the velocity it starts with.
+fn brute() -> MorkHabitus {
+    MorkHabitus {
+        walk_speed: 60.0,
+        ground_acceleration: f32::MIN_POSITIVE,
+        air_acceleration: f32::MIN_POSITIVE,
+        gravity: 30.0,
+        jump_speed: 9.0,
+        terminal_speed: 60.0,
+        step_height: 1.51,
+        radius: 2.0,
+        height: 3.9,
+        eye_height: 3.5,
+        reach: 1.0,
+        flight: NO_FLIGHT,
+        fly_through: NO_FLIGHT,
+        climbing: NO_CLIMBING,
+    }
+}
+
+/// One whose jump probe lifts it far past what its walk does.
+fn leaper() -> MorkHabitus {
+    MorkHabitus { gravity: 8.0, air_acceleration: 10.0, ..brute() }
+}
+
+/// A slow climber with arms longer than it moves in a tick, to every side.
+fn climber() -> MorkHabitus {
+    MorkHabitus {
+        walk_speed: 3.0,
+        jump_speed: 0.0,
+        terminal_speed: 3.0,
+        step_height: 0.5,
+        radius: 0.35,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 6.4,
+        climbing: MorkClimbing { able: 1, speed: 2.0, climb_speed: 2.0, acceleration: 20.0, reach: 0.5 },
+        ..brute()
+    }
+}
+
+/// The voxels of a world that were asked for, and what stands where: a rule of the voxel relative to the
+/// one the body's feet started in.
+struct Recorder<S, L> {
+    feet: [i32; 3],
+    solid: S,
+    ladder: L,
+    asked: RefCell<Vec<[i32; 3]>>,
+}
+
+impl<S: Fn([i32; 3]) -> bool, L: Fn([i32; 3]) -> Option<Facing>> Recorder<S, L> {
+    fn note(&self, voxel: [i32; 3]) -> [i32; 3] {
+        self.asked.borrow_mut().push(voxel);
+        std::array::from_fn(|axis| voxel[axis] - self.feet[axis])
+    }
+}
+
+impl<S: Fn([i32; 3]) -> bool, L: Fn([i32; 3]) -> Option<Facing>> Solids for Recorder<S, L> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        (self.solid)(self.note(voxel))
+    }
+}
+
+impl<S: Fn([i32; 3]) -> bool, L: Fn([i32; 3]) -> Option<Facing>> Ladders for Recorder<S, L> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        (self.ladder)(self.note(voxel))
+    }
+}
+
+/// The tick a mob runs on a body: the jump probe it asks and the step it takes.
+fn tick<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, input: MoveInput, world: &S) {
+    let dt = step_seconds(HZ);
+    let _ = jump_clears_step(habitus, dt, state, input, world);
+    let _ = step(habitus, dt, state, input, world);
+}
+
+#[allow(clippy::cast_possible_truncation)] // a voxel within a few chunks
+fn voxel_of(metres: f32) -> i32 {
+    (metres / VOXEL_METRES).floor() as i32
+}
+
+/// The first and the last voxel, in the world, of a box from `low` to `high` metres in `chunk`, those whose
+/// faces lie on its sides among them, as a ray that ends on a face enters the voxel behind it.
+fn voxels(chunk: [i32; 3], (low, high): ([f32; 3], [f32; 3])) -> ([i32; 3], [i32; 3]) {
+    (
+        std::array::from_fn(|axis| (chunk[axis] << 4) + voxel_of(low[axis])),
+        std::array::from_fn(|axis| (chunk[axis] << 4) + voxel_of(high[axis])),
+    )
+}
+
+/// Runs a mob's tick from every start: each chunk, place and phase, with the body in `state` and the voxels
+/// around its feet as `solid` and `ladder` say. Every voxel asked lies in the box, in its voxels and in its
+/// chunks; `met` gathers the sides whose last voxel was asked. The most chunks above its own any read went.
+fn reads_stay_inside(
+    habitus: &MorkHabitus,
+    state: ActorState,
+    input: MoveInput,
+    solid: impl Fn([i32; 3]) -> bool,
+    ladder: impl Fn([i32; 3]) -> Option<Facing>,
+    met: &mut [bool; 6],
+) -> i32 {
+    let read = StepBox::of(habitus, HZ, 0);
+    let mut above = 0;
+    for chunk in CHUNKS {
+        for place in PLACES_M {
+            for phase in 0..PHASES {
+                let shift = f32::from(phase) / f32::from(PHASES) * VOXEL_METRES;
+                let position = MorkPosition { chunk, offset: [place + shift; 3] };
+                let feet = position.voxel();
+                let world = Recorder { feet, solid: &solid, ladder: &ladder, asked: RefCell::new(Vec::new()) };
+                tick(habitus, &ActorState { position, ..state }, input, &world);
+                let (first, last) = voxels(chunk, read.corners(position.offset));
+                let (low, high) = read.chunks(&position);
+                let (low, high) = ([low.x, low.y, low.z], [high.x, high.y, high.z]);
+                for voxel in world.asked.into_inner() {
+                    above = above.max((voxel[1] >> 4) - chunk[1]);
+                    for axis in 0..3 {
+                        let inside = (first[axis]..=last[axis]).contains(&voxel[axis])
+                            && (low[axis]..=high[axis]).contains(&(voxel[axis] >> 4));
+                        assert!(
+                            inside,
+                            "axis {axis}: a tick at {position:?} read voxel {voxel:?}, outside the box's {first:?} to \
+                             {last:?} in chunks {low:?} to {high:?}"
+                        );
+                        met[axis * 2] |= voxel[axis] == first[axis];
+                        met[axis * 2 + 1] |= voxel[axis] == last[axis];
+                    }
+                }
+            }
+        }
+    }
+    above
+}
+
+fn assert_met(met: [bool; 6], sides: &[(usize, bool)], what: &str) {
+    for &(axis, high) in sides {
+        assert!(met[axis * 2 + usize::from(high)], "{what}: no tick read the box's last voxel on {axis}, high {high}");
+    }
+}
+
+fn running(habitus: &MorkHabitus, velocity: [f32; 3], grounded: bool) -> ActorState {
+    ActorState { velocity: velocity.map(|part| part * habitus.walk_speed), grounded, ..ActorState::default() }
+}
+
+const fn nothing(_: [i32; 3]) -> Option<Facing> {
+    None
+}
+
+#[test]
+fn a_walk_along_a_diagonal_reads_to_the_boxs_sides_and_no_further() {
+    let habitus = brute();
+    let mut met = [false; 6];
+    for (x, z) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let floor = |at: [i32; 3]| at[1] < 0;
+        let state = running(&habitus, [x, 0.0, z], true);
+        reads_stay_inside(&habitus, state, MoveInput::neutral(), floor, nothing, &mut met);
+    }
+    assert_met(met, &[(0, false), (0, true), (2, false), (2, true)], "walking");
+}
+
+#[test]
+fn climbing_two_ledges_at_once_on_a_jump_reads_to_the_boxs_top() {
+    let habitus = brute();
+    let mut met = [false; 6];
+    // A ledge three voxels up ahead along x and six along z, so that one tick climbs both and then rises.
+    for under in [0, 1, 2] {
+        let ledges =
+            move |at: [i32; 3]| at[1] < 0 || (at[0] >= 8 - under && at[1] < 3) || (at[2] >= 8 - under && at[1] < 6);
+        let state = running(&habitus, [1.0, 0.0, 1.0], true);
+        let jump = MoveInput { jump: true, ..MoveInput::neutral() };
+        reads_stay_inside(&habitus, state, jump, ledges, nothing, &mut met);
+    }
+    assert_met(met, &[(1, true)], "up a ledge");
+}
+
+/// The kind content lets load that reads highest: the tallest body, the largest step and the fastest rise
+/// with what that leaves of the chunk's edge, keeping the velocity it starts a tick with.
+fn towering() -> MorkHabitus {
+    MorkHabitus { gravity: 24.0, jump_speed: 60.0, step_height: 2.0, radius: 0.3, height: 4.0, ..brute() }
+}
+
+#[test]
+fn a_climb_of_two_ledges_still_rising_reads_into_the_second_chunk_above() {
+    let habitus = towering();
+    assert_eq!((habitus.validate(), habitus.validate_against_tick(HZ)), (Ok(()), Ok(())));
+    let mut met = [false; 6];
+    // Already rising, as a body put back from a save can be, so that no jump is asked for.
+    let yaw = 1 << 13;
+    let state = ActorState { velocity: [42.4, 60.0, 42.4], grounded: true, yaw, ..ActorState::default() };
+    let input = MoveInput { forward: 127, yaw, ..MoveInput::neutral() };
+    // A ledge four voxels up ahead along x and eight along z.
+    let ledges = |at: [i32; 3]| at[1] < 0 || (at[0] >= 1 && at[1] < 4) || (at[2] >= 2 && at[1] < 8);
+    let above = reads_stay_inside(&habitus, state, input, ledges, nothing, &mut met);
+    assert_eq!(above, 2, "no tick read into the second chunk above");
+}
+
+#[test]
+fn a_jump_probe_reads_to_the_boxs_top_at_its_apex() {
+    let habitus = leaper();
+    let mut met = [false; 6];
+    // A wall no jump clears, so that the probe lifts all the way to its apex.
+    let wall = |at: [i32; 3]| at[1] < 0 || at[0] >= 5;
+    let ahead = MoveInput { forward: 127, yaw: 1 << 14, ..MoveInput::neutral() };
+    reads_stay_inside(&habitus, running(&habitus, [1.0, 0.0, 0.0], true), ahead, wall, nothing, &mut met);
+    assert_met(met, &[(1, true)], "a jump probe");
+}
+
+#[test]
+fn a_fall_at_terminal_speed_reads_to_the_boxs_bottom() {
+    let habitus = brute();
+    let mut met = [false; 6];
+    let state = running(&habitus, [0.0, -1.0, 0.0], false);
+    reads_stay_inside(&habitus, state, MoveInput::neutral(), |_| false, nothing, &mut met);
+    assert_met(met, &[(1, false)], "falling");
+}
+
+#[test]
+fn a_grab_reads_along_the_look_to_the_boxs_sides_top_and_bottom() {
+    let habitus = climber();
+    let mut met = [false; 6];
+    let quarter = 1 << 14;
+    for (yaw, pitch) in
+        [(0, 0), (quarter, 0), (2 * quarter, 0), (3 * quarter, 0), (0, i16::MAX / 2 + 1), (0, -(i16::MAX / 2 + 1))]
+    {
+        let grab = MoveInput { action: Action::Grab, grabbing: true, yaw, pitch, ..MoveInput::neutral() };
+        reads_stay_inside(&habitus, ActorState::default(), grab, |_| false, nothing, &mut met);
+    }
+    assert_met(met, &SIDES, "a grab");
+}
+
+#[test]
+fn a_climb_to_a_ladders_top_stays_inside_the_box() {
+    let habitus = climber();
+    let mut met = [false; 6];
+    // A run of ladder on the wall ahead, from below the feet to six voxels over them.
+    let wall = |at: [i32; 3]| at[2] >= 2;
+    let run = |at: [i32; 3]| (at[2] == 1 && (-4..6).contains(&at[1])).then(|| Facing::of_shape(1).expect("a ladder"));
+    let held = ActorState { mode: MorkMovementMode::Climb, ladder: Facing::of_shape(1), ..ActorState::default() };
+    for forward in [127, -127] {
+        let input = MoveInput { forward, ..MoveInput::neutral() };
+        reads_stay_inside(&habitus, held, input, wall, run, &mut met);
+    }
+}
+
+/// Ground level with a cell, raised a block from two columns past it along x, which records what a slope
+/// asks of it.
+struct Step {
+    cell: [i32; 3],
+    asked: RefCell<Vec<[i32; 3]>>,
+}
+
+impl Ground for Step {
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        self.asked.borrow_mut().push([at.x, at.y, at.z]);
+        let [x, y, _] = self.cell;
+        let solid = at.y <= y || (at.y == y + 1 && at.x >= x + 2);
+        Voxel::new(u16::from(solid), RampMode::Default)
+    }
+}
+
+#[test]
+fn the_box_of_a_content_with_ramps_holds_what_the_slope_under_its_farthest_read_is_made_of() {
+    /// The longest run content could be given; none has one yet (`RAMPS_OPEN`).
+    const RUN: u8 = 5;
+    let mut table = MorkBlockTable { kinds: 2, ..MorkBlockTable::default() };
+    table.blocks[1] = MorkBlock { opaque: 1, solid: 1, ramp_length: RUN, ..MorkBlock::default() };
+    for habitus in [brute(), leaper(), climber()] {
+        let (bare, ramped) = (StepBox::of(&habitus, HZ, 0), StepBox::of(&habitus, HZ, RUN));
+        for place in PLACES_M {
+            let offset = [place; 3];
+            let (first, last) = voxels([0; 3], bare.corners(offset));
+            let (bound_first, bound_last) = voxels([0; 3], ramped.corners(offset));
+            for corner in 0..8 {
+                let at: [i32; 3] =
+                    std::array::from_fn(|axis| if corner & (1 << axis) == 0 { first[axis] } else { last[axis] });
+                let ground = Step { cell: at, asked: RefCell::new(Vec::new()) };
+                let ramps = Ramps::new(&ground, &table, RUN);
+                ramps.slope(VoxelPos::new(at[0], at[1], at[2])).expect("all of it is held");
+                let asked = ground.asked.into_inner();
+                let reached =
+                    |axis: usize, far: fn(i32, i32) -> i32| asked.iter().map(|voxel| voxel[axis]).fold(at[axis], far);
+                for axis in 0..3 {
+                    let (low, high) = (reached(axis, i32::min), reached(axis, i32::max));
+                    assert!(
+                        low >= bound_first[axis] && high <= bound_last[axis],
+                        "axis {axis}: the slope at {at:?} read {low} to {high}, outside {bound_first:?} to {bound_last:?}"
+                    );
+                }
+                // And it does ask that far: the run beside, and two above.
+                assert_eq!(reached(0, i32::max), at[0] + i32::from(RUN));
+                assert_eq!(reached(1, i32::max), at[1] + 2);
+            }
+        }
+    }
+}

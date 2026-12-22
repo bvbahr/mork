@@ -289,7 +289,7 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     let separation = distance_to(&arena, mob, &last_seen);
     assert!(separation >= 1.4, "separated from the last seen place at the loss ({separation:.2} m)");
     // 15 m away is inside the 16 m the sim holds and outside the 12 m the mob sees.
-    arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+    arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
     let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
     let mut arrived = None;
     for unseen in 1..give_up {

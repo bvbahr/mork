@@ -43,7 +43,7 @@ mod told;
 
 pub use actors::{ActorHandle, SearchTally};
 pub use desk::{DespawnMobError, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
-pub use mobs::LAST_SEEN_ARRIVAL_M;
+pub use mobs::{LAST_SEEN_ARRIVAL_M, MobIdle};
 pub use server::{Server, ServerOptions, block_bytes};
 #[cfg(feature = "tap")]
 pub use sim::tap::{Held, Tap, TappedActor, TappedHold, TappedTick};

@@ -24,6 +24,8 @@ use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 mod climb;
 
+pub(crate) use climb::rows_read;
+
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
 pub const SKIN: f32 = 1e-3;
@@ -498,13 +500,19 @@ pub fn fastest_up(habitus: &MorkHabitus) -> f32 {
     habitus.jump_speed.max(flight.climb_speed).max(fly_through.climb_speed).max(climbing.climb_speed)
 }
 
+/// The fastest an actor of `habitus` goes down: a fall's terminal speed, or a mode's descent at its climb's
+/// speed, which may pass it.
+pub fn fastest_down(habitus: &MorkHabitus) -> f32 {
+    habitus.terminal_speed.max(fastest_up(habitus))
+}
+
 /// `velocity` held, axis by axis, to the speeds of `habitus`, one already within them unchanged: for a
 /// velocity that another habitus may have made, as a saved one is after a retune. A step only approaches the
-/// speeds it is asked for, so a faster body would keep going past the reads a ramp's cap counts
-/// (`world::slope::reach`). A mode descends at its climb's speed, which may pass a fall's.
+/// speeds it is asked for, so a faster body would keep going past the reads that are counted for it
+/// (`world::slope::reach`).
 pub fn held_to_speeds(habitus: &MorkHabitus, velocity: [f32; 3]) -> [f32; 3] {
     let (across, up) = (fastest_across(habitus), fastest_up(habitus));
-    let down = habitus.terminal_speed.max(up);
+    let down = fastest_down(habitus);
     let [x, y, z] = velocity;
     [x.clamp(-across, across), y.clamp(-down, up), z.clamp(-across, across)]
 }

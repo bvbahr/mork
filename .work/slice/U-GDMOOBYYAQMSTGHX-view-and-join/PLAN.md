@@ -2,10 +2,10 @@
 
 ## Steps
 - [x] DESIGN.md: the largest-view chain and the pane (the announced caps, the session sized for the player's view distance, where the choice is kept), reviewed; the owner's calls on one sheet. Tasks 1 and 2 need none and run beside it.
-- [x] Tasks 1 and 2 merged to `agent2`
-- [ ] Task 3's frame run on the reference machine, and the owner's ruling if it misses the budget
-- [ ] Task 3 merged with the measured view, selected by deploy and the suite; the owner's ruling on which world-scenario joins the join budget judges
-- [ ] Tasks 4, 5 and 6 merged to `agent2`; the pane on the demo server for the owner's play, with the client manual updated
+- [x] Tasks 1 and 2 merged
+- [x] Task 3's frame run on the reference machine, and the owner's ruling if it misses the budget
+- [x] Task 3 merged with the measured view, selected by deploy and the suite; the owner's ruling on which world-scenario joins the join budget judges
+- [ ] Tasks 4, 5 and 6 merged; the pane on the demo server for the owner's play, with the client manual updated
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 
 ## Children

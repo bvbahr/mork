@@ -250,7 +250,7 @@ pub(super) fn seen<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorStat
 /// How many rows the fastest move can reach, so that the run is read no further than it matters and not by how fast
 /// the body happens to be going.
 #[allow(clippy::cast_possible_truncation)] // a speed within the habitus' bounds, over a tick
-fn rows_read(part: &MorkClimbing, dt: f32) -> i32 {
+pub(crate) fn rows_read(part: &MorkClimbing, dt: f32) -> i32 {
     (part.climb_speed * dt / super::VOXEL_METRES).ceil() as i32 + 1
 }
 

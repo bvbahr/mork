@@ -31,7 +31,7 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 ### Read radius
 - The longest ramp is what the loaded kinds' own movement, jump probes and aim leave, at the server's tick rate, of the ring a step holds (D-QZISIUP3SJF32466, `slope/reach.rs#run_allowed`): 5 cells with the shipped kinds. What a mesh reads, a run and the cell past it that a smoothed normal takes (`slope/reach.rs#NORMAL_RING`), has to lie in its 26 neighbours, and binds only a block's own longest run. A side takes nothing from there: a slope in another chunk hides none, as that chunk may be meshed without it
 - Sight binds nothing: a slope it cannot work out is ground not held, which it takes for opaque. Movement and aim may never answer so, as the server and a prediction would then disagree
-- That guarantee rests on the ring (D-4CXQJOFPTWSCCYRH). slice/tiers' step 6 lets a mob step on less than the ring, and carries the longest run and `READS_ABOVE_GROUND` in the box it waits for instead. Whichever of the two lands last tests a mob at the edge of held ground beside a slope
+- That guarantee rests on the ring a player's step holds. A mob steps on less, and carries the longest run and `READS_ABOVE_GROUND` in the box it waits for instead (D-7ZSMOGYIDFXYGOEJ), so opening ramps tests a mob at the edge of held ground beside a slope
 
 ### Drawing
 - The encoding is task/ramp-draw's DESIGN.md, reviewed before code: the rises packed in the quad's three words, and the page header as it is

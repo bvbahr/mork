@@ -1207,7 +1207,7 @@ mod scenario {
             });
             let log = server.take_stages().expect("kept");
             horde.report_stages(&name, &log, over, held, &mut checks);
-            hunters.disperse_horde(horde);
+            hunters.disperse_horde(horde, &name);
             counted.push((name, held));
         }
         hunters.leave();
@@ -1228,7 +1228,7 @@ mod scenario {
         for (name, layout) in [("r128.spread", world::Layout::Spread), ("r128.concentrated", world::Layout::Reached)] {
             let mut horde = full.raise_horde(world::R128_MOBS, layout);
             let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
-            full.disperse_horde(horde);
+            full.disperse_horde(horde, name);
             counted.push((name.to_owned(), held));
         }
         full.leave();

@@ -30,9 +30,10 @@ Why residency lapses decides which of these is right, and whether the lapse is i
 ## Notes
 A second reading, from ladder's aborts (2026-12-18, mork-2-c; reviewed by astra):
 - A hunter is accepted 2 chunks above the crowd, where its own step neighbourhood lies outside every player's reach: a player at chunk y=-4 wants [-6,-2], a hunter at y=-2 needs [-3,-1]. It steps only while chunks left over in the cache last, and stalls once they are replaced. Astra confirmed the arithmetic, and that main has as many such placements as ladder; the eviction itself was not caught in a failing run.
-- That stall is D-4CXQJOFPTWSCCYRH's freeze working as decided, not a server bug.
+- That stall was the rule for every actor's step working as it was then decided, not a server bug.
 - Fix the harness first, not the server: draw concentrated and reached candidates from the guaranteed step neighbourhood (`sim_reach_chunks()` less `STEP_REACH_CHUNKS`) on all three axes, from the actual player chunks, since the crowd's midpoint moves up to 22 m in the raise. If earlier hunters can still lapse as players move, count stalls per mob, and keep R128's zero-stall hold.
 - Making `holds_around` ask for wanted chunks only would freeze a mob 8 m off across a chunk boundary and add a scan to the hot step path: a gameplay decision for the owner, not a scenario repair.
 - To close the cause, capture one failing run with the evicted chunk, its tick, the residency centres and the accepted hunter.
 Evidence: gpc21:/scratch/agent2/mork/ladder/horde-diag/ (logs, diag.patch, stale.py, review.md).
-- Seen on the build host too (2026-12-22, a loaded one): 69 of 128 hunters on one run of the world scenario at ee4073af, in full on the next. Step 6 of the tiers slice, now being built, takes the raise in: candidates only from where a hunter is wanted, each judged by its own wait.
+- Seen on the build host too (2026-12-22, a loaded one): 69 of 128 hunters on one run of the world scenario at ee4073af, in full on the next.
+- The first two points of Done-when hold since tiers' step 6 (2026-12-22): a hunter is placed only where it is wanted and beside a player, and is judged by its own wait (D-7ZSMOGYIDFXYGOEJ). Two runs on the reference machine raised in full (20261222T063624Z, 20261222T074711Z). Drop this once ten of its runs in a row have.

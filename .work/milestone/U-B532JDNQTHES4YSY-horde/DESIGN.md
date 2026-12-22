@@ -13,7 +13,7 @@ This inventory is the pre-told baseline (plan drafted 2026-12-15), kept as the e
   - Mobs keep their brain in tables beside it (`server/src/mobs.rs#Mobs`: `Mob`, `WanderState`, `LightCache`). `server/src/mobs.rs#Verdicts` is `capacity.actors` squared.
   - `server/src/sim.rs#Sim::step_mobs` steps every mob each tick in id order. `Sim::perceive_targets` scans the whole actor capacity for players, per mob, and floods a target's light only on a cache miss, which a moved target causes (B-YHZKS4NJBEIHOW4T). Then come steering (`server/src/mobs.rs#steer_towards`), the shared `core/src/movement.rs#step`, and a jump when `jump_clears_step` says a blocked chaser clears a ledge.
   - A chaser that loses sight walks to the last seen position until it gives up (5 s for zombie_1).
-  - A mob whose ground is not held stalls (`server/src/residency.rs#Residency::holds_around`). The sim holds ground only within its reach of players: 16 m each way in `content/local/server.ts`.
+  - A mob stands while the ground its step reads is not wanted or not held (D-7ZSMOGYIDFXYGOEJ). The sim holds ground only within its reach of players: 16 m each way in `content/local/server.ts`.
 - **Replication.**
   - `server/src/actors.rs#Interest::select` keeps the nearest `MAX_ACTORS` (31) of a client's interest: ±96 m on each horizontal axis and ±48 m vertically, the own actor always included.
   - `Sim::tell` sends them as one `Actors` datagram a tick. Each record is 36 bytes (`core/src/protocol.rs#ACTOR_BYTES`).

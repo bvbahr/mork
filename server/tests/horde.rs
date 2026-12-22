@@ -133,7 +133,7 @@ fn two_players_at_the_demo_horde_s_spawn_are_told_every_zombie_of_it() {
 
     // Followed for FOLLOWED_TICKS the server issues, each player holds every zombie, each word within the floor
     // interval wherever its window is whole, and the told wire leaves out and sheds no actor; and the sim steps every
-    // zombie, none standing still on ground it does not hold. The sender serves a class once in each floor interval of
+    // zombie, none waiting for its ground nor left unwanted. The sender serves a class once in each floor interval of
     // issued ticks, but a client's silence counts periods, the skipped ones too, so only windows the client judges
     // complete and the server skipped no period in are held to the floor; the rest are counted, and each player must
     // have been held to it at least once, so that a run is never judged on nothing. Each player's own newest tick must
@@ -158,8 +158,8 @@ fn two_players_at_the_demo_horde_s_spawn_are_told_every_zombie_of_it() {
     });
     let after = server.stats();
     assert!(after.mobs_hunting > before.mobs_hunting, "the horde hunted");
-    let stalled = after.mobs_stalled - before.mobs_stalled;
-    assert_eq!(stalled, 0, "zombies stood still for want of the ground about them for {stalled} mob-ticks");
+    let (waiting, unwanted) = (after.mobs_waiting - before.mobs_waiting, after.mobs_unwanted - before.mobs_unwanted);
+    assert_eq!((waiting, unwanted), (0, 0), "zombies stood for {waiting} mob-ticks waiting and {unwanted} unwanted");
     let (untold, shed) = (after.actors_untold - before.actors_untold, after.actors_shed - before.actors_shed);
     assert_eq!((untold, shed), (0, 0), "the told wire left out {untold} actors and shed {shed}");
     println!("followed the horde of {horde} for {FOLLOWED_TICKS} ticks, samples {samples:?}");

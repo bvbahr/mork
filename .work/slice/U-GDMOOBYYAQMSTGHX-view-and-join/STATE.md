@@ -42,7 +42,7 @@ Out:
 - D-4Y4EBIKXBMFBDA77 and D-4AKEMTYWHOHIXSMO: per-client caps in the announcement change the wire, its digest and its golden pin.
 - D-ECQHIVSISCPWTPCY: how the view trial reads a void run, for the default's measurement.
 - Content holds the values and the words (PILLARS.md): every new player-facing line is content, every new setting a content default.
-- Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work, on branch `agent2`, landed on main by the lead.
+- Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work.
 
 
 ## Next

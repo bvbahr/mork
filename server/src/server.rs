@@ -34,6 +34,7 @@ use crate::block::{Block, Shared};
 use crate::desk::{DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
 use crate::generation::{self, Workshop};
 use crate::lane::Lane;
+use crate::mobs::MobIdle;
 use crate::session::serve_session;
 use crate::sim::Sim;
 #[cfg(feature = "tap")]
@@ -306,6 +307,11 @@ impl Server {
     /// at the sim's next tick.
     pub fn occupant(&self, id: u16, incarnation: u8) -> Option<ActorHandle> {
         self.shared.desk.occupant(id, incarnation)
+    }
+
+    /// The ticks the mob `handle` names has not been stepped on, if it is there at the sim's next tick.
+    pub fn mob_idle(&self, handle: ActorHandle) -> Option<MobIdle> {
+        self.shared.desk.mob_idle(handle)
     }
 
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
