@@ -110,6 +110,9 @@ pub enum Layout {
     /// As `Concentrated`, and no mob may wait or go unwanted in the hold: R128's workload, in which
     /// every mob is stepped.
     Reached,
+    /// As `Concentrated`, with the players standing where they gathered: the data limit's workload (`r256`), judged
+    /// by what a client is told, where a mob that has ranged past the sim's reach is told as any other.
+    Stood,
     /// Through the crowd's interest cell by cell, mostly past the sim's reach, where nothing steps a mob:
     /// the told wire's load at that spread, not the simulation's.
     Spread,
@@ -119,7 +122,7 @@ impl Layout {
     /// Whether the players stand still among the horde: those among a spread one stand where they
     /// gathered, which is what its ring is measured from, while a concentrated one is hunting them.
     fn stands_still(self) -> bool {
-        matches!(self, Self::Spread)
+        matches!(self, Self::Stood | Self::Spread)
     }
 }
 
@@ -946,7 +949,7 @@ impl<'a> Crowd<'a> {
             held_retries: 0,
         };
         match layout {
-            Layout::Concentrated | Layout::Reached => {
+            Layout::Concentrated | Layout::Reached | Layout::Stood => {
                 let places = count * HORDE_PLACES_PER_HUNTER;
                 for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
                     self.place_hunter(&mut horde, horde_place(place, places), None); // a place not fit is the next's to replace
@@ -1451,7 +1454,7 @@ impl Horde {
     /// mob-tick waited for its ground over the span, and fewer went unwanted than one hunter has in
     /// it, since a hunt and its players move, and one at the edge of their reach may be out of it for
     /// a tick. How many held a target is reported (`hunters.active`), not judged; nor is either count
-    /// of a concentrated horde (`mobs.waiting`, `mobs.unwanted`), though some hunter must hold a
+    /// of a concentrated or a stood horde (`mobs.waiting`, `mobs.unwanted`), though some hunter must hold a
     /// target.
     /// A spread one stands mostly past the sim's reach, where no mob is stepped, and says so in its
     /// figures, not its checks: it is the told wire's load, and neither where its hunters stand nor
@@ -1464,7 +1467,7 @@ impl Horde {
     ) {
         let hunters = self.hunters.len() as u64;
         match self.layout {
-            Layout::Concentrated => {
+            Layout::Concentrated | Layout::Stood => {
                 checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
             }
             Layout::Reached => {

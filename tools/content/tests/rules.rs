@@ -29,7 +29,8 @@ fn a_set_breaking_a_rule_between_its_files_is_refused_with_the_rules_reason() {
         ),
     ];
     let mut cases: Vec<(&str, &str)> = ends.iter().map(|(name, changes, _)| (*name, *changes)).collect();
-    cases.push(("tick", "{ 'server.json': { tick_hz: 5 } }"));
+    // The shorter turn of the close hunters lies within the floor interval, which is shorter at this rate.
+    cases.push(("tick", "{ 'server.json': { tick_hz: 5, world: { told: { close_turn_ticks: 1 } } } }"));
     cases.push(("script", "{ 'ui.json': { script: 'ui/missing.luau' } }"));
 
     let refused: Vec<String> = support::overlaid_batch(scratch.path(), &cases)

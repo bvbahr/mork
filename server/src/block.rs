@@ -261,7 +261,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
     let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
     let mut content = server.config();
     change(&mut content);
-    options_of(shared, content, ramp_cap)
+    options_of(shared, &content, ramp_cap)
 }
 
 /// Options for `content`, a server config of the set whose shared content is `shared`, which was
@@ -269,14 +269,14 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
 #[cfg(test)]
 pub(crate) fn options_of(
     shared: &mork_core::content::SharedContent,
-    content: ServerConfig,
+    content: &ServerConfig,
     ramp_cap: u8,
 ) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
 
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
-        content,
+        content: *content,
         blocks: shared.table(),
         worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),

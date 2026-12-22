@@ -1,5 +1,4 @@
-//! The actors the sim holds: the players today, and whatever else walks the world when
-//! mobs arrive. One table of a fixed capacity, whose slot numbers are the ids clients are told
+//! The actors the sim holds, the players and the mobs, and how they rank for one client. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
 use std::iter;
@@ -406,31 +405,65 @@ struct Searched {
 }
 
 /// A slot's standing among the actors a client may be told of: nonzero while the actor is within its interest,
-/// and the higher the better. Whether the actor hunts the client's player counts first, then whether it stands in
-/// front of the player, then how near it is, and the lower slot wins a tie, so the ranks of two actors differ.
+/// and the higher the better. Whether the actor is a player near the client's counts first, then whether it hunts the
+/// client's player, then whether it stands in front of the player, then how near it is, and the lower slot wins a
+/// tie, so the ranks of two actors differ.
 type Rank = u64;
+
+/// What an actor is to the client being told, which its rank goes by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Stance {
+    /// Another client's actor.
+    Player,
+    /// It holds the client's player as its target.
+    Hunter,
+    Other,
+}
+
+/// The distances one client's ranking goes by, each in metres.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach {
+    /// How far across the interest reaches, along each of x and z.
+    pub(crate) horizontal: f32,
+    /// How far up and down the interest reaches.
+    pub(crate) vertical: f32,
+    /// A player nearer than this ranks above every other actor; 0 ranks players as any other actor.
+    pub(crate) near_player: f32,
+    /// A hunter nearer than this is among those `Interest::soon` names; 0 names none.
+    pub(crate) close_hunter: f32,
+}
 
 /// What the actors around one client are to it: each slot's rank, and the slots within its interest, best first.
 /// The table is the sim's one scratch, shared by every client's turn over the sim's capacity and ranked afresh for
 /// each, allocated with the sim, so ranking allocates nothing: a client's sender reads its ranking within its turn
 /// and keeps nothing of the scratch but the charges of its own told set. The order the sender admits by is this rank,
-/// best first, which is the priority of DESIGN's static per-seat table: hunting the player, in front of its eye,
-/// nearness, then the lower slot.
+/// best first: a near player, hunting the player, in front of its eye, nearness, then the lower slot.
 pub(crate) struct Interest {
     /// Each slot's rank, 0 for one outside the interest and for the client's own.
     ranks: Box<[Rank]>,
     /// The slots within the interest besides the client's own, by descending rank.
     order: Box<[u16]>,
     len: usize,
+    /// How many of `order`'s first are the near players and the close hunters.
+    soon: usize,
     /// Whether the client's own actor was in the table at the last ranking.
     own_present: bool,
 }
 
-/// Which of the two ways an actor matters to a player more than its nearness it has: hunting the player counts
-/// above standing in front of it, so a hunter behind is told before a bystander ahead.
+/// Which of the ways an actor matters to a player more than its nearness it has: being a player near it counts
+/// above hunting it, and hunting it above standing in front of it, so a hunter behind is told before a bystander
+/// ahead.
+const NEAR_PLAYER_TIER: u32 = 3;
 const HUNTING_TIER: u32 = 2;
 const FRONT_TIER: u32 = 1;
 const NEARNESS_BITS: u32 = 30;
+
+/// How near a squared distance is, as the rank holds it: the larger the nearer. A squared distance is never negative,
+/// so its bits grow with it. The shortened bits are what "nearer than" a limit is judged by too, strictly, so that a
+/// limit's actors are a prefix of the order and nothing is nearer than 0.
+const fn nearness(squared_m: f32) -> u32 {
+    (u32::MAX - squared_m.to_bits()) >> (u32::BITS - NEARNESS_BITS)
+}
 
 impl Interest {
     pub(crate) fn new(capacity: usize) -> Self {
@@ -438,6 +471,7 @@ impl Interest {
             ranks: vec![0; capacity].into_boxed_slice(),
             order: vec![0; capacity].into_boxed_slice(),
             len: 0,
+            soon: 0,
             own_present: false,
         }
     }
@@ -466,40 +500,46 @@ impl Interest {
         &self.order[..self.len]
     }
 
-    /// Ranks the actors for `own`, with `horizontal_m` and `vertical_m` of interest each way. `hunting` says whether
-    /// an actor holds the client's player as its target.
+    /// The near players and the close hunters, best first: the first of `order`, as their tiers are the highest and
+    /// each is ordered by distance. Their word is repeated between their turns.
+    pub(crate) fn soon(&self) -> &[u16] {
+        &self.order[..self.soon]
+    }
+
+    /// Ranks the actors for `own` by the distances of `reach`. `stance` says what an actor is to the client's player.
     pub(crate) fn rank(
         &mut self,
         table: &ActorTable,
         own: ActorHandle,
-        horizontal_m: f32,
-        vertical_m: f32,
-        hunting: impl Fn(ActorHandle) -> bool,
+        reach: Reach,
+        stance: impl Fn(ActorHandle) -> Stance,
     ) {
         for &slot in &self.order[..self.len] {
             self.ranks[usize::from(slot)] = 0;
         }
-        self.len = 0;
+        (self.len, self.soon) = (0, 0);
         self.own_present = false;
         let Some((centre, yaw)) = table.get(own).map(|actor| (actor.state.position, actor.state.yaw)) else { return };
         self.own_present = true;
         let (sin, cos) = heading_sin_cos(yaw);
+        let near_player = nearness(reach.near_player * reach.near_player);
+        let close_hunter = nearness(reach.close_hunter * reach.close_hunter);
+        let mut soon = 0;
         for (handle, actor) in table.iter() {
             let [dx, dy, dz] = centre.to(&actor.state.position);
-            let near = dx.abs() <= horizontal_m && dz.abs() <= horizontal_m && dy.abs() <= vertical_m;
-            if handle == own || !near {
+            let within = dx.abs() <= reach.horizontal && dz.abs() <= reach.horizontal && dy.abs() <= reach.vertical;
+            if handle == own || !within {
                 continue;
             }
             let ahead = dx * sin + dz * cos > 0.0;
-            let tier = if hunting(handle) {
-                HUNTING_TIER
-            } else if ahead {
-                FRONT_TIER
-            } else {
-                0
+            let nearness = nearness(dx * dx + dy * dy + dz * dz);
+            let tier = match stance(handle) {
+                Stance::Player if nearness > near_player => NEAR_PLAYER_TIER,
+                Stance::Hunter => HUNTING_TIER,
+                _ if ahead => FRONT_TIER,
+                _ => 0,
             };
-            // A squared distance is never negative, so its bits grow with it; the nearer is the larger.
-            let nearness = (u32::MAX - (dx * dx + dy * dy + dz * dz).to_bits()) >> (u32::BITS - NEARNESS_BITS);
+            soon += usize::from(tier == NEAR_PLAYER_TIER || (tier == HUNTING_TIER && nearness > close_hunter));
             let standing = u64::from(tier << NEARNESS_BITS | nearness);
             self.ranks[usize::from(handle.id)] = (standing << u16::BITS | u64::from(u16::MAX - handle.id)) + 1;
             self.order[self.len] = handle.id;
@@ -507,6 +547,7 @@ impl Interest {
         }
         let ranks = &self.ranks;
         self.order[..self.len].sort_unstable_by_key(|&slot| std::cmp::Reverse(ranks[usize::from(slot)]));
+        self.soon = soon;
     }
 }
 
@@ -654,8 +695,13 @@ mod tests {
     /// The ranks of `table` for `own`, with nobody hunting it.
     fn ranked(table: &ActorTable, own: ActorHandle, horizontal_m: f32) -> Interest {
         let mut interest = Interest::new(table.capacity());
-        interest.rank(table, own, horizontal_m, 5.0, |_| false);
+        interest.rank(table, own, reach(horizontal_m), |_| Stance::Other);
         interest
+    }
+
+    /// An interest of `horizontal_m` across and 5 m up and down, with players ranked as any other actor.
+    fn reach(horizontal_m: f32) -> Reach {
+        Reach { horizontal: horizontal_m, vertical: 5.0, near_player: 0.0, close_hunter: 0.0 }
     }
 
     /// A player `x` m along from the origin, `z` m to its side, which looks along x.
@@ -704,8 +750,156 @@ mod tests {
         let ahead = table.spawn(looking_along_x(6.0, 0.0)).expect("room");
         let hunter = table.spawn(looking_along_x(-8.0, 0.0)).expect("room");
         let mut interest = Interest::new(table.capacity());
-        interest.rank(&table, own, 20.0, 5.0, |handle| handle == hunter);
+        interest.rank(&table, own, reach(20.0), |handle| if handle == hunter { Stance::Hunter } else { Stance::Other });
         assert_eq!(interest.order(), [hunter.id, ahead.id, behind.id]);
+    }
+
+    /// The order of `table` for `own`, the actors of `players` players and those of `hunters` hunting.
+    fn order_of(
+        table: &ActorTable,
+        own: ActorHandle,
+        near_player_m: f32,
+        players: &[ActorHandle],
+        hunters: &[ActorHandle],
+    ) -> Vec<u16> {
+        let mut interest = Interest::new(table.capacity());
+        interest.rank(table, own, Reach { near_player: near_player_m, ..reach(128.0) }, |handle| {
+            if players.contains(&handle) {
+                Stance::Player
+            } else if hunters.contains(&handle) {
+                Stance::Hunter
+            } else {
+                Stance::Other
+            }
+        });
+        interest.order().to_vec()
+    }
+
+    /// The actors `soon` names for `own` with near players within 32 m and close hunters within 6 m.
+    fn soon_of(table: &ActorTable, own: ActorHandle, reach: Reach, stances: &[Stance]) -> (Vec<u16>, Vec<u16>) {
+        let mut interest = Interest::new(table.capacity());
+        interest.rank(table, own, reach, |handle| stances[usize::from(handle.id)]);
+        (interest.soon().to_vec(), interest.order().to_vec())
+    }
+
+    #[test]
+    fn soon_is_the_near_players_and_the_close_hunters_and_nothing_else() {
+        let reach = Reach { near_player: 32.0, close_hunter: 6.0, ..reach(128.0) };
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let (mut named, mut past) = (0, 0);
+        for _ in 0..200 {
+            let mut table = table_of(40);
+            let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+            let mut stances = vec![Stance::Other; 40];
+            let mut others = Vec::new();
+            for _ in 0..30 {
+                // Half metres, so that some stand exactly at a limit, on both sides of each, and some out of the
+                // interest's height.
+                let stance = [Stance::Player, Stance::Hunter, Stance::Other][usize::try_from(next(3)).expect("small")];
+                let span = if stance == Stance::Player { 80 } else { 20 };
+                #[allow(clippy::cast_precision_loss)]
+                let at = |steps: u64| steps as f32 * 0.5;
+                let mut actor = looking_along_x(at(next(span)), at(next(4)));
+                actor.state.position.offset[1] = at(next(14));
+                let handle = table.spawn(actor).expect("room");
+                stances[usize::from(handle.id)] = stance;
+                let [x, z] = [actor.state.position.offset[0], actor.state.position.offset[2]];
+                let y = actor.state.position.offset[1];
+                others.push((handle.id, stance, x * x + y * y + z * z, y <= 5.0));
+            }
+            let (soon, order) = soon_of(&table, own, reach, &stances);
+            let mut expected: Vec<u16> = others
+                .iter()
+                .filter(|&&(_, stance, squared, within)| {
+                    within
+                        && (stance == Stance::Player && squared < 32.0 * 32.0
+                            || stance == Stance::Hunter && squared < 6.0 * 6.0)
+                })
+                .map(|&(id, ..)| id)
+                .collect();
+            assert_eq!(soon, order[..soon.len()], "the first of the order");
+            named += soon.len();
+            past += order.len() - soon.len();
+            let mut got = soon;
+            got.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(got, expected);
+        }
+        assert!(named > 100 && past > 100, "both sides of the limits: {named} named, {past} not");
+    }
+
+    #[test]
+    fn another_player_s_hunter_a_bystander_and_a_far_hunter_are_not_soon_and_no_distance_names_nobody() {
+        let mut table = table_of(8);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let close = table.spawn(looking_along_x(2.0, 0.0)).expect("room");
+        // Another's hunter is to this client what a bystander is.
+        let others_hunter = table.spawn(looking_along_x(1.0, 0.0)).expect("room");
+        let far = table.spawn(looking_along_x(6.0, 0.0)).expect("room");
+        let player = table.spawn(looking_along_x(10.0, 0.0)).expect("room");
+        let mut stances = vec![Stance::Other; 8];
+        stances[usize::from(close.id)] = Stance::Hunter;
+        stances[usize::from(far.id)] = Stance::Hunter;
+        stances[usize::from(player.id)] = Stance::Player;
+        let ranked = |near_player, close_hunter| {
+            soon_of(&table, own, Reach { near_player, close_hunter, ..reach(128.0) }, &stances)
+        };
+        let (soon, order) = ranked(32.0, 6.0);
+        assert_eq!(soon, [player.id, close.id]);
+        assert!(order.contains(&others_hunter.id));
+        assert_eq!(ranked(0.0, 6.0).0, [close.id], "no near player");
+        assert_eq!(ranked(32.0, 0.0).0, [player.id], "no close hunter");
+        let (soon, as_today) = ranked(0.0, 0.0);
+        assert_eq!(soon, Vec::<u16>::new());
+        assert_eq!(as_today, [close.id, far.id, others_hunter.id, player.id], "the order is as it was");
+    }
+
+    #[test]
+    fn a_client_whose_actor_is_gone_is_left_nothing_of_the_one_ranked_before_it() {
+        let mut table = table_of(3);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let gone = table.spawn(looking_along_x(1.0, 0.0)).expect("room");
+        table.spawn(looking_along_x(2.0, 0.0)).expect("room");
+        assert!(table.despawn(gone));
+        let mut interest = Interest::new(3);
+        let reach = Reach { near_player: 32.0, close_hunter: 6.0, ..reach(128.0) };
+        interest.rank(&table, own, reach, |_| Stance::Player);
+        assert_eq!(interest.soon().len(), 1);
+        interest.rank(&table, gone, reach, |_| Stance::Player);
+        assert_eq!((interest.soon(), interest.order()), ([].as_slice(), [].as_slice()));
+    }
+
+    #[test]
+    fn a_near_player_ranks_above_a_nearer_hunter_and_one_beyond_the_distance_as_any_actor() {
+        let mut table = table_of(4);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let hunter = table.spawn(looking_along_x(1.0, 0.0)).expect("room");
+        let near = table.spawn(looking_along_x(31.5, 0.0)).expect("room");
+        let far = table.spawn(looking_along_x(32.0, 0.0)).expect("room");
+        let players = [near, far];
+        assert_eq!(order_of(&table, own, 32.0, &players, &[hunter]), [near.id, hunter.id, far.id]);
+        // As today: a player hunts nobody, so every hunter is above it.
+        assert_eq!(order_of(&table, own, 0.0, &players, &[hunter]), [hunter.id, near.id, far.id]);
+    }
+
+    #[test]
+    fn with_more_near_players_than_places_the_nearest_have_them() {
+        let mut table = table_of(8);
+        let own = table.spawn(looking_along_x(0.0, 0.0)).expect("room");
+        let hunter = table.spawn(looking_along_x(1.0, 0.0)).expect("room");
+        // Spawned farthest first, so that the slots run against the distances.
+        let players: Vec<_> =
+            [20.0, 15.0, 10.0, 5.0].map(|x| table.spawn(looking_along_x(x, 0.0)).expect("room")).to_vec();
+        let nearest_first: Vec<u16> = players.iter().rev().map(|player| player.id).collect();
+        let order = order_of(&table, own, 32.0, &players, &[hunter]);
+        assert_eq!(order[..4], nearest_first[..]);
+        assert_eq!(order[4], hunter.id);
     }
 
     #[test]
@@ -714,10 +908,10 @@ mod tests {
         let own = table.spawn(walker(0.0)).expect("room");
         let near = table.spawn(walker(1.0)).expect("room");
         let mut interest = Interest::new(table.capacity());
-        interest.rank(&table, own, 5.0, 5.0, |_| false);
+        interest.rank(&table, own, reach(5.0), |_| Stance::Other);
         assert!(interest.of(near.id) > 0);
         assert!(table.despawn(near));
-        interest.rank(&table, own, 5.0, 5.0, |_| false);
+        interest.rank(&table, own, reach(5.0), |_| Stance::Other);
         assert_eq!((interest.of(near.id), interest.order().len()), (0, 0));
     }
 

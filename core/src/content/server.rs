@@ -161,6 +161,15 @@ pub struct ServerToldContent {
     pub losses_covered: u32,
     /// The trace's delay and reordering bound, in milliseconds.
     pub delay_ms: u32,
+    /// Another player nearer than this to the client's player ranks above every zombie (`Interest::rank`), in
+    /// metres; no farther than the interest reaches across. 0 ranks players as any other actor.
+    pub near_player_m: u32,
+    /// A mob that hunts the client's player nearer than this has its word repeated in turns of `close_turn_ticks`
+    /// while it is not told every tick, in metres; no farther than the interest reaches across. 0 repeats none.
+    pub close_hunter_m: u32,
+    /// How old, in ticks, the last word of such a mob or of a near player may be before what the tick has left over
+    /// repeats it; 1 to the floor interval.
+    pub close_turn_ticks: u32,
 }
 
 impl ServerToldContent {
@@ -767,6 +776,10 @@ impl Content for ServerContent {
         world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
         let told = world.told.budget(self.tick_hz, capacity.actors).map_err(|fault| format!("world.told: {fault}"))?;
         between("capacity.outbox", capacity.outbox, min_outbox(&told), MAX_QUEUE_DEPTH)?;
+        between("world.told.near_player_m", world.told.near_player_m, 0, world.interest.horizontal_m)?;
+        between("world.told.close_hunter_m", world.told.close_hunter_m, 0, world.interest.horizontal_m)?;
+        let turn = world.told.close_turn_ticks;
+        between("world.told.close_turn_ticks", turn, 1, told::floor_interval(self.tick_hz))?;
         let mob_room = usize::try_from(capacity.actors - capacity.players).expect("actors >= players");
         between("world.mobs", world.mobs.len(), 0, mob_room).map_err(|why| format!("{why}, the mobs' room"))?;
         for (key, spawn) in &world.mobs {
@@ -810,7 +823,7 @@ mod tests {
         )
     }
 
-    const TOLD: &str = r#"{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": 2, "delay_ms": 100}"#;
+    const TOLD: &str = r#"{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": 2, "delay_ms": 100, "near_player_m": 32, "close_hunter_m": 6, "close_turn_ticks": 3}"#;
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
@@ -1030,7 +1043,7 @@ mod tests {
     fn the_told_wire_admits_the_tick_rates_its_expiry_fits_and_refuses_the_rest_naming_the_bound() {
         let told = |tick_hz: u32, losses_covered: u32, delay_ms: u32| {
             let told = format!(
-                r#"{{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": {losses_covered}, "delay_ms": {delay_ms}}}"#
+                r#"{{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": {losses_covered}, "delay_ms": {delay_ms}, "near_player_m": 32, "close_hunter_m": 6, "close_turn_ticks": 3}}"#
             );
             server(tick_hz, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
@@ -1059,6 +1072,32 @@ mod tests {
         assert!(refused.contains("world.told") && refused.contains("30 others"), "{refused}");
         let refused = told(16, 600).expect_err("the every-tick records alone are 728 bytes");
         assert!(refused.contains("world.told") && refused.contains("728"), "{refused}");
+    }
+
+    #[test]
+    fn the_told_wire_s_near_player_distance_reaches_no_farther_than_the_interest() {
+        let told = |near_player_m: u32| {
+            let told = TOLD.replace(r#""near_player_m": 32"#, &format!(r#""near_player_m": {near_player_m}"#));
+            server(30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
+        };
+        assert!(told(0).is_ok() && told(64).is_ok(), "off, and as far as the interest of 64 m across");
+        let refused = told(65).expect_err("past the interest");
+        assert!(refused.contains("world.told.near_player_m"), "{refused}");
+    }
+
+    #[test]
+    fn the_shorter_turn_s_distance_and_length_are_bounded() {
+        let load = |from: &str, to: &str| server(30, 5000, &world(1, 1, 1, 1).replace(TOLD, &TOLD.replace(from, to)));
+        let distance = |m: u32| load(r#""close_hunter_m": 6"#, &format!(r#""close_hunter_m": {m}"#));
+        assert!(distance(0).is_ok() && distance(64).is_ok(), "off, and as far as the interest of 64 m across");
+        let refused = distance(65).expect_err("past the interest");
+        assert!(refused.contains("world.told.close_hunter_m"), "{refused}");
+        let turn = |ticks: u32| load(r#""close_turn_ticks": 3"#, &format!(r#""close_turn_ticks": {ticks}"#));
+        assert!(turn(1).is_ok() && turn(15).is_ok(), "every tick, and the floor interval at 30 Hz");
+        for ticks in [0, 16] {
+            let refused = turn(ticks).expect_err("no turn, or one past the floor's");
+            assert!(refused.contains("world.told.close_turn_ticks"), "{refused}");
+        }
     }
 
     #[test]

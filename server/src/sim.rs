@@ -46,7 +46,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::ServerOptions;
 use crate::actors::{
-    Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, rejoin_state, spawn_mob_state, spawn_state,
+    Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, Reach, Stance, rejoin_state, spawn_mob_state, spawn_state,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -216,6 +216,8 @@ struct Follows {
     told: Budget,
     /// How long a departure is repeated.
     expiry_ticks: u8,
+    /// How old a soon actor's last word is when it is repeated.
+    close_turn_ticks: u32,
     chunks: usize,
     columns: usize,
     /// The answer slots of the client's lane.
@@ -230,6 +232,7 @@ impl Follows {
             actors: content.capacity.actors as usize,
             told: content.told_budget(),
             expiry_ticks: content.expiry_ticks(),
+            close_turn_ticks: content.world.told.close_turn_ticks,
             chunks: content.world.max_subscriptions() as usize,
             columns: content.world.max_column_subscriptions() as usize,
             answers: content.capacity.answers_in_flight as usize,
@@ -245,7 +248,7 @@ impl Client {
             actor: None,
             character: None,
             pilot: Pilot::new(input_room),
-            sender: Sender::new(most.told, most.expiry_ticks, most.actors),
+            sender: Sender::new(most.told, most.expiry_ticks, most.close_turn_ticks, most.actors),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -1888,13 +1891,21 @@ impl Sim {
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
             let (mobs, hunted) = (&self.mobs, own);
-            self.interest.rank(
-                &self.actors,
-                own,
-                metres(world.interest.horizontal_m),
-                metres(world.interest.vertical_m),
-                |handle| mobs.get(handle).and_then(|mob| mob.target).is_some_and(|target| target.handle == hunted),
-            );
+            let reach = Reach {
+                horizontal: metres(world.interest.horizontal_m),
+                vertical: metres(world.interest.vertical_m),
+                near_player: metres(world.told.near_player_m),
+                close_hunter: metres(world.told.close_hunter_m),
+            };
+            self.interest.rank(&self.actors, own, reach, |handle| {
+                if !mobs.is_mob(handle.id) {
+                    Stance::Player
+                } else if mobs.get(handle).and_then(|mob| mob.target).is_some_and(|target| target.handle == hunted) {
+                    Stance::Hunter
+                } else {
+                    Stance::Other
+                }
+            });
             let plan = client.sender.plan(tick, &self.actors, &self.interest, own, &mut self.outbox);
             let acknowledged = client.pilot.acknowledgement();
             let own_state = self.actors.get(own).map(|actor| actor.state).unwrap_or_default();
@@ -1930,6 +1941,7 @@ impl Sim {
                 untold: plan.untold,
                 exhausted: plan.exhausted,
                 shed: plan.shed,
+                repeated: plan.repeated,
             });
         }
         let per_tick = shared.options.content.world.digests_per_tick as usize;
@@ -3315,7 +3327,7 @@ mod tests {
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
             let _ = mob_spawns;
-            let options = crate::block::options_of(&shared, server.config(), ramp_cap);
+            let options = crate::block::options_of(&shared, &server.config(), ramp_cap);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
             let seed = options.content.world.terrain_seed;
             let centre = (options.content.players.spawn_x, options.content.players.spawn_z);
