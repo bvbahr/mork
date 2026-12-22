@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
+use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, MorkViewBound};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
 use mork_capi::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
@@ -33,13 +34,13 @@ use mork_capi::{
     mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest,
     mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
     mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand,
-    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
-    mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
-    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_walk,
-    mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors,
+    mork_core_decline_join_for_view_distance, mork_core_disconnect, mork_core_footprint, mork_core_forget_server,
+    mork_core_init, mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -51,8 +52,8 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MAX_PREDICTED_BUILDS,
-    MorkProfiling, MorkPumpLimits, SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MorkProfiling, MorkPumpLimits, MorkSessionTuning,
+    SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::{self, MorkContentIdentity};
@@ -62,7 +63,9 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::{Input, Listener, SessionEnd, Ticker, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::{ActorWire, ActorsHeader, ExactBody, Message};
-use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
+use mork_core::replica::{
+    LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance, MorkViewDistanceMetres,
+};
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
@@ -274,6 +277,17 @@ fn measure(
     content: &CStr,
     assets: *const c_char,
 ) -> (MorkResult, MorkFootprint, MorkDecline, String) {
+    measure_within(core, identity, content, assets, u64::MAX)
+}
+
+/// `measure` for a client whose memory budget leaves the content `allowance_bytes`.
+fn measure_within(
+    core: *mut MorkCore,
+    identity: MorkContentIdentity,
+    content: &CStr,
+    assets: *const c_char,
+    allowance_bytes: u64,
+) -> (MorkResult, MorkFootprint, MorkDecline, String) {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
     let mut decline = MorkDecline::ServerFull;
@@ -284,6 +298,7 @@ fn measure(
             identity,
             content.as_ptr(),
             assets,
+            allowance_bytes,
             &raw mut measured,
             &raw mut decline,
             why.as_mut_ptr(),
@@ -531,7 +546,7 @@ fn the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api() {
     assert_eq!(view().held_content_matches, 1, "the client holds the content the stub announces");
     assert_eq!(view().announcement.content, announcement().content);
 
-    for code in [3, 4, MorkDecline::TooManyActors as u32 + 1, u32::MAX] {
+    for code in [3, 4, MorkDecline::NoViewDistanceFits as u32 + 1, u32::MAX] {
         assert_eq!(decline(code), MorkResult::BadArgument, "no decline has code {code}");
     }
     assert_eq!(view().state, MorkConnState::AwaitingContent, "an error changes nothing");
@@ -548,6 +563,35 @@ fn the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api() {
     pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
     assert_eq!(view().decline, MorkDecline::ContentUnusable);
     assert_eq!(join(), MorkResult::BadState);
+
+    // A client whose machine holds no view distance offered declines for that, telling what bound it.
+    let for_view = || {
+        // SAFETY: a live handle.
+        unsafe { mork_core_decline_join_for_view_distance(core) }
+    };
+    assert_eq!(for_view(), MorkResult::BadState, "a join already declined is answered");
+    let _content = hold_content(core);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    // A plan asked before the server has announced itself tries no limit, so leaves no reason to decline for.
+    let short = MorkSessionLimits { allowance_bytes: 1, ..LIMITS };
+    assert_eq!(session_plan(core, Some(&tuning()), Some(&short)).err(), Some(MorkResult::BadState));
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    assert_eq!(for_view(), MorkResult::BadArgument, "no plan has found nothing");
+    assert!(session_plan(core, Some(&tuning()), Some(&LIMITS)).is_ok());
+    assert_eq!(for_view(), MorkResult::BadArgument, "a plan was found");
+    assert_eq!(session_plan(core, Some(&tuning()), Some(&short)).err(), Some(MorkResult::NoRoom));
+    assert_eq!(for_view(), MorkResult::Ok);
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    assert_eq!(view().decline, MorkDecline::NoViewDistanceFits);
+    let told = view().decline_detail.text();
+    assert!(told.contains("past the allowance of 1"), "the detail names what bound it: {told}");
+
+    // The reason found is of the server that announced itself: the next announcement leaves none.
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    assert_eq!(for_view(), MorkResult::BadArgument, "nothing is found of this announcement");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
@@ -629,11 +673,9 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
         unsafe { mork_core_content_release(core) }
     };
     let content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement())).expect("accepted"));
     server.join(core);
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
-    assert_eq!(begun, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
 
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
@@ -657,91 +699,127 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
-/// A spec whose block `session_footprint` sizes.
-const SPEC: MorkSessionSpec = MorkSessionSpec {
-    resident_chunks: 4,
-    spare_slots: 2,
-    actors: 0,
-    remote_actors: 0,
-    columns: 9,
-    mesh_pages: 64,
-    predicted_builds: 0,
-    predicted_slots: 0,
+/// What the tests' sessions are planned from: the test client's tuning, without actors.
+fn tuning() -> MorkSessionTuning {
+    let client = ClientContent::load(&content_folder()).expect("the test content loads");
+    MorkSessionTuning { actors: 0, remote_actors: 0, ..client.world.tuning() }
+}
+
+/// Limits every offer fits, of a client that draws nothing, which a server seeing 0 m still serves.
+const LIMITS: MorkSessionLimits = MorkSessionLimits {
+    allowance_bytes: u64::MAX,
+    client_bytes_per_page: 0,
+    client_bytes_per_chunk: 0,
+    gpu_mesh_pages: u32::MAX,
+    least_horizontal_m: 0,
 };
 
-fn session_footprint(
+fn session_plan(
     core: *mut MorkCore,
-    spec: Option<&MorkSessionSpec>,
-    announcement: Option<&MorkAnnouncement>,
-) -> Result<MorkFootprint, MorkResult> {
-    let mut out = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    let spec = spec.map_or(null(), std::ptr::from_ref);
-    let announcement = announcement.map_or(null(), std::ptr::from_ref);
+    tuning: Option<&MorkSessionTuning>,
+    limits: Option<&MorkSessionLimits>,
+) -> Result<MorkSessionPlan, MorkResult> {
+    let unwritten = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    let mut out = MorkSessionPlan {
+        spec: MorkSessionSpec {
+            resident_chunks: 0,
+            spare_slots: 0,
+            actors: 0,
+            remote_actors: 0,
+            columns: 0,
+            mesh_pages: 0,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        },
+        footprint: unwritten,
+        actors_bytes: SENTINEL,
+        view: MorkViewDistanceMetres::default(),
+        view_chunks: MorkViewDistance::cube(0),
+        bound: MorkViewBound::Nothing,
+    };
+    let tuning = tuning.map_or(null(), std::ptr::from_ref);
+    let limits = limits.map_or(null(), std::ptr::from_ref);
     // SAFETY: the handle is live or one the API gives an error for; the pointers are null or valid
     // for reads, and `out` for a write.
-    match unsafe { mork_core_session_footprint(core, spec, announcement, &raw mut out) } {
+    match unsafe { mork_core_session_plan(core, tuning, limits, &raw mut out) } {
         MorkResult::Ok => Ok(out),
         error => {
-            assert_eq!((out.bytes, out.alignment), (SENTINEL, SENTINEL), "an error writes nothing");
+            assert_eq!((out.footprint, out.actors_bytes), (unwritten, SENTINEL), "an error writes nothing");
             Err(error)
         }
     }
 }
 
+/// A block for the session of `tuning` planned for the server joined.
+fn planned_block(core: *mut MorkCore, tuning: &MorkSessionTuning) -> Block {
+    Block::of(&session_plan(core, Some(tuning), Some(&LIMITS)).expect("a session that fits").footprint)
+}
+
+/// Starts the session last planned in `block`.
+fn begin(core: *mut MorkCore, block: &Block) -> MorkResult {
+    // SAFETY: the handle is live, and the block valid for its size.
+    unsafe { mork_core_session_begin(core, block.0.cast(), block.1.size()) }
+}
+
 #[test]
-fn the_session_footprint_writes_on_success_only() {
+fn the_session_plan_writes_on_success_only() {
+    let server = StubServer::start();
     let process_block = Block::new();
-    let (result, core) = process_block.init();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
-    let announcement = announcement();
+    let (tuning, limits) = (tuning(), LIMITS);
+    let planned = || session_plan(core, Some(&tuning), Some(&limits));
     assert_eq!(
-        session_footprint(core, Some(&SPEC), Some(&announcement)).err(),
+        planned().err(),
         Some(MorkResult::BadState),
         "a session's world reads the palette and worldgen from content not yet held"
     );
     let _content = hold_content(core);
-    let footprint = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("the spec is accepted");
-    assert!(footprint.bytes > 0 && footprint.alignment.is_power_of_two());
-    assert_eq!(session_footprint(core, None, Some(&announcement)).err(), Some(MorkResult::BadArgument));
-    assert_eq!(session_footprint(core, Some(&SPEC), None).err(), Some(MorkResult::BadArgument));
-    assert_eq!(session_footprint(null_mut(), Some(&SPEC), Some(&announcement)).err(), Some(MorkResult::BadArgument));
-    let spec: *const MorkSessionSpec = &SPEC;
+    assert_eq!(planned().err(), Some(MorkResult::BadState), "no server has announced itself");
+    server.join(core);
+    let plan = planned().expect("a session that fits");
+    assert!(plan.footprint.bytes > 0 && plan.footprint.alignment.is_power_of_two());
+    assert_eq!(session_plan(core, None, Some(&limits)).err(), Some(MorkResult::BadArgument));
+    assert_eq!(session_plan(core, Some(&tuning), None).err(), Some(MorkResult::BadArgument));
+    assert_eq!(session_plan(null_mut(), Some(&tuning), Some(&limits)).err(), Some(MorkResult::BadArgument));
     // SAFETY: the inputs are valid, and null is allowed for the out-param.
-    let no_out = unsafe { mork_core_session_footprint(core, spec, &raw const announcement, null_mut()) };
+    let no_out = unsafe { mork_core_session_plan(core, &raw const tuning, &raw const limits, null_mut()) };
     assert_eq!(no_out, MorkResult::BadArgument);
-    for refused in [
-        MorkSessionSpec { resident_chunks: 0, ..SPEC },
-        MorkSessionSpec { spare_slots: 0, ..SPEC },
-        MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
-        MorkSessionSpec { actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
-        MorkSessionSpec { remote_actors: MAX_DRAWN_ACTORS + 1, ..SPEC },
-        MorkSessionSpec { actors: MAX_DRAWN_ACTORS, remote_actors: 1, ..SPEC },
-        MorkSessionSpec { actors: u32::MAX, remote_actors: u32::MAX, ..SPEC },
-        MorkSessionSpec { columns: 0, ..SPEC },
-        MorkSessionSpec { mesh_pages: 0, ..SPEC },
-        MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },
-        MorkSessionSpec { predicted_builds: MAX_PREDICTED_BUILDS + 1, ..SPEC },
-    ] {
-        assert_eq!(session_footprint(core, Some(&refused), Some(&announcement)).err(), Some(MorkResult::BadArgument));
-    }
-    let with_actors = MorkSessionSpec { actors: 8, ..SPEC };
+    let with_actors = MorkSessionTuning { actors: 8, ..tuning };
     assert_eq!(
-        session_footprint(core, Some(&with_actors), Some(&announcement)).err(),
+        session_plan(core, Some(&with_actors), Some(&limits)).err(),
         Some(MorkResult::BadState),
         "an actor table is sized for kinds not held"
     );
+    let block = Block::of(&plan.footprint);
+    let short = MorkSessionLimits { allowance_bytes: 1, ..limits };
+    assert_eq!(session_plan(core, Some(&tuning), Some(&short)).err(), Some(MorkResult::NoRoom));
+    assert_eq!(begin(core, &block), MorkResult::BadState, "a plan that found nothing leaves none to begin");
+
+    // A plan is of the server announced, so the next announcement leaves none, found or not.
+    assert!(planned().is_ok());
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    pump_until(core, "the connection to close", |view| view.state == MorkConnState::Closed);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_join(core) }, MorkResult::Ok);
+    pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+    assert_eq!(begin(core, &block), MorkResult::BadState, "the plan was for the last announcement");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 /// A call of the session API from where it must be an error, as `(what, result)`.
 fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 6] {
-    let spec = SPEC;
     let mut chunk = MorkChunk { version: 0, hash: 0, voxels: null() };
     // SAFETY: the handle is live or one the API gives an error for; the pointers are valid or null
     // as each call allows.
     unsafe {
         [
-            ("begin", mork_core_session_begin(core, block.cast(), len, &raw const spec)),
+            ("begin", mork_core_session_begin(core, block.cast(), len)),
             ("end", mork_core_session_end(core)),
             ("want", mork_core_want_chunk(core, 0, 0, 0)),
             ("unwant", mork_core_unwant_chunk(core, 0, 0, 0)),
@@ -753,12 +831,11 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
 
 #[test]
 fn the_session_calls_give_an_error_for_a_null_handle_another_thread_and_the_wrong_state() {
-    let announcement = announcement();
     let process_block = Block::new();
     let (result, core) = process_block.init();
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let session = Block::of(&MorkFootprint { bytes: 64, alignment: 64 });
     let (block, len) = (session.0, session.1.size());
 
     for (call, result) in session_calls(null_mut(), block, len) {
@@ -786,13 +863,11 @@ fn the_session_calls_give_an_error_for_a_null_handle_another_thread_and_the_wron
 #[test]
 fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
     let view = || {
         assert_eq!(pump(core), MorkResult::Ok);
@@ -807,23 +882,26 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
         }
     };
 
-    let begin = |block: *mut u8, len: usize, spec: &MorkSessionSpec| {
-        // SAFETY: the handle is live; the block is valid for `len` bytes or null; the pointers are references.
-        unsafe { mork_core_session_begin(core, block.cast(), len, spec) }
+    let begin_in = |block: *mut u8, len: usize| {
+        // SAFETY: the handle is live; the block is valid for `len` bytes or null.
+        unsafe { mork_core_session_begin(core, block.cast(), len) }
     };
-    // A spec that cannot work is the caller's argument, not a bad block; a block that is not
-    // as large as asked is the block.
-    assert_eq!(
-        begin(session.0, session.1.size(), &MorkSessionSpec { spare_slots: 0, ..SPEC }),
-        MorkResult::BadArgument
-    );
-    assert_eq!(begin(null_mut(), 0, &SPEC), MorkResult::BadBlock);
-    assert_eq!(begin(session.0, 8, &SPEC), MorkResult::BadBlock);
+    let spare = Block::of(&MorkFootprint { bytes: 64, alignment: 64 });
+    assert_eq!(begin_in(spare.0, spare.1.size()), MorkResult::BadState, "no session is planned yet");
+    // The player's view distance until a session opens.
+    assert_eq!(view().view_distance_m, config().view_distance_m);
+    let plan = session_plan(core, Some(&tuning()), Some(&LIMITS)).expect("a session that fits");
+    let session = Block::of(&plan.footprint);
+    assert_eq!(view().view_distance_m, config().view_distance_m, "a plan alone changes nothing in use");
+    // A block that is not as large as planned is the block.
+    assert_eq!(begin_in(null_mut(), 0), MorkResult::BadBlock);
+    assert_eq!(begin_in(session.0, 8), MorkResult::BadBlock);
     assert_eq!(view().session, MorkSessionState::Absent, "a begin that failed starts nothing");
 
-    assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok);
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     assert_eq!(view().session, MorkSessionState::Open);
-    assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::BadState, "one session at a time");
+    assert_eq!((view().view_distance_m, view().view_bound), (plan.view, MorkViewBound::Server));
+    assert_eq!(begin(core, &session), MorkResult::BadState, "one session at a time");
     // SAFETY: the handle is live.
     let released = unsafe { mork_core_content_release(core) };
     assert_eq!(released, MorkResult::BadState, "a session without actors reads its world's palette from the content");
@@ -857,7 +935,8 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(want(0, 0, 1), MorkResult::BadState, "nothing is wanted while ending");
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::BadState);
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
-    assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok, "the block is reusable once Absent");
+    assert_eq!(view().view_distance_m, plan.view, "the view distance in use stays after the session");
+    assert_eq!(begin(core, &session), MorkResult::Ok, "the block is reusable once Absent");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
@@ -1009,13 +1088,11 @@ fn send_until_the_queue_stays_full(core: *mut MorkCore) -> u32 {
 #[test]
 fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_full_queue_sends_nothing() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let current = || {
         // SAFETY: the live core's view, read at once.
         unsafe { &*mork_core_view(core) }
@@ -1046,12 +1123,12 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
 
     assert_eq!(walk(0, null(), null()), (MorkResult::BadState, untouched), "no server to walk for");
     server.join(core);
+    let session = planned_block(core, &tuning());
     assert_eq!(walk(0, null(), null()), (MorkResult::BadState, untouched), "the server has not said where it is");
     frame(5);
     let skipped = MorkWalked { outcome: MorkWalkOutcome::Skipped, seq: 0, tick: 0 };
     assert_eq!(walk(0, null(), null()), (MorkResult::Ok, skipped), "no world is held yet, and nothing is spent");
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    let begun = begin(core, &session);
     assert_eq!(begun, MorkResult::Ok);
 
     let mut out = untouched;
@@ -1126,16 +1203,14 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
 #[test]
 fn many_actors_frames_in_one_pump_make_one_replay_from_the_newest() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     let current = || {
         // SAFETY: the live core's view, read at once.
         unsafe { &*mork_core_view(core) }
@@ -1191,14 +1266,13 @@ fn many_actors_frames_in_one_pump_make_one_replay_from_the_newest() {
 #[test]
 fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
+    let session = planned_block(core, &tuning());
     let current = || {
         // SAFETY: the live core's view, read at once.
         unsafe { &*mork_core_view(core) }
@@ -1211,8 +1285,7 @@ fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole
         (sent, seq)
     };
 
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     assert_eq!(send(1), (MorkResult::Ok, 1));
     assert_eq!(send(2), (MorkResult::Ok, 2));
     assert_eq!(pump(core), MorkResult::Ok);
@@ -1228,8 +1301,7 @@ fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole
     assert_eq!(pump(core), MorkResult::Ok);
     assert_eq!(current().prediction.pending, 0);
 
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     assert_eq!(send(4), (MorkResult::Ok, 4));
     assert_eq!(pump(core), MorkResult::Ok);
     let prediction = current().prediction;
@@ -1275,13 +1347,11 @@ fn light_slots(core: *mut MorkCore) -> Result<MorkLightSlots, MorkResult> {
 #[test]
 fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let taken = |through| {
         // SAFETY: the handle is live or null.
         unsafe { mork_core_light_slots_taken(core, through) }
@@ -1290,8 +1360,8 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert_eq!(light_slots(core), Err(MorkResult::BadState), "no session");
     assert_eq!(taken(0), MorkResult::BadState);
     server.join(core);
-    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     // SAFETY: the handle is live, and a null `out` is refused before it is written.
     assert_eq!(unsafe { mork_core_light_slots(core, null_mut()) }, MorkResult::BadArgument);
 
@@ -1317,7 +1387,6 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
 #[test]
 fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
     let server = StubServer::start();
-    let announcement = announcement();
     let player = Player::new();
     let one_event =
         MorkConfig { player_dir: player.dir.as_ptr(), pump: MorkPumpLimits { events: 1, ..config().pump }, ..config() };
@@ -1325,10 +1394,9 @@ fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
     let (result, core) = init(process_block.0, process_block.1.size(), &raw const one_event);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     server.join(core);
-    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
 
     let items = shared().items();
     let wielded = items.spawn_kit().items()[0];
@@ -1424,21 +1492,19 @@ fn check_light(
 #[test]
 fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0] };
     let pixels = [pixel; CHECK_PIXELS as usize + 1];
     let frame = MorkLightFrame::default();
     assert_eq!(check_light(null_mut(), Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no core");
     assert_eq!(check_light(core, Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadState), "no session");
     server.join(core);
-    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
     assert_eq!(pump(core), MorkResult::Ok);
 
     assert_eq!(check_light(core, None, pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no frame");
@@ -1477,13 +1543,11 @@ fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
 #[test]
 fn connect_leaves_the_session_to_the_client() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let connect = || {
         // SAFETY: a live handle, and a NUL-terminated address.
         unsafe { mork_core_connect(core, server.address.as_ptr()) }
@@ -1501,8 +1565,8 @@ fn connect_leaves_the_session_to_the_client() {
         }
     };
     server.join(core);
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    let session = planned_block(core, &tuning());
+    let begun = begin(core, &session);
     assert_eq!(begun, MorkResult::Ok);
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
@@ -1633,13 +1697,11 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
 #[test]
 fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
     let ahead = [0.0f32, 0.0, 1.0];
     let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], look: [7; 3] };
@@ -1673,8 +1735,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(send(null()), (MorkResult::BadState, 0), "no server to tell");
 
     server.join(core);
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    let session = planned_block(core, &tuning());
+    let begun = begin(core, &session);
     assert_eq!(begun, MorkResult::Ok);
 
     assert_eq!(aim(core, null()), (MorkResult::BadArgument, untouched), "no direction");
@@ -2443,10 +2505,26 @@ fn the_actor_levels_of_client_json_are_in_the_content_block_the_measure_sizes() 
     assert!(why.contains("world.actor_lod[1].keeps 0.5 does not fall"), "{why}");
 }
 
-/// Content this client cannot run declines the join at hand: a block past the client's budget for it, or a
-/// reference of the client's own content it lacks.
+/// Content this client cannot run declines the join at hand: a block past what the client's memory budget leaves
+/// it, or a reference of the client's own content it lacks.
 #[test]
 fn content_the_client_cannot_run_is_said_to_decline_a_join() {
+    let process_block = Block::new();
+    let (started, core) = process_block.init();
+    assert_eq!(started, MorkResult::Ok);
+    let content = content_dir();
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, whole, _, why) = measure(core, identity, &content, null());
+    assert_eq!(result, MorkResult::Ok, "{why}");
+    let (result, _, _, why) = measure_within(core, identity, &content, null(), whole.bytes as u64);
+    assert_eq!(result, MorkResult::Ok, "a block of exactly the allowance is held: {why}");
+    let short = whole.bytes as u64 - 1;
+    let (result, measured, decline, why) = measure_within(core, identity, &content, null(), short);
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::ContentUnusable));
+    assert_eq!(measured.bytes, SENTINEL, "an error writes nothing");
+    assert!(why.contains(&format!("past the {short} the client's memory budget leaves it")), "{why}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+
     let unusable = |change: &dyn Fn(&mut serde_json::Value)| {
         let scratch = Scratch::new("capi-content-unusable");
         let (content, _) = content_with(&scratch, &["skelly.bestiary", "skelly.body"], |_| String::new());
@@ -2457,9 +2535,6 @@ fn content_the_client_cannot_run_is_said_to_decline_a_join() {
         std::fs::write(&path, client.to_string()).expect("writes client.json");
         refused_with(&content, null())
     };
-    let (decline, why) = unusable(&|client| client["content_block_budget_kib"] = serde_json::json!(1));
-    assert_eq!(decline, MorkDecline::ContentUnusable);
-    assert!(why.contains("past the client's content_block_budget_kib of 1024 bytes"), "{why}");
     let (decline, why) = unusable(&|client| client["controls"]["place_block"] = serde_json::json!("mork.test:gold"));
     assert_eq!(decline, MorkDecline::ContentUnusable);
     assert!(why.ends_with("controls.place_block mork.test:gold is no block a player can place"), "{why}");
@@ -2479,11 +2554,6 @@ fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
             std::fs::copy(&path, folder.join(path.file_name().expect("a name"))).expect("the file is copied");
         }
     }
-    let client_json = folder.join("client.json");
-    let mut client: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&client_json).expect("reads client.json")).expect("JSON");
-    client["content_block_budget_kib"] = serde_json::json!(1);
-    std::fs::write(&client_json, client.to_string()).expect("writes client.json");
     // The folder by the relative name the C client passes by default; the test has its process to
     // itself (.config/nextest.toml).
     std::env::set_current_dir(scratch.path()).expect("into the scratch folder");
@@ -2501,14 +2571,14 @@ fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
     assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
     pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
     let identity = seed(core, &content).expect("the content is seeded");
-    let (result, _, decline, _) = measure(core, identity, &content, null());
+    let (result, _, decline, _) = measure_within(core, identity, &content, null(), 1024);
     assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::ContentUnusable));
     // SAFETY: a live handle.
     assert_eq!(unsafe { mork_core_decline_join(core, decline as u32) }, MorkResult::Ok);
     pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
     // SAFETY: the live core's view, read at once.
     let told = unsafe { &*mork_core_view(core) }.decline_detail.text().to_owned();
-    assert!(told.contains("past the client's content_block_budget_kib of 1024 bytes"), "{told}");
+    assert!(told.contains("past the 1024 the client's memory budget leaves it"), "{told}");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
@@ -2550,9 +2620,10 @@ fn a_server_announcing_more_actors_than_the_client_draws_is_declined_for_it() {
 /// A load with no asset folder holds the content C reads, and no kinds: a session may hold a world, not actors.
 #[test]
 fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
-    let announcement = announcement();
+    let server = StubServer::start();
     let process_block = Block::new();
-    let (result, core) = process_block.init();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     // SAFETY: the handle is live.
     assert!(unsafe { mork_core_content(core) }.is_null(), "nothing is held yet");
@@ -2562,7 +2633,7 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
     let shared = shared();
     let client = ClientContent::load(&content_folder()).expect("the test content loads");
     let references = client.resolve(shared).expect("the test client's references are the test content's");
-    assert_eq!(content.identity, announcement.content);
+    assert_eq!(content.identity, announcement().content);
     assert_eq!((content.blocks, content.worldgen), (shared.table(), shared.worldgen()));
     assert_eq!(content.habitus, shared.actors().habitus_table());
     assert_eq!(content.place_block, references.place_block);
@@ -2582,9 +2653,10 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::BadState, "no kinds are held");
-    let with_actors = MorkSessionSpec { actors: 2, ..SPEC };
-    assert_eq!(session_footprint(core, Some(&with_actors), Some(&announcement)).err(), Some(MorkResult::BadState));
-    assert!(session_footprint(core, Some(&SPEC), Some(&announcement)).is_ok(), "a world needs no kinds");
+    server.join(core);
+    let with_actors = MorkSessionTuning { actors: 2, ..tuning() };
+    assert_eq!(session_plan(core, Some(&with_actors), Some(&LIMITS)).err(), Some(MorkResult::BadState));
+    assert!(session_plan(core, Some(&tuning()), Some(&LIMITS)).is_ok(), "a world needs no kinds");
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
     // SAFETY: the handle is live.
@@ -2907,7 +2979,6 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
 fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let (content, assets) = (content_dir(), assets_dir());
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
@@ -2963,32 +3034,13 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_actor_mesh(core, 0, levels, &raw mut mesh) }, MorkResult::BadArgument);
 
-    let spec = MorkSessionSpec { actors: 2, ..SPEC };
-    let session = Block::of(&session_footprint(core, Some(&spec), Some(&announcement)).expect("accepted"));
-    let without = session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted");
-    assert!(session.1.size() > without.bytes, "the table takes room after the world");
-    // The server's actors take room by the slots it announces, up to the most the client draws, whatever the crowd.
-    let bytes_of = |spec: &MorkSessionSpec, announcement: &MorkAnnouncement| {
-        session_footprint(core, Some(spec), Some(announcement)).expect("accepted").bytes
-    };
-    let remotes = MorkSessionSpec { remote_actors: 4, ..SPEC };
-    let (few, many) = (announcement.with_actors(2), announcement.with_actors(4));
-    assert!(bytes_of(&remotes, &few) > bytes_of(&SPEC, &few), "the server's actors need a table with no crowd");
-    assert!(bytes_of(&remotes, &few) < bytes_of(&remotes, &many), "the table follows an announcement under the most");
-    assert!(bytes_of(&remotes, &many) > bytes_of(&MorkSessionSpec { remote_actors: 3, ..SPEC }, &many));
-    let crowded = MorkSessionSpec { actors: 2, ..SPEC };
-    assert!(bytes_of(&MorkSessionSpec { remote_actors: 4, ..crowded }, &many) > bytes_of(&remotes, &many));
-    assert!(bytes_of(&MorkSessionSpec { remote_actors: 4, ..crowded }, &many) > bytes_of(&crowded, &many));
-    let mut retuned = announcement;
-    retuned.content.full ^= 1;
-    for spec in [&spec, &SPEC] {
-        assert_eq!(
-            session_footprint(core, Some(spec), Some(&retuned)).err(),
-            Some(MorkResult::OtherContent),
-            "the content block lives for one content identity, with actors or without"
-        );
-    }
     server.join(core);
+    let without = session_plan(core, Some(&tuning()), Some(&LIMITS)).expect("a session that fits");
+    let crowd = MorkSessionTuning { actors: 2, ..tuning() };
+    let plan = session_plan(core, Some(&crowd), Some(&LIMITS)).expect("a session that fits");
+    assert!(plan.footprint.bytes > without.footprint.bytes, "the table takes room after the world");
+    assert!(plan.actors_bytes > 0 && without.actors_bytes == 0, "the plan says what the table takes");
+    let session = Block::of(&plan.footprint);
 
     let at = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 0.0, 4.0] };
     let stand = |count: u32, kind: u32, corner: *const MorkPosition, side: *mut f32| {
@@ -2998,10 +3050,10 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut side = 0.0_f32;
     assert_eq!(stand(1, 0, &raw const at, &raw mut side), MorkResult::BadState, "no table before the session");
     let begin = |len: usize| {
-        // SAFETY: the handle is live; the block is valid for its whole size; the pointers are references.
-        unsafe { mork_core_session_begin(core, session.0.cast(), len, &raw const spec) }
+        // SAFETY: the handle is live; the block is valid for its whole size.
+        unsafe { mork_core_session_begin(core, session.0.cast(), len) }
     };
-    assert_eq!(begin(without.bytes), MorkResult::BadBlock, "a block with no room for the table");
+    assert_eq!(begin(without.footprint.bytes), MorkResult::BadBlock, "a block with no room for the table");
     assert_eq!(begin(session.1.size()), MorkResult::Ok);
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::BadState, "a session is open on it");
@@ -3134,17 +3186,15 @@ fn prediction_counts_clear_checks_handle_and_zeroes_counts() {
     assert_eq!(unsafe { mork_core_prediction_counts_clear(null_mut()) }, MorkResult::BadArgument);
 
     let server = StubServer::start();
-    let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
 
     server.join(core);
-    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
-    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
 
     // Send an Actors frame so the predictor records at least one count (e.g. a stall/seed).
     let own = ActorWire::default();

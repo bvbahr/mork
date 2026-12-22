@@ -5,6 +5,17 @@
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';
 
+const short = { horizontal_m: 16, vertical_m: 16 };
+
+// Two offers, so that there is a choice to make, and every coarse option the base has.
 export default change(base, {
-  'client.json': { world: { view_distance: { horizontal_m: 16, vertical_m: 16 } } },
+  'client.json': {
+    world: {
+      view_distance: {
+        ...base['client.json'].world.view_distance,
+        offers: [{ horizontal_m: 8, vertical_m: 8 }, short],
+        default: short,
+      },
+    },
+  },
 });

@@ -1539,8 +1539,11 @@ mod tests {
             MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },
             MorkSessionSpec { spare_slots: 0, ..SPEC },
             MorkSessionSpec { resident_chunks: 0, ..SPEC },
+            MorkSessionSpec { resident_chunks: u32::MAX, ..SPEC },
             MorkSessionSpec { columns: 0, ..SPEC },
+            MorkSessionSpec { mesh_pages: 0, ..SPEC },
             MorkSessionSpec { mesh_pages: MAX_MESH_PAGES + 1, ..SPEC },
+            MorkSessionSpec { mesh_pages: u32::MAX, ..SPEC },
             MorkSessionSpec { predicted_builds: MAX_PREDICTED_BUILDS + 1, ..SPEC },
         ] {
             assert_eq!(footprint(&refused), None, "{refused:?}");
@@ -1827,7 +1830,7 @@ mod tests {
         let base_client = crate::content::ClientContent::load(&crate::content::tests_support::base())
             .expect("base client content loads");
         let reach = base_world.actors().habitus_table().player().reach;
-        let declared = base_client.world.session().predicted_slots;
+        let declared = base_client.world.session(&base_client.world.view_distance.default_view()).predicted_slots;
         let derived_2c = derived_predicted_slots(reach);
         println!("footprint predicted_slots: declared={declared}, derived 2*C={derived_2c} (reach={reach} m)");
         assert_eq!(derived_2c, 54, "base 5 m reach has C=27, 2*C=54");

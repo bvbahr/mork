@@ -32,5 +32,12 @@ void beam_exposure_checks(void);
 void settle_checks(void);
 /* Whether a GLSL stage keeps a discard once its conditionals are resolved (shader_discards_test.c). */
 void shader_discards_checks(void);
+/* The memory budget from the floor and the system's share, what is left of it, and the system's memory being read
+   (budget_test.c). */
+void budget_checks(void);
+/* The fog and the far plane following the view distance in use (sky_test.c). */
+void sky_checks(void);
+/* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */
+void gpu_errors_checks(void);
 
 #endif

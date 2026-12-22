@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "camera.h"
 #include "mork_core.h"
 
 /* The display's gamma: colours are given in sRGB and lit in linear terms, which a colour raised to it
@@ -31,7 +32,7 @@ typedef struct LightCurve {
 /* The fog as `fade` below takes it: where it starts and where it hides everything, in metres from
    the eye, and the last share of its depth over which its haze turns to the sky's own colour where
    sky light reaches; the fourth is free. view.rs validates both divisors `fade` takes from it: the
-   depth, and the share. */
+   depth, by the start's share of the view distance, and the share. */
 typedef struct Fog {
     float fog[4];
 } Fog;
@@ -77,8 +78,9 @@ SkyUniforms sky_uniforms(const MorkSky *sky, uint32_t max_light);
 /* The light curve of `view`, with `own` in the slot a pass keeps for itself. */
 LightCurve light_curve(const MorkViewSettings *view, float own);
 
-/* The fog of `view`. */
-Fog fog_of(const MorkViewSettings *view);
+/* Ends what `camera` sees at `seen_m`, the view distance in use on the ground, where the fog of `view` hides
+   everything, so that nothing past it is drawn: returns that fog. */
+Fog see_to(const MorkViewSettings *view, uint32_t seen_m, Camera *camera);
 
 /* `colour`, sRGB, in linear terms. */
 float linear(float colour);

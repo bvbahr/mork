@@ -65,6 +65,9 @@ typedef struct TerrainCull {
    stderr, when there is no memory for it. */
 bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks);
 void terrain_cull_shutdown(TerrainCull *cull);
+/* What terrain_cull_init holds for each page, and for each chunk held. */
+uint32_t terrain_cull_page_bytes(void);
+uint32_t terrain_cull_chunk_bytes(void);
 
 /* Copies the headers of the pages `terrain` says changed and its live pages by sector. False,
    after saying why on stderr and copying nothing, when its counts are past what the copy was made

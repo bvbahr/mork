@@ -50,8 +50,8 @@ int main(int argc, char **argv)
         return 1;
     }
     /* It draws nothing, so it loads no actor kinds and its session holds no actors. */
-    settings.session.actors = 0;
-    settings.session.remote_actors = 0;
+    settings.tuning.actors = 0;
+    settings.tuning.remote_actors = 0;
     Host host;
     /* Nobody watches it: stderr has said why. */
     HostFailure failure;
@@ -67,7 +67,7 @@ int main(int argc, char **argv)
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     HeadlessHold hold = { .host = &host, .options = &options };
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, options.settle,
-               hold_content, &hold);
+               hold_content, &hold, nullptr);
     /* A player given a walk holds its pitch from the start, and its keys from once the server steps
        it and it stands (walk_script). A player given builds makes them from where it stands, looking
        down at the ground ahead unless given a pitch, which a builder aims along. */

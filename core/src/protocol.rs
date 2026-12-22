@@ -111,8 +111,8 @@ const PROTOCOL_SOURCES: [&[u8]; 15] = [
 pub const ALPN: &[u8] = b"mork/handshake3";
 
 /// An announcement on the wire: the build id, the protocol digest, the worldgen version, the
-/// content's two identities and the server's actor slots.
-const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 8 + 4 + 8 * 2 + 4;
+/// content's two identities, the server's actor slots and its view distance.
+const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 8 + 4 + 8 * 2 + 4 + 4 * 2;
 
 /// A shared content payload's length, before the payload: 32 bits, as the bound is past sixteen.
 const SHARED_CONTENT_LEN_BYTES: usize = 4;
@@ -339,11 +339,14 @@ pub enum Decline {
     /// The server announces more actor slots than the client draws (`world.remote_actors`), which would leave actors
     /// the server tells of undrawn.
     TooManyActors = 9,
+    /// Not even the shortest view distance the content offers fits what the server lets a client see and the client's
+    /// memory and GPU hold.
+    NoViewDistanceFits = 10,
 }
 
 impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 7] {
+    pub const fn all() -> [Self; 8] {
         [
             Self::ProtocolDigest,
             Self::WorldgenVersion,
@@ -352,6 +355,7 @@ impl Decline {
             Self::ContentUnusable,
             Self::ContentMismatch,
             Self::TooManyActors,
+            Self::NoViewDistanceFits,
         ]
     }
 
@@ -390,6 +394,7 @@ impl Decline {
             Self::ContentUnusable => "content_unusable",
             Self::ContentMismatch => "content_mismatch",
             Self::TooManyActors => "too_many_actors",
+            Self::NoViewDistanceFits => "no_view_distance_fits",
         }
     }
 
@@ -1243,7 +1248,16 @@ impl<'a> Reader<'a> {
         let worldgen_version = self.u32()?;
         let content = MorkContentIdentity { structural: self.u64()?, full: self.u64()? };
         let actors = self.u32()?;
-        let announcement = MorkAnnouncement { build_id, worldgen_version, protocol_digest, content, actors };
+        let (view_horizontal_m, view_vertical_m) = (self.u32()?, self.u32()?);
+        let announcement = MorkAnnouncement {
+            build_id,
+            worldgen_version,
+            protocol_digest,
+            content,
+            actors,
+            view_horizontal_m,
+            view_vertical_m,
+        };
         announcement.is_well_formed().then_some(announcement)
     }
 }
@@ -1255,6 +1269,8 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     out.put_u64_le(announcement.content.structural);
     out.put_u64_le(announcement.content.full);
     out.put_u32_le(announcement.actors);
+    out.put_u32_le(announcement.view_horizontal_m);
+    out.put_u32_le(announcement.view_vertical_m);
 }
 
 /// Writes a `SharedContent` message's tag and length, which `len` bytes of payload must follow on
@@ -2011,6 +2027,8 @@ mod tests {
             worldgen_version: 2,
             content: MorkContentIdentity { structural: u64::MAX, full: 5 },
             actors: 4096,
+            view_horizontal_m: 184,
+            view_vertical_m: 96,
         }
     }
 
@@ -3205,8 +3223,8 @@ mod tests {
             assert_eq!(reason.index(), at, "{reason:?}");
             assert_eq!(Decline::from_byte(reason as u8), Some(reason));
         }
-        assert_eq!(Decline::highest_code(), Decline::TooManyActors as u8);
-        assert_eq!(Decline::TooManyActors.index(), Decline::all().len() - 1);
+        assert_eq!(Decline::highest_code(), Decline::NoViewDistanceFits as u8);
+        assert_eq!(Decline::NoViewDistanceFits.index(), Decline::all().len() - 1);
     }
 
     /// A detail is a line of a log whatever a peer sends: printable text, its padding and its NUL.
@@ -3276,6 +3294,15 @@ mod tests {
             "no slots, and the most a server declares"
         );
         assert!(!decodes(|a| a.actors = highest + 1), "more slots than a server may declare");
+        // The view distance: each way within the world's height, 1024 m, and its chunks, with the ring kept
+        // around them on the ground, within the 65,536 one client may follow.
+        let seeing = |horizontal_m, vertical_m| {
+            decodes(|a| (a.view_horizontal_m, a.view_vertical_m) = (horizontal_m, vertical_m))
+        };
+        assert!(seeing(0, 0) && seeing(0, 1024), "none, and the world's height");
+        assert!(!seeing(1025, 0) && !seeing(0, 1025), "past the world's height");
+        assert!(seeing(192, 96), "51 by 51 by 25 chunks");
+        assert!(!seeing(193, 96), "53 by 53 by 25 chunks");
     }
 
     /// What a peer of any protocol must still read, so that it can be told no or say which protocol
@@ -3346,7 +3373,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 15_366_785_810_371_415_903, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 3_040_089_689_067_076_855, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

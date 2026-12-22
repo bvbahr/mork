@@ -10,6 +10,7 @@ mod support;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use mork_capi::plan::{MorkSessionLimits, MorkViewBound};
 use mork_capi::state::MorkConnState;
 use mork_capi::timings::MorkTiming;
 use mork_core::build::{Build, Look};
@@ -661,7 +662,40 @@ fn a_client_past_its_limit_is_refused_the_extra_chunks_and_stays_while_the_other
     }
     wait_for("greedy and modest seats to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
+    a_client_planned_for_a_server_that_sees_no_farther_holds_all_it_wants(&server);
     a_chunk_whose_neighbours_are_refused_is_meshed_without_them(&server);
+}
+
+/// A client whose content offers farther than the server sees plans no farther than it, and so wants no chunk it
+/// is refused.
+fn a_client_planned_for_a_server_that_sees_no_farther_holds_all_it_wants(server: &Server) {
+    const DRAWS_NOTHING: MorkSessionLimits = MorkSessionLimits {
+        allowance_bytes: u64::MAX,
+        client_bytes_per_page: 0,
+        client_bytes_per_chunk: 0,
+        gpu_mesh_pages: u32::MAX,
+        least_horizontal_m: 0,
+    };
+    use mork_core::content::{ClientContent, Local as _};
+    let offered = ClientContent::load(&support::content_folder()).expect("the client content loads");
+    assert!(offered.world.view_distance.default_view().horizontal > 0, "it offers more than the server sees");
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    let plan = client.plan_session(&DRAWS_NOTHING).expect("a session that fits");
+    assert_eq!((plan.view.horizontal, plan.view.vertical, plan.bound), (0, 0, MorkViewBound::Server));
+    client.begin_planned_world(&plan);
+    client.look_from(ChunkPos::new(0, 0, 0), plan.view_chunks);
+    client.pump_until("every chunk it wants", |view| {
+        let world = &view.world;
+        world.view_distance_chunks > 0
+            && world.chunks_resident == world.chunks_wanted
+            && world.view_distance_resident == world.view_distance_chunks
+    });
+    let world = client.view().world;
+    assert_eq!(world.wants_refused, 0, "{world:?}");
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the planned client's seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 }
 
 /// A chunk whose neighbours are refused after it arrives is meshed without them.

@@ -59,7 +59,7 @@ pub use keys::*;
 pub use local::*;
 pub use player_text::*;
 pub use reach::ExtentContent;
-use reach::{KEPT_RING_METRES, chunks_in_reach, columns_lighting, reach_chunks};
+use reach::{KEPT_RING_METRES, columns_lighting, reach_chunks};
 pub use server::*;
 pub use shared::*;
 pub use start_failures::*;

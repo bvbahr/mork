@@ -28,6 +28,7 @@ const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
     [MorkDecline_ContentUnusable] = "content-unusable",
     [MorkDecline_ContentMismatch] = "content-mismatch",
     [MorkDecline_TooManyActors] = "too-many-actors",
+    [MorkDecline_NoViewDistanceFits] = "no-view-distance-fits",
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
@@ -83,6 +84,23 @@ const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS] = {
     [MorkModeAdmission_KindCannot] = "kind-cannot",
 };
 
+const char *const UI_VIEW_CAUSE_NAMES[UI_VIEW_BOUNDS] = {
+    [MorkViewBound_Server] = "server",
+    [MorkViewBound_Memory] = "memory",
+    [MorkViewBound_Gpu] = "gpu",
+};
+
+void ui_view_notice(UiViewModel *view, const Visit *visit, uint64_t now_ms, uint32_t notice_ms)
+{
+    if (visit->stage != VISIT_LISTEN || visit->plan.bound == MorkViewBound_Nothing
+        || now_ms - visit->opened_ms >= notice_ms) {
+        return;
+    }
+    view->notice = visit->plan.bound;
+    view->seen_horizontal_m = visit->plan.view.horizontal;
+    view->seen_vertical_m = visit->plan.view.vertical;
+}
+
 static bool same_devtools(const UiDevtools *a, const UiDevtools *b)
 {
     if (a->open != b->open || a->tool_count != b->tool_count) {
@@ -105,5 +123,6 @@ bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)
         && strcmp(a->reason, b->reason) == 0 && strcmp(a->key, b->key) == 0 && strcmp(a->pinned, b->pinned) == 0
         && strcmp(a->known_servers, b->known_servers) == 0 && a->start_failure == b->start_failure
         && strcmp(a->start_reason, b->start_reason) == 0 && strcmp(a->player_folder, b->player_folder) == 0
-        && a->start_result == b->start_result && same_devtools(&a->devtools, &b->devtools);
+        && a->start_result == b->start_result && same_devtools(&a->devtools, &b->devtools) && a->notice == b->notice
+        && a->seen_horizontal_m == b->seen_horizontal_m && a->seen_vertical_m == b->seen_vertical_m;
 }

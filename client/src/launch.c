@@ -261,6 +261,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
+        } else if (strcmp(argv[i], "--refuse-store") == 0) {
+            options->refuse_store = true;
         } else if (strcmp(argv[i], "--pitch") == 0) {
             if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
                 return false;
@@ -301,7 +303,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--trust-key KEY] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
-                        "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
+                        "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
                         "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--actors N] ADDRESS\n",
                 argv[0]);
@@ -367,16 +369,17 @@ bool settings_load(const Options *options, MorkSettings *settings)
         return false;
     }
     report_mark("settings-load", loading_ns);
+    report_budget(&settings->memory_budget);
     if (options->actors_given) {
         /* --actors replaces the crowd after the content's validation, which bounded it beside the most of the
            server's actors the client draws. */
-        if (!admission_table_fits(options->actors, settings->session.remote_actors)) {
+        if (!admission_table_fits(options->actors, settings->tuning.remote_actors)) {
             fprintf(stderr, "--actors %" PRIu32 " and the content's world.remote_actors %" PRIu32
                             " together pass the %" PRIu32 " actors a session draws at most\n",
-                    options->actors, settings->session.remote_actors, (uint32_t)MORK_MAX_DRAWN_ACTORS);
+                    options->actors, settings->tuning.remote_actors, (uint32_t)MORK_MAX_DRAWN_ACTORS);
             return false;
         }
-        settings->session.actors = options->actors;
+        settings->tuning.actors = options->actors;
     }
     char build_id[MORK_BUILD_ID_BYTES];
     if (mork_core_build_id(build_id, sizeof build_id) != MorkResult_Ok) {
@@ -439,9 +442,8 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .pump = settings->pump,
         .profiling = settings->profiling,
         .content_cache_entries = settings->content_cache_entries,
-        .view_distance_m = settings->visit_view_distance_m,
-        .fog_start_m = settings->view.fog_start_m,
-        .fog_end_m = settings->view.fog_end_m,
+        .view_distance_m = settings->view_distance_m,
+        .fog_start = settings->view.fog_start,
         .check_pixels = options->check_light ? settings->view.render_width * settings->view.render_height : 0,
         .check_light_exponent = settings->view.light_exponent,
         .trust_key = options->trust_key,
@@ -453,7 +455,8 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         *failure = (HostFailure){ .kind = MorkStartFailure_ConfigError, .result = sized };
         return false;
     }
-    host->block = block_alloc(footprint.bytes, footprint.alignment);
+    host->block = report_block_fits("process", footprint.bytes) ? block_alloc(footprint.bytes, footprint.alignment)
+                                                                : nullptr;
     if (host->block == nullptr) {
         fprintf(stderr, "no memory for the process block\n");
         failure->kind = MorkStartFailure_NoMemory;
@@ -531,8 +534,9 @@ bool host_hold_content(Host *host, const Options *options, const char *assets_di
     host->content_bytes = 0;
     MorkFootprint footprint = {};
     uint64_t sizing_ns = now_ns();
-    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint, decline, why,
-                                    why_bytes)
+    /* The content held before is given back above, so the budget leaves this one what it took. */
+    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, report_allowance(),
+                                    &footprint, decline, why, why_bytes)
         != MorkResult_Ok) {
         return false;
     }

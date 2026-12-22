@@ -8,4 +8,5 @@ export default {
   content_unusable: `${ids.ui}:content_unusable`,
   content_mismatch: `${ids.ui}:content_mismatch`,
   too_many_actors: `${ids.ui}:too_many_actors`,
+  no_view_distance_fits: `${ids.ui}:no_view_distance_fits`,
 };

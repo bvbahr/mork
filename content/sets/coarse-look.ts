@@ -1,13 +1,15 @@
 // The base set at noon from viewpoints that look across the terrain's coarse rings, for the owner's look at
 // where they start (`harness run coarse-look-48` / `-32`): the same viewpoints and light for every distance, only the
-// client's `coarse_beyond_m` differing between the sets (coarse-look-48.content.ts, coarse-look-32.content.ts).
+// client's coarse steps differing between the sets (coarse-look-48.content.ts, coarse-look-32.content.ts).
 import { change } from '../lib/overlay.ts';
+import { heldView } from '../lib/view_distance.ts';
 import base from './base.content.ts';
 
 export function coarseLook(coarseBeyondM: [number, number]) {
+  const { default: view } = base['client.json'].world.view_distance;
   return change(base, {
     'time.json': { day: { start_hour: 12 } },
-    'client.json': { world: { view_distance: { coarse_beyond_m: coarseBeyondM } } },
+    'client.json': { world: { view_distance: heldView(view, coarseBeyondM) } },
     'view.json': {
       camera: {
         viewpoints: [

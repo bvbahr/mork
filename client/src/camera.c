@@ -47,7 +47,6 @@ static bool place(const CameraPath *path, uint32_t from, uint32_t to, float t, C
     }
     camera->fov_y = path->view->fov_y_radians;
     camera->near = path->view->near_m;
-    camera->far = path->view->fog_end_m;
     return true;
 }
 

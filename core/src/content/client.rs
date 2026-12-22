@@ -4,8 +4,8 @@ use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_INPUT_LEAD_TICKS,
-    MAX_KIT_SLOTS, MAX_THREADS, MORK_MAX_ACTOR_KINDS, MorkHeldKey, ServerWorldContent, SharedContent, at_least,
-    between, chunks_in_reach, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
+    MAX_KIT_SLOTS, MAX_THREADS, MIN_RENDERED_VIEW_METRES, MORK_MAX_ACTOR_KINDS, MorkHeldKey, SharedContent, at_least,
+    between, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::{MorkViewDistance, MorkViewDistanceMetres};
@@ -29,9 +29,15 @@ pub const MAX_WINDOW_EDGE: u32 = 16384;
 /// it (`workers::MAX_QUEUED_TASKS`).
 pub const MAX_SLOTS: u32 = 1 << 16;
 
-/// The most a client may budget its content block, in KiB: the client's whole memory on the reference
-/// machine (D-CBCY4M2MH23FPM7A), past which no block could be lent.
-pub const MAX_CONTENT_BLOCK_BUDGET_KIB: u32 = 2 * 1024 * 1024;
+/// What the blocks a client lends the core may add up to: the larger of a floor and a share of the
+/// machine's memory (D-CBCY4M2MH23FPM7A).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkMemoryBudget {
+    pub floor_mib: u32,
+    pub system_share: f32,
+}
 
 /// The fewest entries the content cache keeps: room for the client's own content and those of a few
 /// servers.
@@ -72,48 +78,128 @@ pub struct VisitContent {
     pub centre: [i32; 3],
 }
 
-/// The view distance: how far the client sees (D-CBCY4M2MH23FPM7A), a box of whole chunks around
-/// the chunk it looks from. Everything the session holds of the world is sized from it.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+/// The most view distances content may offer: a bound of the mechanism, so that what holds them is of one size.
+pub const MAX_VIEW_OFFERS: usize = 8;
+
+/// The most coarse options content may offer, bounded as the view distances are.
+pub const MAX_COARSE_OPTIONS: usize = 4;
+
+/// Where each step of coarser terrain begins, nearest first, as shares of the view distance on the ground.
+pub type CoarseShares = [f64; COARSE_LEVELS];
+
+/// The view distances a player may have: how far the client sees (D-CBCY4M2MH23FPM7A), a box of whole chunks around
+/// the chunk it looks from, and where in it terrain is meshed coarser. Everything the session holds of the world is
+/// sized from the one in use.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ViewDistanceContent {
-    /// On the ground, in metres.
-    pub horizontal_m: u32,
-    /// Up and down, in metres.
-    pub vertical_m: u32,
-    /// The distances, in metres, past which terrain is meshed a step coarser each, nearest first:
-    /// how much of the view distance at full detail the GPU it is tuned for draws within its
-    /// budget. A distance at or past the view distance's reach leaves its step unused.
-    pub coarse_beyond_m: [u32; COARSE_LEVELS],
+    /// The view distances offered, each farther than the one before.
+    pub offers: Vec<ExtentContent>,
+    /// The offer a player who has chosen none has.
+    pub default: ExtentContent,
+    /// The coarse options offered: how much of a view distance at full detail the GPU draws within its budget is for
+    /// each player to trade. Each starts its steps farther out than the one before, so that the last is the finest,
+    /// which a session is sized for: a change between options then needs no new session.
+    pub coarse: Vec<CoarseShares>,
+    /// The option a player who has chosen none has.
+    pub default_coarse: CoarseShares,
 }
 
 impl ViewDistanceContent {
-    /// How far the view distance reaches, as the server states it: its coarse steps aside.
-    pub fn extent(self) -> ExtentContent {
-        ExtentContent { horizontal_m: self.horizontal_m, vertical_m: self.vertical_m }
+    /// The one view distance `view`, its coarse steps beginning at `coarse_beyond_m` metres.
+    pub fn held(view: ExtentContent, coarse_beyond_m: [u32; COARSE_LEVELS]) -> Self {
+        let shares = coarse_beyond_m.map(|metres| f64::from(metres) / f64::from(view.horizontal_m));
+        Self { offers: vec![view], default: view, coarse: vec![shares], default_coarse: shares }
     }
 
+    /// `view` with its coarse steps where `shares` of its distance on the ground put them, in whole metres, rounded
+    /// up.
+    pub fn at(view: ExtentContent, shares: CoarseShares) -> MorkViewDistanceMetres {
+        // A share that states metres of its view distance comes back to them though its quotient is not exact.
+        const QUOTIENT_ERROR_METRES: f64 = 1e-6;
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float cast saturates")]
+        let coarse_beyond =
+            shares.map(|share| (share * f64::from(view.horizontal_m) - QUOTIENT_ERROR_METRES).ceil() as u32);
+        MorkViewDistanceMetres { horizontal: view.horizontal_m, vertical: view.vertical_m, coarse_beyond }
+    }
+
+    /// The view distance of a player who has chosen none.
+    pub fn default_view(&self) -> MorkViewDistanceMetres {
+        Self::at(self.default, self.default_coarse)
+    }
+
+    /// The lists are few and ordered, the defaults are among them, and every share is one.
+    fn validate(&self) -> Result<(), String> {
+        between("the view distances of offers", self.offers.len(), 1, MAX_VIEW_OFFERS)?;
+        between("the options of coarse", self.coarse.len(), 1, MAX_COARSE_OPTIONS)?;
+        for (at, view) in self.offers.iter().enumerate() {
+            view.validate().map_err(|why| format!("offers[{at}].{why}"))?;
+            at_least("offers[].horizontal_m", view.horizontal_m, MIN_RENDERED_VIEW_METRES)?;
+        }
+        if let Some(at) = self
+            .offers
+            .windows(2)
+            .position(|pair| pair[1].horizontal_m <= pair[0].horizontal_m || pair[1].vertical_m < pair[0].vertical_m)
+        {
+            return Err(format!(
+                "offers[{}] does not grow: each view distance reaches farther on the ground than the one before, and no \
+                 less far up and down",
+                at + 1
+            ));
+        }
+        for (at, shares) in self.coarse.iter().enumerate() {
+            if !shares.iter().all(|share| share.is_finite() && *share >= 0.0) || !shares.is_sorted() {
+                return Err(format!(
+                    "coarse[{at}] {shares:?} is not shares of 0 or more that grow: each step coarser starts farther out"
+                ));
+            }
+        }
+        let farther_out = |before: CoarseShares, shares: CoarseShares| {
+            let steps = || before.into_iter().zip(shares);
+            steps().all(|(before, share)| share >= before) && steps().any(|(before, share)| share > before)
+        };
+        if let Some(at) = self.coarse.windows(2).position(|pair| !farther_out(pair[0], pair[1])) {
+            return Err(format!(
+                "coarse[{}] does not start farther out than the option before, so the last would not be the finest",
+                at + 1
+            ));
+        }
+        if !self.offers.contains(&self.default) {
+            let ExtentContent { horizontal_m, vertical_m } = self.default;
+            return Err(format!("default, {horizontal_m} m by {vertical_m} m, is not one of offers"));
+        }
+        if !self.coarse.contains(&self.default_coarse) {
+            return Err(format!("default_coarse {:?} is not one of coarse", self.default_coarse));
+        }
+        Ok(())
+    }
+}
+
+impl MorkViewDistanceMetres {
     /// The view distance in chunks, as the core follows it.
-    pub fn in_chunks(self) -> MorkViewDistance {
+    pub fn in_chunks(&self) -> MorkViewDistance {
         MorkViewDistance {
-            horizontal: reach_chunks(self.horizontal_m),
-            vertical: reach_chunks(self.vertical_m),
-            coarse_beyond: self.coarse_beyond_m.map(reach_chunks),
+            horizontal: reach_chunks(self.horizontal),
+            vertical: reach_chunks(self.vertical),
+            coarse_beyond: self.coarse_beyond.map(reach_chunks),
         }
     }
 
-    /// The view distance in metres, as content states it.
-    pub fn in_metres(self) -> MorkViewDistanceMetres {
-        MorkViewDistanceMetres {
-            horizontal: self.horizontal_m,
-            vertical: self.vertical_m,
-            coarse_beyond: self.coarse_beyond_m,
-        }
+    /// The chunks of the view distance and the ring kept around it, which are all a session holds: the server follows
+    /// no more for a client (`ServerWorldContent::max_subscriptions`).
+    pub fn resident_chunks(&self) -> u32 {
+        ExtentContent { horizontal_m: self.horizontal, vertical_m: self.vertical }.followed_chunks()
+    }
+
+    /// The chunk columns whose tops the client keeps, where sky light starts: every column of the
+    /// chunks it keeps and the ring around them, which the outermost are lit from.
+    pub fn columns(&self) -> u32 {
+        columns_lighting(self.horizontal.saturating_add(KEPT_RING_METRES))
     }
 
     /// Whether every chunk of the view distance lies inside the world when it is looked at from
     /// `centre`: whether its two far corners do.
-    fn in_world_from(self, centre: [i32; 3]) -> bool {
+    fn in_world_from(&self, centre: [i32; 3]) -> bool {
         let chunks = self.in_chunks();
         let reach = [chunks.horizontal, chunks.vertical, chunks.horizontal];
         let corner = |sign: i64| {
@@ -149,6 +235,53 @@ pub struct ActorPoseRate {
     pub far_from_m: u32,
     /// How many pumps pass between a far actor's poses, from 1 (posed every pump) to `MAX_ACTOR_POSE_EVERY`.
     pub every: u32,
+}
+
+/// The view distances and coarse steps of content, in a size of their own, for a holder that plans sessions from them
+/// without allocating.
+#[derive(Clone, Copy, Debug)]
+pub struct HeldViews {
+    offers: [ExtentContent; MAX_VIEW_OFFERS],
+    count: usize,
+    /// The view distance and coarse option of the player, content's defaults.
+    pub player: ExtentContent,
+    pub player_coarse: CoarseShares,
+    /// The option a session is sized for, so that every other fits its block.
+    pub finest_coarse: CoarseShares,
+}
+
+impl HeldViews {
+    /// What `content`, which has passed the load, offers.
+    pub fn of(content: &ViewDistanceContent) -> Self {
+        let mut offers = [content.default; MAX_VIEW_OFFERS];
+        offers[..content.offers.len()].copy_from_slice(&content.offers);
+        let finest_coarse = *content.coarse.last().expect("validated as at least one");
+        Self {
+            offers,
+            count: content.offers.len(),
+            player: content.default,
+            player_coarse: content.default_coarse,
+            finest_coarse,
+        }
+    }
+
+    /// The view distances offered, nearest first.
+    pub fn offers(&self) -> &[ExtentContent] {
+        &self.offers[..self.count]
+    }
+}
+
+/// What the client lends a session apart from the view distance.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkSessionTuning {
+    /// `ClientWorldContent`'s fields of the same names.
+    pub spare_slots: u32,
+    pub actors: u32,
+    pub remote_actors: u32,
+    pub predicted_builds: u32,
+    pub predicted_slots: u32,
+    pub mesh_pages_per_column: [u32; crate::replica::MORK_MESH_LEVELS],
 }
 
 /// What the client holds of the world: its session block is sized from these and the server's
@@ -198,45 +331,66 @@ pub struct ClientWorldContent {
 }
 
 impl ClientWorldContent {
-    /// The chunks of the view distance and the ring kept around it, which are all the session
-    /// holds: the server follows no more for a client (`ServerWorldContent::max_subscriptions`).
-    pub fn resident_chunks(&self) -> u32 {
-        chunks_in_reach(self.view_distance.horizontal_m + KEPT_RING_METRES, self.view_distance.vertical_m)
-    }
-
-    /// The chunk columns whose tops the client keeps, where sky light starts: every column of the
-    /// chunks it keeps and the ring around them, which the outermost are lit from.
-    pub fn columns(&self) -> u32 {
-        columns_lighting(self.view_distance.horizontal_m + KEPT_RING_METRES)
-    }
-
-    /// The pages the meshes of the chunks kept fill: each column's at the level its distance on
-    /// the ground gives it, as none of its chunks is meshed finer than that, give or take the
-    /// chunk a level is kept past its border.
-    pub fn mesh_pages(&self) -> u32 {
-        let chunks = self.view_distance.in_chunks();
-        let kept = chunks.horizontal + reach_chunks(KEPT_RING_METRES);
-        let outer_edges = chunks.coarse_beyond.map(|edge| edge.saturating_add(1)).into_iter().chain([kept]);
-        let (mut nearer, mut pages) = (0_u64, 0_u64);
-        for (edge, per_column) in outer_edges.zip(self.mesh_pages_per_column) {
-            let across = 2 * u64::from(edge.min(kept)) + 1;
-            let columns = (across * across).max(nearer);
-            pages += (columns - nearer) * u64::from(per_column);
-            nearer = columns;
+    /// What the client lends a session whatever the view distance.
+    pub fn tuning(&self) -> MorkSessionTuning {
+        MorkSessionTuning {
+            spare_slots: self.spare_slots,
+            actors: self.actors,
+            remote_actors: self.remote_actors,
+            predicted_builds: self.predicted_builds,
+            predicted_slots: self.predicted_slots,
+            mesh_pages_per_column: self.mesh_pages_per_column,
         }
-        u32::try_from(pages).unwrap_or(u32::MAX)
     }
 
-    /// Fails with the reason when a server of `server`'s world would refuse the client some of the chunks or
-    /// columns it keeps: the two are local files of one set, which a set must not ship apart.
-    pub fn validate_against_server(&self, server: &ServerWorldContent) -> Result<(), String> {
-        let (chunks, columns) = (server.max_subscriptions(), server.max_column_subscriptions());
-        if self.resident_chunks() > chunks || self.columns() > columns {
+    /// What the client asks of a session of `view`.
+    pub fn session(&self, view: &MorkViewDistanceMetres) -> MorkSessionSpec {
+        self.tuning().session(view)
+    }
+
+    /// Every offered view distance, at the finest coarse option, is one a session can hold, so that a plan which
+    /// only ever shortens one stays within the core's bounds, and none is left out without a word.
+    fn validate_offers(&self, centre: [i32; 3]) -> Result<(), String> {
+        let views = &self.view_distance;
+        views.validate().map_err(|why| format!("world.view_distance.{why}"))?;
+        for pages in self.mesh_pages_per_column {
+            within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
+        }
+        if !self.mesh_pages_per_column.is_sorted_by(|finer, coarser| finer >= coarser) {
             return Err(format!(
-                "a client that keeps {} chunks and {} columns would be refused some of them by a server that lets it \
-                 follow {chunks} and {columns}",
-                self.resident_chunks(),
-                self.columns(),
+                "world.mesh_pages_per_column {:?} grows: a coarser level meshes the same column from fewer voxels",
+                self.mesh_pages_per_column
+            ));
+        }
+        for (&offer, at) in views.offers.iter().zip(0..) {
+            let finest = *views.coarse.last().expect("validated as at least one");
+            let view = ViewDistanceContent::at(offer, finest);
+            self.validate_view(&view, centre).map_err(|why| format!("world.view_distance.offers[{at}]: {why}"))?;
+        }
+        Ok(())
+    }
+
+    /// A session of `view` stays within the core's bounds and, looked at from `centre`, inside the world.
+    fn validate_view(&self, view: &MorkViewDistanceMetres, centre: [i32; 3]) -> Result<(), String> {
+        let resident = view.resident_chunks();
+        within(
+            "the view distance's chunks and the ring kept around them",
+            resident,
+            MAX_SLOTS - CONE_SLOT_RESERVE - 1,
+        )?;
+        within("world.spare_slots", self.spare_slots, MAX_SLOTS - CONE_SLOT_RESERVE - resident)?;
+        between(
+            "world.predicted_slots",
+            self.predicted_slots,
+            0,
+            MAX_SLOTS - CONE_SLOT_RESERVE - resident - self.spare_slots,
+        )?;
+        within("the columns the view distance is lit from", view.columns(), MAX_SLOTS)?;
+        within("the view distance's mesh pages", self.tuning().mesh_pages(view), MAX_MESH_PAGES)?;
+        if !view.in_world_from(centre) {
+            return Err(format!(
+                "the view distance of {} m by {} m around visit.centre {centre:?} reaches out of the world",
+                view.horizontal, view.vertical
             ));
         }
         Ok(())
@@ -291,20 +445,39 @@ impl ClientWorldContent {
         }
         Ok(())
     }
+}
 
-    /// What the client asks of a session: all of it follows from the view distance, so none of it
-    /// can be stated beside the view distance and disagree with it.
-    pub fn session(&self) -> MorkSessionSpec {
+impl MorkSessionTuning {
+    /// What the client asks of a session of `view`: all it holds of the world follows from the view distance, so none
+    /// of that can be stated beside the view distance and disagree with it.
+    pub fn session(&self, view: &MorkViewDistanceMetres) -> MorkSessionSpec {
         MorkSessionSpec {
-            resident_chunks: self.resident_chunks(),
+            resident_chunks: view.resident_chunks(),
             spare_slots: self.spare_slots,
             actors: self.actors,
             remote_actors: self.remote_actors,
-            columns: self.columns(),
-            mesh_pages: self.mesh_pages(),
+            columns: view.columns(),
+            mesh_pages: self.mesh_pages(view),
             predicted_builds: self.predicted_builds,
             predicted_slots: self.predicted_slots,
         }
+    }
+
+    /// The pages the meshes of the chunks kept of `view` fill: each column's at the level its distance on
+    /// the ground gives it, as none of its chunks is meshed finer than that, give or take the
+    /// chunk a level is kept past its border.
+    pub fn mesh_pages(&self, view: &MorkViewDistanceMetres) -> u32 {
+        let chunks = view.in_chunks();
+        let kept = chunks.horizontal + reach_chunks(KEPT_RING_METRES);
+        let outer_edges = chunks.coarse_beyond.map(|edge| edge.saturating_add(1)).into_iter().chain([kept]);
+        let (mut nearer, mut pages) = (0_u64, 0_u64);
+        for (edge, per_column) in outer_edges.zip(self.mesh_pages_per_column) {
+            let across = 2 * u64::from(edge.min(kept)) + 1;
+            let columns = (across * across).max(nearer);
+            pages += (columns - nearer) * u64::from(per_column);
+            nearer = columns;
+        }
+        u32::try_from(pages).unwrap_or(u32::MAX)
     }
 }
 
@@ -777,10 +950,7 @@ pub struct ClientContent {
     pub profiling: MorkProfiling,
     pub debug_text: DebugTextContent,
     pub devtools: DevtoolsContent,
-    /// The most the content block may take, in KiB: content whose block is larger is content this
-    /// client cannot run. A server's content may name more and larger kinds than the client's own,
-    /// so it leaves room past the block of the client's own content.
-    pub content_block_budget_kib: u32,
+    pub memory_budget: MorkMemoryBudget,
     /// The most entries the content cache keeps, of every owner together (`content::cache`): the
     /// least recently loaded go first.
     pub content_cache_entries: u32,
@@ -793,7 +963,7 @@ impl Content for ClientContent {
     fn validate(&self) -> Result<(), String> {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
-        within("content_block_budget_kib", self.content_block_budget_kib, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
+        between("memory_budget.system_share", self.memory_budget.system_share, 0.0, 1.0)?;
         between("input_lead_margin_ticks", self.input_lead_margin_ticks, 0, MAX_INPUT_LEAD_TICKS)?;
         between(
             "content_cache_entries",
@@ -801,35 +971,7 @@ impl Content for ClientContent {
             MIN_CONTENT_CACHE_ENTRIES,
             MAX_CONTENT_CACHE_ENTRIES,
         )?;
-        let view_distance = self.world.view_distance;
-        view_distance.extent().validate().map_err(|why| format!("world.view_distance.{why}"))?;
-        if !view_distance.coarse_beyond_m.is_sorted() {
-            return Err(format!(
-                "world.view_distance.coarse_beyond_m {:?} does not grow: each step coarser starts farther out",
-                view_distance.coarse_beyond_m
-            ));
-        }
-        within(
-            "the view distance's chunks and the ring kept around them",
-            self.world.resident_chunks(),
-            MAX_SLOTS - CONE_SLOT_RESERVE - 1,
-        )?;
-        within(
-            "world.spare_slots",
-            self.world.spare_slots,
-            MAX_SLOTS - CONE_SLOT_RESERVE - self.world.resident_chunks(),
-        )?;
-        between(
-            "world.predicted_slots",
-            self.world.predicted_slots,
-            0,
-            MAX_SLOTS - CONE_SLOT_RESERVE - self.world.resident_chunks() - self.world.spare_slots,
-        )?;
-        within("the columns the view distance is lit from", self.world.columns(), MAX_SLOTS)?;
-        for pages in self.world.mesh_pages_per_column {
-            within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
-        }
-        within("the view distance's mesh pages", self.world.mesh_pages(), MAX_MESH_PAGES)?;
+        self.world.validate_offers(self.visit.centre)?;
         between("world.actors", self.world.actors, 0, MAX_DRAWN_ACTORS)?;
         between("world.predicted_builds", self.world.predicted_builds, 0, MAX_PREDICTED_BUILDS)?;
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
@@ -858,12 +1000,6 @@ impl Content for ClientContent {
         within("window.height", self.window.height, MAX_WINDOW_EDGE)?;
         at_least("visit.ticks", self.visit.ticks, 1)?;
         at_least("visit.timeout_ms", self.visit.timeout_ms, 1)?;
-        if !view_distance.in_world_from(self.visit.centre) {
-            return Err(format!(
-                "the view distance of {} m by {} m around visit.centre {:?} reaches out of the world",
-                view_distance.horizontal_m, view_distance.vertical_m, self.visit.centre
-            ));
-        }
         Ok(())
     }
 }
@@ -939,11 +1075,14 @@ mod tests {
     /// down.
     fn client_with(width: u32, centre: &str, view_distance: (u32, u32), spare: u32) -> Result<ClientContent, String> {
         let (horizontal, vertical) = view_distance;
+        // Its one view distance, coarse from 48 m and again from 96 m.
+        let view = format!(r#"{{"horizontal_m": {horizontal}, "vertical_m": {vertical}}}"#);
+        let shares = format!("{:?}", [48.0, 96.0].map(|metres| metres / f64::from(horizontal)));
         ClientContent::parse(&format!(
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
-                "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
-                                     "coarse_beyond_m": [48, 96]}},
+                "world": {{"view_distance": {{"offers": [{view}], "default": {view},
+                                     "coarse": [{shares}], "default_coarse": {shares}}},
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
@@ -958,7 +1097,7 @@ mod tests {
                 "debug_text": {{"cycle": ["state-and-figures", "hidden"], "play_start": "state-and-figures",
                                 "scripted_start": "state", "redraw_ms": 250, "profile_shown_ms": 5000}},
                 "devtools": {{"enabled": true, "tools": []}},
-                "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
+                "memory_budget": {{"floor_mib": 64, "system_share": 0.125}}, "content_cache_entries": 4}}"#
         ))
     }
 
@@ -968,21 +1107,37 @@ mod tests {
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them,
         // lit from 37 by 37 columns. Coarser past 6 and 12 chunks, a chunk later where a level is
         // kept: 15 by 15 columns voxel by voxel, then out to 27 by 27, then the rest.
-        let spec = world.session();
+        let view = world.view_distance.default_view();
+        let spec = world.session(&view);
         let pages = 15 * 15 * 4 + (27 * 27 - 15 * 15) * 2 + (35 * 35 - 27 * 27);
         assert_eq!((spec.resident_chunks, spec.columns, spec.mesh_pages), (35 * 35 * 13, 37 * 37, pages));
-        assert_eq!(
-            world.view_distance.in_chunks(),
-            MorkViewDistance { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] }
-        );
-        let near = client_with(1280, "[0, 1, 0]", (0, 0), 8).expect("a client").world.session();
+        assert_eq!(view.in_chunks(), MorkViewDistance { horizontal: 16, vertical: 6, coarse_beyond: [6, 12] });
+        // No offer is this short, but a server may let a caller that draws nothing see no farther.
+        let near = world.session(&MorkViewDistanceMetres { horizontal: 0, vertical: 0, ..view });
         assert_eq!(
             (near.resident_chunks, near.columns, near.mesh_pages),
             (9, 25, 9 * 4),
             "the chunk looked from and the ring kept around it"
         );
-        let fine = client_with(1280, "[0, 1, 0]", (40, 8), 8).expect("a client").world.session();
+        let fine = world.session(&MorkViewDistanceMetres { horizontal: 40, vertical: 8, ..view });
         assert_eq!(fine.mesh_pages, 13 * 13 * 4, "a view distance that ends before it is coarser is voxel by voxel");
+    }
+
+    #[test]
+    fn coarse_steps_are_shares_of_the_view_distance_in_use_rounded_up_to_whole_metres() {
+        let at = |horizontal_m, shares| {
+            ViewDistanceContent::at(ExtentContent { horizontal_m, vertical_m: 96 }, shares).coarse_beyond
+        };
+        assert_eq!(at(128, [9.0 / 16.0, 3.0 / 4.0]), [72, 96]);
+        assert_eq!(at(64, [9.0 / 16.0, 3.0 / 4.0]), [36, 48], "the same option at half the distance");
+        assert_eq!(at(184, [9.0 / 16.0, 3.0 / 4.0]), [104, 138], "103.5 m rounds up");
+        assert_eq!(at(100, [0.07, 1.5]), [7, 150], "7.000000000000001 m is 7 m, and a step may start past the view");
+        let view = ExtentContent { horizontal_m: 24, vertical_m: 16 };
+        let held = ViewDistanceContent::held(view, [32, 64]);
+        assert_eq!(
+            held.default_view(),
+            MorkViewDistanceMetres { horizontal: 24, vertical: 16, coarse_beyond: [32, 64] }
+        );
     }
 
     #[test]
@@ -991,7 +1146,9 @@ mod tests {
         let keeping = |predicted_builds: u32| {
             let content =
                 ClientContent { world: ClientWorldContent { predicted_builds, ..base.world.clone() }, ..base.clone() };
-            content.validate().map(|()| content.world.session().predicted_builds)
+            content
+                .validate()
+                .map(|()| content.world.session(&content.world.view_distance.default_view()).predicted_builds)
         };
         assert_eq!(keeping(8), Ok(8));
         assert_eq!(keeping(0), Ok(0), "none predicts no build");
@@ -1020,13 +1177,19 @@ mod tests {
         let keeping = |predicted_slots: u32| {
             let content =
                 ClientContent { world: ClientWorldContent { predicted_slots, ..base.world.clone() }, ..base.clone() };
-            content.validate().map(|()| content.world.session().predicted_slots)
+            content
+                .validate()
+                .map(|()| content.world.session(&content.world.view_distance.default_view()).predicted_slots)
         };
         assert_eq!(keeping(0), Ok(0), "zero shown slots is allowed");
         assert_eq!(keeping(27), Ok(27));
-        let most = MAX_SLOTS - CONE_SLOT_RESERVE - base.world.resident_chunks() - base.world.spare_slots;
+        // The farthest offer leaves the fewest slots.
+        let offers = &base.world.view_distance.offers;
+        let farthest = ViewDistanceContent::at(*offers.last().expect("an offer"), [0.0; COARSE_LEVELS]);
+        let most = MAX_SLOTS - CONE_SLOT_RESERVE - farthest.resident_chunks() - base.world.spare_slots;
         assert_eq!(keeping(most), Ok(most));
-        assert_eq!(keeping(most + 1), Err(format!("world.predicted_slots {} is outside 0..={most}", most + 1)));
+        let past = format!("world.predicted_slots {} is outside 0..={most}", most + 1);
+        assert_eq!(keeping(most + 1), Err(format!("world.view_distance.offers[{}]: {past}", offers.len() - 1)));
     }
 
     #[test]
@@ -1444,7 +1607,7 @@ mod tests {
         let view_distance =
             |centre: &str, horizontal: u32, vertical: u32| client_with(1280, centre, (horizontal, vertical), 8);
         assert!(view_distance("[0, 1, 0]", 8, 8).is_ok());
-        assert!(view_distance("[0, 1000000, 0]", 0, 0).is_err(), "above the world");
+        assert!(view_distance("[0, 1000000, 0]", 8, 8).is_err(), "above the world");
         assert!(view_distance(&format!("[{}, 1, 0]", i32::MAX), 8, 8).is_err(), "past the world's edge");
         assert!(view_distance("[0, 1, 0]", WORLD_HEIGHT_METRES + 1, 8).is_err());
         assert!(
@@ -1464,16 +1627,103 @@ mod tests {
         assert!(pages(0).is_err());
     }
 
+    /// `content/local/view_distance.ts`'s shape, stated here so that a tree of another view tests the same.
+    fn offering() -> ViewDistanceContent {
+        let view = |horizontal_m, vertical_m| ExtentContent { horizontal_m, vertical_m };
+        ViewDistanceContent {
+            offers: vec![view(64, 48), view(128, 96), view(184, 96)],
+            default: view(128, 96),
+            coarse: vec![[0.375, 0.625], [0.5625, 0.75], [0.75, 0.875]],
+            default_coarse: [0.5625, 0.75],
+        }
+    }
+
+    /// The base client seeing as `change` has `offering`.
+    fn offered(change: impl FnOnce(&mut ViewDistanceContent)) -> Result<(), String> {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let mut view_distance = offering();
+        change(&mut view_distance);
+        ClientContent { world: ClientWorldContent { view_distance, ..base.world.clone() }, ..base }.validate()
+    }
+
     #[test]
-    fn each_step_coarser_starts_farther_out() {
-        let coarse = |beyond: [u32; COARSE_LEVELS]| {
-            let content = client_with(1280, "[0, 1, 0]", (128, 48), 8).expect("a client");
-            let view_distance = ViewDistanceContent { coarse_beyond_m: beyond, ..content.world.view_distance };
-            ClientContent { world: ClientWorldContent { view_distance, ..content.world }, ..content }.validate().is_ok()
+    fn the_view_distances_offered_are_few_grow_and_have_the_default_among_them() {
+        let view = |horizontal_m, vertical_m| ExtentContent { horizontal_m, vertical_m };
+        let offers =
+            |offers: &[ExtentContent]| offered(|views| (views.offers, views.default) = (offers.to_vec(), offers[0]));
+        assert_eq!(offered(|_| {}), Ok(()));
+        let none = offered(|views| views.offers.clear()).expect_err("nothing to see by");
+        assert!(none.contains("the view distances of offers 0 is outside 1..=8"), "{none}");
+        let many = |count| (1..=count).map(|step| view(8 * step, 8)).collect::<Vec<_>>();
+        assert_eq!(offers(&many(8)), Ok(()));
+        assert!(offers(&many(9)).is_err_and(|why| why.contains("9 is outside 1..=8")));
+        assert_eq!(offers(&[view(64, 48), view(96, 48)]), Ok(()), "no farther up and down");
+        for second in [view(64, 64), view(56, 64), view(96, 40)] {
+            let why = offers(&[view(64, 48), second]).expect_err("does not grow");
+            assert!(why.contains("offers[1] does not grow"), "{why}");
+        }
+        assert_eq!(offers(&[view(8, 0)]), Ok(()), "a chunk's edge is the shortest a window draws");
+        let short = offers(&[view(7, 8)]).expect_err("the fog would end at the camera");
+        assert!(short.contains("offers[].horizontal_m 7 is outside 8.."), "{short}");
+        let absent = offered(|views| views.default = view(128, 48)).expect_err("not offered");
+        assert!(absent.contains("default, 128 m by 48 m, is not one of offers"), "{absent}");
+    }
+
+    #[test]
+    fn the_coarse_options_are_few_each_finer_than_the_one_before_and_have_the_default_among_them() {
+        let options = |coarse: &[CoarseShares]| {
+            offered(|views| (views.coarse, views.default_coarse) = (coarse.to_vec(), coarse[0]))
         };
-        assert!(coarse([48, 96]) && coarse([48, 48]));
-        assert!(coarse([200, 200]), "past the view distance's reach, so all of it is at full detail");
-        assert!(!coarse([96, 48]));
+        let none = offered(|views| views.coarse.clear()).expect_err("no option");
+        assert!(none.contains("the options of coarse 0 is outside 1..=4"), "{none}");
+        let many = |count: u32| (0..count).map(|step| [f64::from(step), f64::from(step)]).collect::<Vec<_>>();
+        assert_eq!(options(&many(4)), Ok(()), "a step may start at the camera or past the view");
+        assert!(options(&many(5)).is_err_and(|why| why.contains("5 is outside 1..=4")));
+        for shares in [[0.75, 0.5], [-0.25, 0.5], [0.5, f64::NAN], [0.5, f64::INFINITY]] {
+            assert!(options(&[shares]).is_err_and(|why| why.contains("coarse[0]")), "{shares:?}");
+        }
+        for pair in [[[0.5, 0.75], [0.5, 0.75]], [[0.5, 0.75], [0.25, 0.875]], [[0.5, 0.75], [0.625, 0.625]]] {
+            assert!(options(&pair).is_err_and(|why| why.contains("coarse[1] does not start farther out")), "{pair:?}");
+        }
+        assert_eq!(options(&[[0.5, 0.75], [0.5, 0.875]]), Ok(()), "one step may stay where it was");
+        let absent = offered(|views| views.default_coarse = [0.5, 0.75]).expect_err("not offered");
+        assert!(absent.contains("default_coarse [0.5, 0.75] is not one of coarse"), "{absent}");
+    }
+
+    #[test]
+    fn every_view_distance_offered_is_one_a_session_holds_at_the_finest_coarse_option() {
+        let view = |horizontal_m, vertical_m| ExtentContent { horizontal_m, vertical_m };
+        // 184 by 96 m is 49 by 49 by 25 chunks with the ring, 192 by 96 m 51 by 51 by 25, past a session's slots.
+        let past = offered(|views| views.offers.push(view(192, 96))).expect_err("an offer no session holds");
+        assert!(past.contains("offers[3]: the view distance's chunks"), "{past}");
+        // At the default option the pages stay within a session's, and at the finest they do not.
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let held = |coarse: Vec<CoarseShares>| {
+            let view_distance = ViewDistanceContent {
+                offers: vec![view(128, 48)],
+                default: view(128, 48),
+                default_coarse: coarse[0],
+                coarse,
+            };
+            let world = ClientWorldContent { view_distance, mesh_pages_per_column: [250, 1, 1], ..base.world.clone() };
+            ClientContent { world, ..base.clone() }.validate()
+        };
+        assert_eq!(held(vec![[0.0, 0.0]]), Ok(()));
+        let pages = held(vec![[0.0, 0.0], [1.5, 1.5]]).expect_err("the finest option's pages");
+        assert!(pages.contains("offers[0]: the view distance's mesh pages"), "{pages}");
+    }
+
+    #[test]
+    fn a_coarser_level_fills_no_more_pages_of_a_column() {
+        let paged = |mesh_pages_per_column| {
+            let base = ClientContent::load(&base()).expect("the base client content loads");
+            ClientContent { world: ClientWorldContent { mesh_pages_per_column, ..base.world.clone() }, ..base }
+                .validate()
+        };
+        assert_eq!(paged([8, 8, 8]), Ok(()));
+        for grows in [[8, 9, 1], [8, 4, 5]] {
+            assert!(paged(grows).is_err_and(|why| why.contains("mesh_pages_per_column")), "{grows:?}");
+        }
     }
 
     #[test]

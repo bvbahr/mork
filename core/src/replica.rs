@@ -477,6 +477,9 @@ pub struct TooWide;
 
 /// `COARSE_LEVELS`, by the name the C API's header gives it.
 pub const MORK_COARSE_LEVELS: usize = COARSE_LEVELS;
+/// The levels of detail a mesh may be at, voxel by voxel and each step coarser: cbindgen sizes no array by a sum.
+pub const MORK_MESH_LEVELS: usize = 3;
+const _: () = assert!(MORK_MESH_LEVELS == COARSE_LEVELS + 1);
 
 /// The view distance: how far a client sees, in chunks each way from the one it looks from: a box,
 /// wider than it is tall, since the ground reaches farther than what lies above and below it

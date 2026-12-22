@@ -977,14 +977,15 @@ impl std::fmt::Display for ServerStats {
         writeln!(
             f,
             "declined by reason: protocol {} worldgen {} server full {} asset pack missing {} content unusable {} \
-             content mismatch {} too many actors {}",
+             content mismatch {} too many actors {} no view distance fits {}",
             by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
             by(Decline::ServerFull),
             by(Decline::AssetPackMissing),
             by(Decline::ContentUnusable),
             by(Decline::ContentMismatch),
-            by(Decline::TooManyActors)
+            by(Decline::TooManyActors),
+            by(Decline::NoViewDistanceFits)
         )?;
         writeln!(f, "content: sent {} ({} bytes)", self.content_sent, self.content_bytes_sent)?;
         writeln!(

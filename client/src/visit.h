@@ -21,6 +21,19 @@ constexpr int VISIT_PATH_BYTES = 1024;
 typedef bool (*VisitHold)(void *context, MorkContentIdentity identity, MorkDecline *decline, char *why,
                           size_t why_bytes);
 
+/* Makes what the client holds of its own for the planned session of `spec`, before it opens, in place of what it
+   held for the last: true once it does, with the GPU memory it takes in `bytes`. False, after saying why, when it
+   cannot. */
+typedef bool (*VisitStore)(void *context, const MorkSessionSpec *spec, uint64_t *bytes);
+
+/* What a client that draws asks of a session. */
+typedef struct {
+    /* Its plan's limits, apart from the memory the budget leaves a session, which the visit reads at the join. */
+    MorkSessionLimits limits;
+    VisitStore store;
+    void *context;
+} VisitDrawing;
+
 typedef enum {
     VISIT_CONNECT,
     VISIT_JOIN,
@@ -50,7 +63,19 @@ typedef struct Visit {
     uint64_t ticks_wanted;
     /* What a retry starts again from. */
     const MorkSettings *settings;
-    MorkSessionSpec spec;
+    /* All zero but `limits.gpu_mesh_pages` of a client that draws nothing. */
+    VisitDrawing drawing;
+    /* The session planned at the content stage, once `planned`. */
+    MorkSessionPlan plan;
+    bool planned;
+    /* When the planned session opened. */
+    uint64_t opened_ms;
+    /* Whether no view distance offered fits, which the client declines the join for: said again while the core's
+       queue is full. */
+    bool view_unfit;
+    /* Whether a join that failed for this computer's memory still holds its seat, as the core's full queue
+       refused the disconnect, which is asked again. */
+    bool leaving_seat;
     /* What the player is told when the join is declined, indexed by the view's decline code. */
     const MorkText *decline_texts;
     /* Whether a server new to the player waits for the player's answer (visit_trust), or is
@@ -122,11 +147,13 @@ typedef struct Visit {
     VisitLog log;
 } Visit;
 
-/* The visit takes the session spec, the chunks and the time limit from `settings`, and gives up
+/* The visit takes what it plans its sessions from, the centre and the time limit from `settings`, and gives up
    and fails once that limit, and the time the ticks it listens to take, have passed since it
-   began; the time the player takes to answer whether they trust the server is not counted. */
+   began; the time the player takes to answer whether they trust the server is not counted. `drawing` is null for
+   a client that draws nothing. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context);
+                const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context,
+                const VisitDrawing *drawing);
 void visit_step(Visit *visit);
 /* The player's answer to whether they trust the server's key: the join goes on, or ends refused.
    Nothing unless the visit is at VISIT_TRUST. */

@@ -80,6 +80,11 @@ typedef struct UiViewModel {
     /* Open, with its tools, while the player has the panel open at the playing stage; closed and
        empty otherwise, as a tool's intent is then no tool's. */
     UiDevtools devtools;
+    /* What the player is told, for a while after a join, keeps their view distance short of what they asked for,
+       and the session's view distance in metres; MorkViewBound_Nothing and zeros otherwise. */
+    MorkViewBound notice;
+    uint32_t seen_horizontal_m;
+    uint32_t seen_vertical_m;
 } UiViewModel;
 
 /* The names a script reads them by. */
@@ -98,6 +103,14 @@ bool ui_is_key_failure(MorkStartFailure failure);
    not, and a visit that cannot be retried was a visit played; `can_retry` is visit_can_retry's answer
    for it, and `known_server_shown` whether the player has the server's pinned key open. */
 UiStage ui_stage_of_ended_visit(const Visit *visit, bool can_retry, bool known_server_shown);
+
+/* By view bound; nullptr for MorkViewBound_Nothing. */
+constexpr int UI_VIEW_BOUNDS = MorkViewBound_Gpu + 1;
+extern const char *const UI_VIEW_CAUSE_NAMES[UI_VIEW_BOUNDS];
+
+/* Fills the view's notice as the visit stands at `now_ms`: what kept its session short, for `notice_ms` after the
+   session opened. */
+void ui_view_notice(UiViewModel *view, const Visit *visit, uint64_t now_ms, uint32_t notice_ms);
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

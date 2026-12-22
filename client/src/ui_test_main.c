@@ -1420,6 +1420,60 @@ static void test_base_mod(void)
     view = stage_view(UI_STAGE_PLAYING, MorkDecline_None, revision++);
     check(rig_frame(&view) && rig_list.cmd_count == 0, "playing shows nothing");
     check(!imgui_frame(&drawn).interactive, "playing leaves the player's input to the game");
+
+    view = stage_view(UI_STAGE_PLAYING, MorkDecline_None, revision++);
+    view.seen_horizontal_m = 96;
+    view.seen_vertical_m = 64;
+    static const char *const CAUSE_WORDS[UI_VIEW_BOUNDS] = {
+        [MorkViewBound_Server] = "server",
+        [MorkViewBound_Memory] = "memory",
+        [MorkViewBound_Gpu] = "graphics card",
+    };
+    for (int bound = MorkViewBound_Server; bound < UI_VIEW_BOUNDS; bound++) {
+        view.notice = (MorkViewBound)bound;
+        view.revision = revision++;
+        check(rig_frame(&view) && count_ops(&rig_list, UI_DRAW_WINDOW) == 1
+                  && holds(&rig_list, UI_DRAW_TEXT, CAUSE_WORDS[bound]) && holds(&rig_list, UI_DRAW_TEXT, "96 m")
+                  && holds(&rig_list, UI_DRAW_TEXT, "64 m"),
+              "a view distance short for the %s is told in words of its own: %s", UI_VIEW_CAUSE_NAMES[bound],
+              ui_script_error(&rig));
+        check(!imgui_frame(&drawn).interactive, "the notice leaves the player's input to the game");
+    }
+    view.devtools.open = true;
+    view.revision = revision++;
+    check(rig_frame(&view) && count_ops(&rig_list, UI_DRAW_WINDOW) == 2, "the notice stands beside the devtools");
+    view.devtools.open = false;
+    view.revision = 1;
+    view.notice = MorkViewBound_Memory;
+    check(rig_start_with_text(base_bytecode, base_bytecode_bytes, "mork.ui:view_memory\0<{} by {}>\0")
+              && rig_frame(&view) && holds(&rig_list, UI_DRAW_TEXT, "<96 by 64>"),
+          "the notice names the view distance in metres: %s", ui_script_error(&rig));
+}
+
+/* The notice is filled for a session that something kept short, while it is new and the player is in it. */
+static void test_view_notice(void)
+{
+    Visit visit = { .stage = VISIT_LISTEN, .opened_ms = 1000,
+                    .plan = { .bound = MorkViewBound_Gpu, .view = { .horizontal = 96, .vertical = 64 } } };
+    UiViewModel view = {};
+    ui_view_notice(&view, &visit, 1000, 500);
+    check(view.notice == MorkViewBound_Gpu && view.seen_horizontal_m == 96 && view.seen_vertical_m == 64,
+          "a short view distance is told as the session opens");
+    UiViewModel late = {};
+    ui_view_notice(&late, &visit, 1499, 500);
+    check(late.notice == MorkViewBound_Gpu, "and until its time is up");
+    UiViewModel past = {};
+    ui_view_notice(&past, &visit, 1500, 500);
+    check(past.notice == MorkViewBound_Nothing && !ui_view_model_same(&view, &past), "and no longer");
+    visit.stage = VISIT_LEAVE;
+    UiViewModel left = {};
+    ui_view_notice(&left, &visit, 1000, 500);
+    check(left.notice == MorkViewBound_Nothing, "a session being left says nothing");
+    visit.stage = VISIT_LISTEN;
+    visit.plan.bound = MorkViewBound_Nothing;
+    UiViewModel full = {};
+    ui_view_notice(&full, &visit, 1000, 500);
+    check(full.notice == MorkViewBound_Nothing, "a view distance nothing cut short is not told of");
 }
 
 /* --- cases on the host's thread -------------------------------------------------------------- */
@@ -1729,6 +1783,7 @@ int main(int argc, char **argv)
     test_builtins(argv[5]);
     test_types(argv[1]);
     test_ended_visit_stage();
+    test_view_notice();
     test_base_mod();
     test_devtools_keys();
     test_input_gate();

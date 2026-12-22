@@ -15,11 +15,11 @@ local function words(id: string): Text
 end
 
 -- The host splits at {} once. A missing translation has no parts: keep its id.
-local function fill(pattern: Text, value: Text | number, other: Text?): Text
+local function fill(pattern: Text, value: Text | number, other: (Text | number)?): Text
     local parts = patterns[pattern]
     if not parts or #parts ~= (if other then 3 else 2) then return pattern end
     local line = parts[1] .. ((value :: unknown) :: string | number) .. parts[2]
-    if other then line ..= ((other :: unknown) :: string) .. parts[3] end
+    if other then line ..= ((other :: unknown) :: string | number) .. parts[3] end
     return (line :: unknown) :: Text
 end
 
@@ -69,6 +69,17 @@ local DENIALS: {[types.Denial]: Text} = {
     ["not-granted"] = words("mork.ui:not_granted"),
     ["kind-cannot"] = words("mork.ui:kind_cannot"),
 }
+
+-- What the player is told for a while after a join that sees less far than they asked, by what kept
+-- it so: at the top of the screen, out of the middle they play in.
+local VIEW_TITLE = words("mork.ui:view_title")
+local VIEW_CAUSES: {[types.ViewCause]: Text} = {
+    server = words("mork.ui:view_server"),
+    memory = words("mork.ui:view_memory"),
+    gpu = words("mork.ui:view_gpu"),
+}
+local TOP = {0.5, 0}
+local BELOW_TOP = {0, 16}
 
 -- Every screen is the one window, so a screen that follows another stands where it stood.
 local function titled(title: Text, children: {Node | false}): Node
@@ -127,6 +138,12 @@ local function devtools(panel: types.Devtools): Node
     return {tag = "window", id = "devtools", title = DEVTOOLS, anchor = CORNER, offset = INSET, children = children}
 end
 
+local function shortened(notice: types.ViewNotice): Node
+    local line = fill(VIEW_CAUSES[notice.cause], notice.horizontal, notice.vertical)
+    return {tag = "window", id = "view-notice", title = VIEW_TITLE, anchor = TOP, offset = BELOW_TOP,
+        size = {WIDTH, 0}, children = {text(line)}}
+end
+
 local function ui(vm: ViewModel): types.Screen
     -- The game did not start, so it joins no server, and the player can only quit.
     if vm.stage == "not-started" then
@@ -182,6 +199,13 @@ local function ui(vm: ViewModel): types.Screen
         return window({server, text(REPLACED), SPACE, QUIT_BUTTON})
     elseif vm.stage == "other-content" then
         return window({server, text(OTHER_CONTENT), SPACE, QUIT_BUTTON})
+    elseif vm.viewNotice then
+        -- The devtools panel first, so that it keeps its place among the windows as the notice goes.
+        if vm.devtools then
+            local windows: types.Windows = {devtools(vm.devtools), shortened(vm.viewNotice)}
+            return windows
+        end
+        return shortened(vm.viewNotice)
     elseif vm.devtools then
         return devtools(vm.devtools)
     end

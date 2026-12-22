@@ -15,8 +15,8 @@ use crate::layout::{Layout, Variant};
 use crate::process::{Supervisor, WaitOutcome, read_log};
 use crate::report::ClientReport;
 use crate::run::guards::{
-    ClientTiming, ServerTiming, client_guard, no_join_client_guard, server_guard, session_slots, ticks_span,
-    visit_attempts, visit_span,
+    ClientTiming, SLOWEST_UI_REFRESH_HZ, ServerTiming, client_guard, no_join_client_guard, server_guard, session_slots,
+    ticks_span, visit_attempts, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions, Sessions};
 use crate::window::{Assets, DisplayTarget, PlayerFolder, WindowClient, WindowOptions};
@@ -33,6 +33,11 @@ const CHANGED_CLICKS: &str = "quit";
 const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
 const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
 const UNUSABLE_CLICKS: &str = "quit";
+/// The key is pressed in the world, where its shot holds the notice.
+const SHORT_MEMORY_CLICKS: &str = "trust,key:devtools";
+const REFUSED_STORE_CLICKS: &str = "trust,quit";
+/// Frames the refused join's screens are held up: the server must have ended while the failure is still read.
+const REFUSED_STORE_HOLD_FRAMES: u64 = 300;
 
 /// Content-derived hang guards for every server and windowed client in `window-ui`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +46,8 @@ struct Guards {
     declined_server: Duration,
     trusted_client: Duration,
     trusted_server: Duration,
+    short_memory_client: Duration,
+    refused_store_client: Duration,
     changed_client: Duration,
     unforgotten_client: Duration,
     forget_client: Duration,
@@ -67,7 +74,15 @@ impl Guards {
         let trusted_stay = ticks_span(VISIT_TICKS, base_server.tick_hz);
         let trusted_span = visit_span(trusted_attempts, svd_client.visit_timeout, trusted_stay);
         let trusted_client = client_guard(trusted_attempts, svd_client.visit_timeout, trusted_stay);
-        let trusted_server = server_guard(&[trusted_span], base_server.idle_timeout);
+        // The trusted server serves the short and the refused joins after the trusted one.
+        let short_attempts = visit_attempts(SHORT_MEMORY_CLICKS);
+        let short_span = visit_span(short_attempts, svd_client.visit_timeout, trusted_stay);
+        let short_memory_client = client_guard(short_attempts, svd_client.visit_timeout, trusted_stay);
+        let refused_attempts = visit_attempts(REFUSED_STORE_CLICKS);
+        let refused_held = ticks_span(REFUSED_STORE_HOLD_FRAMES * 2, SLOWEST_UI_REFRESH_HZ);
+        let refused_span = visit_span(refused_attempts, svd_client.visit_timeout, refused_held);
+        let refused_store_client = client_guard(refused_attempts, svd_client.visit_timeout, refused_held);
+        let trusted_server = server_guard(&[trusted_span, short_span, refused_span], base_server.idle_timeout);
 
         let changed_attempts = visit_attempts(CHANGED_CLICKS);
         let changed_span = visit_span(changed_attempts, base_client.visit_timeout, Duration::ZERO);
@@ -95,6 +110,8 @@ impl Guards {
             declined_server,
             trusted_client,
             trusted_server,
+            short_memory_client,
+            refused_store_client,
             changed_client,
             unforgotten_client,
             forget_client,
@@ -181,6 +198,7 @@ struct Context<'a> {
     base: PathBuf,
     skewed: PathBuf,
     short_view_distance: PathBuf,
+    memory_short: PathBuf,
     playtest: PathBuf,
     visit_ticks_arg: String,
     guards: Guards,
@@ -208,6 +226,12 @@ impl Context<'_> {
     }
 
     fn run_client(&self, spec: &ClientRun<'_>) -> Result<(PathBuf, String), Exit> {
+        let (log, client) = self.start_client(spec)?;
+        let text = Self::finish_client(spec, client, &log)?;
+        Ok((log, text))
+    }
+
+    fn start_client(&self, spec: &ClientRun<'_>) -> Result<(PathBuf, WindowClient), Exit> {
         let log = self.layout.run_dir.join(format!("window-ui-{}-client.log", spec.name));
         let shots_arg = spec.shots_dir.to_string_lossy().into_owned();
         let mut args = Vec::with_capacity(spec.extra_args.len() + 3);
@@ -228,10 +252,14 @@ impl Context<'_> {
                 sync: Sync::Synced,
             },
         )?;
+        Ok((log, client))
+    }
+
+    fn finish_client(spec: &ClientRun<'_>, client: WindowClient, log: &Path) -> Result<String, Exit> {
         let (outcome, _) = client.finish(spec.guard)?;
-        let text = read_log(&log);
+        let text = read_log(log);
         match outcome {
-            WaitOutcome::Exited(status) if status.code() == Some(spec.expected_status) => Ok((log, text)),
+            WaitOutcome::Exited(status) if status.code() == Some(spec.expected_status) => Ok(text),
             WaitOutcome::Exited(status) => {
                 let actual = status.code().map_or_else(|| status.to_string(), |code| code.to_string());
                 Err(fail(format!("the client ended with status {actual}, not {}", spec.expected_status), &text))
@@ -281,7 +309,7 @@ impl Context<'_> {
     /// the keyboard alone, switches flight and then noclip on and off, and closes it. Returns `(address,
     /// trusting_player)` for the changed-key phases.
     fn phase_trusted(&mut self) -> Result<(String, PathBuf), Exit> {
-        let server = self.serve("trusted", 1, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
+        let server = self.serve("trusted", 3, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
         let address = server.address().to_owned();
         let shot_path = self.layout.run_dir.join("window-ui-trusted.png");
         let shot_arg = shot_path.to_string_lossy().into_owned();
@@ -348,8 +376,8 @@ impl Context<'_> {
         if !read_log(server.log()).lines().any(|line| line == "devtools grant everyone") {
             return Err(fail("the base server did not say it grants its devtools to everyone", &log));
         }
-        // The refusal costs the server nothing: the connection closes before a session would start.
-        server.end(Some(Sessions { started: 1, clean: 1, declined: 0, lost: 0 }))?;
+        self.check_short_memory(&server)?;
+        self.check_refused_store(server)?;
         for stage in ["trust", "untrusted"] {
             require_shot(&self.shots.join(format!("{stage}.png")), &format!("no shot of the {stage} screen"), &log)?;
         }
@@ -366,6 +394,72 @@ impl Context<'_> {
             "ok: window UI's devtools panel opened, switched flight and noclip on and off and closed, by the keyboard alone"
         )?;
         Ok((address, trusting_player))
+    }
+
+    /// A client whose budget holds no session of the view distance it asks for joins at a shorter one, and is told
+    /// that its memory is why; the shot of the key it then presses holds the notice.
+    fn check_short_memory(&mut self, server: &Server) -> Done {
+        let shots = self.shots.join("memory-notice");
+        fs::create_dir_all(&shots)?;
+        let shot_arg = self.layout.run_dir.join("window-ui-memory-notice.png").to_string_lossy().into_owned();
+        let (_, log) = self.run_client(&ClientRun {
+            name: "memory-notice",
+            content: &self.memory_short,
+            shots_dir: &shots,
+            // `--shot` makes the client quit after the visit.
+            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", SHORT_MEMORY_CLICKS, "--shot", &shot_arg],
+            address: server.address(),
+            guard: self.guards.short_memory_client,
+            expected_status: 0,
+        })?;
+        let told = "view distance in use 16 m by 16 m, the session's 16 m by 16 m, the player's 64 m by 48 m, \
+                    kept short by memory";
+        if !log.lines().any(|line| line == told) {
+            return Err(fail("the client did not join short of its view distance for its memory", &log));
+        }
+        require_shot(&shots.join("playing-2-devtools.png"), "no shot of the memory notice", &log)?;
+        writeln!(self.out, "ok: window UI joined short of its view distance and shot the notice saying memory")?;
+        Ok(())
+    }
+
+    /// A join that ends for the client's own store, as a GPU out of memory ends it, gives its seat back at once:
+    /// the server, which ends with its third session, ends while the player still reads the failure. The first
+    /// client's refusal of the key cost it no session: its connection closed before one would start.
+    fn check_refused_store(&mut self, server: Server) -> Done {
+        let shots = self.shots.join("refused-store");
+        fs::create_dir_all(&shots)?;
+        let hold = REFUSED_STORE_HOLD_FRAMES.to_string();
+        let address = server.address().to_owned();
+        let spec = ClientRun {
+            name: "refused-store",
+            content: &self.short_view_distance,
+            shots_dir: &shots,
+            extra_args: &[
+                "--ticks",
+                &self.visit_ticks_arg,
+                "--ui-clicks",
+                REFUSED_STORE_CLICKS,
+                "--ui-hold",
+                &hold,
+                "--refuse-store",
+            ],
+            address: &address,
+            guard: self.guards.refused_store_client,
+            expected_status: 0,
+        };
+        let (log_path, client) = self.start_client(&spec)?;
+        server.end(Some(Sessions { started: 3, clean: 3, declined: 0, lost: 0 }))?;
+        let then = read_log(&log_path);
+        if then.lines().any(|line| line.starts_with("ui: clicked quit")) {
+            return Err(fail("the server's seat was free only once the player quit", &then));
+        }
+        let log = Self::finish_client(&spec, client, &log_path)?;
+        if !log.lines().any(|line| line == "FAIL: no room on the GPU for the terrain") {
+            return Err(fail("the client did not fail the join for its store", &log));
+        }
+        require_shot(&shots.join("failed.png"), "no shot of the failed screen", &log)?;
+        writeln!(self.out, "ok: window UI gave its seat back as its store was refused")?;
+        Ok(())
     }
 
     /// A new server on the same address with a key of its own, serving the playtest set, which grants
@@ -657,6 +751,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
     let skewed = layout.content_dir("skewed").map_err(Exit::fail)?;
     let short_view_distance = layout.content_dir("short-view-distance").map_err(Exit::fail)?;
     let playtest = layout.content_dir("playtest").map_err(Exit::fail)?;
+    let memory_short = layout.content_dir("memory-short").map_err(Exit::fail)?;
 
     let base_client = ClientTiming::read(&base).map_err(Exit::fail)?;
     let base_server = ServerTiming::read(&base).map_err(Exit::fail)?;
@@ -673,6 +768,7 @@ fn run_supervised(out: &mut dyn Write) -> Done {
         base,
         skewed,
         short_view_distance,
+        memory_short,
         playtest,
         visit_ticks_arg: VISIT_TICKS.to_string(),
         guards,
@@ -710,7 +806,12 @@ mod tests {
 
         // trusted: 2 attempts (join + retry) + 10 ticks at base_server's 20 Hz (500 ms).
         assert_eq!(guards.trusted_client, Duration::from_millis(50_000 + 500) + GUARD_MARGIN);
-        assert_eq!(guards.trusted_server, Duration::from_millis(50_000 + 500 + 10_000) + GUARD_MARGIN);
+        // refused-store: 1 attempt, both its screens held 300 frames at the slowest refresh, 30 Hz.
+        assert_eq!(guards.refused_store_client, Duration::from_secs(25 + 20) + GUARD_MARGIN);
+        // memory-notice: 1 attempt, the trusted visit's stay.
+        assert_eq!(guards.short_memory_client, Duration::from_millis(25_000 + 500) + GUARD_MARGIN);
+        let visits = Duration::from_millis(50_000 + 500) + Duration::from_millis(25_500) + Duration::from_secs(45);
+        assert_eq!(guards.trusted_server, visits + Duration::from_secs(10) + GUARD_MARGIN);
 
         // changed server covers changed (1 attempt) + unforgotten (2 attempts: join + forget) +
         // forget (3 attempts: join + forget + retry, plus 10 ticks at playtest_server's 50 Hz = 200 ms)

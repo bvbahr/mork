@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpu_errors.h"
 #include "shader_discards.h"
 #include "world_target.h"
 
@@ -19,15 +20,53 @@ static uint64_t storage_block_limit(void)
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &most);
     return most > 0 ? (uint64_t)most : 0;
 }
+
+static_assert(GPU_NO_ERROR == GL_NO_ERROR && GPU_OUT_OF_MEMORY == GL_OUT_OF_MEMORY
+                  && GPU_CONTEXT_LOST == GL_CONTEXT_LOST,
+              "gpu_errors.h states GL's codes");
+
+static unsigned next_gpu_error(void)
+{
+    return glGetError();
+}
+
+static bool clear_gpu_errors(void)
+{
+    return gpu_errors_clear(next_gpu_error);
+}
+
+/* Under GL, sokol calls every buffer valid whatever the driver did with its allocation, so the error it
+   left is read here. */
+static bool gpu_ran_out(void)
+{
+    return gpu_errors_failed(next_gpu_error);
+}
 #else
 static uint64_t storage_block_limit(void)
 {
     return 0;
 }
+
+static bool clear_gpu_errors(void)
+{
+    return true;
+}
+
+static bool gpu_ran_out(void)
+{
+    return false;
+}
 #endif
 
 constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
 constexpr size_t HEADER_BYTES = TERRAIN_HEADER_INTS * sizeof(int32_t);
+/* A page's runs in one of the two lists drawn. */
+constexpr size_t LISTED_BYTES = TERRAIN_PAGE_RUNS * sizeof(uint32_t);
+/* A page on the GPU: in its storage buffers, and in their staging buffers, which sokol gives a slot for each
+   frame in flight. */
+constexpr size_t GPU_PAGE_BYTES = (PAGE_BYTES + HEADER_BYTES + 2 * LISTED_BYTES) * (1 + SG_NUM_INFLIGHT_FRAMES);
+static_assert((uint64_t)MORK_MAX_MESH_PAGES * GPU_PAGE_BYTES <= (uint64_t)1 << 30,
+              "the largest store fits the GPU budget of 1 GiB (D-CBCY4M2MH23FPM7A)");
 /* A quad is an instance of a strip of two triangles: the instance names the quad and the vertex its
    corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
    stage runs (L-GD2FKL5WRNUN7H5R). */
@@ -587,7 +626,6 @@ static sg_buffer make_staging(size_t bytes, const char *label)
 static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *content)
 {
     TerrainLight light = {
-        .fog = fog_of(view),
         .curve = light_curve(view, view->light_occluded),
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);
@@ -611,12 +649,49 @@ bool terrain_supported(void)
     return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;
 }
 
-bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, const MorkViewSettings *view,
-                  const MorkContent *content, LightCheckShading check)
+uint32_t terrain_most_pages(void)
 {
-    memset(renderer, 0, sizeof *renderer);
+    uint64_t pages = storage_block_limit() / PAGE_BYTES;
+    return pages > UINT32_MAX ? UINT32_MAX : (uint32_t)pages;
+}
+
+uint32_t terrain_page_bytes(void)
+{
+    /* The cull's copy, and the page's entry in the list of those that changed. */
+    return terrain_cull_page_bytes() + (uint32_t)sizeof(uint32_t);
+}
+
+uint32_t terrain_chunk_bytes(void)
+{
+    return terrain_cull_chunk_bytes();
+}
+
+/* Lets go the pages held, on the GPU and here. Releasing a handle never made does nothing. */
+static void drop_store(TerrainRenderer *renderer)
+{
+    sg_view *views[] = { &renderer->quads_view, &renderer->headers_view, &renderer->drawn_view,
+                         &renderer->ladder_drawn_view };
+    for (size_t i = 0; i < sizeof views / sizeof *views; i++) {
+        sg_destroy_view(*views[i]);
+        *views[i] = (sg_view){};
+    }
+    sg_buffer *buffers[TERRAIN_GPU_BUFFERS] = {
+        &renderer->quads,         &renderer->headers,         &renderer->drawn,         &renderer->ladder_drawn,
+        &renderer->quads_staging, &renderer->headers_staging, &renderer->drawn_staging, &renderer->ladder_drawn_staging,
+    };
+    for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
+        sg_destroy_buffer(*buffers[i]);
+        *buffers[i] = (sg_buffer){};
+    }
+    free(renderer->changed);
+    renderer->changed = nullptr;
+    terrain_cull_shutdown(&renderer->cull);
+}
+
+/* terrain_hold, but for what it holds when it fails. */
+static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session)
+{
     uint32_t page_count = session->mesh_pages;
-    renderer->light = light_of(view, content);
     size_t quad_bytes = (size_t)page_count * PAGE_BYTES;
     uint64_t limit = storage_block_limit();
     if (quad_bytes > limit) {
@@ -624,9 +699,8 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
                 (unsigned long long)limit, quad_bytes, (unsigned)page_count);
         return false;
     }
-    size_t list_bytes = (size_t)page_count * sizeof(uint32_t);
-    size_t drawn_bytes = list_bytes * TERRAIN_PAGE_RUNS;
-    renderer->changed = malloc(list_bytes);
+    size_t drawn_bytes = (size_t)page_count * LISTED_BYTES;
+    renderer->changed = malloc((size_t)page_count * sizeof *renderer->changed);
     if (renderer->changed == nullptr) {
         fprintf(stderr, "terrain: no memory for the list of changed pages\n");
         return false;
@@ -635,6 +709,10 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
         return false;
     }
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
+    if (!clear_gpu_errors()) {
+        fprintf(stderr, "terrain: the GPU context is lost or stays in error\n");
+        return false;
+    }
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
     renderer->drawn = make_storage(drawn_bytes, "terrain drawn runs");
@@ -647,9 +725,11 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
     renderer->ladder_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->ladder_drawn });
-    ShaderDiscards discards, ladders_discard;
-    renderer->pipeline = make_pipeline(check, false, &discards);
-    renderer->ladder_pipeline = make_pipeline(check, true, &ladders_discard);
+    if (gpu_ran_out()) {
+        fprintf(stderr, "terrain: the GPU has no memory for %u pages, or its context is lost\n",
+                (unsigned)page_count);
+        return false;
+    }
     const sg_buffer buffers[TERRAIN_GPU_BUFFERS] = {
         renderer->quads,         renderer->headers,         renderer->drawn,         renderer->ladder_drawn,
         renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging, renderer->ladder_drawn_staging,
@@ -660,6 +740,28 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
             return false;
         }
     }
+    return true;
+}
+
+bool terrain_hold(TerrainRenderer *renderer, const MorkSessionSpec *session, uint64_t *gpu_bytes)
+{
+    drop_store(renderer);
+    if (!make_store(renderer, session)) {
+        drop_store(renderer);
+        return false;
+    }
+    *gpu_bytes = (uint64_t)session->mesh_pages * GPU_PAGE_BYTES;
+    return true;
+}
+
+bool terrain_init(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content,
+                  LightCheckShading check)
+{
+    memset(renderer, 0, sizeof *renderer);
+    renderer->light = light_of(view, content);
+    ShaderDiscards discards, ladders_discard;
+    renderer->pipeline = make_pipeline(check, false, &discards);
+    renderer->ladder_pipeline = make_pipeline(check, true, &ladders_discard);
     if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID
         || sg_query_pipeline_state(renderer->ladder_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "terrain: the GPU refused a pipeline\n");
@@ -771,9 +873,13 @@ static void upload_runs(sg_buffer staging, sg_buffer drawn, const uint32_t *runs
 
 void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
-    terrain_cull_list(&renderer->cull, camera, aspect);
     renderer->culled_for = *camera;
     renderer->culled_aspect = aspect;
+    /* No pages are held before the first session: there is nothing to cull, and so nothing is drawn. */
+    if (renderer->cull.page_count == 0) {
+        return;
+    }
+    terrain_cull_list(&renderer->cull, camera, aspect);
     /* Every write to a staging buffer comes before its first copy in the frame; each list has its own. */
     upload_runs(renderer->drawn_staging, renderer->drawn, renderer->cull.drawn_runs, renderer->cull.drawn_count);
     upload_runs(renderer->ladder_drawn_staging, renderer->ladder_drawn, renderer->cull.ladder_runs,

@@ -19,6 +19,8 @@ export default keyed(ids.ui, {
     "This server sent other game content than it announced. Try again, or tell the server's host.",
   too_many_actors:
     "This server has more creatures and players than your game can show at once, so you would meet some you cannot see. Ask the server's host to lower its actor count, or play on another server.",
+  no_view_distance_fits:
+    "Your computer cannot show this server's world, not even at the shortest view distance, or the server lets you see too short a way. Free some memory and try again, or ask the server's host how far it lets players see.",
 
   key_unreadable:
     "Your key, which is who you are to every server, cannot be used: the game could not read it, or make one, in your folder. The game's output says which file, and why.",
@@ -36,6 +38,11 @@ export default keyed(ids.ui, {
     "The game's engine did not start. Start the game again; if it fails again, the game's output says why.",
   start_cache_unusable:
     "The game could not use its cache folder, where it keeps the content it plays. Make room or give the game the folder; the game's output says which folder, and why.",
+
+  view_title: 'View distance',
+  view_server: 'This server lets you see less far than your game asks for: {} m across the ground, {} m up and down.',
+  view_memory: 'To fit your memory, you see less far than you asked for: {} m across the ground, {} m up and down.',
+  view_gpu: 'To fit your graphics card, you see less far than you asked for: {} m across the ground, {} m up and down.',
 
   joining: 'Joining a server',
   connecting: 'Connecting to {}',

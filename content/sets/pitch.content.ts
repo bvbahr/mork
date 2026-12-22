@@ -6,7 +6,10 @@
 // viewpoints look at them from in front and to their left (+x), a little above; the ground straight in front
 // rises over their feet. The client draws no crowd, so the dolls are the players'.
 import { change } from '../lib/overlay.ts';
+import { narrowedView } from '../lib/view_distance.ts';
 import base from './base.content.ts';
+
+const view = narrowedView(base['client.json'].world.view_distance, { horizontal_m: 16, vertical_m: 16 });
 
 export default change(base, {
   'server.json': {
@@ -18,7 +21,7 @@ export default change(base, {
   'client.json': {
     window: { width: 1920, height: 1080 },
     visit: { centre: [-2, -5, -3] },
-    world: { actors: 0, view_distance: { horizontal_m: 16, vertical_m: 16 } },
+    world: { actors: 0, view_distance: view },
   },
   'view.json': {
     render: { width: 1920, height: 1080 },

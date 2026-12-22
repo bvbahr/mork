@@ -54,7 +54,7 @@ typedef struct CameraPath {
 void camera_path_init(CameraPath *path, const MorkViewSettings *view);
 void camera_path_start(CameraPath *path, uint64_t now_ms);
 
-/* Places `camera` where the path is at `now_ms`. Sets `*ended` to the viewpoint whose hold ends
+/* Places `camera` where the path is at `now_ms`, its far plane the caller's. Sets `*ended` to the viewpoint whose hold ends
    with this frame, which then still shows that viewpoint, or to -1. False when the core gives an
    error for the position arithmetic. */
 bool camera_path_step(CameraPath *path, uint64_t now_ms, Camera *camera, int32_t *ended);

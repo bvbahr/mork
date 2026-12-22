@@ -19,6 +19,7 @@ use std::time::Duration;
 use mork_capi::actors::ContentFailure;
 use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
+use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use mork_capi::state::{
     self, Controls, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
@@ -29,7 +30,9 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::content::{
+    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkSessionTuning, ServerContent, SharedContent,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::{MorkMovementMode, MoveInput};
@@ -224,9 +227,10 @@ pub fn client_view_distance_with(
 ) -> (MorkSessionSpec, ChunkPos, MorkViewDistance) {
     let mut client = ClientContent::load(&content_folder()).expect("the client content loads");
     change(&mut client);
-    let spec = MorkSessionSpec { actors: 0, remote_actors: 0, ..client.world.session() };
+    let view = client.world.view_distance.default_view();
+    let spec = MorkSessionSpec { actors: 0, remote_actors: 0, ..client.world.session(&view) };
     let [x, y, z] = client.visit.centre;
-    (spec, ChunkPos::new(x, y, z), client.world.view_distance.in_chunks())
+    (spec, ChunkPos::new(x, y, z), view.in_chunks())
 }
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
@@ -292,9 +296,8 @@ impl ScriptedClient {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
-            view_distance_m: client.world.view_distance.in_metres(),
-            fog_start_m: 0.0,
-            fog_end_m: 0.0,
+            view_distance_m: client.world.view_distance.default_view(),
+            fog_start: 0.0,
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: std::ptr::null(),
@@ -334,7 +337,8 @@ impl ScriptedClient {
     pub fn load_identity(&mut self, identity: MorkContentIdentity) -> Result<(), ContentFailure> {
         let content = content_folder();
         let assets = self.assets.clone();
-        let footprint = self.core().content_footprint(identity, &content, assets.as_deref(), &mut Untidy::default())?;
+        let footprint =
+            self.core().content_footprint(identity, &content, assets.as_deref(), u64::MAX, &mut Untidy::default())?;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it or is shut down.
@@ -397,6 +401,25 @@ impl ScriptedClient {
         self.session_block = Some(lent);
     }
 
+    /// Plans the session the C client would for the server joined, within `limits`, from the client content's own
+    /// tuning with no actors.
+    #[expect(clippy::result_large_err, reason = "the core's own result")]
+    pub fn plan_session(&mut self, limits: &MorkSessionLimits) -> Result<MorkSessionPlan, Unplanned> {
+        let client = ClientContent::load(&content_folder()).expect("the client content loads");
+        let tuning = MorkSessionTuning { actors: 0, remote_actors: 0, ..client.world.tuning() };
+        self.core().session_plan(&tuning, limits)
+    }
+
+    /// Lends the core a block for the session last planned.
+    pub fn begin_planned_world(&mut self, plan: &MorkSessionPlan) {
+        let lent = Lent::new(plan.footprint.bytes, plan.footprint.alignment);
+        // SAFETY: the block is as large and aligned as the plan says, and is freed only after the core is shut down,
+        // which ends the session.
+        let begun = unsafe { self.core().begin_planned(lent.at.as_ptr(), lent.layout.size()) };
+        assert_eq!(begun, MorkResult::Ok);
+        self.session_block = Some(lent);
+    }
+
     /// Loads the content again with the actor kinds from the unpacked assets of the build folder,
     /// so that the session can draw the other players; before any session is begun.
     pub fn load_actors(&mut self) {
@@ -432,7 +455,7 @@ impl ScriptedClient {
         let before = thread_live_bytes();
         let footprint = self
             .core()
-            .content_footprint(identity, &content, assets, &mut Untidy::default())
+            .content_footprint(identity, &content, assets, u64::MAX, &mut Untidy::default())
             .expect("the content is usable");
         let measured = thread_live_bytes() - before;
         let lent = Lent::new(footprint.bytes, footprint.alignment);

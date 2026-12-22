@@ -108,14 +108,12 @@ impl ClientUi {
 }
 
 /// Whether the compiled set in `folder` is content both peers can run: the shared content through
-/// the one load, each side's local files against it (the client's references resolved in it), and
-/// the one rule between two local files of one set, that a client keeps no more chunks than its
-/// server lets it follow.
+/// the one load, and each side's local files against it (the client's references resolved in it).
 pub fn validate_folder(folder: &Path) -> Result<(), ContentError> {
     let shared = SharedContent::load(folder)?;
-    let server = ServerLocal::load(folder, &shared)?;
+    ServerLocal::load(folder, &shared)?;
     let client = ClientLocal::load(folder)?;
     client.client.resolve(&shared).map_err(|why| broken(folder, &why))?;
     ClientUi::load(folder)?;
-    client.client.world.validate_against_server(&server.server.world).map_err(|why| broken(folder, &why))
+    Ok(())
 }

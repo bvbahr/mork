@@ -90,8 +90,9 @@ export default {
       { id: 'noclip', words: `${ids.ui}:noclip`, key: 'N', mechanism: 'fly_through' },
     ],
   },
-  // Room past the base content's block for a server's content with more and larger kinds.
-  content_block_budget_kib: 65536,
+  // The floor keeps a small machine able to play; the share lets a large one see farther without one
+  // game taking the machine.
+  memory_budget: { floor_mib: 2048, system_share: 0.125 },
   // The client's own content and the content of the servers it joined last.
   content_cache_entries: 32,
 };

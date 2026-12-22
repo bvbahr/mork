@@ -28,6 +28,20 @@ bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
     return true;
 }
 
+uint32_t terrain_cull_page_bytes(void)
+{
+    const TerrainCull *cull = nullptr;
+    return (uint32_t)(TERRAIN_HEADER_INTS * sizeof *cull->page_headers + sizeof *cull->next_live
+                      + sizeof *cull->seen_pages + sizeof *cull->seen_order
+                      + TERRAIN_PAGE_RUNS * (sizeof *cull->drawn_runs + sizeof *cull->ladder_runs));
+}
+
+uint32_t terrain_cull_chunk_bytes(void)
+{
+    const TerrainCull *cull = nullptr;
+    return (uint32_t)sizeof *cull->sectors;
+}
+
 void terrain_cull_shutdown(TerrainCull *cull)
 {
     free(cull->page_headers);

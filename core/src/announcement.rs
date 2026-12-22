@@ -3,7 +3,7 @@
 //! handshake declines a client the two disagree for, and the same type is the client's own side of
 //! that comparison, so one function judges both.
 
-use crate::content::{MAX_SERVER_ACTORS, SharedContent};
+use crate::content::{ExtentContent, MAX_SERVER_ACTORS, MAX_SUBSCRIPTIONS, SharedContent};
 use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, MorkDeclineDetail, PROTOCOL_DIGEST};
 use crate::world::worldgen::WORLDGEN_VERSION;
@@ -27,6 +27,11 @@ pub struct MorkAnnouncement {
     /// slot by (D-VJ4AJBXXRDPTBKNA): no actor the server tells has an id at or past it. 0 for a client's own record,
     /// which has no table.
     pub actors: u32,
+    /// How far the server lets a client see, on the ground and up and down, in metres, as its content states it:
+    /// the client turns them into chunks by the rule both peers share (`content::reach`), so a client clamped to
+    /// them follows exactly what the server lets it. 0 for a client's own record.
+    pub view_horizontal_m: u32,
+    pub view_vertical_m: u32,
 }
 
 /// The announcement of nothing: what a view shows before a server has announced anything.
@@ -38,6 +43,8 @@ impl Default for MorkAnnouncement {
             protocol_digest: 0,
             content: MorkContentIdentity::default(),
             actors: 0,
+            view_horizontal_m: 0,
+            view_vertical_m: 0,
         }
     }
 }
@@ -51,7 +58,8 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces with `shared` content, of no actor slots: a server says its own (`with_actors`).
+    /// What this build announces with `shared` content, of no actor slots and no view distance: a server says its own
+    /// (`with_actors`, `with_view_distance`).
     pub fn of_this_build(shared: &SharedContent) -> Self {
         Self {
             build_id: BUILD_ID,
@@ -59,7 +67,20 @@ impl MorkAnnouncement {
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::of(shared),
             actors: 0,
+            view_horizontal_m: 0,
+            view_vertical_m: 0,
         }
+    }
+
+    /// This announcement of a server that lets a client see `view_distance`.
+    #[must_use]
+    pub const fn with_view_distance(self, view_distance: ExtentContent) -> Self {
+        Self { view_horizontal_m: view_distance.horizontal_m, view_vertical_m: view_distance.vertical_m, ..self }
+    }
+
+    /// How far the server lets a client see.
+    pub const fn view_distance(&self) -> ExtentContent {
+        ExtentContent { horizontal_m: self.view_horizontal_m, vertical_m: self.view_vertical_m }
     }
 
     /// This announcement of a server whose table holds `actors` slots.
@@ -79,6 +100,8 @@ impl MorkAnnouncement {
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::default(),
             actors: 0,
+            view_horizontal_m: 0,
+            view_vertical_m: 0,
         }
     }
 
@@ -87,10 +110,15 @@ impl MorkAnnouncement {
         padded_text(&self.build_id)
     }
 
-    /// Whether the record holds what a peer may send: a build id of text, and no more actor slots than a server may
-    /// declare. The wire accepts nothing else.
+    /// Whether the record holds what a peer may send: a build id of text, no more actor slots than a server may
+    /// declare, and a view distance a server's content may state, within the world's height and the chunks one
+    /// client may follow. The wire accepts nothing else.
     pub fn is_well_formed(&self) -> bool {
-        self.build().is_some() && self.actors <= MAX_SERVER_ACTORS
+        let view_distance = self.view_distance();
+        self.build().is_some()
+            && self.actors <= MAX_SERVER_ACTORS
+            && view_distance.validate().is_ok()
+            && view_distance.followed_chunks() <= MAX_SUBSCRIPTIONS
     }
 
     /// Why a client that holds `self` cannot play on a server that announces `server`, with what
@@ -129,6 +157,7 @@ impl MorkAnnouncement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::coords::WORLD_HEIGHT_METRES;
 
     fn base() -> MorkAnnouncement {
         MorkAnnouncement::of_this_build(&crate::content::tests_support::base_shared())
@@ -203,5 +232,20 @@ mod tests {
         assert!(!broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'x'), "text after padding");
         assert!(!broken(|a| a.build_id[0] = b'\n'), "a byte that is not printable");
         assert!(broken(|a| a.actors = MAX_SERVER_ACTORS) && !broken(|a| a.actors = MAX_SERVER_ACTORS + 1));
+        // 192 by 96 m is 51 by 51 by 25 chunks with the ring, within the 65,536 a client may follow; a metre
+        // farther is 53 by 53 by 25, past them.
+        let seeing = |horizontal_m, vertical_m| {
+            let view_distance = ExtentContent { horizontal_m, vertical_m };
+            well.with_view_distance(view_distance).is_well_formed()
+        };
+        assert!(seeing(0, 0) && seeing(0, WORLD_HEIGHT_METRES));
+        assert!(!seeing(WORLD_HEIGHT_METRES + 1, 0) && !seeing(0, WORLD_HEIGHT_METRES + 1), "past the world's height");
+        assert!(seeing(192, 96) && !seeing(193, 96), "past the chunks one client may follow");
+    }
+
+    #[test]
+    fn a_client_s_own_record_announces_no_view_distance() {
+        assert_eq!(MorkAnnouncement::of_this_core().view_distance(), ExtentContent { horizontal_m: 0, vertical_m: 0 });
+        assert_eq!(base().view_distance(), MorkAnnouncement::of_this_core().view_distance(), "until a server says");
     }
 }

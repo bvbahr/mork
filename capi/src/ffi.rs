@@ -44,20 +44,19 @@ use std::time::Duration;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
-use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::CacheNotes;
+use mork_core::content::{CacheNotes, MorkSessionTuning};
 use mork_core::folders;
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
-use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
+use crate::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use crate::profile::MorkProfileCause;
 use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
@@ -706,37 +705,56 @@ pub unsafe extern "C" fn mork_core_view(core: *const MorkCore) -> *const MorkVie
     unsafe { live_core(core) }.map_or(null(), |core| core::ptr::from_ref(unsafe { CoreApi::view_of(core) }))
 }
 
-/// What the block of a session for `spec` and `announcement` must be like, stored in `out` on
-/// `MorkResult_Ok`. It is `MorkResult_BadState` until the content is loaded, as the session's
-/// world reads the palette and worldgen from it, and for a spec with actors while it is held
-/// without its kinds, as their table is sized for them; `MorkResult_OtherContent` while content of
-/// another identity than the announcement's is held.
+/// The session for the announced server and the held content: the farthest view distance the content offers that the
+/// server lets the client see and `limits` holds, its spec and what its block must be like, stored in `out` on
+/// `MorkResult_Ok` and kept for `mork_core_session_begin`. `MorkResult_NoRoom` when not even the shortest offer fits,
+/// which `mork_core_decline_join_for_view_distance` then tells the server. `MorkResult_BadState` until the content is
+/// loaded, as the session's world reads the palette and worldgen from it, and with actors while it is held without
+/// their kinds, as their table is sized for them; `MorkResult_OtherContent` while content of another identity than
+/// the announcement's is held.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `spec` and `announcement` null or valid;
-/// `out` null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `tuning` and `limits` null or valid; `out` null or valid
+/// for a write.
 #[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_session_footprint(
+pub unsafe extern "C" fn mork_core_session_plan(
     core: *mut MorkCore,
-    spec: *const MorkSessionSpec,
-    announcement: *const MorkAnnouncement,
-    out: *mut MorkFootprint,
+    tuning: *const MorkSessionTuning,
+    limits: *const MorkSessionLimits,
+    out: *mut MorkSessionPlan,
 ) -> MorkResult {
     panic_hook::install();
     if out.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle, `spec` and `announcement` null or valid, and `out`
-    // is valid for a write.
+    // SAFETY: the caller guarantees the handle, `tuning` and `limits` null or valid, and `out` is valid for a write.
     unsafe {
         enter(core, |api| {
-            let (Some(spec), Some(announcement)) = (spec.as_ref(), announcement.as_ref()) else {
+            let (Some(tuning), Some(limits)) = (tuning.as_ref(), limits.as_ref()) else {
                 return MorkResult::BadArgument;
             };
-            deliver(out, api.session_footprint(spec, announcement))
+            let plan = api.session_plan(tuning, limits).map_err(|unplanned| match unplanned {
+                Unplanned::NothingFits(_) => MorkResult::NoRoom,
+                Unplanned::Call(result) => result,
+            });
+            deliver(out, plan)
         })
     }
+}
+
+/// Answers a view in `MorkConnState_AwaitingContent` for which `mork_core_session_plan` found no view distance that
+/// fits: declines the join with `MorkDecline_NoViewDistanceFits`, and tells the server what bound it.
+/// `MorkResult_BadArgument` when the last plan found none such; `MorkResult_BadState` and `MorkResult_QueueFull` as
+/// for `mork_core_decline_join`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the join was not declined"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_decline_join_for_view_distance(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, CoreApi::decline_join_for_view_distance) }
 }
 
 /// Writes the user's cache folder to `out`, NUL-terminated: the folder the system names for mork's
@@ -845,7 +863,7 @@ pub unsafe extern "C" fn mork_core_content_seed(
 /// unpacked assets in `assets_dir`, stored in `out` on `MorkResult_Ok`; a null `assets_dir`
 /// measures the content without its actor kinds. An entry of `identity` missing from the cache, or
 /// no longer its key, is `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past
-/// the client's `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
+/// `allowance_bytes`, what the client's memory budget leaves it, is `MorkResult_BadContent`. `why` is written as
 /// `mork_core_content_seed` writes it, and `decline`, when not null, on every return but those of a
 /// refused handle or a null `out`: whether the failure is a reason to decline the join at hand,
 /// `MorkDecline_None` when it is not.
@@ -861,6 +879,7 @@ pub unsafe extern "C" fn mork_core_content_footprint(
     identity: MorkContentIdentity,
     content_dir: *const c_char,
     assets_dir: *const c_char,
+    allowance_bytes: u64,
     out: *mut MorkFootprint,
     decline: *mut MorkDecline,
     why: *mut c_char,
@@ -883,7 +902,7 @@ pub unsafe extern "C" fn mork_core_content_footprint(
             if !cache_why(why, why_len) {
                 return MorkResult::BadArgument;
             }
-            let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes);
+            let measured = api.content_footprint(identity, content_dir, assets_dir, allowance_bytes, &mut notes);
             match measured {
                 Ok(footprint) => {
                     explain_with_notes(why, why_len, "", &notes);
@@ -1216,34 +1235,21 @@ pub unsafe extern "C" fn mork_position_to(
 
 /// Starts holding the server's world in `block`, once connected and with no session ending. The
 /// block stays the core's until the view's `session` shows `Absent` after `mork_core_session_end`,
-/// or `mork_core_shutdown` has returned. The world is the one the view's `announcement` describes,
-/// which `mork_core_session_footprint` sized the block for. A spec that cannot work is
-/// `BadArgument`; a block too small or misaligned is `BadBlock`.
+/// or `mork_core_shutdown` has returned. The session is the one `mork_core_session_plan` last planned,
+/// for the world the view's `announcement` describes, and the view shows its view distance as the one
+/// in use. `BadState` without a plan since the connection; a block too small or misaligned is `BadBlock`.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes;
-/// `spec` null or valid.
+/// `core` must be null or a handle from `mork_core_init`; `block` must be valid for `len` bytes.
 #[must_use = "an error means no session was started"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_session_begin(
-    core: *mut MorkCore,
-    block: *mut c_void,
-    len: usize,
-    spec: *const MorkSessionSpec,
-) -> MorkResult {
+pub unsafe extern "C" fn mork_core_session_begin(core: *mut MorkCore, block: *mut c_void, len: usize) -> MorkResult {
     panic_hook::install();
     if block.is_null() {
         return MorkResult::BadBlock;
     }
-    // SAFETY: the caller guarantees the handle, the block, and `spec` null or valid.
-    unsafe {
-        enter(core, |api| {
-            let Some(spec) = spec.as_ref() else {
-                return MorkResult::BadArgument;
-            };
-            api.begin_session(block.cast(), len, spec)
-        })
-    }
+    // SAFETY: the caller guarantees the handle and the block.
+    unsafe { enter(core, |api| api.begin_planned(block.cast(), len)) }
 }
 
 /// Starts giving the session's block back and returns at once. The block is the client's again

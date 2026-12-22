@@ -69,6 +69,9 @@ bool resident_bytes(uint64_t *out);
    false when the system will not say. */
 bool process_cpu_ns(uint64_t *out);
 
+/* The machine's physical memory, in bytes, stored in `out`; false when the system will not say. */
+bool system_memory_bytes(uint64_t *out);
+
 /* The GPU memory the process's own graphics contexts hold, in bytes, stored in `out`: on Linux the
    sum of the `drm-total-*` keys its DRM file descriptors report in /proc/self/fdinfo, each client
    once however many descriptors share it. False when the system will not say: on Windows, with a
