@@ -24,6 +24,16 @@ Bounds, from the budget and not from a run:
 | The pacing is the harness's cost and no player's play | every player walks and jumps at once, every tick | a straight walk at 5.0 m/s without a jump already changes a body's box in two ticks of three (a 0.5 m voxel is 3 ticks of walking and the box has two edges on each axis), so the floods without the jump stay above half of those with it |
 | The processor's clock: a sim thread that is mostly idle runs slower under the powersave governor | the same work would then read as more CPU in a light phase than in a heavy one | a fixed spin timed each tick takes the same within a tenth in every phase |
 
+Written after the first two runs and before the third, which has every cut of the approach prototyped together:
+
+| Claim of the approach | What would disprove it |
+|---|---|
+| The cuts together make the tick fit at the clock an idle server runs at | a workload of the criteria (R128 concentrated, P256, L512 within 48 m) over 8 ms at p99 with every tick scaled to that clock |
+| Looking for each player every fourth tick lights a quarter of them a tick | more than two floods a tick with eight players |
+| Finding a goal again only for a change near its place bounds the lookups while walls go up | more than eight lookups a tick, one a player, over a phase of edits every tick |
+| The reduced tier is cheap with no table of ground | more than 1 ms for the turns of 480 mobs, an eighth of the budget |
+| A smaller budget for routes still leads a hunter to its prey | the routes lead on average more than 2.5 m from the place wanted, half a second of a player's walk, which is how old a pose the wire already lets a client be told |
+
 ## Approach
 TODO
 
