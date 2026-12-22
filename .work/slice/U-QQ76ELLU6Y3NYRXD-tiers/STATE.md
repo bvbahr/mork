@@ -10,6 +10,8 @@ success_criteria:
   - 'A mob beyond the players'' 16 m reach moves instead of freezing, and its promotion to the full tier passes the support and clearance checks against held blocks: a module test covers a top over a cave, a non-solid opaque top and a gap too low for zombie_1, and the scenario counts promotions moved or held back'
   - Tiers, staggering and the walkability graph's regions follow tick, id and position only and replay identically on the same build; regions are sized at freeze with a saturated fixture, allocate nothing in steady ticks and ship with their first consumer
   - With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # slice/tiers
@@ -31,10 +33,11 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-The default map's shape is not ruled (the owner, 2026-12-22; look-study's relief question). Step 4 is on main and step 3 is finished as it stands. The hunts on calm ground (Evidence) show that both 3b and 5 are needed however steep it is made, so neither waits for that answer. 3b is being built on task/tiers-followers-code, from task/tiers-lookup, and the two merge together; its round selects the fixtures again first (PLAN.md, 3).
+Hold: may step 3b merge over its missed limit, and what a zombie does at a cliff (drive-calls/2026-12-22-cliffs-and-words of the shelf)
 
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 3b is built and reviewed (task/tiers-followers-code, df20d56e) and waits for the owner: cold ground, not hunted, is worse by 20.8 ± 10.6 ticks in 1,000 where +15 with its error is the most. The sheet is drive-calls/2026-12-22-cliffs-and-words of the shelf: `merge-following` (recommended: merge) and `cliff-behaviour` (recommended: over the edge after the player). On a yes, main goes into the branch, then CI, and 3 and 3b merge together with suite-named; the answers of the three older sheets are worked into the documents after that. The default map's shape is not ruled (the owner, 2026-12-22); the hunts on calm ground show that 3b and 5 are needed however steep it is made.
+
+
 Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3, 3b and 5 cut. Their design is settled, with its prototype on proto/tiers-routes, which never merges. Step 3's code comes next, on task/tiers-lookup, which takes the hunts of task/tiers-floor with it. If its own hunts do not pass, it waits for 3b and the two merge together.
 
 Step 3 is built (task/tiers-lookup, 92e60f42) and its hunts stay open on one measure, routed and not hunted (+9.98 ± 7.87 ticks over 48 worlds, where +15 with its error is the most), so it waits for 3b. Its review closed all but one finding, which 3b's round takes first, with a test: `step_class` releases the slots nobody follows before `follow_goals` has given this tick's goals their routes, and a pursuer that changes target is reset, its route too. So a field whose last follower turns to another player is cleared on the tick another hunter turns to it, and is built again. Main has the same order.
@@ -48,6 +51,8 @@ What waits for the owner, and what waits on the answer:
 - **504 mobs all close to players** (`how-the-500-stand`, on the same sheet) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
 
 ## Evidence
+- Step 3b (df20d56e; check passes, suite 1992 passed and 23 skipped): astra's three findings closed in its verification (MERGE). The 48-world hunts are no worse on all measures but two: cold not hunted +20.8 ± 10.6 against the looks' build, and routed not hunted +7.5 ± 9.9, which the bound of 15 leaves open.
+- Why cold ground is hunted less (seeds 7, 29 and 14 traced): stopping fields is not the cause, since the older whole-field code at a budget of 60,000 gives the same rise (+20.82 ± 10.00), and the long way round is 14 % of it. A mob with a route stays on a cliff's top, since routes drop at most `drop_limit_m` (1.5 m), while the players of the hunt drop up to 48 to 59 m. A mob without a route walks straight at its player and off the edge, and stays near. Past about 21 m of height a hunter is out of the sim's reach and is not stepped, and it holds its target there. Not established: why each routed mob stopped, and why worlds differ so much.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 None of the criteria is met yet. What the design rests on comes from prototypes that are not kept.
 
@@ -147,6 +152,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 **Step 4, a look every fourth tick** (task/tiers-looks, 61a20025 on main): reviewed by astra and verified, the named suite 3 of 3 with main merged in, CI 51091509909 green on the squash's own tree.
 
 ## Harvest
+- [ ] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
+- [ ] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning

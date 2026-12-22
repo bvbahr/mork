@@ -11,6 +11,8 @@ success_criteria:
   - Where a fine sloped mesh meets a coarse stepped one no hole shows, after an edit and across a level transition, tested on the adjoining meshes
   - A neighbour the mesh job does not hold is unknown ground and never air, tested with a marked edge beside an absent neighbour, and the longest run a mesh holds is confirmed or changed with SIDE_TRIM
   - 'Shipped content draws as before: the frame scenarios on the reference machine hold gpu-terrain at most 7 ms p99 and gpu at most 14 ms p99 with no measurable rise against main, and a ramp-bearing fixture''s cost is recorded beside them'
+awaiting: owner
+awaiting_since: 2026-12-22
 ---
 
 # task/ramp-draw
@@ -38,10 +40,9 @@ Out:
 - Shipped content has no ramp length, and the gate refuses one, so only fixtures draw a slope; the measured run on sloped ground comes from a branch that never merges
 
 ## Next
-- Commits 1 and 3 to 6 of DESIGN.md's order are on main, and the mesh job's loop is mended (4ad66e97). What is left is the last criterion: the eyes scene's terrain costs more with the slopes' code than without (Evidence, the paired runs), so "no measurable rise" is not met, though both budgets are.
-  - the nine runs in turn did not part the shader from its parent by their rule (Evidence), but all runs together point at the slope's branches in the fragment stage. Next is a cheaper form of that stage, for when a slot is free (L-2G656AQKKVCIR4PQ, L-Q3SNOLQFDSZW5XB5), judged in frame-eyes by a rule fixed before it
-  - if none is found, the owner's word on the rise
-- The contract stands. The reviewer's verification closed four of seven findings and left three open, which the lead narrowed instead of a new round, as none is a fault slopes add: flat ground already shows the same gap from inside an opaque cube that can be entered, and under a chunk that arrives, and the light check's margin is a test's to cover. DESIGN.md says each. The code reviews judge the commits against it.
+Hold: whether the eyes scene's small rise is accepted (slopes-cost, drive-calls/2026-12-22-cliffs-and-words of the shelf)
+
+All commits of DESIGN.md's order are on main. On accept: harvest and close, with task/ramp-draw-open and the worktrees.
 
 ## Evidence
 - 2026-12-22 the count in DESIGN.md: a throwaway test over three generated places at both views, never committed. Runs of 5 against today: quads -2.8 to -3.9 %, listed runs -0.7 to +2.2 %. Counted again after the review, with each slope drawn by the chunk that holds it. Counts only; nothing was timed
@@ -75,6 +76,8 @@ Out:
   | with it, the slope's branches out of the fragment stage | 5119, 5055, and one that does not count, as it exited 1 without `connect-to-near-meshed` |
 
   **The rule failed**: 5759 without is above 5631 with, so the cost is not shown by it. Seen afterwards, and so no verdict: over the three sets of runs 8 of 9 with slopes in the build have a p99 above 5.5 ms, and 1 of 9 without
+- 2026-12-22 ten runs of frame-eyes in turn, by a rule fixed before them (a rise only if the median of terrain's p99 is over 128 us above that without the slope's branches in the fragment stage): with them 6079, 5183, 5247, 5311, 5119 us, without 5567, 6015, 5055, 5630, 5567. Medians 5247 and 5567, so there is no rise and no candidate was written. The fragment stage is not where the eyes scene's earlier rise comes from, and one build's p99 spreads by about 1 ms.
+- Sloped ground, on the branch that never merges (task/ramp-draw-open), scenario frame on the reference machine: terrain p99 4416 to 4479 us and mean 3543 (7000 allowed).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -102,3 +105,4 @@ Out:
 - [ ] process: `scripts/content.sh` run in a worktree without `mise x --` writes into the main checkout's build folder, as nothing else tells it the worktree's own
 - [ ] backlog: a frame-eyes run ended without `connect-to-near-meshed` though the join ended (`client/src/visit.c` reports it only if a pump sees every near chunk meshed at once): find out why, as it costs a run
 - [ ] learning: two runs of a frame scenario cannot show a 5 % rise in a p99; builds run in turn, three each, under a rule fixed first, could
+- [ ] learning: one build's gpu-terrain p99 in frame-eyes spreads about 1 ms over five runs, so a cause picked from three runs a side may not be one
