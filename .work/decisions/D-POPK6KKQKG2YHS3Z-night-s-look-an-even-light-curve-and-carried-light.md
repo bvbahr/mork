@@ -19,7 +19,7 @@ By night beside a glowstick the old curve (falloff 0.8, floor 0.04) stepped abou
 
 ## Decision
 - The view settings' light exponent replaces falloff and floor: a level draws at its share of the brightest raised to the exponent, shipped at 2.2.
-- A face of every voxel takes each corner of its square from the brightest of the four grid voxels in front around it and blends the corners, nine reads a light; coarse faces keep their pooled cells.
+- A face of every voxel takes each corner of its square from the brightest of the four grid voxels in front around it and blends the corners. The light job packs a light's levels 4 bits each in blocks of 2x2x2 voxels, so the nine levels come from four words read a light; coarse faces keep their pooled cells.
 - The blend ships as built in the shader, not as a corner grid of carried light: the owner chose ship-blend on the night-floor sheet (2026-12-10), without comment, against the lead's recommendation of the corner grid, and so accepted seven carriers' terrain at or just over its budget.
 
 ## Why
@@ -30,4 +30,4 @@ By night beside a glowstick the old curve (falloff 0.8, floor 0.04) stepped abou
 ## Consequences
 - The pool draws brighter than the sim, as the mesh's corners do: half a level to a level mid-square, up to two at a corner where light falls along both of the face's directions, and fades across one voxel the sim calls unlit.
 - Dim levels draw darker than before (the moon under open sky 0.27 for 0.33 encoded), mid levels a little brighter.
-- Terrain has no margin left with many carriers in view, one round of seven already 0.1 ms over; the corner grid is the backlog's answer once a judged scene has many carriers.
+- With nine reads a light, seven carriers in view left terrain no margin. The packed levels (task/corner-grid, 2026-12-23) took walkers' terrain p99 from a median of 7.07 to 5.79 ms on the reference machine with no pixel changed, at 17,388 bytes a light for 28,276. A grid of corner levels, the other way to four reads, was turned down by the owner on 2026-12-16 for how its light folds over an edge.
