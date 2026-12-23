@@ -14,8 +14,10 @@ void main() {
   at = look_across(at, step_by.zw);
 #endif
   vec3 e = textureLod(from, at, 0.0).rgb;
-  if (step_by.x > 0.0) {
-    e = pow(pow(e, vec3(2.2)) + texture(glow, v_uv).rgb * T_bloom, vec3(1.0 / 2.2));
+  vec3 shines = step_by.x > 0.0 ? texture(glow, v_uv).rgb * T_bloom : vec3(0.0);
+  /* Most of the picture lies where nothing shines, and is as it was. */
+  if (shines.r + shines.g + shines.b > 0.0003) {
+    e = pow(pow(e, vec3(2.2)) + shines, vec3(1.0 / 2.2));
   }
   if (step_by.y > 0.0) {
     float l = dot(e, vec3(0.30, 0.59, 0.11));

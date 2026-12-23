@@ -46,9 +46,9 @@ typedef struct FacetRun {
     bool known;
     /* Whether it holds natural ground alone, which a shorter pixel stage draws. */
     bool natural;
-    /* And whether one light lies on all of it, bar what is carried by, which a shorter one still draws: the open
-       sky's, or none, as in the caves. */
-    bool even, dark;
+    /* And whether one light lies on all of each quad, bar what is carried by, which a shorter one still draws:
+       the open sky's, or none, as in the caves. `dark` where it is none on all of them, `mixed` on some. */
+    bool even, dark, mixed;
 } FacetRun;
 /* The box round what a chunk draws, from its low corner in metres. */
 typedef struct FacetBox {

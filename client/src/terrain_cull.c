@@ -141,8 +141,8 @@ static bool run_may_see(const FacetRun *run, const float eye[3])
     float length = sqrtf(squared);
     float reach = along >= length * run->leans_cos
                     ? length : along * run->leans_cos + sqrtf(fmaxf(squared - along * along, 0)) * run->leans_sin;
-    /* A little more, for what a corner's packing turns a facet by. */
-    return reach + 0.01f * length + 0.05f > run->depth;
+    /* A little more, for what the sums above lose to rounding: the corners are those that are drawn. */
+    return reach + 0.0005f * length + 0.01f > run->depth;
 }
 
 /* Whether a light or a shadow of `stirs` may fall in the box from `low` to `high`. They are those of the frame
@@ -230,7 +230,7 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
                     if (facets->even && facets->dark && !stirs) {
                         cull->dark_runs[cull->dark_count++] = number | TERRAIN_RUN_DARK;
                     } else if (facets->even && !stirs) {
-                        cull->even_runs[cull->even_count++] = number;
+                        cull->even_runs[cull->even_count++] = number | (facets->mixed ? TERRAIN_RUN_MIXED : 0);
                     } else if (facets->natural) {
                         cull->natural_runs[cull->natural_count++] = number;
                     } else {
