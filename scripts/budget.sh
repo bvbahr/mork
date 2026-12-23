@@ -65,7 +65,7 @@ budget_lock_exclusive() {
 
 # budget_wait_quiet <what> <others' limit in percent> <longest wait in seconds> [<lock file>]: holds
 # the suite's run, or its harness build's, back until the host is quiet (`harness wait-quiet`).
-# Given the lock, the run is measured, void off the suite's governor: the harness takes the lock
+# Given the lock, the run is measured, void off the performance governor: the harness takes the lock
 # exclusively on descriptor 9, opened here on it, which the script keeps and the processes it starts
 # inherit. A run that is void ends the script, with the harness's status.
 budget_wait_quiet() {

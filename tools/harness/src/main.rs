@@ -75,7 +75,7 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   wait-quiet <what> <others' limit in percent> <longest wait in seconds> [<lock file>]
                                holds the suite's run back until the host is quiet; given the lock, takes it
                                on descriptor 9, which the caller opened on it, and voids the run at once
-                               off the suite's governor
+                               off the performance governor
   run-wait <what> [<lock file>]
                                the same for a run that measures apart from the suite, by the limits in
                                TEST_OTHERS_PERCENT and TEST_QUIET_WAIT_SECONDS, unless it holds
@@ -265,7 +265,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         }
         ["wait-quiet", what, limit, longest, lock @ ..] if lock.len() <= 1 => {
             let lock = lock.first().filter(|file| !file.is_empty()).map(Path::new);
-            let wait = wait::Wait::new(what, verdict::Measurement::Suite, parse(limit)?, parse(longest)?, lock)?;
+            let wait = wait::Wait::new(what, parse(limit)?, parse(longest)?, lock)?;
             wait::wait_quiet(&wait, &mut wait::Machine, out)
         }
         ["run-wait", what, lock @ ..] if lock.len() <= 1 => {

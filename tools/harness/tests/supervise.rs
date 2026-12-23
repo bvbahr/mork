@@ -325,7 +325,7 @@ fn standin_frame_run_layout(
 
     let gov = stamp_sys.join("devices/system/cpu/cpu0/cpufreq");
     fs::create_dir_all(&gov).expect("cpufreq dir");
-    fs::write(gov.join("scaling_governor"), "powersave\n").expect("scaling_governor");
+    fs::write(gov.join("scaling_governor"), "performance\n").expect("scaling_governor");
 
     write_script(&cargo.join("release/mork-server"), server_script);
     write_script(&out.join("linux/client"), seat_script);

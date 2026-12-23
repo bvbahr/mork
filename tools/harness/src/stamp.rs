@@ -338,13 +338,13 @@ pub mod tests {
         folder
     }
 
-    /// A complete stamp, as a headless run on this machine would leave it, with powersave for its
+    /// A complete stamp, as a headless run on this machine would leave it, with performance for its
     /// governor and a known power line, so that it verifies on any machine.
     pub fn good() -> String {
         let me = std::process::id();
         format!(
             "commit 0123456789abcdef\nchanges clean\nname 0123456789\ncheckout current\nprofile release\n\
-             host test\ncpu-model a CPU\nthreads 8\ngovernor powersave\npower profile none, on AC\n\
+             host test\ncpu-model a CPU\nthreads 8\ngovernor performance\npower profile none, on AC\n\
              load-before 0.1 0.2 0.3\nbusiest-before 1.0% a\nticks-before 0 0 0 {me} 0 1000.0\n\
              load-after 0.1 0.2 0.3\nbusiest-after 1.0% a\nticks-after 0 0 0 {me} 0 1050.0\n\
              others 0.0 cpu-seconds over 50.0 s on 8 threads, 0.0 % of the machine's CPU, the run itself 0.0\n\

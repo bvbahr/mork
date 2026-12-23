@@ -9,7 +9,7 @@
 //! outstanding, and the day's runs against the cap (`due`); and how far each budget is from its
 //! figures over the runs (`headroom`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -200,6 +200,31 @@ impl Entry {
     fn alike(&self, other: &Self) -> bool {
         self.run == other.run && self.machine == other.machine && self.setup() == other.setup()
     }
+
+    /// Where its machine and setup differ from `other`'s, for words that say why they are not alike.
+    fn differences(&self, other: &Self) -> String {
+        let flat = |entry: &Self| {
+            let mut flat = BTreeMap::from([("machine".to_owned(), entry.machine.clone())]);
+            for (part, stamp) in entry.setup().as_ref().and_then(Value::as_object).into_iter().flatten() {
+                for (name, value) in stamp.as_object().into_iter().flatten() {
+                    flat.insert(
+                        format!("{part} {name}"),
+                        value.as_str().map_or_else(|| value.to_string(), str::to_owned),
+                    );
+                }
+            }
+            flat
+        };
+        let (mine, theirs) = (flat(self), flat(other));
+        let names: BTreeSet<&String> = mine.keys().chain(theirs.keys()).collect();
+        let said = |value: Option<&String>| value.map_or("none", String::as_str).to_owned();
+        names
+            .into_iter()
+            .filter(|name| mine.get(*name) != theirs.get(*name))
+            .map(|name| format!("{name} {}, not {}", said(mine.get(name)), said(theirs.get(name))))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
 }
 
 /// Every entry of the store, oldest first: an id begins with the time it was recorded.
@@ -232,12 +257,16 @@ pub fn anchors(store: &Path) -> Result<Anchors, Exit> {
 }
 
 /// Whether the run stands for its commit in a baseline: a valid main-line run that compared clean,
-/// an anchor, or the valid confirmation of one that did not compare clean, which stands in its place,
-/// so that a commit counts once and a flag that did not reproduce leaves no mark.
-pub fn stands(entry: &Entry, anchors: &Anchors) -> bool {
+/// an anchor, or the valid confirmation, alike, of one that did not compare clean, which stands in its
+/// place, so that a commit counts once and a flag that did not reproduce leaves no mark. That the
+/// two are alike is asked here too, as a run is recorded and compared by its own commit's harness.
+pub fn stands(entry: &Entry, all: &[Entry], anchors: &Anchors) -> bool {
     let anchor = anchors.values().any(|id| *id == entry.id);
     let compared = entry.compared.is_some();
-    entry.kind == Kind::Main && entry.valid() && (anchor || (compared && (entry.confirms.is_some() || entry.clean())))
+    let confirms_alike = || all.iter().any(|first| entry.confirms.as_ref() == Some(&first.id) && entry.alike(first));
+    entry.kind == Kind::Main
+        && entry.valid()
+        && (anchor || (compared && (confirms_alike() || entry.clean() && entry.confirms.is_none())))
 }
 
 /// The UTC day and the moment, as an entry's day and its id's start, of the time given.
@@ -423,8 +452,10 @@ impl References {
     /// for their commits, of the same run on the same machine and setup, when there are enough, and
     /// the anchor, when it ran on that setup.
     fn chosen(entry: &Entry, all: &[Entry], anchors: &Anchors) -> Self {
-        let earlier: Vec<&Entry> =
-            all.iter().filter(|other| other.id < entry.id && other.alike(entry) && stands(other, anchors)).collect();
+        let earlier: Vec<&Entry> = all
+            .iter()
+            .filter(|other| other.id < entry.id && other.alike(entry) && stands(other, all, anchors))
+            .collect();
         let baseline = if earlier.len() < BASELINE_RUNS {
             Vec::new()
         } else {
@@ -582,6 +613,14 @@ pub fn compare(root: &Path, store: &Path, id: &str, out: &mut dyn Write) -> Done
     let references = match &entry.confirms {
         Some(first) => {
             let first = all.iter().find(|other| other.id == *first).ok_or_else(|| fail(format!("no run {first}")))?;
+            if !entry.alike(first) {
+                return Err(fail(format!(
+                    "{id} ran on another setup than {}, which it confirms ({}), so it is not compared as its \
+                     confirmation",
+                    first.id,
+                    entry.differences(first)
+                )));
+            }
             References::of(
                 first
                     .compared
@@ -623,10 +662,10 @@ pub enum Owed {
     /// A valid main-line run recorded but not compared: compare it, which takes no run.
     Compare(String),
     /// What only the lead or the owner can give: an anchor to compare with, or a look at a head that
-    /// ran its attempts, or at a confirmation that came back void or broken.
+    /// ran its attempts, or at a confirmation that came back void or broken or ran on another setup.
     Held(String),
     /// A valid main-line run that did not compare clean, the oldest: run its commit again, confirming
-    /// it. A valid confirmation settles it; one that is not holds the store, so it is run once unattended.
+    /// it. A valid confirmation, alike, settles it; any other holds the store, so it is run once unattended.
     Confirm {
         id: String,
         commit: String,
@@ -644,19 +683,30 @@ pub enum Owed {
 const COVERED: [(&str, &str); 2] = [("world", "world"), ("the drawn parts", "frame-unsynced")];
 
 /// What a valid main-line run that confirms none owes, if anything: its comparison, an anchor to
-/// compare it with, or a confirmation, unless a valid one was made. A confirmation that came back void
-/// or broken holds the store for a person to look, as a second one would spend the machine on the
-/// same doubt.
+/// compare it with, or a confirmation, unless a valid one, alike, was made. A confirmation that came
+/// back void or broken, or ran on another setup, holds the store for a person to look, as a second
+/// one would spend the machine on the same doubt.
 fn owes(entry: &Entry, all: &[Entry], anchors: &Anchors) -> Option<Owed> {
     if entry.compared.is_none() {
         return Some(Owed::Compare(entry.id.clone()));
     }
     let anchor = anchors.values().any(|id| *id == entry.id);
     let confirmations: Vec<&Entry> = all.iter().filter(|later| later.confirms.as_deref() == Some(&entry.id)).collect();
-    if anchor || entry.clean() || confirmations.iter().any(|confirmation| confirmation.valid()) {
+    if anchor || entry.clean() || confirmations.iter().any(|later| later.valid() && later.alike(entry)) {
         return None;
     }
     if let Some(last) = confirmations.last() {
+        if last.valid() {
+            return Some(Owed::Held(format!(
+                "{0}'s confirmation {1} ran on another setup ({2}), so it neither confirms nor clears it: \
+                 look at why the setups differ, then confirm {0} by hand on its own setup \
+                 (MORK_SCENARIOS_CONFIRMS={0}); if that setup cannot be had again, what becomes of the flag \
+                 is the owner's to say",
+                entry.id,
+                last.id,
+                last.differences(entry)
+            )));
+        }
         return Some(Owed::Held(format!(
             "{}'s confirmation {} came back {}: look at it, then confirm {} by hand \
              (MORK_SCENARIOS_CONFIRMS={})",
@@ -784,7 +834,7 @@ pub fn headroom(store: &Path, runs: usize, out: &mut dyn Write) -> Done {
     let (all, anchors) = (entries(store)?, anchors(store)?);
     let mut taken: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
     let mut counted: BTreeMap<String, usize> = BTreeMap::new();
-    for entry in all.iter().rev().filter(|entry| stands(entry, &anchors)) {
+    for entry in all.iter().rev().filter(|entry| stands(entry, &all, &anchors)) {
         let of = format!("{} on {}", entry.run, entry.machine);
         let count = counted.entry(of.clone()).or_default();
         if *count == runs {
@@ -981,7 +1031,7 @@ mod tests {
         assert_eq!(flagged, ["baseline", "anchor"], "560 us against 503 and 500, past 10 %");
         let anchors = anchors(&store).unwrap();
         let all = entries(&store).unwrap();
-        assert!(!stands(all.last().unwrap(), &anchors), "a flagged run stands for nothing unconfirmed");
+        assert!(!stands(all.last().unwrap(), &all, &anchors), "a flagged run stands for nothing unconfirmed");
         assert_eq!(owed_on("2026-12-11"), Owed::Capped(8));
         assert_eq!(
             owed_on("2026-12-12"),
@@ -994,10 +1044,85 @@ mod tests {
         assert_eq!(compare(&confirming)["references"], compared["references"]);
         let all = entries(&store).unwrap();
         assert!(
-            stands(all.last().unwrap(), &anchors) && !stands(&all[all.len() - 2], &anchors),
+            stands(all.last().unwrap(), &all, &anchors) && !stands(&all[all.len() - 2], &all, &anchors),
             "the commit counts once"
         );
         assert!(matches!(owed_on("2026-12-12"), Owed::Run(why) if why.starts_with("the drawn parts")));
+    }
+
+    /// A main-line run of commit `c1` that took `tick` on `governor`.
+    fn governed(work: &Path, tick: u64, governor: &str, confirms: Option<&str>, seconds: u64) -> String {
+        let logs = logs(work, 0, Some(tick), "c1");
+        let file = logs.join("run").join(super::super::REPORT_JSON);
+        let mut report = read_json(&file).unwrap().unwrap();
+        report["stamps"] = json!({ "world": { "governor": governor } });
+        write_json(&file, &report).unwrap();
+        recorded(&work.join("store"), &logs, Kind::Main, confirms, seconds).unwrap()
+    }
+
+    fn compared(store: &Path, id: &str) -> Result<(), Exit> {
+        super::compare(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), store, id, &mut Vec::new())
+    }
+
+    /// A store whose anchor and flagged run are on powersave; their ids.
+    fn flagged_on_powersave(work: &Path) -> (PathBuf, String, String) {
+        let store = work.join("store");
+        fs::create_dir(&store).unwrap();
+        let anchor = governed(work, 500, "powersave", None, 0);
+        pin(&store, &anchor, &mut Vec::new()).unwrap();
+        compared(&store, &anchor).unwrap();
+        let flagged = governed(work, 600, "powersave", None, 60);
+        compared(&store, &flagged).unwrap();
+        (store, anchor, flagged)
+    }
+
+    fn owed_in(store: &Path) -> Owed {
+        owed(&entries(store).unwrap(), &anchors(store).unwrap(), "2026-12-12", "c1", |_| Ok(Vec::new())).unwrap()
+    }
+
+    fn stands_in(store: &Path, id: &str) -> bool {
+        let all = entries(store).unwrap();
+        stands(all.iter().find(|entry| entry.id == id).unwrap(), &all, &anchors(store).unwrap())
+    }
+
+    #[test]
+    fn a_confirmation_on_the_same_governor_settles_the_flag_and_stands_for_the_commit() {
+        let work = work("store-confirm-alike");
+        let (store, _, flagged) = flagged_on_powersave(&work);
+        assert!(matches!(owed_in(&store), Owed::Confirm { .. }));
+        let same = governed(&work, 600, "powersave", Some(&flagged), 120);
+        compared(&store, &same).unwrap();
+        assert!(matches!(owed_in(&store), Owed::Run(why) if why.starts_with("the drawn parts")));
+        assert!(stands_in(&store, &same));
+    }
+
+    #[test]
+    fn a_confirmation_on_another_governor_is_refused_by_compare_with_how_it_differs() {
+        let work = work("store-confirm-refused");
+        let (store, _, flagged) = flagged_on_powersave(&work);
+        let other = governed(&work, 400, "performance", Some(&flagged), 120);
+        let why = compared(&store, &other).unwrap_err().said.unwrap();
+        assert!(why.contains("another setup") && why.contains("world governor performance, not powersave"), "{why}");
+        assert!(!store.join(RUNS).join(&other).join(COMPARE_JSON).exists());
+    }
+
+    #[test]
+    fn a_confirmation_on_another_governor_neither_settles_the_flag_nor_stands() {
+        let work = work("store-confirm-unsettled");
+        let (store, anchor, flagged) = flagged_on_powersave(&work);
+        let other = governed(&work, 400, "performance", Some(&flagged), 120);
+        // As a confirmed commit's older harness would leave it, which compared across setups.
+        let clean = json!({ "flags": [], "references": { "baseline": [], "anchor": anchor } });
+        write_json(&store.join(RUNS).join(&other).join(COMPARE_JSON), &clean).unwrap();
+        assert!(!stands_in(&store, &other));
+        let owed = owed_in(&store);
+        assert!(
+            matches!(&owed, Owed::Held(why) if why.contains(&other) && why.contains("world governor performance")),
+            "{owed:?}"
+        );
+        let same = governed(&work, 600, "powersave", Some(&flagged), 180);
+        compared(&store, &same).unwrap();
+        assert!(matches!(owed_in(&store), Owed::Run(_)), "one on its own setup settles it after all");
     }
 
     #[test]
@@ -1020,7 +1145,7 @@ mod tests {
         let broken = recorded(&store, &logs(&work, 101, None, "c1"), Kind::Main, Some(&flagged), 120).unwrap();
         assert!(matches!(owed_now(), Owed::Held(why) if why.contains(&broken) && why.contains("came back broken")));
         let all = entries(&store).unwrap();
-        assert!(!stands(&all[0], &anchors), "a run its confirmation did not measure stays out of every baseline");
+        assert!(!stands(&all[0], &all, &anchors), "a run its confirmation did not measure stays out of every baseline");
         recorded(&store, &logs(&work, 0, Some(500), "c1"), Kind::Main, Some(&flagged), 180).unwrap();
         assert!(
             matches!(owed_now(), Owed::Run(why) if why.starts_with("the drawn parts")),

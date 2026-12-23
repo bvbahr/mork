@@ -177,7 +177,7 @@ mod tests {
         let others = fs::File::options().append(true).open(&lock).unwrap();
         others.lock_shared().unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
-        let (mut said, mut host) = (Vec::new(), made("powersave", &[0.0]));
+        let (mut said, mut host) = (Vec::new(), made("performance", &[0.0]));
         let exit = take("the run", 1, &lock, mine.as_raw_fd(), &mut host, &mut said).unwrap_err();
         assert_eq!(host.clock, Duration::from_secs(1), "the lock is asked for until the time left is up");
         assert_eq!(exit.status, verdict::VOID);
@@ -219,7 +219,7 @@ mod tests {
         fs::write(&lock, "").unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
         let mut said = Vec::new();
-        take_exclusive("the run", &lock, mine.as_raw_fd(), &mut made("powersave", &[0.0]), &mut said).unwrap();
+        take_exclusive("the run", &lock, mine.as_raw_fd(), &mut made("performance", &[0.0]), &mut said).unwrap();
         assert_eq!(held(&lock), Held::Exclusive);
         assert!(said.is_empty(), "an unheld lock says nothing: {}", String::from_utf8_lossy(&said));
         sys::unlock(mine.as_raw_fd()).unwrap();

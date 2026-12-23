@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::verdict::{self, Measurement};
+use crate::verdict;
 use crate::{Done, Exit, lock, machine, number, runs, stamp};
 
 /// How long each sample of the machine's load lasts while a run waits for quiet: 10 s, or the
@@ -65,45 +65,36 @@ pub struct Wait<'a> {
     longest: u64,
     /// The measurement lock and the descriptor the run takes it on, for a measured run.
     lock: Option<(&'a Path, RawFd)>,
-    /// The kind of run, which decides the governor a measured one needs.
-    kind: Measurement,
     sample: Duration,
 }
 
 impl<'a> Wait<'a> {
     /// A run's wait on this machine, taking the lock on the script's descriptor 9 when it is given,
     /// which the script must have opened on it.
-    pub fn new(
-        what: &'a str,
-        kind: Measurement,
-        limit: f64,
-        longest: u64,
-        lock: Option<&'a Path>,
-    ) -> Result<Self, Exit> {
+    pub fn new(what: &'a str, limit: f64, longest: u64, lock: Option<&'a Path>) -> Result<Self, Exit> {
         if let Some(file) = lock {
             lock::check_descriptor(file)?;
         }
-        Ok(Self { what, limit, longest, lock: lock.map(|file| (file, lock::FD)), kind, sample: sample() })
+        Ok(Self { what, limit, longest, lock: lock.map(|file| (file, lock::FD)), sample: sample() })
     }
 
     #[cfg(test)]
     pub(crate) fn for_test(
         what: &'a str,
-        kind: Measurement,
         limit: f64,
         longest: u64,
         lock: Option<(&'a Path, RawFd)>,
         sample: Duration,
     ) -> Self {
-        Self { what, limit, longest, lock, kind, sample }
+        Self { what, limit, longest, lock, sample }
     }
 }
 
-/// Voids a run that is about to start on a governor its kind does not count on
-/// (`Measurement::wrong_governor`): it did not start.
-fn check_governor(what: &str, kind: Measurement, host: &mut dyn Host, out: &mut dyn Write) -> Done {
+/// Voids a measured run that is about to start on a governor it does not count on
+/// (`verdict::wrong_governor`): it did not start.
+fn check_governor(what: &str, host: &mut dyn Host, out: &mut dyn Write) -> Done {
     let governor = host.governor();
-    match kind.wrong_governor(governor.strip_prefix("governor ").unwrap_or(&governor)) {
+    match verdict::wrong_governor(governor.strip_prefix("governor ").unwrap_or(&governor)) {
         Some(why) => Err(verdict::void(out, what, &format!("{why}, so it did not start: {governor}"))),
         None => Ok(()),
     }
@@ -114,8 +105,8 @@ fn check_governor(what: &str, kind: Measurement, host: &mut dyn Host, out: &mut 
 /// measured run waits: it waits without it, so that builds, which hold it shared, go on meanwhile,
 /// then takes it exclusively on the script's descriptor, which the script keeps and the processes it
 /// starts inherit, and judges the load again over a sample under it; load that came back by then
-/// lets go of the lock and waits again, within the same longest wait. A machine on a governor the
-/// run's kind does not count on would leave a measured run void whatever its load, so it is void at
+/// lets go of the lock and waits again, within the same longest wait. A machine on a governor a
+/// measured run does not count on would leave a measured run void whatever its load, so it is void at
 /// once, without the wait (`check_governor`); the governor may change while it waits, so it is
 /// checked again under the lock on a quiet host, just before the run starts, which voids it there
 /// and lets go of the lock. Without the lock, the run is not measured, holds no lock however its
@@ -124,9 +115,9 @@ fn check_governor(what: &str, kind: Measurement, host: &mut dyn Host, out: &mut 
 /// leaves the run void, as one that went unquiet during it would be: the run did not count, and says
 /// so, rather than failing.
 pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done {
-    let Wait { what, limit, longest, lock, kind, sample } = *wait;
+    let Wait { what, limit, longest, lock, sample } = *wait;
     if lock.is_some() {
-        check_governor(what, kind, host, out)?;
+        check_governor(what, host, out)?;
     }
     let seconds = number(sample.as_secs_f64());
     let began = host.clock();
@@ -150,7 +141,7 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
             let share = host.share_over(sample)?;
             let file = file.display();
             if verdict::quiet(share, limit) {
-                if let Err(void) = check_governor(what, kind, host, out) {
+                if let Err(void) = check_governor(what, host, out) {
                     crate::sys::unlock(fd)?;
                     return Err(void);
                 }
@@ -235,14 +226,13 @@ pub fn run_wait(what: &str, lock: Option<&Path>, out: &mut dyn Write) -> Done {
     }
     let limit = verdict::setting("TEST_OTHERS_PERCENT")?;
     let longest = verdict::setting("TEST_QUIET_WAIT_SECONDS")?;
-    wait_quiet(&Wait::new(what, Measurement::Reference, limit, longest, lock)?, &mut Machine, out)
+    wait_quiet(&Wait::new(what, limit, longest, lock)?, &mut Machine, out)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::stamp::tests::work;
-    use Measurement::{Reference, Suite};
     use std::fs;
     use std::os::fd::AsRawFd;
 
@@ -292,16 +282,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// The wait's exit and what it said, of a run of the kind given, on the lock's descriptor when there
-    /// is one.
-    fn waited(
-        host: &mut Made,
-        kind: Measurement,
-        limit: f64,
-        longest: u64,
-        lock: Option<(&Path, RawFd)>,
-    ) -> (u8, String) {
-        let wait = Wait { what: "the run", kind, limit, longest, lock, sample: Duration::ZERO };
+    /// The wait's exit and what it said, on the lock's descriptor when there is one.
+    fn waited(host: &mut Made, limit: f64, longest: u64, lock: Option<(&Path, RawFd)>) -> (u8, String) {
+        let wait = Wait { what: "the run", limit, longest, lock, sample: Duration::ZERO };
         let mut said = Vec::new();
         let exited = wait_quiet(&wait, host, &mut said).map_or_else(|exit| exit.status, |()| 0);
         (exited, String::from_utf8(said).unwrap())
@@ -313,21 +296,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_run_waits_for_a_quiet_host_and_is_void_when_none_comes_in_time() {
-        let (exited, said) = waited(&mut made("powersave", &[0.5]), Reference, 7.0, 0, None);
+        let (exited, said) = waited(&mut made("performance", &[0.5]), 7.0, 0, None);
         assert_eq!((exited, void_lines(&said, "")), (0, 0), "{said}");
-        let (exited, said) = waited(&mut made("powersave", &[50.0]), Reference, 7.0, 0, None);
+        let (exited, said) = waited(&mut made("performance", &[50.0]), 7.0, 0, None);
         assert_eq!((exited, void_lines(&said, "other processes used more than 7 % ")), (verdict::VOID, 1), "{said}");
         // A run that is not measured is not judged by its governor.
-        for kind in [Reference, Suite] {
-            for governor in ["powersave", "performance"] {
-                let (exited, _) = waited(&mut made(governor, &[0.5]), kind, 7.0, 0, None);
-                assert_eq!(exited, 0, "{kind:?} on {governor}");
-            }
+        for governor in ["powersave", "performance"] {
+            let (exited, _) = waited(&mut made(governor, &[0.5]), 7.0, 0, None);
+            assert_eq!(exited, 0, "{governor}");
         }
         // What it waited is what came before the sample that found the host quiet, not the sample too.
-        let mut slow = made("powersave", &[0.5]);
+        let mut slow = made("performance", &[0.5]);
         slow.takes = Duration::from_millis(1100);
-        let (exited, said) = waited(&mut slow, Reference, 7.0, 60, None);
+        let (exited, said) = waited(&mut slow, 7.0, 60, None);
         assert_eq!(exited, 0);
         assert!(said.contains(", after it waited 0 s for a quiet host"), "{said}");
     }
@@ -340,24 +321,22 @@ pub(crate) mod tests {
         let mine = fs::File::options().append(true).open(&lock).unwrap();
         let fd = mine.as_raw_fd();
 
-        for (kind, needed, other) in [(Reference, "powersave", "performance"), (Suite, "performance", "powersave")] {
-            let (exited, said) = waited(&mut made(other, &[0.5]), kind, 7.0, 0, Some((&lock, fd)));
-            let why = format!("its CPU governor is not {needed}, so it did not start: governor {other}");
-            assert_eq!((exited, void_lines(&said, &why)), (verdict::VOID, 1), "{said}");
-            assert_eq!(lock::held(&lock), lock::Held::None, "a run off its governor took the lock");
-            let (exited, said) = waited(&mut made(needed, &[0.5]), kind, 7.0, 0, Some((&lock, fd)));
-            assert_eq!(exited, 0, "{said}");
-            crate::sys::unlock(fd).unwrap();
-        }
+        let (exited, said) = waited(&mut made("powersave", &[0.5]), 7.0, 0, Some((&lock, fd)));
+        let why = "its CPU governor is not performance, so it did not start: governor powersave";
+        assert_eq!((exited, void_lines(&said, why)), (verdict::VOID, 1), "{said}");
+        assert_eq!(lock::held(&lock), lock::Held::None, "a run off its governor took the lock");
+        let (exited, said) = waited(&mut made("performance", &[0.5]), 7.0, 0, Some((&lock, fd)));
+        assert_eq!(exited, 0, "{said}");
+        crate::sys::unlock(fd).unwrap();
 
         let others = fs::File::options().append(true).open(&lock).unwrap();
         others.lock_shared().unwrap();
-        let (exited, said) = waited(&mut made("powersave", &[0.5]), Reference, 7.0, 0, Some((&lock, fd)));
+        let (exited, said) = waited(&mut made("performance", &[0.5]), 7.0, 0, Some((&lock, fd)));
         let why = format!("{} was not free within its longest wait to start", lock.display());
         assert_eq!((exited, void_lines(&said, &why)), (verdict::VOID, 1), "{said}");
         others.unlock().unwrap();
 
-        let (exited, _) = waited(&mut made("powersave", &[0.5]), Reference, 7.0, 0, Some((&lock, fd)));
+        let (exited, _) = waited(&mut made("performance", &[0.5]), 7.0, 0, Some((&lock, fd)));
         assert_eq!(exited, 0);
         assert!(others.try_lock_shared().is_err(), "the run started without holding the lock exclusively");
         crate::sys::unlock(fd).unwrap();
@@ -369,15 +348,13 @@ pub(crate) mod tests {
         let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
-        for (kind, needed, other) in [(Reference, "powersave", "performance"), (Suite, "performance", "powersave")] {
-            // Busy at first, so the run waits, then quiet, on the other governor by then.
-            let mut host = made(needed, &[50.0, 0.0]);
-            host.governors.push(format!("governor {other}"));
-            let (exited, said) = waited(&mut host, kind, 7.0, 60, Some((&lock, mine.as_raw_fd())));
-            let why = format!("its CPU governor is not {needed}, so it did not start: governor {other}");
-            assert_eq!((exited, void_lines(&said, &why)), (verdict::VOID, 1), "{said}");
-            assert_eq!(lock::held(&lock), lock::Held::None, "a run off its governor kept the lock");
-        }
+        // Busy at first, so the run waits, then quiet, on another governor by then.
+        let mut host = made("performance", &[50.0, 0.0]);
+        host.governors.push("governor powersave".to_owned());
+        let (exited, said) = waited(&mut host, 7.0, 60, Some((&lock, mine.as_raw_fd())));
+        let why = "its CPU governor is not performance, so it did not start: governor powersave";
+        assert_eq!((exited, void_lines(&said, why)), (verdict::VOID, 1), "{said}");
+        assert_eq!(lock::held(&lock), lock::Held::None, "a run off its governor kept the lock");
     }
 
     #[test]
@@ -386,9 +363,9 @@ pub(crate) mod tests {
         let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
-        let mut host = made("powersave", &[0.0, 50.0, 0.0, 0.0]);
+        let mut host = made("performance", &[0.0, 50.0, 0.0, 0.0]);
         host.lock = Some(lock.clone());
-        let (exited, said) = waited(&mut host, Reference, 7.0, 60, Some((&lock, mine.as_raw_fd())));
+        let (exited, said) = waited(&mut host, 7.0, 60, Some((&lock, mine.as_raw_fd())));
         assert_eq!(exited, 0, "{said}");
         assert!(said.contains("the run let go of it and waits again"), "{said}");
         assert_eq!(host.samples, ["free", "held", "free", "held"]);
