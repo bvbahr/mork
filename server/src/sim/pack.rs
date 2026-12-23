@@ -174,17 +174,15 @@ impl Outcome {
         (zone, wall): (&Zone, &MorkPosition),
         tick: u64,
     ) -> u32 {
-        let routes = arena.sim.navigation.as_ref().expect("navigation");
         let mut gave_way = 0;
         for (member, &mob) in mobs.iter().enumerate() {
-            let id = usize::from(mob.id);
-            if let Some(from) = routes.spared_from(id) {
+            if let Some(from) = spared_from(arena, mob) {
                 gave_way += 1;
                 if !zone.holds(relative(&from, wall)) {
                     self.gave_way_outside.push((tick, member));
                 }
             }
-            if let Some(from) = routes.bound_from(id)
+            if let Some(from) = bound_from(arena, mob)
                 && !zone.holds(relative(&from, wall))
             {
                 self.bound_outside.push((tick, member));
@@ -193,6 +191,20 @@ impl Outcome {
         self.gave_way += gave_way;
         gave_way
     }
+}
+
+/// Where the crowd stood `mob` when its push was read, if that push was left out this tick.
+fn spared_from(arena: &Arena, mob: ActorHandle) -> Option<MorkPosition> {
+    let spacing = arena.sim.spacing.as_ref().expect("spacing");
+    spacing.spared(mob.id).then(|| spacing.place(usize::from(mob.id)))
+}
+
+/// Where the crowd stood `mob` when the tick's pack was gathered, if its heading found it bound for a passage one
+/// lane wide this tick.
+fn bound_from(arena: &Arena, mob: ActorHandle) -> Option<MorkPosition> {
+    let routes = arena.sim.navigation.as_ref().expect("navigation");
+    let spacing = arena.sim.spacing.as_ref().expect("spacing");
+    routes.bound(usize::from(mob.id)).then(|| spacing.place(usize::from(mob.id)))
 }
 
 fn distance(from: &MorkPosition, to: &MorkPosition) -> f32 {
@@ -220,8 +232,8 @@ fn course(kind: &str) -> Outcome {
     wall_with_a_gap(&mut arena, at, GAP);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
     let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
-    let navigation = arena.shared.options.hunt_table.navigation(navigator).expect("a navigator");
-    let pitch = navigation.separation_m;
+    let spacing = arena.shared.options.hunt_table.spacing(navigator).expect("a spaced navigator");
+    let pitch = spacing.separation_m;
     let west = voxels(at - WEST_VOXELS) * VOXEL_METRES;
     let column_x = |column: usize| west + f32::from(u8::try_from(column).expect("a few columns")) * pitch;
     let mobs: Vec<ActorHandle> =
@@ -253,19 +265,19 @@ fn course(kind: &str) -> Outcome {
         bound_outside: Vec::new(),
         unreconciled: Vec::new(),
         most_reads: 0,
-        reads_bound: PACK as u64 * u64::from(navigation.separation_candidates),
+        reads_bound: PACK as u64 * u64::from(spacing.separation_candidates),
         bound,
     };
     let (mut entered, mut left) = ([false; PACK], [false; PACK]);
-    let mut stats = arena.stats().nav;
+    let mut stats = arena.stats().spacing;
     for tick in 1..=LIMIT_TICKS {
         arena.step_tick();
-        let now = arena.stats().nav;
-        outcome.most_reads = outcome.most_reads.max(now.separation_candidates - stats.separation_candidates);
+        let now = arena.stats().spacing;
+        outcome.most_reads = outcome.most_reads.max(now.candidates - stats.candidates);
         // What the tick's give-ways and bound pursuers were, from the places the crowd read them at as the mobs
         // began to step.
         let gave_way = outcome.observe_door(&arena, &mobs, (&zone, &wall), tick);
-        if now.separation_spared - stats.separation_spared != u64::from(gave_way) {
+        if now.spared - stats.spared != u64::from(gave_way) {
             outcome.unreconciled.push(tick);
         }
         stats = now;
@@ -285,7 +297,7 @@ fn course(kind: &str) -> Outcome {
                 if !(pursuing[a] && pursuing[b]) {
                     continue;
                 }
-                let close = distance(here, &places[b]) < navigation.separation_m;
+                let close = distance(here, &places[b]) < spacing.separation_m;
                 outcome.pursued += 1;
                 if !(at_the_door[a] && at_the_door[b]) {
                     outcome.strict.count([a, b], close);
@@ -385,7 +397,7 @@ fn a_navigator_is_bound_for_the_doorway_on_the_ticks_it_is_within_its_cells_of_i
         arena.step_tick();
         let here = arena.sim.actors.get(mob).expect("mob").state.position;
         let east = relative(&here, &wall)[0];
-        let stamped = arena.sim.navigation.as_ref().expect("navigation").bound_from(usize::from(mob.id)).is_some();
+        let stamped = bound_from(&arena, mob).is_some();
         if stamped {
             bound += 1;
             assert!(
@@ -418,16 +430,15 @@ fn a_pair_flush_to_the_wall_gives_way_where_it_is_bound_and_pushed_and_the_count
     let (mut spared_total, mut reads) = (0, 0);
     for tick in 1..=LIMIT_TICKS {
         arena.step_tick();
-        let nav = arena.stats().nav;
-        let routes = arena.sim.navigation.as_ref().expect("navigation");
-        let gave_way: Vec<_> = pair.iter().filter_map(|mob| routes.spared_from(usize::from(mob.id))).collect();
-        assert_eq!(nav.separation_spared - spared_total, gave_way.len() as u64, "the counter's rise at tick {tick}");
+        let now = arena.stats().spacing;
+        let gave_way: Vec<_> = pair.iter().filter_map(|&mob| spared_from(&arena, mob)).collect();
+        assert_eq!(now.spared - spared_total, gave_way.len() as u64, "the counter's rise at tick {tick}");
         for place in &gave_way {
             assert!(zone.holds(relative(place, &wall)), "gave way at tick {tick} from outside the zone");
         }
         spared_ticks += u32::from(!gave_way.is_empty());
-        assert!(nav.separation_candidates - reads <= 2 * 8, "reads stay at most pursuers x candidates");
-        (spared_total, reads) = (nav.separation_spared, nav.separation_candidates);
+        assert!(now.candidates - reads <= 2 * 8, "reads stay at most pursuers x candidates");
+        (spared_total, reads) = (now.spared, now.candidates);
         if pair.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target().is_none()) {
             break;
         }

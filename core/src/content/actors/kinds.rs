@@ -1,5 +1,6 @@
 use super::{
-    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent, WanderContent,
+    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent,
+    SpacingContent, WanderContent,
 };
 use crate::content::MorkHabitus;
 use crate::movement::FULL_INPUT;
@@ -175,11 +176,13 @@ impl SightTable {
     }
 }
 
-/// Each hunting kind's `HuntContent`, and the `NavigationContent` of those that navigate (which requires
-/// `hunt`), indexed by kind number; `None` for kinds without them or past the loaded kinds.
+/// Each hunting kind's `HuntContent`, and the `SpacingContent` of those that are spaced and the
+/// `NavigationContent` of those that navigate (both require `hunt`), indexed by kind number; `None` for kinds without
+/// them or past the loaded kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HuntTable {
     entries: [Option<HuntContent>; MORK_MAX_ACTOR_KINDS],
+    spacing: [Option<SpacingContent>; MORK_MAX_ACTOR_KINDS],
     navigation: [Option<NavigationContent>; MORK_MAX_ACTOR_KINDS],
 }
 
@@ -187,6 +190,16 @@ impl HuntTable {
     /// The hunt configuration of the kind numbered `kind`; `None` for a non-hunting or unknown kind.
     pub fn of(&self, kind: u8) -> Option<HuntContent> {
         self.entries.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// The spacing of the kind numbered `kind`; `None` for a kind that is not spaced, or an unknown one.
+    pub fn spacing(&self, kind: u8) -> Option<SpacingContent> {
+        self.spacing.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// Whether any kind is spaced.
+    pub fn spaces(&self) -> bool {
+        self.spacing.iter().any(Option::is_some)
     }
 
     /// The navigation of the kind numbered `kind`; `None` for a kind that steers straight at where it
@@ -367,15 +380,16 @@ impl ActorsContent {
         SightTable { seen_from_level: self.seen_from_level, entries }
     }
 
-    /// Each hunting kind's hunt configuration, and each navigating kind's navigation, by kind number.
+    /// Each hunting kind's hunt configuration, and each spaced kind's spacing and navigating kind's navigation, by
+    /// kind number.
     pub fn hunt_table(&self) -> HuntTable {
         let mut entries = [None; MORK_MAX_ACTOR_KINDS];
+        let mut spacing = [None; MORK_MAX_ACTOR_KINDS];
         let mut navigation = [None; MORK_MAX_ACTOR_KINDS];
-        for ((slot, route), kind) in entries.iter_mut().zip(&mut navigation).zip(self.kinds.values()) {
-            *slot = kind.hunt;
-            *route = kind.navigation;
+        for (number, kind) in self.kinds.values().enumerate() {
+            (entries[number], spacing[number], navigation[number]) = (kind.hunt, kind.spacing, kind.navigation);
         }
-        HuntTable { entries, navigation }
+        HuntTable { entries, spacing, navigation }
     }
 
     /// Each hearing kind's hearing by kind number, and the noises of the players' kind.

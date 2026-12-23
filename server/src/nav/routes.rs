@@ -31,14 +31,13 @@ use std::cmp::Reverse;
 use crate::actors::ActorHandle;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, MorkHabitusTable, ServerConfig};
-use mork_core::movement::{MoveInput, Solids};
+use mork_core::movement::Solids;
 use mork_core::world::ChunkPos;
 
 use super::class::{BodyClass, BodyClasses, EdgeCosts};
 use super::descent::{Standing, descend, narrow_within, target};
 use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Near, Progress, UNREACHED};
 use super::graph::{Cell, GraphPool, Places, column_cells, columns_near, standing_at};
-use super::separation::{Crowd, Spacing, moved};
 use super::sizing::{NavLimits, NavSizing, SizingError};
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
 use crate::stats::NavStats;
@@ -91,9 +90,9 @@ pub(crate) struct Plan {
     class_of_kind: [Option<u8>; MORK_MAX_ACTOR_KINDS],
     sizing: NavSizing,
     work_per_tick: u32,
-    /// What each navigating kind asks of its pack, and the widest of the distances: the grid's cell.
-    spacing: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
-    cell_m: f32,
+    /// How far ahead a hunter of each kind is bound for a passage one lane wide, by the kind's number; `None` for a
+    /// kind the pack does not push, which has nothing to be spared.
+    squeeze: [Option<u8>; MORK_MAX_ACTOR_KINDS],
 }
 
 impl Plan {
@@ -110,11 +109,14 @@ impl Plan {
         }
         let limits = content.navigation().ok_or(SizingError::Empty)?;
         let mut bodies = Vec::new();
-        let mut spacing = [None; MORK_MAX_ACTOR_KINDS];
+        let mut squeeze = [None; MORK_MAX_ACTOR_KINDS];
         for kind in 0..MORK_MAX_ACTOR_KINDS {
             let kind = u8::try_from(kind).expect("a kind number is a byte");
             if let (Some(navigation), Some(habitus)) = (hunt.navigation(kind), habitus.of(kind)) {
-                spacing[usize::from(kind)] = Some(Spacing::of(&navigation));
+                squeeze[usize::from(kind)] = hunt
+                    .spacing(kind)
+                    .filter(|spacing| spacing.separation_weight > 0.0)
+                    .map(|_| navigation.squeeze_cells);
                 let costs = EdgeCosts {
                     walk: navigation.walk_cost,
                     diagonal: navigation.diagonal_cost,
@@ -137,8 +139,7 @@ impl Plan {
         if sizing.limits().fields > usize::from(u8::MAX) {
             return Err(SizingError::TooLarge);
         }
-        let cell_m = spacing.iter().flatten().map(Spacing::distance_m).fold(0.0, f32::max);
-        Ok(Some(Self { classes, class_of_kind, sizing, work_per_tick: limits.work_per_tick, spacing, cell_m }))
+        Ok(Some(Self { classes, class_of_kind, sizing, work_per_tick: limits.work_per_tick, squeeze }))
     }
 
     /// A plan for the bodies `bodies`, the kinds numbered as they stand, over `places` places, without a pack.
@@ -150,14 +151,7 @@ impl Plan {
         for (kind, body) in bodies.iter().enumerate() {
             class_of_kind[kind] = classes.class_of(body).map(|class| u8::try_from(class).expect("a few classes"));
         }
-        Self {
-            classes,
-            class_of_kind,
-            sizing,
-            work_per_tick: 1 << 20,
-            spacing: [None; MORK_MAX_ACTOR_KINDS],
-            cell_m: 1.0,
-        }
+        Self { classes, class_of_kind, sizing, work_per_tick: 1 << 20, squeeze: [None; MORK_MAX_ACTOR_KINDS] }
     }
 
     /// The bytes `Routes::new` allocates for `actors` actor slots: the slabs sizing counts and the tables beside
@@ -168,7 +162,6 @@ impl Plan {
             + self.classes.len()
                 * (size_of::<Pool>() + limits.fields * size_of::<Slot>() + actors * size_of::<Wanted>())
             + actors * (size_of::<Pursuer>() + size_of::<Found>())
-            + Crowd::bytes(actors)
             + limits.places * size_of::<Option<ChunkPos>>()
     }
 }
@@ -244,8 +237,6 @@ struct Pursuer {
     /// The tick its heading found a narrow cell within its kind's `squeeze_cells`: it is bound for a passage one
     /// lane wide on that tick (a tick it read no heading is not).
     bound_at: Option<u64>,
-    /// The tick `separated` last left its push out because it was bound, the pack pushing it.
-    spared_at: Option<u64>,
     /// The ticks it has had no route to its goal. A route to that goal ends the wait, and so does a turn that was
     /// given to it and that it left: one in a build's cohort whose goal becomes none, or who turns to another
     /// target whose goal is not the build's.
@@ -272,7 +263,6 @@ const IDLE: Pursuer = Pursuer {
     route_since: 0,
     cohort: Cohort::Out,
     bound_at: None,
-    spared_at: None,
     waited: 0,
     at: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
     asks: None,
@@ -322,9 +312,7 @@ pub(crate) struct Routes {
     class_of_kind: [Option<u8>; MORK_MAX_ACTOR_KINDS],
     work_per_tick: u32,
     pursuers: Box<[Pursuer]>,
-    /// The pack's places this tick, and what each kind asks of its pack.
-    crowd: Crowd,
-    spacing: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
+    squeeze: [Option<u8>; MORK_MAX_ACTOR_KINDS],
     /// The chunk each place held when routing last looked, to find what was given to another.
     mirror: Box<[Option<ChunkPos>]>,
     /// The goals looked up this tick, which pursuers of one class and one place share: room for each pursuer to
@@ -367,8 +355,7 @@ impl Routes {
             class_of_kind: plan.class_of_kind,
             work_per_tick: plan.work_per_tick,
             pursuers: vec![IDLE; actors].into_boxed_slice(),
-            crowd: Crowd::new(actors, plan.cell_m),
-            spacing: plan.spacing,
+            squeeze: plan.squeeze,
             mirror: vec![None; limits.places].into_boxed_slice(),
             found: vec![Found { class: 0, place: IDLE.place, goal: None }; actors].into_boxed_slice(),
             found_len: 0,
@@ -383,39 +370,12 @@ impl Routes {
     }
 
     pub(crate) fn stats(&self) -> NavStats {
-        NavStats { separation_candidates: self.crowd.reads(), ..self.stats }
+        self.stats
     }
 
-    /// Starts a tick's pack: the pursuers that join it, from where they stand now, are the ones that push and are
-    /// pushed this tick.
-    pub(crate) fn gather_pack(&mut self) {
-        self.crowd.clear();
-    }
-
-    /// Adds mob `id`, of `kind`, standing at `position`, to the pack, if its kind navigates.
-    pub(crate) fn join_pack(&mut self, kind: u8, id: u16, position: &MorkPosition) {
-        if self.navigates(kind) {
-            self.crowd.join(id, *position);
-        }
-    }
-
-    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it.
-    pub(crate) fn separated(&mut self, kind: u8, id: u16, position: &MorkPosition, wish: MoveInput) -> MoveInput {
-        let Some(spacing) =
-            self.spacing.get(usize::from(kind)).copied().flatten().filter(|spacing| spacing.weight() > 0.0)
-        else {
-            return wish;
-        };
-        let push = self.crowd.push(id, position, &spacing);
-        // A pursuer bound for a passage one lane wide moves by its wish alone where the pack pushes it, so that the
-        // pack queues at the door by place and goes through it in file.
-        let pursuer = &mut self.pursuers[usize::from(id)];
-        let (moved, spared) = moved(wish, push, spacing.weight(), pursuer.bound_at == Some(self.now));
-        if spared {
-            pursuer.spared_at = Some(self.now);
-            self.stats.separation_spared += 1;
-        }
-        moved
+    /// Whether mob `id`'s heading found it bound for a passage one lane wide this tick (`heading`).
+    pub(crate) fn bound(&self, id: usize) -> bool {
+        self.pursuers[id].bound_at == Some(self.now)
     }
 
     /// The first part of routing's tick, before the mobs step: sees which places were given to other chunks,
@@ -572,20 +532,6 @@ impl Routes {
         self.pursuers[id].goal
     }
 
-    /// Where the crowd stood mob `id` when the tick's pack was gathered, if its heading found a narrow cell within
-    /// its kind's `squeeze_cells` this tick: it was bound for the passage.
-    #[cfg(test)]
-    pub(crate) fn bound_from(&self, id: usize) -> Option<MorkPosition> {
-        (self.pursuers[id].bound_at == Some(self.now)).then(|| self.crowd.place(id))
-    }
-
-    /// Where the crowd stood mob `id` when its push was read, if `separated` left that push out this tick: kept
-    /// until the next tick's gathering.
-    #[cfg(test)]
-    pub(crate) fn spared_from(&self, id: usize) -> Option<MorkPosition> {
-        (self.pursuers[id].spared_at == Some(self.now)).then(|| self.crowd.place(id))
-    }
-
     /// The cell the field mob `id` follows leads to.
     #[cfg(test)]
     pub(crate) fn route_goal_of(&self, id: usize) -> Option<CellRef> {
@@ -663,8 +609,7 @@ impl Routes {
             class_of_kind: _,
             work_per_tick: _,
             pursuers,
-            crowd: _,
-            spacing: _,
+            squeeze: _,
             mirror,
             found,
             found_len: _,
@@ -683,7 +628,6 @@ impl Routes {
             + pools.iter().map(of_pool).sum::<usize>()
             + size_of_val(&**pursuers)
             + size_of_val(&**found)
-            + Crowd::bytes(pursuers.len())
             + size_of_val(&**mirror)
     }
 
@@ -873,7 +817,7 @@ impl Routes {
     /// to, along an edge the graph has now.
     ///
     /// A mob of `kind` that goes on by its route, and that is within its kind's `squeeze_cells` of a passage one
-    /// lane wide, is stamped bound for the passage this tick (`separated` reads it).
+    /// lane wide, is stamped bound for the passage this tick (`bound` tells it).
     pub(crate) fn heading<W: Held>(&mut self, id: usize, kind: u8, position: &MorkPosition, world: &W) -> Heading {
         self.stats.headings_asked += 1;
         let heading = self.read_heading(id, kind, position, world);
@@ -903,7 +847,7 @@ impl Routes {
         if !pursuer.active {
             return Heading::Lost;
         }
-        let squeeze = self.spacing[usize::from(kind)].filter(|spacing| spacing.weight() > 0.0);
+        let squeeze = self.squeeze[usize::from(kind)];
         let pool = &mut self.pools[usize::from(pursuer.class)];
         // A member of the cohort goes by the build where its cell is settled, which is final until a restart.
         if pursuer.in_cohort() && pool.run.is_some_and(|run| !run.dirty) {
@@ -964,7 +908,7 @@ struct Down {
 }
 
 /// The heading `costs` give from `from`, a cell they reach.
-fn down<W: Held>(graphs: &GraphPool, costs: &impl Costs, world: &W, from: Standing, squeeze: Option<Spacing>) -> Down {
+fn down<W: Held>(graphs: &GraphPool, costs: &impl Costs, world: &W, from: Standing, squeeze: Option<u8>) -> Down {
     let mut down = Down { heading: Heading::Arrived, gone: false, bound: false };
     if costs.cost(from.chunk, from.column, from.level) == 0 {
         return down;
@@ -975,7 +919,7 @@ fn down<W: Held>(graphs: &GraphPool, costs: &impl Costs, world: &W, from: Standi
         down.heading = Heading::Lost;
         return down;
     };
-    down.bound = squeeze.is_some_and(|spacing| narrow_within(graphs, costs, world, from, spacing.squeeze_cells()));
+    down.bound = squeeze.is_some_and(|cells| narrow_within(graphs, costs, world, from, cells));
     down.heading = Heading::Toward(standing_at(graphs.class(), step.at.chunk, step.at.column, step.rest));
     down
 }

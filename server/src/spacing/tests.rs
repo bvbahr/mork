@@ -1,10 +1,10 @@
-//! Separation (step 4b) as a module: what a pack's grid reads and what a push is, with no sim.
+//! Spacing as a module: what a pack's grid reads and what a push is, with no sim.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MIN_SEPARATION_M, NavigationContent};
+use mork_core::content::{MIN_SEPARATION_M, SpacingContent};
 use mork_core::movement::{FULL_INPUT, MoveInput};
 
-use super::super::separation::{Crowd, Spacing, joined, moved};
+use super::{Crowd, Spacing, joined, moved};
 
 /// The minimum a pack keeps, and how far a push is felt: a minimum and a half.
 const MINIMUM_M: f32 = 0.5;
@@ -12,16 +12,10 @@ const DISTANCE_M: f32 = 0.75;
 const CANDIDATES: u64 = 8;
 
 fn spacing() -> Spacing {
-    Spacing::of(&NavigationContent {
-        drop_limit_m: 1.5,
-        walk_cost: 10,
-        diagonal_cost: 14,
-        rise_cost: 6,
-        drop_cost: 2,
+    Spacing::of(&SpacingContent {
         separation_m: MINIMUM_M,
         separation_weight: 1.0,
         separation_candidates: 8, // CANDIDATES
-        squeeze_cells: 2,
     })
 }
 
@@ -121,18 +115,12 @@ fn a_push_is_the_same_across_a_chunk_boundary_and_never_past_a_whole_wish() {
 
 #[test]
 fn the_nearest_spacing_content_may_ask_grids_the_farthest_chunk_of_the_world_without_overflow() {
-    let spacing = Spacing::of(&NavigationContent {
-        drop_limit_m: 1.5,
-        walk_cost: 10,
-        diagonal_cost: 14,
-        rise_cost: 6,
-        drop_cost: 2,
+    let spacing = Spacing::of(&SpacingContent {
         separation_m: MIN_SEPARATION_M,
         separation_weight: 1.0,
         separation_candidates: 8,
-        squeeze_cells: 2,
     });
-    let mut crowd = Crowd::new(4, spacing.distance_m());
+    let mut crowd = Crowd::new(4, spacing.distance_m);
     crowd.clear();
     let far = |offset: f32| MorkPosition { chunk: [i32::MAX, 0, i32::MIN], offset: [offset, 1.0, 1.0] };
     let (here, near) = (far(1.0), far(1.0 + MIN_SEPARATION_M / 2.0));

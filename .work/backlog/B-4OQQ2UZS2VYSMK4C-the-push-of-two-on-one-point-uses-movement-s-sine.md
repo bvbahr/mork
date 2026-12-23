@@ -12,4 +12,4 @@ When two pursuers stand on one point, `Crowd`'s push picks a direction from a go
 - Or the owner names the host call acceptable and the note is dropped.
 
 ## Notes
-refs: server/src/nav/separation.rs#Crowd
+refs: server/src/spacing.rs#Crowd

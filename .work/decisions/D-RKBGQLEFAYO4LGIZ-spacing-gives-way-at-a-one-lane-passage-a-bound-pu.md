@@ -4,7 +4,7 @@ date: 2026-12-18
 read_if:
   - you change soft separation, pack arrival at a door, or hard collision between actors
 refs:
-  - server/src/nav/separation.rs#moved
+  - server/src/spacing.rs#moved
   - server/src/nav/graph.rs#Cell
 ---
 

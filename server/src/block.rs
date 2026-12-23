@@ -214,7 +214,7 @@ impl Block {
     ) -> usize {
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
         Shared::bytes(content, payload_bytes, stage_ticks)
-            + Sim::heap_bytes(content, spawn_kit.slots(), navigation.as_ref())
+            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, navigation.as_ref())
             + workshops_bytes(&content.world)
     }
 }

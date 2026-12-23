@@ -67,6 +67,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
+use crate::spacing::SpacingTable;
 use crate::stages::{self, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord};
 use crate::told::{Outbox, Sender};
@@ -517,6 +518,8 @@ pub(crate) struct Sim {
     step_boxes: [Option<StepBox>; MORK_MAX_ACTOR_KINDS],
     /// The routes of the mobs whose kinds navigate; `None` where no kind does.
     navigation: Option<Routes>,
+    /// What keeps the hunters of the spaced kinds from standing on one another; `None` where no kind is spaced.
+    spacing: Option<SpacingTable>,
     /// How the actors rank for the client being told, made afresh for each.
     interest: Interest,
     /// The records of the tick being told to a client, laid in its parts.
@@ -610,6 +613,7 @@ impl Sim {
             ),
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
+            spacing: SpacingTable::of(&options.hunt_table, content.capacity.actors as usize),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
             step_seconds: step_seconds(content.tick_hz),
@@ -619,7 +623,12 @@ impl Sim {
 
     /// The heap a sim made for `content` and kits of `kit_slots` holds, besides the struct itself,
     /// which lives in the block's owner.
-    pub(crate) fn heap_bytes(content: &ServerConfig, kit_slots: usize, navigation: Option<&Plan>) -> usize {
+    pub(crate) fn heap_bytes(
+        content: &ServerConfig,
+        kit_slots: usize,
+        hunt: &HuntTable,
+        navigation: Option<&Plan>,
+    ) -> usize {
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
@@ -644,6 +653,7 @@ impl Sim {
                 content.capacity.loads_in_flight as usize,
             )
             + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
+            + SpacingTable::bytes(hunt, content.capacity.actors as usize)
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
@@ -777,7 +787,7 @@ impl Sim {
         self.note_route_ages(tick);
         self.step_mobs(shared, tick);
         self.laps.lap(Stage::Stepping);
-        self.publish_navigation(shared);
+        self.publish_pursuit(shared);
         self.laps.skip();
         self.edits.group();
         let told = (!tick_first).then(|| Datagram::of(&Message::Tick { tick }));
@@ -840,12 +850,12 @@ impl Sim {
         self.laps.skip();
     }
 
-    /// Publishes what navigation did this tick, routing's and the pack's reads together: one snapshot a tick, after
-    /// the mobs have stepped, mobs or none.
-    fn publish_navigation(&self, shared: &Shared) {
-        if let Some(navigation) = &self.navigation {
-            shared.stats.publish_nav(navigation.stats());
-        }
+    /// Publishes what navigation and the pack's push did: one snapshot of both a tick, after the mobs have stepped,
+    /// mobs or none. The one this sim has no table for is all zero.
+    fn publish_pursuit(&self, shared: &Shared) {
+        let nav = self.navigation.as_ref().map(Routes::stats).unwrap_or_default();
+        let spacing = self.spacing.as_ref().map(SpacingTable::stats).unwrap_or_default();
+        shared.stats.publish_pursuit(nav, spacing);
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -930,16 +940,16 @@ impl Sim {
         }
     }
 
-    /// Gathers the pack of this tick: the navigating mobs of the full tier that hold a target, where they stand as
+    /// Gathers the pack of this tick: the spaced mobs of the full tier that hold a target, where they stand as
     /// mob stepping begins, so that what pushes a mob does not depend on the order the mobs step in.
     fn gather_pack(&mut self) {
-        let Some(navigation) = self.navigation.as_mut() else { return };
-        navigation.gather_pack();
+        let Some(spacing) = self.spacing.as_mut() else { return };
+        spacing.gather();
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
             let Some((handle, actor)) = self.actors.occupant(id) else { continue };
             if self.mobs.get(handle).is_some_and(|mob| mob.tier == Tier::Full && mob.target().is_some()) {
-                navigation.join_pack(actor.kind, id, &actor.state.position);
+                spacing.join(actor.kind, id, &actor.state.position);
             }
         }
     }
@@ -1097,8 +1107,9 @@ impl Sim {
         let chasing = hunt.is_some_and(|hunt| hunt.target.is_some());
         if chasing {
             shared.stats.mob_hunting();
-            if let Some(routes) = self.navigation.as_mut() {
-                intent = routes.separated(kind, handle.id, &state.position, intent);
+            if let Some(spacing) = self.spacing.as_mut() {
+                let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
+                intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
             }
         }
         if chasing
@@ -2326,6 +2337,9 @@ mod pursuit;
 
 #[cfg(test)]
 mod replan;
+
+#[cfg(test)]
+mod spaced;
 
 #[cfg(test)]
 mod restart;
