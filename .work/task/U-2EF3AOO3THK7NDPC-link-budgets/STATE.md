@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -49,7 +49,7 @@ Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. w
 
 
 ## Next
-Ready: main in, check, CI, counted merge in its turn, then the harvest and close.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -57,6 +57,7 @@ Ready: main in, check, CI, counted merge in its turn, then the harvest and close
 - Review and its one verification (briefs/steady-uplink-*-result.md of the shelf): the five findings are closed; two mediums are new in the fixes: the busiest is chosen after rounding, so near ties name the wrong player, and rounding twice reads a rate a hair under 64 as 65.
 - The owner (sheet uplink-rounding, 2026-12-23): one-more-fix = mend-and-merge. Mended at d71e225e: rates are compared as exact fractions and rounded once for the figure; the six unit tests and the check pass.
 - astra's last look at d71e225e: MERGE, both findings closed and nothing new (briefs/steady-uplink-verify2-result.md on the shelf).
+- Merged as 04bb9a2e (branch CI 51241662907, main CI 51244206424).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
