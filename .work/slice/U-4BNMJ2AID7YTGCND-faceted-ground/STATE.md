@@ -6,7 +6,8 @@ owner:
   - claude
 created: 2026-12-23
 success_criteria:
-  - 'A player''s and a mob''s body walk, jump, land and stand on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels, across the seam between facets and blocks, and up onto a block standing 0.25 to 0.75 m, with the server and prediction agreeing'
+  - 'A player''s and a mob''s body walk, jump, land and stand on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels and across the seam between facets and blocks, with the server and prediction agreeing'
+  - A player and a mob walk up a single block wherever it stands on natural ground, and on level ground two are a wall
   - 'Natural ground is one surface: it is drawn, walked, shot at, dug and built against where it is seen, and in dug ground within about 10 cm of it'
   - Natural ground is walked up to a steepness that content sets, 50 degrees to start with, the same for players and zombies
   - A mob far from players stands on the same ground, and does not jump when a player comes near
@@ -37,6 +38,9 @@ Out:
 - Worldgen is bit-exact on every platform (D-276Z5EFVMZJ73CIW). The trial's hills are not: they are worked out in floating point.
 - Every mob near a player takes the same step as a player (D-PEN2IMC2LDAPWBO2). Far mobs read ground nobody holds within a bound of reads, and how they find the facets there is open.
 - Main's voxels are the ground until this one replaces them. slice/tiers is built against them.
+- The owner approved for the horde that a zombie "walks up single blocks" (sheet straight-zombies, goal, 2026-12-23), and zombies do not jump. On facets a single placed block stands 0.25 to 0.75 m up and step_height is 0.6 m, so some would stop it. A step of about 0.75 m covers them and stays within D-4DJW22T654YXHX4K (at least one voxel, below two). Not tried yet.
+- Main's ground changing under slice/tiers and slice/bashing means measuring their runs on the reference machine again. So the box is proved on a branch beside them, and the new ground lands after the first version of bashing. That is mork-lead-2's proposal and ours; the owner has not ruled it.
+- A kind of enemy that finds routes would need the walkability graph worked out anew on facets. The horde's zombie does not (D-4CAVBY52XNUR55NB).
 - Slice/bashing comes right after slice/tiers: zombies break blocks, natural ground included, with a toughness for each block. What one broken voxel takes away on facets is the same question as a dig (the voxel and the slivers it owns), and needs its word here.
 
 
