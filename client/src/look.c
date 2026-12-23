@@ -111,6 +111,10 @@ static struct {
     /* Whether the view is all there, since when, and when the ground was first asked for. */
     bool whole;
     uint64_t whole_ms;
+    /* The chunks held and meshed, and since when and for how many frames no more have come. */
+    uint32_t held;
+    uint32_t held_frames;
+    uint64_t held_ms;
     uint64_t began_ms;
     uint64_t changed_ms;
     uint32_t *moved;
@@ -1679,8 +1683,17 @@ void look_shot_due(void)
     look.due = true;
 }
 
-void look_view_whole(bool whole)
+void look_view_whole(bool whole, uint32_t held)
 {
+    constexpr uint64_t STOPPED_MS = 3000;
+    constexpr uint32_t STOPPED_FRAMES = 10;
+    if (held != look.held) {
+        look.held = held;
+        look.held_ms = now_ms();
+        look.held_frames = 0;
+    }
+    look.held_frames++;
+    whole = whole || (held > 0 && look.held_frames > STOPPED_FRAMES && now_ms() - look.held_ms > STOPPED_MS);
     look.whole_ms = whole && !look.whole ? now_ms() : look.whole_ms;
     look.whole = whole;
 }
@@ -2179,7 +2192,7 @@ static void remake(void)
     look.compose = make_compose();
     look.edges = make_edges();
     look.built = false;
-    look.facets_ms = 0;
+    look.facets_ms = look.began_ms = 0;
 }
 
 void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit)
@@ -2215,10 +2228,10 @@ void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit)
 
 bool look_lab_draws(void)
 {
-    /* Once the pages have rested for the wait and the facets stand on them. */
+    /* Once the view is whole, its pages have rested for the wait and the facets stand on them. */
     uint64_t rested = look.changed_ms > lab.since_ms ? look.changed_ms : lab.since_ms;
     lab.draws = lab.working && lab.frames >= 3 && now_ms() - rested >= lab.wait_ms
-             && !(look.parts[LOOK_FACETS] && look.stale);
+             && look.whole && !look_unbuilt();
     return lab.draws;
 }
 

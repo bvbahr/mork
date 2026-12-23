@@ -123,8 +123,9 @@ void look_take_kinds(const MorkContent *content);
 /* `pages` is how many the terrain's pages are. */
 bool look_init(int width, int height, uint32_t pages);
 void look_shutdown(void);
-/* Whether every chunk of the view is held and meshed: the faceted ground waits for it. */
-void look_view_whole(bool whole);
+/* Each frame, whether every chunk of the view is held and meshed, and how many are: the faceted ground waits
+   for them all, or until no more come for a while, as the view from a cave stops short of whole. */
+void look_view_whole(bool whole, uint32_t held);
 /* After the pages changed, or the eye left its chunk: rebuilds the ground map. */
 void look_ground(const MorkTerrain *terrain, const Camera *camera);
 /* Whether the faceted ground stands on the whole view and none of it has changed for a while, so that the

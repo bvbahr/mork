@@ -1254,7 +1254,7 @@ static bool look_settle_begin(MorkCore *core)
 {
     const MorkView *view = mork_core_view(core);
     if (view != nullptr) {
-        look_view_whole(measure_view_whole(&view->world));
+        look_view_whole(measure_view_whole(&view->world), view->world.view_distance_resident + view->world.view_distance_meshed);
     }
     if (view == nullptr || app.look_settled || !look_settles() || !look_settled()
         || !(camera_path_done(&app.path) || sees_from_eyes() || look_lab_on())) {
@@ -1269,6 +1269,10 @@ static bool look_settle_begin(MorkCore *core)
         gpu_timer_restart();
         memset(&app.exposure, 0, sizeof app.exposure);
         app.settle_frame = app.frames;
+    }
+    if (!measure_view_whole(&view->world)) {
+        printf("look: the view stopped at %" PRIu32 " of its %" PRIu32 " chunks meshed\n", view->world.view_distance_meshed,
+               view->world.view_distance_chunks);
     }
     printf("look: %s settled\n", look_has(LOOK_FACETS) ? "facets" : "view");
     fflush(stdout);
