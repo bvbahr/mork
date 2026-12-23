@@ -4,7 +4,7 @@ read_if:
   - making a hot function of the core generic
   - a server figure rises after a change to the core alone
 refs:
-  - core/src/world/worldgen.rs#Work
+  - core/src/world/worldgen.rs#Generator
   - core/src/world/light.rs#Store
 ---
 
