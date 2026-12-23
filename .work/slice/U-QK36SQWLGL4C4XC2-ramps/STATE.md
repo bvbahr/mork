@@ -54,7 +54,7 @@ Out:
 
 
 ## Next
-- Steps 1 to 3 are on main and the gate is closed. Steps 4 (walking and standing) and 5 (rays and sight) wait for the owner's answer on the look study's sheet (look-facets, U-KZHVP37SBDUUYH37): faceted ground would lie up to about a metre from the blocks, another surface than the one built here. Nothing is decided; its session brings a proposal once the owner has answered.
+- Steps 1 to 3 are on main and the gate is closed. Steps 4 (walking and standing) and 5 (rays and sight) wait for the owner's word on the look's ground (U-KZHVP37SBDUUYH37): facets would lie up to about a metre from the blocks, another surface than the one built here. The sheet look-facets asks for colours and light alone; the ground is a question of its own after it, with that session's proposal. Nothing is decided.
 - Then step 4's contract: the query over every view, the rule for edits under an actor, recovery of a saved pose. Reviewed before code.
 
 ## Evidence
