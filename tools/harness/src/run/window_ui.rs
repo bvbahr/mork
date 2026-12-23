@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
 use crate::process::{Supervisor, WaitOutcome, read_log};
-use crate::report::ClientReport;
+use crate::report::{ClientReport, parse_frozen_memory};
 use crate::run::guards::{
     ClientTiming, SLOWEST_UI_REFRESH_HZ, ServerTiming, client_guard, no_join_client_guard, server_guard, session_slots,
     ticks_span, visit_attempts, visit_span,
@@ -211,6 +211,23 @@ fn check_pane_choices(log: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The actors' arrays are frozen once, before the first session's block, and are in the footprints both sessions are
+/// frozen at: apart from the session's own block, the two come to one figure.
+fn check_frozen_over_rejoin(log: &str) -> Result<(), String> {
+    let frozen: Vec<_> = log.lines().filter_map(parse_frozen_memory).collect();
+    let arrays = frozen.iter().filter(|(block, _)| *block == "actors").count();
+    let held = |name| frozen.iter().filter(move |(block, _)| *block == name);
+    let apart: Vec<u64> = held("session").map(|(_, at)| at.footprints_bytes.saturating_sub(at.block_bytes)).collect();
+    let before_the_first = frozen.iter().map(|(block, _)| *block).take_while(|block| *block != "session");
+    if arrays != 1 || !before_the_first.clone().any(|block| block == "actors") {
+        return Err(format!("the actors' arrays were frozen {arrays} times, not once before the first session"));
+    }
+    match apart[..] {
+        [first, second] if first == second => Ok(()),
+        _ => Err(format!("apart from their own blocks the sessions' footprints are not one figure: {apart:?}")),
+    }
+}
+
 /// The restart's log: a join at the kept 8 m, a rejoin at the default 16 m with each session's figures, the walk's
 /// report and a profile written between them, and the player flying again where they left.
 fn check_rejoin(log: &str, slots: u64) -> Result<(), String> {
@@ -236,6 +253,7 @@ fn check_rejoin(log: &str, slots: u64) -> Result<(), String> {
         .ok_or("closing the pane on a longer view distance did not rejoin")?;
     check_report(before, slots)?;
     check_report(after, slots)?;
+    check_frozen_over_rejoin(log)?;
     let ends = |prefix: &str| {
         let line = log.lines().find_map(|line| line.strip_prefix(prefix))?;
         let place: Vec<f64> = line.split(' ').filter_map(|metres| metres.parse().ok()).collect();
@@ -1038,6 +1056,22 @@ mod tests {
         assert!(check_report(empty, 16).unwrap_err().contains("16 slots over 0 bytes"));
         let broken = "memory session actors: 16 slots\n";
         assert!(check_report(broken, 16).unwrap_err().contains("did not parse"), "a known line that does not read");
+    }
+
+    #[test]
+    fn a_rejoin_freezes_the_actors_arrays_once_and_counts_them_the_same() {
+        let line = |block: &str, bytes: u64, footprints: u64| {
+            format!("memory {block} frozen: block {bytes} bytes, footprints {footprints} bytes, resident unknown\n")
+        };
+        let first = line("content", 100, 100) + &line("actors", 10, 110) + &line("session", 50, 160);
+        assert_eq!(check_frozen_over_rejoin(&(first.clone() + &line("session", 70, 180))), Ok(()));
+        // Counted again at the rejoin, left out of it, or never frozen.
+        let again = first.clone() + &line("actors", 10, 120) + &line("session", 70, 190);
+        assert!(check_frozen_over_rejoin(&again).unwrap_err().contains("frozen 2 times"));
+        let lost = first + &line("session", 70, 170);
+        assert!(check_frozen_over_rejoin(&lost).unwrap_err().contains("[110, 100]"));
+        let never = line("session", 50, 150) + &line("session", 70, 170);
+        assert!(check_frozen_over_rejoin(&never).unwrap_err().contains("frozen 0 times"));
     }
 
     #[test]

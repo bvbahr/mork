@@ -636,6 +636,8 @@ fn a_client_planned_for_a_server_that_sees_no_farther_holds_all_it_wants(server:
         allowance_bytes: u64::MAX,
         client_bytes_per_page: 0,
         client_bytes_per_chunk: 0,
+        client_bytes_per_actor: 0,
+        client_bytes_of_kinds: 0,
         gpu_mesh_pages: u32::MAX,
         least_horizontal_m: 0,
     };

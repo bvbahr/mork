@@ -6,6 +6,7 @@
 
 #include "gpu.h"
 #include "platform.h"
+#include "report.h"
 
 
 static bool core_failed(MorkResult result, const char *what)
@@ -71,6 +72,39 @@ void actors_scene_rekind(ActorsScene *scene, const MorkContent *content)
     scene->crowd_kind = content->actor_kind;
     memcpy(scene->crowd_counts, content->actor_counts, sizeof scene->crowd_counts);
     scene->crowd_counted = counts_total(content->actor_counts) != 0;
+}
+
+bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits)
+{
+    limits->client_bytes_per_actor = 0;
+    limits->client_bytes_of_kinds = 0;
+    if (scene->started) {
+        return true;
+    }
+    if (scene->renderer.store.block != nullptr) {
+        report_block_freed(scene->renderer.store.bytes);
+        actors_store_free(&scene->renderer.store);
+    }
+    uint32_t kinds = 0;
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
+    if (!actors_render_kinds(scene->core, &kinds, bones)) {
+        return false;
+    }
+    limits->client_bytes_per_actor = (uint32_t)actors_store_slot_bytes();
+    limits->client_bytes_of_kinds = actors_store_kinds_bytes(kinds, bones);
+    return true;
+}
+
+bool actors_scene_hold(ActorsScene *scene, uint32_t slots)
+{
+    if (scene->renderer.store.block != nullptr) {
+        return true;
+    }
+    if (!actors_render_hold(&scene->renderer, scene->core, slots)) {
+        return false;
+    }
+    report_block_frozen("actors", scene->renderer.store.bytes);
+    return true;
 }
 
 /* The renderer is made to the table the session holds, its slots and its palette row, which only the session's view

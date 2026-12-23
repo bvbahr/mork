@@ -1224,8 +1224,10 @@ impl CoreApi {
         let server = announcement.view_distance();
         let footprint =
             |spec: &MorkSessionSpec| self.session_footprint(spec, announcement).map(|footprint| footprint.bytes);
-        let planned = plan::plan(offers, &choice, tuning, server, limits, footprint);
-        let verdicts = planned.is_ok().then(|| plan::verdicts(offers, &choice, tuning, server, limits, footprint));
+        let planned = plan::plan(offers, &choice, tuning, server, announcement.actors, limits, footprint);
+        let verdicts = planned
+            .is_ok()
+            .then(|| plan::verdicts(offers, &choice, tuning, server, announcement.actors, limits, footprint));
         self.planned = planned.as_ref().ok().copied();
         self.unfit = match &planned {
             Err(Unplanned::NothingFits(_, why)) => Some(*why),
@@ -3236,6 +3238,8 @@ mod tests {
             allowance_bytes: u64::MAX,
             client_bytes_per_page: 0,
             client_bytes_per_chunk: 0,
+            client_bytes_per_actor: 0,
+            client_bytes_of_kinds: 0,
             gpu_mesh_pages: u32::MAX,
             least_horizontal_m: 8,
         };
@@ -4538,6 +4542,8 @@ mod tests {
         allowance_bytes: u64::MAX,
         client_bytes_per_page: 0,
         client_bytes_per_chunk: 0,
+        client_bytes_per_actor: 0,
+        client_bytes_of_kinds: 0,
         gpu_mesh_pages: u32::MAX,
         least_horizontal_m: 8,
     };

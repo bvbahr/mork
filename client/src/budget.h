@@ -5,8 +5,9 @@
 
 #include "mork_core.h"
 
-/* The client's memory budget (D-CBCY4M2MH23FPM7A), held over the blocks it lends the core: the part of its memory
-   that grows with what it is asked to see. report.h keeps the ledger of them. */
+/* The client's memory budget (D-CBCY4M2MH23FPM7A), held over the blocks it lends the core and the UI host and its
+   own arrays of the actors: of its memory that grows with what it is asked to see, all but the terrain's arrays,
+   which a session's plan counts beside its block. report.h keeps the ledger of them. */
 typedef struct Budget {
     uint64_t bytes;
     /* What the blocks frozen now take of it. */

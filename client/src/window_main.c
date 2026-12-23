@@ -238,6 +238,22 @@ static bool hold_store(void *context, const MorkSessionSpec *session, uint64_t *
     return terrain_hold(&app.terrain, session, bytes);
 }
 
+static bool draws_actors(void);
+
+/* The visit's count of what is left to hold of the actors' arrays, and its hold of them: none of a client that draws
+   no actor. */
+static bool count_actors(void *context, MorkSessionLimits *limits)
+{
+    (void)context;
+    return !draws_actors() || actors_scene_limits(&app.actors, limits);
+}
+
+static bool hold_actors(void *context, uint32_t slots)
+{
+    (void)context;
+    return !draws_actors() || actors_scene_hold(&app.actors, slots);
+}
+
 /* Whether the session holds a table of actors this client draws: its own crowd or the server's players, which init
    leaves of the tuning only when the client has the assets to draw them. */
 static bool draws_actors(void)
@@ -351,6 +367,8 @@ static void init(void)
         walk_hand(&app.walk, app.options.hand);
     }
     VisitDrawing drawing = { .store = hold_store,
+                             .actor_bytes = count_actors,
+                             .actors = hold_actors,
                              .limits = {
                                  .client_bytes_per_page = terrain_page_bytes(),
                                  .client_bytes_per_chunk = terrain_chunk_bytes(),

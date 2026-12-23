@@ -38,9 +38,9 @@ uint64_t report_allowance(void);
    block is made. */
 bool report_block_fits(const char *block, uint64_t bytes);
 
-/* A memory block of `bytes` the client set aside, for the core or for the UI host, is now fixed for
-   its life: prints it, the sum of the blocks so fixed, and what the process holds resident. The
-   client has one core and one UI host, so the sum is the process's. */
+/* A memory block of `bytes` the client set aside, for the core, for the UI host or for its own arrays of the actors
+   (`actors`, actors_scene_hold), is now fixed for its life: prints it, the sum of the blocks so fixed, and what the
+   process holds resident. The client has one core and one UI host, so the sum is the process's. */
 void report_block_frozen(const char *block, uint64_t bytes);
 
 /* What the session block holds for the drawn actors, printed beside its freeze: the table's `slots`, and the `bytes`

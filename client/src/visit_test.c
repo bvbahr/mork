@@ -2,6 +2,7 @@
    refuses is asked again, and a rejoin that ends short of its new session, by its time running out, a decline or
    a session that cannot be begun, holds no session, seat or block and can be tried again. */
 
+#include <stdio.h>
 #include <string.h>
 
 #include "platform.h"
@@ -18,6 +19,8 @@ static struct {
     int disconnects;
     int session_ends;
     MorkResult begin;
+    /* The limits of the last plan asked for. */
+    MorkSessionLimits planned;
 } core;
 
 const MorkView *mork_core_view(const struct MorkCore *handle)
@@ -64,9 +67,9 @@ MorkResult mork_core_session_plan(struct MorkCore *handle, const MorkSessionTuni
 {
     (void)handle;
     (void)tuning;
-    (void)limits;
-    (void)out;
-    return MorkResult_BadState;
+    core.planned = *limits;
+    *out = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 }, .actor_slots = 5 };
+    return MorkResult_Ok;
 }
 
 MorkResult mork_core_join(struct MorkCore *handle)
@@ -156,10 +159,24 @@ uint64_t report_allowance(void)
     return 0;
 }
 
+/* What the client that draws was asked for and froze, in order. */
+static struct {
+    char said[64];
+    uint32_t slots;
+    bool refuses;
+} drawn;
+
+static void say(const char *what)
+{
+    size_t at = strlen(drawn.said);
+    snprintf(drawn.said + at, sizeof drawn.said - at, "%s", what);
+}
+
 void report_block_frozen(const char *block, uint64_t bytes)
 {
-    (void)block;
     (void)bytes;
+    say(block);
+    say(";");
 }
 
 void report_actors_frozen(uint32_t slots, uint64_t bytes)
@@ -310,8 +327,58 @@ static void session_begun(void)
     visit_release(&visit);
 }
 
+static bool drawn_bytes(void *context, MorkSessionLimits *limits)
+{
+    (void)context;
+    say("count;");
+    limits->client_bytes_per_actor = 7;
+    limits->client_bytes_of_kinds = 1000;
+    return true;
+}
+
+static bool drawn_hold(void *context, uint32_t slots)
+{
+    (void)context;
+    say("actors;");
+    drawn.slots = slots;
+    return !drawn.refuses;
+}
+
+/* A plan is told what the client is yet to hold for its actors, and the session opens once they are held, so that the
+   footprints it is frozen at count them; a session whose actors cannot be held is given up. */
+static void actors_are_counted_and_held_before_the_session(void)
+{
+    for (int refuses = 0; refuses <= 1; refuses++) {
+        memset(&drawn, 0, sizeof drawn);
+        drawn.refuses = refuses != 0;
+        Visit visit;
+        rejoin_to_join(&visit);
+        visit.drawing = (VisitDrawing){ .actor_bytes = drawn_bytes, .actors = drawn_hold };
+        visit.planned = false;
+        core.view.state = MorkConnState_AwaitingContent;
+        core.view.held_content_matches = 1;
+        visit_step(&visit);
+        check(core.planned.client_bytes_per_actor == 7 && core.planned.client_bytes_of_kinds == 1000,
+              "the plan is not told the actors' bytes");
+        drawn.said[0] = '\0';
+        core.view.state = MorkConnState_Connected;
+        visit_step(&visit);
+        check(drawn.slots == 5, "the actors held are not for the plan's %u slots", (unsigned)drawn.slots);
+        if (refuses) {
+            check(visit.stage == VISIT_DONE && !visit.ok && visit.session_block == nullptr
+                      && strcmp(drawn.said, "actors;") == 0,
+                  "a session whose actors cannot be held is opened: %s", drawn.said);
+        } else {
+            check(strcmp(drawn.said, "actors;session;") == 0, "the actors are not held before the session: %s",
+                  drawn.said);
+        }
+        visit_release(&visit);
+    }
+}
+
 void visit_checks(void)
 {
+    actors_are_counted_and_held_before_the_session();
     refused_disconnect();
     refused_to_the_end();
     leave_timed_out();
