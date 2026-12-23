@@ -26,9 +26,9 @@ Out: what the server tells and how often; predicting other actors (D-RCY6ZJRXVPR
 - What the client does not hold reads as solid, so a fall there waits where it was last told until the next word. Accepted: that ground is not drawn either.
 
 ## Next
-Being built on task/landing-dip, off main. Then a review, the merge, and the owner's second look on the demo.
+In its one fix round on task/landing-dip, with a new design: each frame the drawn box of an actor told falling is moved with the collider against the ground held then, and nobody else's is. Then the verification, the merge, and the owner's second look on the demo.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 6e24ad96: the fault has two causes. The client carries the actor on at its last speed, and the actor table's pump goes on adding that speed after the easing, without end. Three tests fail before the change. Its review (briefs/landing-dip-review-result.md on the shelf) said OPEN 3: a limit kept for each axis alone lets a body just short of clearing a ledge be drawn in its corner (high, the case the owner saw), and a block placed under a falling body is not heeded. Dropped by the lead: a body that rises again after a frame of 250 ms, which main does too.
 
 ## Harvest
