@@ -121,7 +121,10 @@ impl Replica {
             return Collision::Unready;
         };
         let Some(held) = entry.resident.filter(|_| entry.is_current()) else { return Collision::Unready };
-        self.heard(at)
+        // The runs alone, which `is_current` holds contiguous from the chunk held: not the loose
+        // edits the aim reads besides them (`heard`), which may have gaps before them.
+        self.of_runs(entry, at)
+            .map(|queued| queued.voxel)
             .or_else(|| self.api.chunk_voxel(held.slot, at.index()))
             .map_or(Collision::Unready, Collision::Voxel)
     }
