@@ -40,6 +40,18 @@ Out:
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+The probe of Rapier the owner planned on 2026-12-17, as far as task/look-ground's car spike went (ba7b8dfd, `core/examples/look_drive`, Rapier 0.36.1, four steps a tick, never merged). It is not the engine decision.
+
+- **Time**, the whole tick on deb15 under its lock, median / p99 in ms, cars all moving, on the calm field: 1 car 0.40 / 1.8, 4 cars 1.7 / 4.7, 16 cars 8.8 / 12.1. In f64 0.49 / 3.5, 2.1 / 9.0 and 14.0 / 21.8. On the trial's rough facets 16 cars take 11.7 / 16.8. The limit said before (16 cars in 3 ms) is missed. The hull's three boxes are half of Rapier's step on the calm field without touching anything, and each car makes 16 sweeps and 16 rays a tick. Nothing was made faster, and nothing ran on the reference machine.
+- **Colliders**, one for each column of 8 m: 86 us in the middle, about 10 ms at p99. The slow ones are high-rises of 96 to 113 m with 16,000 to 40,000 triangles.
+- **Allocation**: Rapier allocates in every step, 8 times for one car and 101 for 16 in the middle, 1 and 3 in our own half. Changing columns allocates too. D-PSG42SGCEEZ762OS lets a third party do so as a named and measured exception; the sim thread's own rule (D-NQZOY45L24TQMRQ7: only tokio's and quinn's heap) would have to change with the engine decision.
+- **Precision**: f32 and f64 end 1.5 mm apart at 5 m/s and 3 mm at 10 (median) on the calm field, and end every line alike. On the rough facets 13 of 71 lines end otherwise: the ground is chaotic there. With f32 places 8 km from the origin the calm lines end 45 mm off, at 64 km 0.3 m.
+- **Seams**: a border between two colliders moves the seat by at most 0.0023 g, no more than the same line without one.
+- **Replay and save**: the same input gives the same bits on 71 of 71 lines, and so does the whole physics saved (about 340 kB) and taken up again. The car alone (196 bytes) gives them on 71 and 67 of 71 lines on the calm field at 5 and 10 m/s, else at most 9 cm off, and on 30 on the rough facets at 5.
+- **Edits**: a block dug under a wheel lets the car down 1.4 cm; one placed into a wheel throws it 1.4 m up.
+- **Not tested**: another engine, cars that touch each other or people, trailers, prediction over the network, the same bits on another platform, mud and water, a human at the wheel.
+
+What the ground's roughness does to driving is slice/faceted-ground's evidence (U-4BNMJ2AID7YTGCND).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,3 +66,4 @@ Out:
 - 2026-12-15 phase initialize → execute
 - 2026-12-17 darg-meta-lead-1's vehicles brief (Rapier, cast wheels, predicting nearby cars, a two-car impaired-link test) reviewed by astra: Rapier as first candidate probed before the engine decision, cast wheels as the first model, remote easing kept pending a separate decision, the two-car test accepted; owner's calls on drive-calls/2026-12-17-vehicles-brief
 - 2026-12-17 owner (drive-calls/2026-12-17-vehicles-brief): the amended plan after ramps — probe Rapier 0.36.0 as first candidate (precision in a local physics frame, seams, save and replay, allocation) and record the engine decision before bodies; authoritative bodies, then one content-defined car with cast wheels as the first model; a two-car test comparing easing with experimental prediction over the impaired link before settling wheels or prediction. Rapier's standard rapier3d crate is f32 and rapier3d-f64 is the separate f64 build (skelly pins both at 0.36.0), so the probe compares the two. Remote prediction: keep easing, decide after the two-car test, as a netcode decision of its own. Sim-thread allocation: decided with the engine decision, on the probe's figures.
+- 2026-12-23 owner (sheet look-ground): "but we should spike vehicles on the ground. Can we use rapier?" The spike ran the same day on task/look-ground, with f32 and f64 at 0.36.1; its figures are under Evidence. The engine decision is still to be made
