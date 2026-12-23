@@ -13,14 +13,14 @@ success_criteria:
 # task/cache-races
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Placing an entry in the content cache never fails because another placing or a prune was at work, so loaded suites stop failing at random.
 
 ## Scope
-In: TODO
-Out: TODO
+In: placing and pruning in core/src/content/cache.rs, and their tests.
+Out: what is cached, the bound, and loading.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+An entry is placed by one rename and a prune removes empty owners' folders. A folder that truly cannot be made is still reported, after a bounded number of tries.
 
 ### Origin
 Promoted from backlog: B-JFXWCTK3AA5HLI52 Content cache: concurrent placing fails with "File exists" under load

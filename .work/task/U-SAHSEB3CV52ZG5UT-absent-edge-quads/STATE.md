@@ -12,14 +12,14 @@ success_criteria:
 # task/absent-edge-quads
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A sloped mesh left open toward a chunk its job does not hold is caught by a test, before slice/ramps opens its gate.
 
 ## Scope
-In: TODO
-Out: TODO
+In: one test of the stored sloped quads at that border.
+Out: any change to the mesher; a fault it finds is reported.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The gate for slopes is closed on main, so nothing a player sees depends on it yet.
 
 ### Origin
 Promoted from backlog: B-2B4NXF3M3A2PO6S5 Nothing tests the sloped quads a mesh stores beside a chunk its job does not hold
