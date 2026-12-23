@@ -41,14 +41,17 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "uniform vec4 curve;\n"                                                                                            \
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(                   \
         MORK_CHUNK_EDGE_VOXELS) ");\n"                                                                                 \
-    /* The level of light `i` at `p`, in voxels from its grid's lowest corner. */                                     \
+    /* The level of light `i` at `p`, in voxels from its grid's lowest corner. The eight voxels lie in one to       \
+       eight blocks, so each is read from its own. */                                                                 \
     "float carried_at_point(int i, vec3 p) {\n"                                                                        \
     "  vec3 q = p - 0.5;\n"                                                                                            \
     "  ivec3 b = ivec3(floor(q));\n"                                                                                   \
     "  vec3 f = q - vec3(b);\n"                                                                                        \
+    "  ivec3 first = b + carried_at[i].xyz;\n"                                                                        \
     "  float c[8];\n"                                                                                                  \
     "  for (int k = 0; k < 8; k++) {\n"                                                                                \
-    "    c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));\n"                                         \
+    "    ivec3 v = first + ivec3(k & 1, k >> 2, (k >> 1) & 1);\n"                                                      \
+    "    c[k] = carried_level(carried_block(i, (v >> 1) - (carried_at[i].xyz >> 1)), carried_shift(v));\n"             \
     "  }\n"                                                                                                            \
     "  float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);\n"                                            \
     "  float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);\n"                                           \

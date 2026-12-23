@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use mork_capi::lights::{MORK_CARRIED_GRID_SIDE, MorkLightSlots};
+use mork_capi::lights::{MORK_CARRIED_GRID_SIDE, MORK_POOLED_OFFSET_1, MorkLightSlots};
 use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
@@ -26,7 +26,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
 use mork_core::world::cone::{Beam, beam_box_origin};
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY, Phase};
-use mork_core::world::light::MAX_LIGHT;
+use mork_core::world::light::{MAX_LIGHT, carried_level};
 use mork_core::world::perception::Verdict;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{ActorHandle, PerceptionState};
@@ -457,8 +457,8 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
         view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
     });
     let ids = [watcher.view().player_actor, carrier.view().player_actor];
-    let reach = (MORK_CARRIED_GRID_SIDE / 2) as usize;
-    let corner = eye_voxel(&carrier.player().position).map(|at| at - i32::try_from(reach).expect("a few voxels"));
+    let reach = i32::try_from(MORK_CARRIED_GRID_SIDE / 2).expect("a few voxels");
+    let corner = eye_voxel(&carrier.player().position).map(|at| at - reach);
     let mut slots = watcher.light_slots();
     watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
         slots = watcher.light_slots();
@@ -475,9 +475,17 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
         assert_eq!(slot.merges, 0, "a seat's spacing apart, each light drawn alone");
         assert_eq!(slot.colour, light.colour.map(|channel| f32::from(channel) / 255.0));
         let bytes = support::carried_bytes(slot);
-        let at_source = reach + MORK_CARRIED_GRID_SIDE as usize * (reach + MORK_CARRIED_GRID_SIDE as usize * reach);
-        assert_eq!(u32::from(bytes[at_source]), slot.level, "full at its source, the grid's centre");
-        assert!(bytes.iter().all(|&level| u32::from(level) <= slot.level), "no voxel brighter than the source");
+        let [x, y, z] = slot.corner;
+        let source = VoxelPos::new(x + reach, y + reach, z + reach);
+        let at_source = carried_level(&bytes, VoxelPos::new(x, y, z), source);
+        assert_eq!(u32::from(at_source), slot.level, "full at its source, the grid's centre");
+        // A packed byte is two voxels' levels, a pooled one is one whole.
+        let (packed, pooled) = bytes.split_at(MORK_POOLED_OFFSET_1 as usize);
+        assert!(
+            packed.iter().all(|&byte| u32::from((byte & 15).max(byte >> 4)) <= slot.level),
+            "no voxel brighter than the source"
+        );
+        assert!(pooled.iter().all(|&byte| u32::from(byte) <= slot.level), "no pooled cell brighter than the source");
     }
     assert!(slots.changed == slots.live && slots.sequence >= 2, "both published, none yet taken: {slots:?}");
     assert_eq!(watcher.light_slots_taken(slots.sequence + 1), MorkResult::BadArgument);

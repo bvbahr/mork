@@ -4090,15 +4090,13 @@ pub(crate) mod tests {
         replica.light_slots().map(|view| (view.id, view.incarnation, view.carried)).collect()
     }
 
-    /// The level a published carried light gives the voxel `at` of its grid.
+    /// The level a published carried light gives the voxel `at`, 0 outside its grid.
     #[allow(unsafe_code)]
     fn grid_at(view: &LightSlotView, at: VoxelPos) -> u8 {
-        use crate::world::light::{CARRIED_GRID_SIDE, grid_index};
-        let corner = view.carried.corner;
-        let [x, y, z] = [at.x - corner.x, at.y - corner.y, at.z - corner.z]
-            .map(|c| usize::try_from(c).ok().filter(|&c| c < CARRIED_GRID_SIDE).expect("in the grid"));
+        use crate::world::light::{CARRIED_LIGHT_BYTES, carried_level};
         // SAFETY: a published light's bytes are whole until the next pump.
-        unsafe { view.bytes.add(grid_index(x, y, z)).read() }
+        let bytes = unsafe { std::slice::from_raw_parts(view.bytes, CARRIED_LIGHT_BYTES) };
+        carried_level(bytes, view.carried.corner, at)
     }
 
     /// A voxel of the chunk at the origin with open air four voxels up from it, and beside it on +x
@@ -4891,7 +4889,7 @@ pub(crate) mod tests {
     /// the last alone.
     #[allow(unsafe_code)]
     fn drawn_merged(replica: &Replica, grids: Option<usize>) {
-        use crate::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, grid_index, pool};
+        use crate::world::light::{CARRIED_LIGHT_BYTES, pack};
         let apart: Vec<_> = replica.light_slots().collect();
         let drawn: Vec<_> = replica.drawn_lights().collect();
         assert!(drawn.len() < apart.len(), "lights drawn merged");
@@ -4910,23 +4908,13 @@ pub(crate) mod tests {
             assert_eq!(view.carried.buffer, crate::session::MERGED_BUFFER);
             let corner = view.carried.corner;
             let mut expected = vec![0u8; CARRIED_LIGHT_BYTES];
-            let side = i32::try_from(CARRIED_GRID_SIDE).expect("a few voxels");
-            for (y, z, x) in grid_voxels(side) {
+            let brightest = |x: usize, y: usize, z: usize| {
+                let [x, y, z] = [x, y, z].map(|c| i32::try_from(c).expect("a few voxels"));
                 let at = VoxelPos::new(corner.x + x, corner.y + y, corner.z + z);
-                let brightest = apart
-                    .iter()
-                    .filter(|own| members & 1 << own.slot != 0)
-                    .map(|own| {
-                        let c = own.carried.corner;
-                        let inside = [at.x - c.x, at.y - c.y, at.z - c.z].iter().all(|&o| (0..side).contains(&o));
-                        if inside { grid_at(own, at) } else { 0 }
-                    })
-                    .max()
-                    .expect("members");
-                let [x, y, z] = [x, y, z].map(|c| usize::try_from(c).expect("inside"));
-                expected[grid_index(x, y, z)] = brightest;
-            }
-            pool(corner, &mut expected);
+                let members = apart.iter().filter(|own| members & 1 << own.slot != 0);
+                members.map(|own| grid_at(own, at)).max().expect("members")
+            };
+            pack(corner, brightest, &mut expected);
             // SAFETY: a published light's bytes are whole until the next pump.
             let bytes = unsafe { std::slice::from_raw_parts(view.bytes, CARRIED_LIGHT_BYTES) };
             assert!(bytes == expected.as_slice(), "slot {}'s merged grid is the brightest of its lights'", view.slot);
@@ -4934,9 +4922,52 @@ pub(crate) mod tests {
         assert_eq!(held, apart.iter().fold(0, |mask, own| mask | 1 << own.slot), "every light drawn");
     }
 
-    /// Every voxel of a cube `side` across from its corner, as `(y, z, x)`.
-    fn grid_voxels(side: i32) -> impl Iterator<Item = (i32, i32, i32)> {
-        (0..side).flat_map(move |y| (0..side).flat_map(move |z| (0..side).map(move |x| (y, z, x))))
+    /// Two lights drawn as one: the merged bytes hold the brighter of theirs at every voxel, however the
+    /// merged grid's corner and theirs lie to the world's blocks. Every light is dark past the merged
+    /// grid, as `Lit::with` has it.
+    #[test]
+    fn a_merged_grid_is_the_brightest_of_its_lights_voxel_by_voxel() {
+        use crate::replica::lights::merge_grid;
+        use crate::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, carried_level, pack, pool};
+        let side = i32::try_from(CARRIED_GRID_SIDE).expect("a few voxels");
+        let offset = |a: VoxelPos, by: [i32; 3]| VoxelPos::new(a.x + by[0], a.y + by[1], a.z + by[2]);
+        let within = |a: VoxelPos, by: [usize; 3]| offset(a, by.map(|c| i32::try_from(c).expect("a few voxels")));
+        let corners = [VoxelPos::new(-9, 4, 17), VoxelPos::new(6, -11, -20)];
+        let offsets = [[0, 0, 0], [1, -2, 3], [-3, 5, -4], [-8, 7, 1], [2, 2, -6], [-28, 0, 9]];
+        for corner in corners {
+            // The level light `n` gives voxel `at`: any, but nothing past the merged grid.
+            let level = |salt: i32, at: VoxelPos| {
+                let inside = |c: i32, low: i32| (low..low + side).contains(&c);
+                let shown = inside(at.x, corner.x) && inside(at.y, corner.y) && inside(at.z, corner.z);
+                let hash = (at.x ^ (at.y << 5) ^ (at.z << 10) ^ salt).wrapping_mul(0x1e37_79b1).cast_unsigned();
+                if shown { (hash >> 20 & 15) as u8 } else { 0 }
+            };
+            let lights: Vec<_> = (0..)
+                .step_by(77)
+                .zip(offsets)
+                .map(|(salt, by)| {
+                    let at = offset(corner, by);
+                    let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
+                    let of = |x: usize, y: usize, z: usize| level(salt, within(at, [x, y, z]));
+                    pack(at, of, &mut bytes);
+                    (at, bytes)
+                })
+                .collect();
+            for (a, b) in (0..lights.len()).flat_map(|a| (0..a).map(move |b| (a, b))) {
+                let mut merged = vec![0; CARRIED_LIGHT_BYTES];
+                for (at, bytes) in [&lights[a], &lights[b]] {
+                    merge_grid(&mut merged, corner, bytes, *at);
+                }
+                pool(corner, &mut merged);
+                let mut expected = vec![0; CARRIED_LIGHT_BYTES];
+                let brightest = |x: usize, y: usize, z: usize| {
+                    let at = within(corner, [x, y, z]);
+                    carried_level(&lights[a].1, lights[a].0, at).max(carried_level(&lights[b].1, lights[b].0, at))
+                };
+                pack(corner, brightest, &mut expected);
+                assert!(merged == expected, "lights {a} and {b} merged at {corner:?}");
+            }
+        }
     }
 
     /// How many slots have a job under way.

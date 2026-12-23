@@ -10,9 +10,10 @@ use crate::world::coords::VoxelPos;
 use crate::world::coords::{AREA, SHIFT, local_xyz};
 use crate::world::day::LEVEL_THOUSANDTHS;
 use crate::world::light::{
-    CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP,
-    POOLED_EDGES, POOLED_OFFSETS, SkyLevels, block, grid_index, neighbour, neighbour_offset, perceived, pool,
-    pooled_side, sky,
+    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ActorBox, Body, CARRIED_BLOCKS_SIDE, CARRIED_GRID_SIDE,
+    CARRIED_GRID_VOXELS, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, POOLED_EDGES,
+    POOLED_OFFSETS, SkyLevels, block, box_chunk_offset, carried_corner, carried_level, grid_index, neighbour,
+    neighbour_offset, pack, perceived, pooled_side, sky,
 };
 use crate::world::voxel::{RampMode, Voxel};
 use crate::world::worldgen::Generator;
@@ -528,32 +529,83 @@ mod carried_picture {
     const SKY_H: &str = include_str!("../../../../client/src/sky.h");
     const SKY_C: &str = include_str!("../../../../client/src/sky.c");
 
-    /// The side of each copy of a light's bytes, the grid then the pooled ones, and where it starts.
-    const POOLED_SIDES: [usize; 3] = [CARRIED_GRID_SIDE, pooled_side(POOLED_EDGES[0]), pooled_side(POOLED_EDGES[1])];
-    const POOLED_AT: [usize; 3] = [0, POOLED_OFFSETS[0], POOLED_OFFSETS[1]];
+    /// The side of each pooled copy of a light's bytes, and where it starts.
+    const POOLED_SIDES: [usize; 2] = [pooled_side(POOLED_EDGES[0]), pooled_side(POOLED_EDGES[1])];
+    const POOLED_AT: [usize; 2] = POOLED_OFFSETS;
 
     /// A light's bytes as the shaders read them: words of four, the first byte lowest.
     fn words(bytes: &[u8]) -> Vec<u32> {
         bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
     }
 
-    const CARRIED_CELL_GLSL: [&str; 4] = [
+    const CARRIED_BLOCK_GLSL: [&str; 7] = [
+        // The macro is of the C API's constant, which the core's `CARRIED_BLOCKS_SIDE` is held to.
+        r#""const int CARRIED_BLOCKS = " CARRIED_VALUE(MORK_POOLED_SIDE_1) ";\n""#,
+        r#""const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n""#,
+        "if (any(lessThan(block, ivec3(0))) || any(greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {",
+        "uint at = uint(block.x + CARRIED_BLOCKS * (block.z + CARRIED_BLOCKS * block.y));",
+        "return carried[uint(carried_at[light].w) * CARRIED_WORDS + at];",
+        "return (voxel.x & 1) << 2 | (voxel.z & 1) << 3 | (voxel.y & 1) << 4;",
+        "return float(block >> shift & 15u);",
+    ];
+
+    /// What `carried.h` writes over several lines or with its macros' names in it, sought with the source's
+    /// layout left out (`unlaid`): where the pooled copies are, and what a block past the grid reads.
+    const CARRIED_LAID_GLSL: [&str; 3] = [
+        r#""const int POOLED_SIDES[2] = int[2](" CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(MORK_POOLED_SIDE_2) ");\n""#,
+        r#""const uint POOLED_AT[2] = uint[2](" CARRIED_VALUE(MORK_POOLED_OFFSET_1) "u, " CARRIED_VALUE(MORK_POOLED_OFFSET_2) "u);\n""#,
+        r#"greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {\n" "    return 0u;\n" "  }\n""#,
+    ];
+
+    /// A C source without its layout: no white space, and no line's continuing backslash.
+    fn unlaid(source: &str) -> String {
+        source.replace("\\\n", "").split_whitespace().collect()
+    }
+
+    /// The packed levels of `block` of a light's grid, counted from its first: `carried.h`'s
+    /// `carried_block`.
+    fn carried_block(words: &[u32], block: [i32; 3]) -> u32 {
+        let side = CARRIED_BLOCKS_SIDE;
+        if block.iter().any(|&c| !(0..side as i32).contains(&c)) {
+            return 0;
+        }
+        let [x, y, z] = block.map(|c| c as usize);
+        words[x + side * (z + side * y)]
+    }
+
+    /// Where a voxel's level is in its block: `carried.h`'s `carried_shift`.
+    fn carried_shift(voxel: [i32; 3]) -> i32 {
+        (voxel[0] & 1) << 2 | (voxel[2] & 1) << 3 | (voxel[1] & 1) << 4
+    }
+
+    /// The level in `block` at `shift`: `carried.h`'s `carried_level`.
+    fn level_in(block: u32, shift: i32) -> f32 {
+        (block >> shift & 15) as f32
+    }
+
+    /// The level a light whose grid's lowest corner is `corner` gives world voxel `voxel`, 0 outside the
+    /// grid, read as the shaders read one voxel.
+    fn voxel_level(words: &[u32], corner: [i32; 3], voxel: [i32; 3]) -> f32 {
+        level_in(carried_block(words, less(voxel.map(|c| c >> 1), corner.map(|c| c >> 1))), carried_shift(voxel))
+    }
+
+    const CARRIED_CELL_GLSL: [&str; 5] = [
+        "int side = POOLED_SIDES[pooled - 1];",
         "if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(side)))) {",
-        "uint at = POOLED_AT[pooled] + uint(cell.x + side * (cell.z + side * cell.y));",
+        "uint at = POOLED_AT[pooled - 1] + uint(cell.x + side * (cell.z + side * cell.y));",
         "uint word = carried[uint(carried_at[light].w) * CARRIED_WORDS + (at >> 2)];",
         "return float(word >> (8u * (at & 3u)) & 255u);",
     ];
 
-    /// A carried light's level at `cell` of its copy pooled `pooled` steps coarser than every voxel
-    /// (0 the grid itself), counted from the copy's first cell, and 0 past the copy: `carried.h`'s
-    /// `carried_cell`.
+    /// A carried light's level at `cell` of its copy pooled `pooled` steps coarser than every voxel, 1 or
+    /// more, counted from the copy's first cell, and 0 past the copy: `carried.h`'s `carried_cell`.
     fn carried_cell(words: &[u32], pooled: usize, cell: [i32; 3]) -> f32 {
-        let side = POOLED_SIDES[pooled];
+        let side = POOLED_SIDES[pooled - 1];
         if cell.iter().any(|&c| !(0..side as i32).contains(&c)) {
             return 0.0;
         }
         let [x, y, z] = cell.map(|c| c as usize);
-        let at = POOLED_AT[pooled] + x + side * (z + side * y);
+        let at = POOLED_AT[pooled - 1] + x + side * (z + side * y);
         (words[at >> 2] >> (8 * (at & 3)) & 255) as f32
     }
 
@@ -566,8 +618,11 @@ mod carried_picture {
         std::array::from_fn(|k| a[k] - b[k])
     }
 
-    const CARRIED_REACH_C: [&str; 6] = [
-        "if (bytes[x + SIDE * (z + SIDE * y)] == 0) {",
+    const CARRIED_REACH_C: [&str; 9] = [
+        "const uint8_t *block = bytes + (size_t)4 * (size_t)(x + BLOCKS * (z + BLOCKS * y));",
+        "if ((block[in >> 1] >> 4 * (in & 1) & 15) == 0) {",
+        "int32_t at[3] = { 2 * x + (in & 1) - (corner[0] & 1), 2 * y + (in >> 2) - (corner[1] & 1),",
+        "2 * z + (in >> 1 & 1) - (corner[2] & 1) };",
         "high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];",
         "along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];",
         "if ((lights->live >> slot & 1) == 0 || reach[6] < 0) {",
@@ -578,6 +633,7 @@ mod carried_picture {
     /// A grid's reach, from its corner: the box of its lit voxels, low then past high, and the most
     /// voxels a lit one is from the grid's centre along the axes, -1 when none is lit. `carried.c`'s
     /// `carried_reach`, and the light left unlisted when it lights nothing.
+    #[derive(Debug, PartialEq, Eq)]
     struct Reach {
         low: [i32; 3],
         high: [i32; 3],
@@ -586,19 +642,36 @@ mod carried_picture {
 
     const CENTRE: i32 = CARRIED_GRID_SIDE as i32 / 2;
 
-    fn reach_of(bytes: &[u8]) -> Reach {
-        let side = CARRIED_GRID_SIDE as i32;
-        let mut reach = Reach { low: [side; 3], high: [0; 3], radius: -1 };
+    impl Reach {
+        /// Of a grid in which nothing is lit.
+        const DARK: Self = Self { low: [CARRIED_GRID_SIDE as i32; 3], high: [0; 3], radius: -1 };
+
+        /// That of a grid in which the voxel `at` is lit too.
+        fn and(self, at: [i32; 3]) -> Self {
+            Self {
+                low: std::array::from_fn(|k| self.low[k].min(at[k])),
+                high: std::array::from_fn(|k| self.high[k].max(at[k] + 1)),
+                radius: self.radius.max(at.iter().map(|c| (c - CENTRE).abs()).sum()),
+            }
+        }
+    }
+
+    /// The reach of the light of `bytes` whose grid's lowest corner is `corner`.
+    fn reach_of(bytes: &[u8], corner: [i32; 3]) -> Reach {
+        let side = CARRIED_BLOCKS_SIDE as i32;
+        let mut reach = Reach::DARK;
         for y in 0..side {
             for z in 0..side {
                 for x in 0..side {
-                    if bytes[(x + side * (z + side * y)) as usize] == 0 {
-                        continue;
+                    let block = &bytes[4 * (x + side * (z + side * y)) as usize..];
+                    for n in 0..8 {
+                        if block[n >> 1] >> (4 * (n & 1)) & 15 != 0 {
+                            let n = n as i32;
+                            let [odd_x, odd_y, odd_z] = corner.map(|c| c & 1);
+                            let at = [2 * x + (n & 1) - odd_x, 2 * y + (n >> 2) - odd_y, 2 * z + (n >> 1 & 1) - odd_z];
+                            reach = reach.and(at);
+                        }
                     }
-                    let at = [x, y, z];
-                    reach.low = std::array::from_fn(|k| reach.low[k].min(at[k]));
-                    reach.high = std::array::from_fn(|k| reach.high[k].max(at[k] + 1));
-                    reach.radius = reach.radius.max(at.iter().map(|c| (c - CENTRE).abs()).sum());
                 }
             }
         }
@@ -612,7 +685,7 @@ mod carried_picture {
         reach.radius < 0 || (0..3).map(|k| (p[k] - centre[k]).abs()).sum::<f32>() > reach.radius as f32 + margin
     }
 
-    const CARRIED_LIGHT_GLSL: [&str; 27] = [
+    const CARRIED_LIGHT_GLSL: [&str; 37] = [
         // An interior's shade lies above the facing: unmasked, the axis would be outside its vectors.
         "uint axis = (v_face & FACE_BITS) >> 1;",
         "out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;",
@@ -628,11 +701,21 @@ mod carried_picture {
         "float margin = float(3 * edge) + 2.5;",
         "vec3 off = abs(p - carried_reach[i].xyz);",
         "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
-        "ivec3 b = square - corner - du - dv;",
-        "for (int k = 0; k < 9; k++) {",
-        "m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);",
-        "float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));",
-        "float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));",
+        "ivec3 lowest = square - du - dv;",
+        "bool odd_u = (lowest[ua] & 1) == 1, odd_v = (lowest[va] & 1) == 1;",
+        "int s00 = carried_shift(lowest), s10 = carried_shift(lowest + du);",
+        "int s01 = carried_shift(lowest + dv), s11 = carried_shift(lowest + du + dv);",
+        "ivec3 at = (lowest >> 1) - (corner >> 1);",
+        "uint w00 = carried_block(i, at), w10 = carried_block(i, at + du);",
+        "uint w01 = carried_block(i, at + dv), w11 = carried_block(i, at + du + dv);",
+        "float m0 = carried_level(w00, s00), m1 = carried_level(odd_u ? w10 : w00, s10);",
+        "float m2 = carried_level(w10, s00), m3 = carried_level(odd_v ? w01 : w00, s01);",
+        "float m4 = carried_level(odd_v ? (odd_u ? w11 : w01) : (odd_u ? w10 : w00), s11);",
+        "float m5 = carried_level(odd_v ? w11 : w10, s01), m6 = carried_level(w01, s00);",
+        "float m7 = carried_level(odd_u ? w11 : w01, s10), m8 = carried_level(w11, s00);",
+        "float c00 = max(max(m0, m1), max(m3, m4)), c10 = max(max(m1, m2), max(m4, m5));",
+        "float c01 = max(max(m3, m4), max(m6, m7)), c11 = max(max(m4, m5), max(m7, m8));",
+        "ivec3 first = corner >> coarse;",
         "level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);",
         "ivec3 cell = (front >> coarse) - first;",
         "ivec3 across = (beyond >> coarse) - first;",
@@ -675,6 +758,48 @@ mod carried_picture {
         })
     }
 
+    /// The levels of the nine voxels around the voxel `square` in the plane of `ua` and `va`, `ua` fastest,
+    /// of a light whose grid's lowest corner is `corner`, `read` giving its packed blocks: the picks of
+    /// `terrain.c`'s `carried_light`.
+    fn nine_of(
+        read: impl Fn([i32; 3]) -> u32,
+        corner: [i32; 3],
+        square: [i32; 3],
+        (ua, va): (usize, usize),
+    ) -> [f32; 9] {
+        let past = |mut from: [i32; 3], u: i32, v: i32| {
+            from[ua] += u;
+            from[va] += v;
+            from
+        };
+        let lowest = past(square, -1, -1);
+        let (odd_u, odd_v) = (lowest[ua] & 1 == 1, lowest[va] & 1 == 1);
+        let [s00, s10, s01, s11] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| carried_shift(past(lowest, u, v)));
+        let at = less(lowest.map(|c| c >> 1), corner.map(|c| c >> 1));
+        let [w00, w10, w01, w11] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| read(past(at, u, v)));
+        let pick = |odd: bool, second: u32, first: u32| if odd { second } else { first };
+        [
+            level_in(w00, s00),
+            level_in(pick(odd_u, w10, w00), s10),
+            level_in(w10, s00),
+            level_in(pick(odd_v, w01, w00), s01),
+            level_in(pick(odd_v, pick(odd_u, w11, w01), pick(odd_u, w10, w00)), s11),
+            level_in(pick(odd_v, w11, w10), s01),
+            level_in(w01, s00),
+            level_in(pick(odd_u, w11, w01), s10),
+            level_in(w11, s00),
+        ]
+    }
+
+    /// A square's blend of its four corners, each the brightest of its four voxels of the nine `m`, `gu`
+    /// and `gv` across it.
+    fn blended(m: [f32; 9], gu: f32, gv: f32) -> f32 {
+        let most = |a: usize, b: usize, c: usize, d: usize| m[a].max(m[b]).max(m[c].max(m[d]));
+        let (c00, c10) = (most(0, 1, 3, 4), most(1, 2, 4, 5));
+        let (c01, c11) = (most(3, 4, 6, 7), most(4, 5, 7, 8));
+        mix_of(mix_of(c00, c10, gu), mix_of(c01, c11, gu), gv)
+    }
+
     /// How lit a carried light of `reach` whose grid's lowest corner is `corner` draws the point `p`,
     /// in world voxels, of a face `face` of a quad meshed `coarse` steps coarser than every voxel,
     /// its `v_block` being `block`: `terrain.c`'s `carried_light` for one light.
@@ -705,16 +830,7 @@ mod carried_picture {
             }
             let square = r.map(|c| c.floor() as i32);
             let (gu, gv) = (r[ua] - square[ua] as f32, r[va] - square[va] as f32);
-            let m: [f32; 9] = std::array::from_fn(|k| {
-                let mut c = square;
-                c[ua] += k as i32 % 3 - 1;
-                c[va] += k as i32 / 3 - 1;
-                carried_cell(words, 0, less(c, corner))
-            });
-            let most = |a: usize, b: usize, c: usize, d: usize| m[a].max(m[b]).max(m[c].max(m[d]));
-            let (c00, c10) = (most(0, 1, 3, 4), most(1, 2, 4, 5));
-            let (c01, c11) = (most(3, 4, 6, 7), most(4, 5, 7, 8));
-            return mix_of(mix_of(c00, c10, gu), mix_of(c01, c11, gu), gv);
+            return blended(nine_of(|block| carried_block(words, block), corner, square, (ua, va)), gu, gv);
         }
         let first = corner.map(|c| c >> coarse);
         let cell = less(front.map(|c| c >> coarse), first);
@@ -733,14 +849,14 @@ mod carried_picture {
         level
     }
 
-    /// A carried light's bytes, pooled: its grid's levels any from 0 to `MAX_LIGHT` by `salt` within
-    /// `radius` voxels of its centre along the axes and, short of the whole grid, above a floor
-    /// below the centre, as a light by a wall lights; 0 elsewhere.
-    fn rough_grid(corner: VoxelPos, salt: u32, radius: i32) -> Vec<u8> {
+    /// A grid's levels, a byte each by `grid_index`: any from 0 to `MAX_LIGHT` by `salt` within `radius`
+    /// voxels of its centre along the axes and, short of the whole grid, above a floor below the centre,
+    /// as a light by a wall lights; 0 elsewhere.
+    fn rough_voxels(salt: u32, radius: i32) -> Vec<u8> {
         let side = CARRIED_GRID_SIDE as i32;
         let floor = if radius >= 3 * CENTRE { 0 } else { CENTRE - radius / 2 };
-        let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
-        for (i, level) in bytes[..CARRIED_GRID_VOXELS].iter_mut().enumerate() {
+        let mut voxels = vec![0; CARRIED_GRID_VOXELS];
+        for (i, level) in voxels.iter_mut().enumerate() {
             let at = [i as i32 % side, i as i32 / (side * side), i as i32 / side % side];
             if at[1] < floor || at.iter().map(|c| (c - CENTRE).abs()).sum::<i32>() > radius {
                 continue;
@@ -748,8 +864,166 @@ mod carried_picture {
             let h = (i as u32 ^ salt).wrapping_mul(0x9e37_79b1);
             *level = ((h ^ h >> 16) % (u32::from(MAX_LIGHT) + 1)) as u8;
         }
-        pool(corner, &mut bytes);
+        voxels
+    }
+
+    /// The bytes of the carried light whose grid's lowest corner is `corner` and levels are `voxels`.
+    fn packed(corner: VoxelPos, voxels: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
+        pack(corner, |x, y, z| voxels[grid_index(x, y, z)], &mut bytes);
         bytes
+    }
+
+    /// The carried light of `rough_voxels` at `corner`.
+    fn rough_grid(corner: VoxelPos, salt: u32, radius: i32) -> Vec<u8> {
+        packed(corner, &rough_voxels(salt, radius))
+    }
+
+    /// The level of world voxel `voxel` among `voxels`, a grid's by `grid_index` whose lowest corner is
+    /// `corner`; 0 outside it. What every packed read is held to.
+    fn plain_level(voxels: &[u8], corner: [i32; 3], voxel: [i32; 3]) -> f32 {
+        let at = less(voxel, corner);
+        if at.iter().any(|c| !(0..CARRIED_GRID_SIDE as i32).contains(c)) {
+            return 0.0;
+        }
+        let [x, y, z] = at.map(|c| c as usize);
+        f32::from(voxels[grid_index(x, y, z)])
+    }
+
+    /// Lowest corners of grids, odd and even and of either sign on each axis.
+    const CORNERS: [[i32; 3]; 4] = [[-7, 4, -30], [8, -5, 13], [-12, -9, 6], [3, 16, -21]];
+
+    /// World voxels in and up to `past` voxels around the grid whose lowest corner is `corner`.
+    fn voxels_about(corner: [i32; 3], past: i32) -> impl Iterator<Item = [i32; 3]> {
+        let span = -past..CARRIED_GRID_SIDE as i32 + past;
+        let rows = span.clone().flat_map(move |y| span.clone().map(move |z| (y, z)));
+        rows.flat_map(move |(y, z)| {
+            (-past..CARRIED_GRID_SIDE as i32 + past).map(move |x| [corner[0] + x, corner[1] + y, corner[2] + z])
+        })
+    }
+
+    /// Over the generated scenes, a light carried at places of either parity on each axis: the client's
+    /// bytes hold the flood's level of every voxel, and 0 in the blocks' voxels outside the grid.
+    #[test]
+    fn a_packed_light_holds_the_flood_s_level_of_every_voxel() {
+        let (table, worldgen) = (test_shared().table(), test_shared().worldgen());
+        let (mut generator, mut scratch) = (Generator::new(), air());
+        let (mut lit, mut slot) = (ActorBox::new(), vec![0; SLOT_BYTES]);
+        let (mut voxels, mut bytes) = (vec![0; CARRIED_GRID_VOXELS], vec![0; CARRIED_LIGHT_BYTES]);
+        // How many lights of each parity of the corner, x's bit first, light anything.
+        let (mut shone, mut negative) = ([0; 8], 0);
+        let elsewhere = ChunkPos::new(-3, crate::world::worldgen::surface_height(5, -40, -40) >> SHIFT, -3);
+        for (seed, centre) in scenes().into_iter().chain([(5, elsewhere)]) {
+            // A body of the most voxels, so that eyes of every parity in it stand in the open.
+            let low = VoxelPos::new((centre.x << SHIFT) + 3, (centre.y << SHIFT) + 3, (centre.z << SHIFT) + 3);
+            let body = Body { low, high: VoxelPos::new(low.x + 8, low.y + 8, low.z + 8) };
+            let first = body.box_origin().chunk();
+            let side = ACTOR_BOX_CHUNKS_A_SIDE as i32;
+            let tops: Vec<_> = (0..side * side)
+                .map(|c| {
+                    generator.column_tops(&worldgen, seed, first.x + c % side, first.z + c / side, &table, &mut scratch)
+                })
+                .collect();
+            lit.begin(body, std::array::from_fn(|c| &tops[c]));
+            for n in 0..ACTOR_BOX_CHUNKS {
+                let [dx, dy, dz] = box_chunk_offset(n).map(|d| d as i32);
+                let chunk = ChunkPos::new(first.x + dx, first.y + dy, first.z + dz);
+                generator.generate_chunk(&worldgen, seed, chunk, &mut scratch);
+                store(&scratch, &mut slot);
+                let laid = blocks(&slot).collect::<Vec<_>>();
+                lit.lay(n, |index| laid[index], &table);
+            }
+            for n in 0..27 {
+                let eye = VoxelPos::new(low.x + n % 3 * 3, low.y + n / 9 * 3, low.z + n / 3 % 3 * 3);
+                let corner = carried_corner(eye);
+                let at = [corner.x, corner.y, corner.z];
+                lit.carried_voxels(eye, MAX_LIGHT - (n % 4) as u8, &mut voxels);
+                bytes.fill(0xee);
+                lit.carried(eye, MAX_LIGHT - (n % 4) as u8, &mut bytes);
+                let odd = at.map(|c| (c & 1) as usize);
+                shone[odd[0] | odd[1] << 1 | odd[2] << 2] += usize::from(voxels.iter().any(|&level| level > 0));
+                negative += usize::from(at.iter().any(|&c| c < 0));
+                let words = words(&bytes);
+                for voxel in voxels_about(at, 2) {
+                    let level = plain_level(&voxels, at, voxel);
+                    let [x, y, z] = voxel;
+                    assert_eq!(voxel_level(&words, at, voxel), level, "{at:?} at {voxel:?}, as the shaders read it");
+                    let read = carried_level(&bytes, corner, VoxelPos::new(x, y, z));
+                    assert_eq!(f32::from(read), level, "{at:?} at {voxel:?}, as the core reads it");
+                }
+            }
+        }
+        assert!(shone.iter().all(|&lights| lights > 0) && negative > 0, "{shone:?} by parity, {negative} below 0");
+    }
+
+    /// A face of every voxel reads four blocks of a light, whichever way it faces and wherever it lies in
+    /// and about the grid, and finds in them the nine voxels' own levels, so draws their very blend.
+    #[test]
+    fn a_face_reads_the_nine_voxels_levels_from_four_blocks() {
+        for (salt, at) in CORNERS.into_iter().enumerate() {
+            let voxels = rough_voxels(salt as u32, WHOLE);
+            let bytes = packed(VoxelPos::new(at[0], at[1], at[2]), &voxels);
+            let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+            for (n, square) in voxels_about(at, 2).enumerate() {
+                // Each square on one of the axes, the next one on another.
+                let face = n % 6;
+                let (axis, ua, va) = AXES[face / 2];
+                let reads = std::cell::Cell::new(0);
+                let read = |block| {
+                    reads.set(reads.get() + 1);
+                    carried_block(&words, block)
+                };
+                let nine = nine_of(read, at, square, (ua, va));
+                let plain: [f32; 9] = std::array::from_fn(|k| {
+                    let mut voxel = square;
+                    voxel[ua] += k as i32 % 3 - 1;
+                    voxel[va] += k as i32 / 3 - 1;
+                    plain_level(&voxels, at, voxel)
+                });
+                assert_eq!(nine, plain, "face {face} of {at:?} at {square:?}");
+                assert_eq!(reads.get(), 4, "reads a light");
+                // A point of the face the square is in front of.
+                let mut p = square.map(|c| c as f32);
+                p[axis] += if face % 2 == 1 { 0.0 } else { 1.0 };
+                let (gu, gv) = ((n % 8) as f32 / 8.0, (n / 8 % 8) as f32 / 8.0);
+                p[ua] += gu;
+                p[va] += gv;
+                let drawn = pictured_carried(&words, &reach, at, face, 0, 0, p);
+                assert_eq!(drawn, blended(plain, gu, gv), "face {face} of {at:?} drawn at {p:?}");
+            }
+        }
+    }
+
+    /// The eight voxels an actor's fragment reads have their own levels, wherever its grid starts.
+    #[test]
+    fn an_actor_reads_the_eight_voxels_levels_at_any_parity() {
+        for (salt, at) in CORNERS.into_iter().enumerate() {
+            let voxels = rough_voxels(salt as u32, WHOLE);
+            let words = words(&packed(VoxelPos::new(at[0], at[1], at[2]), &voxels));
+            for lowest in voxels_about(at, 2) {
+                let plain: [f32; 8] = std::array::from_fn(|k| {
+                    let k = k as i32;
+                    plain_level(&voxels, at, [lowest[0] + (k & 1), lowest[1] + (k >> 2), lowest[2] + (k >> 1 & 1)])
+                });
+                assert_eq!(eight_of(&words, at, less(lowest, at)), plain, "{at:?} at {lowest:?}");
+            }
+        }
+    }
+
+    /// A grid's reach as the client finds it in the packed bytes is that of its voxels one by one.
+    #[test]
+    fn a_light_s_reach_is_its_voxels_whichever_way_its_blocks_start() {
+        for (salt, at) in CORNERS.into_iter().enumerate() {
+            for radius in [WHOLE, 9, 2, 0] {
+                let voxels = rough_voxels(salt as u32 + 5, radius);
+                let bytes = packed(VoxelPos::new(at[0], at[1], at[2]), &voxels);
+                let plain = voxels_about([0; 3], 0)
+                    .filter(|&voxel| plain_level(&voxels, [0; 3], voxel) > 0.0)
+                    .fold(Reach::DARK, Reach::and);
+                assert_eq!(reach_of(&bytes, at), plain, "{at:?} within {radius}");
+            }
+        }
+        assert_eq!(reach_of(&vec![0; CARRIED_LIGHT_BYTES], [1; 3]), Reach::DARK);
     }
 
     /// Every voxel of a grid, the whole of it lit.
@@ -779,9 +1053,9 @@ mod carried_picture {
                 let corner = VoxelPos::new(first[0] + offset[0], first[1] + offset[1], first[2] + offset[2]);
                 let at = [corner.x, corner.y, corner.z];
                 let bytes = rough_grid(corner, k as u32, radius);
-                let reach = reach_of(&bytes);
+                let reach = reach_of(&bytes, at);
                 let words = words(&bytes);
-                let grid = |v: [i32; 3]| carried_cell(&words, 0, less(v, at));
+                let grid = |v: [i32; 3]| voxel_level(&words, at, v);
                 let reached = &mut reached[k];
                 for level in 0..=COARSE_LEVELS {
                     let edge = 1 << level;
@@ -844,7 +1118,7 @@ mod carried_picture {
     #[test]
     fn a_face_of_every_voxel_is_lit_without_a_step_where_its_squares_meet() {
         let rough = rough_grid(VoxelPos::new(0, 0, 0), 21, WHOLE);
-        let (reach, rough) = (reach_of(&rough), words(&rough));
+        let (reach, rough) = (reach_of(&rough, [0; 3]), words(&rough));
         let side = CARRIED_GRID_SIDE as i32;
         // A floor (+y) and a wall (-x) through the grid, at each voxel's edge, approached from
         // either side.
@@ -869,11 +1143,10 @@ mod carried_picture {
             }
         }
         // A light of one lit voxel fades to nothing across the voxels around it.
-        let mut one = vec![0; CARRIED_LIGHT_BYTES];
-        let lit = grid_index(CENTRE as usize, CENTRE as usize, CENTRE as usize);
-        one[lit] = 8;
-        pool(VoxelPos::new(0, 0, 0), &mut one);
-        let (reach, one) = (reach_of(&one), words(&one));
+        let mut one = vec![0; CARRIED_GRID_VOXELS];
+        one[grid_index(CENTRE as usize, CENTRE as usize, CENTRE as usize)] = 8;
+        let one = packed(VoxelPos::new(0, 0, 0), &one);
+        let (reach, one) = (reach_of(&one, [0; 3]), words(&one));
         let centre = CENTRE as f32;
         let at = |u: f32| pictured_carried(&one, &reach, [0; 3], 3, 0, 0, [u, centre, centre + 0.5]);
         assert_eq!(at(centre + 0.5), 8.0, "the lit voxel's middle");
@@ -1436,8 +1709,8 @@ mod carried_picture {
         let [mut under_shut, mut under_darker] = [0; 2];
         for salt in [3, 31] {
             let bytes = rough_grid(corner, salt, WHOLE);
-            let (reach, words) = (reach_of(&bytes), words(&bytes));
-            let cell = |v: [usize; 3]| carried_cell(&words, 0, std::array::from_fn(|k| v[k] as i32 - at[k]));
+            let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+            let cell = |v: [usize; 3]| voxel_level(&words, at, v.map(|c| c as i32));
             for n in (0..VOLUME).step_by(7) {
                 let (x, y, z) = local_xyz(n);
                 let slope = some_slope(n);
@@ -1563,7 +1836,7 @@ mod carried_picture {
         let corner = VoxelPos::new(-6, -6, -6);
         let at = [corner.x, corner.y, corner.z];
         let bytes = rough_grid(corner, 31, WHOLE);
-        let (reach, words) = (reach_of(&bytes), words(&bytes));
+        let (reach, words) = (reach_of(&bytes, at), words(&bytes));
         for ((facing, ..), quad) in ladder_faces() {
             let (axis, ua, va) = AXES[quad.face() / 2];
             let origin = quad.origin().map(|c| c as i32);
@@ -1592,7 +1865,7 @@ mod carried_picture {
                     pictured_carried(&words, &reach, at, quad.face(), 0, 0, p),
                 );
                 assert_eq!(lit, wall_s, "{seen}: lit as the face it stands for");
-                assert!(lit >= carried_cell(&words, 0, less(front, at)), "{seen}: no darker than in front");
+                assert!(lit >= voxel_level(&words, at, front), "{seen}: no darker than in front");
             }
         }
     }
@@ -1710,29 +1983,41 @@ mod carried_picture {
         }
     }
 
-    const CARRIED_AT_POINT_GLSL: [&str; 8] = [
+    const CARRIED_AT_POINT_GLSL: [&str; 11] = [
         "vec3 off = abs(p - carried_reach[i].xyz);",
         "if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {",
         "vec3 q = p - 0.5;",
         "vec3 f = q - vec3(b);",
-        "c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));",
+        "ivec3 first = b + carried_at[i].xyz;",
+        "for (int k = 0; k < 8; k++) {",
+        "ivec3 v = first + ivec3(k & 1, k >> 2, (k >> 1) & 1);",
+        "c[k] = carried_level(carried_block(i, (v >> 1) - (carried_at[i].xyz >> 1)), carried_shift(v));",
         "float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);",
         "float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);",
         "return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));",
     ];
 
+    /// The levels of the eight voxels from the one `b` voxels from the lowest corner `corner` of a light's
+    /// grid, x fastest, then z, then y: the reads of `actors_render.c`'s `carried_at_point`.
+    fn eight_of(words: &[u32], corner: [i32; 3], b: [i32; 3]) -> [f32; 8] {
+        let first: [i32; 3] = std::array::from_fn(|k| b[k] + corner[k]);
+        std::array::from_fn(|k| {
+            let k = k as i32;
+            let v = [first[0] + (k & 1), first[1] + (k >> 2), first[2] + ((k >> 1) & 1)];
+            level_in(carried_block(words, less(v.map(|c| c >> 1), corner.map(|c| c >> 1))), carried_shift(v))
+        })
+    }
+
     /// `actors_render.c`'s `carried_at_point` and the test it is asked after: a carried light's level
-    /// at `p`, in voxels from its grid's lowest corner.
-    fn carried_at_point(words: &[u32], reach: &Reach, p: [f32; 3]) -> f32 {
+    /// at `p`, in voxels from its grid's lowest corner, `corner`.
+    fn carried_at_point(words: &[u32], reach: &Reach, corner: [i32; 3], p: [f32; 3]) -> f32 {
         if passed_over(reach, [0; 3], p, 4.5) {
             return 0.0;
         }
         let q = p.map(|c| c - 0.5);
         let b = q.map(|c| c.floor() as i32);
         let f: [f32; 3] = std::array::from_fn(|k| q[k] - b[k] as f32);
-        let c: [f32; 8] = std::array::from_fn(|k| {
-            carried_cell(words, 0, [b[0] + (k & 1) as i32, b[1] + (k >> 2) as i32, b[2] + ((k >> 1) & 1) as i32])
-        });
+        let c = eight_of(words, corner, b);
         let low = mix_of(mix_of(c[0], c[1], f[0]), mix_of(c[2], c[3], f[0]), f[2]);
         let high = mix_of(mix_of(c[4], c[5], f[0]), mix_of(c[6], c[7], f[0]), f[2]);
         let in_it: [i32; 3] = std::array::from_fn(|k| p[k].floor() as i32 - b[k]);
@@ -1742,16 +2027,18 @@ mod carried_picture {
     #[test]
     fn an_actor_is_drawn_no_darker_than_a_carried_light_lights_the_voxel_it_shows() {
         for (salt, radius) in [(11, WHOLE), (12, 6)] {
-            let bytes = rough_grid(VoxelPos::new(-7, 3, -30), salt, radius);
-            let (reach, words) = (reach_of(&bytes), words(&bytes));
+            let corner = [-7, 3, -30];
+            let bytes = rough_grid(VoxelPos::new(corner[0], corner[1], corner[2]), salt, radius);
+            let (reach, words) = (reach_of(&bytes, corner), words(&bytes));
             let span = (CARRIED_GRID_SIDE as u32 + 2) * 100;
             for i in 0..20_000u32 {
                 let h = i.wrapping_mul(0x9e37_79b1);
                 // Points over the grid and a voxel past it, a few hundredths of a voxel apart, edges
                 // and centres among them.
                 let p = [h % 3109, (h >> 11) % 3109, (h >> 22) % 997].map(|c| (c % span) as f32 / 100.0 - 1.0);
-                let voxel = p.map(|c| c.floor() as i32);
-                assert!(carried_at_point(&words, &reach, p) >= carried_cell(&words, 0, voxel), "at {p:?}");
+                let voxel = std::array::from_fn(|k| p[k].floor() as i32 + corner[k]);
+                let drawn = carried_at_point(&words, &reach, corner, p);
+                assert!(drawn >= voxel_level(&words, corner, voxel), "at {p:?}");
             }
         }
     }
@@ -1815,12 +2102,13 @@ mod carried_picture {
             .and_then(|(_, rest)| rest.split_once("static const char *const TERRAIN_FS_HEAD ="))
             .and_then(|(vertex, rest)| Some((vertex, rest.split_once("typedef struct TerrainPlacement")?.0)))
             .expect("terrain.c declares its vertex stage, then its fragment stage, then what places them");
-        let sources: [(&str, &str, &[&str]); 15] = [
+        let sources: [(&str, &str, &[&str]); 16] = [
             ("terrain.c", vertex, &VERTEX_GLSL),
             ("terrain.c", vertex, &LADDER_VERTEX_GLSL),
             ("terrain.c", fragment, &FLAT_BITS_GLSL),
             ("sky.h", SKY_H, &SKY_LIT_GLSL),
             ("sky.c", SKY_C, &SKY_FLOOR_C),
+            ("carried.h", CARRIED_H, &CARRIED_BLOCK_GLSL),
             ("carried.h", CARRIED_H, &CARRIED_CELL_GLSL),
             ("carried.c", CARRIED_C, &CARRIED_REACH_C),
             ("terrain.c", fragment, &CARRIED_LIGHT_GLSL),
@@ -1836,6 +2124,13 @@ mod carried_picture {
             for line in lines {
                 assert!(source.contains(line), "client/src/{name} no longer says `{line}`: change its copy here");
             }
+        }
+        let carried = unlaid(CARRIED_H);
+        for text in CARRIED_LAID_GLSL {
+            assert!(
+                carried.contains(&unlaid(text)),
+                "client/src/carried.h no longer says `{text}`: change its copy here"
+            );
         }
         let (vertex, fragment) = (shader_text(vertex), shader_text(fragment));
         let rise = format!("const float RISE_ONE = {RISE_ONE}.0;\n");

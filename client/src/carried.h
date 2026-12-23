@@ -52,21 +52,24 @@ typedef struct CarriedUniforms {
 #define CARRIED_VALUE(x) CARRIED_TEXT(x)
 
 /* The grids' storage and the frame's lights, and how a fragment samples them; after SKY_GLSL, whose
-   `brightness` it uses. `carried_cell` is a light's level at a cell of its copy pooled `pooled`
-   steps coarser than every voxel (0 the grid itself), cells counted from the copy's first, and 0
-   past the copy. `carried_tint` gathers a source of light at `level` in `colour` into the brightest
-   colour drawn (`tint`) and the brightest light's encoded brightness (`most`): divided by `most`,
-   `tint` is the hue each channel takes, the brightest source's channels, or another's where it is
-   brighter in that channel. Every colour has a full channel, so the hue never darkens the brightest
-   level: the picture takes the sources' brightest light channel by channel. The listed lights come
-   by colour, so a shader gathers a run of one colour once, at the run's brightest level: brightness
-   rises with the level, so that is what gathering each light gives. */
+   `brightness` it uses. `carried_block` is a light's packed levels of 2x2x2 voxels
+   (MORK_CARRIED_LIGHT_BYTES), blocks counted from the grid's first and none lit past it, and
+   `carried_level` the level in one at `carried_shift` of a voxel, which its parity names: counted from
+   the camera's chunk as from the world's origin, as a chunk's edge is even. `carried_cell` is a light's
+   level at a cell of its copy pooled `pooled` steps coarser than every voxel, 1 or more, cells counted
+   from the copy's first, and 0 past the copy. `carried_tint` gathers a source of light at `level` in
+   `colour` into the brightest colour drawn (`tint`) and the brightest light's encoded brightness
+   (`most`): divided by `most`, `tint` is the hue each channel takes, the brightest source's channels, or
+   another's where it is brighter in that channel. Every colour has a full channel, so the hue never
+   darkens the brightest level: the picture takes the sources' brightest light channel by channel. The
+   listed lights come by colour, so a shader gathers a run of one colour once, at the run's brightest
+   level: brightness rises with the level, so that is what gathering each light gives. */
 #define CARRIED_GLSL                                                                                                   \
-    "const int CARRIED_SIDE = " CARRIED_VALUE(MORK_CARRIED_GRID_SIDE) ";\n"                                            \
+    "const int CARRIED_BLOCKS = " CARRIED_VALUE(MORK_POOLED_SIDE_1) ";\n"                                              \
     "const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n"                                             \
-    "const int POOLED_SIDES[3] = int[3](CARRIED_SIDE, " CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(          \
+    "const int POOLED_SIDES[2] = int[2](" CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(                        \
         MORK_POOLED_SIDE_2) ");\n"                                                                                     \
-    "const uint POOLED_AT[3] = uint[3](0u, " CARRIED_VALUE(MORK_POOLED_OFFSET_1) "u, " CARRIED_VALUE(                  \
+    "const uint POOLED_AT[2] = uint[2](" CARRIED_VALUE(MORK_POOLED_OFFSET_1) "u, " CARRIED_VALUE(                      \
         MORK_POOLED_OFFSET_2) "u);\n"                                                                                  \
     "layout(std430, binding = " CARRIED_VALUE(CARRIED_BINDING) ") readonly buffer Carried { uint carried[]; };\n"      \
     "uniform vec4 carried_eye;\n"                                                                                      \
@@ -74,12 +77,25 @@ typedef struct CarriedUniforms {
     "uniform ivec4 carried_at[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                                 \
     "uniform vec4 carried_colour[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
     "uniform vec4 carried_reach[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
+    "uint carried_block(int light, ivec3 block) {\n"                                                                   \
+    "  if (any(lessThan(block, ivec3(0))) || any(greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {\n"                 \
+    "    return 0u;\n"                                                                                                 \
+    "  }\n"                                                                                                            \
+    "  uint at = uint(block.x + CARRIED_BLOCKS * (block.z + CARRIED_BLOCKS * block.y));\n"                             \
+    "  return carried[uint(carried_at[light].w) * CARRIED_WORDS + at];\n"                                              \
+    "}\n"                                                                                                              \
+    "int carried_shift(ivec3 voxel) {\n"                                                                               \
+    "  return (voxel.x & 1) << 2 | (voxel.z & 1) << 3 | (voxel.y & 1) << 4;\n"                                         \
+    "}\n"                                                                                                              \
+    "float carried_level(uint block, int shift) {\n"                                                                   \
+    "  return float(block >> shift & 15u);\n"                                                                          \
+    "}\n"                                                                                                              \
     "float carried_cell(int light, int pooled, ivec3 cell) {\n"                                                        \
-    "  int side = POOLED_SIDES[pooled];\n"                                                                             \
+    "  int side = POOLED_SIDES[pooled - 1];\n"                                                                         \
     "  if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(side)))) {\n"                             \
     "    return 0.0;\n"                                                                                                \
     "  }\n"                                                                                                            \
-    "  uint at = POOLED_AT[pooled] + uint(cell.x + side * (cell.z + side * cell.y));\n"                                \
+    "  uint at = POOLED_AT[pooled - 1] + uint(cell.x + side * (cell.z + side * cell.y));\n"                            \
     "  uint word = carried[uint(carried_at[light].w) * CARRIED_WORDS + (at >> 2)];\n"                                  \
     "  return float(word >> (8u * (at & 3u)) & 255u);\n"                                                               \
     "}\n"                                                                                                              \
@@ -119,8 +135,8 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core);
    the length of one string literal. Null, after saying why on stderr, when it does not fit. */
 const char *carried_shader(char *out, size_t capacity, const char *before, const char *after);
 
-/* A grid's reach, as CarriedLights keeps it, from its bytes. */
-void carried_reach(const uint8_t *bytes, int32_t reach[7]);
+/* A grid's reach, as CarriedLights keeps it, from its light's bytes and its lowest corner. */
+void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[7]);
 
 /* The lights whose grid `camera` may see in a picture `aspect` times as wide as it is tall. */
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect);

@@ -35,8 +35,9 @@ use crate::session::MERGED_BUFFER;
 use crate::session::{LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::Beam;
 use crate::world::light::{
-    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, CARRIED_GRID_SIDE,
-    CARRIED_GRID_VOXELS, CARRIED_REACH, MAX_LIGHT, box_chunk_offset, carried_corner, grid_index, pool,
+    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body,
+    CARRIED_BLOCK_BYTES, CARRIED_BLOCKS_SIDE, CARRIED_GRID_SIDE, CARRIED_PACKED_BYTES, CARRIED_REACH, MAX_LIGHT,
+    box_chunk_offset, carried_corner, pool, pooled_corner,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -163,7 +164,7 @@ pub struct LightSlotView {
     pub id: u16,
     pub incarnation: u8,
     pub carried: Carried,
-    /// Its bytes: the grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the next pump.
+    /// Its bytes: the packed grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the next pump.
     pub bytes: *const u8,
     /// The slots whose lights it draws too, merged into its bytes, a bit each; none for one drawn alone.
     pub merges: u64,
@@ -206,28 +207,35 @@ impl Lit {
     }
 }
 
-/// Into `merged`, a grid whose lowest corner is `corner`, the brightest of what it holds and
-/// `other`'s grid, whose lowest corner is `at`, voxel by voxel: `other`'s voxels outside the merged
-/// grid are skipped, which `Lit::with` says are dark. The pooled copies are left to be pooled again.
+/// Into `merged`, a packed grid whose lowest corner is `corner`, the brightest of what it holds and
+/// `other`'s packed grid, whose lowest corner is `at`, voxel by voxel. Every grid's blocks are the
+/// world's, so they are taken whole: `other`'s voxels outside the merged grid must be dark, as
+/// `Lit::with` says they are. The pooled copies are left to be pooled again.
 pub(crate) fn merge_grid(merged: &mut [u8], corner: VoxelPos, other: &[u8], at: VoxelPos) {
-    let side = CARRIED_GRID_SIDE as i32;
-    // On each axis, the voxels of `other`'s grid inside the lead's, and how far along the lead's they are.
-    let span = |offset: i32| {
-        let from = (-offset).clamp(0, side);
-        let to = (side - offset).clamp(0, side);
-        (from.unsigned_abs() as usize, to.max(from).unsigned_abs() as usize, offset)
-    };
-    let [(x0, x1, dx), (y0, y1, dy), (z0, z1, dz)] =
-        [span(at.x - corner.x), span(at.y - corner.y), span(at.z - corner.z)];
-    let shifted = |from: usize, by: i32| from.checked_add_signed(by as isize).expect("inside the lead's grid");
+    let side = CARRIED_BLOCKS_SIDE as i32;
+    let (into, from) = (pooled_corner(corner, 2), pooled_corner(at, 2));
+    // On each axis, the blocks of `other` that `merged` has too, and how far along `merged` they are.
+    let [(x0, x1, dx), (y0, y1, dy), (z0, z1, dz)] = std::array::from_fn(|axis| {
+        let offset = from[axis] - into[axis];
+        let low = (-offset).clamp(0, side);
+        let high = (side - offset).clamp(low, side);
+        (low.unsigned_abs() as usize, high.unsigned_abs() as usize, offset)
+    });
+    let shifted = |from: usize, by: i32| from.checked_add_signed(by as isize).expect("inside the merged grid");
+    let byte =
+        |x: usize, y: usize, z: usize| CARRIED_BLOCK_BYTES * (x + CARRIED_BLOCKS_SIDE * (z + CARRIED_BLOCKS_SIDE * y));
+    let row_bytes = CARRIED_BLOCK_BYTES * (x1 - x0);
+    if row_bytes == 0 {
+        return;
+    }
     for y in y0..y1 {
         for z in z0..z1 {
             // A row along x at once, which the compiler makes wide.
-            let into = grid_index(shifted(x0, dx), shifted(y, dy), shifted(z, dz));
-            let from = grid_index(x0, y, z);
-            let row = &other[from..from + (x1 - x0)];
-            for (voxel, &level) in merged[into..into + (x1 - x0)].iter_mut().zip(row) {
-                *voxel = (*voxel).max(level);
+            let into = byte(shifted(x0, dx), shifted(y, dy), shifted(z, dz));
+            let from = byte(x0, y, z);
+            for (held, &pair) in merged[into..into + row_bytes].iter_mut().zip(&other[from..from + row_bytes]) {
+                // Two voxels a byte, each the brighter.
+                *held = (*held & 0x0f).max(pair & 0x0f) | (*held & 0xf0).max(pair & 0xf0);
             }
         }
     }
@@ -578,11 +586,11 @@ impl Replica {
             })
         });
         let into = self.api.merged_buffer(lead as u32);
-        into[..CARRIED_GRID_VOXELS].fill(0);
+        into.fill(0);
         for (light, bytes) in sources.into_iter().flatten() {
             // SAFETY: a published light's bytes are a whole carried light's, untouched by any worker
             // while it is published, and none of them is the merged buffer.
-            let grid = unsafe { std::slice::from_raw_parts(bytes, CARRIED_GRID_VOXELS) };
+            let grid = unsafe { std::slice::from_raw_parts(bytes, CARRIED_PACKED_BYTES) };
             merge_grid(into, corner, grid, light.corner);
         }
         pool(corner, into);
