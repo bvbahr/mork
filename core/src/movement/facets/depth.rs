@@ -100,7 +100,8 @@ pub(super) struct Greatest {
 /// The greatest depth on the part of `clip` (within one cell, from the cell's low corner) that tetrahedron `t` holds,
 /// or none where they do not meet. `low_depth` is the depth at the cell's low corner and `gradient` the tetrahedron's.
 /// `moving` names a side of the box, an axis and whether its high side, whose effect on the depth is asked too.
-#[inline]
+#[allow(clippy::inline_always, reason = "a sweep is a twelfth slower where the compiler keeps this apart")]
+#[inline(always)]
 pub(super) fn greatest(
     low_depth: i32,
     gradient: [i32; 3],
