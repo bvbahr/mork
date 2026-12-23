@@ -38,7 +38,7 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
-A planner makes the plan from the probe (2026-12-23), against main with task/lit-draw in; then an Opus coder on a new branch off main. The old worktree and task/corner-grid are not built on.
+An Opus coder builds PLAN.md on task/corner-grid-packed, off task/lit-draw's head 94c0d4a5 (lit-draw merges first; its squash is then recorded as merged). The speed is measured right after the switch commit, by PLAN.md's rule. Terrain's fine faces read four words a light; actors read at any parity and keep eight, so criterion 1's four is terrain's (the owner is told).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
