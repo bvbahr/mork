@@ -345,22 +345,34 @@ impl Column {
     }
 }
 
+/// Whether a whole chunk may be asked of the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    Open,
+    /// The server owes an answer: to the want that made the entry, or to one for a whole chunk.
+    Owed,
+    /// A whole chunk the server sent did not build: none is asked for until the server is heard of
+    /// the chunk again, however old that word, so a server at fault is not asked in a tight loop.
+    AwaitsWord,
+}
+
 #[derive(Clone, Copy)]
 struct Entry {
     pos: ChunkPos,
-    /// The newest state the server has told this client of.
+    /// The newest state the server has told this client of, kept for as long as the chunk is wanted:
+    /// an older word, come late, then never makes what is held current.
     server: Option<Word>,
-    /// The whole hash the server told of the chunk as the seed makes it, read while `server` is at
-    /// version 0, which only an answer or a digest says, and both say the hash whole.
-    generated_hash: u64,
+    /// The last state heard as the server's word with its hash whole, as answers and digests say
+    /// it and edits do not. A word's fold may match a chunk this has shown to be another, and the
+    /// chunk this client generates, at version 0, is held to it.
+    told_whole: Option<ChunkState>,
     resident: Option<Resident>,
     inflight: Option<Inflight>,
     /// A whole chunk the server sent, waiting for a slot and a worker.
     parcel: Option<(Parcel, ChunkState)>,
     /// What is held cannot be brought up to date by generating or by an edit.
     needs_full: bool,
-    /// The server owes an answer: to the want that made the entry, or to one for a whole chunk.
-    asked_full: bool,
+    ask: Ask,
     /// The newest run of edits heard with none missing among them, to be built when what is under
     /// way is done. After a gap it need not follow that: a whole chunk on its way may bring what
     /// is between.
@@ -399,12 +411,12 @@ impl Entry {
         Self {
             pos: ChunkPos::new(0, 0, 0),
             server: None,
-            generated_hash: 0,
+            told_whole: None,
             resident: None,
             inflight: None,
             parcel: None,
             needs_full: false,
-            asked_full: false,
+            ask: Ask::Open,
             queued: EditQueue::EMPTY,
             loose: LooseEdits::EMPTY,
             refused: None,
@@ -431,8 +443,18 @@ impl Entry {
     /// Takes what an answer or a digest says of the chunk as the server's word.
     fn hear(&mut self, state: ChunkState) {
         self.server = Some(state.into());
-        if state.version == 0 {
-            self.generated_hash = state.hash;
+        self.told_whole = Some(state);
+    }
+
+    /// Whether the server has told of `held`'s version with another whole hash.
+    fn is_disproved(&self, held: ChunkState) -> bool {
+        self.told_whole.is_some_and(|told| told.version == held.version && told.hash != held.hash)
+    }
+
+    /// The server was heard of the chunk again, by a word that is no answer.
+    fn heard_again(&mut self) {
+        if self.ask == Ask::AwaitsWord {
+            self.ask = Ask::Open;
         }
     }
 
@@ -1033,7 +1055,7 @@ impl Replica {
         self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
         self.tables.places[index as usize] = Some(pos);
         let entry = &mut self.tables.entries[index as usize];
-        *entry = Entry { pos, neighbours, columns, asked_full: true, ..Entry::vacant(entry.drawing) };
+        *entry = Entry { pos, neighbours, columns, ask: Ask::Owed, ..Entry::vacant(entry.drawing) };
         self.stats.chunks_wanted += 1;
         Ok(())
     }
@@ -1705,7 +1727,7 @@ impl Replica {
     fn on_refused(&mut self, pos: ChunkPos, reason: Refusal) {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.tables.entries[index];
-        entry.asked_full = false;
+        entry.ask = Ask::Open;
         if entry.refused.replace(reason).is_none() {
             self.stats.wants_refused += 1;
             // Its neighbours waited for it to arrive; they are meshed without it now.
@@ -1721,7 +1743,7 @@ impl Replica {
             return;
         };
         let entry = &mut self.tables.entries[index];
-        entry.asked_full = false;
+        entry.ask = Ask::Open;
         // A refusal the chunk had was of a want before the one this answers.
         entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
@@ -1800,6 +1822,7 @@ impl Replica {
         // What the player aims at reads it at once (`voxel`), before a job builds it in.
         self.unsettle();
         let entry = &mut self.tables.entries[index];
+        entry.heard_again();
         let target = Word { version: section.last, check: section.check };
         // A digest may have told of this version before its edits arrived; they still apply.
         let unseen = entry.server.is_none_or(|known| known.version <= section.last);
@@ -1868,7 +1891,13 @@ impl Replica {
     fn on_digest(&mut self, pos: ChunkPos, state: ChunkState) {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.tables.entries[index];
-        if entry.server.is_none_or(|known| state.version > known.version) {
+        entry.heard_again();
+        // One of what is held, at the version of the word, takes back a word against it.
+        let confirms = entry.resident.is_some_and(|held| held.state == state);
+        if entry
+            .server
+            .is_none_or(|known| state.version > known.version || (confirms && state.version == known.version))
+        {
             entry.hear(state);
         }
         if let Some(held) = entry.resident.filter(|held| held.state != state && state.version >= held.state.version) {
@@ -1895,8 +1924,12 @@ impl Replica {
             return;
         }
         if let Some(server) = entry.server {
-            if entry.resident.is_some_and(|held| Word::from(held.state) == server) {
-                entry.needs_full = false;
+            if let Some(held) = entry.resident.filter(|held| Word::from(held.state) == server) {
+                // Where the whole hashes are known to differ, only a chunk installed, or the held
+                // hash told again, makes this one current.
+                if !entry.is_disproved(held.state) {
+                    entry.needs_full = false;
+                }
             } else {
                 let gapped = if entry.needs_full {
                     entry.repair_head().is_none_or(|head| server.version > head)
@@ -1914,7 +1947,7 @@ impl Replica {
                             held,
                         );
                     }
-                    if !entry.asked_full {
+                    if entry.ask == Ask::Open {
                         self.ask_full(index);
                     }
                     if self.tables.entries[index].parcel.is_none() {
@@ -1952,9 +1985,9 @@ impl Replica {
             return;
         }
         if server.version == 0 && !entry.needs_full {
-            let hash = entry.generated_hash;
+            let hash = entry.told_whole.expect("only an answer or a digest says version 0").hash;
             self.generate(index, hash);
-        } else if !entry.asked_full {
+        } else if entry.ask == Ask::Open {
             self.ask_full(index);
         }
     }
@@ -2008,7 +2041,7 @@ impl Replica {
     fn ask_full(&mut self, index: usize) {
         let pos = self.tables.entries[index].pos;
         if self.shared.send_command(Command::Want { pos, full: true }) {
-            self.tables.entries[index].asked_full = true;
+            self.tables.entries[index].ask = Ask::Owed;
             self.stats.refetches += 1;
         } else {
             self.retry(index);
@@ -2522,9 +2555,10 @@ impl Replica {
                 if outcome != SlotState::Cancelled {
                     entry.needs_full = true;
                     if job.kind == JobKind::Install {
-                        // What the server sent did not build: wait for its next digest to ask again,
-                        // so a server at fault is not asked in a tight loop.
-                        entry.server = None;
+                        // An answer still owed is waited for as it is.
+                        if entry.ask == Ask::Open {
+                            entry.ask = Ask::AwaitsWord;
+                        }
                     }
                 }
             }
@@ -3705,7 +3739,7 @@ pub(crate) mod tests {
         let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
         advance_until(&mut replica, "the failed install", |replica| {
             let entry = entry(replica);
-            entry.inflight.is_none() && entry.parcel.is_none() && entry.server.is_none()
+            entry.inflight.is_none() && entry.parcel.is_none() && entry.ask == super::Ask::AwaitsWord
         });
         assert!(held(&replica), "the chunk is kept through a failed install");
         assert_eq!(replica.collision(at), Unready);
@@ -4347,19 +4381,26 @@ pub(crate) mod tests {
 
     const VERSIONS: u32 = 24;
 
-    /// The server's edits of one chunk, the chunk after each of them, and which were heard.
+    /// The server's edits of one chunk, the chunk after each of them, which were heard, and the
+    /// newest version any word told.
     struct Told {
         edits: Vec<EditEvent>,
         chunks: Vec<Box<Blocks>>,
         heard: BTreeSet<u32>,
+        newest: u32,
     }
 
     impl Told {
-        /// Checks what the replica keeps of the edits and what the aim reads against all it heard.
+        /// Checks what the replica keeps of the edits and what the aim reads against all it heard,
+        /// and that a prediction reads nothing older than all it was told.
         fn check(&self, replica: &Replica, what: &str) {
             let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
             let resident = entry.resident.expect("held");
             let held = resident.state.version;
+            if replica.collision(along_x(0)) != super::Collision::Unready {
+                let read = replica.heard_version(ORIGIN);
+                assert!(read >= Some(self.newest), "{what}: read at {read:?}, told {}", self.newest);
+            }
             let loose: Vec<u32> = replica
                 .tables
                 .loose_edits
@@ -4395,7 +4436,33 @@ pub(crate) mod tests {
         }
     }
 
-    /// Orders of hearing, pools running short, gaps, and installs and jobs that fail or not.
+    /// Whatever was told and failed before, a digest of the last version and an answer to what it
+    /// has asked bring the chunk there.
+    fn assert_heals(replica: &mut Replica, told: &mut Told, what: &str) {
+        let blocks = &told.chunks[VERSIONS as usize];
+        let state = chunk_at(VERSIONS, blocks);
+        let idle = |replica: &Replica| {
+            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+            entry.inflight.is_none() && entry.parcel.is_none()
+        };
+        // A whole chunk still on its way may fail, and the word after it is the one that counts.
+        advance_until(replica, "what was under way", idle);
+        replica.on_event(Event::Digest { pos: ORIGIN, state });
+        told.newest = VERSIONS;
+        advance_until(replica, "the jobs", idle);
+        if replica.collision(along_x(0)) == super::Collision::Unready {
+            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+            assert_eq!(entry.ask, super::Ask::Owed, "{what}: behind, and nobody asks");
+            send_chunk(replica, state, blocks);
+            advance_until(replica, "the last repair", |replica| held_at(replica, state));
+        }
+        assert_ne!(replica.collision(along_x(0)), super::Collision::Unready, "{what}: not healed");
+        assert!(held_at(replica, state), "{what}: read, and not at the last version");
+        told.check(replica, what);
+    }
+
+    /// Orders of hearing, pools running short, gaps, digests come late, and installs and jobs that
+    /// fail or not.
     #[test]
     fn no_edit_is_kept_loose_that_is_older_than_one_heard_and_not_kept() {
         let (mut replica, _, pool, worker) = holding_origin();
@@ -4411,7 +4478,7 @@ pub(crate) mod tests {
             let state = chunk_at(0, &blocks);
             replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: None });
             advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
-            let mut told = Told { edits: Vec::new(), chunks: vec![blocks.clone()], heard: BTreeSet::new() };
+            let mut told = Told { edits: Vec::new(), chunks: vec![blocks.clone()], heard: BTreeSet::new(), newest: 0 };
             for version in 1..=VERSIONS {
                 told.edits.push(next_edit(&mut blocks, version, along_x(orders.below(4))));
                 told.chunks.push(blocks.clone());
@@ -4419,7 +4486,7 @@ pub(crate) mod tests {
             let (mut jobs, mut runs, mut loose) = (Vec::new(), Vec::new(), Vec::new());
             for step in 0..80 {
                 let newest = told.heard.last().copied().unwrap_or(0);
-                match orders.below(10) {
+                match orders.below(11) {
                     // A section heard near the newest: in turn, late, again or past a gap.
                     0..=4 => {
                         let first = (newest + orders.below(9)).saturating_sub(5).clamp(1, VERSIONS);
@@ -4429,6 +4496,7 @@ pub(crate) mod tests {
                             section.last_mut().expect("an edit").hash ^= 1;
                         }
                         told.heard.extend(first..=last);
+                        told.newest = told.newest.max(last);
                         hear_section(&mut replica, &section);
                     }
                     5 => {
@@ -4458,8 +4526,18 @@ pub(crate) mod tests {
                             let blocks = &told.chunks[version as usize];
                             let mut state = chunk_at(version, blocks);
                             state.hash ^= u64::from(orders.below(3) == 0);
+                            told.newest = told.newest.max(version);
                             send_chunk(&mut replica, state, blocks);
                         }
+                    }
+                    // A digest of any version up to a little past the newest told, late or not.
+                    9 => {
+                        let held = replica.chunk(ORIGIN).expect("held").state.version;
+                        let any = orders.below((told.newest + 3).min(VERSIONS) + 1);
+                        let version = if orders.below(2) == 0 { held } else { any };
+                        told.newest = told.newest.max(version);
+                        let state = chunk_at(version, &told.chunks[version as usize]);
+                        replica.on_event(Event::Digest { pos: ORIGIN, state });
                     }
                     _ => {
                         if jobs.is_empty() {
@@ -4481,6 +4559,7 @@ pub(crate) mod tests {
             }
             give_back_loose(&mut replica, loose);
             release_jobs(&mut replica, jobs);
+            assert_heals(&mut replica, &mut told, &format!("seed {seed} at its end"));
         }
         assert!(with_loose > 100 && closings > 100, "both states are met: {with_loose}, {closings}");
         pool.stop();
@@ -4565,8 +4644,8 @@ pub(crate) mod tests {
         });
     }
 
-    /// An install that failed leaves the server's word unknown, so an older edit of a voxel joins the
-    /// run; what the repair covered is still read over it.
+    /// An older edit of a voxel heard after a repair failed to install: what the repair covered is
+    /// still read over it.
     #[test]
     fn an_edit_older_than_what_a_failed_repair_covered_is_not_read_over_it() {
         let at = along_x(2);
@@ -4585,16 +4664,13 @@ pub(crate) mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// A digest of the version held, come late, makes the chunk current again with a loose edit still
-    /// kept: the aim reads it, and a prediction does not stand on it. That the chunk is then current
-    /// at the version held, not asked for whole, is main's reconcile, and no claim that the voxel held
-    /// is the right one.
+    /// A digest of the version held, come late after a failed repair, leaves the chunk behind with a
+    /// loose edit kept: the aim reads it, and a prediction stands on nothing there until the repair.
     #[test]
     fn a_prediction_never_reads_a_loose_edit() {
-        use super::Collision::Voxel as Block;
+        use super::Collision::{Unready, Voxel as Block};
         let at = along_x(2);
         let (mut replica, mut blocks, pool, worker) = holding_one();
-        let was = replica.voxel(at).expect("held");
         let held = chunk_at(1, &blocks);
         next_edit(&mut blocks, 2, along_x(3));
         let three = next_edit(&mut blocks, 3, at);
@@ -4603,11 +4679,126 @@ pub(crate) mod tests {
         replica.hear_edit(three);
         fail_install(&mut replica, 4, &blocks);
         replica.on_event(Event::Digest { pos: ORIGIN, state: held });
-        assert_eq!((replica.collision(at), replica.voxel(at)), (Block(was), Some(three.voxel)));
+        assert_eq!((replica.collision(at), replica.voxel(at)), (Unready, Some(three.voxel)));
         let state = chunk_at(4, &blocks);
         send_chunk(&mut replica, state, &blocks);
         advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
         assert_eq!((replica.collision(at), free_loose(&replica)), (Block(three.voxel), queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// What the server says of a chunk after a whole one of it did not build.
+    #[derive(Clone, Copy, Debug)]
+    enum Then {
+        Digest(u32),
+        Edit,
+    }
+
+    /// A chunk held at 1 and told to be at 4, whose install of 4 fails, stays behind whatever is then
+    /// heard of it, asked for once per word and healed by the answer.
+    #[test]
+    fn a_word_after_a_failed_install_asks_again_and_never_makes_an_older_chunk_current() {
+        use super::Collision::{Unready, Voxel as Block};
+        let cases: [(&[u32], Then); 4] =
+            [(&[4], Then::Digest(1)), (&[1, 4], Then::Digest(4)), (&[4], Then::Digest(5)), (&[4], Then::Edit)];
+        let at = along_x(2);
+        for (before, then) in cases {
+            let what = format!("{before:?} then {then:?}");
+            let (mut replica, mut blocks, pool, worker) = holding_one();
+            let mut chunks = vec![blocks.clone(); 2];
+            let mut edits = Vec::new();
+            for version in 2..=5 {
+                edits.push(next_edit(&mut blocks, version, along_x(version)));
+                chunks.push(blocks.clone());
+            }
+            let digest = |replica: &mut Replica, version: u32| {
+                let state = chunk_at(version, &chunks[version as usize]);
+                replica.on_event(Event::Digest { pos: ORIGIN, state });
+            };
+            for &version in before {
+                digest(&mut replica, version);
+            }
+            fail_install(&mut replica, 4, &chunks[4]);
+            assert_eq!((replica.collision(at), replica.stats().refetches), (Unready, 1), "{what}: not asked at once");
+            let newest = match then {
+                Then::Digest(version) => {
+                    digest(&mut replica, version);
+                    version.max(4)
+                }
+                Then::Edit => {
+                    replica.hear_edit(edits[3]);
+                    5
+                }
+            };
+            assert_eq!((replica.collision(at), replica.stats().refetches), (Unready, 2), "{what}: behind, and asked");
+            let state = chunk_at(newest, &chunks[newest as usize]);
+            send_chunk(&mut replica, state, &chunks[newest as usize]);
+            advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+            let healed = chunks[newest as usize][at.index()];
+            assert_eq!((replica.collision(at), replica.stats().refetches), (Block(healed), 2), "{what}");
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    /// A chunk a digest has shown to be another, by a hash that folds as its own does, is not made
+    /// current by a repair of that hash that fails to install, only by the server's word of what is
+    /// held.
+    #[test]
+    fn a_chunk_known_to_differ_stays_so_through_a_failed_repair_of_a_like_fold() {
+        use super::Collision::{Unready, Voxel as Block};
+        let at = along_x(2);
+        for answered in [false, true] {
+            let (mut replica, blocks, pool, worker) = holding_one();
+            let held = chunk_at(1, &blocks);
+            let other = ChunkState { hash: alike_folded(held.hash), ..held };
+            replica.on_event(Event::Digest { pos: ORIGIN, state: other });
+            send_chunk(&mut replica, other, &blocks);
+            assert_eq!(replica.collision(at), Unready, "while the repair installs");
+            advance_until(&mut replica, "the install to fail", |replica| {
+                let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+                entry.ask == super::Ask::AwaitsWord
+            });
+            assert_eq!((replica.collision(at), replica.stats().refetches), (Unready, 1), "after it failed");
+            replica.on_event(Event::Digest { pos: ORIGIN, state: other });
+            assert_eq!((replica.collision(at), replica.stats().refetches), (Unready, 2), "told again, and asked");
+            if answered {
+                send_chunk(&mut replica, held, &blocks);
+                advance_until(&mut replica, "the repair", |replica| {
+                    replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].inflight.is_none()
+                });
+            } else {
+                replica.on_event(Event::Digest { pos: ORIGIN, state: held });
+            }
+            assert_eq!(replica.collision(at), Block(blocks[at.index()]), "answered: {answered}");
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    /// An answer still owed when an install fails is what is waited for: no word asks again before
+    /// it, and where it leaves the chunk behind, the chunk is asked for at once.
+    #[test]
+    fn an_answer_owed_at_a_failed_install_is_waited_for() {
+        use super::Collision::Unready;
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        next_edit(&mut blocks, 2, along_x(2));
+        let two = blocks.clone();
+        next_edit(&mut blocks, 3, along_x(3));
+        let state = chunk_at(2, &two);
+        send_chunk(&mut replica, ChunkState { hash: state.hash ^ 1, ..state }, &two);
+        replica.on_event(Event::Digest { pos: ORIGIN, state: chunk_at(3, &blocks) });
+        advance_until(&mut replica, "the install to fail", |replica| {
+            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+            entry.needs_full && entry.inflight.is_none()
+        });
+        replica.on_event(Event::Digest { pos: ORIGIN, state: chunk_at(3, &blocks) });
+        assert_eq!(replica.stats().refetches, 1, "the answer to the first digest's ask is owed");
+        send_chunk(&mut replica, state, &two);
+        assert_eq!(replica.stats().refetches, 2);
+        advance_until(&mut replica, "the older repair", |replica| held_at(replica, state));
+        assert_eq!(replica.collision(along_x(2)), Unready);
         pool.stop();
         worker.join().expect("the worker ends");
     }
@@ -4859,7 +5050,7 @@ pub(crate) mod tests {
         let overflow_block = blocks[overflow_at.index()];
         assert_eq!(replica.collision(overflow_at), Unready, "the chunk is left behind the server's word");
         assert_eq!((replica.stats().edit_pool_full, replica.stats().refetches), (1, 1));
-        assert!(entry(&replica).asked_full, "full chunk want is in flight at once");
+        assert_eq!(entry(&replica).ask, super::Ask::Owed, "full chunk want is in flight at once");
         for node in drained {
             replica.tables.edits.free.push(node);
         }

@@ -38,8 +38,8 @@ impl Entry {
     /// fetching whole, a fetched one not yet installed and a job that is not an edit all say it
     /// is not, unless what they bring is what is held: a chunk sent again as it stands (a want made
     /// twice) is replaced with itself, and what is held is read until it is. `head` would call a
-    /// chunk ready that only waits for a whole chunk to be installed, and `asked_full` is cleared by
-    /// the reply that is yet to be built, so neither says.
+    /// chunk ready that only waits for a whole chunk to be installed, and no answer is owed once the
+    /// reply that is yet to be built has come, so neither says.
     pub(super) fn is_current(&self) -> bool {
         let (Some(server), Some(held)) = (self.server, self.resident) else { return false };
         if self.needs_full || self.refused.is_some() || self.parcel.is_some_and(|(_, sent)| sent != held.state) {
