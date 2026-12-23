@@ -45,6 +45,16 @@ pub(super) fn at(cell: &[i32; 8], place: [i32; 3]) -> i64 {
     (0..3).fold(i64::from(cell[0]) * i64::from(CELL), |sum, i| sum + i64::from(grows[i]) * i64::from(place[i]))
 }
 
+/// The tetrahedra that `clip` has a place in, a bit each.
+#[inline]
+pub(super) fn meeting(clip: &Aabb) -> u32 {
+    let reaches = |from: usize, to: usize| u32::from(clip.high[from] >= clip.low[to]);
+    (0..TETRAHEDRA).fold(0, |meets, t| {
+        let [a, b, c] = axes(t);
+        meets | (reaches(a, b) & reaches(a, c) & reaches(b, c)) << t
+    })
+}
+
 /// Neighbours in the tetrahedron's order that have to take one value, since each alone would take one out of order.
 #[derive(Clone, Copy)]
 struct Group {

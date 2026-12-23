@@ -127,8 +127,9 @@ impl Cells {
             Piece::Field { base, nodes, clip, of } => {
                 // The face of the box that leads, from the cell's low corner.
                 let way = Way { axis: a, up, leads: face - base[a], length };
+                let meets = depth::meeting(&clip);
                 for t in 0..TETRAHEDRA {
-                    if corners(&nodes, t).iter().all(|&d| d <= 0) {
+                    if meets >> t & 1 == 0 || corners(&nodes, t).iter().all(|&d| d <= 0) {
                         continue;
                     }
                     let tetrahedron = Tetrahedron { t, low_depth: nodes[0], grows: depth::gradient(&nodes, t) };
