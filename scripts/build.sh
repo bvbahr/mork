@@ -152,8 +152,8 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     elif [ "$variant" = windows ]; then
         cargo test --release $cargo_target -p mork-core --lib --no-run --message-format=json > "$out/core-test.json"
     fi
-    # What ships, built after the tests: their build leaves a server with the tests' features (`tap`,
-    # `test-hooks`) at the path this one takes it from.
+    # What ships, built after the tests: their build leaves a server with the tests' features (`test-hooks`) at the
+    # path this one takes it from.
     # The library the C client links counts the process's heap with its own allocator; the Rust
     # binaries and tests that link the library do not take it.
     cargo build --release $cargo_target -p mork-capi -p mork-server --features mork-capi/heap-counts

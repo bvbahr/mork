@@ -344,18 +344,6 @@ impl Sender {
         u8::try_from(best).expect("a class number is a byte")
     }
 
-    /// Each actor of the told set and each leaving it, by its id, with what it is held as.
-    #[cfg(feature = "tap")]
-    pub(crate) fn held(&self) -> impl Iterator<Item = (u16, crate::sim::tap::Held)> + '_ {
-        use crate::sim::tap::Held;
-        self.kind.iter().zip(0..).filter_map(|(kind, id)| match kind {
-            Kind::Untold => None,
-            Kind::Every => Some((id, Held::Every)),
-            Kind::Floor => Some((id, Held::Floor)),
-            Kind::Departing => Some((id, Held::Departing)),
-        })
-    }
-
     /// Plans `tick`: the told set follows the interest, the records of the tick go to `out`, and what it came to is
     /// the plan. `own` is the client's actor.
     pub(crate) fn plan(

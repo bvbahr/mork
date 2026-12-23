@@ -53,18 +53,18 @@ export default {
     chunk_loads_per_tick: 6,
     load_ticks: 2,
     interest: { horizontal_m: 96, vertical_m: 48 },
-    // Another player within 32 m ranks above every zombie (the owner, 2026-12-22, `players-first`): in the measured
-    // fight the two players end up at most about that far apart, and a player farther off is not worth a place a zombie
-    // at arm's length would have.
+    // Another player within 64 m ranks above every zombie, and so is told at the freshest word (the owner, 2026-12-22,
+    // `players-first` and `near-player`). A player farther off is not worth a place a zombie at arm's length would have.
     // What a tick has left over repeats the word of a zombie that hunts the client's player within 6 m and is not told
     // every tick, once that word is 3 ticks old (the owner's example). A player closes on a chasing zombie at up to
-    // 8 m/s, 0.8 m in 3 ticks, so 6 m starts the turn before the zombie is within the 5 m the fight counts as close.
+    // 8 m/s, 0.8 m in 3 ticks, so 6 m starts the turn before the zombie is within 5 m, where slice/told-close's
+    // measurement counted it as close.
     told: {
       others_every_tick: 16,
       bytes_per_tick: 1536,
       losses_covered: 2,
       delay_ms: 100,
-      near_player_m: 32,
+      near_player_m: 64,
       close_hunter_m: 6,
       close_turn_ticks: 3,
     },

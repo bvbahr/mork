@@ -52,6 +52,10 @@ struct Rig {
     /// distance, unless a test says so.
     hunting: Vec<bool>,
     close_hunter_m: f32,
+    /// Whether the actor in each slot is another player, and how near a player is near: none is, and no distance,
+    /// unless a test says so.
+    players: Vec<bool>,
+    near_player_m: f32,
     /// The tick each slot's word was last sent, whatever sent it, and whether that was a repeat between turns.
     last_word: Vec<Option<(u64, bool)>>,
     /// The repeats of all ticks, and the turn's words that followed a repeat sooner than a turn.
@@ -107,6 +111,8 @@ impl Rig {
             trace: Vec::new(),
             hunting: vec![false; capacity],
             close_hunter_m: 0.0,
+            players: vec![false; capacity],
+            near_player_m: 0.0,
             last_word: vec![None; capacity],
             repeats: 0,
             soon_after_a_repeat: 0,
@@ -162,11 +168,22 @@ impl Rig {
         let (tick, issued) = (self.tick, self.issued);
         (self.tick, self.issued) = (tick + 1, issued + 1);
         self.table.begin_tick(tick);
-        let reach =
-            Reach { horizontal: self.horizon_m, vertical: 100.0, near_player: 0.0, close_hunter: self.close_hunter_m };
-        let hunting = &self.hunting;
+        let reach = Reach {
+            horizontal: self.horizon_m,
+            vertical: 100.0,
+            near_player: self.near_player_m,
+            close_hunter: self.close_hunter_m,
+        };
+        let (hunting, players) = (&self.hunting, &self.players);
         self.interest.rank(&self.table, self.own, reach, |handle| {
-            if hunting[usize::from(handle.id)] { Stance::Hunter } else { Stance::Other }
+            let slot = usize::from(handle.id);
+            if players[slot] {
+                Stance::Player
+            } else if hunting[slot] {
+                Stance::Hunter
+            } else {
+                Stance::Other
+            }
         });
         let served = self.sender.served();
         self.served.push(served);
@@ -786,6 +803,36 @@ fn close_hunters_past_the_16_wait_a_turn_while_there_is_room_and_share_what_room
     assert_eq!(longest_wait(136, 49, 22), 3, "49 others with 6 past the 16");
     let crowded = longest_wait(272, 255, 38);
     assert!((4..=6).contains(&crowded), "255 others with 22 past the 16, with room for some: {crowded} ticks");
+}
+
+#[test]
+fn with_every_other_player_near_a_tick_keeps_its_bytes_and_every_told_actor_its_hold() {
+    // The content's told wire in its fullest interest: every seat taken, and zombies, all hunting the client's player
+    // and nearer to it than any other player, in every slot that leaves.
+    let content = crate::block::test_options(|_| {}).content;
+    let (told, others) = (content.world.told, content.capacity.players as usize - 1);
+    // The interest the data limit is set for (D-CBCY4M2MH23FPM7A).
+    let actors = 256;
+    let mut rig = Rig::new(actors, told.others_every_tick, told.bytes_per_tick);
+    assert_eq!(rig.budget.interval(), TICK_HZ as usize / 2, "a told actor is heard each half second");
+    rig.near_player_m = told.near_player_m as f32;
+    let zombies = rig.crowd(actors - 1 - others);
+    rig.hunt(&zombies);
+    rig.close_hunter_m = told.close_hunter_m as f32;
+    let near: Vec<_> = (0..others).map(|index| rig.spawn(rig.near_player_m - 0.5 - index as f32 * 0.1)).collect();
+    for handle in &near {
+        rig.players[usize::from(handle.id)] = true;
+    }
+    // Each step holds the tick to its bytes, each told actor to its interval and each every-tick one to this tick.
+    rig.run(120);
+    let repeats = rig.repeats;
+    for _ in 0..60 {
+        assert_eq!(rig.step().untold, 0, "the whole interest is told");
+        for handle in &near {
+            assert_eq!(rig.kind(*handle), Kind::Every, "slot {} is told at the freshest word", handle.id);
+        }
+    }
+    assert!(rig.repeats > repeats, "and the close zombies still have words repeated");
 }
 
 #[test]

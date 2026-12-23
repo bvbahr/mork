@@ -7,19 +7,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# What the server held after each tick, for a test that scores what a client showed against it. No release build
-# turns it on: the tests alone do, by the dev-dependency below.
-tap = []
-
 [dependencies]
 mork-core = { path = "../core" }
 bytes = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
 
 [dev-dependencies]
-# Turns the tap on in every test build of this package.
-mork-server = { path = ".", features = ["tap"] }
 # Exercise arrival deadlines under a paused clock, without waiting out a content patience.
 tokio = { version = "1", features = ["test-util"] }
 # The clients that misbehave, which the scenarios hold the server against.
