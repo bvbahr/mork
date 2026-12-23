@@ -1,0 +1,51 @@
+---
+phase: execute
+parent: U-BG2G5L2AFA3Y5FQD
+owner:
+  - BR
+  - claude
+created: 2026-12-23
+success_criteria:
+  - The near horde's day, night and lit runs are in the judged set, each held to its limits, and a full measured run on the reference machine passes them
+  - The crowd gates fail on a client that submits fewer actors than the framing shows, the lit actors included, for each framing
+---
+
+# task/near-horde-judged
+
+## Purpose
+A change that breaks the frame of a horde night, or that culls zombies it should draw, fails a measured run and is not found by eye.
+
+## Scope
+In: the judged set, its limits and its pin, and what the crowd gates count.
+Out: the limits themselves, which are the owner's, and the renderer.
+
+## Context & constraints
+The owner asked for the runs to be judged (2026-12-22, sheet near-horde: keep-checking = yes). Support work: it guards milestone horde, and takes the one support slot.
+
+### Origin
+Promoted from backlog: B-Q4WPVU2GCGCPLJWZ The near horde's runs join the judged set, day and night, and the lit one once it holds
+
+### Why
+The owner asked for it (2026-12-22, sheet near-horde: keep-checking = yes). Today these runs are made by hand and the harness reports the actors' share there without judging it, so a change can break the frame of a horde night unseen.
+
+### Done-when
+<!-- Optional. Write one observable outcome per line, starting each with "- ". -->
+
+### Notes
+crowd-d256-near, crowd-d256-night-near, and crowd-d256-night-near-lit when task/lit-draw has merged and it holds 4 ms. Do all three in one change after lit-draw, with a fresh pin.
+- lit-draw holds it at 3.77 of 4 ms (c7179537), so all three can go in now. With them, review 79's finding 1 (medium): the crowd gates count the actors before the renderer culls, so a wrong cull makes the frame cheaper and still passes. Give the submitted count its own check for each framing, the lit actors included; the framing puts some behind the eye on purpose, so never ask for all 256.
+
+
+## Next
+A coder works on task/near-horde-judged; then the frame runs on the reference machine, its review and merge.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
