@@ -192,12 +192,15 @@ static void client_declines(Visit *visit, MorkResult said)
 static bool plan_session(Visit *visit)
 {
     MorkSessionLimits limits = visit->drawing.limits;
-    /* Before the allowance is read: what the client lets go to count afresh is left of the budget again. */
-    if (visit->drawing.actor_bytes != nullptr && !visit->drawing.actor_bytes(visit->drawing.context, &limits)) {
+    uint64_t held_actors = 0;
+    if (visit->drawing.actor_bytes != nullptr
+        && !visit->drawing.actor_bytes(visit->drawing.context, &limits, &held_actors)) {
         fail(visit, "the core gave an error for the actors the client draws");
         return false;
     }
-    limits.allowance_bytes = report_allowance();
+    /* The plan counts the session's actors, and what is held of actors now goes into that or is let go first, so it
+       is free to the plan. */
+    limits.allowance_bytes = report_allowance() + held_actors;
     MorkResult planned = mork_core_session_plan(visit->core, &visit->settings->tuning, &limits, &visit->plan);
     if (planned == MorkResult_OtherContent) {
         visit->cause = VISIT_CAUSE_OTHER_CONTENT;
@@ -418,7 +421,7 @@ static bool open_session(Visit *visit)
         return false;
     }
     if (visit->drawing.actors != nullptr && !visit->drawing.actors(visit->drawing.context, plan->actor_slots)) {
-        no_memory(visit, "no memory for the actors the client draws");
+        no_memory(visit, "no room for the actors the client draws");
         return false;
     }
     visit->session_block = block_alloc(plan->footprint.bytes, plan->footprint.alignment);

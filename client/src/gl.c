@@ -1,4 +1,5 @@
 #include "gl.h"
+#include "gpu_errors.h"
 
 #ifdef _WIN32
 
@@ -249,3 +250,12 @@ bool gl_load(void)
 }
 
 #endif
+
+static_assert(GPU_NO_ERROR == GL_NO_ERROR && GPU_OUT_OF_MEMORY == GL_OUT_OF_MEMORY
+                  && GPU_CONTEXT_LOST == GL_CONTEXT_LOST,
+              "gpu_errors.h states GL's codes");
+
+unsigned gpu_next_error(void)
+{
+    return glGetError();
+}

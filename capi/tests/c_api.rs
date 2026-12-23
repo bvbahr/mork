@@ -708,6 +708,32 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// What is made from held content tells a load of it from the one before by its number, which a
+/// load of the same content again does not share.
+#[test]
+fn each_content_load_is_numbered_apart_from_the_one_before() {
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let held = || {
+        // SAFETY: the handle is live, and the content borrowed for the read alone.
+        let content = unsafe { &*mork_core_content(core) };
+        (content.identity, content.load)
+    };
+    let first_block = hold_content(core);
+    let (identity, first) = held();
+    assert_eq!(held().1, first, "the held content keeps its number");
+    // SAFETY: the handle is live, and holds no session.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
+    drop(first_block);
+    let again_block = hold_content(core);
+    assert_eq!(held().0, identity, "the same content");
+    assert!(held().1 > first, "loaded again as load {} after {first}", held().1);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    drop(again_block);
+}
+
 /// What the tests' sessions are planned from: the test client's tuning, without actors.
 fn tuning() -> MorkSessionTuning {
     let client = ClientContent::load(&content_folder()).expect("the test content loads");

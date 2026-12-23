@@ -66,6 +66,10 @@ const _: () = assert!(MORK_MAX_ACTOR_LEVELS == mork_core::content::MAX_ACTOR_LOD
 pub struct MorkContent {
     /// What the content is, which a server's announcement is judged against.
     pub identity: MorkContentIdentity,
+    /// Which of the core's content loads this is, from 1. What is made from held content is made
+    /// from this one load of it: the next may differ by the client's own files, which the identity
+    /// does not cover.
+    pub load: u64,
     /// What each block id is (whether it stops light and actors, the light it makes) and how many
     /// ids the palette has.
     pub blocks: MorkBlockTable,
@@ -91,7 +95,7 @@ pub struct MorkContent {
 }
 
 impl MorkContent {
-    fn of(shared: &SharedContent, references: &ClientReferences) -> Self {
+    fn of(shared: &SharedContent, references: &ClientReferences, load: u64) -> Self {
         let mut block_colours = [[0.0; 4]; MORK_BLOCK_KINDS];
         // Air is id 0, so the blocks in id order fill from 1.
         for (colour, (_, block)) in block_colours.iter_mut().skip(1).zip(shared.blocks().in_id_order()) {
@@ -100,6 +104,7 @@ impl MorkContent {
         }
         Self {
             identity: MorkContentIdentity::of(shared),
+            load,
             blocks: shared.table(),
             block_colours,
             worldgen: shared.worldgen(),
@@ -218,9 +223,9 @@ impl ContentFiles {
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
-    /// its mesh's derived levels.
-    fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
-        let content = arena.place(MorkContent::of(&self.shared, &self.references))?;
+    /// its mesh's derived levels. The record says it is the `load`th of the core's.
+    fn place<'a>(&self, arena: &Arena<'a>, load: u64) -> Result<Held<'a>, LoadError> {
+        let content = arena.place(MorkContent::of(&self.shared, &self.references, load))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
         let rigs = self
@@ -264,7 +269,7 @@ pub fn content_footprint(
     notes: &mut CacheNotes,
 ) -> Result<usize, ContentFailure> {
     let files = ContentFiles::read(source, assets_dir, notes)?;
-    let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
+    let bytes = Arena::measure(|arena| files.place(arena, 0).map(drop))?;
     if u64::try_from(bytes).expect("a usize is within a u64") > allowance_bytes {
         // The server is told the need and which limit it passed; the limit's amount is this computer's own.
         let takes = format!("the content takes {bytes} bytes");
@@ -343,6 +348,8 @@ pub struct Actors {
     /// How the other players are drawn following the server, from the client's content.
     easing: Easing,
     content: Option<Held<'static>>,
+    /// How many times content has been loaded.
+    loads: u64,
     table: Option<Table<'static>>,
     /// The other players the server tells of, drawn in the table, and the player's own.
     remotes: Option<Remotes<'static>>,
@@ -356,7 +363,7 @@ pub struct Actors {
 
 impl Actors {
     pub fn new(easing: Easing) -> Self {
-        Self { easing, content: None, table: None, remotes: None, next_generation: 0, crowd: None }
+        Self { easing, content: None, loads: 0, table: None, remotes: None, next_generation: 0, crowd: None }
     }
 
     pub const fn easing(&self) -> Easing {
@@ -384,7 +391,8 @@ impl Actors {
         // it is given back.
         let arena = unsafe { Arena::fill(block, len) }
             .ok_or_else(|| ContentFailure::of(MorkResult::BadBlock, "the block is null or misaligned"))?;
-        let held = files.place(&arena)?;
+        let held = files.place(&arena, self.loads + 1)?;
+        self.loads += 1;
         self.content = Some(held);
         Ok(())
     }

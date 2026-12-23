@@ -23,9 +23,9 @@ pub struct MorkSessionLimits {
     /// What the client holds of its own for each mesh page and each resident chunk of a session.
     pub client_bytes_per_page: u32,
     pub client_bytes_per_chunk: u32,
-    /// What the client is yet to hold of its own for each slot of the actors' table, and for the loaded kinds as a
-    /// whole: counted of a session that draws actors. Both 0 once it holds them, as what the allowance leaves is short
-    /// of them already.
+    /// What the client holds of its own for each slot of the actors' table, and for the loaded kinds as a whole:
+    /// counted of a session that draws actors. The allowance counts what it holds of an earlier session's as free, as
+    /// that is kept for this one or let go before it is made.
     pub client_bytes_per_actor: u32,
     pub client_bytes_of_kinds: u64,
     /// The most mesh pages one GPU buffer holds.
@@ -408,13 +408,6 @@ mod tests {
             assert_eq!(taken(&with(all - 1)), (view(64, 48), MorkViewBound::Memory), "{limits:?}");
             assert_eq!(with(all).actor_slots, 5);
         }
-        // A rejoin: the client holds the actors' bytes, so it asks for none and the budget leaves as much less, which
-        // bounds the session at the same byte.
-        let held = 1000 + 5 * 7;
-        let budget = own + held;
-        let rejoin = |allowance_bytes| planned(ALL, MorkSessionLimits { allowance_bytes, ..terrain }).expect("fits");
-        assert_eq!(taken(&rejoin(budget - held)), (view(128, 96), MorkViewBound::Nothing));
-        assert_eq!(taken(&rejoin(budget - 1 - held)), (view(64, 48), MorkViewBound::Memory));
     }
 
     #[test]

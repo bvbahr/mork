@@ -35,9 +35,15 @@ typedef struct ActorLighting {
    level, then the placements and the instances. */
 constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 2;
 
+/* What draws the actors. The pipeline, its shader, the sampler and the lighting are kept from the first hold to
+   the shutdown. All the rest is made from the content and the table's slots and is one session's after another's for as
+   long as they are the same: actors_render_hold makes it and actors_render_let_go gives it back. */
 typedef struct ActorsRenderer {
+    sg_shader actor_shader;
     sg_pipeline actor_pipeline;
     ActorLighting lighting;
+    /* Which of the core's loads of content the rest was made from (MorkContent::load). */
+    uint64_t content_load;
     /* Each kind's mesh at each of its levels, level 0 the whole mesh. */
     sg_buffer vertices[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
     sg_buffer indices[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
@@ -53,10 +59,11 @@ typedef struct ActorsRenderer {
     /* The placements and the instances of the actors the view may see, written each frame. */
     sg_buffer placements;
     sg_buffer instances;
-    /* The actors' arrays in the client's memory, held before the renderer is made (actors_render_hold) and until
-       its shutdown, for `capacity` actors, the rows of the palette. */
+    /* The actors' arrays in the client's memory, for `capacity` actors, the rows of the palette, of `row_floats`
+       floats each. */
     ActorsStore store;
     uint32_t capacity;
+    uint32_t row_floats;
     /* How many of the frame's visible actors have any beam proved. */
     uint32_t proven;
     /* Each kind's rows at each level as last uploaded: what there is to draw, until the next upload. */
@@ -70,16 +77,24 @@ typedef struct ActorsRenderer {
    when the core gives an error or holds more kinds than the renderer draws. */
 bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static MORK_MAX_ACTOR_KINDS]);
 
-/* Holds the client's arrays for `slots` actors of the held content's kinds, unless they are held already. False,
-   after saying why on stderr, when the core gives an error or there is no memory. */
-bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots);
+/* Whether the renderer is made, for a table of `slots` and from the very load of content the core holds. */
+bool actors_render_made_for(const ActorsRenderer *renderer, const MorkCore *core, uint32_t slots);
 
-/* Uploads every kind's mesh and makes room on the GPU for `capacity` actors of at most `row_floats` palette
-   floats each, lit and fogged as `view` says, and drawn as `check` says for the light check. The arrays held
-   (actors_render_hold) must be laid for `capacity` and the content's kinds. False, after saying why on stderr,
-   when they are not, the core gives an error or the GPU refuses. */
-bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const MorkViewSettings *view, LightCheckShading check);
+/* Makes what a session whose table has `slots` draws the held content's actors with: the client's arrays, every
+   kind's meshes, and room on the GPU for `slots` actors, each palette row as wide as the kind of the most bones
+   takes; and, the first time, the pipeline and the sampler, lit and fogged as `view` says and drawn as `check` says
+   for the light check. The renderer must hold nothing of an earlier session (actors_render_let_go). False, holding
+   nothing of the session, after saying why on stderr, when the core gives an error, there is no memory or the GPU
+   refuses. */
+bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots, const MorkViewSettings *view,
+                        LightCheckShading check);
+
+/* Gives back what actors_render_hold made from the content and the slots, on the GPU and in the client's memory;
+   nothing when it holds none. Outside a pass, as the GPU may still be drawing earlier frames with it, which it keeps
+   what they read for. */
+void actors_render_let_go(ActorsRenderer *renderer);
+
+/* Gives back everything. */
 void actors_render_shutdown(ActorsRenderer *renderer);
 
 /* Copies the view's palette rows to the GPU and keeps its placements, lights and boxes, before the

@@ -1,6 +1,8 @@
 #ifndef MORK_CLIENT_UNIT_TEST_H
 #define MORK_CLIENT_UNIT_TEST_H
 
+#include <stdint.h>
+
 /* The client's C tests that need no display and no server, in one binary in every build (unit-test,
    unit_test_main.c), counted by test_check.h; the UI host's are ui-test's. A subject adds its checks
    function here and its call to main, its checks file to unit_sources and the sources it tests to
@@ -28,6 +30,8 @@ void press_hold_checks(void);
 void terrain_cull_checks(void);
 /* The actors' cull: nobody the view sees any of is left out (actors_cull_test.c). */
 void actors_cull_checks(void);
+/* The actors of one session after another, over a made-up core and GPU (actors_scene_test.c). */
+void actors_scene_checks(void);
 /* The beams listed in each span's slow frames (beam_exposure_test.c). */
 void beam_exposure_checks(void);
 /* The settled-view predicate for scripted builders (settle_test.c). */
@@ -45,5 +49,7 @@ void sky_checks(void);
 void gpu_errors_checks(void);
 /* A rejoin refused, out of time or declined, over a made-up core (visit_test.c). */
 void visit_checks(void);
+/* The bytes the made-up ledger of visit_test.c has frozen, less those it has been told are freed. */
+uint64_t unit_test_frozen_bytes(void);
 
 #endif

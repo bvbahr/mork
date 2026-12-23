@@ -107,13 +107,6 @@ MorkResult mork_core_look_from(struct MorkCore *handle, int32_t x, int32_t y, in
     return MorkResult_Ok;
 }
 
-MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
-{
-    (void)handle;
-    (void)out;
-    return MorkResult_BadState;
-}
-
 MorkResult mork_core_trust(struct MorkCore *handle, uint8_t trusted)
 {
     (void)handle;
@@ -154,9 +147,12 @@ void report_mark(const char *name, uint64_t since_ns)
     (void)since_ns;
 }
 
+/* What the budget leaves, as the made-up ledger says. */
+static constexpr uint64_t LEFT_BYTES = 500;
+
 uint64_t report_allowance(void)
 {
-    return 0;
+    return LEFT_BYTES;
 }
 
 /* What the client that draws was asked for and froze, in order. */
@@ -172,9 +168,16 @@ static void say(const char *what)
     snprintf(drawn.said + at, sizeof drawn.said - at, "%s", what);
 }
 
+static uint64_t frozen_bytes;
+
+uint64_t unit_test_frozen_bytes(void)
+{
+    return frozen_bytes;
+}
+
 void report_block_frozen(const char *block, uint64_t bytes)
 {
-    (void)bytes;
+    frozen_bytes += bytes;
     say(block);
     say(";");
 }
@@ -187,7 +190,7 @@ void report_actors_frozen(uint32_t slots, uint64_t bytes)
 
 void report_block_freed(uint64_t bytes)
 {
-    (void)bytes;
+    frozen_bytes -= bytes;
 }
 
 static void unsaid(const char *line)
@@ -327,10 +330,11 @@ static void session_begun(void)
     visit_release(&visit);
 }
 
-static bool drawn_bytes(void *context, MorkSessionLimits *limits)
+static bool drawn_bytes(void *context, MorkSessionLimits *limits, uint64_t *held)
 {
     (void)context;
     say("count;");
+    *held = 300;
     limits->client_bytes_per_actor = 7;
     limits->client_bytes_of_kinds = 1000;
     return true;
@@ -344,8 +348,9 @@ static bool drawn_hold(void *context, uint32_t slots)
     return !drawn.refuses;
 }
 
-/* A plan is told what the client is yet to hold for its actors, and the session opens once they are held, so that the
-   footprints it is frozen at count them; a session whose actors cannot be held is given up. */
+/* A plan is told what the client holds for its actors and that what it holds of them now is free to it, and the
+   session opens once they are held, so that the footprints it is frozen at count them; a session whose actors cannot
+   be held is given up. */
 static void actors_are_counted_and_held_before_the_session(void)
 {
     for (int refuses = 0; refuses <= 1; refuses++) {
@@ -360,6 +365,8 @@ static void actors_are_counted_and_held_before_the_session(void)
         visit_step(&visit);
         check(core.planned.client_bytes_per_actor == 7 && core.planned.client_bytes_of_kinds == 1000,
               "the plan is not told the actors' bytes");
+        check(core.planned.allowance_bytes == LEFT_BYTES + 300, "the plan is allowed %llu bytes",
+              (unsigned long long)core.planned.allowance_bytes);
         drawn.said[0] = '\0';
         core.view.state = MorkConnState_Connected;
         visit_step(&visit);

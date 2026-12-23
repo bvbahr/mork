@@ -1,8 +1,8 @@
 #ifndef MORK_CLIENT_GPU_ERRORS_H
 #define MORK_CLIENT_GPU_ERRORS_H
 
-/* What the errors GL holds say of a buffer's make, read through a function so that a context that is lost or out
-   of memory is tested without a GPU (terrain.c). The codes are GL's, held equal to its own there. */
+/* What the errors GL holds say of a make, read through a function so that a context that is lost or out
+   of memory is tested without a GPU (terrain.c, actors_render.c). The codes are GL's, held equal to its own in gl.c. */
 
 constexpr unsigned GPU_NO_ERROR = 0;
 constexpr unsigned GPU_OUT_OF_MEMORY = 0x0505;
@@ -14,6 +14,9 @@ constexpr int GPU_ERROR_READS = 16;
 
 /* glGetError, or a test's stand-in. */
 typedef unsigned (*GpuErrorRead)(void);
+
+/* The next error GL holds, glGetError's (gl.c), for the client's makes to read theirs through. */
+unsigned gpu_next_error(void);
 
 /* Reads the errors GL holds until none is left, setting `out_of_memory` for one that says so. False for a context
    that is lost or does not come clean, which a lost one may report at every read. */

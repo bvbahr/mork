@@ -22,8 +22,7 @@ typedef struct ActorsScene {
     MorkCore *core;
     const MorkViewSettings *lit_as;
     LightCheckShading check;
-    /* Whether the renderer was made, which it is once, and whether the crowd stands in the session's table. */
-    bool started;
+    /* Whether the crowd stands in the session's table. */
     bool stood;
     /* The crowd's size, and the kind every actor is, or MORK_ACTOR_KIND_MIXED for a mix of the core's kinds. */
     uint32_t crowd_count;
@@ -71,15 +70,16 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const
    server's content. */
 void actors_scene_rekind(ActorsScene *scene, const MorkContent *content);
 
-/* What a plan of the next session is to count of the actors' arrays in the client's memory, into `limits`: nothing
-   once the renderer is made, as they are held for every later session and the memory the budget leaves is short of
-   them already. Arrays held that no renderer draws with are let go first, to be counted afresh. False, after saying
-   why on stderr, when the core gives an error. */
-bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits);
+/* What a plan of the next session is to count of the actors' arrays in the client's memory, into `limits`: those of
+   the content now held, a slot and for its kinds. Into `held` the bytes of the arrays held now, which that session
+   keeps or lets go before it makes its own, so that the plan's allowance is to count them as free. False, after
+   saying why on stderr, when the core gives an error. */
+bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits, uint64_t *held);
 
-/* Holds the actors' arrays for a session whose table has `slots`, before it opens, and reports them frozen
-   (report.h), once: later sessions use what is held. False, after saying why on stderr, when the core gives an
-   error or there is no memory. */
+/* Makes what the session whose table has `slots` draws with, before it opens: the arrays, which it reports frozen
+   (report.h), and the GPU's resources (actors_render_hold). Kept as it is when it was made for these slots and the
+   load of content now held; else what was made is let go first. False, holding none, after saying why on stderr,
+   when the core gives an error, there is no memory or the GPU refuses. */
 bool actors_scene_hold(ActorsScene *scene, uint32_t slots);
 
 /* The session whose table the crowd stands in is ending: the next update stands it in the next session's. */
@@ -114,7 +114,7 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
 /* Prints the load the last upload drew, as `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws,
    <b> bones`, the vertices, triangles and draws being those submitted, and `actors: <n> submitted`, then
    `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each level with any drawn, when
-   the scene has started; then, when a measured window counted any,
+   the renderer is made; then, when a measured window counted any,
    `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
    each level drawn in any of them, `actors: window submitted <fewest> to <most>`,
    `actors: window proven <fewest> to <most>`, `actors: window posed <fewest> to <most>` and

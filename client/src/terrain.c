@@ -18,25 +18,16 @@ static uint64_t storage_block_limit(void)
     return most > 0 ? (uint64_t)most : 0;
 }
 
-static_assert(GPU_NO_ERROR == GL_NO_ERROR && GPU_OUT_OF_MEMORY == GL_OUT_OF_MEMORY
-                  && GPU_CONTEXT_LOST == GL_CONTEXT_LOST,
-              "gpu_errors.h states GL's codes");
-
-static unsigned next_gpu_error(void)
-{
-    return glGetError();
-}
-
 static bool clear_gpu_errors(void)
 {
-    return gpu_errors_clear(next_gpu_error);
+    return gpu_errors_clear(gpu_next_error);
 }
 
 /* Under GL, sokol calls every buffer valid whatever the driver did with its allocation, so the error it
    left is read here. */
 static bool gpu_ran_out(void)
 {
-    return gpu_errors_failed(next_gpu_error);
+    return gpu_errors_failed(gpu_next_error);
 }
 
 static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS,

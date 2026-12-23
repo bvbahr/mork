@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gpu_errors.h"
 #include "world_target.h"
 
 #define GLSL_TEXT(x) #x
@@ -167,10 +168,10 @@ typedef struct ActorUniforms {
     float view_proj[16];
 } ActorUniforms;
 
-/* Room for the fragment stage's source, joined at init (`carried_shader`). */
+/* Room for the fragment stage's source, joined as the pipeline is made (`carried_shader`). */
 constexpr size_t ACTOR_FS_CAPACITY = 16384;
 
-static sg_pipeline make_actor_pipeline(LightCheckShading check)
+static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shader)
 {
     static char head[ACTOR_FS_CAPACITY];
     static char fragment[ACTOR_FS_CAPACITY];
@@ -180,6 +181,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
+        *shader = (sg_shader){};
         return (sg_pipeline){};
     }
     sg_shader_desc description = {
@@ -248,9 +250,9 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
         },
         .label = "actor shader",
     };
-    sg_shader shader = sg_make_shader(&description);
+    *shader = sg_make_shader(&description);
     return sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = shader,
+        .shader = *shader,
         .layout = {
             .buffers = {
                 [0] = { .stride = sizeof(MorkActorVertex) },
@@ -297,63 +299,50 @@ bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static 
     return true;
 }
 
-bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots)
+/* Gives back the pipeline, its shader and the sampler; nothing of one never made. */
+static void let_go_lasting(ActorsRenderer *renderer)
 {
-    if (renderer->store.block != nullptr) {
-        return true;
+    sg_destroy_pipeline(renderer->actor_pipeline);
+    sg_destroy_shader(renderer->actor_shader);
+    sg_destroy_sampler(renderer->nearest);
+    renderer->actor_pipeline = (sg_pipeline){};
+    renderer->actor_shader = (sg_shader){};
+    renderer->nearest = (sg_sampler){};
+}
+
+/* The pipeline and the sampler, which no content or slot count changes, unless they are made already; neither is
+   kept when the GPU refuses one. */
+static bool make_lasting(ActorsRenderer *renderer, LightCheckShading check)
+{
+    bool refused = false;
+    if (renderer->actor_pipeline.id == 0) {
+        renderer->actor_pipeline = make_actor_pipeline(check, &renderer->actor_shader);
+        refused = sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID;
     }
-    uint32_t kinds = 0;
-    uint32_t bones[MORK_MAX_ACTOR_KINDS];
-    if (!actors_render_kinds(core, &kinds, bones)) {
-        return false;
+    if (renderer->nearest.id == 0) {
+        renderer->nearest = sg_make_sampler(&(sg_sampler_desc){
+            .min_filter = SG_FILTER_NEAREST,
+            .mag_filter = SG_FILTER_NEAREST,
+            .wrap_u = SG_WRAP_CLAMP_TO_EDGE,
+            .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
+        });
+        refused = sg_query_sampler_state(renderer->nearest) != SG_RESOURCESTATE_VALID || refused;
     }
-    if (!actors_store_make(&renderer->store, slots, kinds, bones)) {
-        fprintf(stderr, "actors: no memory for %u actors\n", (unsigned)slots);
+    /* Under GL, sokol's state does not tell what the driver refused (terrain.c). */
+    if (gpu_errors_failed(gpu_next_error) || refused) {
+        fprintf(stderr, "actors: the GPU refused the pipeline or the sampler\n");
+        let_go_lasting(renderer);
         return false;
     }
     return true;
 }
 
-bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const MorkViewSettings *view, LightCheckShading check)
+/* Every kind's mesh at every level on the GPU, and its spheres in the arrays held. */
+static bool make_meshes(ActorsRenderer *renderer, MorkCore *core)
 {
-    ActorsStore store = renderer->store;
-    memset(renderer, 0, sizeof *renderer);
-    renderer->store = store;
-    /* The palette is one image with a row for each slot of the table. */
-    int tallest = sg_query_limits().max_image_size_2d;
-    if (tallest <= 0 || capacity > (uint32_t)tallest) {
-        fprintf(stderr, "actors: the table holds %u slots, more than the %d rows of the largest image this GPU makes\n",
-                (unsigned)capacity, tallest);
-        return false;
-    }
-    const float *sun = view->sun_direction;
-    renderer->lighting = (ActorLighting){
-        .sun = { sun[0], sun[1], sun[2], 0.0f },
-        .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
-        .curve = light_curve(view, 0.0f),
-    };
-    uint32_t kinds = 0;
-    uint32_t bones[MORK_MAX_ACTOR_KINDS];
-    if (!actors_render_kinds(core, &kinds, bones)) {
-        return false;
-    }
-    if (store.block == nullptr || store.slots != capacity || store.kinds != kinds
-        || memcmp(store.bones, bones, kinds * sizeof *bones) != 0) {
-        fprintf(stderr, "actors: the arrays held are not for a table of %u slots and these kinds\n",
-                (unsigned)capacity);
-        return false;
-    }
-    uint32_t levels = 0;
-    if (mork_core_actor_levels(core, &levels) != MorkResult_Ok || levels == 0 || levels > MORK_MAX_ACTOR_LEVELS) {
-        fprintf(stderr, "actors: the core holds no levels of actor meshes the renderer can draw\n");
-        return false;
-    }
-    renderer->kind_count = kinds;
-    renderer->level_count = levels;
-    for (uint32_t kind = 0; kind < kinds; kind++) {
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkActorVertex *meshes[MORK_MAX_ACTOR_LEVELS];
-        for (uint32_t level = 0; level < levels; level++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
             MorkActorMesh mesh = {};
             if (mork_core_actor_mesh(core, kind, level, &mesh) != MorkResult_Ok) {
                 fprintf(stderr, "actors: the core gave an error for kind %u's mesh at level %u\n", (unsigned)kind,
@@ -387,60 +376,154 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
             renderer->bones[kind] = mesh.bones;
             meshes[level] = mesh.vertices;
         }
-        /* An actor's box is read from its row of the palette, which must hold all its bones. */
-        if ((uint64_t)renderer->bones[kind] * MORK_FLOATS_PER_BONE > row_floats) {
-            fprintf(stderr, "actors: kind %u has more bones than a palette row holds\n", (unsigned)kind);
-            return false;
-        }
-        actors_cull_bone_spheres(meshes, renderer->vertex_counts[kind], levels, renderer->bones[kind],
+        actors_cull_bone_spheres(meshes, renderer->vertex_counts[kind], renderer->level_count, renderer->bones[kind],
                                  renderer->store.spheres[kind]);
     }
+    return true;
+}
+
+/* The palette, one image with a row for each slot of the table, and the buffers of the actors the view may see. */
+static bool make_slots(ActorsRenderer *renderer)
+{
     renderer->palette = sg_make_image(&(sg_image_desc){
         .usage.write_transient = true,
-        .width = (int)(row_floats / 4),
-        .height = (int)capacity,
+        .width = (int)(renderer->row_floats / 4),
+        .height = (int)renderer->capacity,
         .pixel_format = SG_PIXELFORMAT_RGBA32F,
         .label = "actor palette",
     });
+    if (sg_query_image_state(renderer->palette) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the palette\n");
+        return false;
+    }
     renderer->palette_view = sg_make_view(&(sg_view_desc){ .texture.image = renderer->palette });
-    renderer->nearest = sg_make_sampler(&(sg_sampler_desc){
-        .min_filter = SG_FILTER_NEAREST,
-        .mag_filter = SG_FILTER_NEAREST,
-        .wrap_u = SG_WRAP_CLAMP_TO_EDGE,
-        .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
-    });
+    if (sg_query_view_state(renderer->palette_view) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the palette's view\n");
+        return false;
+    }
     renderer->placements = sg_make_buffer(&(sg_buffer_desc){
         .usage.write_transient = true,
-        .size = (size_t)capacity * sizeof(MorkPlacement),
+        .size = (size_t)renderer->capacity * sizeof(MorkPlacement),
         .label = "actor placements",
     });
     if (sg_query_buffer_state(renderer->placements) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused the placements buffer\n");
         return false;
     }
-    renderer->capacity = capacity;
     renderer->instances = sg_make_buffer(&(sg_buffer_desc){
         .usage.write_transient = true,
-        .size = (size_t)capacity * sizeof(ActorInstance),
+        .size = (size_t)renderer->capacity * sizeof(ActorInstance),
         .label = "actor instances",
     });
     if (sg_query_buffer_state(renderer->instances) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused the instances buffer\n");
         return false;
     }
-    renderer->actor_pipeline = make_actor_pipeline(check);
-    if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
-        fprintf(stderr, "actors: the GPU refused a pipeline\n");
+    return true;
+}
+
+/* What actors_render_hold makes from the content and the slots, but for giving back what it made when it fails. */
+static bool make_session(ActorsRenderer *renderer, MorkCore *core, uint32_t slots)
+{
+    const MorkContent *content = mork_core_content(core);
+    if (content == nullptr) {
+        fprintf(stderr, "actors: the core holds no content\n");
+        return false;
+    }
+    int tallest = sg_query_limits().max_image_size_2d;
+    if (tallest <= 0 || slots > (uint32_t)tallest) {
+        fprintf(stderr, "actors: the table holds %u slots, more than the %d rows of the largest image this GPU makes\n",
+                (unsigned)slots, tallest);
+        return false;
+    }
+    uint32_t kinds = 0;
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
+    if (!actors_render_kinds(core, &kinds, bones)) {
+        return false;
+    }
+    uint32_t levels = 0;
+    if (mork_core_actor_levels(core, &levels) != MorkResult_Ok || levels == 0 || levels > MORK_MAX_ACTOR_LEVELS) {
+        fprintf(stderr, "actors: the core holds no levels of actor meshes the renderer can draw\n");
+        return false;
+    }
+    if (!actors_store_make(&renderer->store, slots, kinds, bones)) {
+        fprintf(stderr, "actors: no memory for %u actors\n", (unsigned)slots);
+        return false;
+    }
+    renderer->content_load = content->load;
+    renderer->capacity = slots;
+    renderer->kind_count = kinds;
+    renderer->level_count = levels;
+    /* A row holds every bone of the kind that has the most, as the table's rows do, which the first view of a session
+       is held to. */
+    for (uint32_t kind = 0; kind < kinds; kind++) {
+        uint32_t floats = bones[kind] * MORK_FLOATS_PER_BONE;
+        renderer->row_floats = floats > renderer->row_floats ? floats : renderer->row_floats;
+    }
+    if (!make_meshes(renderer, core) || !make_slots(renderer)) {
+        return false;
+    }
+    /* Under GL, sokol calls a buffer or an image valid whatever the driver did with its storage. */
+    if (gpu_errors_failed(gpu_next_error)) {
+        fprintf(stderr, "actors: the GPU ran out of memory for %u actors\n", (unsigned)slots);
         return false;
     }
     return true;
 }
 
+bool actors_render_made_for(const ActorsRenderer *renderer, const MorkCore *core, uint32_t slots)
+{
+    const MorkContent *content = mork_core_content(core);
+    return renderer->store.block != nullptr && renderer->capacity == slots && content != nullptr
+        && renderer->content_load == content->load;
+}
+
+bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots, const MorkViewSettings *view,
+                        LightCheckShading check)
+{
+    const float *sun = view->sun_direction;
+    renderer->lighting = (ActorLighting){
+        .sun = { sun[0], sun[1], sun[2], 0.0f },
+        .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
+        .curve = light_curve(view, 0.0f),
+    };
+    if (!gpu_errors_clear(gpu_next_error)) {
+        fprintf(stderr, "actors: the GPU context is lost or stays in error\n");
+    } else if (make_lasting(renderer, check) && make_session(renderer, core, slots)) {
+        return true;
+    }
+    actors_render_let_go(renderer);
+    return false;
+}
+
+void actors_render_let_go(ActorsRenderer *renderer)
+{
+    /* Releasing a handle never made does nothing. */
+    for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
+        for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
+            sg_destroy_buffer(renderer->vertices[kind][level]);
+            sg_destroy_buffer(renderer->indices[kind][level]);
+        }
+    }
+    sg_destroy_view(renderer->palette_view);
+    sg_destroy_image(renderer->palette);
+    sg_destroy_buffer(renderer->placements);
+    sg_destroy_buffer(renderer->instances);
+    actors_store_free(&renderer->store);
+    ActorsRenderer kept = {
+        .actor_shader = renderer->actor_shader,
+        .actor_pipeline = renderer->actor_pipeline,
+        .lighting = renderer->lighting,
+        .nearest = renderer->nearest,
+    };
+    *renderer = kept;
+}
+
 void actors_render_shutdown(ActorsRenderer *renderer)
 {
-    /* sg_shutdown releases every resource; nothing outlives it. */
-    actors_store_free(&renderer->store);
-    memset(renderer, 0, sizeof *renderer);
+    actors_render_let_go(renderer);
+    let_go_lasting(renderer);
+    *renderer = (ActorsRenderer){};
 }
 
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)

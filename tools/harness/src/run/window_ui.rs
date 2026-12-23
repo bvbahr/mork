@@ -211,20 +211,33 @@ fn check_pane_choices(log: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The actors' arrays are frozen once, before the first session's block, and are in the footprints both sessions are
-/// frozen at: apart from the session's own block, the two come to one figure.
+/// The actors' arrays are frozen once, at some bytes, before the first session's block, and those bytes are in the
+/// footprints both sessions are frozen at: apart from the session's own block, each comes to the footprints before
+/// the arrays and the arrays.
 fn check_frozen_over_rejoin(log: &str) -> Result<(), String> {
     let frozen: Vec<_> = log.lines().filter_map(parse_frozen_memory).collect();
     let arrays = frozen.iter().filter(|(block, _)| *block == "actors").count();
-    let held = |name| frozen.iter().filter(move |(block, _)| *block == name);
-    let apart: Vec<u64> = held("session").map(|(_, at)| at.footprints_bytes.saturating_sub(at.block_bytes)).collect();
-    let before_the_first = frozen.iter().map(|(block, _)| *block).take_while(|block| *block != "session");
-    if arrays != 1 || !before_the_first.clone().any(|block| block == "actors") {
+    let first_session = frozen.iter().position(|(block, _)| *block == "session").unwrap_or(frozen.len());
+    let at = frozen[..first_session].iter().position(|(block, _)| *block == "actors");
+    let (1, Some(at)) = (arrays, at) else {
         return Err(format!("the actors' arrays were frozen {arrays} times, not once before the first session"));
+    };
+    let bytes = frozen[at].1.block_bytes;
+    if bytes == 0 {
+        return Err("the actors' arrays were frozen at no bytes".into());
     }
+    let with_arrays = at.checked_sub(1).map_or(0, |before| frozen[before].1.footprints_bytes).saturating_add(bytes);
+    let apart: Vec<u64> = frozen
+        .iter()
+        .filter(|(block, _)| *block == "session")
+        .map(|(_, at)| at.footprints_bytes.saturating_sub(at.block_bytes))
+        .collect();
     match apart[..] {
-        [first, second] if first == second => Ok(()),
-        _ => Err(format!("apart from their own blocks the sessions' footprints are not one figure: {apart:?}")),
+        [first, second] if first == with_arrays && second == with_arrays => Ok(()),
+        _ => Err(format!(
+            "apart from their own blocks the sessions' footprints are not the {with_arrays} bytes with the actors' \
+             arrays: {apart:?}"
+        )),
     }
 }
 
@@ -1065,11 +1078,17 @@ mod tests {
         };
         let first = line("content", 100, 100) + &line("actors", 10, 110) + &line("session", 50, 160);
         assert_eq!(check_frozen_over_rejoin(&(first.clone() + &line("session", 70, 180))), Ok(()));
-        // Counted again at the rejoin, left out of it, or never frozen.
+        // Counted again at the rejoin, left out of it or of both, frozen at no bytes, or never frozen.
         let again = first.clone() + &line("actors", 10, 120) + &line("session", 70, 190);
         assert!(check_frozen_over_rejoin(&again).unwrap_err().contains("frozen 2 times"));
         let lost = first + &line("session", 70, 170);
         assert!(check_frozen_over_rejoin(&lost).unwrap_err().contains("[110, 100]"));
+        let held = line("content", 100, 100) + &line("actors", 10, 110);
+        let neither = held + &line("session", 50, 150) + &line("session", 70, 170);
+        assert!(check_frozen_over_rejoin(&neither).unwrap_err().contains("[100, 100]"));
+        let nothing = line("content", 100, 100) + &line("actors", 0, 100);
+        let nothing = nothing + &line("session", 50, 150) + &line("session", 70, 170);
+        assert!(check_frozen_over_rejoin(&nothing).unwrap_err().contains("at no bytes"));
         let never = line("session", 50, 150) + &line("session", 70, 170);
         assert!(check_frozen_over_rejoin(&never).unwrap_err().contains("frozen 0 times"));
     }

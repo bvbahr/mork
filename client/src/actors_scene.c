@@ -74,17 +74,18 @@ void actors_scene_rekind(ActorsScene *scene, const MorkContent *content)
     scene->crowd_counted = counts_total(content->actor_counts) != 0;
 }
 
-bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits)
+/* Gives back the renderer's session, if it holds one, and the ledger's freeze of its arrays. */
+static void let_go(ActorsScene *scene)
 {
-    limits->client_bytes_per_actor = 0;
-    limits->client_bytes_of_kinds = 0;
-    if (scene->started) {
-        return true;
-    }
     if (scene->renderer.store.block != nullptr) {
         report_block_freed(scene->renderer.store.bytes);
-        actors_store_free(&scene->renderer.store);
+        actors_render_let_go(&scene->renderer);
     }
+}
+
+bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits, uint64_t *held)
+{
+    *held = scene->renderer.store.bytes;
     uint32_t kinds = 0;
     uint32_t bones[MORK_MAX_ACTOR_KINDS];
     if (!actors_render_kinds(scene->core, &kinds, bones)) {
@@ -97,34 +98,35 @@ bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits)
 
 bool actors_scene_hold(ActorsScene *scene, uint32_t slots)
 {
-    if (scene->renderer.store.block != nullptr) {
+    if (actors_render_made_for(&scene->renderer, scene->core, slots)) {
         return true;
     }
-    if (!actors_render_hold(&scene->renderer, scene->core, slots)) {
+    let_go(scene);
+    if (!actors_render_hold(&scene->renderer, scene->core, slots, scene->lit_as, scene->check)) {
         return false;
     }
     report_block_frozen("actors", scene->renderer.store.bytes);
     return true;
 }
 
-/* The renderer is made to the table the session holds, its slots and its palette row, which only the session's view
-   gives, and serves every later session, whose table is of the same tuning. */
-static bool make_renderer(ActorsScene *scene, const MorkActorsView *view)
+/* Whether the renderer holds a session's resources. */
+static bool made(const ActorsScene *scene)
 {
-    if (!scene->started) {
-        if (!actors_render_init(&scene->renderer, scene->core, view->capacity, view->row_floats, scene->lit_as,
-                                scene->check)) {
-            return false;
-        }
-        scene->started = true;
+    return scene->renderer.store.block != nullptr;
+}
+
+/* The renderer was made before the session opened, to the slots its plan gave and the rows its content takes, which
+   the table of the session must have. */
+static bool fits(const ActorsScene *scene, const MorkActorsView *view)
+{
+    if (view->capacity == scene->renderer.capacity && view->row_floats == scene->renderer.row_floats) {
         return true;
     }
-    if (view->capacity != scene->renderer.capacity) {
-        fprintf(stderr, "actors: the session holds %" PRIu32 " slots, and the renderer was made for %" PRIu32 "\n",
-                view->capacity, scene->renderer.capacity);
-        return false;
-    }
-    return true;
+    fprintf(stderr,
+            "actors: the session holds %" PRIu32 " slots of %" PRIu32 " palette floats, and the renderer was made for "
+            "%" PRIu32 " of %" PRIu32 "\n",
+            view->capacity, view->row_floats, scene->renderer.capacity, scene->renderer.row_floats);
+    return false;
 }
 
 /* Stands the crowd in the session's table. */
@@ -132,7 +134,7 @@ static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !make_renderer(scene, &view)
+        || !fits(scene, &view)
         || core_failed(scene->crowd_counted
                            ? mork_core_crowd_stand_counts(scene->core, scene->crowd_counts, MORK_MAX_ACTOR_KINDS, &corner,
                                                           &scene->crowd_side)
@@ -154,7 +156,7 @@ void actors_scene_new_session(ActorsScene *scene)
 
 void actors_scene_report(const ActorsScene *scene)
 {
-    if (!scene->started) {
+    if (!made(scene)) {
         return;
     }
     ActorsLoad load = actors_render_load(&scene->renderer);
@@ -214,7 +216,7 @@ bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect)
         scene->posed = scene->view.posed;
         scene->composed = false;
     }
-    return !scene->started || actors_render_cull(&scene->renderer, scene->core, camera, aspect);
+    return !made(scene) || actors_render_cull(&scene->renderer, scene->core, camera, aspect);
 }
 
 /* Widens `spread` to take in `count`, the first of the window's frames setting it. */
@@ -230,7 +232,7 @@ static void spread_over(ActorsSpread *spread, uint64_t count, bool first)
 
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
 {
-    if (!scene->started) {
+    if (!made(scene)) {
         return true;
     }
     uint32_t beamed = 0;
@@ -255,7 +257,7 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                        const BeamUniforms *beamed)
 {
-    if (!scene->started) {
+    if (!made(scene)) {
         return;
     }
     gpu_span_begin(GPU_SPAN_ACTORS);
@@ -265,6 +267,7 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
 
 void actors_scene_release(ActorsScene *scene)
 {
+    let_go(scene);
     actors_render_shutdown(&scene->renderer);
     memset(scene, 0, sizeof *scene);
 }

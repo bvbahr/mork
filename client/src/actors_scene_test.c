@@ -1,0 +1,717 @@
+/* The actors of one session after another (unit_test.h): what the renderer makes from the content and the slots is
+   that session's, over a made-up core and a made-up GPU that keeps what was made of it and what is alive. */
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "actors_scene.h"
+#include "gpu.h"
+#include "gpu_errors.h"
+#include "test_check.h"
+#include "unit_test.h"
+
+enum {
+    MOST_RESOURCES = 4096,
+    MOST_BONES = 8,
+    KINDS = 3,
+    LEVELS = 2,
+    VERTICES = 8,
+    INDICES = 96,
+};
+
+/* A content the made-up core can hold: its identity, and each kind's bones and level 0 indices. */
+typedef struct Content {
+    uint64_t identity;
+    uint32_t kinds;
+    uint32_t bones[KINDS];
+    uint32_t indices[KINDS];
+    /* The levels its meshes are derived at, which the client's own files state; LEVELS when 0. */
+    uint32_t levels;
+} Content;
+
+static const Content FIRST = { .identity = 1, .kinds = 2, .bones = { 4, 4 }, .indices = { 3, 6 } };
+/* More kinds than FIRST, other meshes and a narrower palette row. */
+static const Content NARROWER = { .identity = 2, .kinds = 3, .bones = { 2, 2, 2 }, .indices = { 9, 12, 15 } };
+/* FIRST's counts and kinds, with a narrower palette row: a read by FIRST's bones runs past the last row. */
+static const Content NARROWED = { .identity = 5, .kinds = 2, .bones = { 2, 2 }, .indices = { 27, 30 } };
+/* Fewer kinds, and a wider palette row. */
+static const Content WIDER = { .identity = 3, .kinds = 1, .bones = { MOST_BONES }, .indices = { 18 } };
+/* FIRST's counts, kinds and bones alike, with other meshes. */
+static const Content REMESHED = { .identity = 4, .kinds = 2, .bones = { 4, 4 }, .indices = { 21, 24 } };
+
+/* FIRST's content as the server knows it, of the same identity, loaded with other local levels and so other meshes. */
+static const Content RELEVELLED = {
+    .identity = 1, .kinds = 2, .bones = { 4, 4 }, .indices = { 33, 36 }, .levels = 1,
+};
+
+static uint32_t levels_of(const Content *content)
+{
+    return content->levels != 0 ? content->levels : LEVELS;
+}
+
+typedef enum { FREE_SLOT, BUFFER, IMAGE, VIEW, SAMPLER, SHADER, PIPELINE, RESOURCE_KINDS } ResourceKind;
+
+typedef struct Resource {
+    ResourceKind kind;
+    bool alive;
+    bool failed;
+    size_t bytes;
+    int width, height;
+    /* The index count an index buffer was made with. */
+    size_t indices;
+} Resource;
+
+static struct {
+    Resource made[MOST_RESOURCES];
+    uint32_t count;
+    /* The make, counted from 1, that the GPU refuses; 0 for none. */
+    uint32_t refuses;
+    /* Whether it refuses as GL does under sokol, which calls the resource valid and leaves an error. */
+    bool refuses_storage;
+    /* The error GL holds, GPU_NO_ERROR for none. */
+    unsigned error;
+    /* The index counts of the draws since the last reset, and the instances each drew. */
+    size_t drawn[KINDS * LEVELS];
+    uint32_t draws;
+    const sg_bindings *bound;
+    sg_bindings bindings;
+} gpu;
+
+static struct {
+    MorkContent content;
+    const Content *held;
+    uint32_t slots;
+    /* Heap blocks of exactly the pumped rows, so that a read past a row's end is the sanitizer's. */
+    float *palette;
+    MorkPlacement placements[KINDS];
+    MorkActorLight lights[KINDS];
+    MorkKindRange ranges[KINDS * LEVELS];
+    MorkActorVertex vertices[VERTICES];
+    uint32_t indices[INDICES];
+} core;
+
+static uint32_t make(ResourceKind kind, size_t bytes, int width, int height)
+{
+    if (!check(gpu.count + 1 < MOST_RESOURCES, "the made-up GPU is out of room")) {
+        return 0;
+    }
+    uint32_t id = ++gpu.count;
+    bool refused = gpu.refuses == id;
+    if (refused && gpu.refuses_storage) {
+        gpu.error = GPU_OUT_OF_MEMORY;
+    }
+    gpu.made[id] = (Resource){
+        .kind = kind, .alive = true, .failed = refused && !gpu.refuses_storage, .bytes = bytes, .width = width,
+        .height = height,
+    };
+    return id;
+}
+
+static Resource *live(uint32_t id, ResourceKind kind, const char *what)
+{
+    bool there = id != 0 && id <= gpu.count && gpu.made[id].alive && gpu.made[id].kind == kind;
+    check(there, "%s names a resource that is not alive", what);
+    return there ? &gpu.made[id] : nullptr;
+}
+
+static sg_resource_state state(uint32_t id)
+{
+    if (id == 0 || id > gpu.count || !gpu.made[id].alive) {
+        return SG_RESOURCESTATE_INVALID;
+    }
+    return gpu.made[id].failed ? SG_RESOURCESTATE_FAILED : SG_RESOURCESTATE_VALID;
+}
+
+static void destroy(uint32_t id, ResourceKind kind)
+{
+    if (id != 0 && live(id, kind, "a destroy") != nullptr) {
+        gpu.made[id].alive = false;
+    }
+}
+
+static uint32_t alive(ResourceKind kind)
+{
+    uint32_t found = 0;
+    for (uint32_t id = 1; id <= gpu.count; id++) {
+        found += gpu.made[id].alive && gpu.made[id].kind == kind;
+    }
+    return found;
+}
+
+/* What is alive of what belongs to a session. */
+static uint32_t session_resources(void)
+{
+    return alive(BUFFER) + alive(IMAGE) + alive(VIEW);
+}
+
+sg_limits sg_query_limits(void)
+{
+    return (sg_limits){ .max_image_size_2d = 4096 };
+}
+
+sg_buffer sg_make_buffer(const sg_buffer_desc *desc)
+{
+    uint32_t id = make(BUFFER, desc->size != 0 ? desc->size : desc->data.size, 0, 0);
+    if (desc->usage.index_buffer) {
+        gpu.made[id].indices = desc->data.size / sizeof(uint32_t);
+    }
+    return (sg_buffer){ id };
+}
+
+sg_image sg_make_image(const sg_image_desc *desc)
+{
+    return (sg_image){ make(IMAGE, 0, desc->width, desc->height) };
+}
+
+sg_view sg_make_view(const sg_view_desc *desc)
+{
+    live(desc->texture.image.id, IMAGE, "a view's image");
+    return (sg_view){ make(VIEW, 0, 0, 0) };
+}
+
+sg_sampler sg_make_sampler(const sg_sampler_desc *desc)
+{
+    (void)desc;
+    return (sg_sampler){ make(SAMPLER, 0, 0, 0) };
+}
+
+sg_shader sg_make_shader(const sg_shader_desc *desc)
+{
+    (void)desc;
+    return (sg_shader){ make(SHADER, 0, 0, 0) };
+}
+
+sg_pipeline sg_make_pipeline(const sg_pipeline_desc *desc)
+{
+    const Resource *shader = live(desc->shader.id, SHADER, "a pipeline's shader");
+    sg_pipeline pipeline = { make(PIPELINE, 0, 0, 0) };
+    if (shader != nullptr && shader->failed) {
+        gpu.made[pipeline.id].failed = true;
+    }
+    return pipeline;
+}
+
+unsigned gpu_next_error(void)
+{
+    unsigned error = gpu.error;
+    gpu.error = GPU_NO_ERROR;
+    return error;
+}
+
+sg_resource_state sg_query_buffer_state(sg_buffer buffer)
+{
+    return state(buffer.id);
+}
+
+sg_resource_state sg_query_image_state(sg_image image)
+{
+    return state(image.id);
+}
+
+sg_resource_state sg_query_view_state(sg_view view)
+{
+    return state(view.id);
+}
+
+sg_resource_state sg_query_sampler_state(sg_sampler sampler)
+{
+    return state(sampler.id);
+}
+
+sg_resource_state sg_query_pipeline_state(sg_pipeline pipeline)
+{
+    return state(pipeline.id);
+}
+
+void sg_destroy_buffer(sg_buffer buffer)
+{
+    destroy(buffer.id, BUFFER);
+}
+
+void sg_destroy_image(sg_image image)
+{
+    destroy(image.id, IMAGE);
+}
+
+void sg_destroy_view(sg_view view)
+{
+    destroy(view.id, VIEW);
+}
+
+void sg_destroy_sampler(sg_sampler sampler)
+{
+    destroy(sampler.id, SAMPLER);
+}
+
+void sg_destroy_shader(sg_shader shader)
+{
+    destroy(shader.id, SHADER);
+}
+
+void sg_destroy_pipeline(sg_pipeline pipeline)
+{
+    destroy(pipeline.id, PIPELINE);
+}
+
+void sg_write_image_transient(const sg_write_image_desc *desc)
+{
+    const Resource *image = live(desc->dst.image.id, IMAGE, "an image write");
+    if (image != nullptr) {
+        check(desc->size.width <= image->width && desc->size.height <= image->height,
+              "a write of %dx%d into an image of %dx%d", desc->size.width, desc->size.height, image->width,
+              image->height);
+    }
+}
+
+void sg_write_buffer_transient(const sg_write_buffer_desc *desc)
+{
+    const Resource *buffer = live(desc->dst.buffer.id, BUFFER, "a buffer write");
+    if (buffer != nullptr) {
+        check(desc->src.data.size <= buffer->bytes, "a write of %zu bytes into a buffer of %zu", desc->src.data.size,
+              buffer->bytes);
+    }
+}
+
+void sg_apply_pipeline(sg_pipeline pipeline)
+{
+    live(pipeline.id, PIPELINE, "the pipeline applied");
+}
+
+void sg_apply_uniforms(int slot, const sg_range *data)
+{
+    (void)slot;
+    (void)data;
+}
+
+void sg_apply_bindings(const sg_bindings *bindings)
+{
+    gpu.bindings = *bindings;
+    for (int i = 0; i < 3; i++) {
+        live(bindings->vertex_buffers[i].id, BUFFER, "a bound vertex buffer");
+    }
+    live(bindings->views[0].id, VIEW, "the bound palette");
+    live(bindings->samplers[0].id, SAMPLER, "the bound sampler");
+}
+
+void sg_draw(int base_element, int num_elements, int num_instances)
+{
+    (void)base_element;
+    (void)num_instances;
+    const Resource *indices = live(gpu.bindings.index_buffer.id, BUFFER, "the bound index buffer");
+    if (indices != nullptr && gpu.draws < KINDS * LEVELS) {
+        check(indices->indices == (size_t)num_elements, "a draw of %d indices from a mesh of %zu", num_elements,
+              indices->indices);
+        gpu.drawn[gpu.draws++] = indices->indices;
+    }
+}
+
+void gpu_span_begin(GpuSpan span)
+{
+    (void)span;
+}
+
+void gpu_span_end(GpuSpan span)
+{
+    (void)span;
+}
+
+const char *light_check_head(char *out, size_t capacity, const char *head, LightCheckShading shading)
+{
+    (void)out;
+    (void)capacity;
+    (void)shading;
+    return head;
+}
+
+const char *beams_shader(char *out, size_t capacity, bool proven, const char *after)
+{
+    (void)out;
+    (void)capacity;
+    (void)proven;
+    return after;
+}
+
+const char *carried_shader(char *out, size_t capacity, const char *before, const char *after)
+{
+    (void)out;
+    (void)capacity;
+    (void)before;
+    return after;
+}
+
+const MorkContent *mork_core_content(const struct MorkCore *handle)
+{
+    (void)handle;
+    return &core.content;
+}
+
+MorkResult mork_core_actor_kinds(struct MorkCore *handle, uint32_t *out)
+{
+    (void)handle;
+    *out = core.held->kinds;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_actor_levels(struct MorkCore *handle, uint32_t *out)
+{
+    (void)handle;
+    *out = levels_of(core.held);
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_actor_mesh(struct MorkCore *handle, uint32_t kind, uint32_t level, MorkActorMesh *out)
+{
+    (void)handle;
+    if (kind >= core.held->kinds || level >= levels_of(core.held)) {
+        return MorkResult_BadArgument;
+    }
+    for (uint32_t i = 0; i < VERTICES; i++) {
+        core.vertices[i] = (MorkActorVertex){ .position = { (float)i / VERTICES, 0, 0 },
+                                              .bone = i % core.held->bones[kind] };
+    }
+    *out = (MorkActorMesh){ .vertices = core.vertices,
+                            .vertex_count = VERTICES,
+                            .indices = core.indices,
+                            .index_count = core.held->indices[kind],
+                            .bones = core.held->bones[kind] };
+    return MorkResult_Ok;
+}
+
+/* A row of each kind at its level 0, ahead of the eye. */
+MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
+{
+    (void)handle;
+    /* The visit's checks run with no content held, and so no table. */
+    if (core.held == nullptr) {
+        return MorkResult_BadState;
+    }
+    uint32_t bones = 0;
+    for (uint32_t kind = 0; kind < core.held->kinds; kind++) {
+        bones = core.held->bones[kind] > bones ? core.held->bones[kind] : bones;
+    }
+    uint32_t rows = core.held->kinds;
+    uint32_t row_floats = bones * MORK_FLOATS_PER_BONE;
+    if (rows == 0 || row_floats == 0) {
+        return MorkResult_BadState;
+    }
+    free(core.palette);
+    core.palette = calloc((size_t)rows * row_floats, sizeof *core.palette);
+    memset(core.ranges, 0, sizeof core.ranges);
+    for (uint32_t row = 0; row < rows; row++) {
+        for (uint32_t bone = 0; bone < bones; bone++) {
+            float *transform = &core.palette[(size_t)row * row_floats + (size_t)bone * MORK_FLOATS_PER_BONE];
+            transform[0] = transform[5] = transform[10] = 1.0f;
+        }
+        core.placements[row] = (MorkPlacement){ .offset = { 0, 0, 10 } };
+        core.ranges[(size_t)row * levels_of(core.held)] = (MorkKindRange){ .first_row = row, .rows = 1 };
+    }
+    *out = (MorkActorsView){ .capacity = core.slots,
+                             .rows = rows,
+                             .row_floats = row_floats,
+                             .palette = core.palette,
+                             .placements = core.placements,
+                             .lights = core.lights,
+                             .kind_count = core.held->kinds,
+                             .level_count = levels_of(core.held),
+                             .ranges = core.ranges };
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_actors_pump(struct MorkCore *handle, float dt, const MorkPosition *eye,
+                                 const MorkFirstPersonEye *first_person)
+{
+    (void)handle;
+    (void)dt;
+    (void)eye;
+    (void)first_person;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_crowd_stand(struct MorkCore *handle, uint32_t count, uint32_t kind, const MorkPosition *corner,
+                                 float *out_side_m)
+{
+    (void)handle;
+    (void)count;
+    (void)kind;
+    (void)corner;
+    *out_side_m = 1.0f;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_crowd_stand_counts(struct MorkCore *handle, const uint32_t *counts, uint32_t kinds,
+                                        const MorkPosition *corner, float *out_side_m)
+{
+    (void)handle;
+    (void)counts;
+    (void)kinds;
+    (void)corner;
+    *out_side_m = 1.0f;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPosition *camera, uint32_t *out)
+{
+    (void)handle;
+    (void)camera;
+    *out = 0;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_beams_clear(struct MorkCore *handle, const MorkPosition *camera, const MorkBounds *bounds,
+                                 uint32_t count, uint32_t *masks)
+{
+    (void)handle;
+    (void)camera;
+    (void)bounds;
+    memset(masks, 0, count * sizeof *masks);
+    return MorkResult_Ok;
+}
+
+/* The client as window_main.c drives it, one window over one session after another. */
+typedef struct Window {
+    ActorsScene scene;
+    bool opened;
+    /* The ledger's frozen bytes before the window's first join. */
+    uint64_t frozen_before;
+} Window;
+
+static const MorkViewSettings VIEW_SETTINGS;
+
+/* The core loads `content`, unless it holds it. */
+static void hold_content(const Content *content)
+{
+    if (core.held != content) {
+        core.content.load++;
+    }
+    core.held = content;
+    core.content.identity = (MorkContentIdentity){ .structural = content->identity, .full = content->identity };
+}
+
+/* A join of a server with `content` and `slots`, as far as the session's open: the content held, the plan counted
+   and the actors held. */
+static bool join(Window *window, const Content *content, uint32_t slots)
+{
+    bool other = core.held != content;
+    hold_content(content);
+    core.slots = slots;
+    if (!window->opened) {
+        window->opened = true;
+        window->frozen_before = unit_test_frozen_bytes();
+        if (!check(actors_scene_init(&window->scene, nullptr, 1, &core.content, &VIEW_SETTINGS, (LightCheckShading){}),
+                   "the scene is initialised")) {
+            return false;
+        }
+    } else {
+        actors_scene_new_session(&window->scene);
+        if (other) {
+            actors_scene_rekind(&window->scene, &core.content);
+        }
+    }
+    MorkSessionLimits limits = {};
+    uint64_t held = 0;
+    if (!actors_scene_limits(&window->scene, &limits, &held)) {
+        return false;
+    }
+    /* The plan is told the new content's bytes, and that those held are free to it. */
+    check(limits.client_bytes_of_kinds == actors_store_kinds_bytes(content->kinds, content->bones)
+              && limits.client_bytes_per_actor == actors_store_slot_bytes(),
+          "the plan is told %llu bytes of kinds and %u a slot", (unsigned long long)limits.client_bytes_of_kinds,
+          (unsigned)limits.client_bytes_per_actor);
+    check(held == unit_test_frozen_bytes() - window->frozen_before, "the plan is told %llu bytes are held",
+          (unsigned long long)held);
+    return actors_scene_hold(&window->scene, slots);
+}
+
+/* One frame of the open session, drawn. Whether every step of it went. */
+static bool frame(Window *window)
+{
+    const Camera camera = { .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.1f, .far = 100.0f };
+    const CarriedLights carried = {};
+    const CarriedUniforms seen = {};
+    const BeamLights beams = {};
+    const BeamUniforms beamed = {};
+    const SkyUniforms sky = {};
+    if (!actors_scene_update(&window->scene, (MorkPosition){}, 0.1f, &camera.eye, nullptr)
+        || !actors_scene_upload(&window->scene, &camera, 1.0f)) {
+        return false;
+    }
+    gpu.draws = 0;
+    actors_scene_draw(&window->scene, &camera, 1.0f, &sky, &carried, &seen, &beams, &beamed);
+    return true;
+}
+
+/* The draws of the last frame are each kind of `content`, from its own mesh, and what was made for them fits it. */
+static void check_drawn(const Content *content, uint32_t slots, const char *joined)
+{
+    check(gpu.draws == content->kinds, "%s: %u kinds drawn of %u", joined, (unsigned)gpu.draws,
+          (unsigned)content->kinds);
+    for (uint32_t kind = 0; kind < content->kinds && kind < gpu.draws; kind++) {
+        check(gpu.drawn[kind] == content->indices[kind], "%s: kind %u drawn with %zu indices, not %u", joined,
+              (unsigned)kind, gpu.drawn[kind], (unsigned)content->indices[kind]);
+    }
+    uint32_t bones = 0;
+    for (uint32_t kind = 0; kind < content->kinds; kind++) {
+        bones = content->bones[kind] > bones ? content->bones[kind] : bones;
+    }
+    check(alive(IMAGE) == 1, "%s: %u palettes alive", joined, (unsigned)alive(IMAGE));
+    for (uint32_t id = 1; id <= gpu.count; id++) {
+        const Resource *resource = &gpu.made[id];
+        if (resource->alive && resource->kind == IMAGE) {
+            check(resource->width == (int)(bones * MORK_FLOATS_PER_BONE / 4) && resource->height == (int)slots,
+                  "%s: the palette is %dx%d", joined, resource->width, resource->height);
+        }
+    }
+}
+
+/* The bytes of the actors' arrays for `content` and `slots`. */
+static uint64_t arrays_bytes(const Content *content, uint32_t slots)
+{
+    return actors_store_kinds_bytes(content->kinds, content->bones) + slots * actors_store_slot_bytes();
+}
+
+/* The window closes, and the ledger is as it was before its first join. */
+static void close_window(Window *window)
+{
+    actors_scene_release(&window->scene);
+    check(unit_test_frozen_bytes() == window->frozen_before, "%llu bytes of the actors stay frozen after the window",
+          (unsigned long long)(unit_test_frozen_bytes() - window->frozen_before));
+    free(core.palette);
+    core.palette = nullptr;
+    core.held = nullptr;
+}
+
+static void a_join_of_other_content_or_slots_draws_that_server_s_actors(void)
+{
+    static const struct {
+        const char *name;
+        const Content *content;
+        uint32_t slots;
+    } NEXT[] = {
+        { "other local levels", &RELEVELLED, 5 },
+        { "narrower rows", &NARROWED, 5 },    { "narrower content", &NARROWER, 5 }, { "wider content", &WIDER, 5 }, { "other meshes", &REMESHED, 5 },
+        { "more slots", &FIRST, 9 },          { "fewer slots", &FIRST, 3 },   { "content and slots", &NARROWER, 9 },
+    };
+    for (size_t i = 0; i < sizeof NEXT / sizeof *NEXT; i++) {
+        memset(&gpu, 0, sizeof gpu);
+        Window window = {};
+        uint64_t before = unit_test_frozen_bytes();
+        if (check(join(&window, &FIRST, 5) && frame(&window), "%s: the first join plays", NEXT[i].name)) {
+            check_drawn(&FIRST, 5, NEXT[i].name);
+            bool joined = join(&window, NEXT[i].content, NEXT[i].slots) && frame(&window);
+            check(joined, "%s: the rejoin does not play on", NEXT[i].name);
+            if (joined) {
+                check_drawn(NEXT[i].content, NEXT[i].slots, NEXT[i].name);
+                check(unit_test_frozen_bytes() - before == arrays_bytes(NEXT[i].content, NEXT[i].slots),
+                      "%s: %llu bytes are frozen for the actors", NEXT[i].name,
+                      (unsigned long long)(unit_test_frozen_bytes() - before));
+            }
+        }
+        close_window(&window);
+    }
+}
+
+static void a_rejoin_of_the_same_remakes_nothing(void)
+{
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    check(join(&window, &FIRST, 5) && frame(&window), "the first join plays");
+    uint32_t made = gpu.count;
+    uint64_t frozen = unit_test_frozen_bytes();
+    check(join(&window, &FIRST, 5) && frame(&window), "a rejoin of the same plays");
+    check(gpu.count == made, "a rejoin of the same made %u GPU resources", (unsigned)(gpu.count - made));
+    check(unit_test_frozen_bytes() == frozen, "a rejoin of the same froze anew");
+    check_drawn(&FIRST, 5, "the same again");
+    close_window(&window);
+}
+
+static void many_joins_leak_nothing(void)
+{
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    uint64_t before = unit_test_frozen_bytes();
+    check(join(&window, &FIRST, 5) && frame(&window), "the first join plays");
+    uint32_t first = session_resources();
+    for (int i = 0; i < 20; i++) {
+        bool other = i % 2 == 0;
+        if (!check(join(&window, other ? &NARROWER : &FIRST, other ? 9 : 5) && frame(&window), "join %d plays", i)) {
+            break;
+        }
+    }
+    check(session_resources() == first, "%u resources are alive after many joins, %u after one",
+          (unsigned)session_resources(), (unsigned)first);
+    check(alive(PIPELINE) == 1 && alive(SAMPLER) == 1 && alive(SHADER) == 1,
+          "the pipeline, its shader and the sampler are not the one each that is kept");
+    check(unit_test_frozen_bytes() - before == arrays_bytes(&FIRST, 5), "the arrays of one session are not frozen");
+    close_window(&window);
+    for (ResourceKind kind = BUFFER; kind < RESOURCE_KINDS; kind++) {
+        check(alive(kind) == 0, "%u resources of kind %d outlive the window", (unsigned)alive(kind), (int)kind);
+    }
+}
+
+/* A GPU that refuses any one of the resources a join makes fails that join with nothing of it held, whether sokol
+   says so or only GL does, and the next join makes what it needs. `first` is the window's first join, which makes
+   what is kept over sessions too, else a rejoin of other content. */
+static void a_refused_resource_fails_the_join(bool first, bool storage)
+{
+    const char *how = storage ? "its storage refused" : "refused";
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    check(join(&window, &FIRST, 5) && frame(&window), "the first join plays");
+    uint32_t before_other = first ? 0 : gpu.count;
+    if (!first) {
+        check(join(&window, &NARROWER, 9) && frame(&window), "the rejoin plays");
+    }
+    uint32_t makes = gpu.count - before_other;
+    check(makes > 0, "a join of other content made nothing");
+    close_window(&window);
+    for (uint32_t k = 1; k <= makes; k++) {
+        memset(&gpu, 0, sizeof gpu);
+        window = (Window){};
+        uint64_t before = unit_test_frozen_bytes();
+        const Content *content = first ? &FIRST : &NARROWER;
+        uint32_t slots = first ? 5 : 9;
+        if (!first) {
+            check(join(&window, &FIRST, 5) && frame(&window), "the first join plays");
+        }
+        uint32_t refused = gpu.count + k;
+        gpu.refuses = refused;
+        gpu.refuses_storage = storage;
+        check(!join(&window, content, slots), "a join with resource %u %s does not fail", (unsigned)k, how);
+        check(session_resources() == 0, "%u resources are left of the join with resource %u %s",
+              (unsigned)session_resources(), (unsigned)k, how);
+        check(unit_test_frozen_bytes() == before, "arrays are left of the join with resource %u %s", (unsigned)k, how);
+        check(join(&window, content, slots) && frame(&window), "the join after resource %u was %s plays", (unsigned)k,
+              how);
+        check(!gpu.made[refused].alive, "resource %u, %s, is used again", (unsigned)k, how);
+        check_drawn(content, slots, "after a refusal");
+        close_window(&window);
+    }
+}
+
+static void a_join_that_fails_half_way_can_be_made_again(void)
+{
+    for (int first = 0; first < 2; first++) {
+        for (int storage = 0; storage < 2; storage++) {
+            a_refused_resource_fails_the_join(first != 0, storage != 0);
+        }
+    }
+}
+
+/* An error an earlier call left is not a join's. */
+static void an_earlier_error_does_not_fail_a_join(void)
+{
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    gpu.error = GPU_OUT_OF_MEMORY;
+    check(join(&window, &FIRST, 5) && frame(&window), "a join after an earlier call's error fails");
+    close_window(&window);
+}
+
+void actors_scene_checks(void)
+{
+    a_join_of_other_content_or_slots_draws_that_server_s_actors();
+    a_rejoin_of_the_same_remakes_nothing();
+    many_joins_leak_nothing();
+    a_join_that_fails_half_way_can_be_made_again();
+    an_earlier_error_does_not_fail_a_join();
+}

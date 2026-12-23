@@ -240,12 +240,12 @@ static bool hold_store(void *context, const MorkSessionSpec *session, uint64_t *
 
 static bool draws_actors(void);
 
-/* The visit's count of what is left to hold of the actors' arrays, and its hold of them: none of a client that draws
-   no actor. */
-static bool count_actors(void *context, MorkSessionLimits *limits)
+/* The visit's count of what the client holds for the actors of a session, and its hold of them: none of a client that
+   draws no actor. */
+static bool count_actors(void *context, MorkSessionLimits *limits, uint64_t *held)
 {
     (void)context;
-    return !draws_actors() || actors_scene_limits(&app.actors, limits);
+    return !draws_actors() || actors_scene_limits(&app.actors, limits, held);
 }
 
 static bool hold_actors(void *context, uint32_t slots)
