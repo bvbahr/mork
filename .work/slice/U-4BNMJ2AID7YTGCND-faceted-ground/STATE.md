@@ -9,9 +9,10 @@ success_criteria:
   - 'A player''s and a mob''s body walk, jump, land and stand on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels, across the seam between facets and blocks, and up onto a block standing 0.25 to 0.75 m, with the server and prediction agreeing'
   - 'Natural ground is one surface: it is drawn, walked, shot at, dug and built against where it is seen, and in dug ground within about 10 cm of it'
   - Natural ground is walked up to a steepness that content sets, 50 degrees to start with, the same for players and zombies
+  - A mob far from players stands on the same ground, and does not jump when a player comes near
   - The generator gives the same ground on every platform, checked by hash, and the owner has judged its hills from the real client
   - What several players dig and build at once lands whole or not at all, looks the same to all of them, and survives a save and a rejoin
-  - Its cost to draw, to walk on and to rebuild after a dig is within the standing budgets on the reference machine, or a budget the owner rules
+  - Its cost to draw, to walk on and to rebuild after a dig is within the standing budgets on the reference machine at its performance setting, or a budget the owner rules
 ---
 
 # slice/faceted-ground
@@ -34,8 +35,9 @@ Out:
 - The success criteria are a proposal. None is the owner's yet, and the slice does not leave initialize before they are.
 - The design is task/look-study's DESIGN.md, "The ground", with what its trial showed and what is not worked out. The trial's code (task/look-ground) is thrown away, not merged.
 - Worldgen is bit-exact on every platform (D-276Z5EFVMZJ73CIW). The trial's hills are not: they are worked out in floating point.
-- Every mob near a player takes the same step as a player (D-PEN2IMC2LDAPWBO2). Far mobs read ground nobody holds within a bound of reads, and what they stand on is open.
+- Every mob near a player takes the same step as a player (D-PEN2IMC2LDAPWBO2). Far mobs read ground nobody holds within a bound of reads, and how they find the facets there is open.
 - Main's voxels are the ground until this one replaces them. slice/tiers is built against them.
+- Slice/bashing comes right after slice/tiers: zombies break blocks, natural ground included, with a toughness for each block. What one broken voxel takes away on facets is the same question as a dig (the voxel and the slivers it owns), and needs its word here.
 
 
 ## Next
