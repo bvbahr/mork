@@ -16,8 +16,11 @@ typedef enum {
 } DigAct;
 
 typedef struct Dig {
-    /* What the player looks at, as of the last step. */
+    /* What the player looks at from where the last step left it, along the facing that step left it: what the
+       frame drawn after the step shows, and what a click on that frame is meant for. Empty after a rest. */
     MorkAim aim;
+    /* Whether `aim` was found, rather than emptied by a rest. */
+    bool aimed;
     /* What the player asked for since the last step. */
     DigAct wanted;
     /* Server ticks between the breaks and between the placings a scripted player makes; 0 for none. */
@@ -33,13 +36,17 @@ typedef struct Dig {
    looks at every `break_every` server ticks and places against it every `place_every`. */
 void dig_script(Dig *dig, Walk *walk, uint32_t break_every, uint32_t place_every);
 
-/* The player asks to break or place at what it looks at; the next step takes it up. */
+/* The player asks to break or place at what it was last shown to look at; the next step takes it up. */
 void dig_want(Dig *dig, DigAct act);
 
-/* Finds what the player aims at, and hands the walk the build it asked for when the aim allows
-   one, placing the content's block. Call while a session holds the world and the server has said
-   where the player is. False when the core gives an error. */
-bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content);
+/* The walk's step of a player that builds (walk_step, whose arguments follow). The build asked for goes first, at
+   what the last step's aim allows and along that aim's look, placing the content's block, so that this step's
+   input carries it; the walk then turns and moves the player, and the aim is found again from there, for the
+   frame about to be drawn. A player that turns as it clicks thus builds at what it clicked on, and never sees a
+   block marked that it no longer looks at. Call while a session holds the world and the server has said where
+   the player is. False when the core gives an error, which it says on stderr. */
+bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked,
+              float dt, uint64_t now_ms);
 
 /* The step while the player is not in the world: it aims at nothing, and what it asked for then
    is dropped, so that a click made before it stands somewhere breaks nothing once it does. */

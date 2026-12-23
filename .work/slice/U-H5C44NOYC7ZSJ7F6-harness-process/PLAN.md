@@ -287,7 +287,7 @@ parallel, then S7, then S8, then S9.
   - No code.
   - Measurements:
     - one counted `mise run suite-measure` on the measuring host, its step lines in Evidence (AGENTS.md, Adding a
-      test, item 5), within 151 s;
+      test, item 5), within 158 s;
     - check and analysis on CI within 60 s each, against their values at 3298c05b;
     - the harness's cold and warm dev build and release build, judged against the ceiling on the measuring host (Q5).
   - Records: every record that cites a deleted script or function is repointed (the lead, per merge: Records,

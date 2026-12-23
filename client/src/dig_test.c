@@ -1,0 +1,193 @@
+/* The player's builds over a made-up core, whose aim hits a voxel that tells the facing it was asked along: the
+   aim left for the frame is along the facing after the step's turn, and a build is of what the frame before
+   showed, with that aim's own look. */
+
+#include <inttypes.h>
+#include <math.h>
+#include <string.h>
+
+#include "camera.h"
+#include "dig.h"
+#include "sent_input.h"
+#include "test_check.h"
+#include "unit_test.h"
+
+/* Finer than any two facings these tests tell apart. */
+constexpr float STEPS = 1000.0f;
+
+/* How often the core was asked, whether what it is asked for is in reach, and what it answers. */
+static struct {
+    int calls;
+    bool nothing;
+    MorkResult result;
+} aims;
+
+/* The voxel hit is the direction asked along, in STEPS; the one before it is one higher. */
+static MorkAim aim_along(const float direction[3])
+{
+    MorkAim aim = { .hits = 1, .places = 1 };
+    for (int axis = 0; axis < 3; axis++) {
+        int32_t step = (int32_t)lrintf(direction[axis] * STEPS);
+        aim.hit[axis] = step;
+        aim.before[axis] = step + (axis == 1 ? 1 : 0);
+        aim.look[axis] = (int16_t)step;
+    }
+    return aim;
+}
+
+MorkResult mork_core_aim(struct MorkCore *core, const float *direction, struct MorkAim *out)
+{
+    (void)core;
+    aims.calls++;
+    if (aims.result == MorkResult_Ok) {
+        *out = aims.nothing ? (MorkAim){} : aim_along(direction);
+    }
+    return aims.result;
+}
+
+static const MorkContent CONTENT = { .kit_slots = 9, .place_block = 5 };
+
+typedef struct Player {
+    Dig dig;
+    Walk walk;
+    MorkView view;
+} Player;
+
+/* A player the server has placed, which has taken a step and been shown what it looks at. */
+static Player shown_player(void)
+{
+    Player player = { .view = { .state = MorkConnState_Connected, .clock_tick = 1 } };
+    player.view.player = (MorkPlayer){ .tick = 1, .yaw = 8192, .grounded = 1 };
+    walk_init(&player.walk, 0.5f, 500);
+    memset(&sent, 0, sizeof sent);
+    memset(&aims, 0, sizeof aims);
+    check(dig_step(&player.dig, &player.walk, nullptr, &player.view, &CONTENT, (Turn){}, 0.0f, 0),
+          "the player takes its first step");
+    return player;
+}
+
+static bool step(Player *player, Turn asked)
+{
+    player->view.clock_tick++;
+    return dig_step(&player->dig, &player->walk, nullptr, &player->view, &CONTENT, asked, 0.0f, 0);
+}
+
+/* What the walk's facing now, which the frame's camera takes, aims at. */
+static MorkAim aim_of_facing(const Walk *walk)
+{
+    float looking[3];
+    camera_facing(walk_yaw_radians(walk), walk_pitch_radians(walk), looking);
+    return aim_along(looking);
+}
+
+static bool same(const int32_t a[3], const int32_t b[3])
+{
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+}
+
+/* Whether the build last sent is of `aim`, broken there or placed against it, along its look. */
+static bool built_at(const MorkAim *aim, bool places)
+{
+    const MorkBuild *build = &sent.built;
+    return sent.build && build->place == (places ? 1 : 0) && same(build->at, places ? aim->before : aim->hit)
+        && memcmp(build->look, aim->look, sizeof build->look) == 0;
+}
+
+static void check_turned(const char *what, Turn turn)
+{
+    Player player = shown_player();
+    MorkAim before = player.dig.aim;
+    check(step(&player, turn), "%s: the player steps", what);
+    MorkAim faced = aim_of_facing(&player.walk);
+    check(!same(before.hit, faced.hit) && same(player.dig.aim.hit, faced.hit),
+          "%s: the aim is along the facing the frame is drawn with: at %" PRId32 " %" PRId32 " %" PRId32
+          ", for %" PRId32 " %" PRId32 " %" PRId32, what, player.dig.aim.hit[0], player.dig.aim.hit[1],
+          player.dig.aim.hit[2], faced.hit[0], faced.hit[1], faced.hit[2]);
+    check(aims.calls == 2, "%s: the core is asked for one aim a step: %d", what, aims.calls);
+}
+
+static void check_facing_heard(void)
+{
+    Player player = shown_player();
+    MorkAim faced = aim_of_facing(&player.walk);
+    check(player.walk.turns == 0.125f && same(player.dig.aim.hit, faced.hit),
+          "the first aim is along the facing the server gave the player");
+}
+
+static void check_built(DigAct act)
+{
+    const char *what = act == DIG_PLACE ? "a placing" : "a break";
+    Player player = shown_player();
+    MorkAim clicked = player.dig.aim;
+    dig_want(&player.dig, act);
+    check(step(&player, (Turn){ .turns = 0.1f, .pitch_turns = -0.05f }), "%s while turning: the player steps", what);
+    check(built_at(&clicked, act == DIG_PLACE) && player.dig.asked == 1,
+          "%s while turning is of what the frame clicked on showed, along that look, in the same step's input", what);
+    check(act != DIG_PLACE || sent.built.block == CONTENT.place_block, "a placing is of the content's block");
+    MorkAim faced = aim_of_facing(&player.walk);
+    check(same(player.dig.aim.hit, faced.hit) && !same(clicked.hit, faced.hit), "%s: the frame shows the new aim",
+          what);
+    check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "%s is asked for once", what);
+}
+
+static void check_nothing_in_reach(void)
+{
+    Player player = shown_player();
+    aims.nothing = true;
+    check(step(&player, (Turn){}) && !player.dig.aim.hits, "nothing in reach is no hit");
+    aims.nothing = false;
+    dig_want(&player.dig, DIG_BREAK);
+    check(step(&player, (Turn){}) && !sent.build && player.dig.aim.hits, "a click on nothing builds nothing");
+    check(step(&player, (Turn){}) && !sent.build, "nor is it kept for what comes into reach");
+}
+
+static void check_rests(void)
+{
+    Player player = shown_player();
+    dig_want(&player.dig, DIG_BREAK);
+    player.view.player.barred = 1;
+    check(step(&player, (Turn){ .turns = 0.1f }) && !player.dig.aim.hits && aims.calls == 1,
+          "a player being placed elsewhere aims at nothing, and the core is not asked");
+    player.view.player.barred = 0;
+    check(step(&player, (Turn){}) && !sent.build && player.dig.aim.hits, "nor is what it clicked on before built");
+    check(step(&player, (Turn){}) && !sent.build, "or built later");
+
+    dig_want(&player.dig, DIG_BREAK);
+    dig_rest(&player.dig);
+    check(!player.dig.aim.hits && step(&player, (Turn){}) && !sent.build, "a rest drops the aim and the click");
+}
+
+/* A script's build due before the player has been shown anything is made at the step after. */
+static void check_script(void)
+{
+    Player player = shown_player();
+    dig_script(&player.dig, &player.walk, 10, 0);
+    dig_rest(&player.dig);
+    player.view.clock_tick = 19;
+    check(step(&player, (Turn){}) && !sent.build, "a script builds nothing before its first aim");
+    MorkAim shown = player.dig.aim;
+    check(step(&player, (Turn){}) && built_at(&shown, false), "and makes the build due at the step after");
+    check(step(&player, (Turn){}) && !sent.build, "once");
+    player.view.clock_tick = 29;
+    check(step(&player, (Turn){}) && sent.build && player.dig.asked == 2, "and the next one when it falls due");
+}
+
+static void check_refused(void)
+{
+    Player player = shown_player();
+    aims.result = MorkResult_BadState;
+    check(!step(&player, (Turn){}) && !player.dig.aim.hits, "a core that gives an error for the aim fails the step");
+}
+
+void dig_checks(void)
+{
+    check_facing_heard();
+    check_turned("turning", (Turn){ .turns = 0.1f });
+    check_turned("looking down", (Turn){ .pitch_turns = -0.05f });
+    check_built(DIG_BREAK);
+    check_built(DIG_PLACE);
+    check_nothing_in_reach();
+    check_rests();
+    check_script();
+    check_refused();
+}

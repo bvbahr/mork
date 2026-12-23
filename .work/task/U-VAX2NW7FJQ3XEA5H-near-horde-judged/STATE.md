@@ -46,7 +46,7 @@ The fresh pin alone: scripts/scenarios-store.sh pin takes a run within every bud
 - The full scenarios run on the reference machine, 9903d97b (20261223T120829Z-scenarios): the three near parts are judged and within every limit. Worst of the three: gpu p99 11263 us of 14000, frame p99 5439 of 8000, a system's dearest 2561 of 3000, the actors' gpu share 3738 of 4000 (lit). The run as a whole fails on one budget that is not of this change: hunt128.tick.cpu.p99 8703 us of 8000 (B-IZCKTFB64LTVZQRD; no server code is touched here). So the runs pass and the pin, which needs a run within every budget, is owed.
 - Merged as 499d9e39 (merge 2 of 3 since 91db3d58; branch CI 51361817507 and main's CI 51365960383 green). Both criteria hold; the pin is owed.
 
-- Owed (review 85): the change adds cases to the C tests, which the Rust test times do not cover. One counted `mise run suite-measure` of main at 423e2718 gives their step lines, once no other run holds the measuring host; the runs of 91db3d58 are from before them.
+- The counted suite run that review 85 asked for: 423e2718 on deb15, performance, quiet (others 0.0 % of the CPU), exit 0, 136 s. The C cases of this change and of task/view-settings are in unit linux, 1 s, and unit asan, 3 s, 16746 checks each. The time is not judged: its limit is the owner's to set (sheet suite-limit).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -12,4 +12,4 @@ refs:
 On the powersave governor rob1 idles at 800 MHz and client CPU timings read about double the performance-governor runs (frame p50 1.47 ms against 0.64).
 
 ## Why it matters
-A doubled timing between runs can be the governor, not the code; the game's budgets are judged on powersave, the owner's setting, and the suite's time, on another host, on performance.
+A doubled timing between runs can be the governor, not the code; every measured run counts on performance alone since 2026-12-23 (D-4DCUEZRCVRYPM5K4), so figures from before then, read on powersave, are no baseline for it.

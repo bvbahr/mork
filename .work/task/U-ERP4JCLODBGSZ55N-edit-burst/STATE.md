@@ -8,6 +8,8 @@ created: 2026-12-22
 success_criteria:
   - 'The world scenario measures an edit burst denser than the harness dig''s, apart from the steady figures: the server''s own tool at its cap and eight players building, each checked to have done its share.'
   - The busiest player's rate in that burst is within 500 kbit/s on average over the burst, by both steps of the fix; beside a horde far zombies give way, and only the server's own tool there may reach about 530 (the owner, 2026-12-22).
+awaiting: owner
+awaiting_since: 2026-12-23
 ---
 
 # task/edit-burst
@@ -26,7 +28,9 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-The owner's answers (2026-12-23, sheet build-beside-horde): close zombies stay smooth, so the yield is dropped and its measuring kept; the desk's spread burst beside 256 may reach about 620 kbit/s. On task/edit-yield the yield comes out of the server, and the scenario judges the players' own bursts at 500 and the desk's spread one at 620; then a review of what is left, the merge and the close.
+Hold: The change is stopped for the owner's word on two points, asked in chat on 2026-12-23: the limit of the desk's spread burst (636 kbit/s read against about 620; 650 recommended), and how many of a burst's builds the test players may leave out in a judged run (1 in 15 now; 1 in 60 recommended, as the measuring host leaves out about 1 in 300).
+
+Once answered: the limit in tools/harness/trials.json and D-CBCY4M2MH23FPM7A, the answered share in check_builds, the refill out of the measured span, one look at just that, then a run on the reference machine on performance, the merge and the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -40,6 +44,8 @@ The owner's answers (2026-12-23, sheet build-beside-horde): close zombies stay s
 - rob1, a1ecb7e8 (20261223T100305Z-scenario-world): beside the 256 the busiest player's average is 427 kbit/s in the gathered burst and 430 in the spread one, and with the desk 482 and 585; limit 500, the owner took about 530 for the desk's. Actors take 330 of it, edits 31 to 192, digests 80. No actor lost, oldest word 14 ticks, no refetch, uplink 30 to 32. The run fails world.tick only: hunt128 8.4 ms p99, over on main too (B-IZCKTFB64LTVZQRD). gpc21 before and after the yield: 448 and 423, 462 and 427, 505 and 471, 617 and 599.
 - The review of a1ecb7e8: OPEN 4 (3 medium, 1 low), all mended at 47856c4f, each with its fault seen: a new actor in a slot whose departure ran out waits afresh; repeats are judged by the ticks that had an edit, and a host too slow to tell fails and says so; hunters lost on the last tick are counted. check, analysis and the suite pass (2126, 131 s). Its verification waits for the owner's answer.
 - rob1, scenario-world at 3d886106, 2026-12-23, powersave, others 0.0 % (/scratch/agent2/mork/edit-yield/U-ERP4JCLODBGSZ55N-lead-deploy-3.log): failed two checks, so its desk bursts are no evidence of the 620 kbit/s limit. Beside the desk's edits (21.9 a tick) the players' builds stopped: gathered sent 411 and 258 changed the world of 2400 due, spread sent none. gpc21 did not show it. With players' builds alone (r256.edits.spread) 1762 were sent, 4.11 a tick, 456 kbit/s. Read with the desk but without the players' builds: 492 and 592 kbit/s.
+- deb15, the full world scenario on performance under the lock, at the fix round's cf221464 (/scratch/agent2/mork/edit-yield/U-ERP4JCLODBGSZ55N-full-deb15-final2.log): status 0, no failed check, no missed tick, refetch or lacking hunter. Busiest player, limit in brackets: edits.burst 253 (500), edits.spread 378 (500), r256.edits gathered 470 (500), spread 496 (500), with the desk gathered 515 (530), with the desk spread 636 (620). The desk's spread burst reads more than the 600 and 616 before it because the players now make every build: 2400 sent and about 2392 landed, where 1900 to 1950 were sent and 1100 to 1200 landed. Its edits went from 191 to 209 kbit/s, actors stayed at 335. The harness also reports join_to_playable at 5.26 s of 5 there; the reference machine, where that limit is judged, read 3.05 s the same day. check, analysis and the suite pass (2165, 22 skipped).
+- The fix round's one verification (briefs/edit-yield-verify-result.md on the shelf): the check on lacking hunters and the missed ticks are closed. OPEN 1, medium: a burst passes with 1 build in 15 left out, and the 4.4 kbit/s its comment gives for that leaves out the datagrams that then are not sent at all, so a burst a little over its limit can pass. One low: refilling the holes falls inside the tick figures of the two bursts without a horde, though its comment says it is outside all that is judged.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

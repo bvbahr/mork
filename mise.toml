@@ -49,12 +49,9 @@ CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # makes slow) fail beyond. check's and analysis's hold wherever they run.
 CHECK_BUDGET_SECONDS = "60"
 ANALYSIS_BUDGET_SECONDS = "60"
-# The whole suite's on the powersave governor (D-4DCUEZRCVRYPM5K4), which judges no run: the suite's
-# timed run is taken on performance, whose limit is the next line.
-TEST_BUDGET_SECONDS = "151"
-# The whole suite's on performance, held off CI, judged on the measuring host at each overarching
-# review and milestone measure; empty while the owner has set none.
-TEST_PERFORMANCE_BUDGET_SECONDS = ""
+# The whole suite's on the performance governor (D-4DCUEZRCVRYPM5K4), held off CI, judged on the
+# measuring host at each overarching review and milestone measure; empty for no limit.
+TEST_PERFORMANCE_BUDGET_SECONDS = "158"
 # The most of the machine's CPU, in percent, that other processes may use during such a run for its
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).
 TEST_OTHERS_PERCENT = "7"

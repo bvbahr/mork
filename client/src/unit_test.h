@@ -24,6 +24,8 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The walk's inputs through a placement the server changes, and a rejoin (walk_test.c). */
 void walk_checks(void);
+/* The aim after a turn, and the build a click makes at what it was shown (dig_test.c). */
+void dig_checks(void);
 /* The bind a key that pairs a press with a hold fires, by how long it stays down (press_hold_test.c). */
 void press_hold_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
@@ -45,6 +47,8 @@ void gl_needs_checks(void);
 void budget_checks(void);
 /* The fog and the far plane following the view distance in use (sky_test.c). */
 void sky_checks(void);
+/* The mark on the block aimed at: its place, its side, its look, and when there is none (block_mark_test.c). */
+void block_mark_checks(void);
 /* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */
 void gpu_errors_checks(void);
 /* A rejoin refused, out of time or declined, and what ends a visit's wait for its view, over a made-up core

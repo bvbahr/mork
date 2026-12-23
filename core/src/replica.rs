@@ -44,7 +44,7 @@ pub use check::{
 };
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
-use queue::{EditPool, EditQueue, Queued};
+use queue::{EditPool, EditQueue, LOOSE_EDITS, LooseEdits, POOLED_EDITS, Queued};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use shown::DrawnChecks;
 use shown::{BuildingPhase, NO_SHOWN, ShownState};
@@ -365,6 +365,8 @@ struct Entry {
     /// way is done. After a gap it need not follow that: a whole chunk on its way may bring what
     /// is between.
     queued: EditQueue,
+    /// The edits heard that no run holds and the chunk held has not got.
+    loose: LooseEdits,
     /// The server will not serve this chunk.
     refused: Option<Refusal>,
     /// The entries of the neighbouring chunks, by `light::neighbour`, this one's own at the
@@ -404,6 +406,7 @@ impl Entry {
             needs_full: false,
             asked_full: false,
             queued: EditQueue::EMPTY,
+            loose: LooseEdits::EMPTY,
             refused: None,
             neighbours: [NO_ENTRY; NEIGHBOURS],
             columns: [NO_ENTRY; NEIGHBOUR_COLUMNS],
@@ -431,6 +434,11 @@ impl Entry {
         if state.version == 0 {
             self.generated_hash = state.hash;
         }
+    }
+
+    /// The version of the chunk held; 0 where there is none, as of one never edited.
+    fn held_version(&self) -> u32 {
+        self.resident.map_or(0, |held| held.state.version)
     }
 
     /// The version the chunk will be at once what is under way or waiting to be installed is done.
@@ -728,6 +736,8 @@ pub struct Tables<'a> {
     free_slots: Stack<'a, u32>,
     /// The edits waiting for their chunks, and those in jobs.
     edits: EditPool<'a>,
+    /// The pool of the loose edits (`LooseEdits`).
+    loose_edits: EditPool<'a>,
     /// The `EditRecord`s no job holds.
     free_records: Stack<'a, u32>,
     /// Free shown slots (`regular_slots..total_slots`) for drawing chunks with predicted builds.
@@ -783,7 +793,8 @@ impl<'a> Tables<'a> {
             by_pos: PosTable::in_arena(arena, chunks)?,
             owner: arena.slice(slots, NO_ENTRY)?,
             free_slots: Stack::of(arena, numbers(regular_slots), 0)?,
-            edits: EditPool::lay(arena)?,
+            edits: EditPool::lay(arena, POOLED_EDITS)?,
+            loose_edits: EditPool::lay(arena, LOOSE_EDITS)?,
             free_records: Stack::of(arena, numbers(EDIT_RECORDS as usize), 0)?,
             free_shown_slots: Stack::of(arena, shown_range, 0)?,
             shown_states: arena.slice(shown_capacity, ShownState::VACANT)?,
@@ -1054,8 +1065,9 @@ impl Replica {
             self.api.cancel(Task::Chunk(job.slot));
             self.tables.edits.clear(&mut job.run);
         }
-        let mut queued = entry.queued;
+        let (mut queued, mut loose) = (entry.queued, entry.loose);
         self.tables.edits.clear(&mut queued);
+        self.tables.loose_edits.forget_loose(&mut loose, |_| true);
         if let Some(mesh) = entry.drawing.job {
             self.tables.mesh_owner[mesh as usize] = NO_ENTRY;
             self.api.cancel(Task::Mesh(mesh));
@@ -1440,14 +1452,30 @@ impl Replica {
         self.heard(at).or_else(|| self.api.chunk_voxel(resident.slot, at.index()))
     }
 
-    /// The voxel the newest edit of the voxel at `at` makes it, while that edit waits for the job that
-    /// builds it into the chunk held or is in it; `None` where no edit of the voxel is on its way. Each
-    /// such edit counts that follows what is under way, whether or not it follows the chunk held one
-    /// version at a time, as one behind a repair need not: the server has said the voxel became that,
-    /// and what the versions between did to it is older. That is a word on this voxel alone, where `heard_version` is one on the whole chunk
-    /// and stops at a gap.
+    /// The voxel the newest edit of the voxel at `at` makes it: of the runs (`of_runs`), or a loose
+    /// one (`LooseEdits`) where that is newer; `None` where there is none. What the player aims at; a
+    /// prediction stands on the runs alone (`collision`).
     fn heard(&self, at: VoxelPos) -> Option<Voxel> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
+        let held = entry.resident.map(|held| held.state.version);
+        let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
+        let of_runs = self.of_runs(entry, at);
+        self.tables
+            .loose_edits
+            .loose(entry.loose)
+            .filter(|loose| loose.index == index && held.is_none_or(|held| loose.version > held))
+            .max_by_key(|loose| loose.version)
+            .filter(|loose| of_runs.is_none_or(|run| loose.version > run.version))
+            .or(of_runs)
+            .map(|queued| queued.voxel)
+    }
+
+    /// The newest edit of the voxel at `at` while it waits for the job that builds it into the chunk
+    /// held or is in it. Each such edit counts that follows what is under way, whether or not it
+    /// follows the chunk held one version at a time, as one behind a repair need not: the server has
+    /// said the voxel became that, and what the versions between did to it is older. That is a word
+    /// on this voxel alone, where `heard_version` is one on the whole chunk and stops at a gap.
+    fn of_runs<'a>(&'a self, entry: &Entry, at: VoxelPos) -> Option<&'a Queued> {
         let held = entry.resident.map(|held| held.state.version);
         let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
         let newest = |run| {
@@ -1456,7 +1484,6 @@ impl Replica {
                 .iter(run)
                 .filter(|queued| queued.index == index && held.is_none_or(|held| queued.version > held))
                 .last()
-                .map(|queued| queued.voxel)
         };
         newest(entry.queued).or_else(|| newest(entry.inflight?.run))
     }
@@ -1726,7 +1753,15 @@ impl Replica {
                 if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
                     self.shared.inbox.free(older.buffer);
                 }
-                self.tables.edits.drop_through(&mut entry.queued, state.version);
+                // What the chunk has of the run is read until it is installed.
+                let held = entry.held_version();
+                self.tables.edits.let_go_through(
+                    &mut entry.queued,
+                    state.version,
+                    &mut self.tables.loose_edits,
+                    &mut entry.loose,
+                    held,
+                );
             }
         }
         if overtaken && self.generate(index, state.hash) {
@@ -1756,7 +1791,9 @@ impl Replica {
     /// what the server's state then brings, a whole chunk, may reach it, and it is built on top of
     /// that. A section with a block the palette lacks is not queued, since what waits in the queue
     /// is read as the world, and one the full pool has no room for is dropped with what was queued
-    /// before it: either leaves a gap, which the server's state turns into a refetch.
+    /// before it: either leaves a gap, which the server's state turns into a refetch. A run let go
+    /// for a gap, and what of a section is not queued for being no newer than the head, is kept
+    /// loose.
     fn on_chunk_section(&mut self, section: ChunkSection, edits: &[(u16, Voxel)]) {
         let Some(index) = self.entry_of(section.pos) else { return };
         let known = edits.iter().all(|&(_, voxel)| self.api.table().knows(voxel.block()));
@@ -1768,10 +1805,16 @@ impl Replica {
         let unseen = entry.server.is_none_or(|known| known.version <= section.last);
         let first = section.last - (u32::from(section.count) - 1);
         let head = entry.head();
+        let held_version = entry.held_version();
         if unseen && known && head.is_none_or(|head| section.last > head) {
             // Ahead of the head by more than one: what is between was missed.
             if head.is_some_and(|head| head + 1 < first) {
-                self.tables.edits.clear(&mut entry.queued);
+                self.tables.edits.let_go(
+                    &mut entry.queued,
+                    &mut self.tables.loose_edits,
+                    &mut entry.loose,
+                    held_version,
+                );
             }
             let skipped = head.map_or(0, |head| (head + 1).saturating_sub(first)) as usize;
             let arrived_ns = clock::now_ns();
@@ -1781,8 +1824,11 @@ impl Replica {
             {
                 let check = (version == section.last).then_some(section.check);
                 let queued = Queued { version, index: voxel_index, voxel, check, arrived_ns };
+                // One heard before and kept loose is of the run from here: an edit stands once.
+                self.tables.loose_edits.forget_loose(&mut entry.loose, |loose| loose == version);
                 if !self.tables.edits.push(&mut entry.queued, queued) {
                     self.tables.edits.clear(&mut entry.queued);
+                    self.tables.loose_edits.go_without(&mut entry.loose, held_version, section.last);
                     self.stats.edit_pool_full += (edits.len() - at) as u64;
                     break;
                 }
@@ -1791,7 +1837,32 @@ impl Replica {
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
         }
+        if known {
+            self.keep_unqueued(index, section, edits);
+        } else {
+            self.tables.loose_edits.go_without(&mut entry.loose, held_version, section.last);
+        }
         self.reconcile(index);
+    }
+
+    /// Keeps loose, for the aim to read, those of a section's edits that neither the chunk held has
+    /// nor a run holds: a newer edit took the run past them.
+    fn keep_unqueued(&mut self, index: usize, section: ChunkSection, edits: &[(u16, Voxel)]) {
+        let entry = &mut self.tables.entries[index];
+        let held = entry.held_version();
+        let first = section.last - (u32::from(section.count) - 1);
+        let arrived_ns = clock::now_ns();
+        for (&(voxel_index, voxel), version) in edits.iter().zip(first..=section.last) {
+            if version <= held
+                || entry.queued.holds(version)
+                || entry.inflight.is_some_and(|job| job.run.holds(version))
+                || self.tables.loose_edits.loose(entry.loose).any(|loose| loose.version == version)
+            {
+                continue;
+            }
+            let loose = Queued { version, index: voxel_index, voxel, check: None, arrived_ns };
+            self.tables.loose_edits.keep_loose(&mut entry.loose, held, loose);
+        }
     }
 
     fn on_digest(&mut self, pos: ChunkPos, state: ChunkState) {
@@ -1815,7 +1886,7 @@ impl Replica {
 
     /// Does the next thing a chunk needs to be what the server says, if it is idle. A chunk whose
     /// server state is ahead of its contiguous chain (a missed edit, a full edit pool or a
-    /// mismatched hash) drops the queued edits from before the gap and asks for a whole chunk at
+    /// mismatched hash) lets go of the queued edits from before the gap and asks for a whole chunk at
     /// once, without waiting for an in-flight job. Those heard past the gap stay queued for what it
     /// brings.
     fn reconcile(&mut self, index: usize) {
@@ -1833,9 +1904,15 @@ impl Replica {
                     entry.falls_short_of(server.version)
                 };
                 if gapped {
-                    // Edits from before a gap are no use: the chunk that answers has them already.
+                    // Edits from before a gap are no use to build on: the chunk that answers has them.
                     if entry.queued.last().is_some_and(|last| server.version > last.version) {
-                        self.tables.edits.clear(&mut entry.queued);
+                        let held = entry.held_version();
+                        self.tables.edits.let_go(
+                            &mut entry.queued,
+                            &mut self.tables.loose_edits,
+                            &mut entry.loose,
+                            held,
+                        );
                     }
                     if !entry.asked_full {
                         self.ask_full(index);
@@ -2425,6 +2502,8 @@ impl Replica {
                     self.stats.chunks_resident += 1;
                     self.stats.chunks_taken_in += 1;
                 }
+                let loose = &mut self.tables.entries[index].loose;
+                self.tables.loose_edits.forget_loose(loose, |version| version <= state.version);
                 self.recount(index);
                 let now = clock::now_ns();
                 for queued in self.tables.edits.iter(inflight.run) {
@@ -2436,7 +2515,10 @@ impl Replica {
             outcome => {
                 self.give_back(slot);
                 let entry = &mut self.tables.entries[index];
-                self.tables.edits.clear(&mut entry.queued);
+                let held = entry.held_version();
+                for run in [&mut entry.queued, &mut inflight.run] {
+                    self.tables.edits.let_go(run, &mut self.tables.loose_edits, &mut entry.loose, held);
+                }
                 if outcome != SlotState::Cancelled {
                     entry.needs_full = true;
                     if job.kind == JobKind::Install {
@@ -4010,6 +4092,595 @@ pub(crate) mod tests {
         advance_until(&mut replica, "the chunk and the section after it", |replica| held_at(replica, state));
         assert_eq!((replica.stats().refetches, replica.stats().edits_applied), (1, 3));
 
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A replica holding the chunk at version 1, and the worker.
+    fn holding_one() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        replica.hear_edit(next_edit(&mut blocks, 1, along_x(1)));
+        let state = chunk_at(1, &blocks);
+        advance_until(&mut replica, "the first edit to be held", |replica| held_at(replica, state));
+        (replica, blocks, pool, worker)
+    }
+
+    fn free_nodes(replica: &Replica) -> usize {
+        replica.tables.edits.free.len()
+    }
+
+    fn free_loose(replica: &Replica) -> usize {
+        replica.tables.loose_edits.free.len()
+    }
+
+    /// Takes every node of the loose edits' pool but `left`, to be given back with
+    /// `give_back_loose`.
+    fn drain_loose(replica: &mut Replica, left: usize) -> Vec<u32> {
+        let free = &mut replica.tables.loose_edits.free;
+        std::iter::from_fn(|| (free.len() > left).then(|| free.pop()).flatten()).collect()
+    }
+
+    fn give_back_loose(replica: &mut Replica, nodes: Vec<u32>) {
+        for node in nodes {
+            replica.tables.loose_edits.free.push(node);
+        }
+    }
+
+    /// Versions 2 to 4, 2 and 3 of one voxel and 4 of another, in each order the last is heard first:
+    /// each voxel reads as the newest heard of it, which no run has.
+    #[test]
+    fn an_edit_heard_late_is_read_unless_a_newer_one_of_its_voxel_was_heard() {
+        let (at, beside) = (along_x(2), along_x(3));
+        for late in [[0, 1], [1, 0]] {
+            let (mut replica, mut blocks, pool, worker) = holding_one();
+            let two = next_edit(&mut blocks, 2, at);
+            let three = next_edit(&mut blocks, 3, at);
+            let four = next_edit(&mut blocks, 4, beside);
+            replica.hear_edit(four);
+            for edit in late.map(|which| [two, three][which]) {
+                replica.hear_edit(edit);
+            }
+            assert_eq!((replica.voxel(at), replica.voxel(beside)), (Some(three.voxel), Some(four.voxel)), "{late:?}");
+            assert_eq!((replica.heard_version(ORIGIN), replica.stats().refetches), (Some(1), 1), "no run has them");
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    #[test]
+    fn an_edit_heard_late_takes_room_once_and_none_where_the_chunk_held_has_it() {
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let one = EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 };
+        let two = next_edit(&mut blocks, 2, along_x(2));
+        replica.hear_edit(next_edit(&mut blocks, 3, along_x(3)));
+        replica.hear_edit(two);
+        replica.hear_edit(two);
+        let taken =
+            |replica: &Replica| (queue::POOLED_EDITS - free_nodes(replica), queue::LOOSE_EDITS - free_loose(replica));
+        assert_eq!(taken(&replica), (1, 1), "the run's edit, and the late one once");
+        replica.hear_edit(one);
+        assert_eq!(taken(&replica), (1, 1), "the chunk held has version 1");
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// Sends the whole chunk at `version` and waits for it to be held.
+    fn repair(replica: &mut Replica, version: u32, blocks: &Blocks) {
+        let state = chunk_at(version, blocks);
+        send_chunk(replica, state, blocks);
+        advance_until(replica, "the repair", |replica| held_at(replica, state));
+    }
+
+    /// Repairs to `version`, the newest there is, past all the aim went without: the loose edits'
+    /// pool is whole, as the runs' is, and a late edit is read again.
+    fn assert_open_once_held(replica: &mut Replica, blocks: &mut Blocks, version: u32) {
+        repair(replica, version, blocks);
+        assert_eq!((free_nodes(replica), free_loose(replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
+        let late = next_edit(blocks, version + 1, along_x(6));
+        replica.hear_edit(next_edit(blocks, version + 2, along_x(7)));
+        replica.hear_edit(late);
+        assert_eq!(replica.voxel(along_x(6)), Some(late.voxel));
+    }
+
+    /// A section that loses its newer edit of a voxel keeps no older one, though the loss itself
+    /// frees a node.
+    #[test]
+    fn a_late_section_the_loose_pool_cannot_take_closes_the_chunk() {
+        let (at, beside) = (along_x(2), along_x(3));
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = (replica.voxel(at), replica.voxel(beside));
+        let two = next_edit(&mut blocks, 2, beside);
+        let three = next_edit(&mut blocks, 3, at);
+        let four = next_edit(&mut blocks, 4, at);
+        replica.hear_edit(next_edit(&mut blocks, 5, along_x(4)));
+        let drained = drain_loose(&mut replica, 1);
+        replica.hear_edit(two);
+        assert_eq!(replica.voxel(beside), Some(two.voxel));
+        hear_section(&mut replica, &[three, four]);
+        assert_eq!((replica.voxel(at), replica.voxel(beside)), was);
+        assert_eq!(replica.stats().edit_pool_full, 0, "the runs' pool was not full");
+        give_back_loose(&mut replica, drained);
+        assert_open_once_held(&mut replica, &mut blocks, 5);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A run let go while the chunk is closed is not kept.
+    #[test]
+    fn a_run_let_go_after_a_loss_is_not_kept() {
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = replica.voxel(at);
+        let two = next_edit(&mut blocks, 2, at);
+        let three = next_edit(&mut blocks, 3, at);
+        let drained = exhaust_edit_pool(&mut replica);
+        replica.hear_edit(three);
+        assert_eq!(replica.stats().edit_pool_full, 1);
+        for node in drained {
+            replica.tables.edits.free.push(node);
+        }
+        fail_install(&mut replica, 3, &blocks);
+        replica.hear_edit(two);
+        replica.hear_edit(next_edit(&mut blocks, 4, along_x(4)));
+        assert_eq!(replica.voxel(at), was);
+        assert_open_once_held(&mut replica, &mut blocks, 4);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// An edit lost and heard again while the chunk is closed is not kept either.
+    #[test]
+    fn nothing_is_kept_of_a_closed_chunk() {
+        let (at, beside) = (along_x(2), along_x(3));
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = (replica.voxel(at), replica.voxel(beside));
+        next_edit(&mut blocks, 2, along_x(4));
+        let three = next_edit(&mut blocks, 3, at);
+        let four = next_edit(&mut blocks, 4, beside);
+        replica.hear_edit(next_edit(&mut blocks, 5, along_x(5)));
+        let drained = drain_loose(&mut replica, 0);
+        replica.hear_edit(three);
+        replica.hear_edit(four);
+        give_back_loose(&mut replica, drained);
+        replica.hear_edit(four);
+        replica.hear_edit(three);
+        assert_eq!((replica.voxel(at), replica.voxel(beside)), was);
+        assert_open_once_held(&mut replica, &mut blocks, 5);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// An edit a closed chunk turns away, or one it drops on closing, keeps it closed past the one
+    /// that found no room: no older one is read over it.
+    #[test]
+    fn a_chunk_stays_closed_until_it_holds_the_newest_edit_gone_without() {
+        let at = along_x(2);
+        for heard_before_the_loss in [false, true] {
+            let (mut replica, mut blocks, pool, worker) = holding_one();
+            next_edit(&mut blocks, 2, along_x(3));
+            let three = next_edit(&mut blocks, 3, along_x(4));
+            let at_three = blocks.clone();
+            next_edit(&mut blocks, 4, along_x(5));
+            let was = replica.voxel(at);
+            let five = next_edit(&mut blocks, 5, at);
+            let six = next_edit(&mut blocks, 6, at);
+            replica.hear_edit(next_edit(&mut blocks, 7, along_x(6)));
+            if heard_before_the_loss {
+                replica.hear_edit(six);
+            }
+            let drained = drain_loose(&mut replica, 0);
+            replica.hear_edit(three);
+            give_back_loose(&mut replica, drained);
+            if !heard_before_the_loss {
+                replica.hear_edit(six);
+            }
+            repair(&mut replica, 3, &at_three);
+            replica.hear_edit(five);
+            assert_eq!(replica.voxel(at), was, "{heard_before_the_loss}");
+            assert_open_once_held(&mut replica, &mut blocks, 7);
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    /// A failed job whose queued run is kept and whose own run does not fit after it closes the
+    /// chunk past the queued one, which is dropped with it.
+    #[test]
+    fn a_failed_job_that_loses_its_run_drops_the_queued_one_and_stays_closed_past_it() {
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = replica.voxel(at);
+        let two = next_edit(&mut blocks, 2, along_x(3));
+        let at_two = blocks.clone();
+        let three = next_edit(&mut blocks, 3, at);
+        let four = next_edit(&mut blocks, 4, at);
+        let held = hold_jobs(&mut replica);
+        replica.hear_edit(EditEvent { hash: two.hash ^ 1, ..two });
+        release_jobs(&mut replica, held);
+        hear_section(&mut replica, &[three, four]);
+        let drained = drain_loose(&mut replica, 2);
+        advance_until(&mut replica, "the run to fail", |replica| replica.stats().refetches == 1);
+        give_back_loose(&mut replica, drained);
+        assert_eq!(free_loose(&replica), queue::LOOSE_EDITS);
+        repair(&mut replica, 2, &at_two);
+        replica.hear_edit(three);
+        assert_eq!(replica.voxel(at), was);
+        assert_open_once_held(&mut replica, &mut blocks, 4);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The loose edits of many chunks, let go at gaps, take none of the runs' room.
+    #[test]
+    fn loose_edits_of_many_chunks_leave_the_runs_all_their_room() {
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let edit = next_edit(&mut blocks, 2, along_x(2));
+        let others = (1..=8).map(|x| ChunkPos::new(x, 0, 0));
+        for pos in others.clone() {
+            replica.want(pos).expect("room");
+            // Every second version: each gap lets the run before it go, sixteen of them.
+            for version in (1..=33).step_by(2) {
+                replica.hear_edit(EditEvent { pos, version, ..edit });
+            }
+        }
+        assert_eq!(free_loose(&replica), 0);
+        assert_eq!(free_nodes(&replica), queue::POOLED_EDITS - others.count(), "a run of one each");
+        replica.hear_edit(edit);
+        advance_until(&mut replica, "the run of another chunk", |replica| held_at(replica, chunk_at(2, &blocks)));
+        assert_eq!((replica.voxel(along_x(2)), replica.stats().edit_pool_full), (Some(edit.voxel), 0));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// splitmix64: a seed is an order of events, the same on every run.
+    struct Orders(u64);
+
+    impl Orders {
+        fn below(&mut self, bound: u32) -> u32 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            u32::try_from((z ^ (z >> 31)) % u64::from(bound)).expect("below a u32")
+        }
+    }
+
+    const VERSIONS: u32 = 24;
+
+    /// The server's edits of one chunk, the chunk after each of them, and which were heard.
+    struct Told {
+        edits: Vec<EditEvent>,
+        chunks: Vec<Box<Blocks>>,
+        heard: BTreeSet<u32>,
+    }
+
+    impl Told {
+        /// Checks what the replica keeps of the edits and what the aim reads against all it heard.
+        fn check(&self, replica: &Replica, what: &str) {
+            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+            let resident = entry.resident.expect("held");
+            let held = resident.state.version;
+            let loose: Vec<u32> = replica
+                .tables
+                .loose_edits
+                .loose(entry.loose)
+                .map(|loose| loose.version)
+                .filter(|&v| v > held)
+                .collect();
+            let runs = [Some(entry.queued), entry.inflight.map(|job| job.run)];
+            let in_runs: BTreeSet<u32> = runs
+                .into_iter()
+                .flatten()
+                .flat_map(|run| replica.tables.edits.iter(run).map(|queued| queued.version))
+                .collect();
+            let not_kept =
+                self.heard.iter().copied().filter(|v| *v > held && !in_runs.contains(v) && !loose.contains(v)).max();
+            assert!(
+                loose.iter().all(|&kept| not_kept.is_none_or(|newest| kept > newest)),
+                "{what}: kept loose {loose:?} with {not_kept:?} heard and not kept, held {held}"
+            );
+            for x in 0..4 {
+                let at = along_x(x);
+                let shown = replica.voxel(at);
+                let mains = replica
+                    .of_runs(entry, at)
+                    .map(|queued| queued.voxel)
+                    .or_else(|| replica.api.chunk_voxel(resident.slot, at.index()));
+                if shown != mains {
+                    let newest = self.heard.iter().rev().map(|&v| self.edits[v as usize - 1]);
+                    let newest = newest.into_iter().find(|edit| usize::from(edit.index) == at.index());
+                    assert_eq!(shown, newest.map(|edit| edit.voxel), "{what}: voxel {x}, held {held}");
+                }
+            }
+        }
+    }
+
+    /// Orders of hearing, pools running short, gaps, and installs and jobs that fail or not.
+    #[test]
+    fn no_edit_is_kept_loose_that_is_older_than_one_heard_and_not_kept() {
+        let (mut replica, _, pool, worker) = holding_origin();
+        let (mut with_loose, mut closings) = (0, 0);
+        for seed in 0..40 {
+            let mut orders = Orders(seed);
+            let mut blocks = generated_at_origin();
+            // No server takes what the replica asks for.
+            while replica.shared.try_next_command().is_some() {}
+            replica.unwant(ORIGIN).expect("unwant fits");
+            assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
+            replica.want(ORIGIN).expect("room");
+            let state = chunk_at(0, &blocks);
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: None });
+            advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+            let mut told = Told { edits: Vec::new(), chunks: vec![blocks.clone()], heard: BTreeSet::new() };
+            for version in 1..=VERSIONS {
+                told.edits.push(next_edit(&mut blocks, version, along_x(orders.below(4))));
+                told.chunks.push(blocks.clone());
+            }
+            let (mut jobs, mut runs, mut loose) = (Vec::new(), Vec::new(), Vec::new());
+            for step in 0..80 {
+                let newest = told.heard.last().copied().unwrap_or(0);
+                match orders.below(10) {
+                    // A section heard near the newest: in turn, late, again or past a gap.
+                    0..=4 => {
+                        let first = (newest + orders.below(9)).saturating_sub(5).clamp(1, VERSIONS);
+                        let last = (first + orders.below(3)).min(VERSIONS);
+                        let mut section = told.edits[first as usize - 1..last as usize].to_vec();
+                        if orders.below(12) == 0 {
+                            section.last_mut().expect("an edit").hash ^= 1;
+                        }
+                        told.heard.extend(first..=last);
+                        hear_section(&mut replica, &section);
+                    }
+                    5 => {
+                        give_back_loose(&mut replica, std::mem::take(&mut loose));
+                        let left = orders.below(5) as usize;
+                        loose = drain_loose(&mut replica, left);
+                    }
+                    6 => {
+                        for node in runs.drain(..) {
+                            replica.tables.edits.free.push(node);
+                        }
+                        if orders.below(3) == 0 {
+                            runs = exhaust_edit_pool(&mut replica);
+                        }
+                    }
+                    7 if jobs.is_empty() => jobs = hold_jobs(&mut replica),
+                    7 => release_jobs(&mut replica, std::mem::take(&mut jobs)),
+                    // A whole chunk, one in three of them not coming out as said.
+                    8 => {
+                        let held = replica.chunk(ORIGIN).expect("held").state.version;
+                        let busy = |replica: &Replica| {
+                            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+                            entry.inflight.is_some() || entry.parcel.is_some()
+                        };
+                        if newest > held && !busy(&replica) {
+                            let version = held + 1 + orders.below(newest - held);
+                            let blocks = &told.chunks[version as usize];
+                            let mut state = chunk_at(version, blocks);
+                            state.hash ^= u64::from(orders.below(3) == 0);
+                            send_chunk(&mut replica, state, blocks);
+                        }
+                    }
+                    _ => {
+                        if jobs.is_empty() {
+                            advance_until(&mut replica, "the jobs", |replica| {
+                                let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+                                entry.inflight.is_none() && entry.parcel.is_none()
+                            });
+                        }
+                    }
+                }
+                told.check(&replica, &format!("seed {seed} step {step}"));
+                let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+                let held = replica.chunk(ORIGIN).expect("held").state.version;
+                with_loose += usize::from(replica.tables.loose_edits.loose(entry.loose).next().is_some());
+                closings += usize::from(entry.loose.is_closed(held));
+            }
+            for node in runs {
+                replica.tables.edits.free.push(node);
+            }
+            give_back_loose(&mut replica, loose);
+            release_jobs(&mut replica, jobs);
+        }
+        assert!(with_loose > 100 && closings > 100, "both states are met: {with_loose}, {closings}");
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The run a second gap ends is let go, not forgotten: it is read, over an older edit of its voxel
+    /// heard after it.
+    #[test]
+    fn a_run_let_go_at_a_gap_is_still_read() {
+        let (at, beside) = (along_x(2), along_x(3));
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, at);
+        let three = next_edit(&mut blocks, 3, at);
+        next_edit(&mut blocks, 4, beside);
+        let five = next_edit(&mut blocks, 5, beside);
+        replica.hear_edit(three);
+        replica.hear_edit(five);
+        assert_eq!((replica.voxel(at), replica.voxel(beside)), (Some(three.voxel), Some(five.voxel)));
+        replica.hear_edit(two);
+        assert_eq!(replica.voxel(at), Some(three.voxel), "older than what the gap let go");
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS - 1, queue::LOOSE_EDITS - 2));
+        let state = chunk_at(5, &blocks);
+        send_chunk(&mut replica, state, &blocks);
+        advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn the_room_of_late_edits_is_given_back_when_the_repair_lands() {
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, along_x(2));
+        let three = next_edit(&mut blocks, 3, along_x(3));
+        let repaired = blocks.clone();
+        replica.hear_edit(next_edit(&mut blocks, 4, along_x(4)));
+        replica.hear_edit(two);
+        replica.hear_edit(three);
+        let held = hold_jobs(&mut replica);
+        send_chunk(&mut replica, chunk_at(3, &repaired), &repaired);
+        assert_eq!(replica.voxel(along_x(2)), Some(two.voxel), "read while the repair waits");
+        release_jobs(&mut replica, held);
+        let state = chunk_at(4, &blocks);
+        advance_until(&mut replica, "the repair and the run", |replica| held_at(replica, state));
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A repair that covers the run takes it out of the run at once and installs later: meanwhile what
+    /// was heard is read, late or not, and no older edit over a newer.
+    #[test]
+    fn what_a_repair_covers_is_read_until_it_is_installed() {
+        let (at, beside) = (along_x(2), along_x(3));
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, beside);
+        let three = next_edit(&mut blocks, 3, at);
+        replica.hear_edit(three);
+        replica.hear_edit(two);
+        let held = hold_jobs(&mut replica);
+        let state = chunk_at(3, &blocks);
+        send_chunk(&mut replica, state, &blocks);
+        let shows = |replica: &Replica| (replica.voxel(at), replica.voxel(beside));
+        assert_eq!(shows(&replica), (Some(three.voxel), Some(two.voxel)), "the repair waits");
+        release_jobs(&mut replica, held);
+        advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+        assert_eq!(shows(&replica), (Some(three.voxel), Some(two.voxel)));
+        assert_eq!(free_nodes(&replica), queue::POOLED_EDITS);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// Sends the whole chunk at `version` with a hash it does not come out as, and waits for its
+    /// install to fail.
+    fn fail_install(replica: &mut Replica, version: u32, blocks: &Blocks) {
+        let state = chunk_at(version, blocks);
+        send_chunk(replica, ChunkState { hash: state.hash ^ 1, ..state }, blocks);
+        advance_until(replica, "the install to fail", |replica| {
+            let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+            entry.needs_full && entry.parcel.is_none() && entry.inflight.is_none()
+        });
+    }
+
+    /// An install that failed leaves the server's word unknown, so an older edit of a voxel joins the
+    /// run; what the repair covered is still read over it.
+    #[test]
+    fn an_edit_older_than_what_a_failed_repair_covered_is_not_read_over_it() {
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, at);
+        let three = next_edit(&mut blocks, 3, at);
+        replica.hear_edit(three);
+        fail_install(&mut replica, 3, &blocks);
+        replica.hear_edit(two);
+        assert_eq!(replica.voxel(at), Some(three.voxel));
+        let state = chunk_at(3, &blocks);
+        send_chunk(&mut replica, state, &blocks);
+        advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+        assert_eq!((replica.voxel(at), free_nodes(&replica)), (Some(three.voxel), queue::POOLED_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A digest of the version held, come late, makes the chunk current again with a loose edit still
+    /// kept: the aim reads it, and a prediction does not stand on it. That the chunk is then current
+    /// at the version held, not asked for whole, is main's reconcile, and no claim that the voxel held
+    /// is the right one.
+    #[test]
+    fn a_prediction_never_reads_a_loose_edit() {
+        use super::Collision::Voxel as Block;
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = replica.voxel(at).expect("held");
+        let held = chunk_at(1, &blocks);
+        next_edit(&mut blocks, 2, along_x(3));
+        let three = next_edit(&mut blocks, 3, at);
+        next_edit(&mut blocks, 4, along_x(4));
+        replica.on_event(Event::Digest { pos: ORIGIN, state: chunk_at(4, &blocks) });
+        replica.hear_edit(three);
+        fail_install(&mut replica, 4, &blocks);
+        replica.on_event(Event::Digest { pos: ORIGIN, state: held });
+        assert_eq!((replica.collision(at), replica.voxel(at)), (Block(was), Some(three.voxel)));
+        let state = chunk_at(4, &blocks);
+        send_chunk(&mut replica, state, &blocks);
+        advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+        assert_eq!((replica.collision(at), free_loose(&replica)), (Block(three.voxel), queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// An edit kept loose that a section then brings into the run stands once.
+    #[test]
+    fn a_loose_edit_that_joins_the_run_leaves_the_loose_ones() {
+        let (at, beside) = (along_x(2), along_x(3));
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, at);
+        let three = next_edit(&mut blocks, 3, beside);
+        let held = hold_jobs(&mut replica);
+        replica.on_event(Event::Digest { pos: ORIGIN, state: chunk_at(3, &blocks) });
+        replica.hear_edit(two);
+        assert_eq!(free_loose(&replica), queue::LOOSE_EDITS - 1);
+        hear_section(&mut replica, &[two, three]);
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS - 2, queue::LOOSE_EDITS));
+        release_jobs(&mut replica, held);
+        let state = chunk_at(3, &blocks);
+        advance_until(&mut replica, "the run", |replica| held_at(replica, state));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_chunk_let_go_gives_back_the_room_of_its_late_edits() {
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, along_x(2));
+        replica.hear_edit(next_edit(&mut blocks, 3, along_x(3)));
+        replica.hear_edit(two);
+        replica.unwant(ORIGIN).expect("unwant fits");
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A run whose build comes out wrong is let go: it is still read, and an edit of it sent again is
+    /// not read over what the later ones of the run made of the voxel.
+    #[test]
+    fn a_run_that_failed_to_build_is_still_read() {
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let two = next_edit(&mut blocks, 2, at);
+        let three = next_edit(&mut blocks, 3, at);
+        let held = hold_jobs(&mut replica);
+        replica.hear_edit(two);
+        replica.hear_edit(EditEvent { hash: three.hash ^ 1, ..three });
+        release_jobs(&mut replica, held);
+        advance_until(&mut replica, "the run to fail", |replica| replica.stats().refetches == 1);
+        replica.hear_edit(two);
+        assert_eq!(replica.voxel(at), Some(three.voxel));
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS - 2));
+        let state = chunk_at(3, &blocks);
+        send_chunk(&mut replica, state, &blocks);
+        advance_until(&mut replica, "the repair", |replica| held_at(replica, state));
+        assert_eq!((replica.voxel(at), free_loose(&replica)), (Some(three.voxel), queue::LOOSE_EDITS));
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A section with a block past the palette is not kept, so an older edit heard after it is not
+    /// read either.
+    #[test]
+    fn an_edit_older_than_one_of_a_block_past_the_palette_is_not_read() {
+        let at = along_x(2);
+        let (mut replica, mut blocks, pool, worker) = holding_one();
+        let was = replica.voxel(at);
+        let two = next_edit(&mut blocks, 2, at);
+        let past = MorkBlockId::try_from(replica.api.table().kinds).expect("the palette is small");
+        replica.hear_edit(EditEvent { version: 3, voxel: Voxel::bare(past).expect("it fits"), ..two });
+        replica.hear_edit(two);
+        assert_eq!(replica.voxel(at), was);
+        assert_eq!((free_nodes(&replica), free_loose(&replica)), (queue::POOLED_EDITS, queue::LOOSE_EDITS));
         pool.stop();
         worker.join().expect("the worker ends");
     }

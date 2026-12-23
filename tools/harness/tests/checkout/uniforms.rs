@@ -5,6 +5,7 @@
 
 const TERRAIN: &str = include_str!("../../../../client/src/terrain.c");
 const ACTORS: &str = include_str!("../../../../client/src/actors_render.c");
+const BLOCK_MARK: &str = include_str!("../../../../client/src/block_mark_render.c");
 const SKY: &str = include_str!("../../../../client/src/sky.h");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
 const BEAMS: &str = include_str!("../../../../client/src/beams.h");
@@ -90,7 +91,7 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
 
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, SKY, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
         // Both renderers describe the sky uniforms from the shared header.
@@ -114,6 +115,9 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
         check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
         check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
     }
+    let mark = include_str!("../../../../client/src/block_mark.h");
+    check_block("BlockMarkPlacement", mark, BLOCK_MARK, "SG_RANGE(mark->placement)");
+    check_block("BlockMarkShade", mark, BLOCK_MARK, "SG_RANGE(mark->shade)");
     check_block("BeamUniforms", BEAMS, TERRAIN, "(sg_range){ beamed, sizeof *beamed }");
 }
 
@@ -218,6 +222,7 @@ fn gl_needs_states_the_uniform_components_the_world_shaders_declare() {
     let stages = [
         stage_components(TERRAIN, "const TERRAIN_VS =", "const TERRAIN_FS_HEAD ="),
         stage_components(ACTORS, "const ACTOR_VS =", "const ACTOR_FS_HEAD ="),
+        stage_components(BLOCK_MARK, "const MARK_VS =", "const MARK_FS ="),
     ];
     let vertex = stages.iter().map(|(vertex, _)| *vertex).max();
     let fragment = stages.iter().map(|(_, fragment)| *fragment).max();

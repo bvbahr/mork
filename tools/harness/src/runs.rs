@@ -233,7 +233,6 @@ pub fn measures_command(name: &str) -> Done {
 mod tests {
     use super::*;
     use crate::stamp::tests::work;
-    use crate::verdict::Measurement;
     use crate::verdict::Measures::{Nothing, Yes};
     use crate::wait::{self, Wait};
     use std::collections::BTreeSet;
@@ -347,7 +346,7 @@ mod tests {
     }
 
     /// Taking a run out of the measurements moves its wait, its lock and its verdict together:
-    /// `world` in `TABLE` voids off powersave on the wait without taking the lock and voids on a
+    /// `world` in `TABLE` voids off performance on the wait without taking the lock and voids on a
     /// loaded stamp; the same entry with `measures: false` does not wait, still takes the lock
     /// exclusively when given one, and is not judged (replacing `measure-test.sh`'s `reclassed`
     /// cases).
@@ -357,14 +356,14 @@ mod tests {
         let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
-        let busy = verdict::tests::judged_stamp(&folder, "busy.stamp", "powersave", 28.16);
+        let busy = verdict::tests::judged_stamp(&folder, "busy.stamp", "performance", 28.16);
 
         let world = *find("world").unwrap();
-        let wait =
-            Wait::for_test(world.name, Measurement::Reference, 7.0, 0, Some((&lock, mine.as_raw_fd())), Duration::ZERO);
-        let mut host = wait::tests::made("performance", &[50.0]);
+        let wait = Wait::for_test(world.name, 7.0, 0, Some((&lock, mine.as_raw_fd())), Duration::ZERO);
+        // Quiet, so that the governor alone can void the wait.
+        let mut host = wait::tests::made("powersave", &[0.5]);
         let wait_exit = wait::run_wait_for(world, "", false, &wait, &mut host, &mut Vec::new()).unwrap_err();
-        assert_eq!(wait_exit.status, verdict::VOID, "world in measurements voids on wait off powersave");
+        assert_eq!(wait_exit.status, verdict::VOID, "world in measurements voids on wait off performance");
         assert_eq!(crate::lock::held(&lock), crate::lock::Held::None, "void wait did not take the lock");
 
         let verdict_exit =
@@ -372,7 +371,7 @@ mod tests {
         assert_eq!(verdict_exit.status, verdict::VOID, "world in measurements voids on a loaded stamp");
 
         let reclassed = Run { measures: false, ..world };
-        let mut host = wait::tests::made("performance", &[50.0]);
+        let mut host = wait::tests::made("powersave", &[50.0]);
         wait::run_wait_for(reclassed, "", false, &wait, &mut host, &mut Vec::new())
             .expect("world taken out of measurements does not wait");
         assert_eq!(

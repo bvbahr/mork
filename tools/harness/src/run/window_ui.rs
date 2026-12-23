@@ -12,11 +12,12 @@ use std::time::Duration;
 
 use crate::frames::Sync;
 use crate::layout::{Layout, Variant};
+use crate::picture::{Picture, Rgb};
 use crate::process::{Supervisor, WaitOutcome, read_log};
 use crate::report::{ClientReport, parse_frozen_memory};
 use crate::run::guards::{
-    ClientTiming, SLOWEST_UI_REFRESH_HZ, ServerTiming, client_guard, no_join_client_guard, server_guard, session_slots,
-    ticks_span, visit_attempts, visit_span,
+    ClientTiming, SLOWEST_UI_REFRESH_HZ, ServerTiming, client_guard, no_join_client_guard, read_json, server_guard,
+    session_slots, ticks_span, visit_attempts, visit_span,
 };
 use crate::server::{DataDir, Server, ServerOptions, Sessions};
 use crate::window::{Assets, DisplayTarget, PlayerFolder, WindowClient, WindowOptions};
@@ -29,7 +30,8 @@ const VISIT_TICKS: u64 = 10;
 /// `Guards::derive` so a scenario's clicks and its attempt count cannot disagree.
 const DECLINED_CLICKS: &str = "trust,retry,quit";
 /// The pane's runs see from the player's eyes, looking down at the ground about them, so that their shots show the
-/// world the choices change behind the pane.
+/// world the choices change behind the pane, and the mark on the block in reach. The run short of memory looks down
+/// too, seen from a viewpoint.
 const LOOK_DOWN: &str = "-0.15";
 /// After the devtools' keys, the view settings pane: Tab to the nearer view distance, then to a finer coarse step and
 /// the nearest fog, each pressed with Space, and close it.
@@ -52,8 +54,8 @@ const CHANGED_CLICKS: &str = "quit";
 const UNFORGOTTEN_CLICKS: &str = "known-server,forget,quit";
 const FORGET_CLICKS: &str = "known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape";
 const UNUSABLE_CLICKS: &str = "quit";
-/// The key is pressed in the world, where its shot holds the notice.
-const SHORT_MEMORY_CLICKS: &str = "trust,key:devtools";
+/// The key is pressed in the world, where its shot holds the notice, once the ground the player looks at is drawn.
+const SHORT_MEMORY_CLICKS: &str = "trust,key:devtools@20";
 const REFUSED_STORE_CLICKS: &str = "trust,quit";
 /// Frames the refused join's screens are held up: the server must have ended while the failure is still read.
 const REFUSED_STORE_HOLD_FRAMES: u64 = 300;
@@ -100,8 +102,10 @@ impl Guards {
         let restart_client = client_guard(RESTART_WAITS, svd_client.visit_timeout, restart_stay);
         // The trusted server serves the restart, the short and the refused joins after the trusted one.
         let short_attempts = visit_attempts(SHORT_MEMORY_CLICKS);
-        let short_span = visit_span(short_attempts, svd_client.visit_timeout, trusted_stay);
-        let short_memory_client = client_guard(short_attempts, svd_client.visit_timeout, trusted_stay);
+        let short_stay =
+            trusted_stay.saturating_add(ticks_span(held_frames(SHORT_MEMORY_CLICKS), SLOWEST_UI_REFRESH_HZ));
+        let short_span = visit_span(short_attempts, svd_client.visit_timeout, short_stay);
+        let short_memory_client = client_guard(short_attempts, svd_client.visit_timeout, short_stay);
         let refused_attempts = visit_attempts(REFUSED_STORE_CLICKS);
         let refused_held = ticks_span(REFUSED_STORE_HOLD_FRAMES * 2, SLOWEST_UI_REFRESH_HZ);
         let refused_span = visit_span(refused_attempts, svd_client.visit_timeout, refused_held);
@@ -329,6 +333,71 @@ fn require_shot(path: &Path, description: &str, log: &str) -> Done {
     if fs::metadata(path).is_ok_and(|meta| meta.len() > 0) { Ok(()) } else { Err(fail(description, log)) }
 }
 
+/// The tools' keys on the open panel switched flight and then noclip on and off, each granted.
+fn check_modes(log: &str) -> Result<(), String> {
+    let modes: Vec<&str> = log
+        .lines()
+        .filter(|line| {
+            (line.starts_with("devtools: ") && line.contains(" asks for mode")) || line.starts_with("movement: mode")
+        })
+        .collect();
+    let expected = [
+        "devtools: flight asks for mode fly",
+        "movement: mode fly",
+        "devtools: flight asks for mode walk",
+        "movement: mode walk",
+        "devtools: noclip asks for mode fly_through",
+        "movement: mode fly_through",
+        "devtools: noclip asks for mode walk",
+        "movement: mode walk",
+    ];
+    if modes == expected {
+        return Ok(());
+    }
+    Err(format!(
+        "the tools' keys on the open panel did not switch flight and noclip on and off, each granted: {}",
+        modes.join(";")
+    ))
+}
+
+/// The aimed block's mark as a set's look colours it, opaque in the sets these runs look for it in.
+struct MarkColours {
+    outline: Rgb,
+    side: Rgb,
+}
+
+impl MarkColours {
+    fn read(content: &Path) -> Result<Self, String> {
+        let path = content.join("ui.json");
+        let ui = read_json(&path)?;
+        let colour = |part: &str| {
+            let at = format!("/look/crosshair/block_mark/{part}/colour");
+            let channels = ui.pointer(&at).and_then(|value| serde_json::from_value::<Rgb>(value.clone()).ok());
+            channels.ok_or_else(|| format!("{}: {at} is no colour", path.display()))
+        };
+        Ok(Self { outline: colour("outline")?, side: colour("side")? })
+    }
+
+    /// From the player's eyes, which look at the ground in reach: the side aimed at in the middle of the picture,
+    /// and the outline about it.
+    fn check_marked(&self, eyes: &Picture) -> Result<(), String> {
+        let (middle, outlined) = (eyes.middle(), eyes.count(self.outline));
+        if middle != self.side {
+            return Err(format!("the side aimed at is not marked: the middle is {middle:?}, not {:?}", self.side));
+        }
+        if outlined == 0 {
+            return Err(format!("the block aimed at has no outline of {:?}", self.outline));
+        }
+        Ok(())
+    }
+
+    /// From a viewpoint, whose camera aims at nothing, whatever the player's eyes do.
+    fn check_unmarked(&self, viewpoint: &Picture) -> Result<(), String> {
+        let marked = viewpoint.count(self.outline) + viewpoint.count(self.side);
+        if marked == 0 { Ok(()) } else { Err(format!("a viewpoint shows the player's mark, on {marked} pixels")) }
+    }
+}
+
 fn matches_cache_unusable_line(line: &str, cache_file: &str) -> bool {
     let prefix = format!("the content cache in {cache_file} cannot be written: {cache_file}/content/");
     let Some(rest) = line.strip_prefix(&prefix) else {
@@ -475,7 +544,8 @@ impl Context<'_> {
         let address = server.address().to_owned();
         let shot_path = self.layout.run_dir.join("window-ui-trusted.png");
         let shot_arg = shot_path.to_string_lossy().into_owned();
-        let eyes_arg = self.layout.run_dir.join("window-ui-trusted-eyes.png").to_string_lossy().into_owned();
+        let eyes_path = self.layout.run_dir.join("window-ui-trusted-eyes.png");
+        let eyes_arg = eyes_path.to_string_lossy().into_owned();
         // Software rendering draws the base view distance a few frames a second, so in-world
         // visits use `short-view-distance` (L-BYCWSZLDV5GKW3NJ); `--shot` makes the client quit
         // after the visit (L-YRNJK3TXR3K7JSKU).
@@ -518,32 +588,7 @@ impl Context<'_> {
         if !log.lines().any(|line| line.starts_with("ui: devtools panel opened")) {
             return Err(fail("the devtools key did not open the panel", &log));
         }
-        let modes: Vec<&str> = log
-            .lines()
-            .filter(|line| {
-                (line.starts_with("devtools: ") && line.contains(" asks for mode"))
-                    || line.starts_with("movement: mode")
-            })
-            .collect();
-        let expected_modes = [
-            "devtools: flight asks for mode fly",
-            "movement: mode fly",
-            "devtools: flight asks for mode walk",
-            "movement: mode walk",
-            "devtools: noclip asks for mode fly_through",
-            "movement: mode fly_through",
-            "devtools: noclip asks for mode walk",
-            "movement: mode walk",
-        ];
-        if modes != expected_modes {
-            return Err(fail(
-                format!(
-                    "the tools' keys on the open panel did not switch flight and noclip on and off, each granted: {}",
-                    modes.join(";")
-                ),
-                &log,
-            ));
-        }
+        check_modes(&log).map_err(|why| fail(why, &log))?;
         if !log.lines().any(|line| line.starts_with("ui: devtools panel closed")) {
             return Err(fail("the devtools key did not close the panel", &log));
         }
@@ -551,6 +596,9 @@ impl Context<'_> {
         if !read_log(server.log()).lines().any(|line| line == "devtools grant everyone") {
             return Err(fail("the base server did not say it grants its devtools to everyone", &log));
         }
+        MarkColours::read(&self.view_choices)
+            .and_then(|mark| mark.check_marked(&Picture::read(&eyes_path)?))
+            .map_err(|why| fail(why, &log))?;
         self.check_restart(&address, &trusting_player)?;
         self.check_short_memory(&server)?;
         self.check_refused_store(server)?;
@@ -565,6 +613,10 @@ impl Context<'_> {
             )?;
         }
         writeln!(self.out, "ok: window UI asked to trust, left, was asked again and trusted")?;
+        writeln!(
+            self.out,
+            "ok: window UI marked the block and the side aimed at from the eyes, and from no viewpoint"
+        )?;
         writeln!(
             self.out,
             "ok: window UI's view settings pane chose a nearer view, coarse steps and fog, and kept them"
@@ -629,7 +681,16 @@ impl Context<'_> {
             content: &self.memory_short,
             shots_dir: &shots,
             // `--shot` makes the client quit after the visit.
-            extra_args: &["--ticks", &self.visit_ticks_arg, "--ui-clicks", SHORT_MEMORY_CLICKS, "--shot", &shot_arg],
+            extra_args: &[
+                "--ticks",
+                &self.visit_ticks_arg,
+                "--ui-clicks",
+                SHORT_MEMORY_CLICKS,
+                "--pitch",
+                LOOK_DOWN,
+                "--shot",
+                &shot_arg,
+            ],
             address: server.address(),
             guard: self.guards.short_memory_client,
             expected_status: 0,
@@ -639,7 +700,11 @@ impl Context<'_> {
         if !log.lines().any(|line| line == told) {
             return Err(fail("the client did not join short of its view distance for its memory", &log));
         }
-        require_shot(&shots.join("playing-2-devtools.png"), "no shot of the memory notice", &log)?;
+        let notice = shots.join("playing-2-devtools.png");
+        require_shot(&notice, "no shot of the memory notice", &log)?;
+        MarkColours::read(&self.memory_short)
+            .and_then(|mark| mark.check_unmarked(&Picture::read(&notice)?))
+            .map_err(|why| fail(why, &log))?;
         writeln!(self.out, "ok: window UI joined short of its view distance and shot the notice saying memory")?;
         Ok(())
     }
@@ -1034,11 +1099,11 @@ mod tests {
         assert_eq!(guards.restart_client, Duration::from_millis(75_000 + 500 + 8_000) + GUARD_MARGIN);
         // refused-store: 1 attempt, both its screens held 300 frames at the slowest refresh, 30 Hz.
         assert_eq!(guards.refused_store_client, Duration::from_secs(25 + 20) + GUARD_MARGIN);
-        // memory-notice: 1 attempt, the trusted visit's stay.
-        assert_eq!(guards.short_memory_client, Duration::from_millis(25_000 + 500) + GUARD_MARGIN);
+        // memory-notice: 1 attempt, the trusted visit's stay, and a step held 20 frames at 30 Hz (667 ms).
+        assert_eq!(guards.short_memory_client, Duration::from_millis(25_000 + 500 + 667) + GUARD_MARGIN);
         let restart = Duration::from_millis(75_000 + 500 + 8_000);
         let visits =
-            Duration::from_millis(50_000 + 500) + restart + Duration::from_millis(25_500) + Duration::from_secs(45);
+            Duration::from_millis(50_000 + 500) + restart + Duration::from_millis(26_167) + Duration::from_secs(45);
         assert_eq!(guards.trusted_server, visits + Duration::from_secs(10) + GUARD_MARGIN);
 
         // changed server covers changed (1 attempt) + unforgotten (2 attempts: join + forget) +

@@ -19,7 +19,7 @@ refs:
 A guessed build has to be felt at once: the walk's replay collides with it, the judge reads it, and so does the aim. Yet the replica is the server's word (D-X64KZJS6PXJEYSZI). Guesses also come in chains, such as a place resting on an earlier place, and a chain must unwind when its first link is denied.
 
 ## Decision
-Each sent build keeps an entry in a fixed predictor table beside the replay ring until it is resolved. Replay collision, the judge and aim read one view: the replica with the entries that apply at that step laid over it. A pending entry is judged afresh in every replay at the step that consumes it.
+Each sent build keeps an entry in a fixed predictor table beside the replay ring until it is resolved. Replay collision, the judge and aim lay the same entries, those that apply at that step, over the replica. Of the replica, the aim reads the edits heard (D-A3PKFAYI5N7Q5QMI), while replay collision and the judge read a current chunk with the edits of its runs. A pending entry is judged afresh in every replay at the step that consumes it.
 
 ## Why
 - Writing guesses into the replica and undoing them later would stop the replica being the server's word. Undoing would also need a log of overwritten voxels interleaved with the edits that arrive.

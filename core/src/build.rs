@@ -240,6 +240,9 @@ pub struct Aim {
     /// The voxel the line left to enter it, where a block placed against the face seen would go;
     /// `None` when the line starts inside the block, or, for an actor's aim, where it stands.
     pub before: Option<VoxelPos>,
+    /// The way the side of the block that the line entered by faces, one voxel out of it: the side a
+    /// block would be placed against, room for one or not; `None` when the line starts inside the block.
+    pub side: Option<[i32; 3]>,
     /// The look the line was walked along, which a build aimed by it carries.
     pub look: Look,
 }
@@ -284,11 +287,11 @@ pub fn aim(
                 (ahead * VOXEL_METRES / along.abs(), VOXEL_METRES / along.abs(), if along > 0.0 { 1 } else { -1 });
         }
     }
-    let mut before = None;
+    let (mut before, mut side) = (None, None);
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         if table.solid(block(at)?) {
-            return Some(Aim { hit: at, before, look });
+            return Some(Aim { hit: at, before, side, look });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
         if next[axis] > reach {
@@ -297,6 +300,7 @@ pub fn aim(
         voxel[axis] = voxel[axis].wrapping_add(step[axis]);
         next[axis] += apart[axis];
         before = Some(at);
+        side = Some(std::array::from_fn(|along| if along == axis { -step[axis] } else { 0 }));
     }
 }
 
@@ -582,12 +586,37 @@ mod tests {
         let eye = MorkPosition::of_voxel_centre([0, 3, 0]);
         let z = look([0.0, 0.0, 1.0]);
         let ahead = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 5], [0, 3, 6]])).expect("a block ahead");
-        assert_eq!(ahead, Aim { hit: voxel([0, 3, 5]), before: Some(voxel([0, 3, 4])), look: z });
+        assert_eq!(
+            ahead,
+            Aim { hit: voxel([0, 3, 5]), before: Some(voxel([0, 3, 4])), side: Some([0, 0, -1]), look: z }
+        );
         let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, &table(), world(&[[0, -1, 0]])).expect("the ground");
         assert_eq!((down.hit, down.before), (voxel([0, -1, 0]), Some(voxel([0, 0, 0]))));
         // Along a diagonal the voxel before is the one the line entered through a face from.
         let across = aim(&eye, look([1.0, 0.0, 0.9]), 4.0, &table(), world(&[[2, 3, 2]])).expect("a block across");
         assert_eq!((across.hit, across.before), (voxel([2, 3, 2]), Some(voxel([2, 3, 1]))));
+    }
+
+    #[test]
+    fn a_line_of_sight_names_the_side_it_enters_a_block_by() {
+        let eye = MorkPosition::of_voxel_centre([0, 3, 0]);
+        for side in SIDES {
+            // Slanted, so that the line crosses faces of the other axes on its way.
+            let direction = side.map(|out| if out == 0 { 0.3 } else { -f32::from(i8::try_from(out).expect("a unit")) });
+            let wall = |at: VoxelPos| {
+                let from_eye = [at.x, at.y - 3, at.z];
+                let beyond: i32 = from_eye.iter().zip(side).map(|(from, out)| -from * out).sum();
+                Some(if beyond >= 3 { brick() } else { AIR })
+            };
+            let aimed = aim(&eye, look(direction), 4.0, &table(), wall).expect("the wall");
+            assert_eq!(aimed.side, Some(side));
+            assert_eq!(aimed.before, Some(beside(aimed.hit, side)));
+        }
+        // The ground under the actor's own feet has its side, though no room for a block.
+        let feet = MorkPosition::of_voxel_centre([0, 0, 0]).moved([0.0, -HALF_VOXEL, 0.0]).expect("near");
+        let under = aim_from(&habitus(), &table(), &feet, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
+        let under = under.expect("the ground");
+        assert_eq!((under.before, under.side), (None, Some([0, 1, 0])));
     }
 
     #[test]
@@ -623,6 +652,6 @@ mod tests {
         let unheld = |at: VoxelPos| (at.z < 2).then_some(AIR);
         assert_eq!(aim(&eye, z, 4.0, &table(), unheld), None);
         let inside = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 0]])).expect("the block it is in");
-        assert_eq!(inside, Aim { hit: voxel([0, 3, 0]), before: None, look: z });
+        assert_eq!(inside, Aim { hit: voxel([0, 3, 0]), before: None, side: None, look: z });
     }
 }
