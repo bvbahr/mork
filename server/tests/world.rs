@@ -3307,6 +3307,241 @@ mod frame_boundary {
     }
 }
 
+/// What a sweep of a body's box on faceted ground costs (`mork_core::movement::facets`): a pass is a turn of each of as
+/// many bodies as a horde has hunters, and a turn gathers the body's cells and makes the sweeps of a walk that asks for
+/// a jump and then a step. On both patches of ground, untouched and with marks strewn on them, pass by pass in turn so
+/// that a host's drift falls on all. Each pass is timed on the thread's CPU. One run a process, by name through
+/// `scripts/world.sh`: `--ignored --exact facet_sweep::bench`.
+mod facet_sweep {
+    use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store};
+    use mork_core::movement::facets::{Aabb, Axis, BodyBox, CELL, Cells, Face, Gathered, Limit, METRE, Sweep, VOXEL};
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const BODIES: usize = 256;
+    /// Places of each body, a tenth of a metre apart along its heading: a pass takes the next.
+    const PLACES: usize = 60;
+    const PASSES: usize = 10_000;
+    const SEED: u64 = 0x5eed_0fba_11ad;
+    /// The squared tangent of 50 degrees in 65536ths.
+    const LIMIT: Limit = Limit(93_080);
+    const CHUNK: i32 = 16 * VOXEL;
+
+    const TENTH: i32 = METRE / 10;
+    const SIXTEENTH: i32 = METRE / 16;
+
+    /// The sweeps of one walk, in order: the axis, the way, and whether the box then stays where it got to. A level way
+    /// takes the sign of the body's heading. A turn walks twice from its place: for the jump and for the step. The list
+    /// is read from the code of a trial's walk, not counted in a run.
+    const WALK: [(Axis, i32, bool); 13] = [
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Y, -1, false),
+    ];
+    #[allow(clippy::cast_possible_truncation)] // a handful
+    const SWEEPS: u32 = 2 * WALK.len() as u32;
+
+    /// A body at one of its places, ready to take its turn.
+    #[derive(Clone, Copy)]
+    struct Turn {
+        chunk: ChunkPos,
+        /// From the chunk's low corner, as are the cells gathered.
+        body: Aabb,
+        bounds: Aabb,
+        /// The signs of a level sweep along x and along z.
+        heading: [i32; 2],
+    }
+
+    impl Turn {
+        /// The turn of a box whose feet are at `feet`, in units from the world's origin.
+        fn at(size: BodyBox, feet: [i32; 3], heading: [i32; 2]) -> Self {
+            let [x, y, z] = feet.map(|c| c.div_euclid(CHUNK));
+            let within = feet.map(|c| c.rem_euclid(CHUNK));
+            // The reach of a walking body: 3 cells by 5 by 3 about its feet's.
+            let cell = within.map(|c| c.div_euclid(CELL));
+            let bounds = Aabb {
+                low: [cell[0] - 1, cell[1] - 2, cell[2] - 1].map(|c| c * CELL),
+                high: [cell[0] + 2, cell[1] + 3, cell[2] + 2].map(|c| c * CELL),
+            };
+            Self { chunk: ChunkPos::new(x, y, z), body: size.at(within), bounds, heading }
+        }
+
+        fn gather(&self, ground: &Store, cells: &mut Cells) -> Gathered {
+            cells.gather(ground, self.chunk, &self.bounds).expect("45 cells")
+        }
+
+        /// The turn's sweeps over the gathered cells, each told to `each`.
+        fn sweeps(&self, cells: &Cells, mut each: impl FnMut(Sweep)) {
+            for _ in 0..2 {
+                let mut body = self.body;
+                for (axis, by, stays) in WALK {
+                    let by = match axis {
+                        Axis::X => by * self.heading[0],
+                        Axis::Y => by,
+                        Axis::Z => by * self.heading[1],
+                    };
+                    let sweep = cells.sweep(&body, axis, by);
+                    if stays {
+                        body = body.moved(axis, sweep.moved);
+                    }
+                    each(sweep);
+                }
+            }
+        }
+    }
+
+    /// Where the ground is under `from`: the box let down from there until a sweep meets something.
+    fn let_down(ground: &Store, size: BodyBox, from: [i32; 3], cells: &mut Cells) -> [i32; 3] {
+        let mut feet = from;
+        loop {
+            let chunk = feet.map(|c| c.div_euclid(CHUNK));
+            let body = size.at(feet.map(|c| c.rem_euclid(CHUNK)));
+            let mut bounds = body;
+            bounds.low[1] -= 4 * METRE;
+            let at = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
+            assert_eq!(cells.gather(ground, at, &bounds), Ok(Gathered::Whole), "the patch is held");
+            assert!(!cells.overlaps(&body), "clear at {feet:?}");
+            let sweep = cells.sweep(&body, Axis::Y, -4 * METRE);
+            feet[1] += sweep.moved;
+            if sweep.met.is_some() {
+                assert_ne!(sweep.met, Some(Face::Unread), "the patch has a floor");
+                return feet;
+            }
+        }
+    }
+
+    /// One patch, and every body's turns on it, by body and then by place.
+    struct Ground {
+        name: String,
+        store: Store,
+        turns: Vec<Turn>,
+    }
+
+    impl Ground {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+        fn new(patch: &Patch, strewn: bool, size: BodyBox) -> Self {
+            let store = patch.store(strewn);
+            let mut cells = Cells::new(LIMIT);
+            let mut state = SEED;
+            let mut unit = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 40) as f32 / (1u64 << 24) as f32
+            };
+            let top = (patch.origin[1] + patch.height + 4) * VOXEL;
+            let mut turns = Vec::with_capacity(BODIES * PLACES);
+            for _ in 0..BODIES {
+                // Far enough in that the 6 m of places and the cells about them lie on the patch.
+                let [x, z] = [patch.origin[0], patch.origin[2]]
+                    .map(|c| (c + 20) * VOXEL + (unit() * 24.0 * VOXEL as f32) as i32);
+                let angle = unit() * std::f32::consts::TAU;
+                let step = [angle.cos(), angle.sin()].map(|c| (c * TENTH as f32).round() as i32);
+                let heading = step.map(|c| if c < 0 { -1 } else { 1 });
+                for place in 0..PLACES as i32 {
+                    let from = [x + place * step[0], top, z + place * step[1]];
+                    turns.push(Turn::at(size, let_down(&store, size, from, &mut cells), heading));
+                }
+            }
+            let name = format!("{}{}", patch.name, if strewn { " strewn" } else { "" });
+            Self { name, store, turns }
+        }
+
+        /// The turns of pass `n`.
+        fn pass(&self, n: usize) -> impl Iterator<Item = &Turn> {
+            self.turns.iter().skip(n % PLACES).step_by(PLACES)
+        }
+
+        /// How many of the sweeps of every place met something.
+        fn met(&self) -> u32 {
+            let mut cells = Cells::new(LIMIT);
+            let mut met = 0;
+            for turn in &self.turns {
+                assert_eq!(turn.gather(&self.store, &mut cells), Gathered::Whole, "the patch is held");
+                turn.sweeps(&cells, |sweep| {
+                    assert_ne!(sweep.met, Some(Face::Unread), "a walk stays in its reach");
+                    met += u32::from(sweep.met.is_some());
+                });
+            }
+            met
+        }
+    }
+
+    fn timed(work: impl FnOnce()) -> Duration {
+        let started = thread_cpu::used();
+        work();
+        thread_cpu::since(started).expect("the system tells the thread's CPU")
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+    fn bench() {
+        let kind = &support::shared().actors().kinds["mork.bestiary:zombie_1"];
+        let size = BodyBox::new(kind.habitus.radius, kind.habitus.height);
+        let grounds: Vec<Ground> = [ROUGH, CALM]
+            .iter()
+            .flat_map(|patch| [false, true].map(|strewn| Ground::new(patch, strewn, size)))
+            .collect();
+        let met: Vec<u32> = grounds.iter().map(Ground::met).collect();
+
+        let mut cells = Cells::new(LIMIT);
+        let mut passes = vec![Vec::with_capacity(PASSES); grounds.len()];
+        let mut gathers = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                passes[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.sweeps(&cells, |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+        // Apart, so that no pass of the gathering finds what its sweeps' pass just read.
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                gathers[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        std::hint::black_box(&cells);
+                    }
+                }));
+            }
+        }
+
+        let sweeps = (BODIES * PLACES) as u32 * SWEEPS;
+        for (g, ground) in grounds.iter().enumerate() {
+            passes[g].sort_unstable();
+            gathers[g].sort_unstable();
+            let a_turn = |sorted: &[Duration]| percentile(sorted, 0.99).as_nanos() as f64 / BODIES as f64;
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of {SWEEPS} sweeps; a sweep p99 {:.3} \
+                 us, the gathering in it; the gathering alone p99 {:.3} us a turn; {} of {sweeps} sweeps met something",
+                thread_cpu::CLOCK,
+                ground.name,
+                a_turn(&passes[g]) / f64::from(SWEEPS) / 1000.0,
+                a_turn(&gathers[g]) / 1000.0,
+                met[g],
+            );
+        }
+    }
+}
+
 /// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
 /// actors in the crowd run's shares of standing, walking, attacking and flinching (capi/src/crowd.rs),

@@ -11,7 +11,8 @@
 # `--ignored --exact frame_boundary::bench` the frame's boundary alone, `--ignored --exact
 # actors_pump::bench` the actors' pump alone over the actors trial's crowd, `--ignored --exact
 # actors_pump::counted` the same with the thread's cycles and instructions counted, `--ignored --exact
-# cone_query::bench` the flashlight's sim query alone over a fixed set of points, and `--ignored --exact
+# cone_query::bench` the flashlight's sim query alone over a fixed set of points, `--ignored --exact
+# facet_sweep::bench` the sweeps of a body's box on faceted ground, and `--ignored --exact
 # heap::bench` the client's counting allocator. When it measures, as budget.sh's
 # budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
 # void rule's limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
