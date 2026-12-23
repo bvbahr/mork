@@ -34,18 +34,20 @@ Out:
 - The step is one pure function every actor and prediction's replay share, and a replay on another host has to land where the server's step did: basic f32 arithmetic in a fixed order, no host trigonometry (core/src/movement.rs, D-PEN2IMC2LDAPWBO2, D-276Z5EFVMZJ73CIW).
 - The trial's field and its rules for digging and placing are on task/look-ground (core/src/look_ground), in f64 and not to be merged. Its walk follows the height under one point, so it says nothing of a box.
 - task/look-study's DESIGN.md, "The ground", holds the design and what the trial left open.
-- slice/tiers and slice/bashing work in the same code on main, led by mork-lead-2. This is proved on a branch beside them.
+- slice/tiers and slice/bashing work in the same code on main, led by mork-lead-1. This is proved on a branch beside them.
 - The owner, 2026-12-23: up to 50 degrees, players and zombies alike; a single block is walked up and two are a wall; "let's also measure and see if there are choices we can make to improve performance".
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md and PLAN.md are written and wait for the reviewer. Then PLAN.md's step 1.
+DESIGN.md and PLAN.md went through their one fix round after a review of 12 findings. A verification looks at the fixes only. Then PLAN.md's step 1.
+
+The open risk is the cost: on the loaded build host the prototype was over both limits, so PLAN.md's step 3 may stop the task.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source and results are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
+No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
 
 The cost limits were committed (42f7f013) before the prototype first ran.
 
@@ -56,12 +58,16 @@ The cost limits were committed (42f7f013) before the prototype first ran.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a box meets facets by exact sweeps in whole numbers, one axis at a time, on a grid of 2⁻¹⁴ m, and there is no skin (once PLAN.md's step 1 holds)
-- [ ] decision: a step up on natural ground counts voxels built above or dug below it, not height; changes D-4DJW22T654YXHX4K (once step 4 holds)
-- [ ] decision: a facet past the limit never bears: a wall to who walks, a slide to who falls, and no jump from it (once step 2 holds)
+- [ ] decision: a box meets facets by exact sweeps in whole numbers, one axis at a time, on a grid of 2⁻²⁰ m, and there is no skin (once PLAN.md's step 1 holds)
+- [ ] decision: a step up on natural ground counts naturally filled voxels built above or dug below it, not height, for a kind whose step_height is a voxel or more; changes D-4DJW22T654YXHX4K (once step 4 holds)
+- [ ] decision: a facet past the limit never bears, and no part of a walk rises faster than the limit: a wall to who walks, a slide to who falls, and no jump from it (once step 2 holds)
+- [ ] decision: whether something bears a body is one question of place and ground, with no speed or tick in it, asked for standing, jumping and promotion alike (once step 2 holds)
 - [ ] learning: a linear depth in a cell cut into six tetrahedra along its diagonal is greatest, on a box clipped to one of them, at a point made of the box's own bounds, so the overlap is exact in whole numbers
 - [ ] learning: a body that walks downhill has to be put down after each axis' leg; put down once a tick, it hangs a hair above the ground in the second leg and does not know what it stands on
 - [ ] learning: what a sweep returns names the cell it met, which at a cell's border is not the voxel that was dug; ask a floor's level of the voxels under the feet
+- [ ] learning: the highest ground under a box rises no faster than the steepest facet under it, so where all of it bears the limit's own tangent is always lift enough, and a body that needs more is carried by something steep
+- [ ] learning: a table of walks counts nothing until success is read from what the feet touch; "at the right height" passed bodies that stood beside the block
+- [ ] backlog: prediction's `crowded` goes by a kind's highest speed, which leaves falls out; on facets a fall goes sideways by up to half its speed (slice/faceted-ground)
 - [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
 - [ ] backlog: prediction's table keeps one voxel for each build, and an act on facets marks up to seven, to be laid over all together or not at all (slice/faceted-ground)
 - [ ] backlog: the easing of a step (D-BWD3ZZNLOFHRNKOO) takes a rise above a step for a teleport; the counted step rises up to two voxels (slice/faceted-ground)
