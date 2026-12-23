@@ -27,7 +27,8 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
--
+- Steps 0 to 2 are built and reviewed on task/edit-burst (0c60cb06). It merges after corner-grid: main in again, CI.
+- Then step 3, actors yield to edits: their byte budget falls by what edits need, never under the 790 B reservation (core/src/told/budget.rs), judged with eight builders beside the 256 zombies, then with the desk. Design: drive-calls/2026-12-22-edit-bursts/design.md of the shelf.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

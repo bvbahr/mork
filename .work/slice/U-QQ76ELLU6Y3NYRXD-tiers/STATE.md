@@ -32,7 +32,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
--
+- 4b stops by its rule after the experiment; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). Recommended: after step 8, then the same experiment again.
+- The count (task/tiers-edge) does not merge as it is: its review left 5 open. On after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
+- Next to build: 5b (what regions cost), 7 (the first gates), 8 and 9. U-XPX2QVLH4PW5QHTI, builds that start over, is in work and comes before 7.
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).

@@ -38,7 +38,8 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
--
+- Built and reviewed on task/corner-grid-packed (85b5cdc3); it is merging, CI 51265949921.
+- After the merge: harvest, D-POPK6KKQKG2YHS3Z's reads a light corrected (four words read for nine levels), close; then task/corner-grid-rig and the scratch go.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
