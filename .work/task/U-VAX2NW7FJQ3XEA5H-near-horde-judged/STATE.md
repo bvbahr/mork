@@ -37,12 +37,13 @@ crowd-d256-near, crowd-d256-night-near, and crowd-d256-night-near-lit when task/
 
 
 ## Next
-A coder works on task/near-horde-judged; then the frame runs on the reference machine, its review and merge.
+Merge task/near-horde-judged in its turn (main in, CI, a counted merge). Then the unit stays open for the fresh pin alone: scripts/scenarios-store.sh pin takes a run within every budget, and none is while hunt128 is over its tick (slice/tiers' step 7). U-APMBGPEKM63ABUFX waits for the same run.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 13ab8f28 (4dc360d5, 92fbec42, 13ab8f28), software rendering on gpc21: check, analysis, the suite (126 s) and the harness's tests pass. The client reports, for each frame of the window, how many actors with their feet on the picture it did not submit, and of the beam-lit ones how many; the gates want 0 of both, and a framed run at least the framing's front share past the nearest band (101 by day, 100 by night). Four gated runs pass: near 202 submitted, night-near 201, lit 201, told 128, none left out. With the cull narrowed the lit run submits 174 to 185, over the floor, and fails on 16 to 27 left out. The three near runs are parts of the scenarios with the limits of D-CBCY4M2MH23FPM7A. In review; the reference machine's runs are owed.
 - 9903d97b mends the review's two findings (a drawn range one short left the count at 0; a told count over part of the window passed); the verification says MERGE. check, analysis, the suite and the harness's tests pass. Reference machine, 9903d97b, gates passed in all four with none left out, gpu p99 of 14 ms / the actors' gpu share p99 of 4 / frame p99 of 8: near 8.45 / 2.94 / 4.48 ms; night-near 11.35 / 2.79 / 4.67; lit 11.13 / 3.55 / 5.50; told 128 5.95 / 0.63 / 3.46. Single runs are gated on what they drew and not judged by the budgets: the lit run's dearest actors-pump took 3010 us, where a system's limit is 3000. The full scenarios run judges them.
+- The full scenarios run on the reference machine, 9903d97b (20261223T120829Z-scenarios): the three near parts are judged and within every limit. Worst of the three: gpu p99 11263 us of 14000, frame p99 5439 of 8000, a system's dearest 2561 of 3000, the actors' gpu share 3738 of 4000 (lit). The run as a whole fails on one budget that is not of this change: hunt128.tick.cpu.p99 8703 us of 8000 (B-IZCKTFB64LTVZQRD; no server code is touched here). So the runs pass and the pin, which needs a run within every budget, is owed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
