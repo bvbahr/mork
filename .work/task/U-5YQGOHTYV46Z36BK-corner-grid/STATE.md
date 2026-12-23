@@ -38,13 +38,14 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
-An Opus coder builds PLAN.md on task/corner-grid-packed, off task/lit-draw's head 94c0d4a5 (lit-draw merges first; its squash is then recorded as merged). The speed is measured right after the switch commit, by PLAN.md's rule. Terrain's fine faces read four words a light; actors read at any parity and keep eight, so criterion 1's four is terrain's (the owner is told).
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The fold (2026-12-22, main 1b228539 against 070b8d67, a level 8 glowstick over the building's wall, no straight ray to any point on it): both have one. One voxel in from the rim main gives 2.99, 2.5, 2, 1, 0 at 0, 0.5, 1, 2 and 3 voxels below the edge, the grid 3.98, 3.0, then the same. The grid adds 14 to 22 % of the light on the wall, and a green light shows over moonlight only above about 3.3, so the owner saw the grid's and not main's. In 47 generated scenes 34 % of the faces main lights had no straight ray from the light at five points tested.
 - The need: walkers' terrain p99 on the reference machine was 6.21 to 6.85 ms on main and 4.80 to 4.99 with the grid (2026-12-15 and 16), against 7; frame-players 5.38 on 2026-12-22. No walkers run since the slopes. Another form, levels packed 4 bits each in 2x2x2 blocks, gives main's nine levels from 4 reads (646,866 patches checked, all exact) in about 17,390 bytes a light against 28,276; its speed is not measured.
 - The owner (sheet light-round-corners, 2026-12-22): light-round-corners = accept, faster-light = build, so the packed form is built now, against the recommendation to park it.
+- Built on task/corner-grid-packed (c579fa8d), measured on the reference machine in five pairs, order swapped: walkers' terrain p99 median 7.07 to 5.79 ms (lower in 5 of 5; the rule asks 0.6), frame-players 5.54 to 5.73 (0.3 allowed): a gain by the plan's rule. Whole GPU p99 in walkers 11.84 to 11.07; a light 28,276 to 17,388 B, the session block 1 MB less. The old way and the new drawn in one frame differ in 0 pixels of 631 frames over six scenes, where a control one level off differs in most. The near lit crowd's actors hold 4 ms (3.54); its terrain reads 0.25 ms more. check, analysis and the suite (2021) pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,3 +59,6 @@ An Opus coder builds PLAN.md on task/corner-grid-packed, off task/lit-draw's hea
 - 2026-12-15 initialized
 - 2026-12-15 phase initialize → execute
 - 2026-12-16 owner 2026-12-16 (sheet drive-calls/2026-12-16-corner-grid, corner-grid-look = reject): "in After the light bends around the corner in an unnatural way - it's like it's a sheet of paper folded over the corner (downwards) where no ray from a held light would feasibly reach"
+- [ ] learning: a new run's name is also listed in scripts/bundle-run.sh, or a deploy waits for the lock and only then fails
+- [ ] learning: walkers' actor and terrain p99 move against each other between two modes, on any build: read the two together
+- [ ] backlog: where carried light covers little (frame-players, the near crowd) terrain reads 0.2 ms more than with the older grid, unexplained; actors still take eight reads
