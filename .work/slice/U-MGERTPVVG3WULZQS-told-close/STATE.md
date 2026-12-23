@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-The owner chose 64 m. Built on task/told-close (be991228), in review (briefs/told-close-review.md on the shelf); then main in, CI, counted merge, harvest, close.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,6 +51,7 @@ Players first costs the close pursuers nothing measurable (-0.52 and -0.10 point
 - The packer's guarantees: module tests in `server/src/told/tests.rs`. The last fix of the code review was closed by the lead alone; overarching review 76 read it and found that it keeps the byte limit, the turns and what each setting at 0 gives (review-overarching-2026-12-22f.md on the shelf).
 - The owner (sheet cliffs-and-words, 2026-12-22): near-player = 64, so another player within 64 m is told at the freshest word, where it is 32.
 - The close (task/told-close, be991228): 64 m, the fight, its tap and its test support removed, and the repeated words reported. World scenario on the reference machine, one run each at 64 and 32 m: r256.busiest 414 and 414 kbit/s, hunt128.busiest 341 and 338, repeated words a client tick at r256 1.60 and 1.65; nothing untold, no missed tick, world.tick over its 8 ms in both, as on main. The scenario gathers its players before the hunt, so the runs say that 64 m does no harm there, not what it costs a player 32 to 64 m from another; that is held by the module test alone (bytes, holds, 7 near players among 256 actors).
+- Merged as c640960f (branch CI 51230757060, main CI 51233302608, named suite passed).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,4 +62,4 @@ Players first costs the close pursuers nothing measurable (-0.52 and -0.10 point
 -->
 - [x] process: the fight's replay (`server/tests/world/widen/rule.rs`) models the client before remote-slide (246a9943): it lacks the placing of an actor that missed a turn, so its check against the client can fail on a sound recording (overarching review 77, finding 1). Mend it before any further recording; if none is wanted it goes at the close with the rest
 - [x] process: widen's window and tap (server/tests/world/widen.rs and its rule) are this unit's acceptance; they go when it closes, unless it says otherwise
-- [ ] backlog: nothing measures a client told of players 32 to 64 m from it, so what 64 m costs the zombies' places is unmeasured
+- [x] backlog: nothing measures a client told of players 32 to 64 m from it, so what 64 m costs the zombies' places is unmeasured
