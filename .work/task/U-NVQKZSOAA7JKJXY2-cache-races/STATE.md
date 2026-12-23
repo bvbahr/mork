@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -43,11 +43,12 @@ Two loaded suite runs on the build host failed placing a cache entry with "File 
 
 
 ## Next
-Wait for its turn to merge: main in, CI with windows-run, the merge.
+Merged; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Mended in c3dd565e (task/cache-races). The cause: std's create_dir_all answers File exists when a prune removes the folder between its mkdir and its look at it; seen in a loop of its own and in the unmended binary. The two concurrent tests under a full suite's load, before and after in turns: 2 of 200 against 0 of 200, twice. Both new tests fail without the mend. check, analysis and the suite pass (2175). Not run on Windows yet: CI does that. The review found nothing in the change, and one older race, now in the backlog.
+- Merged as 9e0cdeeb (branch 7c029111, CI 51422708187 green, its Windows run included; main's CI 51425915583).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,4 +57,4 @@ Wait for its turn to merge: main in, CI with windows-run, the merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: create_dir_all is not safe beside a remove_dir: it can answer File exists for a folder that is gone
+- [x] learning: create_dir_all is not safe beside a remove_dir: it can answer File exists for a folder that is gone
