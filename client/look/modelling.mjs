@@ -262,15 +262,15 @@ function band(axis, at, high, deep, sides = 6, shift = []) {
   });
 }
 
-/** What `build` lays down round the origin, on the bone `to`: turned by degrees and moved to `by`. So a thing made
-    once is put in a hand, on a back or on a wall. */
-function carry(build, to, by = [0, 0, 0], turn = [0, 0, 0]) {
+/** What `build` lays down round the origin, on the bone `to`: made `size` times as large, turned by degrees and moved
+    to `by`. So a thing made once is put in a hand, on a back or on a wall. */
+function carry(build, to, by = [0, 0, 0], turn = [0, 0, 0], size = 1) {
   const held = facets;
   facets = [];
   build();
   const own = facets;
   facets = held;
-  for (const f of own) facets.push({ ...f, points: moved(f.points, by, turn), n: moved([f.n], [0, 0, 0], turn)[0], bone: to });
+  for (const f of own) facets.push({ ...f, points: moved(size === 1 ? f.points : f.points.map((p) => scale(p, size)), by, turn), n: moved([f.n], [0, 0, 0], turn)[0], bone: to });
 }
 
 /** Ends a model: leaves out the faces that lie inside its other parts in all of `stances`, darkens each by
