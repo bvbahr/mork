@@ -42,6 +42,7 @@ A coder works on task/slow-join; then its review and merge.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 76f1b8bd: once joined, a client opened to play is limited by the time without a chunk more held, not by the whole wait; scripted runs keep theirs (visit_test.c: play_loads_while_chunks_arrive, play_gives_up_on_a_silent_server, a_scripted_wait_is_bounded, each seen to fail with its fault). check, analysis and the suite pass (2121, 22 skipped, 188 s on a busy host). Not run again: the slow join of 2026-12-21.
+- Review of 76f1b8bd: OPEN 2, both hold. High: chunks_resident is net, so chunks let go and come in one pump hide an arrival. Medium: the tests' go_by wraps on a host just booted, and leaves real-time margins. One fix round is under way, then one verification.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
