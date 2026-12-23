@@ -13,14 +13,14 @@ success_criteria:
 # task/late-edit
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The player aims at the blocks that are there, also when an edit arrives after a newer one of its chunk.
 
 ## Scope
-In: TODO
-Out: TODO
+In: what the aim and the build preview read of the edits heard
+Out: what a prediction stands on; when a chunk is asked for whole, which main decides wrongly after a late digest and has done before this change (its own backlog item)
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Re-scoped 2026-12-23, after the fix round's verification left three findings open (briefs/late-edit-verify-result.md on the shelf). Edits kept for the aim alone shared the pool that runs are built from, so held long enough they could take a run's room. They get a pool of their own instead: then what is built and asked for is unchanged by construction, and a full pool of theirs costs only what main does today. The finding on the late digest is main's own fault and leaves this task.
 
 ### Origin
 Promoted from backlog: B-K3I63VRVCAQTYAHU The aim ignores an edit that arrives after a newer one of its chunk
@@ -38,7 +38,7 @@ Lose version 1 of a chunk, hear 3, then hear 2, which broke the block the player
 
 
 ## Next
-A coder works on task/late-edit, from main; then its review and merge. At the close D-A3PKFAYI5N7Q5QMI's last sentence, the one edit left out, goes.
+On task/late-edit: a pool of their own for the edits only the aim reads, and an edit heard again after it was lost is read. Then one review of the re-scoped change, and the merge. At the close D-A3PKFAYI5N7Q5QMI's last sentence is replaced and D-LDJ3B6AJMREL5QJO's words on one view are amended.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
