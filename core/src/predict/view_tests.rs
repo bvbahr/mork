@@ -264,12 +264,12 @@ fn broken_behind_a_held_repair() -> (Told, usize, usize, Voxel) {
 }
 
 #[test]
-fn a_broken_place_stays_broken_when_a_later_gap_drops_the_break_from_the_queue() {
-    let (mut told, at, beside, was) = broken_behind_a_held_repair();
+fn a_broken_place_stays_broken_when_a_later_gap_takes_the_break_from_the_queue() {
+    let (mut told, at, beside, _) = broken_behind_a_held_repair();
     told.missed(beside, worked(1));
     told.missed(beside, worked(2));
     told.digest();
-    assert_eq!(told.aim(at), Some(was), "the place is not shown again");
+    assert_eq!(told.aim(at), Some(worked(AIR)), "the break is still read");
     told.end();
 }
 
@@ -288,9 +288,9 @@ fn a_broken_place_stays_broken_when_the_queue_overflows() {
 
 #[test]
 fn a_broken_place_stays_broken_when_a_newer_chunk_covers_the_break() {
-    let (mut told, at, _, was) = broken_behind_a_held_repair();
+    let (mut told, at, ..) = broken_behind_a_held_repair();
     told.repair();
-    assert_eq!(told.aim(at), Some(was), "the place is not shown again");
+    assert_eq!(told.aim(at), Some(worked(AIR)), "the break is read until the chunk that has it is installed");
     let told = told.settle();
     assert_eq!(told.aim(at), Some(worked(AIR)));
     told.end();

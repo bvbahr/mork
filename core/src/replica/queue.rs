@@ -1,5 +1,7 @@
-//! The edits heard of and not yet built into their chunks: each chunk's in order, linked through one
-//! pool that the whole replica shares, so a burst on a few chunks takes the room the quiet ones leave.
+//! The edits heard of and not yet built into their chunks, linked through pools that the whole
+//! replica shares, so a burst on a few chunks takes the room the quiet ones leave: each chunk's run,
+//! in order, which is built, and in a pool apart those no run holds, which are only read, so that
+//! they never take a run's room.
 
 use crate::actors::arena::{Arena, Full};
 use crate::stack::Stack;
@@ -11,6 +13,12 @@ use super::Word;
 /// heaviest building the rules allow (`MAX_RUN_EDITS`). An edit that finds the pool full costs its
 /// chunk a fetch of the whole of it.
 pub(super) const POOLED_EDITS: usize = 512;
+
+/// The loose edits (`LooseEdits`) that may be kept across the whole replica, which bounds what the
+/// aim reads beyond the runs: four ticks of the heaviest building (`MAX_RUN_EDITS`), as they wait
+/// only for the chunk asked for over their gap. A chunk whose edit finds no room keeps none until
+/// it is held anew (`LooseEdits::lost_through`).
+pub(super) const LOOSE_EDITS: usize = 128;
 
 const NO_NODE: u32 = u32::MAX;
 
@@ -62,6 +70,11 @@ impl EditQueue {
         (self.len > 0).then_some(self.last)
     }
 
+    /// Whether the edit that makes its chunk `version` is of the run.
+    pub fn holds(&self, version: u32) -> bool {
+        self.len > 0 && (self.first..=self.last.version).contains(&version)
+    }
+
     /// The version a chunk at `base` is at once the run is built into it; `None` where edits between
     /// the two are missing.
     pub fn reach_from(&self, base: u32) -> Option<u32> {
@@ -72,16 +85,39 @@ impl EditQueue {
     }
 }
 
+/// A chunk's edits heard that no run holds and the chunk held has not got, in no order and with gaps
+/// among them: those heard after a newer one had taken the run past them, and those of a run let go
+/// before it was built in. No job builds them; until a chunk that has them is held they are what the
+/// player aims at. Its nodes are those of a pool of `LOOSE_EDITS`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LooseEdits {
+    head: u32,
+    /// No edit is kept here that is older than one of the chunk heard and not kept: this is at or
+    /// past every one not kept that the chunk held has not got, and while the chunk held is behind it
+    /// the list is closed, keeping nothing.
+    lost_through: u32,
+}
+
+impl LooseEdits {
+    pub(super) const EMPTY: Self = Self { head: NO_NODE, lost_through: 0 };
+
+    /// Whether nothing is kept of the chunk held at `held`.
+    #[cfg(test)]
+    pub(super) fn is_closed(self, held: u32) -> bool {
+        held < self.lost_through
+    }
+}
+
 pub(super) struct EditPool<'a> {
     nodes: &'a mut [Node],
     pub(super) free: Stack<'a, u32>,
 }
 
 impl<'a> EditPool<'a> {
-    pub fn lay(arena: &Arena<'a>) -> Result<Self, Full> {
-        let numbers = (0..u32::try_from(POOLED_EDITS).expect("the pool is small")).rev();
+    pub fn lay(arena: &Arena<'a>, size: usize) -> Result<Self, Full> {
+        let numbers = (0..u32::try_from(size).expect("the pool is small")).rev();
         Ok(Self {
-            nodes: arena.slice(POOLED_EDITS, Node { queued: None, next: NO_NODE })?,
+            nodes: arena.slice(size, Node { queued: None, next: NO_NODE })?,
             free: Stack::of(arena, numbers, 0)?,
         })
     }
@@ -100,6 +136,81 @@ impl<'a> EditPool<'a> {
         queue.len += 1;
         queue.last = Word { version: queued.version, check: queued.check.unwrap_or_default() };
         true
+    }
+
+    /// Keeps `queued` among `loose`, those of a chunk held at `held`; goes without it where they
+    /// are closed or the pool is full.
+    pub fn keep_loose(&mut self, loose: &mut LooseEdits, held: u32, queued: Queued) {
+        if held >= loose.lost_through
+            && let Some(node) = self.free.pop()
+        {
+            self.nodes[node as usize] = Node { queued: Some(queued), next: loose.head };
+            loose.head = node;
+        } else {
+            self.go_without(loose, held, queued.version);
+        }
+    }
+
+    /// Takes note that an edit of `version` is not kept. Where the chunk held at `held` has not got
+    /// it, `loose` closes and drops what it has, which the newer of those holds it closed for.
+    pub fn go_without(&mut self, loose: &mut LooseEdits, held: u32, version: u32) {
+        loose.lost_through = loose.lost_through.max(version);
+        if held < loose.lost_through {
+            let through = loose.lost_through;
+            loose.lost_through = self.loose(*loose).fold(through, |newest, queued| newest.max(queued.version));
+            self.forget_loose(loose, |_| true);
+        }
+    }
+
+    pub fn loose(&self, loose: LooseEdits) -> impl Iterator<Item = &Queued> {
+        let mut at = loose.head;
+        std::iter::from_fn(move || {
+            let node = self.nodes.get(at as usize)?;
+            at = node.next;
+            node.queued.as_ref()
+        })
+    }
+
+    /// Lets go of `run` unbuilt, giving back its nodes. Its edits are kept among `loose`, a list of
+    /// the pool `spare` of a chunk held at `held`, as any edit is (`keep_loose`): a run that does
+    /// not all fit closes the list, which then has none of it.
+    pub fn let_go(&mut self, run: &mut EditQueue, spare: &mut Self, loose: &mut LooseEdits, held: u32) {
+        for &queued in self.iter(*run) {
+            spare.keep_loose(loose, held, queued);
+        }
+        self.clear(run);
+    }
+
+    /// Lets go, as `let_go` does, of the edits of `run` that a chunk at `version` has.
+    pub fn let_go_through(
+        &mut self,
+        run: &mut EditQueue,
+        version: u32,
+        spare: &mut Self,
+        loose: &mut LooseEdits,
+        held: u32,
+    ) {
+        if let Some(first) = run.first_version().filter(|&first| first <= version) {
+            let mut had = self.split(run, (version - first) as usize + 1);
+            self.let_go(&mut had, spare, loose, held);
+        }
+    }
+
+    /// Gives back the nodes of those of `loose` whose version `gone` picks.
+    pub fn forget_loose(&mut self, loose: &mut LooseEdits, gone: impl Fn(u32) -> bool) {
+        let (mut at, mut kept) = (loose.head, NO_NODE);
+        while at != NO_NODE {
+            let Node { queued, next } = self.nodes[at as usize];
+            if gone(queued.expect("a list's nodes hold edits").version) {
+                self.nodes[at as usize].queued = None;
+                self.free.push(at);
+            } else {
+                self.nodes[at as usize].next = kept;
+                kept = at;
+            }
+            at = next;
+        }
+        loose.head = kept;
     }
 
     /// The edits of `queue`, the oldest first.
@@ -176,7 +287,7 @@ mod tests {
     fn runs_share_one_pool_and_give_their_nodes_back() {
         let mut block = OwnedBlock::new(128 * POOLED_EDITS);
         let arena = block.arena();
-        let mut pool = EditPool::lay(&arena).expect("the memory is large enough");
+        let mut pool = EditPool::lay(&arena, POOLED_EDITS).expect("the memory is large enough");
         let (mut one, mut other) = (EditQueue::EMPTY, EditQueue::EMPTY);
         for version in 1..=5 {
             assert!(pool.push(&mut one, queued(version)));
