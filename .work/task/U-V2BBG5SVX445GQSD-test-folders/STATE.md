@@ -14,14 +14,15 @@ success_criteria:
 # task/test-folders
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The harness's tests clean up after themselves, so that runs neither fill the shared temp folder nor fail on another
+user's leftovers. It unblocks slice/tiers, whose suite run failed that way.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the temp folders of the tests in tools/harness and tools/assets.
+Out: the server's and core's tests, the harness's run folders outside tests, and the folders already left behind.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The code is on branch task/test-folders, from main.
 
 ### Origin
 Promoted from backlog: B-WGFKGU6Z4G2T442Q The harness's tests leave their folders in /tmp
@@ -43,8 +44,7 @@ suite run on task/tiers-gates that way (PermissionDenied at machine.rs:327).
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+A coder writes it on task/test-folders; then a review, and the merge in turn.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
