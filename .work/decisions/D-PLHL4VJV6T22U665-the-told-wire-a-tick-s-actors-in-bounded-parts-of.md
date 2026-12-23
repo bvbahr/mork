@@ -35,7 +35,7 @@ One datagram a tick could tell a client of 31 actors, every consumer took it as 
 - A per-tick invariant, not an average, because departures arrive when actors leave, not when bytes are free; an average admits ticks over budget, and a late refresh would break the trace that E_t is derived from.
 - Repeats are optional because the once-in-an-interval word is what expiry and completeness are derived from. A repeat replaces none of those words, so losing or omitting one breaks no guarantee. It opens no part because each part more makes the told set read incomplete more often on a lossy link.
 - Repeats and the players' rank are there because the actors told seldom were the ones misplaced on a slow link (D-RCY6ZJRXVPRCO5TQ). In the same fight, 50 ms and 2 % loss each way with 24 hunters a player, they took the misplaced close pursuers from 15.1 % to 2.4, and the other player from 69.7 % to 22.9.
-- Players rank first within 32 m only, since each takes a place told every tick from the farthest of the zombies that have one.
+- Players rank first within 64 m only (the owner, 2026-12-22; 32 m in that fight), since each takes a place told every tick from the farthest of the zombies that have one.
  a false "complete" lets a predicted placement through beside an actor the client was never told of; a missed word, a dropped one, overload or a skipped period must each read as incomplete.
 
 ## Consequences

@@ -4,7 +4,7 @@ read_if:
   - you compare where a client shows an actor with where the server has it
   - you change the order in which the sim steps players and mobs
 refs:
-  - server/tests/world/widen.rs
+  - server/src/sim.rs#Sim
 ---
 
 # L-AWEXNPOWDOQKLOSA A player's act meets the zombies as the last tick before its own left them

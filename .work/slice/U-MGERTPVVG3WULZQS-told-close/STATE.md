@@ -35,7 +35,7 @@ Out:
 
 
 ## Next
-Merged at 9c8fa4d8 with 32 m as the near for players. The owner is asked whether 32 m is right (near-player, drive-calls/2026-12-22-cliffs-and-words of the shelf). On their answer: set it if it differs (and if that wants another fight, mend its replay first, see Harvest), harvest, take out the fight and its tap, close.
+The owner chose 64 m. Built on task/told-close (be991228), in review (briefs/told-close-review.md on the shelf); then main in, CI, counted merge, harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,6 +50,7 @@ Players first costs the close pursuers nothing measurable (-0.52 and -0.10 point
 - World scenario on the reference machine at 79583cd1, with the change and with both halves off, one run each (stored 20261222T163657Z and the next): r256.busiest 415 against 380 kbit/s, limit 500; hunt128.busiest 342 against 308. world.tick is over its 8 ms in both, run.tick.cpu.p99 14.8 against 15.2 ms, hunt128 12.7 against 14.1, r128.concentrated 12.4 against 11.6, so the breach is main's own and the change adds none that one run each can show. Every other budget holds. Missed ticks 0.
 - The packer's guarantees: module tests in `server/src/told/tests.rs`. The last fix of the code review was closed by the lead alone; overarching review 76 read it and found that it keeps the byte limit, the turns and what each setting at 0 gives (review-overarching-2026-12-22f.md on the shelf).
 - The owner (sheet cliffs-and-words, 2026-12-22): near-player = 64, so another player within 64 m is told at the freshest word, where it is 32.
+- The close (task/told-close, be991228): 64 m, the fight, its tap and its test support removed, and the repeated words reported. World scenario on the reference machine, one run each at 64 and 32 m: r256.busiest 414 and 414 kbit/s, hunt128.busiest 341 and 338, repeated words a client tick at r256 1.60 and 1.65; nothing untold, no missed tick, world.tick over its 8 ms in both, as on main. The scenario gathers its players before the hunt, so the runs say that 64 m does no harm there, not what it costs a player 32 to 64 m from another; that is held by the module test alone (bytes, holds, 7 near players among 256 actors).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,5 +59,6 @@ Players first costs the close pursuers nothing measurable (-0.52 and -0.10 point
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] process: the fight's replay (`server/tests/world/widen/rule.rs`) models the client before remote-slide (246a9943): it lacks the placing of an actor that missed a turn, so its check against the client can fail on a sound recording (overarching review 77, finding 1). Mend it before any further recording; if none is wanted it goes at the close with the rest
-- [ ] process: widen's window and tap (server/tests/world/widen.rs and its rule) are this unit's acceptance; they go when it closes, unless it says otherwise
+- [x] process: the fight's replay (`server/tests/world/widen/rule.rs`) models the client before remote-slide (246a9943): it lacks the placing of an actor that missed a turn, so its check against the client can fail on a sound recording (overarching review 77, finding 1). Mend it before any further recording; if none is wanted it goes at the close with the rest
+- [x] process: widen's window and tap (server/tests/world/widen.rs and its rule) are this unit's acceptance; they go when it closes, unless it says otherwise
+- [ ] backlog: nothing measures a client told of players 32 to 64 m from it, so what 64 m costs the zombies' places is unmeasured
