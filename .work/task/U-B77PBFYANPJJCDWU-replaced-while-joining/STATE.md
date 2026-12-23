@@ -37,12 +37,15 @@ TODO
 
 
 ## Next
-A coder works on task/replaced-while-joining; then its review, and the merge after slow-join.
+Reviewed: MERGE, no findings (89b057a9). It merges after slow-join (ancestry-in with its squash).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 622d4210 and 89b057a9: the visit reads a replacement in one place, at every stage and before its time limit, and a replaced visit offers no retry; a server's close ends a join at once. client/src/visit_test.c covers a first view after the welcome that is already Replaced and asserts the replaced screen with no Retry; eight faults put in were each seen to fail a test. check, analysis and the suite pass on 89b057a9. In review.
 
 ## Harvest
+- [ ] learning: the core can apply several connection events before one step of the visit, so how a connection ended is read whatever the stage, and not only by the stage that expects it
+- [ ] backlog: a replacement that arrives after a join has timed out leaves the failure screen's Retry, which then shows the replaced screen without connecting
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
