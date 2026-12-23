@@ -24,7 +24,7 @@ The client shows its own break or place at once, before the server rules on it. 
 The client predicts a build with the server's own judge, from the told pose of the replay state that consumes it, and a reach or sight denial from a pose that differs is a walk misprediction that rolls back, never a server tolerance. Where the client cannot see enough to guess (a stale bystander near the placed voxel, a frame that may omit an actor, an unreadable voxel), the build goes unpredicted, never predicted denied.
 
 ## Why
-- Judging with the deciding code from the deciding pose leaves only one way for client and server to disagree: the pose itself. The walk's rebase already corrects the pose.
+- Judging with the deciding code from the deciding pose leaves two ways for client and server to disagree: the pose, which the walk's rebase already corrects, and the world they judge by, where another player's edit came between (two who place in one voxel both predict it, and one is told `Taken`).
 - Judging from the raw, unquantised shown pose (predict-walk's first cut) mispredicts at the edge of reach, because the server never judges from that pose.
 - Aiming again at send time would change what the player clicked when the stamp skips a tick.
 - A client-claimed pose, or slack on reach, would add a second rule beside D-6YBFH3WEBI7SLHEA and a way to cheat. The client could then no longer predict with the code that decides.
