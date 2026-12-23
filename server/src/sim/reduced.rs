@@ -2,18 +2,24 @@
 //! is not ready falls by the shared step, with no input, over the world's own ground, held by the sim or not, and
 //! is this tier's until it lands. One that stands goes on standing.
 //!
+//! The full tier takes a mob back only once its place has passed a check against held ground: once its box is
+//! ready, its body is to overlap nothing solid and something is to bear it. So is every mob that is new to the sim
+//! or has landed. One that nothing bears falls; one with a block in its body stands, and is asked again.
+//!
+//! Falls and checks go through one round over the ids, under one allowance.
+//!
 //! The tier reads ground a voxel at a time, and its one bound is how many different voxels it reads, so that what it
 //! does in a tick follows from the state alone. A voxel is the same from a held chunk, from an edited one and from
 //! the generator, so where it was read from decides nothing.
 //!
 //! `TICK_READS` bounds what a tick reads of ground the tier cannot count on to be held. It does not bound a fall
-//! that reads past it and so waits for held ground: that one reads what a full step would, however much that is, of
-//! held chunks alone, and is the only mob served in its tick.
+//! or a check that reads past it: that one reads what it needs, however much that is, of held chunks alone, and is
+//! the only mob served in its tick.
 
 use std::cell::RefCell;
 
-use mork_core::content::MAX_BODY_METRES;
-use mork_core::movement::{Ladders, MoveInput, Solids, step};
+use mork_core::content::{MAX_BODY_METRES, MorkHabitus};
+use mork_core::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, Solids, overlaps_solid, rests_on, step};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::Facing;
 use mork_core::world::block::MorkBlockTable;
@@ -25,17 +31,22 @@ use mork_core::world::worldgen::PointReader;
 use super::Sim;
 use crate::actors::{Actor, ActorHandle};
 use crate::block::Shared;
-use crate::mobs::Fall;
+use crate::mobs::{Allowance, Tier};
 use crate::residency::Residency;
 
 #[cfg(test)]
+mod checks;
+#[cfg(test)]
 mod tests;
 
-/// The most voxels the tier reads in a tick, but for a tick that serves a fall over held ground, which no count
+/// The most voxels the tier reads in a tick, but for a tick that serves a mob over held ground, which no count
 /// bounds.
 pub(crate) const TICK_READS: u32 = 500;
-/// The most one mob's fall of one tick reads, and what must be left of the tick's for a mob to be served.
+/// The most one mob's turn reads, a tick of its fall or a check, and what must be left of the tick's for a mob to
+/// be served.
 pub(crate) const SERVE_READS: u32 = 128;
+/// The ticks the sim runs from a check a mob failed to the next.
+pub(crate) const ASK_AGAIN_TICKS: u64 = 15;
 
 /// The voxels a turn remembers having read are told apart by their place in a span of this many voxels, across and
 /// up; two that share a place are read again, and counted again. A span is wider than the widest box lies on, so
@@ -175,72 +186,181 @@ impl Ladders for Ground<'_> {
     }
 }
 
+/// What the round's mobs did in a tick.
+#[derive(Default)]
+struct Served {
+    reads: u32,
+    held_reads: u32,
+    falls: u64,
+    fall_waits: u64,
+    moved: u64,
+    held_back: u64,
+    longest_wait: u64,
+}
+
 impl Sim {
-    /// Steps the falling mobs, in one round over the ids that goes on where the reads last ran out: a mob is served
-    /// while the tick has its allowance left, and one that is not stays where it is, its speed kept. A fall that
-    /// reads past `SERVE_READS` is not taken, and is tried again as the only one served in a tick, with the whole of
-    /// `TICK_READS`; one past that waits until the ground it reads is held, and takes a tick over that, alone too,
-    /// before it is tried within the allowance again.
-    pub(super) fn fall_mobs(&mut self, shared: &Shared) {
+    /// Serves the mobs of the reduced tier that are due, falls and checks alike, in one round over the ids that goes
+    /// on where the reads last ran out: a mob is served while the tick has its allowance left, and one that is not
+    /// stays as it is, a faller where it is with its speed kept. One that reads past `SERVE_READS` is not taken, and
+    /// is tried again as the only one served in a tick, with the whole of `TICK_READS`; one past that waits until the
+    /// ground it reads is held, and takes a tick over that, alone too.
+    pub(super) fn serve_reduced(&mut self, shared: &Shared) {
         let capacity = self.actors.capacity();
         let from = usize::from(self.reduced.next);
-        let (mut left, mut reads, mut held_reads, mut falls, mut waits) = (TICK_READS, 0, 0, 0, 0);
-        let (mut stopped, mut served) = (None, false);
+        let (mut left, mut served) = (TICK_READS, Served::default());
+        let (mut stopped, mut any) = (None, false);
         for turn in 0..capacity {
             let id = u16::try_from((from + turn) % capacity).expect("actor id fits");
             let Some((handle, &actor)) = self.actors.occupant(id) else { continue };
-            let Some(fall) = self.mobs.get(handle).and_then(|mob| mob.fall) else { continue };
-            // One whose ground is still to come holds nobody up.
-            if fall == Fall::Held && self.not_stepped(actor.kind, &actor.state.position).is_some() {
-                waits += 1;
+            let Some(tier) = self.mobs.get(handle).map(|mob| mob.tier) else { continue };
+            let (allowance, asked) = match tier {
+                Tier::Full => continue,
+                Tier::Standing { ask_at, .. } if ask_at > self.ran => continue,
+                Tier::Standing { ask_at, allowance } => (allowance, Some(ask_at)),
+                Tier::Falling(allowance) => (allowance, None),
+            };
+            // One whose ground is still to come holds nobody up. A check is due only once its ground is held.
+            if asked.is_none()
+                && allowance == Allowance::Held
+                && self.not_stepped(actor.kind, &actor.state.position).is_some()
+            {
+                served.fall_waits += 1;
                 continue;
             }
-            let alone = fall != Fall::Due;
+            let alone = allowance != Allowance::Turn;
             let needed = if alone { TICK_READS } else { SERVE_READS };
-            if stopped.is_some() || left < needed || (alone && served) {
+            if stopped.is_some() || left < needed || (alone && any) {
                 stopped.get_or_insert(id);
-                waits += 1;
+                match asked {
+                    Some(ask_at) => served.longest_wait = served.longest_wait.max(self.ran + 1 - ask_at),
+                    None => served.fall_waits += 1,
+                }
                 continue;
             }
-            served = true;
-            let (read, taken) = self.fall_mob(shared, handle, &actor, fall);
-            falls += u64::from(taken);
-            match fall {
-                Fall::Due => (reads, left) = (reads + read, left - read),
-                Fall::Alone => (reads, left) = (reads + read, 0),
-                Fall::Held => (held_reads, left) = (held_reads + read, 0),
+            any = true;
+            let read = match asked {
+                Some(ask_at) => self.check_mob(shared, handle, &actor, ask_at, allowance, &mut served),
+                None => self.fall_mob(shared, handle, &actor, allowance, &mut served),
+            };
+            match allowance {
+                Allowance::Turn => (served.reads, left) = (served.reads + read, left - read),
+                Allowance::Alone => (served.reads, left) = (served.reads + read, 0),
+                Allowance::Held => (served.held_reads, left) = (served.held_reads + read, 0),
             }
         }
         self.reduced.next = stopped.unwrap_or(self.reduced.next);
-        shared.stats.reduced_served(u64::from(reads), u64::from(held_reads), falls, waits);
+        shared.stats.reduced_served(
+            u64::from(served.reads),
+            u64::from(served.held_reads),
+            served.falls,
+            served.fall_waits,
+        );
+        shared.stats.reduced_checked(served.moved, served.held_back, served.longest_wait);
     }
 
-    /// One tick of a falling mob's fall, within what `fall` allows it; what it read and whether the fall was
-    /// taken.
-    fn fall_mob(&mut self, shared: &Shared, handle: ActorHandle, actor: &Actor, fall: Fall) -> (u32, bool) {
-        let allowed = match fall {
-            Fall::Due => Some(SERVE_READS),
-            Fall::Alone => Some(TICK_READS),
-            Fall::Held => None,
-        };
+    /// One tick of a falling mob's fall, within what `allowance` allows it; what it read. A fall that asks for more
+    /// is not taken.
+    fn fall_mob(
+        &mut self,
+        shared: &Shared,
+        handle: ActorHandle,
+        actor: &Actor,
+        allowance: Allowance,
+        served: &mut Served,
+    ) -> u32 {
         let habitus =
             shared.options.habitus_table.of(actor.kind).expect("a mob is only spawned of a kind the content has");
-        let input = MoveInput { yaw: actor.state.yaw, pitch: actor.state.pitch, ..MoveInput::default() };
-        let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, allowed);
+        let input = no_input(&actor.state);
+        let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, reads_of(allowance));
         let stepped = step(habitus, self.step_seconds, &actor.state, input, &ground);
         let (read, refused) = ground.end();
         let after = if refused {
-            Some(if fall == Fall::Due { Fall::Alone } else { Fall::Held })
+            Tier::Falling(more_than(allowance))
         } else if stepped.grounded {
-            None
+            Tier::Standing { ask_at: self.ran + 1, allowance: Allowance::Turn }
         } else {
             // The next tick of a fall that waited for held ground may fit the allowance.
-            Some(if fall == Fall::Held { Fall::Alone } else { Fall::Due })
+            Tier::Falling(if allowance == Allowance::Held { Allowance::Alone } else { Allowance::Turn })
         };
-        self.mobs.get_mut(handle).expect("mob exists").fall = after;
+        self.mobs.get_mut(handle).expect("mob exists").tier = after;
         if !refused && let Some(actor) = self.actors.get_mut(handle) {
             actor.state = stepped;
+            served.falls += 1;
         }
-        (read, !refused)
+        read
+    }
+
+    /// The check of a mob that has been due it since the tick `ask_at`, within what `allowance` allows; what it read.
+    /// It is the full tier's again where its body overlaps nothing solid and something bears it. One with a block in
+    /// its body is asked again, and one that nothing bears falls. A check that asks for more reads decides nothing.
+    fn check_mob(
+        &mut self,
+        shared: &Shared,
+        handle: ActorHandle,
+        actor: &Actor,
+        ask_at: u64,
+        allowance: Allowance,
+        served: &mut Served,
+    ) -> u32 {
+        let habitus =
+            shared.options.habitus_table.of(actor.kind).expect("a mob is only spawned of a kind the content has");
+        let state = &actor.state;
+        let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, reads_of(allowance));
+        let inside = overlaps_solid(habitus, &state.position, &ground);
+        let borne = !inside && bears(habitus, self.step_seconds, state, &ground);
+        let (read, refused) = ground.end();
+        let mut waited = self.ran - ask_at;
+        let after = if refused {
+            waited += 1;
+            Tier::Standing { ask_at, allowance: more_than(allowance) }
+        } else if borne {
+            served.moved += 1;
+            Tier::Full
+        } else {
+            served.held_back += 1;
+            if inside {
+                Tier::Standing { ask_at: self.ran + ASK_AGAIN_TICKS, allowance }
+            } else {
+                Tier::Falling(Allowance::Turn)
+            }
+        };
+        served.longest_wait = served.longest_wait.max(waited);
+        self.mobs.get_mut(handle).expect("mob exists").tier = after;
+        if matches!(after, Tier::Falling(_))
+            && let Some(actor) = self.actors.get_mut(handle)
+        {
+            actor.state.grounded = false;
+        }
+        read
+    }
+}
+
+/// What a turn with `allowance` may read; `None` for as much held ground as it needs.
+fn reads_of(allowance: Allowance) -> Option<u32> {
+    match allowance {
+        Allowance::Turn => Some(SERVE_READS),
+        Allowance::Alone => Some(TICK_READS),
+        Allowance::Held => None,
+    }
+}
+
+/// What a mob is tried with after `allowance` was too little for it.
+fn more_than(allowance: Allowance) -> Allowance {
+    if allowance == Allowance::Turn { Allowance::Alone } else { Allowance::Held }
+}
+
+/// The input of a body nothing steers, which looks on the way it did.
+fn no_input(state: &ActorState) -> MoveInput {
+    MoveInput { yaw: state.yaw, pitch: state.pitch, ..MoveInput::default() }
+}
+
+/// Whether something bears a body where `state` has it: ground under it, or for a climber the ladder a step of `dt`
+/// seconds goes on holding it by. A flier hangs.
+fn bears<S: Solids + Ladders>(habitus: &MorkHabitus, dt: f32, state: &ActorState, ground: &S) -> bool {
+    let held = || step(habitus, dt, state, no_input(state), ground).mode == MorkMovementMode::Climb;
+    match state.mode {
+        MorkMovementMode::Walk => rests_on(habitus, &state.position, ground),
+        MorkMovementMode::Climb => held() || rests_on(habitus, &state.position, ground),
+        MorkMovementMode::Fly | MorkMovementMode::FlyThrough => true,
     }
 }

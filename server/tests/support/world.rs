@@ -1228,7 +1228,7 @@ impl<'a> Crowd<'a> {
 
     /// The players pace among the horde (or stand among a spread one) for `ticks`, and the figures of the hunt over them are
     /// reported under `name`: the hunters holding a target, the mobs that waited for their ground
-    /// and those not wanted, how many lights of targets were flooded and how many reused the world
+    /// and those not wanted, the promotions made and held back, how many lights of targets were flooded and how many reused the world
     /// light they had, and what a client's tick of actors was made of, the actors within its
     /// interest, those it was told and the parts it took.
     pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
@@ -1262,6 +1262,9 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.hunters.active"), per(hunting, counted), "hunters");
         report(&format!("{name}.mobs.waiting"), waiting, "mob-ticks");
         report(&format!("{name}.mobs.unwanted"), unwanted, "mob-ticks");
+        report(&format!("{name}.mobs.promoted"), after.mob_promotions - before.mob_promotions, "mobs");
+        let held_back = after.mob_promotions_held_back - before.mob_promotions_held_back;
+        report(&format!("{name}.mobs.held_back"), held_back, "checks");
         report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
         report(&format!("{name}.light.floods"), after.world_light_floods - before.world_light_floods, "lights");
         report(&format!("{name}.light.reuses"), after.world_light_reuses - before.world_light_reuses, "lights");

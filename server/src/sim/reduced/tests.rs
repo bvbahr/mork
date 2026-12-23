@@ -12,12 +12,12 @@ use mork_core::world::worldgen::block_at;
 use super::{SERVE_READS, TICK_READS};
 use crate::actors::ActorHandle;
 use crate::block::test_block as block;
-use crate::mobs::{Fall, NotStepped};
+use crate::mobs::{Allowance, NotStepped, Tier};
 use crate::sim::tests::{Arena, customize_kinds};
 
-const HUNTER: &str = "mork.test:hunter";
+pub(super) const HUNTER: &str = "mork.test:hunter";
 /// Ticks by which any fall these tests make has ended.
-const LANDS_WITHIN: u32 = 600;
+pub(super) const LANDS_WITHIN: u32 = 600;
 
 /// The world as the store has it: the oracle for what a fall goes over.
 struct World<'a>(&'a ChunkStore, &'a MorkBlockTable);
@@ -41,16 +41,24 @@ impl Ladders for World<'_> {
     }
 }
 
-fn state(arena: &Arena, mob: ActorHandle) -> ActorState {
+pub(super) fn state(arena: &Arena, mob: ActorHandle) -> ActorState {
     arena.sim.actors.get(mob).expect("mob").state
 }
 
-fn fall_of(arena: &Arena, mob: ActorHandle) -> Option<Fall> {
-    arena.sim.mobs.get(mob).expect("mob").fall
+pub(super) fn tier_of(arena: &Arena, mob: ActorHandle) -> Tier {
+    arena.sim.mobs.get(mob).expect("mob").tier
+}
+
+/// How a falling mob is to be served next; `None` for one that is not falling in the reduced tier.
+pub(super) fn fall_of(arena: &Arena, mob: ActorHandle) -> Option<Allowance> {
+    match tier_of(arena, mob) {
+        Tier::Falling(allowance) => Some(allowance),
+        Tier::Full | Tier::Standing { .. } => None,
+    }
 }
 
 /// One tick of a fall from `from`, a mob's, as the whole world has it.
-fn fallen(arena: &Arena, mob: ActorHandle, from: &ActorState) -> ActorState {
+pub(super) fn fallen(arena: &Arena, mob: ActorHandle, from: &ActorState) -> ActorState {
     let kind = arena.sim.actors.get(mob).expect("mob").kind;
     let habitus = arena.shared.options.habitus_table.of(kind).expect("a kind");
     let input = MoveInput { yaw: from.yaw, pitch: from.pitch, ..MoveInput::default() };
@@ -68,7 +76,7 @@ fn fall_from(arena: &Arena, mob: ActorHandle, from: &ActorState) -> Vec<ActorSta
 }
 
 /// A mob of `key` in the air, `up` metres over the arena's floor at `dx`, `dz`, moving at `velocity`.
-fn in_the_air(arena: &mut Arena, key: &str, [dx, up, dz]: [f32; 3], velocity: [f32; 3]) -> ActorHandle {
+pub(super) fn in_the_air(arena: &mut Arena, key: &str, [dx, up, dz]: [f32; 3], velocity: [f32; 3]) -> ActorHandle {
     let mob = arena.add_mob(key, dx, dz);
     let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
     state.position = state.position.moved([0.0, up, 0.0]).expect("in the world");
@@ -245,7 +253,7 @@ fn a_mob_falls_into_what_was_dug_out_and_to_the_world_s_floor() {
 }
 
 /// An arena that holds `mobs` mobs.
-fn crowded(mobs: u32) -> Arena {
+pub(super) fn crowded(mobs: u32) -> Arena {
     Arena::open_with(|options| options.content.capacity.actors = options.content.capacity.players + mobs)
 }
 
@@ -298,7 +306,7 @@ fn more_fallers_than_a_tick_serves_all_land_and_none_waits_longer_than_a_round()
 }
 
 /// A test kind made four metres wide here, beside the hunter left as it is.
-const WIDE: &str = "mork.test:steerer";
+pub(super) const WIDE: &str = "mork.test:steerer";
 
 /// An arena of `tick_hz` ticks a second where `WIDE` is four metres wide and falls at `terminal_speed`, so that a
 /// fast fall reads more than a turn's voxels, as a kind the load takes.
@@ -334,7 +342,7 @@ fn a_fall_over_its_reads_gets_the_tick_to_itself() {
 
     arena.step_tick();
     assert_eq!(state(&arena, wide), from, "a fall past a turn's reads is not taken");
-    assert_eq!(fall_of(&arena, wide), Some(Fall::Alone));
+    assert_eq!(fall_of(&arena, wide), Some(Allowance::Alone));
     assert_ne!(state(&arena, small), first);
     assert!(arena.stats().reduced_reads <= u64::from(TICK_READS));
 
@@ -368,7 +376,7 @@ fn a_fall_over_a_tick_s_reads_waits_for_held_ground_and_holds_nobody_up() {
         arena.step_tick();
     }
     assert_eq!(state(&arena, wide), from, "a fall past a tick's reads is not taken");
-    assert_eq!(fall_of(&arena, wide), Some(Fall::Held));
+    assert_eq!(fall_of(&arena, wide), Some(Allowance::Held));
     let counted = arena.stats().reduced_reads;
     arena.step_tick();
     assert_eq!(arena.stats().reduced_reads, counted, "nor read for again while the ground is not held");
@@ -400,8 +408,8 @@ fn a_fall_over_held_ground_is_the_tick_s_only_one_and_is_counted_apart() {
     let wide = in_the_air(&mut arena, WIDE, [0.0, 3.5, 0.0], [0.0, -PLUMMET, 0.0]);
     let after_it = in_the_air(&mut arena, HUNTER, [-6.0, 3.0, -6.0], [0.0; 3]);
     assert!(before_it.id < wide.id && wide.id < after_it.id);
-    for (mob, fall) in [(before_it, Fall::Due), (wide, Fall::Held), (after_it, Fall::Due)] {
-        arena.sim.mobs.get_mut(mob).expect("mob").fall = Some(fall);
+    for (mob, fall) in [(before_it, Allowance::Turn), (wide, Allowance::Held), (after_it, Allowance::Turn)] {
+        arena.sim.mobs.get_mut(mob).expect("mob").tier = Tier::Falling(fall);
     }
     let from = state(&arena, wide);
     let expected = fallen(&arena, wide, &from);
@@ -435,7 +443,7 @@ fn a_fall_still_lands_when_the_visitor_leaves_after_one_tick_of_held_ground() {
     for _ in 0..4 {
         arena.step_tick();
     }
-    assert_eq!(fall_of(&arena, wide), Some(Fall::Held));
+    assert_eq!(fall_of(&arena, wide), Some(Allowance::Held));
     let player = arena.add_player(0, 7.0, 7.0);
     for _ in 0..LANDS_WITHIN {
         arena.step_tick();

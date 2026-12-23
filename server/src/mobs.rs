@@ -219,15 +219,28 @@ pub(crate) struct Target {
     pub(crate) ticks_unseen: u64,
 }
 
-/// How the reduced tier is to take a falling mob's next tick.
+/// How much the reduced tier may read to serve a mob next, for its fall or its check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Fall {
-    /// Within a turn's allowance.
-    Due,
-    /// Alone in a tick, with the tick's whole allowance, its last try having read past a turn's.
+pub(crate) enum Allowance {
+    /// A turn's.
+    Turn,
+    /// The tick's whole, alone in the tick, its last try having read past a turn's.
     Alone,
-    /// Over held ground, once it is held, alone in a tick, its last try having read past a tick's allowance.
+    /// None counted: over held ground, once it is held, alone in a tick, its last try having read past a tick's.
     Held,
+}
+
+/// Which tier has a mob's tick: one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tier {
+    /// The full tier steps it.
+    Full,
+    /// The reduced tier's and standing, until its place passes a check. `ask_at` is the first of the ticks the sim
+    /// runs on which it is asked: the one to come for as long as its box is not ready, so that one not past is a
+    /// check that is due.
+    Standing { ask_at: u64, allowance: Allowance },
+    /// The reduced tier's and falling, until it lands.
+    Falling(Allowance),
 }
 
 /// Why a mob was not stepped on a tick.
@@ -239,7 +252,8 @@ pub(crate) enum NotStepped {
     Waiting,
 }
 
-/// The ticks a mob has not been stepped on since it was made, as `Server::mob_idle` reads them.
+/// The ticks a mob has not been stepped on for want of its ground since it was made, as `Server::mob_idle` reads
+/// them. One that stands for its check is counted by neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MobIdle {
     /// Ticks it was not wanted.
@@ -275,14 +289,15 @@ pub(crate) struct Mob {
     pub(crate) target: Option<Target>,
     pub(crate) wander: Option<WanderState>,
     pub(crate) idle: MobIdle,
-    /// How it falls while it is the reduced tier's; `None` while it is not falling there.
-    pub(crate) fall: Option<Fall>,
+    pub(crate) tier: Tier,
 }
 
 impl Mob {
-    pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>) -> Self {
+    /// A mob made after `ran` ticks of the sim. Its place is checked before the full tier first steps it.
+    pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>, ran: u64) -> Self {
         let give_up_ticks = duration_ticks(give_up_s, tick_hz);
-        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default(), fall: None }
+        let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
+        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default(), tier }
     }
 }
 
