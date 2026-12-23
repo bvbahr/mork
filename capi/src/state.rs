@@ -49,7 +49,7 @@ use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MAX_MESH_PAGES, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS,
     PAGE_LADDERS, PAGE_QUADS, RUN_QUADS, SECTOR_CHUNKS, Session,
 };
-use mork_core::shared::{Command, Event, Shared};
+use mork_core::shared::{Command, DeclineDetails, Event, Shared};
 use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
@@ -852,8 +852,8 @@ pub struct CoreApi {
     view: MorkView,
     /// The last plan for the announced server and the held content, which `begin_planned` sizes its session by.
     planned: Option<MorkSessionPlan>,
-    /// Why the last plan found nothing that fits, which `decline_join_for_view_distance` tells the server.
-    unfit: Option<MorkDeclineDetail>,
+    /// Why the last plan found nothing that fits, which `decline_join_for_view_distance` logs and tells the server.
+    unfit: Option<DeclineDetails>,
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
@@ -905,9 +905,9 @@ pub struct CoreApi {
     /// The key of the server of the join's content stage, since it was reached: the one server whose
     /// cache entries a content load may read besides `install`; none before a join reaches one.
     server: Option<Fingerprint>,
-    /// What the last content call that failed would tell a server, its client folders taken out;
-    /// what `decline_join` sends.
-    kept_detail: MorkDeclineDetail,
+    /// What the last content call that failed would log and tell a server, its client folders taken
+    /// out; what `decline_join` logs and sends.
+    kept_detail: DeclineDetails,
     /// The never-darker check, for a client started for checks.
     check: Option<Check>,
 }
@@ -1107,7 +1107,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
             server: None,
-            kept_detail: MorkDeclineDetail::NONE,
+            kept_detail: DeclineDetails::alike(MorkDeclineDetail::NONE),
             check,
         };
         addr_of_mut!((*at).api).write(api);
@@ -1299,12 +1299,15 @@ impl CoreApi {
         Ok(ContentSource { cache, identity, server, content_dir })
     }
 
-    /// Keeps what the content call's failure would tell a server, for `decline_join`: its detail,
-    /// which names no folder of the client's (`ContentFailure`); a call that succeeded keeps nothing.
+    /// Keeps what the content call's failure would log and tell a server, for `decline_join`: its
+    /// details, which name no folder of the client's (`ContentFailure`); a call that succeeded keeps nothing.
     fn keep_detail<T>(&mut self, outcome: Result<T, ContentFailure>) -> Result<T, ContentFailure> {
         self.kept_detail = match &outcome {
-            Ok(_) => MorkDeclineDetail::NONE,
-            Err(failure) => MorkDeclineDetail::of(format_args!("{}", failure.detail)),
+            Ok(_) => DeclineDetails::alike(MorkDeclineDetail::NONE),
+            Err(failure) => DeclineDetails {
+                logged: MorkDeclineDetail::of(format_args!("{}", failure.detail)),
+                told: MorkDeclineDetail::of(format_args!("{}", failure.told)),
+            },
         };
         outcome
     }
@@ -1960,7 +1963,13 @@ impl CoreApi {
         let Some(reason) = reason else {
             return self.disconnect();
         };
-        self.shared.tell_detail(self.kept_detail);
+        let details = self.kept_detail;
+        self.send_decline(reason, &details)
+    }
+
+    /// Sends the decline of a join that is `AwaitingContent`.
+    fn send_decline(&mut self, reason: Decline, details: &DeclineDetails) -> MorkResult {
+        self.shared.tell_details(details);
         if !self.shared.send_command(Command::DeclineJoin(reason)) {
             return MorkResult::QueueFull;
         }
@@ -1978,8 +1987,7 @@ impl CoreApi {
         let Some(why) = self.unfit else {
             return MorkResult::BadArgument;
         };
-        self.kept_detail = why;
-        self.decline_join(Some(Decline::NoViewDistanceFits))
+        self.send_decline(Decline::NoViewDistanceFits, &why)
     }
 
     /// Answers `AwaitingContent` for a server announcing more actor slots than the `most` this client draws: declines
@@ -1993,9 +2001,9 @@ impl CoreApi {
         if most == 0 || announced <= most {
             return MorkResult::BadArgument;
         }
-        self.kept_detail = MorkDeclineDetail::of(format_args!(
+        self.kept_detail = DeclineDetails::alike(MorkDeclineDetail::of(format_args!(
             "the actor slots: the server announces {announced}, this client draws at most {most}"
-        ));
+        )));
         self.decline_join(Some(Decline::TooManyActors))
     }
 

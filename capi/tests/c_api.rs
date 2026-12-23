@@ -371,6 +371,8 @@ struct StubServer {
     ticker: Arc<Mutex<Option<Ticker>>>,
     /// Each input the clients welcomed made, in order.
     inputs: Arc<Mutex<Vec<Input>>>,
+    /// The detail of each decline a client told it of, in order.
+    declined: Arc<Mutex<Vec<String>>>,
     /// Whether the server reads the inputs: while it does not, the link backs up to the client's queue.
     reading: tokio::sync::watch::Sender<bool>,
     _runtime: Runtime,
@@ -390,6 +392,8 @@ impl StubServer {
         let inputs = Arc::new(Mutex::new(Vec::new()));
         let (reading, read) = tokio::sync::watch::channel(true);
         let (told, heard) = (ticker.clone(), inputs.clone());
+        let declined = Arc::new(Mutex::new(Vec::new()));
+        let record = declined.clone();
         runtime.spawn(async move {
             loop {
                 // A client that has yet to trust the server leaves before its control stream, and
@@ -442,7 +446,9 @@ impl StubServer {
                             }
                             break;
                         }
-                        Ok(Message::Declined { reason, .. }) => {
+                        Ok(Message::Declined { reason, detail }) => {
+                            let detail = detail.text().to_owned();
+                            record.lock().expect("no test thread panics holding the lock").push(detail);
                             session.end(SessionEnd::Declined(reason));
                             break;
                         }
@@ -455,7 +461,7 @@ impl StubServer {
                 }
             }
         });
-        Self { address, key: credential.fingerprint(), ticker, inputs, reading, _runtime: runtime }
+        Self { address, key: credential.fingerprint(), ticker, inputs, declined, reading, _runtime: runtime }
     }
 
     /// Reads the inputs again, or stops reading them.
@@ -2706,14 +2712,23 @@ fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
     assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
     pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
     let identity = seed(core, &content).expect("the content is seeded");
-    let (result, _, decline, _) = measure_within(core, identity, &content, null(), 1024);
+    let (result, whole, _, why) = measure(core, identity, &content, null());
+    assert_eq!(result, MorkResult::Ok, "{why}");
+    // One byte short, so that the allowance's digits are not the need's.
+    let allowance = whole.bytes as u64 - 1;
+    let (result, _, decline, _) = measure_within(core, identity, &content, null(), allowance);
     assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::ContentUnusable));
     // SAFETY: a live handle.
     assert_eq!(unsafe { mork_core_decline_join(core, decline as u32) }, MorkResult::Ok);
     pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
     // SAFETY: the live core's view, read at once.
-    let told = unsafe { &*mork_core_view(core) }.decline_detail.text().to_owned();
-    assert!(told.contains("past the 1024 the client's memory budget leaves it"), "{told}");
+    let logged = unsafe { &*mork_core_view(core) }.decline_detail.text().to_owned();
+    let amount = format!("past the {allowance} the client's memory budget leaves it");
+    assert!(logged.contains(&amount), "{logged}");
+    let told = server.declined.lock().expect("no test thread panics holding the lock").clone();
+    let said = logged.replace(&amount, "more than this client's memory budget leaves it");
+    assert_eq!(told, [said], "the server is told the need and the limit's name");
+    assert!(!told[0].contains(&allowance.to_string()), "the server is told the allowance: {told:?}");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

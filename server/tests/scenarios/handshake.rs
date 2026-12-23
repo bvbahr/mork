@@ -203,7 +203,7 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     let declined_before = right.stats().declined();
     for (reason, said) in [
         (Decline::AssetPackMissing, "the asset folder lacks skelly.body"),
-        (Decline::ContentUnusable, "the content takes 9 bytes, past the 8 the client's memory budget leaves it"),
+        (Decline::ContentUnusable, "the content takes 9 bytes, more than this client's memory budget leaves it"),
     ] {
         let player = Credential::generate();
         let detail = MorkDeclineDetail::of(format_args!("{said}"));
@@ -241,8 +241,9 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
     a_client_whose_memory_holds_no_view_distance_declines_the_server(&mut client, &right, &key);
 }
 
-/// The decline is at the content stage, saying what the shortest view distance takes; a plan that found one leaves
-/// nothing to decline for.
+/// The decline is at the content stage; the server is told what the shortest view distance takes and which limit it
+/// passed, and the player's own log keeps the limit's amount too. A plan that found one leaves nothing to decline
+/// for.
 fn a_client_whose_memory_holds_no_view_distance_declines_the_server(
     client: &mut ScriptedClient,
     right: &mork_server::Server,
@@ -259,14 +260,20 @@ fn a_client_whose_memory_holds_no_view_distance_declines_the_server(
     };
     client.plan_session(&limits(u64::MAX)).expect("a session that fits");
     assert_eq!(client.core().decline_join_for_view_distance(), MorkResult::BadArgument, "a view distance fits");
-    assert!(client.plan_session(&limits(0)).is_err(), "nothing fits in no memory");
+    // An allowance whose digits no other number of the line holds.
+    let allowance = 313_373;
+    assert!(client.plan_session(&limits(allowance)).is_err(), "nothing fits in that memory");
     assert_eq!(client.core().decline_join_for_view_distance(), MorkResult::Ok);
     client.pump_to(MorkConnState::Declined);
     let view = client.view();
     assert_eq!(view.decline, MorkDecline::NoViewDistanceFits);
-    let said = view.decline_detail.text().to_owned();
-    assert!(said.contains("past the allowance of 0"), "{said}");
-    server_log_line(&[key, &format!("declined by the client for no_view_distance_fits: {said}")]);
+    let logged = view.decline_detail.text().to_owned();
+    let amount = format!("past the allowance of {allowance}");
+    assert!(logged.contains(&amount), "{logged}");
+    let said = logged.replace(&amount, "more than this client's memory allowance");
+    let line = server_log_line(&[key, "declined by the client for no_view_distance_fits: "]);
+    assert!(line.contains(&said), "the server is told the need and the limit's name: {line}");
+    assert!(!line.contains(&allowance.to_string()), "the server is told the allowance: {line}");
     let stats =
         wait_for("the server to count the decline", || right.stats(), |stats| stats.declined() == declined_before + 1);
     assert_eq!(stats.declined_for(Decline::NoViewDistanceFits), 1);

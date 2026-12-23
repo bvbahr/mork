@@ -618,8 +618,9 @@ pub struct MorkRemoteEasing {
     pub step_ms: u32,
     /// How far, in metres, another actor that missed a turn of the server's may be drawn from where the word that
     /// ends the silence (two floor intervals or more after its last) puts it and still be eased there: farther, it is
-    /// drawn there at once. Every other word is eased however far it puts the actor, the punctual one that follows a
-    /// late word at once included.
+    /// drawn there at once. A teleport, a step longer than the actor can have moved, is drawn there at once too,
+    /// whether or not a turn was missed. Every other word is eased however far it puts the actor, the punctual one that
+    /// follows a late word at once included.
     pub snap_m: u32,
 }
 

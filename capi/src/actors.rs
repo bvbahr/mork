@@ -114,29 +114,32 @@ impl MorkContent {
 
 /// Why content could not be measured or loaded: the result, whether it is a reason to decline the
 /// join at hand (DESIGN part 3's table; `MorkDecline::None` when it is not the content's doing),
-/// the reason in words for the client's log, and what the server is told of it if the join is
-/// declined for it: the asset pack and its digests, or the content's file and the value refused,
-/// by their names in the content. The `why` may name the client's own folders; the detail never
-/// does, as each failure that is a reason to decline is built with one of its own, and a failure
-/// that is not has none (B-OJRN6UC4H47BCUOS).
+/// the reason in words for the client's log, and, if the join is declined for it, the detail the
+/// client logs and the one the server is told: the asset pack and its digests, or the content's
+/// file and the value refused, by their names in the content. The `why` may name the client's own
+/// folders; neither detail does, and `told` holds nothing else of the client's computer either
+/// (D-4SQBHPR4NLSROU5T), as each failure that is a reason to decline is built with details of its
+/// own, and a failure that is not has none (B-OJRN6UC4H47BCUOS).
 #[derive(Debug)]
 pub struct ContentFailure {
     pub result: MorkResult,
     pub decline: MorkDecline,
     pub why: String,
     pub detail: String,
+    pub told: String,
 }
 
 impl ContentFailure {
     /// A failure that is no reason to decline a join: the server is told nothing of it.
     pub(crate) fn of(result: MorkResult, why: impl Into<String>) -> Self {
-        Self { result, decline: MorkDecline::None, why: why.into(), detail: String::new() }
+        Self { result, decline: MorkDecline::None, why: why.into(), detail: String::new(), told: String::new() }
     }
 
-    /// A reason to decline the join: `why` for the client's log, `detail`, which names no folder of
-    /// the client's, for the server.
+    /// A reason to decline the join: `why` for the client's log, and `detail`, which names no folder
+    /// of the client's and nothing else of its computer, for its log and the server alike.
     fn declining(decline: MorkDecline, why: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { result: MorkResult::BadContent, decline, why: why.into(), detail: detail.into() }
+        let detail = detail.into();
+        Self { result: MorkResult::BadContent, decline, why: why.into(), told: detail.clone(), detail }
     }
 
     /// Content the client's own folder holds wrongly, or files that are not as measured.
@@ -263,9 +266,13 @@ pub fn content_footprint(
     let files = ContentFiles::read(source, assets_dir, notes)?;
     let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
     if u64::try_from(bytes).expect("a usize is within a u64") > allowance_bytes {
-        return Err(ContentFailure::unusable(format!(
-            "the content takes {bytes} bytes, past the {allowance_bytes} the client's memory budget leaves it"
-        )));
+        // The server is told the need and which limit it passed; the limit's amount is this computer's own.
+        let takes = format!("the content takes {bytes} bytes");
+        let mut failure = ContentFailure::unusable(format!(
+            "{takes}, past the {allowance_bytes} the client's memory budget leaves it"
+        ));
+        failure.told = format!("{takes}, more than this client's memory budget leaves it");
+        return Err(failure);
     }
     Ok(bytes)
 }

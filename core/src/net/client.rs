@@ -567,9 +567,10 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
                     return Ok(Some(staged));
                 }
                 Command::DeclineJoin(reason) => {
-                    let detail = shared.decline_detail();
-                    leave(connection, send, &Message::Declined { reason, detail }, scratch).await;
-                    shared.decline(reason, detail).await;
+                    let logged = shared.decline_detail();
+                    let told = Message::Declined { reason, detail: shared.told_detail() };
+                    leave(connection, send, &told, scratch).await;
+                    shared.decline(reason, logged).await;
                     return Ok(None);
                 }
                 Command::Disconnect => {

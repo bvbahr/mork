@@ -36,7 +36,7 @@ pub enum Command {
     /// the server for a seat.
     Join,
     /// The client's answer to `Event::AwaitingContent`: its load of the announced content failed
-    /// for `reason`, which the server is told with what differed, as `Shared::decline_detail` holds
+    /// for `reason`, which the server is told with what differed, as `Shared::told_detail` holds
     /// it when the command is sent.
     DeclineJoin(Decline),
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
@@ -66,6 +66,21 @@ pub enum Command {
         build: Option<Build>,
         mode: Option<MorkMovementMode>,
     },
+}
+
+/// The two texts of a decline: what this side logs, and what the peer is sent. They differ only where the first holds
+/// what is this computer's own, as a detail sent carries nothing local (D-4SQBHPR4NLSROU5T).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeclineDetails {
+    pub logged: MorkDeclineDetail,
+    pub told: MorkDeclineDetail,
+}
+
+impl DeclineDetails {
+    /// `detail` for both readers: it holds nothing local.
+    pub fn alike(detail: MorkDeclineDetail) -> Self {
+        Self { logged: detail, told: detail }
+    }
 }
 
 /// Runtime to API thread.
@@ -207,7 +222,7 @@ pub struct Shared {
     /// What differed when the join was last declined, or what failed when it last failed for the
     /// cache, for the event that follows it, as the announcement is; and what the API thread says
     /// differed for a `Command::DeclineJoin`.
-    decline_detail: Mutex<MorkDeclineDetail>,
+    decline_detail: Mutex<DeclineDetails>,
     pub inbox: Inbox,
 }
 
@@ -234,7 +249,7 @@ impl Shared {
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
             server: Mutex::new(None),
-            decline_detail: Mutex::new(MorkDeclineDetail::NONE),
+            decline_detail: Mutex::new(DeclineDetails::alike(MorkDeclineDetail::NONE)),
             inbox: Inbox::new(),
         }
     }
@@ -279,13 +294,23 @@ impl Shared {
 
     /// Either side: records what differed or failed, before the event or command that tells of it.
     pub fn tell_detail(&self, detail: MorkDeclineDetail) {
-        *self.decline_detail.lock().expect("no thread panics while holding the lock") = detail;
+        self.tell_details(&DeclineDetails::alike(detail));
+    }
+
+    /// API thread: as `tell_detail`, for a `Command::DeclineJoin` whose two readers are given different texts.
+    pub fn tell_details(&self, details: &DeclineDetails) {
+        *self.decline_detail.lock().expect("no thread panics while holding the lock") = *details;
     }
 
     /// Either side: what differed or failed, as of the last `Declined` or `Failed` event, or the
-    /// last `Command::DeclineJoin`.
+    /// last `Command::DeclineJoin`, as this side logs it.
     pub fn decline_detail(&self) -> MorkDeclineDetail {
-        *self.decline_detail.lock().expect("no thread panics while holding the lock")
+        self.decline_detail.lock().expect("no thread panics while holding the lock").logged
+    }
+
+    /// Runtime: what the peer is sent with a `Command::DeclineJoin`.
+    pub fn told_detail(&self) -> MorkDeclineDetail {
+        self.decline_detail.lock().expect("no thread panics while holding the lock").told
     }
 
     /// API thread: false when the ring is full. Wakes the runtime without allocating.

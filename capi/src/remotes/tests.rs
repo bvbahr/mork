@@ -1392,8 +1392,8 @@ fn an_actor_at_rest_that_starts_to_walk_is_eased() {
     });
 }
 
-/// An actor heard on schedule is eased however far behind it is drawn, whatever `snap_m` content sets: here the
-/// tightest, with a flier at its fastest and a walker, each told once a floor interval.
+/// An actor heard on schedule that moved as it can is eased however far behind it is drawn, whatever `snap_m`
+/// content sets: here the tightest, with a flier at its fastest and a walker, each told once a floor interval.
 #[test]
 fn a_flier_and_a_runner_told_on_schedule_are_eased_however_far_they_are_drawn() {
     for speed in [10.0, 20.0, 3.0] {

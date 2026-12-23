@@ -45,7 +45,8 @@
 //! another protocol is answered with `Declined`, a reason it can show and the two digests it can
 //! log, where a refused ALPN could only fail its connection attempt, which a player cannot tell
 //! from an unreachable server. Every `Declined`, whichever side sends it, carries what differed as
-//! the sender saw it (`MorkDeclineDetail`), so that both sides log the same detail. The
+//! the sender saw it (`MorkDeclineDetail`), so that both sides log it. A detail sent carries nothing
+//! of the sender's computer, so the sender's own log may say more (D-4SQBHPR4NLSROU5T). The
 //! ALPN names the layout of `Hello`, `Declined` and the start of `Announce` (its build id and
 //! protocol digest), what a peer needs in common to be told no or to say which protocol it meets.
 
@@ -409,7 +410,8 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 /// What differed when a join was declined, as the side that declined it saw it: both peers'
 /// values where the reason compares them, the cause where it does not (D-WKXBE4UQWRSC7MZS). It
 /// travels with the code in `Declined`, so that both sides log it, while the player is shown only
-/// the plain words for the code. A peer's text is written to a log, so it is printable ASCII,
+/// the plain words for the code; what is sent carries nothing of the sender's computer (the module's
+/// doc). A peer's text is written to a log, so it is printable ASCII,
 /// NUL-padded, and bounded; it crosses the C API as plain data in the view.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]

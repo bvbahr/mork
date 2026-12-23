@@ -1,10 +1,13 @@
 //! The session's view distance, decided before the join (D-VJ4AJBXXRDPTBKNA): the farthest of content's offers that
 //! the server lets the client see and the client's memory and GPU hold.
 
+use std::fmt;
+
 use mork_core::content::{ExtentContent, MorkExtent, MorkSessionTuning, MorkViewOffers, ViewDistanceContent};
 use mork_core::protocol::MorkDeclineDetail;
 use mork_core::replica::{MorkViewDistance, MorkViewDistanceMetres};
 use mork_core::session::{BLOCK_ALIGNMENT, MorkSessionSpec};
+use mork_core::shared::DeclineDetails;
 use mork_core::view_choice::ViewChoice;
 
 use crate::settings::{MORK_COARSE_LEVELS, MORK_MAX_COARSE_OPTIONS, MORK_MAX_FOG_OPTIONS, MORK_MAX_VIEW_OFFERS};
@@ -67,9 +70,10 @@ pub struct MorkSessionPlan {
 
 /// Why there is no plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::large_enum_variant, reason = "the details are held by value, as the core allocates none")]
 pub enum Unplanned {
     /// Not even the shortest view distance offered fits: what bound it, and by how much.
-    NothingFits(MorkViewBound, MorkDeclineDetail),
+    NothingFits(MorkViewBound, DeclineDetails),
     /// The sizing itself failed.
     Call(MorkResult),
 }
@@ -97,22 +101,31 @@ pub fn plan(
             // Only the server clamps an offer under the least, and it clamps every shorter one there too.
             return Err(Unplanned::NothingFits(
                 MorkViewBound::Server,
-                MorkDeclineDetail::of(format_args!(
+                DeclineDetails::alike(MorkDeclineDetail::of(format_args!(
                     "the view distance: the server sees {sees_h} m by {sees_v} m, under the {} m on the ground this client \
                  draws at the least",
                     limits.least_horizontal_m
-                )),
+                ))),
             ));
         }
+        // The server is told the need and which limit it passed; the limit's amount is this computer's own.
+        let short = |takes: fmt::Arguments<'_>, past_logged: fmt::Arguments<'_>, past_told: &str| {
+            let said = |past: fmt::Arguments<'_>| {
+                MorkDeclineDetail::of(format_args!(
+                    "the view distance: {h} m by {v} m takes {takes}, {past}; the server sees {sees_h} m by {sees_v} m"
+                ))
+            };
+            DeclineDetails { logged: said(past_logged), told: said(format_args!("{past_told}")) }
+        };
         let spec = tuning.session(&ViewDistanceContent::at(seen, offers.finest_coarse()));
         if spec.mesh_pages > limits.gpu_mesh_pages {
             kept_out = Some((
                 MorkViewBound::Gpu,
-                MorkDeclineDetail::of(format_args!(
-                    "the view distance: {h} m by {v} m takes {} mesh pages, past the GPU's {}; the server sees {sees_h} \
-                     m by {sees_v} m",
-                    spec.mesh_pages, limits.gpu_mesh_pages
-                )),
+                short(
+                    format_args!("{} mesh pages", spec.mesh_pages),
+                    format_args!("past the GPU's {}", limits.gpu_mesh_pages),
+                    "more than this client's GPU holds",
+                ),
             ));
             continue;
         }
@@ -123,11 +136,11 @@ pub fn plan(
         if needed > limits.allowance_bytes {
             kept_out = Some((
                 MorkViewBound::Memory,
-                MorkDeclineDetail::of(format_args!(
-                    "the view distance: {h} m by {v} m takes {needed} bytes, past the allowance of {}; the server sees \
-                     {sees_h} m by {sees_v} m",
-                    limits.allowance_bytes
-                )),
+                short(
+                    format_args!("{needed} bytes"),
+                    format_args!("past the allowance of {}", limits.allowance_bytes),
+                    "more than this client's memory allowance",
+                ),
             ));
             continue;
         }
@@ -330,11 +343,10 @@ mod tests {
         (view(plan.view.horizontal, plan.view.vertical), plan.bound)
     }
 
-    fn nothing_fits(result: Result<MorkSessionPlan, Unplanned>) -> String {
+    /// What is logged and what the server is told of a plan that found nothing.
+    fn nothing_fits(result: &Result<MorkSessionPlan, Unplanned>) -> [String; 2] {
         match result {
-            Err(Unplanned::NothingFits(_, detail)) => {
-                String::from_utf8(detail.text.iter().copied().take_while(|&byte| byte != 0).collect()).expect("ASCII")
-            }
+            Err(Unplanned::NothingFits(_, details)) => [details.logged, details.told].map(|d| d.text().to_owned()),
             other => panic!("expected nothing to fit, got {other:?}"),
         }
     }
@@ -391,31 +403,28 @@ mod tests {
     #[test]
     fn when_nothing_fits_the_detail_names_what_bound_it_and_the_server() {
         let shortest = sized(view(64, 48));
-        let memory = nothing_fits(planned(ALL, MorkSessionLimits { allowance_bytes: 1000, ..AMPLE }));
+        let memory = nothing_fits(&planned(ALL, MorkSessionLimits { allowance_bytes: 1000, ..AMPLE }));
         let needed = footprint(&shortest).expect("sized");
+        let said = |takes: String, past| {
+            format!("the view distance: 64 m by 48 m takes {takes}, {past}; the server sees 184 m by 96 m")
+        };
         assert_eq!(
             memory,
-            format!(
-                "the view distance: 64 m by 48 m takes {needed} bytes, past the allowance of 1000; the server sees 184 m \
-                 by 96 m"
-            )
+            [
+                said(format!("{needed} bytes"), "past the allowance of 1000"),
+                said(format!("{needed} bytes"), "more than this client's memory allowance"),
+            ]
         );
-        let gpu = nothing_fits(planned(ALL, MorkSessionLimits { gpu_mesh_pages: 10, ..AMPLE }));
-        assert_eq!(
-            gpu,
-            format!(
-                "the view distance: 64 m by 48 m takes {} mesh pages, past the GPU's 10; the server sees 184 m by 96 m",
-                shortest.mesh_pages
-            )
-        );
+        let gpu = nothing_fits(&planned(ALL, MorkSessionLimits { gpu_mesh_pages: 10, ..AMPLE }));
+        let pages = format!("{} mesh pages", shortest.mesh_pages);
+        assert_eq!(gpu, [said(pages.clone(), "past the GPU's 10"), said(pages, "more than this client's GPU holds")]);
     }
 
     #[test]
     fn a_server_that_sees_no_farther_than_its_chunk_is_no_session_for_a_window_and_one_of_9_chunks_without() {
-        assert_eq!(
-            nothing_fits(planned(view(0, 0), AMPLE)),
-            "the view distance: the server sees 0 m by 0 m, under the 8 m on the ground this client draws at the least"
-        );
+        let said =
+            "the view distance: the server sees 0 m by 0 m, under the 8 m on the ground this client draws at the least";
+        assert_eq!(nothing_fits(&planned(view(0, 0), AMPLE)), [said, said]);
         let plan = planned(view(0, 0), MorkSessionLimits { least_horizontal_m: 0, ..AMPLE }).expect("draws nothing");
         assert_eq!((taken(&plan), plan.spec.resident_chunks), ((view(0, 0), MorkViewBound::Server), 9));
         assert_eq!(taken(&planned(view(8, 0), AMPLE).expect("a chunk's edge")), (view(8, 0), MorkViewBound::Server));
