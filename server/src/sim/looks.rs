@@ -64,7 +64,7 @@ fn all_round(arena: &mut Arena, key: &str) -> ActorHandle {
     let hunter = test_shared().actors().kind_number(HUNTER).expect("hunter");
     let sight = *arena.shared.options.sight_table.spec(hunter).expect("sight");
     let mob = arena.add_mob(key, 0.0, 0.0);
-    arena.sim.mobs.get_mut(mob).expect("mob").sight = sight;
+    arena.sim.mobs.get_mut(mob).expect("mob").sight = Some(sight);
     mob
 }
 

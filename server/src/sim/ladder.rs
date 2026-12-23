@@ -184,7 +184,7 @@ fn a_pursuer_whose_class_has_no_climbing_part_does_not_follow_a_player_up_a_ladd
             account.last_sensed = Some(arena.tick);
             account.sensed_climbing += u64::from(body.mode == MorkMovementMode::Climb);
         }
-        match arena.sim.mobs.get(mob).expect("mob").target {
+        match arena.sim.mobs.get(mob).expect("mob").target() {
             Some(held) if held.handle == player => {
                 assert!(account.forgot.is_none(), "the pursuer holds the player again after forgetting: {account:?}");
             }

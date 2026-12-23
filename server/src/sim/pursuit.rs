@@ -45,7 +45,7 @@ pub(super) fn standing_voxel(arena: &Arena, at: [i32; 3]) -> MorkPosition {
 /// Makes `mob` remember `player` at the voxel `at` (from the arena's centre, `at[1]` over its floor).
 pub(super) fn remember_at(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, at: [i32; 3]) -> MorkPosition {
     let place = standing_voxel(arena, at);
-    arena.sim.mobs.get_mut(mob).expect("mob").target =
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
         Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
     place
 }
@@ -172,9 +172,9 @@ fn wall_course(
     assert_ne!(here.chunk, place.chunk, "the course crosses a chunk boundary");
     let habitus =
         *arena.shared.options.habitus_table.of(arena.sim.actors.get(mob).expect("mob").kind).expect("habitus");
-    let remembers = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let remembers = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
-    let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
+    let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target();
 
     // Until its first look at the player the mob has no sight of them.
     arena.run_until_look(player, Arena::step_tick);
@@ -282,7 +282,7 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     let ahead = arena.sim.actors.get(p0).expect("p0").state.position;
     face(&mut arena, mob, &ahead);
     arena.step_to_look(p0);
-    let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
+    let target = arena.sim.mobs.get(mob).expect("mob").target().expect("seen");
     assert_eq!(target.handle, p0);
     let last_seen = target.last_seen;
 
@@ -293,14 +293,14 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     assert!(separation >= 1.4, "separated from the last seen place at the loss ({separation:.2} m)");
     // 15 m away is inside the 16 m the sim holds and outside the 12 m the mob sees.
     arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
-    let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     // The first look that fails is where it starts to count.
     arena.step_to_look(p0);
-    assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("remembered").ticks_unseen, 1);
+    assert_eq!(arena.sim.mobs.get(mob).expect("mob").target().expect("remembered").ticks_unseen, 1);
     let mut arrived = None;
     for unseen in 2..give_up {
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "remembers at unseen tick {unseen}");
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "remembers at unseen tick {unseen}");
         if distance_to(&arena, mob, &last_seen) <= LAST_SEEN_ARRIVAL_M {
             arrived = Some(unseen);
             break;
@@ -323,12 +323,12 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     let stood = arena.sim.actors.get(mob).expect("mob").state.position;
     for _ in 0..remaining {
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "remembers while standing");
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "remembers while standing");
         let moved = stood.to(&arena.sim.actors.get(mob).expect("mob").state.position);
         assert_eq!(moved, [0.0, 0.0, 0.0], "moved while standing at the last seen place");
     }
     arena.step_tick();
-    assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "forgot within a tick of give_up_s");
+    assert!(arena.sim.mobs.get(mob).expect("mob").target().is_none(), "forgot within a tick of give_up_s");
     // A tick on, the pursuer is no one's follower and its slot is free.
     arena.step_tick();
     let nav = arena.stats().nav;
@@ -573,7 +573,7 @@ fn a_goal_outside_the_held_places_gives_no_route_and_no_stall() {
     remember(&mut arena, lost, player, [-12, 6]);
     // A place a world away from anything held.
     let far = MorkPosition::of_voxel_centre([arena.centre.0 + 4000, arena.floor_y + 1, arena.centre.1]);
-    arena.sim.mobs.get_mut(lost).expect("mob").target =
+    arena.sim.mobs.get_mut(lost).expect("mob").hunt.as_mut().expect("it hunts").target =
         Some(Target { handle: player, last_seen: far, ticks_unseen: 0 });
     remember(&mut arena, found, player, [-12, 6]);
     step_until(&mut arena, 200, "the other pursuer is given its route", |arena| route_of(arena, found).is_some());

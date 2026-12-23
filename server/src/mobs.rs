@@ -4,7 +4,7 @@
 //! table and perception scratch.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
+use mork_core::content::{HuntContent, KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
 use mork_core::world::cone::Beam;
 use mork_core::world::light::ActorBox;
@@ -279,14 +279,20 @@ impl MobIdle {
     }
 }
 
-/// What a mob carries beyond its `Actor` entry: its resolved sight parameters, its give-up
-/// duration in ticks, its hunt brain state, its optional idle wander state and how long it has
-/// stood unstepped.
+/// The hunt of a mob whose kind has one: how long it remembers a target out of sight, and whom it holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Mob {
-    pub(crate) sight: KindSight,
+pub(crate) struct HuntState {
     pub(crate) give_up_ticks: u64,
     pub(crate) target: Option<Target>,
+}
+
+/// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
+/// parameters, its hunt brain state and its idle wander state; and, whatever its kind has, how long it has stood
+/// unstepped and which tier has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mob {
+    pub(crate) sight: Option<KindSight>,
+    pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
@@ -294,10 +300,21 @@ pub(crate) struct Mob {
 
 impl Mob {
     /// A mob made after `ran` ticks of the sim. Its place is checked before the full tier first steps it.
-    pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>, ran: u64) -> Self {
-        let give_up_ticks = duration_ticks(give_up_s, tick_hz);
+    pub(crate) fn new(
+        sight: Option<KindSight>,
+        hunt: Option<HuntContent>,
+        tick_hz: u32,
+        wander: Option<WanderState>,
+        ran: u64,
+    ) -> Self {
+        let hunt = hunt.map(|hunt| HuntState { give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz), target: None });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default(), tier }
+        Self { sight, hunt, wander, idle: MobIdle::default(), tier }
+    }
+
+    /// Whom it hunts; `None` also for a mob that does not hunt.
+    pub(crate) fn target(&self) -> Option<Target> {
+        self.hunt.and_then(|hunt| hunt.target)
     }
 }
 

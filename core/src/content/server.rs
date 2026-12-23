@@ -661,26 +661,25 @@ impl ServerContent {
     }
 
     /// Resolves `world.mobs`, in sorted-key order, into plain `MobSpawn` records, failing when a
-    /// spawn names a kind `actors` does not have or one without `hunt`.
+    /// spawn names a kind `actors` does not have or the players'.
     pub fn resolve_mob_spawns(&self, actors: &ActorsContent) -> Result<Vec<MobSpawn>, String> {
         self.world
             .mobs
             .iter()
             .map(|(key, spawn)| {
-                let Some(kind) = actors.kinds.get(&spawn.kind) else {
+                let Some(kind) = actors.kind_number(&spawn.kind) else {
                     return Err(format!("world.mobs.{key}: kind {:?} is not one of the kinds", spawn.kind));
                 };
-                if kind.hunt.is_none() {
-                    return Err(format!("world.mobs.{key}: kind {} has no hunt", spawn.kind));
+                if spawn.kind == actors.player {
+                    return Err(format!("world.mobs.{key}: kind {} is the players'", spawn.kind));
                 }
-                let kind = actors.kind_number(&spawn.kind).expect("kind was found in actors.kinds");
                 Ok(MobSpawn { kind, x: spawn.x, z: spawn.z, heading_deg: spawn.heading_deg })
             })
             .collect()
     }
 
     /// Fails with the reason when a spawn in `world.mobs` names a kind `actors` does not have or
-    /// one without `hunt`, the first such spawn named by its key, when a look comes later than a
+    /// the players', the first such spawn named by its key, when a look comes later than a
     /// hunting kind remembers a player, or when a kind navigates and the content does not size navigation.
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         self.resolve_mob_spawns(actors).map(drop)?;
@@ -1257,7 +1256,7 @@ mod tests {
         );
         assert!(three.is_err_and(|why| why.contains("world.mobs") && why.contains("mobs' room")));
 
-        // Unknown kind and kind without hunt.
+        // Unknown kind and the players' kind; a kind with no mechanism at all is a mob's.
         let unknown = with_mobs(r#"{"t:a": {"kind": "mork.test:ghost", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
             .expect("syntactically valid");
         assert!(
@@ -1265,9 +1264,14 @@ mod tests {
                 .validate_against_actors(test_shared().actors())
                 .is_err_and(|why| why.contains("is not one of the kinds"))
         );
-        let no_hunt = with_mobs(r#"{"t:a": {"kind": "mork.test:crawler", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
+        let player = with_mobs(r#"{"t:a": {"kind": "mork.test:player", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
             .expect("syntactically valid");
-        assert!(no_hunt.validate_against_actors(test_shared().actors()).is_err_and(|why| why.contains("has no hunt")));
+        assert!(
+            player.validate_against_actors(test_shared().actors()).is_err_and(|why| why.contains("is the players'"))
+        );
+        let passive = with_mobs(r#"{"t:a": {"kind": "mork.test:crawler", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
+            .expect("syntactically valid");
+        assert_eq!(passive.validate_against_actors(test_shared().actors()), Ok(()));
 
         // Single-entry valid control, then each field's specific diagnostic.
         let one = |key: &str, x: i32, z: i32, heading_deg: f32| {

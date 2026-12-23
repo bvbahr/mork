@@ -216,14 +216,14 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
 
     let kind = arena.sim.actors.get(mob).expect("mob").kind;
     let habitus = *arena.shared.options.habitus_table.of(kind).expect("habitus");
-    let remembers = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let remembers = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
     let origin = standing_voxel(&arena, [0, 1, 0]);
     let voxels = |at: &MorkPosition| {
         let [x, y, z] = origin.to(at);
         ([x / VOXEL_METRES, z / VOXEL_METRES], y)
     };
-    let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target;
+    let target_of = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target();
     let position = |arena: &Arena| arena.sim.actors.get(mob).expect("mob").state.position;
 
     // Until its first look at the player the mob has no sight of them.

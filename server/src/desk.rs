@@ -30,8 +30,8 @@ pub struct SpawnedMob {
 pub enum SpawnMobError {
     /// The kind number is not one of the loaded actor kinds.
     UnknownKind,
-    /// The kind has no `hunt` mechanism.
-    NotAHunter,
+    /// The kind is the one every player is, which no mob is of.
+    PlayersKind,
     /// The mobs' room (`capacity.actors - capacity.players`) is full.
     NoRoom,
     /// Every free actor slot was freed too lately to be given to another actor (the told wire's
