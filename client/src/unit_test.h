@@ -47,7 +47,8 @@ void budget_checks(void);
 void sky_checks(void);
 /* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */
 void gpu_errors_checks(void);
-/* A rejoin refused, out of time or declined, over a made-up core (visit_test.c). */
+/* A rejoin refused, out of time or declined, and what ends a visit's wait for its view, over a made-up core
+   (visit_test.c). */
 void visit_checks(void);
 /* The bytes the made-up ledger of visit_test.c has frozen, less those it has been told are freed. */
 uint64_t unit_test_frozen_bytes(void);

@@ -73,7 +73,8 @@ pub struct VisitContent {
     /// Server ticks a visit listens to before it leaves.
     pub ticks: u32,
     /// How long a visit may wait, beyond the time its ticks take to come, before it is given up as
-    /// hung: a visit asked for more ticks is not more likely to hang.
+    /// hung: a visit asked for more ticks is not more likely to hang. A client opened to play, once
+    /// joined, waits this long for each chunk taken in, not for the whole view (`client/src/visit.c`).
     pub timeout_ms: u32,
     /// The chunk a visit looks from, in chunk coordinates, until its camera is elsewhere.
     pub centre: [i32; 3],

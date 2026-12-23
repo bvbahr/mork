@@ -1,6 +1,7 @@
-/* A rejoin over a core that only records what it is told (unit_test.h): a disconnect the core's full queue
-   refuses is asked again, and a rejoin that ends short of its new session, by its time running out, a decline or
-   a session that cannot be begun, holds no session, seat or block and can be tried again. */
+/* A visit over a core that only records what it is told (unit_test.h). A rejoin whose disconnect the core's full
+   queue refuses is asked again, and one that ends short of its new session, by its time running out, a decline or
+   a session that cannot be begun, holds no session, seat or block and can be tried again. A visit for play loads
+   for as long as chunks arrive and gives up once none does; a scripted one's wait is bounded whatever arrives. */
 
 #include <stdio.h>
 #include <string.h>
@@ -199,7 +200,11 @@ static void unsaid(const char *line)
 }
 
 static const MorkText DECLINE_TEXTS[MORK_DECLINE_TEXTS];
-static const MorkSettings SETTINGS = { .visit_timeout_ms = 60000 };
+/* The longest limit the settings hold, 49 days. A test brings a deadline nearer and never waits, so what is left of
+   a wait is real time: at least a sixth of this wherever a check needs a visit still waiting, days that no run's
+   steps take, on any host. */
+static constexpr uint32_t LIMIT_MS = UINT32_MAX;
+static const MorkSettings SETTINGS = { .visit_timeout_ms = LIMIT_MS };
 
 /* A played visit holding a session, about to rejoin, its core connected. */
 static void listening(Visit *visit)
@@ -330,6 +335,116 @@ static void session_begun(void)
     visit_release(&visit);
 }
 
+/* The wait of a joined visit for its view: the limit and the time of its one tick at the rate the test's server
+   says. */
+static constexpr uint32_t TICK_HZ = 20;
+static constexpr uint64_t WHOLE_WAIT_MS = (uint64_t)LIMIT_MS + 1000 / TICK_HZ;
+
+/* Lets `ms` of the visit's wait go by, by bringing its deadline that much nearer, as no test waits on the clock:
+   the whole wait and a millisecond more puts any deadline set up to now in the past. It stops at 0, as the clock
+   may have started more recently than `ms` ago, and 0 is as surely past. */
+static void go_by(Visit *visit, uint64_t ms)
+{
+    visit->deadline_ms -= ms < visit->deadline_ms ? ms : visit->deadline_ms;
+}
+
+/* A visit that has just joined, after most of the limit went on the join, its session open and no chunk held. */
+static void loading(Visit *visit, bool for_play)
+{
+    listening(visit);
+    visit->for_play = for_play;
+    visit->joined = false;
+    visit_release(visit);
+    core.view.session = MorkSessionState_Absent;
+    core.view.server_tick_hz = TICK_HZ;
+    visit->stage = VISIT_JOIN;
+    visit->plan = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 } };
+    go_by(visit, WHOLE_WAIT_MS * 2 / 3);
+    visit_step(visit);
+    check(visit->stage == VISIT_LISTEN && visit->ok, "the visit joins");
+}
+
+/* Steps the visit with `held` chunks held, `taken` taken in since its session began and its server ticked on. */
+static void step_holding(Visit *visit, uint32_t held, uint64_t taken)
+{
+    core.view.world.chunks_resident = held;
+    core.view.world.chunks_taken_in = taken;
+    core.view.ticks_received += TICK_HZ;
+    visit_step(visit);
+}
+
+static void play_loads_while_chunks_arrive(void)
+{
+    Visit visit;
+    loading(&visit, true);
+    go_by(&visit, WHOLE_WAIT_MS * 2 / 3);
+    visit_step(&visit);
+    check(visit.stage == VISIT_LISTEN, "a visit for play waits on its view from the join");
+    step_holding(&visit, 100, 100);
+    /* A player who walks while the view loads lets chunks go as others come. */
+    static const uint32_t HELD[] = { 101, 101, 40 };
+    for (int i = 0; i < 3; i++) {
+        go_by(&visit, WHOLE_WAIT_MS + 1);
+        step_holding(&visit, HELD[i], 101 + (uint64_t)i);
+        check(visit.stage == VISIT_LISTEN && visit.ok, "a chunk taken in restarts the wait, with %u held",
+              (unsigned)HELD[i]);
+    }
+    visit_release(&visit);
+}
+
+static void play_gives_up_on_a_silent_server(void)
+{
+    /* Held fewer, as many and more: with none taken in, none is progress. */
+    for (uint32_t held = 99; held <= 101; held++) {
+        Visit visit;
+        loading(&visit, true);
+        step_holding(&visit, 100, 100);
+        go_by(&visit, WHOLE_WAIT_MS + 1);
+        step_holding(&visit, held, 100);
+        check(visit.stage == VISIT_DONE && !visit.ok,
+              "a visit for play goes on with %u chunks held after 100, none taken in, and only ticks",
+              (unsigned)held);
+        visit_release(&visit);
+    }
+}
+
+/* A rejoin's session counts from 0: its first chunk is progress though the last session took in more, and that
+   session's count is none. */
+static void a_rejoin_counts_its_own_chunks(void)
+{
+    for (uint64_t taken = 0; taken <= 1; taken++) {
+        Visit visit;
+        loading(&visit, true);
+        step_holding(&visit, 100, 100);
+        visit_rejoin(&visit);
+        left();
+        visit_step(&visit);
+        visit_step(&visit);
+        visit.plan = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 } };
+        core.view.state = MorkConnState_Connected;
+        visit_step(&visit);
+        check(visit.stage == VISIT_LISTEN && visit.ok, "the visit rejoins");
+        go_by(&visit, WHOLE_WAIT_MS + 1);
+        step_holding(&visit, (uint32_t)taken, taken);
+        check((visit.stage == VISIT_LISTEN) == (taken != 0), "a rejoin with %u chunks taken in %s", (unsigned)taken,
+              taken != 0 ? "gives up" : "goes on");
+        visit_release(&visit);
+    }
+}
+
+static void a_scripted_wait_is_bounded(void)
+{
+    Visit visit;
+    loading(&visit, false);
+    go_by(&visit, WHOLE_WAIT_MS / 6);
+    step_holding(&visit, 100, 100);
+    check(visit.stage == VISIT_LISTEN, "a scripted visit within its limit goes on");
+    go_by(&visit, WHOLE_WAIT_MS);
+    step_holding(&visit, 200, 200);
+    check(visit.stage == VISIT_DONE && !visit.ok, "a scripted visit past its limit goes on as chunks arrive");
+    visit_release(&visit);
+}
+
 static bool drawn_bytes(void *context, MorkSessionLimits *limits, uint64_t *held)
 {
     (void)context;
@@ -392,4 +507,8 @@ void visit_checks(void)
     declined();
     session_not_begun();
     session_begun();
+    play_loads_while_chunks_arrive();
+    play_gives_up_on_a_silent_server();
+    a_rejoin_counts_its_own_chunks();
+    a_scripted_wait_is_bounded();
 }
