@@ -45,13 +45,21 @@ PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the ref
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
-The open risk is the cost: a sweep may take 0.19 µs, and on the loaded build host the prototype was over that.
+The ground and the sweep are built and their tests hold. **The cost does not:** the first run on the reference machine is past the stop line on edited ground and over the bound on untouched. PLAN.md's table says what follows: the choices that make a sweep cheaper are tried one at a time, each giving the same answers as before it, and then the bench runs there again. Still at 0.38 µs or more, the task stops.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
 
 The cost limits were committed (42f7f013) before the prototype first ran, and the bound for a sweep before any bench.
+
+**What a sweep costs** on the reference machine (rob1, performance governor, quiet), `facet_sweep::bench`, p99 in µs with the gathering in it, against 0.19 and the stop at 0.38:
+
+| commit | rough | rough, edited | calm | calm, edited |
+|---|---|---|---|---|
+| 695561a6, as first built | 0.347 | 0.603 | 0.370 | 0.662 |
+
+The gathering alone is some 0.02 µs of each.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
