@@ -1874,7 +1874,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let _content = hold_content(core);
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], look: [7; 3] };
+    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], side: [7; 3], look: [7; 3] };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.

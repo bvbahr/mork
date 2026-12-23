@@ -637,6 +637,9 @@ pub struct MorkAim {
     /// goes in. Not where the player stands, which the server would deny.
     pub places: u8,
     pub before: [i32; 3],
+    /// The way the side of `hit` looked at faces, one voxel out of it, whether or not a block can be
+    /// placed there; all 0 when nothing is hit or the player's eyes are inside the block.
+    pub side: [i32; 3],
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
     /// carries it, for the server to walk the same.
     pub look: [i16; 3],
@@ -645,12 +648,13 @@ pub struct MorkAim {
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, look }) = aim else { return Self::default() };
+        let Some(Aim { hit, before, side, look }) = aim else { return Self::default() };
         Self {
             hits: 1,
             hit: voxel(hit),
             places: u8::from(before.is_some()),
             before: before.map_or([0; 3], voxel),
+            side: side.unwrap_or_default(),
             look: look.parts(),
         }
     }
@@ -2639,6 +2643,18 @@ mod tests {
 
     /// The actor slots of the server the tests hear.
     const SLOTS: u32 = 64;
+
+    #[test]
+    fn an_aim_reaches_c_with_the_side_it_meets_whether_or_not_a_block_fits_there() {
+        let look = Look::new([0, -1, 0]).expect("a look down");
+        let ground = Aim { hit: VoxelPos::new(-17, 3, 40), before: None, side: Some([0, 1, 0]), look };
+        let under = MorkAim { hits: 1, hit: [-17, 3, 40], side: [0, 1, 0], look: look.parts(), ..MorkAim::default() };
+        assert_eq!(MorkAim::from(Some(ground)), under);
+        let room = Aim { before: Some(VoxelPos::new(-17, 4, 40)), ..ground };
+        assert_eq!(MorkAim::from(Some(room)), MorkAim { places: 1, before: [-17, 4, 40], ..under });
+        assert_eq!(MorkAim::from(Some(Aim { side: None, ..ground })), MorkAim { side: [0; 3], ..under });
+        assert_eq!(MorkAim::from(None), MorkAim::default());
+    }
 
     /// Each cause the key's error tells apart is its own result, which the client tells its player
     /// by (`StartFailure`).

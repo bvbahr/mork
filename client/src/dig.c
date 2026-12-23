@@ -1,5 +1,6 @@
 #include "dig.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "camera.h"
@@ -27,19 +28,9 @@ static bool due(uint32_t every, uint64_t before, uint64_t now)
     return every != 0 && now / every != before / every;
 }
 
-bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content)
+/* Hands the walk the build the player or its script asked for, at what it was last shown to look at. */
+static void build_wanted(Dig *dig, Walk *walk, uint64_t tick, const MorkContent *content)
 {
-    /* The player is where the server has since put it elsewhere: nothing is aimed from where it was. */
-    if (view->player.barred != 0) {
-        dig_rest(dig);
-        return true;
-    }
-    float looking[3];
-    camera_facing(walk_yaw_radians(walk), walk_pitch_radians(walk), looking);
-    if (mork_core_aim(core, looking, &dig->aim) != MorkResult_Ok) {
-        return false;
-    }
-    uint64_t tick = view->clock_tick;
     if (due(dig->break_every, dig->scripted_to, tick)) {
         dig->wanted = DIG_BREAK;
     } else if (due(dig->place_every, dig->scripted_to, tick)) {
@@ -47,12 +38,10 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
     }
     dig->scripted_to = tick;
 
-    DigAct wanted = dig->wanted;
-    dig->wanted = DIG_NOTHING;
-    bool breaks = wanted == DIG_BREAK && dig->aim.hits;
-    bool places = wanted == DIG_PLACE && dig->aim.places;
+    bool breaks = dig->wanted == DIG_BREAK && dig->aim.hits;
+    bool places = dig->wanted == DIG_PLACE && dig->aim.places;
     if (!breaks && !places) {
-        return true;
+        return;
     }
     /* The look the core aimed along, which the server walks again to judge the build. */
     MorkBuild build = { .block = content->place_block, .place = places ? 1 : 0 };
@@ -60,11 +49,37 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
     memcpy(build.look, dig->aim.look, sizeof build.look);
     walk_build(walk, &build);
     dig->asked++;
+}
+
+bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked,
+              float dt, uint64_t now_ms)
+{
+    /* The player is where the server has since put it elsewhere: nothing is aimed from where it was. */
+    bool barred = view->player.barred != 0;
+    /* Before the first aim there is nothing a click could be meant for, and a script's first build waits for it. */
+    if (!barred && dig->aimed) {
+        build_wanted(dig, walk, view->clock_tick, content);
+    }
+    dig_rest(dig);
+    if (!walk_step(walk, core, view, content, asked, dt, now_ms)) {
+        return false;
+    }
+    if (barred) {
+        return true;
+    }
+    float looking[3];
+    camera_facing(walk_yaw_radians(walk), walk_pitch_radians(walk), looking);
+    if (mork_core_aim(core, looking, &dig->aim) != MorkResult_Ok) {
+        fprintf(stderr, "the core gave an error for the player's aim\n");
+        return false;
+    }
+    dig->aimed = true;
     return true;
 }
 
 void dig_rest(Dig *dig)
 {
     dig->aim = (MorkAim){};
+    dig->aimed = false;
     dig->wanted = DIG_NOTHING;
 }

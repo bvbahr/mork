@@ -21,6 +21,7 @@
 
 #include "actors_scene.h"
 #include "beam_exposure.h"
+#include "block_mark_render.h"
 #include "camera.h"
 #include "core_digest.h"
 #include "crash_log.h"
@@ -105,6 +106,7 @@ static struct {
     TerrainRenderer terrain;
     CarriedLights carried;
     BeamLights beams;
+    BlockMarkRenderer block_mark;
     BeamExposure exposure;
     BeamCounts drawn_beams;
     CameraPath path;
@@ -209,7 +211,7 @@ static bool open_world(void)
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
         && terrain_init(&app.terrain, view, app.host.content, check_shading(CHECK_DARKEN_TERRAIN))
-        && carried_init(&app.carried) && beams_init(&app.beams)
+        && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -499,6 +501,12 @@ static bool playing(const MorkView *view)
     return app.visit.stage == VISIT_LISTEN && view->player.tick > 0;
 }
 
+/* Whether the look's crosshair stands where the eyes aim, and its mark on the block aimed at. */
+static bool aiming(const MorkView *view)
+{
+    return sees_from_eyes() && playing(view);
+}
+
 /* The look's crosshair, where the eyes aim, in its colour for whether a block is in reach. */
 static void draw_crosshair(void)
 {
@@ -738,25 +746,24 @@ static void dig_event(const sapp_event *event)
     }
 }
 
-/* The player's controls for the frame: the build it asked for, then the input that carries it, the walk
-   having spent the turn the mouse asked for since the last frame, as the turn keys' is spent. */
+/* The player's controls for the frame: the build it asked for and the input that carries it, the walk
+   spending the turn the mouse asked for since the last frame, as the turn keys' is spent. */
 static bool play_controls(MorkCore *core, const MorkView *view)
 {
-    if (!playing(view) || (app.options.settle && !app.settle_cleared)) {
-        dig_rest(&app.dig);
-    } else {
-        uint64_t asked = app.dig.asked;
-        if (!dig_step(&app.dig, &app.walk, core, view, app.host.content)) {
-            fprintf(stderr, "the core gave an error for the player's aim\n");
-            return false;
-        }
-        if (app.dig.asked != asked) {
-            app.built_ms = now_ms();
-        }
-    }
     Turn turn = app.asked_turn;
     app.asked_turn = (Turn){};
-    return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration(), now_ms());
+    float dt = (float)sapp_frame_duration();
+    uint64_t now = now_ms();
+    if (!playing(view) || (app.options.settle && !app.settle_cleared)) {
+        dig_rest(&app.dig);
+        return walk_step(&app.walk, core, view, app.host.content, turn, dt, now);
+    }
+    uint64_t asked = app.dig.asked;
+    bool stepped = dig_step(&app.dig, &app.walk, core, view, app.host.content, turn, dt, now);
+    if (app.dig.asked != asked) {
+        app.built_ms = now;
+    }
+    return stepped;
 }
 
 /* The player's part of the frame. What it costs, the core's replay of the player's steps among it, is
@@ -809,7 +816,8 @@ static bool upload_world(MorkCore *core)
    this frame's camera may see. The actors go first, as they stand in front of the terrain far more
    often than behind it, so that the depth test hides the terrain behind them before its fragments,
    the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
-   front where the two meet, as drawing them last did. */
+   front where the two meet, as drawing them last did. The mark on the block aimed at goes last, over
+   the block. */
 static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
@@ -821,6 +829,10 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
+    BlockMark mark;
+    if (aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
+        block_mark_draw(&app.block_mark, &mark);
+    }
     sg_end_pass();
 }
 
@@ -1604,7 +1616,7 @@ static void frame(void)
     app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
     draw_world(view, &beams);
     draw_text(view, start);
-    if (sees_from_eyes() && playing(view)) {
+    if (aiming(view)) {
         draw_crosshair();
     }
     ui_window_flush(&app.ui);
@@ -1735,14 +1747,15 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
-       but for a run seen from the eyes, which a script walks, and for a hand alone in a run that flies
-       viewpoints, whose player stands still: it takes the kit's slot in its hand for the others to see. */
-    bool hand_alone = app.options.hand_given && app.options.held_keys == 0 && !app.options.pitch_given
-                   && app.options.pace == 1.0f;
+       but for a run seen from the eyes, which a script walks, and for a player that stands still in a scenario's
+       run seen from elsewhere: it looks up or down as --pitch says, and in a run that flies viewpoints takes
+       the kit's slot in its hand for the others to see. */
+    bool stands = app.options.held_keys == 0 && app.options.pace == 1.0f && !options_for_play(&app.options);
     bool flies_viewpoints = app.options.viewpoint_shots_dir != nullptr;
-    if (app.options.walks && app.options.eyes_shot_path == nullptr && !(hand_alone && flies_viewpoints)) {
-        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes; --hand too, but "
-                        "for a run that flies viewpoints\n");
+    bool posed = stands && (flies_viewpoints || !app.options.hand_given);
+    if (app.options.walks && app.options.eyes_shot_path == nullptr && !posed) {
+        fprintf(stderr, "--hold and --pace are the headless client's, or need --eyes; --pitch too, but for a run "
+                        "given --shot or --ticks, and --hand, but for one that flies viewpoints\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);
