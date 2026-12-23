@@ -1311,7 +1311,7 @@ mod scenario {
     /// No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
         for (name, changed) in [("r256", true), ("r256.without", false)] {
-            let server = world::start_world_server_over(R256_MOBS, None, STAGE_TICKS, |mut content| {
+            let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
                 if !changed {
                     content.world.told.close_hunter_m = 0;
                     content.world.told.near_player_m = 0;
@@ -1919,10 +1919,6 @@ mod scenario {
 /// The predicted walk's acceptance route, clean and impaired, in a file of its own.
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
-
-/// What slice/told-close's verdict is measured by, in a file of its own.
-#[path = "world/widen.rs"]
-mod widen;
 
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case

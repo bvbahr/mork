@@ -70,9 +70,6 @@ use crate::stages::{self, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord};
 use crate::told::{Outbox, Sender};
 
-#[cfg(feature = "tap")]
-pub(crate) mod tap;
-
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
@@ -771,8 +768,6 @@ impl Sim {
             self.tell(order(turn), shared, tick, told.as_ref());
         }
         self.laps.lap(Stage::Telling);
-        #[cfg(feature = "tap")]
-        self.tap(shared, tick);
         self.ran += 1;
         self.completed.complete(tick);
     }
