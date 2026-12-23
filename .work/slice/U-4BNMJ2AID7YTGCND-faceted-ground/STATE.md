@@ -48,6 +48,17 @@ Out:
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+None of the criteria is met. What the car spike has shown so far (task/look-ground at 24a1f0d9, Rapier, one 1.9 t 4x4 on cast wheels tuned on flat ground; physics only, not timed), over the same 71 gentle lines of 40 m:
+
+| Ground | Finished at 5 / 10 / 15 m/s | Ride at 5 m/s, median g RMS | Climbs of 30 to 35 degrees made at 5 m/s |
+|---|---|---|---|
+| the trial's facets, as the owner saw them (nodes moved by up to 0.45 m) | 76 / 35 / 15 % | 1.05 | 9 % |
+| the same hill as ramps | 76 / 44 / 30 % | 0.87 | 5 % |
+| facets, half the noise and half the bumps | 99 / 94 / 73 % | 0.54 | not run |
+| facets, a third of the noise and no bumps | 100 / 100 / 94 % | 0.24 | 73 % |
+| that last hill as ramps | 100 / 99 / 87 % | 0.28 | 40 % |
+
+So the roughness of the field decides whether one can drive, and facets do no worse than ramps on the same calm hill. A field that is calm where it is gentle and rough where it is steep (D-EMEOATUI2UBTABFN) is being tried.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
