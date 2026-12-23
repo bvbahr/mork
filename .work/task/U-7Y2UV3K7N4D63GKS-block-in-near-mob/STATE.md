@@ -44,12 +44,13 @@ A step stops a body only at the faces it newly enters, so one that already overl
 
 
 ## Next
-The fix round's one verification (briefs/block-in-near-mob-verify.md on the shelf), when a slot is free. Then it merges after task/spacing, which waits on task/tiers-walk.
+Reviewed; merges after task/spacing, which waits on task/tiers-walk. Its cost for each tick is read on the reference machine with the next scenario-world.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built on task/block-in-near-mob (e9bee6b1, 815bc672, from task/spacing): the server's step holds a full-tier mob whose box overlaps a solid voxel, still and told standing as the far tier does. Five tests, each seen to fail on its fault; the suite (2195 passed, 22 skipped), check and analysis pass on 815bc672. The full-tier traces of the hunts and pack courses in the module tests equal those of 96c29568, but for one test that lays a platform in a mob on purpose. A fuzz of 1.57 million steps left no body overlapping. The check costs 0.14 to 0.21 ms a tick for 256 mobs by a timing on the loaded build host, so it is to be read on the reference machine.
 - The review's two findings are fixed (d04d9432): a mob handed over in the air looks for a block laid on that tick, at 16 to 36 reads and only when edited about; one dug out over nothing falls from the same tick, with no step or jump. A test for each, seen to fail before its fix. check, analysis and the suite pass (2197 passed, 22 skipped). 601cba56 and f2d88c4d do not pass the suite on their own: the squash takes the tip.
+- The fix round's one verification closes both findings with nothing new (briefs/block-in-near-mob-verify-result.md on the shelf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
