@@ -106,6 +106,11 @@ typedef struct Visit {
     /* The chunk the visit looks from. */
     int32_t centre[3];
     uint64_t deadline_ms;
+    /* Set by a client opened to play, from before it joins: once joined, the limit is on the time without a chunk
+       taken in, not on the whole wait for the view. `chunks_taken_in` is the session's count of those
+       (MorkWorldStats) at the last step. */
+    bool for_play;
+    uint64_t chunks_taken_in;
     /* When the client asked to connect, for the marks of its first chunk, of when it has meshed the
        near part of the view distance, and of when it could play, which is once it holds every chunk
        within the whole view distance. */
@@ -168,8 +173,9 @@ typedef struct Visit {
 
 /* The visit takes what it plans its sessions from, the centre and the time limit from `settings`, and gives up
    and fails once that limit, and the time the ticks it listens to take, have passed since it
-   began; the time the player takes to answer whether they trust the server is not counted. `drawing` is null for
-   a client that draws nothing. */
+   began (under `settle`, since it joined, and then since it settled), or, once one `for_play` has joined, since
+   a chunk was last taken in; the time the player takes to answer whether they trust the server is not counted.
+   `drawing` is null for a client that draws nothing. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
                 const MorkSettings *settings, bool asks_trust, bool settle, VisitHold hold, void *hold_context,
                 const VisitDrawing *drawing);

@@ -1532,6 +1532,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
+    app.visit.for_play = for_play();
     app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
                    || ui_window_steps_left(&app.ui);
     visit_step(&app.visit);

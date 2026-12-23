@@ -9,11 +9,27 @@
 #include "report.h"
 #include "settle.h"
 
+/* Gives the waits under way the whole time limit again. */
+static void restart_limit(Visit *visit)
+{
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+}
+
+/* The limit again, and beyond it the time the ticks the visit listens to take at the server's rate. */
+static void restart_limit_and_ticks(Visit *visit, const MorkView *view)
+{
+    restart_limit(visit);
+    if (view->server_tick_hz > 0) {
+        visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
+    }
+}
+
 /* Sets what each attempt at the visit starts from; the log runs on across them. */
 static void begin(Visit *visit)
 {
     memcpy(visit->centre, visit->settings->visit_centre, sizeof visit->centre);
-    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    restart_limit(visit);
+    visit->chunks_taken_in = 0;
     visit->connect_ns = 0;
     visit->first_chunk = false;
     visit->near_meshed = false;
@@ -295,7 +311,7 @@ void visit_trust(Visit *visit, bool trusted)
     visit_log_show(&visit->log, trusted ? "trusting the server's key" : "not trusting the server's key");
     visit->connect_ns += now_ns() - visit->asked_ns;
     /* The time limit is for the waits on the server, which begin again. */
-    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    restart_limit(visit);
     visit->stage = VISIT_JOIN;
 }
 
@@ -345,7 +361,7 @@ void visit_forget(Visit *visit)
     visit_log_show(&visit->log, "forgetting the key trusted at %s", visit->address);
     /* The file is the player's, and another program may hold it: forgetting is waited for no
        longer than a server is. */
-    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    restart_limit(visit);
     visit->stage = VISIT_FORGET;
 }
 
@@ -506,10 +522,7 @@ static void listen_step(Visit *visit, const MorkView *view)
         mark(visit, "connect-to-settled", "rejoin-to-settled");
         visit_log_show(&visit->log, "settled: at server tick %" PRIu64 ", %" PRIu64 " ticks heard",
                        view->last_server_tick, view->ticks_received);
-        visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
-        if (view->server_tick_hz > 0) {
-            visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
-        }
+        restart_limit_and_ticks(visit, view);
     }
     if (visit->settle) {
         if (!visit->settled || view->ticks_received < visit->ticks_at_settled
@@ -530,7 +543,7 @@ static void listen_step(Visit *visit, const MorkView *view)
         return;
     }
     /* The time limit is for the waits on the server, which begin again with the goodbye. */
-    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    restart_limit(visit);
     visit->stage = VISIT_LEAVE;
 }
 
@@ -547,7 +560,7 @@ void visit_rejoin(Visit *visit)
         fail(visit, "could not leave");
         return;
     }
-    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    restart_limit(visit);
     visit->stage = VISIT_LEAVE;
     leave_seat(visit);
 }
@@ -576,6 +589,18 @@ static void step(Visit *visit)
         }
         return;
     }
+    /* A visit for play loads for as long as it takes while the server sends the world: each chunk taken in
+       restarts the limit, so what ends the wait is a limit's time without one. They are told by a count that only
+       rises, as a player who walks lets chunks go while others come. Ticks do not restart the limit, as a server
+       may tick on and never send the rest; nor does meshing, which a visit for play does not wait for. Judged
+       before the limit, as a long frame may bring the chunks and run it out at once. A scripted run's limit is on
+       the whole wait instead, so that it ends whatever arrives. */
+    if (visit->for_play && visit->stage == VISIT_LISTEN) {
+        if (view->world.chunks_taken_in > visit->chunks_taken_in) {
+            restart_limit_and_ticks(visit, view);
+        }
+        visit->chunks_taken_in = view->world.chunks_taken_in;
+    }
     /* The time limit is for the waits on the server and on the player's files: the player answers
        in their own time, and a visit that has heard its ticks waits on nothing while it stays. */
     bool waiting = visit->stage != VISIT_DONE && visit->stage != VISIT_TRUST
@@ -584,7 +609,9 @@ static void step(Visit *visit)
         if (visit->stage == VISIT_FORGET) {
             unforgotten(visit, " in time");
         } else {
-            fail(visit, "timed out");
+            fail(visit, visit->for_play && visit->stage == VISIT_LISTEN
+                            ? "timed out: no more of the world arrived"
+                            : "timed out");
         }
         return;
     }
@@ -618,9 +645,12 @@ static void step(Visit *visit)
             mark(visit, "connect-to-joined", "rejoin-to-joined");
             visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; under --settle the wait to settle is bounded by
-               visit.timeout_ms and the ticks' time is added at the settle. */
+               visit.timeout_ms and the ticks' time is added at the settle. A visit for play waits from here
+               on for the world to keep arriving (step), however long the join took. */
             if (visit->settle) {
-                visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+                restart_limit(visit);
+            } else if (visit->for_play) {
+                restart_limit_and_ticks(visit, view);
             } else if (view->server_tick_hz > 0) {
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
             }

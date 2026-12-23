@@ -122,6 +122,9 @@ pub struct MorkWorldStats {
     pub chunks_wanted: u32,
     /// Chunks whose current state the client holds.
     pub chunks_resident: u32,
+    /// Times a chunk not held has come to be held since the session began: it never falls, so it tells that
+    /// chunks arrive while as many are let go. A newer version of a held chunk does not count.
+    pub chunks_taken_in: u64,
     /// Chunks of the world within the view distance of the chunk the client looks from, how many
     /// of them it holds, and how many it has a mesh of as it holds them: all equal once all within
     /// the view distance is there to draw. Zero while it looks from nowhere.
@@ -2416,9 +2419,11 @@ impl Replica {
                 }
                 // The word says the hash folded; the job has it whole.
                 let state = ChunkState { version: inflight.target.version, hash: self.api.hash(slot) };
-                match self.tables.entries[index].resident.replace(Resident { slot, state }) {
-                    Some(old) => self.retire(old.slot),
-                    None => self.stats.chunks_resident += 1,
+                if let Some(old) = self.tables.entries[index].resident.replace(Resident { slot, state }) {
+                    self.retire(old.slot);
+                } else {
+                    self.stats.chunks_resident += 1;
+                    self.stats.chunks_taken_in += 1;
                 }
                 self.recount(index);
                 let now = clock::now_ns();
@@ -3399,6 +3404,42 @@ pub(crate) mod tests {
         assert_eq!((replica.heard(at), replica.voxel(at)), (None, Some(voxel)), "the chunk held has it");
         assert_eq!(replica.voxel(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_chunk_taken_in_is_counted_though_as_many_are_let_go() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        let counts = |replica: &Replica| (replica.stats().chunks_resident, replica.stats().chunks_taken_in);
+        let generated = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        replica.want(ORIGIN).expect("room");
+        let untouched = ChunkState { version: 0, hash: hash(&generated) };
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(counts(&replica), (1, 1));
+
+        let mut blocks = generated.clone();
+        blocks[0] = other(blocks[0]);
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: blocks[0], hash: hash(&blocks) });
+        advance_until(&mut replica, "the edit to be held", |replica| replica.stats().edits_applied == 1);
+        assert_eq!(counts(&replica), (1, 1), "a newer version of a held chunk");
+
+        // One let go and another taken in with no look at the counts between.
+        let beside = ChunkPos::new(1, 0, 0);
+        replica.want(beside).expect("room");
+        replica.unwant(ORIGIN).expect("queue room");
+        let worldgen = crate::content::tests_support::test_shared().worldgen();
+        let mut blocks = crate::world::chunk::air();
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, beside, &mut blocks);
+        let state = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.on_event(Event::ChunkState { pos: beside, state, parcel: None });
+        advance_until(&mut replica, "the other chunk to be held", |replica| replica.chunk(beside).is_some());
+        assert_eq!(counts(&replica), (1, 2));
 
         pool.stop();
         worker.join().expect("the worker ends");
