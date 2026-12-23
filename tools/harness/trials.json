@@ -42,6 +42,13 @@
       ]
     },
     {
+      "kpi": "world.uplink", "limit_kbit": 64, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": [
+        "walk.up", "stand.up", "r128.concentrated.up", "r128.spread.up", "roof.clean.up", "roof.lossy.up",
+        "r256.up"
+      ]
+    },
+    {
       "kpi": "world.burst", "limit_kbit": 8000, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": ["peak", "build.busiest", "roof.clean.burst", "roof.lossy.burst"]
     },
@@ -55,7 +62,8 @@
   },
   "scenarios": {
     "world": [
-      "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.burst",
+      "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.uplink",
+      "world.burst",
       "world.edit_drawn", "join", "pump.p99"
     ],
     "frame-unsynced": [

@@ -16,7 +16,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     HearingTable, HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WanderTable, WieldedLights,
 };
-use mork_core::net::server::{Listener, Traffic};
+use mork_core::net::server::Listener;
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
@@ -362,8 +362,8 @@ impl Server {
 }
 
 fn snapshot(shared: &Shared, link: &LinkCounters) -> ServerStats {
-    let connections: Vec<Traffic> = shared.lanes.iter().filter_map(Lane::traffic).collect();
-    shared.stats.snapshot(link.snapshot(), connections)
+    let seated = shared.lanes.iter().filter_map(Lane::traffic).collect();
+    shared.stats.snapshot(link.snapshot(), seated)
 }
 
 /// Starts each worker with the parts of the block it owns.

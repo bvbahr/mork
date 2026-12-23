@@ -20,6 +20,7 @@ use mork_core::build::{Build, Denied};
 use mork_core::content::{ExtentContent, ServerContent, ViewDistanceContent};
 use mork_core::movement::MoveInput;
 use mork_core::net::server::Traffic;
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
@@ -32,7 +33,7 @@ use mork_server::stats::{HuntWord, ServerStats};
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
-use super::{FloorWindows, PeakRate, ScriptedClient, busiest, start_server_staged, wait_for};
+use super::{FloorWindows, PeakRate, ScriptedClient, busiest, report_uplink, start_server_staged, wait_for};
 
 pub const TICK_HZ: u32 = 30;
 /// The players a server is sized for (D-CBCY4M2MH23FPM7A).
@@ -208,9 +209,28 @@ impl WalkFloor {
 #[derive(Default)]
 pub struct Checks {
     failed: Vec<String>,
+    measured: bool,
 }
 
 impl Checks {
+    /// A measured run's checks, which hold what a suite's run, on a host of any speed, only reports
+    /// (`check_measured`; D-XZPKTZAKR3B25SHE).
+    pub fn of_measured_run() -> Self {
+        Self { measured: true, ..Self::default() }
+    }
+
+    /// `check`, in a measured run alone.
+    pub fn check_measured(&mut self, phase: &str, holds: bool, what: impl FnOnce() -> String) {
+        if self.measured {
+            self.check(phase, holds, what);
+        }
+    }
+
+    /// The checks that failed so far.
+    pub fn failed(&self) -> &[String] {
+        &self.failed
+    }
+
     /// Notes that `holds` failed in `phase`, as `what` says.
     pub fn check(&mut self, phase: &str, holds: bool, what: impl FnOnce() -> String) {
         if !holds {
@@ -301,6 +321,7 @@ fn all_drawn(players: &mut [ScriptedClient], what: &str) -> Wall {
     let mut opened = vec![false; players.len()];
     loop {
         for (player, opened) in players.iter_mut().zip(&mut opened) {
+            player.stand_if_placed();
             let world = player.view().world;
             *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
         }
@@ -408,6 +429,7 @@ pub fn open(
     let (mut guard, mut opening) = (HangGuard::start(), Opening::new());
     loop {
         each(joining);
+        joining.stand_if_placed();
         let view = joining.view();
         assert!(view.state != MorkConnState::Failed, "the session failed ({:?}) while opening", view.failure);
         let world = view.world;
@@ -469,9 +491,12 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
                 MorkConnState::Connected => {
                     welcomed[n] = true;
                     match still[n] {
-                        None if told => still[n] = Some(player.walk(MoveInput::default())),
-                        Some(seq) if applied >= seq => stepping[n] = true,
-                        _ => {}
+                        None if told => still[n] = player.stand_numbered(),
+                        Some(seq) => {
+                            stepping[n] |= applied >= seq;
+                            player.stand();
+                        }
+                        None => {}
                     }
                 }
                 MorkConnState::Connecting => {}
@@ -534,6 +559,28 @@ fn for_ticks(
         peak.frame(server);
         std::thread::sleep(Duration::from_millis(2)); // wall: pace
     }
+}
+
+/// Reports the rates the `joiners` have carried since their handshakes, which for connections that
+/// have only joined and opened their views are their joins': the highest to one as `<name>.down` and
+/// from one as `<name>.up`, apart from the steady figures and held to no budget.
+pub fn report_join_rates(name: &str, joiners: &[Traffic]) {
+    // wall: measure
+    let down = joiners.iter().map(Traffic::sent_kbit_per_s).max().expect("a joiner");
+    let up = joiners
+        .iter()
+        .map(|joiner| {
+            // Bits per millisecond are kilobits per second.
+            // wall: measure
+            let millis = u64::try_from(joiner.age.as_millis()).unwrap_or(u64::MAX);
+            (joiner.received_bytes * 8).checked_div(millis).unwrap_or(0)
+        })
+        .max()
+        .expect("a joiner");
+    // wall: measure
+    report(&format!("{name}.down"), down, "kbit/s");
+    // wall: measure
+    report(&format!("{name}.up"), up, "kbit/s");
 }
 
 /// The bytes sent to every connection between two reads of the server's stats.
@@ -682,19 +729,41 @@ impl<'a> Crowd<'a> {
         pump_current(self.server, &mut self.players);
     }
 
-    /// The players stand where they are for `ticks`, gathered in one another's view: what a player is
-    /// sent while the others stand, beside what it is sent while they build.
-    pub fn stand(&mut self, ticks: u64) {
-        self.stand_named(ticks, "stand");
+    /// Who each player is and how many inputs it has sent.
+    fn inputs_sent(&self) -> Vec<(Fingerprint, u64)> {
+        self.players.iter().map(|player| (player.identity(), player.inputs_sent())).collect()
     }
 
-    /// Like `stand`, reporting its busiest-connection rate under `<name>.busiest`.
-    pub fn stand_named(&mut self, ticks: u64, name: &str) {
-        let (before, took) = (self.server.stats(), Stopwatch::start());
+    /// Reports `<name>.up` over the window between the two readings of the server's `stats`, `sent`
+    /// being each player's inputs as the first was taken, and the second taken just before this.
+    fn report_uplink_since(
+        &self,
+        name: &str,
+        stats: (&ServerStats, &ServerStats),
+        sent: &[(Fingerprint, u64)],
+        checks: &mut Checks,
+    ) {
+        let (before, after) = stats;
+        let sent: Vec<(Fingerprint, u64)> =
+            self.inputs_sent().iter().zip(sent).map(|(&(of, now), &(_, then))| (of, now - then)).collect();
+        report_uplink(name, before, after, &sent, checks);
+    }
+
+    /// The players stand where they are for `ticks`, gathered in one another's view: what a player is
+    /// sent while the others stand, beside what it is sent while they build.
+    pub fn stand(&mut self, ticks: u64, checks: &mut Checks) {
+        self.stand_named(ticks, "stand", checks);
+    }
+
+    /// Like `stand`, reporting its busiest-connection rates under `<name>.busiest` and `<name>.up`.
+    pub fn stand_named(&mut self, ticks: u64, name: &str, checks: &mut Checks) {
+        let (before, took, sent) = (self.server.stats(), Stopwatch::start(), self.inputs_sent());
         for_ticks(self.server, ticks, &mut self.players, |_, player| {
             player.walk_once_a_tick(MoveInput::default());
         });
-        busiest(&before.connections, &self.server.stats().connections, took.wall()).report(&format!("{name}.busiest"));
+        let (after, over) = (self.server.stats(), took.wall());
+        busiest(&before.connections, &after.connections, over).report(&format!("{name}.busiest"));
+        self.report_uplink_since(name, (&before, &after), &sent, checks);
     }
 
     /// Walks every player to within `GATHER_RADIUS_M` of the crowd's `midpoint` and waits for
@@ -1067,26 +1136,25 @@ impl<'a> Crowd<'a> {
     /// interest, those it was told and the parts it took.
     pub fn hold_horde(&mut self, horde: &mut Horde, ticks: u64, name: &str, checks: &mut Checks) {
         let before = self.server.stats();
-        let (server, warm) = (self.server, before.ticks + u64::from(TICK_HZ));
+        let server = self.server;
         let expected: Vec<(u16, u8)> = horde.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect();
         let mut hearing: Vec<Hearing> = self.players.iter().map(|_| Hearing::new(u64::from(TICK_HZ / 2))).collect();
-        let mut settled: Option<(Vec<Traffic>, Stopwatch)> = None;
-        for_ticks(self.server, ticks, &mut self.players, |n, player| {
+        // A second in, the horde is settled: every client is told of each hunter, every word within the floor interval.
+        let settle = u64::from(TICK_HZ);
+        checks.check(name, ticks > settle, || "the horde never settled".to_owned());
+        for_ticks(server, settle, &mut self.players, |n, player| horde.pace.step(n, player));
+        // The window's start: the counters, the clock and every player's inputs, before any player steps again.
+        let (since, took, sent) = (server.stats(), Stopwatch::start(), self.inputs_sent());
+        for_ticks(server, ticks.saturating_sub(settle), &mut self.players, |n, player| {
             horde.pace.step(n, player);
-            // A second in, the horde is settled: every client is told of each hunter, every word within the floor interval.
-            let stats = server.stats();
-            if stats.ticks >= warm {
-                settled.get_or_insert_with(|| (stats.connections, Stopwatch::start()));
-                hearing[n].sample(player, &expected, server);
-            }
+            hearing[n].sample(player, &expected, server);
         });
-        let after = self.server.stats();
+        // The window's end: the counters and the clock, read together.
+        let (after, over) = (server.stats(), took.wall());
         // The steady downlink is the busiest connection's once the horde is settled, not while it
         // arrives.
-        match settled {
-            Some((since, took)) => busiest(&since, &after.connections, took.wall()).report(&format!("{name}.busiest")),
-            None => checks.check(name, false, || "the horde never settled".to_owned()),
-        }
+        busiest(&since.connections, &after.connections, over).report(&format!("{name}.busiest"));
+        self.report_uplink_since(name, (&since, &after), &sent, checks);
         let counted = after.ticks - before.ticks;
         let hunting = after.mobs_hunting - before.mobs_hunting;
         let (waiting, unwanted) =
@@ -1183,6 +1251,7 @@ impl<'a> Crowd<'a> {
 
         let placed = super::placed_block();
         let (before, took, mut sent) = (self.server.stats(), Stopwatch::start(), 0_u64);
+        let inputs = self.inputs_sent();
         let peak = for_ticks(self.server, ticks, &mut self.players, |_, player| {
             let built = player.build_once_a_tick(|player, tick| {
                 build_of(player, usize::try_from(tick).expect("a short run"), placed)
@@ -1190,6 +1259,7 @@ impl<'a> Crowd<'a> {
             sent += u64::from(built);
         });
         let (after, over) = (self.server.stats(), took.wall());
+        self.report_uplink_since("build", (&before, &after), &inputs, checks);
         let taken = |stats: &ServerStats| stats.edits_applied + stats.builds_ignored();
         let done = wait_for(
             "the server to take every build",
@@ -1231,7 +1301,7 @@ impl<'a> Crowd<'a> {
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
         let from: Vec<_> = self.players.iter_mut().map(|player| player.player().position).collect();
         let way = u16::try_from(65536 / self.players.len()).expect("a turn is shared among a few");
-        let (before, took) = (self.server.stats(), Stopwatch::start());
+        let (before, took, inputs) = (self.server.stats(), Stopwatch::start(), self.inputs_sent());
         let mut floor = WalkFloor::new(before.ticks, ticks);
         let server = self.server;
         let peak = for_ticks(server, ticks, &mut self.players, |n, player| {
@@ -1266,6 +1336,7 @@ impl<'a> Crowd<'a> {
         let sent = bytes_sent(&before, &after);
         report("walk.mean_walked", f64::from(mean), "m");
         busiest(&before.connections, &after.connections, over).report("walk.steady");
+        self.report_uplink_since("walk", (&before, &after), &inputs, checks);
         peak.report("walk.peak");
         checks.check("walk", mean >= least, || {
             format!("they walked {walked:?} m, {mean:.1} m on average, under {least:.1} m")
