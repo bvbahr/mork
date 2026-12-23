@@ -22,7 +22,7 @@ Each subject (a chunk, an actor, a player's private state) is replicated as vers
 State is robust and bounded. Events give clients the causes (who broke the door), which presentation needs. Rebuilding derived data on the receiving side keeps the protocol and saves small, and nothing derived can fall out of step.
 
 ## Consequences
-- Untouched chunks are generated on the client and checked against the server's hash. Edited chunks travel as a difference from the generated terrain, cached on the client in a bounded cache keyed by version.
+- Untouched chunks are generated on the client and checked against the server's hash. An edited chunk's answer is the whole chunk, raw or as runs of equal voxels, and needs no generated base; later edits follow it as sections of single changes (amended 2026-12-23).
 - Actors travel as self-contained versioned records, expired on silence, not as deltas against an acknowledged baseline: a delta makes silence mean "unchanged", which expiry cannot have (D-PLHL4VJV6T22U665; amended 2026-12-16). Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
 - The sim runs at 30 Hz as the starting point.
 - Skylight column heights are the one derived value networked, as versioned state of their own (D-IS7LJOMNXTXGBNBB, under D-DN5S2O3ILYK6OQWP): a client cannot rebuild them from the chunks it holds.

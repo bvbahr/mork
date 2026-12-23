@@ -7,6 +7,7 @@ owner:
 created: 2026-12-23
 success_criteria:
   - No slide or fall leaves a body overlapping a solid voxel by the core's own overlap test, in every direction and at every offset a chunk has, shown by a test that fails without the fix
+  - A size with no room for rounding, a box of whole voxels and two skins across or up, is refused at load with a reason a modder can act on
   - 'What bodies did before is otherwise unchanged: they rest, step up a ledge and stop at walls as they did, and the replays and scenario tests hold'
 ---
 
@@ -24,10 +25,11 @@ Out: the reduced tier, whose prototype found the fault (proto/tiers-reduced, f25
 - The step is shared by the server, the prediction and the replays, so all change at once.
 
 ## Next
-A coder on task/slide-rounding once a slot is free (shelf briefs/slide-rounding-coder.md); then a review, the merge, and the same lines leave tiers step 8a.
+Re-scoped on 2026-12-23, after its one fix round and verification left two open (shelf briefs/slide-rounding-verify-result.md). A box of whole voxels and two skins has no place that rounding cannot put in the next layer, so no rule of the step can hold for it: such sizes are refused at load, a new criterion. And a push back asks about solid voxels only, since a ladder's top over the head is not in its way. Then one review of what this adds, and the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 1a98c79e: the slide's layers are summed as `overlaps` sums them, a push back takes a new layer only if it is empty, and a box that crosses a chunk's border is held to the layers it was clear in. Sweeps of 100,000 tries, over borders too, fail without each part. No golden moved; check, analysis and the suite pass. A step within a chunk costs what it did, one over a border some 25 ns more.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

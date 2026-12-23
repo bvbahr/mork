@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1, 2, 3, 3b, 4 and 6 are on main. Step 5 comes next, with the pair the owner took, and 5b prices regions on it. Step 4b, over the edge, counts and tries beside 5, and builds after it. Step 7 follows 4b and 5. Step 8 designed the reduced tier, and 8a to 8d build it; criterion 2 and the last gates wait for them.
+Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the edge, was tried; what becomes of both is with the owner. Next are 8a and 8b, which need no answer, and 7, after the route builds that go on through a change of ground (U-XPX2QVLH4PW5QHTI). Step 8 designed the reduced tier, and 8a to 8d build it; criterion 2 and the last gates wait for them.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -79,7 +79,7 @@ Steps 1, 2, 3, 3b, 4 and 6 are on main. Step 5 comes next, with the pair the own
   - Done when: wanted is position alone, ready is held ground, and the report counts mobs that wait apart from mobs not wanted, with the longest wait.
 - [ ] 7. **The first gates: R128's tick, and P256 with its burst** (1).
   - P256's placement is asserted as in step 3, and P256 is timed in no other.
-  - The burst is the roof phase's volume at its cadence, 4,096 edits at 48 a tick, laid across the routes held at that moment. It goes through the desk as every request does, queued ahead by a few callers that do not wait for one reply before the next request, so that the desk always has a tick's worth. Each tick reports edits attempted, changed and applied, how many crossed a held route, and rebuilds an edit caused apart from the others.
+  - The burst is the roof phase's volume at its cadence, 4,096 edits at the tick's cap of the roof's laying desk, twice the content's `desk` cap and read from it (44 a tick now, 48 in the prototype's readings), laid across the routes held at that moment. It goes through the desk as every request does, queued ahead by a few callers that do not wait for one reply before the next request, so that the desk always has a tick's worth. Each tick reports edits attempted, changed and applied, how many crossed a held route, and rebuilds an edit caused apart from the others.
   - A control phase asks as today, a thread for each request in flight. A third edits in every tick. Both are reported and not judged.
   - Done when: both hold 8 ms, and the run shows rebuilds that edits caused on routes in use. If the burst fails, DESIGN.md's kept hash is weighed first, never a budget that misses step 5's bar. If at 4,000 it leaves some 0.6 ms, it is run at 6,000 too.
 - [x] 8. **The reduced tier's design** (0.5). DESIGN.md, 7. A prototype priced it; the bound of 1 ms is in doubt and goes to the reference machine in 8c.

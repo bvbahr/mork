@@ -24,4 +24,4 @@ Light crosses chunk edges, so the heights are the one derived value a client can
 ## Consequences
 - D-X64KZJS6PXJEYSZI's rule stands for everything else; the heights are its one named exception.
 - A refused column lights its caves too; it happens only past the server's column limit, which a test ties to the client's.
-- A large build sends a datagram per changed top.
+- A large build sends a delta per changed top. The deltas of a column share a section, and sections share a datagram (`core/src/protocol/edits.rs`).
