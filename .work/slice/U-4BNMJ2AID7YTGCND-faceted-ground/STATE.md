@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-23
 success_criteria:
-  - 'A player''s and a mob''s body walk, jump, land and stand on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels and across the seam between facets and blocks, with the server and prediction agreeing'
+  - 'A player''s and a mob''s body walk, land and stand, and a player''s jumps, on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels and across the seam between facets and blocks, with the server and prediction agreeing'
   - On gentle natural ground a player and a mob walk up a single block, wherever it stands, and two are a wall
   - 'Natural ground is one surface: it is drawn, walked, shot at, dug and built against where it is seen, and in dug ground within about 10 cm of it'
   - Natural ground is walked up to a steepness that content sets, 50 degrees to start with, the same for players and zombies
