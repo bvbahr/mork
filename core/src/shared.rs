@@ -39,7 +39,7 @@ pub enum Command {
     Join,
     /// The client's answer to `Event::AwaitingContent`: its load of the announced content failed
     /// for `reason`, which the server is told with what differed, as `Shared::told_detail` holds
-    /// it when the command is sent.
+    /// it when the command is sent (`Shared::record_details`).
     DeclineJoin(Decline),
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
     Trust(bool),
@@ -70,8 +70,10 @@ pub enum Command {
     },
 }
 
-/// The two texts of a decline: what this side logs, and what the peer is sent. They differ only where the first holds
-/// what is this computer's own, as a detail sent carries nothing local (D-4SQBHPR4NLSROU5T).
+/// The two texts of a decline or a failure: what this side logs, and what the peer is sent of it, or was to be, as a
+/// send that fails is recorded nowhere (`net::client`'s `leave`). A detail sent carries nothing local
+/// (D-4SQBHPR4NLSROU5T), so the two differ where the first holds what is this computer's own, and the second is empty
+/// where nothing was to be sent. Each writer says which, as none is given one text for both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclineDetails {
     pub logged: MorkDeclineDetail,
@@ -79,9 +81,14 @@ pub struct DeclineDetails {
 }
 
 impl DeclineDetails {
-    /// `detail` for both readers: it holds nothing local.
+    /// `detail` for both readers: it is for the peer as it is, so it holds nothing local.
     pub fn alike(detail: MorkDeclineDetail) -> Self {
         Self { logged: detail, told: detail }
+    }
+
+    /// `detail` for this side's log alone: nothing of it is to be sent.
+    pub fn unsent(detail: MorkDeclineDetail) -> Self {
+        Self { logged: detail, told: MorkDeclineDetail::NONE }
     }
 }
 
@@ -287,20 +294,15 @@ impl Shared {
         *self.server.lock().expect("no thread panics while holding the lock")
     }
 
-    /// Runtime: records what differed, then says the join is declined for `reason`, by whichever
-    /// side declined it.
-    pub async fn decline(&self, reason: Decline, detail: MorkDeclineDetail) {
-        self.tell_detail(detail);
+    /// Runtime: records what differed, then says the join is declined for `reason`.
+    pub async fn decline(&self, reason: Decline, details: DeclineDetails) {
+        self.record_details(&details);
         self.emit(Event::Declined(reason)).await;
     }
 
-    /// Either side: records what differed or failed, before the event or command that tells of it.
-    pub fn tell_detail(&self, detail: MorkDeclineDetail) {
-        self.tell_details(&DeclineDetails::alike(detail));
-    }
-
-    /// API thread: as `tell_detail`, for a `Command::DeclineJoin` whose two readers are given different texts.
-    pub fn tell_details(&self, details: &DeclineDetails) {
+    /// Either side: records what differed or failed, before the event or command that tells of it. It sends
+    /// nothing, so `told` says what is for the peer, not what reached it.
+    pub fn record_details(&self, details: &DeclineDetails) {
         *self.decline_detail.lock().expect("no thread panics while holding the lock") = *details;
     }
 
@@ -310,7 +312,7 @@ impl Shared {
         self.decline_detail.lock().expect("no thread panics while holding the lock").logged
     }
 
-    /// Runtime: what the peer is sent with a `Command::DeclineJoin`.
+    /// Runtime: what the peer is sent of the same, or was to be; empty where nothing was to be sent.
     pub fn told_detail(&self) -> MorkDeclineDetail {
         self.decline_detail.lock().expect("no thread panics while holding the lock").told
     }

@@ -593,8 +593,8 @@ fn the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api() {
     assert_eq!(for_view(), MorkResult::Ok);
     pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
     assert_eq!(view().decline, MorkDecline::NoViewDistanceFits);
-    let told = view().decline_detail.text();
-    assert!(told.contains("past the allowance of 1"), "the detail names what bound it: {told}");
+    let logged = view().decline_detail.text();
+    assert!(logged.contains("past the allowance of 1"), "the detail names what bound it: {logged}");
 
     // The reason found is of the server that announced itself: the next announcement leaves none.
     // SAFETY: a live handle, and a NUL-terminated address.
@@ -2791,8 +2791,22 @@ fn a_server_announcing_more_actors_than_the_client_draws_is_declined_for_it() {
     // SAFETY: the live core's view, read at once.
     let view = unsafe { &*mork_core_view(core) };
     assert_eq!(view.decline, MorkDecline::TooManyActors);
-    let told = view.decline_detail.text();
-    assert!(told.contains("256") && told.contains("255"), "the detail names the slots and the most: {told}");
+    let logged = view.decline_detail.text();
+    assert!(logged.contains("256") && logged.contains("255"), "the detail names the slots and the most: {logged}");
+    let slots = logged.to_owned();
+
+    // The next join is declined with no content call of its own: it has nothing of the one before to tell.
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    // SAFETY: a live handle.
+    let declined = unsafe { mork_core_decline_join(core, MorkDecline::ContentUnusable as u32) };
+    assert_eq!(declined, MorkResult::Ok);
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    // SAFETY: the live core's view, read at once.
+    assert_eq!(unsafe { &*mork_core_view(core) }.decline_detail.text(), "");
+    let told = server.declined.lock().expect("no test thread panics holding the lock").clone();
+    assert_eq!(told, [slots, String::new()], "each join is declined with its own detail");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

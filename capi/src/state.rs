@@ -905,8 +905,8 @@ pub struct CoreApi {
     /// The key of the server of the join's content stage, since it was reached: the one server whose
     /// cache entries a content load may read besides `install`; none before a join reaches one.
     server: Option<Fingerprint>,
-    /// What the last content call that failed would log and tell a server, its client folders taken
-    /// out; what `decline_join` logs and sends.
+    /// What `decline_join` logs and sends: what the join's last content call, if it failed, would log
+    /// and tell the server, its client folders taken out. A new join starts with nothing.
     kept_detail: DeclineDetails,
     /// The never-darker check, for a client started for checks.
     check: Option<Check>,
@@ -1926,6 +1926,7 @@ impl CoreApi {
         self.walk_report.reset();
         self.server = None;
         (self.planned, self.unfit) = (None, None);
+        self.kept_detail = DeclineDetails::alike(MorkDeclineDetail::NONE);
         MorkResult::Ok
     }
 
@@ -1972,7 +1973,7 @@ impl CoreApi {
 
     /// Sends the decline of a join that is `AwaitingContent`.
     fn send_decline(&mut self, reason: Decline, details: &DeclineDetails) -> MorkResult {
-        self.shared.tell_details(details);
+        self.shared.record_details(details);
         if !self.shared.send_command(Command::DeclineJoin(reason)) {
             return MorkResult::QueueFull;
         }
@@ -2392,8 +2393,9 @@ impl CoreApi {
             Event::AwaitingContent | Event::Trust(Verdict::Asked) if self.view.state == MorkConnState::Closing => {}
             Event::AwaitingContent => {
                 self.view.announcement = self.shared.announced();
-                // A plan is of the server announced, so a new announcement leaves none.
+                // A plan and a failure are of the server announced, so a new announcement leaves neither.
                 (self.server, self.planned, self.unfit) = (self.shared.server(), None, None);
+                self.kept_detail = DeclineDetails::alike(MorkDeclineDetail::NONE);
                 self.enter_state(MorkConnState::AwaitingContent);
             }
             Event::Declined(reason) => {

@@ -29,7 +29,7 @@ use crate::protocol::{
     actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, digests_in, edits_in,
     shared_content_in,
 };
-use crate::shared::{Command, Event, Shared};
+use crate::shared::{Command, DeclineDetails, Event, Shared};
 
 /// How long the client waits for the server to close an ending connection, or retries a
 /// connection refusal right after a trust probe or cancelled join while its place is freed.
@@ -371,7 +371,7 @@ async fn join(
     // What a previous join announced, failed at or was declined for is not this one's.
     shared.announce(MorkAnnouncement::default());
     shared.serve_with(None);
-    shared.tell_detail(MorkDeclineDetail::NONE);
+    shared.record_details(&DeclineDetails::alike(MorkDeclineDetail::NONE));
     let mut backoff = PROBE_RETRY_INITIAL_BACKOFF;
     let (endpoint, connection) = loop {
         // Each attempt opens its own endpoint so a refused handshake's ~3 s initial close timer
@@ -409,7 +409,7 @@ async fn join(
                     }
                 }
                 let detail = MorkDeclineDetail::of(format_args!("the server refused a new connection"));
-                shared.decline(Decline::ServerFull, detail).await;
+                shared.decline(Decline::ServerFull, DeclineDetails::unsent(detail)).await;
                 return Ok(Joining::Over);
             }
             Err(_) => return Err(Failure(MorkFailure::Connect)),
@@ -463,7 +463,7 @@ async fn handshake_and_fetch(
             shared.announce(announcement);
             if let Some((reason, detail)) = MorkAnnouncement::of_this_core().disagreement(&announcement) {
                 leave(connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
-                shared.decline(reason, detail).await;
+                shared.decline(reason, DeclineDetails::alike(detail)).await;
                 return Ok(None);
             }
             announcement.content
@@ -472,7 +472,7 @@ async fn handshake_and_fetch(
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
             await_server_close(connection).await;
-            shared.decline(reason, detail).await;
+            shared.decline(reason, DeclineDetails::unsent(detail)).await;
             return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
@@ -481,7 +481,7 @@ async fn handshake_and_fetch(
         fetch(shared, &link.cache, &mut send, &mut recv, &mut scratch, announced, offered).await?
     {
         leave(connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
-        shared.decline(reason, detail).await;
+        shared.decline(reason, DeclineDetails::alike(detail)).await;
         return Ok(None);
     }
     Ok(Some((send, recv, scratch)))
@@ -541,7 +541,8 @@ fn load_fetched(
                 }
                 let mut notes = CacheNotes::default();
                 cache.place(ContentOrigin::Server(server), &loaded, &mut notes).map(|_| None).map_err(|error| {
-                    shared.tell_detail(MorkDeclineDetail::of(format_args!("{error}")));
+                    let detail = MorkDeclineDetail::of(format_args!("{error}"));
+                    shared.record_details(&DeclineDetails::unsent(detail));
                     Failure(MorkFailure::Cache)
                 })
             }
@@ -568,10 +569,10 @@ async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Stag
                     return Ok(Some(staged));
                 }
                 Command::DeclineJoin(reason) => {
-                    let logged = shared.decline_detail();
                     let told = Message::Declined { reason, detail: shared.told_detail() };
                     leave(connection, send, &told, scratch).await;
-                    shared.decline(reason, logged).await;
+                    // The API thread recorded both texts before the command.
+                    shared.emit(Event::Declined(reason)).await;
                     return Ok(None);
                 }
                 Command::Disconnect => {
@@ -632,7 +633,7 @@ async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::S
         Some(Message::Declined { reason, detail }) => {
             let _ = send.finish();
             await_server_close(connection).await;
-            shared.decline(reason, detail).await;
+            shared.decline(reason, DeclineDetails::unsent(detail)).await;
             return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
@@ -1482,8 +1483,59 @@ mod tests {
         .expect("timed out waiting for client event")
     }
 
+    /// A failure that only the player may see, as the cache's is with the file it names, leaves
+    /// nothing in the text of what the server was told, as nothing was told.
+    #[test]
+    fn a_failure_only_the_player_sees_leaves_nothing_in_the_told_detail() {
+        let content = SharedContent::load(&compiled("test")).expect("the test content pack loads");
+        let announced = MorkContentIdentity::of(&content);
+        let (shared, folder) = (Shared::new(), Scratch::new("told-nothing"));
+        // A cache whose folder is a file, where nothing can be placed.
+        let blocked = folder.path().join("blocked");
+        std::fs::write(&blocked, "").expect("the file is written");
+        let cache = ContentCache::new(&blocked, 4);
+        let mut scratch = frame(content.payload());
+        let failed = load_fetched(&shared, &cache, &mut scratch, announced, Fingerprint([7; 32]));
+        assert!(matches!(failed, Err(Failure(MorkFailure::Cache))), "nothing can be placed");
+        let logged = shared.decline_detail();
+        let name = folder.path().file_name().expect("a name").to_string_lossy().into_owned();
+        assert!(logged.text().contains(&name), "the player is told which folder: {}", logged.text());
+        assert_eq!(shared.told_detail(), MorkDeclineDetail::NONE);
+    }
+
+    /// Serves a session up to the client's decline of its join, and returns the detail it was sent.
+    async fn hear_decline(
+        listener: &super::super::server::Listener,
+        announcement: &MorkAnnouncement,
+    ) -> MorkDeclineDetail {
+        let mut session = listener.accept().await.expect("accept").establish().await.expect("establish");
+        session.receive_hello().await.expect("hello");
+        session.announce(announcement).await.expect("ann");
+        let Ok(Message::Declined { reason, detail }) = session.next_message().await else {
+            panic!("the client declines the join")
+        };
+        session.end(super::super::server::SessionEnd::Declined(reason));
+        detail
+    }
+
+    /// Joins the server at `address` and declines at its content stage, with a text to log and another to send.
+    async fn decline_the_join(shared: &Shared, address: SocketAddr) -> DeclineDetails {
+        let details = DeclineDetails {
+            logged: MorkDeclineDetail::of(format_args!("past the 313373 bytes this computer leaves")),
+            told: MorkDeclineDetail::of(format_args!("past what this client's memory leaves")),
+        };
+        assert!(shared.send_command(Command::Connect { address }));
+        assert!(matches!(next_event(shared).await, Event::AwaitingContent));
+        shared.record_details(&details);
+        assert!(shared.send_command(Command::DeclineJoin(Decline::ContentUnusable)));
+        assert!(matches!(next_event(shared).await, Event::Declined(Decline::ContentUnusable)));
+        details
+    }
+
     /// After a client leave (`Bye`) or a server decline (`Declined`), the client does not report
     /// `Closed` or `Declined` until the server closes the connection (after freeing its place).
+    /// What the client then holds as told to the server is nothing for the server's decline, and for
+    /// its own the text on the wire, never the one it logs.
     #[test]
     fn client_waits_for_server_close_after_leave_and_decline() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1561,7 +1613,9 @@ mod tests {
                     decline_freed.store(true, Ordering::Release);
                     s2.end(SessionEnd::Declined(Decline::ServerFull));
 
+                    let sent = hear_decline(&listener, &announcement).await;
                     listener.close().await;
+                    sent
                 })
             };
 
@@ -1591,9 +1645,16 @@ mod tests {
             allow_decline_close.notify_one();
             assert!(matches!(next_event(shared).await, Event::Declined(Decline::ServerFull)));
             assert!(decline_freed.load(Ordering::Acquire), "server had freed its place before client saw Declined");
+            assert_eq!(shared.told_detail(), MorkDeclineDetail::NONE, "nothing was for the server");
+
+            // Case 3: Client decline
+            let details = decline_the_join(shared, addr).await;
+            let sent = server_task.await.expect("server task");
+            assert_eq!(sent, details.told, "the server is sent the told text");
+            assert_eq!(shared.told_detail(), sent, "what is held as told is the text on the wire");
+            assert_eq!(shared.decline_detail(), details.logged);
 
             driver.abort();
-            server_task.await.expect("server task");
         });
     }
 
