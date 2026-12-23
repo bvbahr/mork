@@ -8,11 +8,14 @@
    - `ramps` eases the drawn ground alone, from a map of the topmost surface built in the client: the
      sim still walks steps, and ground under an overhang keeps its steps;
    - `shadow` sweeps that same map along the sun, on the CPU, whenever pages change;
-   - `actor` draws the study's own figures at places a file gives, in place of the actors told. */
+   - `actor` draws the study's own figures at places a file gives, in place of the actors told;
+   - `facets` moves the ground's corners once more on the client's main thread (look_facets.h), and in a
+     cave the study's torch lights the ground as a light of its own, where the sim has none. */
 
 #include <stdint.h>
 
 #include "camera.h"
+#include "look_tune.h"
 #include "mork_core.h"
 #include "sky.h"
 #include "sokol_gfx.h"
@@ -40,16 +43,28 @@ typedef enum LookPart {
     LOOK_TREES,
     /* The surfaces' colours without their texture. */
     LOOK_MUTED,
+    /* The ground in flat facets, each of one colour, and built blocks worn: the shaders of client/look. The
+       parts below are its own and do nothing without it. */
+    LOOK_FACETS,
+    /* Sparse clumps of broad blades, in place of `grass`. */
+    LOOK_TUFTS,
+    /* The palettes, which set sun, sky, haze, surfaces and tone together: the first where neither is on. */
+    LOOK_WARM_WORN,
+    LOOK_COLD_BLEAK,
+    /* The ground near the study's torch lit by the way it faces it. */
+    LOOK_TORCH_FACING,
     LOOK_PARTS,
 } LookPart;
 
 /* The buffers the study adds to the pool. */
-constexpr int LOOK_GPU_BUFFERS = 4;
+constexpr int LOOK_GPU_BUFFERS = 6;
 
 #define LOOK_BODIES 8
 /* The ground map's bindings: a storage buffer's is its own in each stage. */
 #define LOOK_GROUND_VS 5
 #define LOOK_GROUND_FS 6
+/* How the faceted ground's corners are moved, four words a quad, in the terrain's vertex stage. */
+#define LOOK_MOVED_VS 7
 
 typedef struct LookUniforms {
     /* ramps, sun, texture (-1: its colours alone), shadow; haze, sky, coarse (1 lit, 2 eased), warm. */
@@ -63,6 +78,9 @@ typedef struct LookUniforms {
     /* The study's torch from the eye, in metres, and its level: what lights the grass and the figures,
        which read no light of the world's. The ground takes the sim's own carried light. */
     float torch[4];
+    /* facets, torch-facing, the palette (0 warm, 1 cold), whether the study stands in a cave. */
+    float more[4];
+    LookTuneValues tune;
 } LookUniforms;
 
 #define LOOK_UNIFORMS                                                                                                  \
@@ -70,11 +88,13 @@ typedef struct LookUniforms {
     [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "look_sun" },                                                  \
     [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "look_eye" },                                                  \
     [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = LOOK_BODIES, .glsl_name = "look_bodies" },                \
-    [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "look_torch" }
+    [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "look_torch" },                                             \
+    [5] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "look_more" },                                              \
+    [6] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = LOOK_TUNES, .glsl_name = "look_tune" }
 
-/* The shared GLSL: the ground map, and in a fragment stage the shading over it. */
-extern const char *const LOOK_VS_GLSL;
-extern const char *const LOOK_FS_GLSL;
+/* The terrain stages' GLSL: the ground map, and in the fragment stage the shading over it. */
+const char *look_terrain_vs(void);
+const char *look_terrain_fs(void);
 
 /* Whether any part is on. */
 bool look_on(void);
@@ -86,7 +106,8 @@ float look_layer(const float colour[4]);
 /* What each of `content`'s blocks is to the ground. */
 void look_take_kinds(const MorkContent *content);
 
-bool look_init(int width, int height);
+/* `pages` is how many the terrain's pages are. */
+bool look_init(int width, int height, uint32_t pages);
 void look_shutdown(void);
 /* After the pages changed, or the eye left its chunk: rebuilds the ground map. */
 void look_ground(const MorkTerrain *terrain, const Camera *camera);
@@ -94,6 +115,9 @@ void look_frame(const Camera *camera, const SkyUniforms *sky);
 const LookUniforms *look_uniforms(void);
 sg_view look_ground_view(void);
 sg_view look_surface_view(void);
+sg_view look_moved_view(void);
+/* Said before `look_ground` in a frame that is to be saved. */
+void look_shot_due(void);
 sg_sampler look_surface_sampler(void);
 
 /* Inside the world's pass, before and after the terrain. */
@@ -106,5 +130,22 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
 void look_post(const WorldTarget *target);
 sg_image look_shown(const WorldTarget *target);
 sg_view look_shown_texture(const WorldTarget *target);
+
+/* The lab, for trying looks with no rebuild and no new visit: with MORK_LOOK_LAB=<dir> the client keeps its
+   visit and draws only what <dir>/ask asks, lines of `parts`, `tune`, `figures`, `wait <ms>`, `quit` and
+   `shot <png> <eye x y z> <target x y z>`; it takes the ask, reads the shaders again from
+   MORK_LOOK_GLSL=<dir>, and writes <dir>/done once every shot is saved. */
+bool look_lab_on(void);
+/* Whether there is nothing to draw. */
+bool look_lab_idle(void);
+/* Places `camera` for the shot at hand once the visit is `playable`; sets `*remade` when the terrain's
+   pipelines are to be made again, and `*quit`. */
+void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit);
+/* Whether the frame is one to save: the lab draws no other, so that the world loads the sooner. */
+bool look_lab_draws(void);
+/* The file this frame is to be saved as, or null. */
+const char *look_lab_shot(void);
+/* After a shot is saved: says so once it was the last. */
+void look_lab_done(void);
 
 #endif

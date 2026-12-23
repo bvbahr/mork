@@ -57,6 +57,9 @@ typedef struct TerrainCull {
     uint32_t drawn_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
+    /* Whether faces are drawn off their own planes and out of their chunks, by the look study's facets:
+       then none is left out for where it points, and boxes are taken wider. */
+    bool strays;
     /* How many live pages the last cull examined: those of the sectors it may see. */
     uint32_t examined;
 } TerrainCull;

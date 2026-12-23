@@ -1,0 +1,512 @@
+#include "look_facets.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Corner {
+    int32_t at[3];
+    float p[3];
+    float sum[3];
+    float weight;
+    /* Zero when the faces around it close. */
+    uint32_t open;
+    /* How many triangles about it are made of each. */
+    uint8_t near[4];
+    uint8_t level;
+    /* A built block's corner: neither moved nor pushed. */
+    bool built;
+} Corner;
+
+typedef struct Facet {
+    uint64_t key;
+    float centre[3], normal[3];
+    float area;
+    float of[4];
+    /* How level the ground lies there before the push. */
+    float level;
+    uint8_t made;
+} Facet;
+
+static struct {
+    FacetFace *faces;
+    uint32_t face_count, face_room;
+    Corner *corners;
+    uint32_t corner_count, corner_room;
+    Facet *facets;
+    uint32_t facet_count, facet_room;
+    uint32_t *corner_slots, *facet_slots;
+    uint32_t slots;
+    LookTuneValues tune;
+} ground;
+
+static uint32_t hashed(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ x >> 16;
+}
+
+static uint32_t hash_at(int x, int y, int z)
+{
+    return hashed((uint32_t)(x & 511) + 512u * (uint32_t)(z & 511) + 262144u * (uint32_t)(y & 4095));
+}
+
+static float unit(uint32_t h)
+{
+    return (float)(h & 0xffff) / 65535.0f;
+}
+
+/* The tetrahedron `f` lies in, as common.glsl's `look_tetra`. */
+static int tetra(const float f[3], int first[3], int second[3])
+{
+    static const int FIRST[6] = { 0, 0, 2, 1, 1, 2 }, NEXT[6] = { 1, 2, 0, 0, 2, 1 };
+    int which = f[0] >= f[1] ? (f[1] >= f[2] ? 0 : f[0] >= f[2] ? 1 : 2) : (f[0] >= f[2] ? 3 : f[1] >= f[2] ? 4 : 5);
+    for (int i = 0; i < 3; i++) {
+        first[i] = i == FIRST[which];
+        second[i] = first[i] || i == NEXT[which];
+    }
+    return which;
+}
+
+static void add_throw(const int c[3], float share, float out[3])
+{
+    uint32_t h = hash_at(c[0], c[1], c[2]);
+    float side = ground.tune[TUNE_push_side][0], up = ground.tune[TUNE_push_up][0];
+    out[0] += share * ((float)(h & 1023) / 511.5f - 1) * side;
+    out[1] += share * ((float)(h >> 10 & 1023) / 511.5f - 1) * up;
+    out[2] += share * ((float)(h >> 20 & 1023) / 511.5f - 1) * side;
+}
+
+/* `p` with the push there, as common.glsl's `look_push`. */
+static void pushed(const float p[3], float out[3])
+{
+    int b[3], first[3], second[3], at[3];
+    float f[3];
+    for (int i = 0; i < 3; i++) {
+        b[i] = (int)floorf(p[i] / 4);
+        f[i] = p[i] / 4 - (float)b[i];
+        out[i] = p[i];
+    }
+    tetra(f, first, second);
+    float high = fmaxf(f[0], fmaxf(f[1], f[2])), low = fminf(f[0], fminf(f[1], f[2]));
+    float mid = f[0] + f[1] + f[2] - high - low;
+    const float shares[4] = { 1 - high, high - mid, mid - low, low };
+    for (int n = 0; n < 4; n++) {
+        for (int i = 0; i < 3; i++) {
+            at[i] = 4 * (b[i] + (n == 1 ? first[i] : n == 2 ? second[i] : n == 3));
+        }
+        add_throw(at, shares[n], out);
+    }
+}
+
+static bool room_for(void **items, uint32_t *room, uint32_t wanted, size_t size)
+{
+    if (wanted <= *room) {
+        return true;
+    }
+    uint32_t next = wanted + wanted / 2 + 1024;
+    void *grown = realloc(*items, next * size);
+    if (grown == nullptr) {
+        return false;
+    }
+    *items = grown;
+    *room = next;
+    return true;
+}
+
+static uint32_t corner_of(const int32_t at[3], uint8_t level)
+{
+    uint32_t slot = hashed((uint32_t)at[0] * 73856093u ^ (uint32_t)at[1] * 19349663u ^ (uint32_t)at[2] * 83492791u ^ level);
+    for (;; slot++) {
+        uint32_t *held = &ground.corner_slots[slot & (ground.slots - 1)];
+        if (*held == 0) {
+            Corner *corner = &ground.corners[ground.corner_count++];
+            *corner = (Corner){ .at = { at[0], at[1], at[2] },
+                                .p = { (float)at[0], (float)at[1], (float)at[2] }, .level = level };
+            *held = ground.corner_count;
+            return ground.corner_count - 1;
+        }
+        const Corner *corner = &ground.corners[*held - 1];
+        if (memcmp(corner->at, at, sizeof corner->at) == 0 && corner->level == level) {
+            return *held - 1;
+        }
+    }
+}
+
+static uint32_t facet_of(uint64_t key)
+{
+    uint32_t slot = hashed((uint32_t)key ^ hashed((uint32_t)(key >> 32)));
+    for (;; slot++) {
+        uint32_t *held = &ground.facet_slots[slot & (ground.slots - 1)];
+        if (*held == 0) {
+            ground.facets[ground.facet_count++] = (Facet){ .key = key };
+            *held = ground.facet_count;
+            return ground.facet_count - 1;
+        }
+        if (ground.facets[*held - 1].key == key) {
+            return *held - 1;
+        }
+    }
+}
+
+/* The corners of the triangle `t` of a face: 0 1 2 or 0 2 3. */
+static const int TRIANGLES[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+
+static uint64_t facet_key(const FacetFace *face, int t)
+{
+    float f[3];
+    int b[3], first[3], second[3];
+    int axis = face->face >> 1;
+    for (int i = 0; i < 3; i++) {
+        float middle = 0;
+        for (int n = 0; n < 3; n++) {
+            middle += (float)ground.corners[face->corners[TRIANGLES[t][n]]].at[i] / 3;
+        }
+        middle -= i != axis ? 0 : face->face & 1 ? 0.015625f : -0.015625f;
+        b[i] = (int)floorf(middle / 4);
+        f[i] = middle / 4 - (float)b[i];
+    }
+    uint64_t which = (uint64_t)tetra(f, first, second);
+    const uint64_t low = (1u << 18) - 1;
+    return ((uint64_t)(b[0] + (1 << 17)) & low) | ((uint64_t)(b[1] + (1 << 17)) & low) << 18
+         | ((uint64_t)(b[2] + (1 << 17)) & low) << 36 | which << 54 | (uint64_t)face->level << 57 | 1ull << 63;
+}
+
+/* Every quad of every live page as a face over welded corners. */
+static bool weld(const MorkTerrain *terrain, const uint8_t *made)
+{
+    uint32_t most = 0;
+    for (uint32_t s = 0; s < terrain->sector_count; s++) {
+        uint32_t page = terrain->sectors[s].first;
+        for (uint32_t n = 0; n < terrain->sectors[s].pages; n++, page = terrain->next_live[page]) {
+            most += (uint32_t)terrain->page_headers[page * 4 + 3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
+        }
+    }
+    uint32_t slots = 1024;
+    while (slots < most * 4) {
+        slots *= 2;
+    }
+    if (!room_for((void **)&ground.faces, &ground.face_room, most, sizeof *ground.faces)
+        || !room_for((void **)&ground.corners, &ground.corner_room, most * 3, sizeof *ground.corners)
+        || !room_for((void **)&ground.facets, &ground.facet_room, most * 2, sizeof *ground.facets)) {
+        return false;
+    }
+    if (slots > ground.slots) {
+        free(ground.corner_slots);
+        free(ground.facet_slots);
+        ground.corner_slots = malloc(slots * sizeof *ground.corner_slots);
+        ground.facet_slots = malloc(slots * sizeof *ground.facet_slots);
+        ground.slots = ground.corner_slots == nullptr || ground.facet_slots == nullptr ? 0 : slots;
+        if (ground.slots == 0) {
+            return false;
+        }
+    }
+    memset(ground.corner_slots, 0, ground.slots * sizeof *ground.corner_slots);
+    memset(ground.facet_slots, 0, ground.slots * sizeof *ground.facet_slots);
+    ground.face_count = ground.corner_count = ground.facet_count = 0;
+    for (uint32_t s = 0; s < terrain->sector_count; s++) {
+        uint32_t page = terrain->sectors[s].first;
+        for (uint32_t n = 0; n < terrain->sectors[s].pages; n++, page = terrain->next_live[page]) {
+            const int32_t *header = &terrain->page_headers[(size_t)page * 4];
+            uint32_t count = (uint32_t)header[3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
+            for (uint32_t q = 0; q < count; q++) {
+                uint32_t quad = page * MORK_PAGE_QUADS + q;
+                const uint32_t *words = &terrain->pages[(size_t)quad * MORK_QUAD_WORDS];
+                if (words[0] >> 26 & 1 || ground.corner_count + 4 > ground.corner_room) {
+                    continue;
+                }
+                FacetFace *face = &ground.faces[ground.face_count++];
+                *face = (FacetFace){ .quad = quad, .face = (uint8_t)(words[0] >> 15 & 7),
+                                     .level = (uint8_t)(words[1] >> 24), .made = made[words[1] & 0xffff] };
+                int axis = face->face >> 1;
+                for (int k = 0; k < 4; k++) {
+                    int32_t at[3];
+                    for (int i = 0; i < 3; i++) {
+                        at[i] = header[i] * MORK_CHUNK_EDGE_VOXELS + (int32_t)(words[0] >> (5 * i) & 31);
+                    }
+                    at[(axis + 1) % 3] += k == 1 || k == 2 ? (int32_t)(words[0] >> 18 & 15) + 1 : 0;
+                    at[(axis + 2) % 3] += k >= 2 ? (int32_t)(words[0] >> 22 & 15) + 1 : 0;
+                    face->corners[k] = corner_of(at, face->level);
+                }
+                for (int k = 0; k < 4; k++) {
+                    Corner *corner = &ground.corners[face->corners[k]];
+                    corner->built = corner->built || face->made == FACET_BUILT;
+                    uint32_t next = hashed(face->corners[(k + 1) & 3] + 1), before = hashed(face->corners[(k + 3) & 3] + 1);
+                    corner->open += face->face & 1 ? next - before : before - next;
+                }
+                if (face->made != FACET_BUILT) {
+                    face->facets[0] = facet_of(facet_key(face, 0));
+                    face->facets[1] = facet_of(facet_key(face, 1));
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/* Moves each corner free to move by `share` of the way to the mean of what was summed for it, and no
+   farther from its place on the mesh than the sim's own surface would lie from the drawn one. */
+static void move_by(float share)
+{
+    for (uint32_t c = 0; c < ground.corner_count; c++) {
+        Corner *corner = &ground.corners[c];
+        if (corner->weight > 0 && !corner->built && corner->open == 0) {
+            float most = 1.5f * (float)(1 << corner->level);
+            for (int i = 0; i < 3; i++) {
+                float p = corner->p[i] + share * (corner->sum[i] / corner->weight - corner->p[i]);
+                corner->p[i] = fminf(fmaxf(p, (float)corner->at[i] - most), (float)corner->at[i] + most);
+            }
+        }
+        corner->weight = corner->sum[0] = corner->sum[1] = corner->sum[2] = 0;
+    }
+}
+
+static void smooth(void)
+{
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        for (int k = 0; k < 4; k++) {
+            Corner *corner = &ground.corners[face->corners[k]];
+            for (int side = 1; side < 4; side += 2) {
+                const float *p = ground.corners[face->corners[(k + side) & 3]].p;
+                for (int i = 0; i < 3; i++) {
+                    corner->sum[i] += p[i];
+                }
+                corner->weight += 1;
+            }
+        }
+    }
+    move_by(0.6f);
+}
+
+/* The triangle's normal, as long as twice its area, out of the ground. */
+static void normal_of(const FacetFace *face, const float *const p[3], float out[3])
+{
+    float a[3], b[3], turn = face->face & 1 ? 1 : -1;
+    for (int i = 0; i < 3; i++) {
+        a[i] = p[1][i] - p[0][i];
+        b[i] = p[2][i] - p[0][i];
+    }
+    out[0] = turn * (a[1] * b[2] - a[2] * b[1]);
+    out[1] = turn * (a[2] * b[0] - a[0] * b[2]);
+    out[2] = turn * (a[0] * b[1] - a[1] * b[0]);
+}
+
+/* Each facet's plane from its triangles as they lie, pushed or not. */
+static void take_planes(bool as_pushed)
+{
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        Facet *facet = &ground.facets[f];
+        *facet = (Facet){ .key = facet->key, .level = facet->normal[1] };
+    }
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+            Facet *facet = &ground.facets[face->facets[t]];
+            float at[3][3], normal[3];
+            for (int n = 0; n < 3; n++) {
+                const Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                memcpy(at[n], corner->p, sizeof at[n]);
+                if (as_pushed && !corner->built) {
+                    pushed(corner->p, at[n]);
+                }
+            }
+            normal_of(face, (const float *const[3]){ at[0], at[1], at[2] }, normal);
+            float area = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]) + 1e-6f;
+            for (int i = 0; i < 3; i++) {
+                facet->normal[i] += normal[i];
+                facet->centre[i] += area * (at[0][i] + at[1][i] + at[2][i]) / 3;
+            }
+            facet->area += area;
+            facet->of[face->made] += area;
+        }
+    }
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        Facet *facet = &ground.facets[f];
+        float length = sqrtf(facet->normal[0] * facet->normal[0] + facet->normal[1] * facet->normal[1]
+                             + facet->normal[2] * facet->normal[2]);
+        for (int i = 0; i < 3; i++) {
+            facet->centre[i] /= fmaxf(facet->area, 1e-6f);
+            facet->normal[i] = length > 1e-5f ? facet->normal[i] / length : 0;
+        }
+    }
+}
+
+/* Draws every corner toward the planes of the facets around it: inside a facet onto its plane, between two
+   onto the line they meet in. */
+static void flatten(void)
+{
+    take_planes(false);
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+            const Facet *facet = &ground.facets[face->facets[t]];
+            for (int n = 0; n < 3; n++) {
+                Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                float off = 0;
+                for (int i = 0; i < 3; i++) {
+                    off += (corner->p[i] - facet->centre[i]) * facet->normal[i];
+                }
+                for (int i = 0; i < 3; i++) {
+                    corner->sum[i] += corner->p[i] - off * facet->normal[i];
+                }
+                corner->weight += 1;
+            }
+        }
+    }
+    move_by(1);
+}
+
+/* Smooth noise, as common.glsl's `look_drift`. */
+static float drift(float x, float y)
+{
+    int bx = (int)floorf(x), by = (int)floorf(y);
+    float fx = x - (float)bx, fy = y - (float)by, v[4];
+    fx = fx * fx * (3 - 2 * fx);
+    fy = fy * fy * (3 - 2 * fy);
+    for (int i = 0; i < 4; i++) {
+        v[i] = unit(hashed((uint32_t)((bx + (i & 1)) & 63) + 64 * (uint32_t)((by + (i >> 1)) & 63) + 77));
+    }
+    return (v[0] * (1 - fx) + v[1] * fx) * (1 - fy) + (v[2] * (1 - fx) + v[3] * fx) * fy;
+}
+
+/* What each facet is made of: by the most of its blocks, how level it lies as drawn, and the broad
+   noise. */
+static void make_facets(void)
+{
+    take_planes(false);
+    take_planes(true);
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        Facet *facet = &ground.facets[f];
+        float own = unit(hashed((uint32_t)facet->key ^ hashed((uint32_t)(facet->key >> 32)))) - 0.5f;
+        float x = facet->centre[0], z = facet->centre[2];
+        /* The lie of the land more than the facet's own tilt, so that a slope wears one coat and not a
+           patchwork. */
+        float level = 0.65f * facet->level + 0.35f * facet->normal[1] + 0.05f * own;
+        float broad = drift(x / 34 + ground.tune[TUNE_patch_at][0], z / 34 + 4) * 0.70f + drift(x / 11, z / 11 + 31) * 0.30f + 0.07f * own;
+        int most = facet->of[1] > facet->of[0] ? 1 : 0;
+        most = facet->of[2] > facet->of[most] ? 2 : most;
+        bool rocky = level < ground.tune[TUNE_earth_level][0];
+        if (most == FACET_ROCK) {
+            facet->made = level > 0.80f && broad > 0.52f ? FACET_EARTH : level > 0.86f && broad < 0.34f ? FACET_DUST : FACET_ROCK;
+        } else if (rocky || (most == FACET_EARTH && broad < 0.47f)) {
+            facet->made = FACET_ROCK;
+        } else if (most == FACET_TURF && level > ground.tune[TUNE_turf_level][0] && broad > ground.tune[TUNE_bare][0]) {
+            facet->made = FACET_TURF;
+        } else {
+            facet->made = FACET_EARTH;
+        }
+    }
+}
+
+/* Gives each facet what most of those around it are made of, itself among them, so that no facet
+   stands alone in another coat. */
+static void settle_facets(void)
+{
+    for (uint32_t c = 0; c < ground.corner_count; c++) {
+        memset(ground.corners[c].near, 0, sizeof ground.corners[c].near);
+    }
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        memset(ground.facets[f].of, 0, sizeof ground.facets[f].of);
+    }
+    for (int gather = 0; gather < 2; gather++) {
+        for (uint32_t f = 0; f < ground.face_count; f++) {
+            const FacetFace *face = &ground.faces[f];
+            for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+                Facet *facet = &ground.facets[face->facets[t]];
+                for (int n = 0; n < 3; n++) {
+                    Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                    if (gather == 0) {
+                        corner->near[facet->made]++;
+                        continue;
+                    }
+                    for (int m = 0; m < 4; m++) {
+                        facet->of[m] += (float)corner->near[m];
+                    }
+                }
+            }
+        }
+    }
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        Facet *facet = &ground.facets[f];
+        int most = facet->made;
+        for (int m = 0; m < 4; m++) {
+            most = facet->of[m] > facet->of[most] ? m : most;
+        }
+        facet->made = (uint8_t)most;
+    }
+}
+
+static uint32_t packed(const Corner *corner)
+{
+    uint32_t word = corner->built ? 1u << 30 : 0;
+    float scale = 128.0f / (float)(1 << corner->level);
+    for (int i = 0; i < 3; i++) {
+        long moved = lroundf((corner->p[i] - (float)corner->at[i]) * scale);
+        moved = moved < -511 ? -511 : moved > 511 ? 511 : moved;
+        word |= ((uint32_t)moved & 1023) << (10 * i);
+    }
+    return word;
+}
+
+bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved)
+{
+    memcpy(ground.tune, tune, sizeof ground.tune);
+    if (!weld(terrain, made)) {
+        return false;
+    }
+    for (int round = 0; round < (int)tune[TUNE_smooth][0]; round++) {
+        smooth();
+    }
+    for (int round = 0; round < (int)tune[TUNE_flatten][0]; round++) {
+        flatten();
+    }
+    make_facets();
+    for (int round = 0; round < 5; round++) {
+        settle_facets();
+    }
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        uint32_t *words = &moved[(size_t)face->quad * 4];
+        for (int k = 0; k < 4; k++) {
+            words[k] = packed(&ground.corners[face->corners[k]]);
+            if (face->made != FACET_BUILT) {
+                words[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
+            }
+        }
+    }
+    return true;
+}
+
+void facets_shutdown(void)
+{
+    free(ground.faces);
+    free(ground.corners);
+    free(ground.facets);
+    free(ground.corner_slots);
+    free(ground.facet_slots);
+}
+
+const FacetFace *facets_faces(uint32_t *count)
+{
+    *count = ground.face_count;
+    return ground.faces;
+}
+
+const int32_t *facets_corner(const FacetFace *face, int k)
+{
+    return ground.corners[face->corners[k]].at;
+}
+
+void facets_drawn(const FacetFace *face, int k, float out[3])
+{
+    const Corner *corner = &ground.corners[face->corners[k]];
+    memcpy(out, corner->p, sizeof corner->p);
+    if (!corner->built) {
+        pushed(corner->p, out);
+    }
+}

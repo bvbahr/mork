@@ -1,0 +1,97 @@
+/* The terrain's surfaces under `facets`: a facet of the ground is one flat colour, and so is a built block
+   but for what is worn into it, each with hard borders. */
+in vec3 v_rest;
+in vec3 v_cell;
+flat in uvec2 v_facet;
+flat in vec3 v_centre;
+/* A facet's own shift of value and hue. */
+vec3 look_varied(vec3 c, uint h, float value, float hue) {
+  float a = look_unit(h) * 2.0 - 1.0, b = look_unit(look_hashed(h + 5u)) * 2.0 - 1.0;
+  return c * (1.0 + a * value) * (1.0 + vec3(b, 0.0, -b) * hue);
+}
+/* `far` calms the facets' own shifts with distance, where they would only be noise. */
+vec3 look_natural(uint made, uint h, vec3 centre, float far) {
+  float broad = look_drift(centre.xz / 22.0 + centre.y / 40.0);
+  float own = look_unit(look_hashed(h + 11u));
+  float pick = mix(broad, own, 0.22 - 0.14 * far);
+  vec3 c = made == 0u ? mix(T_turf, T_turf_dry, pick > T_dry_from ? 1.0 : pick > T_dry_from - 0.14 ? 0.45 : 0.0)
+         : made == 1u ? mix(T_earth, T_earth_pale, pick > 0.55 ? 1.0 : pick > 0.42 ? 0.5 : 0.0)
+         : made == 2u ? mix(T_rock, T_rock_dark, pick > 0.60 ? 1.0 : pick > 0.45 ? 0.5 : 0.0) : T_dust;
+  return look_varied(c, h, T_facet_value * (1.0 - 0.75 * far), T_facet_hue);
+}
+/* A built block's colour at `p`, in voxels, on a face of `axis` and outward side `out_of`. */
+vec3 look_built(vec3 base, float layer, vec3 p, uint axis, vec3 out_of) {
+  ivec3 block = ivec3(floor(p - out_of * 0.25));
+  uint h = look_hash_at(block + ivec3(0, 512, 0));
+  uint h2 = look_hashed(h + 3u);
+  vec2 uv = axis == 1u ? fract(p.xz) : axis == 0u ? vec2(fract(p.z), fract(p.y)) : vec2(fract(p.x), fract(p.y));
+  bool pane = layer > 8.5;
+  vec3 c = layer > 3.5 && layer < 4.5 ? T_brick : layer < 3.5 ? T_concrete : pane ? T_pane : mix(vec3(dot(base, vec3(0.3, 0.6, 0.1))), base, 0.5) * 0.7;
+  float ground = uintBitsToFloat(look_columns[look_at(ivec2(floor(p.xz + out_of.xz * 0.5))) + 1].x);
+  if (pane) {
+    bool frame = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) < 0.07;
+    /* One in four is boarded over; the rest are dull, some of them broken along a slant. */
+    if (look_unit(h) < T_boarded) {
+      float plank = floor(uv.y * 3.0);
+      float gap = abs(fract(uv.y * 3.0) - 0.5);
+      return gap > 0.44 ? T_pane * 0.6 : look_varied(T_board, look_hashed(h + uint(plank)), 0.28, 0.05);
+    }
+    bool broken = look_unit(h2) < 0.35 && uv.x * (0.6 + look_unit(h2 >> 8)) + uv.y > 1.0;
+    return frame ? T_frame : broken ? T_pane * 0.45 : T_pane * (uv.x + uv.y > 0.9 + look_unit(h2 >> 4) * 0.4 ? 1.35 : 1.0);
+  }
+  /* Whole courses drift, blocks differ, and one in nine is stained. */
+  float broad = look_drift(vec2(p.x + p.z, p.y * 1.6) / 9.0);
+  c *= 1.0 + (broad > 0.62 ? -1.0 : broad < 0.36 ? 0.6 : 0.0) * T_wall_patch;
+  c = look_varied(c, h, T_block_value, T_block_hue);
+  float odd = look_unit(h2);
+  c = odd < T_stained ? c * T_stain * 1.6 : odd > 1.0 - T_stained * 0.6 ? c * 1.28 : c;
+  /* A knocked-off corner: a slanted piece of another value. */
+  uint h3 = look_hashed(h2 + 9u);
+  if (look_unit(h3) < T_chipped) {
+    vec2 to = vec2((h3 >> 17 & 1u) != 0u ? uv.x : 1.0 - uv.x, (h3 >> 18 & 1u) != 0u ? uv.y : 1.0 - uv.y);
+    float cut = 0.28 + 0.4 * look_unit(h3 >> 4);
+    c *= to.x + to.y * (0.7 + 0.6 * look_unit(h3 >> 9)) < cut ? ((h3 >> 19 & 1u) != 0u ? 0.62 : 1.35) : 1.0;
+  }
+  if (axis != 1u) {
+    /* Damp and dirt off the ground, its edge a slant in each block. */
+    float along = axis == 0u ? p.z : p.x;
+    uint hb = look_hashed(uint(int(floor(along * 0.5))) * 31u + axis * 7u);
+    float slant = mix(look_unit(hb), look_unit(look_hashed(uint(int(floor(along * 0.5)) + 1) * 31u + axis * 7u)), fract(along * 0.5));
+    float above = p.y - ground;
+    float band = T_damp_tall * (0.45 + 1.1 * slant);
+    c = above < band * 0.45 ? mix(c, T_damp, 0.80) : above < band ? mix(c, T_damp, 0.45) : c;
+    /* What ran down from the sill of the window above. */
+    float sill = float(look_columns[look_at(block.xz) + 1].w) - 1024.0;
+    if (sill > -1000.0 && p.y < sill) {
+      uint hs = look_hash_at(ivec3(block.x, 77, block.z));
+      float down = sill - p.y, tall = 1.0 + 2.6 * look_unit(hs);
+      float middle = 0.2 + 0.6 * look_unit(hs >> 6), wide = (0.10 + 0.16 * look_unit(hs >> 11)) * (1.0 - down / tall);
+      c = down < tall && abs(uv.x - middle) < wide ? mix(c, T_streak, 0.6) : down < 0.12 ? c * 0.72 : c;
+    }
+  }
+  return c;
+}
+/* The terrain's drawn colour. `light` is v_light. */
+vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint face, vec3 light, float carried) {
+  uint axis = face >> 1;
+  vec3 out_of = vec3(0.0);
+  out_of[axis] = (face & 1u) == 1u ? 1.0 : -1.0;
+  bool natural = layer < 2.5;
+  vec3 n = natural ? look_flat_normal(seen) : out_of;
+  vec3 albedo;
+  if (natural) {
+    albedo = look_natural(v_facet.y, v_facet.x, v_centre, smoothstep(12.0, 60.0, length(seen)));
+  } else {
+    vec3 p = v_cell;
+    p[axis] = floor(p[axis] + 0.5);
+    albedo = look_built(base, layer, p, axis, out_of);
+  }
+  float open = 1.0 - (1.0 - light.z / 3.0) * (natural ? T_ao_ground : T_ao_built);
+  float sunlit = look_sunlit(v_rest + (natural ? vec3(0.0) : out_of * 0.3)) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
+  float fake = look_more.w > 0.0 ? look_torch_level(seen) : 0.0;
+  float most = max(carried, fake);
+  float by_body = most > 0.0 ? look_past_bodies(seen, look_torch.xyz - seen, false, 1) : 1.0;
+  vec3 lit = look_light(curve, n, seen, sunlit, light.x, light.y, most, by_body);
+  float level = max(max(sky_lit(light.x), light.y), most);
+  return look_fade(curve, fog, look_encoded(albedo * lit * open), level, light.x, seen);
+}

@@ -79,9 +79,11 @@ static const char *const TERRAIN_VS =
     "flat out uint v_face;\n"
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
+    "#ifndef FACETS\n"
     "out vec3 v_normal;\n"
     /* Whether the quad is the riser of a step no higher than its cell. */
     "flat out uint v_riser;\n"
+    "#endif\n"
     "#endif\n"
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
@@ -128,7 +130,9 @@ static const char *const TERRAIN_VS =
     "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
     "#endif\n"
     "  v_face = face;\n"
-    "#ifdef LOOK\n"
+    "#ifdef FACETS\n"
+    "  look_facet_vertex(header.xyz, shape, look, face, corner, k, page * PAGE_QUADS + slot);\n"
+    "#elif defined(LOOK)\n"
     "  v_normal = vec3(0.0);\n"
     "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
     "  v_riser = 0u;\n"
@@ -242,7 +246,7 @@ static const char *const TERRAIN_FS_HEAD =
     "  return normal;\n"
     "}\n"
     SKY_GLSL;
-#pragma clang diagnostic ignored "-Woverlength-strings"
+#pragma GCC diagnostic ignored "-Woverlength-strings"
 static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
@@ -251,8 +255,10 @@ static const char *const TERRAIN_FS =
     "layout(location = 0) out vec4 frag;\n"
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
+    "#ifndef FACETS\n"
     "in vec3 v_normal;\n"
     "flat in uint v_riser;\n"
+    "#endif\n"
     "#endif\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
@@ -346,6 +352,12 @@ static const char *const TERRAIN_FS =
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
+    "#ifdef FACETS\n"
+    "  const vec3 fire = vec3(1.0);\n"
+    "  vec4 kind = colours[min(v_block & 0xffffu, KINDS - 1u)];\n"
+    "  frag = vec4(look_terrain(curve, fog, v_seen, kind.rgb, kind.a, v_face, v_light, carried), 1.0);\n"
+    "  return;\n"
+    "#else\n"
     "#ifdef LOOK\n"
     "  vec3 place = v_seen / VOXEL_METRES + look_eye.xyz;\n"
     "  vec3 n = normalize(v_normal);\n"
@@ -360,6 +372,7 @@ static const char *const TERRAIN_FS =
     "#else\n"
     "  const vec3 fire = vec3(1.0);\n"
     "#endif\n"
+    "#endif\n"
     "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
@@ -373,11 +386,13 @@ static const char *const TERRAIN_FS =
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
     "#ifdef LOOK\n"
+    "#ifndef FACETS\n"
     "  else if (v_light.y > 0.0) {\n"
     "    lit = lit_hue(lit, max(fire, sky_light.rgb * pow(brightness(curve, sky_level) / bright, 1.0 / GAMMA)));\n"
     "  }\n"
     "  frag = vec4(look_fade(curve, fog, lit, level, v_light.x, v_seen), 1.0);\n"
     "  return;\n"
+    "#endif\n"
     "#endif\n"
     "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
@@ -390,13 +405,14 @@ typedef struct TerrainPlacement {
 } TerrainPlacement;
 
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
-constexpr size_t TERRAIN_SOURCE_CAPACITY = 65536;
+constexpr size_t TERRAIN_SOURCE_CAPACITY = 131072;
 
 /* `source` after the version line and, for the ladders' pipeline, LADDERS' definition, written into
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
 static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
 {
-    int written = snprintf(out, capacity, "#version 430\n%s%s%s", look_on() ? "#define LOOK\n" : "",
+    int written = snprintf(out, capacity, "#version 430\n%s%s%s%s", look_on() ? "#define LOOK\n" : "",
+                           look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
                            ladders ? "#define LADDERS\n" : "", source);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
@@ -434,8 +450,8 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     static char vertex_look[TERRAIN_SOURCE_CAPACITY], fragment_look[TERRAIN_SOURCE_CAPACITY];
-    vertex_source = with_look(vertex_look, sizeof vertex_look, vertex_source, LOOK_VS_GLSL);
-    source = with_look(fragment_look, sizeof fragment_look, source, LOOK_FS_GLSL);
+    vertex_source = with_look(vertex_look, sizeof vertex_look, vertex_source, look_terrain_vs());
+    source = with_look(fragment_look, sizeof fragment_look, source, look_terrain_fs());
     if (vertex_source == nullptr || source == nullptr) {
         return (sg_pipeline){};
     }
@@ -506,6 +522,11 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         description.views[6].storage_buffer = (sg_shader_storage_buffer_view){
             .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = LOOK_GROUND_FS,
         };
+        if (look_has(LOOK_FACETS)) {
+            description.views[8].storage_buffer = (sg_shader_storage_buffer_view){
+                .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = LOOK_MOVED_VS,
+            };
+        }
         description.views[7].texture = (sg_shader_texture_view){
             .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_ARRAY,
             .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
@@ -527,7 +548,8 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
-        .cull_mode = SG_CULLMODE_BACK,
+        /* A facet may turn its back where the ground folds. */
+        .cull_mode = look_has(LOOK_FACETS) ? SG_CULLMODE_NONE : SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
     });
@@ -576,6 +598,20 @@ void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, c
     renderer->light = light_of(view, content);
 }
 
+bool terrain_remake(TerrainRenderer *renderer)
+{
+    sg_pipeline *const pipelines[2] = { &renderer->pipeline, &renderer->ladder_pipeline };
+    bool made = true;
+    for (int ladders = 0; ladders < 2; ladders++) {
+        sg_destroy_shader(sg_query_pipeline_desc(*pipelines[ladders]).shader);
+        sg_destroy_pipeline(*pipelines[ladders]);
+        ShaderDiscards discards;
+        *pipelines[ladders] = make_pipeline((LightCheckShading){ .darken = 1 }, ladders == 1, &discards);
+        made = made && sg_query_pipeline_state(*pipelines[ladders]) == SG_RESOURCESTATE_VALID;
+    }
+    return made;
+}
+
 bool terrain_supported(void)
 {
     return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;
@@ -604,6 +640,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     if (!terrain_cull_init(&renderer->cull, page_count, session->resident_chunks)) {
         return false;
     }
+    renderer->cull.strays = look_has(LOOK_FACETS);
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
@@ -787,6 +824,9 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         if (look_on()) {
             bindings.views[5] = bindings.views[6] = look_ground_view();
             bindings.views[7] = look_surface_view();
+            if (look_has(LOOK_FACETS)) {
+                bindings.views[8] = look_moved_view();
+            }
             bindings.samplers[0] = look_surface_sampler();
         }
         sg_apply_bindings(&bindings);

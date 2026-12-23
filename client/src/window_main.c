@@ -203,7 +203,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
-        && look_init(app.target.width, app.target.height)
+        && look_init(app.target.width, app.target.height, app.settings.session.mesh_pages)
         && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams)
@@ -468,6 +468,17 @@ static bool place_camera(const MorkView *view, int32_t *ended)
         const MorkHabitus *habitus = &app.host.content->habitus.habitus[app.host.content->habitus.player];
         return camera_on_player(&app.camera, &view->player, habitus->eye_height, walk_yaw_radians(&app.walk),
                                 walk_pitch_radians(&app.walk));
+    }
+    if (look_lab_on() && app.visit.playable) {
+        bool remade = false, quit = false;
+        look_lab_place(&app.camera, app.visit.playable, &remade, &quit);
+        if (remade && !terrain_remake(&app.terrain)) {
+            fprintf(stderr, "look: the terrain's shaders do not build\n");
+        }
+        if (quit) {
+            sapp_request_quit();
+        }
+        return true;
     }
     uint64_t now = now_ms();
     if (!sees_from_eyes() && app.visit.playable && !app.path.started) {
@@ -1342,7 +1353,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
+    app.visit.stays = look_lab_on() || for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
                    || ui_window_steps_left(&app.ui);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
@@ -1394,12 +1405,17 @@ static void frame(void)
     });
     sg_end_pass();
     gpu_span_begin(GPU_SPAN_FRAME);
-    if (app.world && !upload_world(core)) {
+    if (viewpoint_ended >= 0) {
+        look_shot_due();
+    }
+    bool draws = app.world && !look_lab_idle();
+    if (draws && !upload_world(core)) {
         app.core_failed = true;
         sapp_request_quit();
     }
+    draws = draws && (!look_lab_on() || look_lab_draws());
     CpuScope draw = cpu_scope_begin();
-    if (app.world) {
+    if (draws) {
         float aspect = world_aspect();
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
         app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
@@ -1429,6 +1445,13 @@ static void frame(void)
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
     int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
     take_shots(shot);
+    const char *lab = look_lab_on() ? look_lab_shot() : nullptr;
+    if (lab != nullptr) {
+        if (!shot_save_image(lab, look_shown(&app.target), app.target.width, app.target.height)) {
+            fprintf(stderr, "look: the lab's shot failed\n");
+        }
+        look_lab_done();
+    }
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, terrain_cull_runs(&app.terrain.cull))) {

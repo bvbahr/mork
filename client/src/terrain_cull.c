@@ -153,6 +153,15 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
     }
 }
 
+/* The box as far as faces that stray may lie: the look study's farthest, a coarse one's. */
+static void widen(const TerrainCull *cull, float low[3], float high[3])
+{
+    for (int axis = 0; cull->strays && axis < 3; axis++) {
+        low[axis] -= 2;
+        high[axis] += 2;
+    }
+}
+
 /* The live pages are grouped by sector so that the cull's work follows what the camera may see,
    not every live page: one test rejects a sector's pages, and only those of the sectors the
    frustum may see are examined, each chunk's box tested once for its pages, which sit side by
@@ -180,6 +189,7 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
         const MorkTerrainSector *sector = &cull->sectors[at];
         float low[3], high[3];
         terrain_sector_box(eye, sector->low, low, high);
+        widen(cull, low, high);
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
@@ -196,6 +206,7 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
             if (chunk == nullptr || memcmp(header, chunk, 3 * sizeof *header) != 0) {
                 chunk = header;
                 terrain_chunk_box(eye, header, low, high);
+                widen(cull, low, high);
                 chunk_seen = frustum_may_see(&frustum, low, high);
                 uint64_t farthest = 0;
                 for (int axis = 0; axis < 3; axis++) {
@@ -205,7 +216,7 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
                 }
                 /* The last ring catches every page past it (TERRAIN_RINGS). */
                 ring = farthest < TERRAIN_RINGS ? (uint32_t)farthest : TERRAIN_RINGS - 1;
-                facing = facing_eye(low, high);
+                facing = cull->strays ? TERRAIN_FACINGS_MASK : facing_eye(low, high);
             }
             if (chunk_seen) {
                 starts[ring + 1]++;

@@ -73,6 +73,9 @@ typedef struct TerrainRenderer {
 /* Whether the graphics backend in use is one the terrain has shaders for. */
 bool terrain_supported(void);
 
+/* Makes the terrain's pipelines anew, for the look study's lab (look.h). False when one does not build. */
+bool terrain_remake(TerrainRenderer *renderer);
+
 /* Makes room on the GPU for the pages of a session of `session`, and for their cull, drawn as
    `view` says in the colours of `content`'s blocks, and as `check` says for the light check. False,
    after saying why on stderr, when the GPU cannot hold them or refuses. */

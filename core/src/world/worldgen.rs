@@ -265,8 +265,9 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
     broad * 3 / 4 + hills / 4 + bumps / 16 + mountain * 3
 }
 
-/// The look study's stand-in for a calmer world: MORK_LOOK_GENTLE in the environment of the server and the
+/// The look study's stand-in for a calmer world: `MORK_LOOK_GENTLE` in the environment of the server and the
 /// client alike lowers the relief and leaves the overhangs out.
+#[allow(clippy::disallowed_methods, reason = "the look study's stage alone, on a branch that is never merged")]
 fn gentle() -> bool {
     static GENTLE: std::sync::LazyLock<bool> =
         std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_GENTLE").is_some());

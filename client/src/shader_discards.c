@@ -2,8 +2,9 @@
 
 #include <string.h>
 
-/* More than any stage the client assembles defines or nests. */
-enum { MOST_NAMES = 16, NAME_BYTES = 64, DEEPEST = 8 };
+/* More than any stage the client assembles defines or nests: the look study names each row of its tune
+   (look_tune.h). */
+enum { MOST_NAMES = 160, NAME_BYTES = 64, DEEPEST = 8 };
 
 typedef struct {
     char names[MOST_NAMES][NAME_BYTES];

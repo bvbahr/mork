@@ -34,7 +34,7 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit admission visit_log report camera camera_view press_hold walk dig settle headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams look terrain actors_render actors_scene dig ui_window"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams look look_tune look_facets terrain actors_render actors_scene dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render ui_input screen_text"

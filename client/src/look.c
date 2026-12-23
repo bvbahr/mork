@@ -5,7 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#pragma clang diagnostic ignored "-Woverlength-strings"
+#include "look_facets.h"
+#include "platform.h"
+
+#pragma GCC diagnostic ignored "-Woverlength-strings"
 
 /* The ground map's side, in voxels: columns around the eye, by their place modulo it. */
 #define LOOK_SIDE 512
@@ -22,15 +25,17 @@ constexpr int EASE = 4;
 
 /* A column of the map as the shaders read it: each corner's rise (8 bits, of a cell) and the ground's
    slope there (two signed bytes in 32nds), and whether something stands over it; then the top's height,
-   the height the sun is hidden below, what the top is, and the mean slope. */
+   the height the sun is hidden below, what the top is, and the lowest pane's height over 1024 below the
+   world's middle, or 0; then the top's corners as `facets` moves them (look_facets.h). */
 typedef struct Column {
     uint32_t corner[4];
     float top;
     float hidden;
     uint32_t what;
-    uint32_t spare;
+    uint32_t pane;
+    uint32_t moved[4];
 } Column;
-static_assert(sizeof(Column) == 32, "a column is two uvec4");
+static_assert(sizeof(Column) == 48, "a column is three uvec4");
 
 enum { LEVEL_MASK = 3, NATURAL_BIT = 4, GRASS_BIT = 8 };
 
@@ -41,10 +46,15 @@ typedef struct FigureVertex {
     float bones[4];
 } FigureVertex;
 
+/* A placed figure, as the figures' file holds it: `floor` is the absolute height in metres it stands at,
+   or NO_FLOOR to stand on the drawn ground. */
 typedef struct Figure {
     float first, count, pose;
     float x, z, yaw, lift, height;
+    float floor;
 } Figure;
+constexpr float NO_FLOOR = -1000000;
+static_assert(sizeof(Figure) == 9 * sizeof(float), "a placed figure is nine floats in the file");
 
 typedef struct Draw {
     float view_proj[16];
@@ -68,6 +78,8 @@ static const char *const NAMES[LOOK_PARTS] = {
     [LOOK_HAZE] = "haze",     [LOOK_SKY] = "sky",     [LOOK_BLOOM] = "bloom",     [LOOK_TONE] = "tone",
     [LOOK_GRASS] = "grass",   [LOOK_ACTOR] = "actor", [LOOK_WARM] = "warm",       [LOOK_COARSE_LIT] = "coarse-lit",
     [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",   [LOOK_MUTED] = "muted",
+    [LOOK_FACETS] = "facets", [LOOK_TUFTS] = "tufts", [LOOK_WARM_WORN] = "warm-worn", [LOOK_COLD_BLEAK] = "cold-bleak",
+    [LOOK_TORCH_FACING] = "torch-facing",
 };
 
 static struct {
@@ -75,8 +87,12 @@ static struct {
     bool on;
     bool parts[LOOK_PARTS];
     LookUniforms uniforms;
+    LookTuneValues tune;
     /* The map: what the columns are, and as uploaded. */
     uint8_t kinds[MORK_BLOCK_KINDS];
+    /* What each kind is to the facets, and whether it is a pane. */
+    uint8_t made[MORK_BLOCK_KINDS];
+    bool panes[MORK_BLOCK_KINDS];
     int *tops;
     int *tops_before;
     uint8_t *whats;
@@ -84,6 +100,17 @@ static struct {
     Column *columns;
     int32_t eye_chunk[3];
     bool built;
+    /* The faceted ground: whether the pages have changed since it was built, and when it was. */
+    bool stale;
+    uint64_t facets_ms;
+    /* Whether this frame is a shot, which waits for no rest. */
+    bool due;
+    uint64_t changed_ms;
+    uint32_t *moved;
+    size_t moved_bytes;
+    sg_buffer moved_buffer;
+    sg_buffer moved_staging;
+    sg_view moved_view;
     sg_buffer ground;
     sg_buffer ground_staging;
     sg_view ground_view;
@@ -100,6 +127,10 @@ static struct {
     sg_view poses_view;
     Figure *placed;
     int placed_count;
+    /* The middle of the first figure's flame, from its feet and before its yaw, in metres; height 0 for none. */
+    float flame[3];
+    /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
+    float *stands;
     /* The post passes. */
     sg_image shown;
     sg_view shown_attachment;
@@ -118,19 +149,20 @@ static struct {
     "uniform vec4 look_eye;\n"                                                                                         \
     "uniform vec4 look_bodies[" VALUE(LOOK_BODIES) "];\n"                                                              \
     "uniform vec4 look_torch;\n"                                                                                       \
+    "uniform vec4 look_more;\n"                                                                                        \
     /* Named apart in each stage, as its binding is. */                                                               \
     "#define look_columns look_columns_" VALUE(binding) "\n"                                                           \
     "layout(std430, binding = " VALUE(binding) ") readonly buffer Ground" VALUE(binding) " { uvec4 look_columns[]; };\n" \
-    "int look_at(ivec2 c) { return ((c.y & 511) * 512 + (c.x & 511)) * 2; }\n"                                         \
+    "int look_at(ivec2 c) { return ((c.y & 511) * 512 + (c.x & 511)) * 3; }\n"                                         \
     "float look_rise(uint corner) { return float(corner & 255u) / 255.0; }\n"                                          \
     "vec2 look_slope(uint corner) {\n"                                                                                 \
     "  return vec2(float(int(corner << 16) >> 24), float(int(corner << 8) >> 24)) / 32.0;\n"                           \
     "}\n"                                                                                                              \
     "vec3 look_normal(vec2 slope) { return normalize(vec3(-slope.x, 1.0, -slope.y)); }\n"
 
-const char *const LOOK_VS_GLSL = LOOK_COMMON(LOOK_GROUND_VS);
+static const char *const LOOK_VS_GLSL = LOOK_COMMON(LOOK_GROUND_VS);
 
-const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
+static const char *const LOOK_FS_GLSL = LOOK_COMMON(LOOK_GROUND_FS)
     "uniform sampler2DArray look_surface;\n"
     /* A meadow's: straw where the broad noise is low, a dull green where it is high. */
     "#define LOOK_GRASS_COLOUR mix(vec3(0.275, 0.215, 0.066), vec3(0.124, 0.138, 0.044), smoothstep(0.30, 0.66, broad))\n"
@@ -459,25 +491,122 @@ static const char *const COMPOSE_FS = "#version 430\n"
                                       "  frag = vec4(e, 1.0);\n"
                                       "}\n";
 
+enum { SOURCE_BYTES = 65536 };
+
+/* The GLSL of the parts under `facets` (client/look), or as MORK_LOOK_GLSL's folder holds it now. A
+   compiler without #embed, which only checks this file, leaves the texts empty. */
+enum { COMMON_GLSL, AIR_FRAG, SURFACE_FRAG, FACETS_VERT, SKY_FRAG, CLUMPS_VERT, CLUMPS_FRAG, FIGURE_FRAG, COMPOSE_FRAG, GLSL_FILES };
+
+static const char *look_glsl(int which)
+{
+    static const char COMMON_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/common.glsl"
+        ,
+#endif
+        0 };
+    static const char AIR_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/air.frag.glsl"
+        ,
+#endif
+        0 };
+    static const char SURFACE_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/surface.frag.glsl"
+        ,
+#endif
+        0 };
+    static const char FACETS_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/facets.vert.glsl"
+        ,
+#endif
+        0 };
+    static const char SKY_TEXT_[] = {
+#ifdef __has_embed
+#embed "../look/sky.frag.glsl"
+        ,
+#endif
+        0 };
+    static const char CLUMPS_VS_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/clumps.vert.glsl"
+        ,
+#endif
+        0 };
+    static const char CLUMPS_FS_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/clumps.frag.glsl"
+        ,
+#endif
+        0 };
+    static const char FIGURE_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/figure.frag.glsl"
+        ,
+#endif
+        0 };
+    static const char COMPOSE_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/compose.frag.glsl"
+        ,
+#endif
+        0 };
+    static const struct {
+        const char *name, *text;
+    } FILES[GLSL_FILES] = {
+        [COMMON_GLSL] = { "common.glsl", COMMON_TEXT },       [AIR_FRAG] = { "air.frag.glsl", AIR_TEXT },
+        [SURFACE_FRAG] = { "surface.frag.glsl", SURFACE_TEXT }, [FACETS_VERT] = { "facets.vert.glsl", FACETS_TEXT },
+        [SKY_FRAG] = { "sky.frag.glsl", SKY_TEXT_ },          [CLUMPS_VERT] = { "clumps.vert.glsl", CLUMPS_VS_TEXT },
+        [CLUMPS_FRAG] = { "clumps.frag.glsl", CLUMPS_FS_TEXT }, [FIGURE_FRAG] = { "figure.frag.glsl", FIGURE_TEXT },
+        [COMPOSE_FRAG] = { "compose.frag.glsl", COMPOSE_TEXT },
+    };
+    const char *dir = getenv("MORK_LOOK_GLSL");
+    if (dir == nullptr) {
+        return FILES[which].text;
+    }
+    static char read[GLSL_FILES][32768];
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, FILES[which].name);
+    FILE *file = fopen(path, "rb");
+    size_t bytes = file == nullptr ? 0 : fread(read[which], 1, sizeof read[which] - 1, file);
+    if (file != nullptr) {
+        fclose(file);
+    }
+    read[which][bytes] = '\0';
+    if (bytes == 0) {
+        fprintf(stderr, "look: cannot read %s\n", path);
+    }
+    return read[which];
+}
+
+static void take_parts(const char *name)
+{
+    memset(look.parts, 0, sizeof look.parts);
+    look.on = false;
+    while (name != nullptr && *name != '\0') {
+        size_t length = strcspn(name, ",");
+        bool known = false;
+        for (int part = 0; part < LOOK_PARTS; part++) {
+            if (strlen(NAMES[part]) == length && memcmp(name, NAMES[part], length) == 0) {
+                look.parts[part] = known = look.on = true;
+            }
+        }
+        if (!known) {
+            fprintf(stderr, "look: no part is named %.*s\n", (int)length, name);
+        }
+        name += length;
+        name += *name == ',';
+    }
+}
+
 bool look_on(void)
 {
     if (!look.read) {
         look.read = true;
-        const char *name = getenv("MORK_LOOK");
-        while (name != nullptr && *name != '\0') {
-            size_t length = strcspn(name, ",");
-            bool known = false;
-            for (int part = 0; part < LOOK_PARTS; part++) {
-                if (strlen(NAMES[part]) == length && memcmp(name, NAMES[part], length) == 0) {
-                    look.parts[part] = known = look.on = true;
-                }
-            }
-            if (!known) {
-                fprintf(stderr, "look: no part is named %.*s\n", (int)length, name);
-            }
-            name += length;
-            name += *name == ',';
-        }
+        take_parts(getenv("MORK_LOOK"));
+        look_tune_take(look.tune, look.parts[LOOK_COLD_BLEAK], getenv("MORK_LOOK_TUNE"));
     }
     return look.on;
 }
@@ -505,7 +634,8 @@ float look_layer(const float colour[4])
             return LAYERS[i].layer;
         }
     }
-    return 5;
+    /* A pane, bluish and light: a surface of its own under `facets` alone. */
+    return look_has(LOOK_FACETS) && colour[2] > colour[0] + 0.1f && colour[0] > 0.6f ? 9 : 5;
 }
 
 void look_take_kinds(const MorkContent *content)
@@ -513,6 +643,8 @@ void look_take_kinds(const MorkContent *content)
     for (size_t kind = 1; kind < MORK_BLOCK_KINDS; kind++) {
         float layer = look_layer(content->block_colours[kind]);
         look.kinds[kind] = (uint8_t)((layer < 2.5f ? NATURAL_BIT : 0) | (layer < 0.5f ? GRASS_BIT : 0));
+        look.made[kind] = layer < 2.5f ? (uint8_t)layer : FACET_BUILT;
+        look.panes[kind] = layer > 8.5f;
     }
 }
 
@@ -701,7 +833,6 @@ static const char *joined(char *out, size_t capacity, const char *const *parts, 
 #define SOURCE(out, ...)                                                                                               \
     joined(out, sizeof out, (const char *const[]){ __VA_ARGS__ }, sizeof((const char *const[]){ __VA_ARGS__ }) / sizeof(char *))
 
-enum { SOURCE_BYTES = 32768 };
 
 #define SKY_BLOCK                                                                                                      \
     {                                                                                                                  \
@@ -734,10 +865,33 @@ enum { SOURCE_BYTES = 32768 };
 #define SURFACE_VIEW                                                                                                   \
     { .texture = { .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_ARRAY, .sample_type = SG_IMAGESAMPLETYPE_FLOAT } }
 
+/* The vertex stages' and the fragment stages' shared source under `facets`. */
+#define FACETS_VS LOOK_VS_GLSL, look_tune_glsl(), look_glsl(COMMON_GLSL)
+#define FACETS_FS LOOK_COMMON(LOOK_GROUND_FS), look_tune_glsl(), look_glsl(COMMON_GLSL), look_glsl(AIR_FRAG)
+
+const char *look_terrain_vs(void)
+{
+    static char source[SOURCE_BYTES];
+    return look_has(LOOK_FACETS) ? SOURCE(source, FACETS_VS, look_glsl(FACETS_VERT)) : LOOK_VS_GLSL;
+}
+
+const char *look_terrain_fs(void)
+{
+    static char source[SOURCE_BYTES];
+    return look_has(LOOK_FACETS) ? SOURCE(source, FACETS_FS, look_glsl(SURFACE_FRAG)) : LOOK_FS_GLSL;
+}
+
+/* Clumps may stand in a square of this many cells of a metre round the eye, each of at most seven blades of
+   four triangles. */
+#define CLUMP_CELLS 72
+constexpr int CLUMP_VERTICES = 7 * 12;
+
 static bool make_world_pipelines(void)
 {
+    bool facets = look_has(LOOK_FACETS);
     static char fragment[SOURCE_BYTES], vertex[SOURCE_BYTES];
-    const char *fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, SKY_FS);
+    const char *fs = facets ? SOURCE(fragment, "#version 430\n", SKY_GLSL, FACETS_FS, look_glsl(SKY_FRAG))
+                            : SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, SKY_FS);
     if (fs == nullptr) {
         return false;
     }
@@ -766,8 +920,11 @@ static bool make_world_pipelines(void)
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL },
         .label = "look sky pipeline",
     });
-    const char *vs = SOURCE(vertex, "#version 430\n", LOOK_VS_GLSL, GRASS_VS);
-    fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, GRASS_FS);
+    const char *vs = facets ? SOURCE(vertex, "#version 430\n#define CLUMP_CELLS " VALUE(CLUMP_CELLS) "\n", FACETS_VS,
+                                     look_glsl(CLUMPS_VERT))
+                            : SOURCE(vertex, "#version 430\n", LOOK_VS_GLSL, GRASS_VS);
+    fs = facets ? SOURCE(fragment, "#version 430\n", SKY_GLSL, FACETS_FS, look_glsl(CLUMPS_FRAG))
+                : SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, GRASS_FS);
     if (vs == nullptr || fs == nullptr) {
         return false;
     }
@@ -798,7 +955,8 @@ static bool make_world_pipelines(void)
         .label = "look grass pipeline",
     });
     vs = SOURCE(vertex, "#version 430\n", FIGURE_VS);
-    fs = SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, FIGURE_FS);
+    fs = facets ? SOURCE(fragment, "#version 430\n", SKY_GLSL, FACETS_FS, look_glsl(FIGURE_FRAG))
+                : SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, FIGURE_FS);
     if (vs == nullptr || fs == nullptr) {
         return false;
     }
@@ -875,12 +1033,25 @@ static sg_pipeline make_post(const char *fragment, int textures, sg_pixel_format
             .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "step_by" },
         };
     }
+    if (textures == 2) {
+        description.uniform_blocks[1] = (sg_shader_uniform_block)LOOK_BLOCK(SG_SHADERSTAGE_FRAGMENT);
+    }
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = sg_make_shader(&description),
         .colors[0].pixel_format = format,
         .depth.pixel_format = SG_PIXELFORMAT_NONE,
         .label = label,
     });
+}
+
+static sg_pipeline make_compose(void)
+{
+    static char source[SOURCE_BYTES];
+    const char *fragment = COMPOSE_FS;
+    if (look_has(LOOK_FACETS)) {
+        fragment = SOURCE(source, "#version 430\n", look_tune_glsl(), look_glsl(COMPOSE_FRAG));
+    }
+    return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 2, WORLD_COLOUR_FORMAT, "look compose");
 }
 
 static sg_image make_target(int width, int height, sg_pixel_format format, const char *label)
@@ -906,7 +1077,7 @@ static bool make_post_passes(int width, int height)
     }
     look.bright = make_post(BRIGHT_FS, 1, SG_PIXELFORMAT_RGBA16F, "look bright");
     look.blur = make_post(BLUR_FS, 1, SG_PIXELFORMAT_RGBA16F, "look blur");
-    look.compose = make_post(COMPOSE_FS, 2, WORLD_COLOUR_FORMAT, "look compose");
+    look.compose = make_compose();
     return sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.blur) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID;
@@ -914,9 +1085,37 @@ static bool make_post_passes(int width, int height)
 
 /* The study's figures from MORK_LOOK_FIGURES: a header of six counts as floats, then the vertices, the
    poses' bone rows and the placed figures (tools of the study write it, none is committed). */
-static bool load_figures(void)
+/* Finds the first figure's flame: what of it shines by itself, a vertex of negative alpha, as posed. */
+static void find_flame(const FigureVertex *mesh, size_t vertices, const float *rows, size_t bones)
 {
-    const char *path = getenv("MORK_LOOK_FIGURES");
+    float sum[3] = {}, count = 0;
+    memset(look.flame, 0, sizeof look.flame);
+    if (look.placed_count == 0) {
+        return;
+    }
+    const Figure *figure = &look.placed[0];
+    const float *pose = rows + (size_t)figure->pose * bones * 12;
+    for (size_t v = (size_t)figure->first; v < (size_t)(figure->first + figure->count) && v < vertices; v++) {
+        const float *at = (const float *)&mesh[v];
+        if (at[9] >= 0) {
+            continue;
+        }
+        for (int i = 0; i < 3; i++) {
+            for (int b = 0; b < 2; b++) {
+                const float *row = pose + (size_t)at[10 + b] * 12 + (size_t)i * 4;
+                float share = b == 0 ? at[12] : 1 - at[12];
+                sum[i] += share * (row[0] * at[0] + row[1] * at[1] + row[2] * at[2] + row[3]);
+            }
+        }
+        count++;
+    }
+    for (int i = 0; i < 3 && count > 0; i++) {
+        look.flame[i] = sum[i] / count;
+    }
+}
+
+static bool load_figures(const char *path)
+{
     if (path == nullptr) {
         return true;
     }
@@ -932,13 +1131,24 @@ static bool load_figures(void)
     size_t vertices = (size_t)head[0], bones = (size_t)head[1], poses = (size_t)head[2], placed = (size_t)head[3];
     size_t vertex_bytes = vertices * sizeof(FigureVertex), pose_bytes = bones * poses * 12 * sizeof(float);
     void *mesh = malloc(vertex_bytes), *rows = malloc(pose_bytes);
+    look.placed_count = 0;
+    free(look.placed);
+    free(look.stands);
     look.placed = calloc(placed, sizeof *look.placed);
-    bool whole = mesh != nullptr && rows != nullptr && look.placed != nullptr
+    look.stands = calloc(placed, sizeof *look.stands);
+    bool whole = mesh != nullptr && rows != nullptr && look.placed != nullptr && look.stands != nullptr
               && fread(mesh, vertex_bytes, 1, file) == 1 && fread(rows, pose_bytes, 1, file) == 1
               && fread(look.placed, placed * sizeof *look.placed, 1, file) == 1;
     fclose(file);
     if (whole) {
         look.placed_count = (int)placed;
+        for (size_t i = 0; i < placed; i++) {
+            look.stands[i] = NO_FLOOR;
+        }
+        find_flame(mesh, vertices, rows, bones);
+        sg_destroy_view(look.poses_view);
+        sg_destroy_image(look.poses);
+        sg_destroy_buffer(look.figure_vertices);
         look.figure_vertices = sg_make_buffer(&(sg_buffer_desc){ .data = { mesh, vertex_bytes }, .label = "look figures" });
         look.poses = sg_make_image(&(sg_image_desc){
             .width = (int)bones * 3,
@@ -956,7 +1166,7 @@ static bool load_figures(void)
     return whole;
 }
 
-bool look_init(int width, int height)
+bool look_init(int width, int height, uint32_t pages)
 {
     if (!look_on()) {
         return true;
@@ -986,6 +1196,23 @@ bool look_init(int width, int height)
         .label = "look ground staging",
     });
     look.ground_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = look.ground });
+    if (look_has(LOOK_FACETS) || look_lab_on()) {
+        look.moved_bytes = (size_t)pages * MORK_PAGE_QUADS * 4 * sizeof *look.moved;
+        look.moved = calloc(1, look.moved_bytes);
+        if (look.moved == nullptr) {
+            return false;
+        }
+        look.moved_buffer = sg_make_buffer(&(sg_buffer_desc){
+            .usage = { .storage_buffer = true, .copy_dst = true }, .size = look.moved_bytes, .label = "look moved",
+        });
+        look.moved_staging = sg_make_buffer(&(sg_buffer_desc){
+            .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true },
+            .size = look.moved_bytes,
+            .label = "look moved staging",
+        });
+        look.moved_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = look.moved_buffer });
+        printf("look: %zu MiB for how the ground's corners move\n", look.moved_bytes >> 20);
+    }
     look.linear = sg_make_sampler(&(sg_sampler_desc){
         .min_filter = SG_FILTER_LINEAR, .mag_filter = SG_FILTER_LINEAR,
         .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
@@ -995,7 +1222,7 @@ bool look_init(int width, int height)
         .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
     });
     bool made = make_surface() && make_world_pipelines() && make_post_passes(width, height)
-             && (!(look_has(LOOK_ACTOR) || look_has(LOOK_TREES)) || load_figures());
+             && (!(look_has(LOOK_ACTOR) || look_has(LOOK_TREES)) || load_figures(getenv("MORK_LOOK_FIGURES")));
     if (!made) {
         fprintf(stderr, "look: the study's parts could not be made\n");
     }
@@ -1010,6 +1237,9 @@ void look_shutdown(void)
     free(look.hidden);
     free(look.columns);
     free(look.placed);
+    free(look.stands);
+    free(look.moved);
+    facets_shutdown();
 }
 
 /* --- The ground map. --- */
@@ -1022,7 +1252,14 @@ static int at_column(int x, int z)
 /* A low sun, off the stage's axes, so that slopes and walls tell apart. */
 static void sun_toward(float out[3])
 {
-    const float sun[3] = { -0.68f, 0.56f, 0.22f };
+    float sun[3] = { -0.68f, 0.56f, 0.22f };
+    if (look_has(LOOK_FACETS)) {
+        constexpr float DEGREE = 0.01745329f;
+        float high = look.tune[TUNE_sun_high][0] * DEGREE, bearing = look.tune[TUNE_sun_bearing][0] * DEGREE;
+        sun[0] = cosf(high) * cosf(bearing);
+        sun[1] = sinf(high);
+        sun[2] = cosf(high) * sinf(bearing);
+    }
     float length = sqrtf(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
     for (int i = 0; i < 3; i++) {
         out[i] = sun[i] / length;
@@ -1035,11 +1272,12 @@ static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
     for (int i = 0; i < SIDE * SIDE; i++) {
         look.tops[i] = NOTHING;
         look.whats[i] = 0;
+        look.columns[i].pane = 0;
     }
     for (uint32_t s = 0; s < terrain->sector_count; s++) {
         uint32_t page = terrain->sectors[s].first;
         for (uint32_t n = 0; n < terrain->sectors[s].pages; n++, page = terrain->next_live[page]) {
-            const int32_t *header = &terrain->page_headers[page * 4];
+            const int32_t *header = &terrain->page_headers[(size_t)page * 4];
             int bx = header[0] * MORK_CHUNK_EDGE_VOXELS, by = header[1] * MORK_CHUNK_EDGE_VOXELS,
                 bz = header[2] * MORK_CHUNK_EDGE_VOXELS;
             if (abs(bx - eye_x) > REACH || abs(bz - eye_z) > REACH) {
@@ -1048,7 +1286,15 @@ static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
             uint32_t count = (uint32_t)header[3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
             const uint32_t *quads = &terrain->pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS];
             for (uint32_t q = 0; q < count; q++, quads += MORK_QUAD_WORDS) {
-                if ((quads[0] >> 15 & 7) != 3 || quads[0] >> 26 & 1) {
+                uint32_t face = quads[0] >> 15 & 7;
+                if (look.panes[quads[1] & 0xffff] && face >> 1 != 1 && quads[1] >> 24 == 0) {
+                    /* The pane's own column: a side that looks up its axis lies on the voxel's far plane. */
+                    int px = bx + (int)(quads[0] & 31) - (face == 1), pz = bz + (int)(quads[0] >> 10 & 31) - (face == 5);
+                    uint32_t *pane = &look.columns[at_column(px, pz)].pane;
+                    uint32_t sill = (uint32_t)(by + (int)(quads[0] >> 5 & 31) + 1024);
+                    *pane = *pane == 0 || sill < *pane ? sill : *pane;
+                }
+                if (face != 3 || quads[0] >> 26 & 1) {
                     continue;
                 }
                 int level = (int)(quads[1] >> 24), side = 1 << level;
@@ -1181,7 +1427,7 @@ static void sweep_shadows(int eye_x, int eye_z)
         const Figure *tree = &look.placed[i];
         float tall = -tree->height * 2, wide = tall * 0.2f;
         int mx = (int)floorf(tree->x * 2), mz = (int)floorf(tree->z * 2), foot = look.tops[at_column(mx, mz)];
-        if (tall < 1 || foot == NOTHING) {
+        if (tall < 1 || foot == NOTHING || tree->floor > NO_FLOOR) {
             continue;
         }
         for (int z = -(int)wide; z <= (int)wide; z++) {
@@ -1189,7 +1435,9 @@ static void sweep_shadows(int eye_x, int eye_z)
                 float off = sqrtf((float)(x * x + z * z)) / wide;
                 float *cast = &casts[at_column(mx + x, mz + z)];
                 if (off < 1) {
-                    *cast = fmaxf(*cast, (float)foot + tall * (1 - 0.75f * off));
+                    /* In five tiers, each wider at its foot, as the pines are drawn. */
+                    float tier = ceilf((1 - off) * 5) / 5;
+                    *cast = fmaxf(*cast, (float)foot + tall * tier);
                 }
             }
         }
@@ -1210,13 +1458,95 @@ static void sweep_shadows(int eye_x, int eye_z)
     }
 }
 
-void look_ground(const MorkTerrain *terrain, const Camera *camera)
+/* The height each placed figure stands at: of the drawn triangle under it, the topmost, or by a figure of a
+   given floor the nearest to it. */
+static void stand_figures(void)
 {
-    const int32_t *chunk = camera->eye.chunk;
-    bool moved = !look.built || chunk[0] != look.eye_chunk[0] || chunk[2] != look.eye_chunk[2];
-    if (!look_on() || (terrain->dirty_count == 0 && !moved)) {
+    uint32_t count = 0;
+    const FacetFace *faces = facets_faces(&count);
+    for (int i = 0; i < look.placed_count; i++) {
+        look.stands[i] = NO_FLOOR;
+    }
+    for (uint32_t f = 0; f < count; f++) {
+        const int32_t *low = facets_corner(&faces[f], 0);
+        for (int i = 0; i < look.placed_count; i++) {
+            const Figure *figure = &look.placed[i];
+            float x = figure->x * 2, z = figure->z * 2, want = figure->floor * 2;
+            bool floored = figure->floor > NO_FLOOR;
+            if (fabsf((float)low[0] - x) > 8 || fabsf((float)low[2] - z) > 8 || faces[f].face == 2
+                || (floored && fabsf((float)low[1] - want) > 4)) {
+                continue;
+            }
+            float p[4][3];
+            for (int k = 0; k < 4; k++) {
+                facets_drawn(&faces[f], k, p[k]);
+            }
+            for (int t = 0; t < 2; t++) {
+                const float *a = p[0], *b = p[1 + t], *c = p[2 + t];
+                float whole = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+                if (fabsf(whole) < 1e-4f) {
+                    continue;
+                }
+                float wb = ((x - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (z - a[2])) / whole;
+                float wc = ((b[0] - a[0]) * (z - a[2]) - (x - a[0]) * (b[2] - a[2])) / whole;
+                if (wb < -1e-3f || wc < -1e-3f || wb + wc > 1.001f) {
+                    continue;
+                }
+                float y = a[1] + wb * (b[1] - a[1]) + wc * (c[1] - a[1]), held = look.stands[i] * 2;
+                bool better = look.stands[i] <= NO_FLOOR || (floored ? fabsf(y - want) < fabsf(held - want) : y > held);
+                look.stands[i] = better ? y / 2 : look.stands[i];
+            }
+        }
+    }
+}
+
+/* How the corners of the ground map's tops move, by the facets as last built. */
+static void map_moved(void)
+{
+    uint32_t count = 0;
+    const FacetFace *faces = facets_faces(&count);
+    for (uint32_t f = 0; f < count; f++) {
+        if (faces[f].face == 3 && faces[f].level == 0) {
+            const int32_t *at = facets_corner(&faces[f], 0);
+            int c = at_column(at[0], at[2]);
+            if (look.tops[c] == at[1]) {
+                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].quad * 4], sizeof look.columns[c].moved);
+            }
+        }
+    }
+}
+
+/* The faceted ground from the pages as they are, to the GPU, the ground map and the figures. */
+static void build_facets(const MorkTerrain *terrain)
+{
+    uint64_t began = now_ms();
+    if (!facets_build(terrain, look.made, look.tune, look.moved)) {
+        fprintf(stderr, "look: no memory for the faceted ground\n");
         return;
     }
+    map_moved();
+    stand_figures();
+    for (int i = 0; look_lab_on() && i < look.placed_count; i++) {
+        const Figure *figure = &look.placed[i];
+        printf("look: figure %d at %.2f %.2f stands at %.2f, the ground's top %.1f\n", i, (double)figure->x, (double)figure->z,
+               (double)look.stands[i], look.tops[at_column((int)floorf(figure->x * 2), (int)floorf(figure->z * 2))] / 2.0);
+    }
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data = { look.moved, look.moved_bytes }, .dst.buffer = look.moved_staging, .size = look.moved_bytes,
+    });
+    sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+        .src.buffer = look.moved_staging, .dst.buffer = look.moved_buffer, .size = look.moved_bytes,
+    });
+    look.facets_ms = now_ms();
+    look.stale = false;
+    uint32_t count = 0;
+    facets_faces(&count);
+    printf("look: %u faces of the ground moved in %u ms\n", (unsigned)count, (unsigned)(look.facets_ms - began));
+    fflush(stdout);
+}
+
+static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
+{
     look.built = true;
     memcpy(look.eye_chunk, chunk, sizeof look.eye_chunk);
     int eye_x = chunk[0] * MORK_CHUNK_EDGE_VOXELS + 8, eye_z = chunk[2] * MORK_CHUNK_EDGE_VOXELS + 8;
@@ -1257,6 +1587,41 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     for (int i = 0; i < SIDE * SIDE; i++) {
         look.columns[i].hidden = look.hidden[i];
     }
+}
+
+void look_shot_due(void)
+{
+    look.due = true;
+}
+
+void look_ground(const MorkTerrain *terrain, const Camera *camera)
+{
+    if (!look_on()) {
+        return;
+    }
+    const int32_t *chunk = camera->eye.chunk;
+    bool changed = !look.built || chunk[0] != look.eye_chunk[0] || chunk[2] != look.eye_chunk[2] || terrain->dirty_count > 0;
+    if (changed) {
+        map_ground(terrain, chunk);
+        map_moved();
+    }
+    if (terrain->dirty_count > 0 || look.facets_ms == 0) {
+        look.stale = true;
+        look.changed_ms = now_ms();
+    }
+    /* The faceted ground costs far more than a frame: it is built once the pages rest, and now and then
+       while they do not. */
+    constexpr uint64_t REST_MS = 150;
+    constexpr uint64_t AT_LEAST_MS = 20000;
+    if (look.moved != nullptr && look.parts[LOOK_FACETS] && look.stale
+        && (look.due || now_ms() - look.changed_ms > REST_MS || now_ms() - look.facets_ms > AT_LEAST_MS)) {
+        build_facets(terrain);
+        changed = true;
+    }
+    look.due = false;
+    if (!changed) {
+        return;
+    }
     size_t bytes = (size_t)SIDE * SIDE * sizeof *look.columns;
     sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data = { look.columns, bytes }, .dst.buffer = look.ground_staging, .size = bytes,
@@ -1282,7 +1647,12 @@ static void figure_place(const Figure *figure, const Camera *camera, float out[3
         }
         rise = (r[0] * (1 - fx) + r[3] * fx) * (1 - fz) + (r[1] * (1 - fx) + r[2] * fx) * fz;
     }
-    const float at[3] = { figure->x, (column->top + rise) / 2 + figure->lift, figure->z };
+    float stands_at = figure->floor > NO_FLOOR ? figure->floor : (column->top + rise) / 2;
+    float stand = look.stands[figure - look.placed];
+    if (look.parts[LOOK_FACETS] && stand > NO_FLOOR) {
+        stands_at = stand;
+    }
+    const float at[3] = { figure->x, stands_at + figure->lift, figure->z };
     for (int i = 0; i < 3; i++) {
         out[i] = at[i] - (float)camera->eye.chunk[i] * MORK_CHUNK_EDGE_METRES - camera->eye.offset[i];
     }
@@ -1301,6 +1671,11 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
         { on[LOOK_HAZE], on[LOOK_SKY], on[LOOK_COARSE_EASED] ? 2 : on[LOOK_COARSE_LIT], on[LOOK_WARM] },
     };
     memcpy(u->parts, parts, sizeof parts);
+    memcpy(u->tune, look.tune, sizeof u->tune);
+    u->more[0] = on[LOOK_FACETS];
+    u->more[1] = on[LOOK_TORCH_FACING];
+    u->more[2] = on[LOOK_COLD_BLEAK];
+    u->more[3] = on[LOOK_ACTOR] && look.placed_count > 0 && look.placed[0].floor > NO_FLOOR;
     sun_toward(u->sun);
     u->sun[3] = fminf(fmaxf((sky->sky[3] - 0.35f) / 0.5f, 0), 1);
     for (int i = 0; i < 3; i++) {
@@ -1313,9 +1688,12 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
             figure_place(&look.placed[i], camera, u->bodies[bodies]);
             if (i == 0) {
                 memcpy(u->torch, u->bodies[0], sizeof u->torch);
-                u->torch[0] += 0.6f * sinf(look.placed[0].yaw + 0.4f);
-                u->torch[1] += 1.55f;
-                u->torch[2] += 0.6f * cosf(look.placed[0].yaw + 0.4f);
+                float c = cosf(look.placed[0].yaw), s = sinf(look.placed[0].yaw);
+                const float *flame = look.flame;
+                bool burns = on[LOOK_FACETS] && flame[1] > 0;
+                u->torch[0] += burns ? c * flame[0] + s * flame[2] : 0.6f * sinf(look.placed[0].yaw + 0.4f);
+                u->torch[1] += burns ? flame[1] : 1.55f;
+                u->torch[2] += burns ? c * flame[2] - s * flame[0] : 0.6f * cosf(look.placed[0].yaw + 0.4f);
                 u->torch[3] = 13;
             }
             u->bodies[bodies++][3] = look.placed[i].height;
@@ -1336,6 +1714,11 @@ sg_view look_ground_view(void)
 sg_view look_surface_view(void)
 {
     return look.surface_view;
+}
+
+sg_view look_moved_view(void)
+{
+    return look.moved_view;
 }
 
 sg_sampler look_surface_sampler(void)
@@ -1385,7 +1768,8 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
 void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                      const LightCurve *curve)
 {
-    if (look_has(LOOK_GRASS)) {
+    bool facets = look_has(LOOK_FACETS);
+    if (look_has(facets ? LOOK_TUFTS : LOOK_GRASS)) {
         Draw draw = {};
         camera_view_projection(camera, aspect, draw.view_proj);
         Surroundings around = surroundings_of(fog, curve);
@@ -1399,7 +1783,11 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
         sg_apply_uniforms(2, &SG_RANGE(around));
         sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
         sg_apply_uniforms(4, &SG_RANGE(look.uniforms));
-        sg_draw(0, GRASS_VERTICES, GRASS_CELLS * GRASS_CELLS * GRASS_TUFTS);
+        if (facets) {
+            sg_draw(0, CLUMP_VERTICES, CLUMP_CELLS * CLUMP_CELLS);
+        } else {
+            sg_draw(0, GRASS_VERTICES, GRASS_CELLS * GRASS_CELLS * GRASS_TUFTS);
+        }
     }
     if (look_has(LOOK_SKY)) {
         const float *f = camera->forward;
@@ -1426,7 +1814,7 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
     }
 }
 
-static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view glow, const float step_by[4])
+static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view glow, const float step_by[4], bool toned)
 {
     sg_begin_pass(&(sg_pass){
         .action.colors[0].load_action = SG_LOADACTION_DONTCARE,
@@ -1437,6 +1825,9 @@ static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view gl
     sg_apply_bindings(&(sg_bindings){ .views = { from, glow }, .samplers[0] = look.linear });
     if (step_by != nullptr) {
         sg_apply_uniforms(0, &(sg_range){ step_by, 16 });
+    }
+    if (toned) {
+        sg_apply_uniforms(1, &SG_RANGE(look.uniforms));
     }
     sg_draw(0, 3, 1);
     sg_end_pass();
@@ -1449,17 +1840,17 @@ void look_post(const WorldTarget *target)
     }
     if (look.parts[LOOK_BLOOM]) {
         float across = 4.0f / (float)target->width, down = 4.0f / (float)target->height;
-        post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr);
+        post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr, false);
         for (int round = 0; round < 2; round++) {
             float wide = round == 0 ? 1.0f : 2.4f;
             post_pass(look.blur, look.glow_attachment[1], look.glow_texture[0], (sg_view){},
-                      (float[4]){ across * wide, 0, 0, 0 });
+                      (float[4]){ across * wide, 0, 0, 0 }, false);
             post_pass(look.blur, look.glow_attachment[0], look.glow_texture[1], (sg_view){},
-                      (float[4]){ 0, down * wide, 0, 0 });
+                      (float[4]){ 0, down * wide, 0, 0 }, false);
         }
     }
     post_pass(look.compose, look.shown_attachment, target->colour_texture, look.glow_texture[0],
-              (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 0, 0 });
+              (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 0, 0 }, true);
 }
 
 sg_image look_shown(const WorldTarget *target)
@@ -1470,4 +1861,164 @@ sg_image look_shown(const WorldTarget *target)
 sg_view look_shown_texture(const WorldTarget *target)
 {
     return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown_texture : target->colour_texture;
+}
+
+/* --- The lab. --- */
+
+enum { LAB_SHOTS = 32 };
+
+static struct {
+    const char *dir;
+    bool read;
+    /* What was asked and is not done: the shots, which is at hand and since when. */
+    bool working;
+    struct {
+        char path[512];
+        float eye[3], target[3];
+    } shots[LAB_SHOTS];
+    int count, at, frames;
+    uint64_t since_ms;
+    uint64_t wait_ms;
+    bool draws;
+} lab;
+
+bool look_lab_on(void)
+{
+    if (!lab.read) {
+        lab.read = true;
+        lab.dir = getenv("MORK_LOOK_LAB");
+    }
+    return lab.dir != nullptr;
+}
+
+bool look_lab_idle(void)
+{
+    return look_lab_on() && !lab.working && lab.frames > 0;
+}
+
+static bool lab_take(bool *quit)
+{
+    char path[1024], line[4096];
+    snprintf(path, sizeof path, "%s/ask", lab.dir);
+    FILE *file = fopen(path, "r");
+    if (file == nullptr) {
+        return false;
+    }
+    char parts[1024] = "", tune[4096] = "";
+    static char kept_parts[1024];
+    lab.count = lab.at = 0;
+    lab.wait_ms = 400;
+    while (fgets(line, sizeof line, file) != nullptr) {
+        line[strcspn(line, "\n")] = '\0';
+        if (strncmp(line, "parts ", 6) == 0) {
+            snprintf(kept_parts, sizeof kept_parts, "%s", line + 6);
+        } else if (strncmp(line, "tune ", 5) == 0) {
+            snprintf(tune, sizeof tune, "%s", line + 5);
+        } else if (strncmp(line, "figures ", 8) == 0) {
+            load_figures(line + 8);
+        } else if (strncmp(line, "wait ", 5) == 0) {
+            lab.wait_ms = strtoull(line + 5, nullptr, 10);
+        } else if (strcmp(line, "quit") == 0) {
+            *quit = true;
+        } else if (strncmp(line, "shot ", 5) == 0 && lab.count < LAB_SHOTS) {
+            float *e = lab.shots[lab.count].eye, *t = lab.shots[lab.count].target;
+            if (sscanf(line + 5, "%511s %f %f %f %f %f %f", lab.shots[lab.count].path, &e[0], &e[1], &e[2], &t[0],
+                       &t[1], &t[2]) == 7) {
+                lab.count++;
+            }
+        }
+    }
+    fclose(file);
+    remove(path);
+    snprintf(path, sizeof path, "%s/done", lab.dir);
+    remove(path);
+    snprintf(parts, sizeof parts, "%s", kept_parts);
+    if (parts[0] != '\0') {
+        take_parts(parts);
+    }
+    look_tune_take(look.tune, look.parts[LOOK_COLD_BLEAK], tune);
+    return true;
+}
+
+/* The study's pipelines anew, from the shaders as they are now. */
+static void remake(void)
+{
+    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose };
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
+        sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
+        sg_destroy_pipeline(old[i]);
+    }
+    if (!make_world_pipelines()) {
+        fprintf(stderr, "look: a shader of the lab's does not build\n");
+    }
+    look.compose = make_compose();
+    look.built = false;
+    look.facets_ms = 0;
+}
+
+void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit)
+{
+    if (!lab.working) {
+        if (!playable || !lab_take(quit)) {
+            sleep_ms(playable ? 60 : 5);
+            return;
+        }
+        remake();
+        *remade = true;
+        lab.working = lab.count > 0;
+        lab.frames = 0;
+        lab.since_ms = now_ms();
+    }
+    if (!lab.working) {
+        return;
+    }
+    const float *eye = lab.shots[lab.at].eye, *target = lab.shots[lab.at].target;
+    float length = 0;
+    for (int i = 0; i < 3; i++) {
+        float chunk = floorf(eye[i] / MORK_CHUNK_EDGE_METRES);
+        camera->eye.chunk[i] = (int32_t)chunk;
+        camera->eye.offset[i] = eye[i] - chunk * MORK_CHUNK_EDGE_METRES;
+        camera->forward[i] = target[i] - eye[i];
+        length += camera->forward[i] * camera->forward[i];
+    }
+    for (int i = 0; i < 3; i++) {
+        camera->forward[i] /= sqrtf(length);
+    }
+    lab.frames++;
+}
+
+bool look_lab_draws(void)
+{
+    /* Once the pages have rested for the wait and the facets stand on them. */
+    uint64_t rested = look.changed_ms > lab.since_ms ? look.changed_ms : lab.since_ms;
+    lab.draws = lab.working && lab.frames >= 3 && now_ms() - rested >= lab.wait_ms
+             && !(look.parts[LOOK_FACETS] && look.stale);
+    return lab.draws;
+}
+
+const char *look_lab_shot(void)
+{
+    if (!lab.draws) {
+        return nullptr;
+    }
+    lab.draws = false;
+    static char path[512];
+    memcpy(path, lab.shots[lab.at].path, sizeof path);
+    lab.at++;
+    lab.since_ms = now_ms();
+    lab.frames = 1;
+    if (lab.at == lab.count) {
+        lab.working = false;
+    }
+    return path;
+}
+
+void look_lab_done(void)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/done", lab.dir);
+    FILE *file = lab.working ? nullptr : fopen(path, "w");
+    if (file != nullptr) {
+        fclose(file);
+    }
 }
