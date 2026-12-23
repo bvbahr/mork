@@ -64,6 +64,7 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::{Input, Listener, SessionEnd, Ticker, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::{ActorWire, ActorsHeader, ExactBody, Message};
+use mork_core::publication::MOST_WHOLE_PATH_BYTES;
 use mork_core::replica::{
     LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance, MorkViewDistanceMetres,
 };
@@ -182,22 +183,20 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
 /// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
 /// what the core writes ends: its handle comes back with the result.
 fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
-    agree();
     let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
+    init_saying(block.0, block.1.size(), &raw const config)
+}
+
+/// `mork_core_init` with `config`, and the reason it gives, as `init_explained` has them.
+fn init_saying(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *mut MorkCore, String) {
+    agree();
     let mut core = SENTINEL as *mut MorkCore;
     let mut why = [b'?'.cast_signed(); 1024];
     why[1023] = 0;
-    // SAFETY: a live block of its size, a valid config, and `why` holds the bytes it is said to.
-    let result = unsafe {
-        mork_core_init(
-            block.0.cast::<c_void>(),
-            block.1.size(),
-            &raw const config,
-            &raw mut core,
-            why.as_mut_ptr(),
-            why.len(),
-        )
-    };
+    // SAFETY: the block is a live allocation of `len` bytes, the config is valid, and `why` holds the
+    // bytes it is said to.
+    let result =
+        unsafe { mork_core_init(block.cast::<c_void>(), len, config, &raw mut core, why.as_mut_ptr(), why.len()) };
     if result != MorkResult::Ok {
         assert_eq!(core as usize, SENTINEL, "an error writes no handle");
         return (result, null_mut(), text_of(&why));
@@ -1041,6 +1040,18 @@ fn the_view_settings_file_is_read_at_init_and_kept_through_the_c_api() {
     assert_eq!((result, wrote), (MorkResult::ViewSettingsUnwritten, 7));
     assert!(why.starts_with(&format!("{}: ", file.display())), "{why}");
     assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// The view settings file's path is held whole or not at all: a player's folder too long for it stops the
+/// start, saying so.
+#[test]
+fn a_player_folder_too_long_to_hold_the_view_settings_path_is_refused_at_init() {
+    let folder = CString::new("a".repeat(MOST_WHOLE_PATH_BYTES)).expect("no NUL");
+    let too_long = MorkConfig { player_dir: folder.as_ptr(), ..config() };
+    let block = Block::of(&footprint(&too_long).expect("accepted"));
+    let (result, core, why) = init_saying(block.0, block.1.size(), &raw const too_long);
+    assert_eq!((result, core.is_null()), (MorkResult::BadArgument, true));
+    assert!(why.contains("view settings file") && why.contains(&MOST_WHOLE_PATH_BYTES.to_string()), "{why}");
 }
 
 /// An actors frame's own word on the player's inputs is published with the own actor, and the frame of a new

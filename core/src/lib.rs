@@ -12,6 +12,7 @@ pub mod clock;
 pub mod content;
 mod draft;
 mod fifo;
+pub mod fixed_text;
 pub mod folders;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod held;
