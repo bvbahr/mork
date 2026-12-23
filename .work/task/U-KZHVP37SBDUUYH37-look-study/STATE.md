@@ -54,12 +54,17 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Queued for a free slot: a second round of frames on task/look-study. Two or three degrees of grit (coarser, harsher tiles, less bloom and smoothing, a rougher palette) and of pixels (larger texels, the world drawn smaller and scaled up without smoothing), on the same views by day and night; far terrain with and without anti-aliasing, with its cost on the reference machine. Then a new sheet with the look question alone.
+Round two, in work on task/look-study: faceted ground, toned down, under the air and light of round one, in two versions the owner judges by eye:
+- `warm`: worn and dusty, still warm
+- `cold`: cold and bleak
+
+Each at noon, by night and in a cave, with figures, trees, rocks and a few props cut in the same facets. Then the cost of the faceted parts and of anti-aliased far steps on the reference machine, and a sheet with the look question alone, which the reviewer reads first. Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-22, the owner: the topology of the default map was never designed, ruled or agreed upon, and a much flatter world might make the work much easier. The records agree: D-QM2KRIGLVLWDQP7E rules that the shape numbers are content, and none rules the shape. The sheet's relief question asks it; it has no answer yet.
 - The owner (sheet look-study, 2026-12-23): look = no option picked, "the direction is all right, but it needs to be more gritty and perhaps pixelly"; distant-ground = steps, "but maybe we can antialias the far terrain?"; models = code-ual; relief = mixed. The look itself is therefore not chosen yet.
+- The owner, 2026-12-23, in session, on the next round: "'gritty and pixelly' might not be reflective of the direction", and "i think it'd be interesting to explore a direction where we'd be inspired by the low-poly type feel of Deep Rock Galactic while toning the colors down to make for a more gritty feel". Asked what draws them to it: "faceted shapes, no doubt - it's simple yet good looking". Warm and worn, or cold and bleak: "i think we should spike both and eyeball it". Whether it replaces Valheim, or Valheim's air and light stay over such shapes: "yes, the second one".
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
