@@ -128,6 +128,17 @@ fn solid_at(ground: &Store, p: [i32; 3]) -> bool {
 
 /// Ground of random depths: roofs, pinches and pockets everywhere, with cubes and holes strewn in it.
 fn foam(seed: u64) -> Store {
+    foam_of(seed, || true)
+}
+
+/// The foam with one chunk in seven not held.
+fn holed(seed: u64) -> Store {
+    let mut r = Rng(seed.rotate_left(33) | 1);
+    foam_of(seed, move || r.to(7) != 0)
+}
+
+/// The foam's chunks that `held` says yes to, asked once a chunk.
+fn foam_of(seed: u64, mut held: impl FnMut() -> bool) -> Store {
     let mix = |p: [i32; 3]| {
         p.iter().fold(seed ^ 0x9e37_79b9_7f4a_7c15, |h, &v| {
             let h = (h ^ u64::from(v.cast_unsigned())).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -139,7 +150,9 @@ fn foam(seed: u64) -> Store {
         for z in 0..4 {
             for x in 0..4 {
                 let at = ChunkPos::new(x, y, z);
-                store.insert(at, chunk_of(at, |n| i16::try_from(mix(n) % 1536).expect("small") - 1000));
+                if held() {
+                    store.insert(at, chunk_of(at, |n| i16::try_from(mix(n) % 1536).expect("small") - 1000));
+                }
             }
         }
     }
@@ -253,6 +266,328 @@ fn inside(patch: &Patch) -> ([i32; 3], [i32; 3]) {
     let low = [x + 4, y - 4, z + 4].map(|c| c * VOXEL);
     let high = [x + patches::WIDTH - 4, y + patch.height + 8, z + patches::WIDTH - 4].map(|c| c * VOXEL);
     (low, high)
+}
+
+/// The overlap and the sweep as plainly as they can be said, for the module's to answer as: every piece of the region
+/// asked about, each contact sought by halves, the greatest depth by trying every place it can lie at. It shares no
+/// arithmetic with what it checks. Of faces alike met at one distance the first is told, in the order of the cells (x
+/// fastest, then y, then z), of the voxels in one (in the same order), and of the tetrahedra.
+mod plain {
+    use super::*;
+
+    /// The axes of each tetrahedron, from the one its places lie furthest along to the one they lie least along.
+    const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [2, 0, 1], [1, 0, 2], [1, 2, 0], [2, 1, 0]];
+
+    /// Something solid that shares volume with the region asked about, from chunk (0, 0, 0).
+    enum Piece {
+        Block(Face),
+        /// The ground of the cell at `base`, cut to the box `of`.
+        Ground {
+            base: [i32; 3],
+            nodes: [i64; 8],
+        },
+    }
+
+    fn cells_of(bounds: &Aabb) -> Aabb {
+        Aabb {
+            low: bounds.low.map(|c| c.div_euclid(CELL) * CELL),
+            high: bounds.high.map(|c| ((c - 1).div_euclid(CELL) + 1) * CELL),
+        }
+    }
+
+    fn shared(a: &Aabb, b: &Aabb) -> Option<Aabb> {
+        let out = Aabb {
+            low: std::array::from_fn(|i| a.low[i].max(b.low[i])),
+            high: std::array::from_fn(|i| a.high[i].min(b.high[i])),
+        };
+        (0..3).all(|i| out.low[i] < out.high[i]).then_some(out)
+    }
+
+    fn pieces(ground: &Store, region: &Aabb) -> Vec<(Piece, Aabb)> {
+        let mut out = Vec::new();
+        if (0..3).any(|i| region.high[i] <= region.low[i]) {
+            return out;
+        }
+        let cells = cells_of(region);
+        let cube = |low: [i32; 3], edge: i32| Aabb { low, high: low.map(|c| c + edge) };
+        for z in (cells.low[2]..cells.high[2]).step_by(CELL as usize) {
+            for y in (cells.low[1]..cells.high[1]).step_by(CELL as usize) {
+                for x in (cells.low[0]..cells.high[0]).step_by(CELL as usize) {
+                    let base = [x, y, z];
+                    let chunk = base.map(|c| c.div_euclid(CHUNK_UNITS));
+                    let Some(held) = ground.chunk(ChunkPos::new(chunk[0], chunk[1], chunk[2])) else {
+                        out.push((Piece::Block(Face::Unread), cube(base, CELL)));
+                        continue;
+                    };
+                    let [i, j, k] = base.map(|c| c.rem_euclid(CHUNK_UNITS) / CELL);
+                    let cell = usize::try_from(i + 4 * (k + 4 * j)).expect("within");
+                    let nodes = held.cell(cell).map(i64::from);
+                    let solid = nodes.iter().all(|&d| d > 0);
+                    if held.dug[cell] | held.whole[cell] == 0 {
+                        let piece = if solid { Piece::Block(Face::Cut) } else { Piece::Ground { base, nodes } };
+                        out.push((piece, cube(base, CELL)));
+                        continue;
+                    }
+                    for k in 0..4 {
+                        for j in 0..4 {
+                            for i in 0..4 {
+                                let at = cube([x + i * VOXEL, y + j * VOXEL, z + k * VOXEL], VOXEL);
+                                let bit = i + 4 * (k + 4 * j);
+                                if shared(&at, region).is_none() {
+                                } else if held.whole[cell] >> bit & 1 != 0 {
+                                    let voxel = at.low.map(|c| c / VOXEL);
+                                    out.push((Piece::Block(Face::Cube(voxel)), at));
+                                } else if held.dug[cell] >> bit & 1 == 0 {
+                                    let piece =
+                                        if solid { Piece::Block(Face::Cut) } else { Piece::Ground { base, nodes } };
+                                    out.push((piece, at));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// How the depth grows along x, y and z in a tetrahedron, in depth a cell's edge.
+    fn grows(nodes: &[i64; 8], [a, b, c]: [usize; 3]) -> [i64; 3] {
+        let mut out = [0; 3];
+        out[a] = nodes[1 << a] - nodes[0];
+        out[b] = nodes[(1 << a) | (1 << b)] - nodes[1 << a];
+        out[c] = nodes[7] - nodes[(1 << a) | (1 << b)];
+        out
+    }
+
+    /// Whether the depth is above zero somewhere on the part of `clip`, in the cell at `base`, that the tetrahedron
+    /// holds: the greatest of a plane over such a part is at a place whose coordinates are all among the box's bounds.
+    fn fills(nodes: &[i64; 8], base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
+        let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
+        let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
+        let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
+        let grows = grows(nodes, order);
+        let along = |i: usize| bounds.into_iter().filter(move |&c| low[i] <= c && c <= high[i]);
+        along(0).any(|x| {
+            along(1).any(|y| {
+                along(2).any(|z| {
+                    let p = [x, y, z];
+                    let [a, b, c] = order;
+                    let depth = (0..3).fold(nodes[0] * i64::from(CELL), |sum, i| sum + grows[i] * i64::from(p[i]));
+                    p[a] >= p[b] && p[b] >= p[c] && depth > 0
+                })
+            })
+        })
+    }
+
+    fn rank(face: Face) -> u8 {
+        match face {
+            Face::Cube(_) => 5,
+            Face::Cut => 4,
+            Face::Facet([x, y, z]) => {
+                let square = |c: i32| i64::from(c) * i64::from(c);
+                if y < 0 && (square(x) + square(z)) * 65536 <= i64::from(LIMIT.0) * square(y) {
+                    3
+                } else if y < 0 {
+                    2
+                } else {
+                    1
+                }
+            }
+            Face::Unread => 0,
+        }
+    }
+
+    pub(super) fn overlaps(ground: &Store, bounds: &Aabb, body: &Aabb) -> bool {
+        let extent = cells_of(bounds);
+        (0..3).any(|i| body.low[i] < extent.low[i] || body.high[i] > extent.high[i])
+            || pieces(ground, body).iter().any(|(piece, of)| match *piece {
+                Piece::Block(_) => true,
+                Piece::Ground { base, nodes } => {
+                    let clip = shared(of, body).expect("a piece shares volume with the region");
+                    ORDERS.iter().any(|&order| fills(&nodes, base, order, &clip))
+                }
+            })
+    }
+
+    /// The answer, and whether another face alike was met at the same distance.
+    pub(super) fn sweep(ground: &Store, bounds: &Aabb, body: &Aabb, axis: Axis, by: i32) -> (Sweep, bool) {
+        let a = axis as usize;
+        let (up, want) = (by > 0, by.saturating_abs());
+        if want == 0 {
+            return (Sweep { moved: 0, met: None }, false);
+        }
+        let extent = cells_of(bounds);
+        let face = if up { body.high[a] } else { body.low[a] };
+        let across = (0..3).all(|i| i == a || (body.low[i] >= extent.low[i] && body.high[i] <= extent.high[i]));
+        let room = if !across || face < extent.low[a] || face > extent.high[a] {
+            0
+        } else if up {
+            extent.high[a] - face
+        } else {
+            face - extent.low[a]
+        };
+        let (mut distance, mut met, mut tied) = (want, None::<Face>, false);
+        let mut take = |at: i32, face: Face| {
+            let better = met.map(rank).is_none_or(|other| rank(face) > other);
+            if at < distance || (at == distance && better) {
+                tied = false;
+                (distance, met) = (at, Some(face));
+            } else if at == distance && met.is_some_and(|other| rank(other) == rank(face) && other != face) {
+                tied = true;
+            }
+        };
+        if room < want {
+            take(room, Face::Unread);
+        }
+        let length = want.min(room);
+        // What the box has entered when it has gone `gone`.
+        let entered = |gone: i32| {
+            let mut part = *body;
+            (part.low[a], part.high[a]) = if up { (face, face + gone) } else { (face - gone, face) };
+            part
+        };
+        let slab = entered(length);
+        for (piece, of) in pieces(ground, &slab) {
+            match piece {
+                Piece::Block(face_of) => {
+                    let at = if up { of.low[a] - face } else { face - of.high[a] }.max(0);
+                    if at < want {
+                        take(at, face_of);
+                    }
+                }
+                Piece::Ground { base, nodes } => {
+                    for order in ORDERS {
+                        let reaches = |gone: i32| {
+                            shared(&of, &entered(gone)).is_some_and(|part| fills(&nodes, base, order, &part))
+                        };
+                        if !reaches(length) {
+                            continue;
+                        }
+                        let (mut clear, mut hit) = (0, length);
+                        while hit - clear > 1 {
+                            let middle = clear + (hit - clear) / 2;
+                            if reaches(middle) {
+                                hit = middle;
+                            } else {
+                                clear = middle;
+                            }
+                        }
+                        // In the side of the voxel or the cell, with ground right there, it is a cut.
+                        let side = if up { of.low[a] } else { of.high[a] };
+                        let cut = (if up { face + clear } else { face - clear }) == side && {
+                            let mut at_side = shared(&of, &slab).expect("a piece shares volume with the region");
+                            (at_side.low[a], at_side.high[a]) = (side, side);
+                            fills(&nodes, base, order, &at_side)
+                        };
+                        let grows = grows(&nodes, order).map(|g| i32::try_from(g).expect("a difference of depths"));
+                        take(clear, if cut { Face::Cut } else { Face::Facet(grows) });
+                    }
+                }
+            }
+        }
+        (Sweep { moved: if up { distance } else { -distance }, met }, tied)
+    }
+}
+
+/// What the comparisons with the plain answers tried.
+#[derive(Debug, Default)]
+struct Compared {
+    sweeps: u32,
+    met: u32,
+    tied: u32,
+    unread: u32,
+    across_a_border: u32,
+}
+
+/// Chains of sweeps from random places of the space from `low` to `high`, in the ground or out of it, each answered as
+/// the plain sweep answers. The short ways are those a walk makes.
+fn compare(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains: i32, r: &mut Rng, t: &mut Compared) {
+    for _ in 0..chains {
+        let feet = std::array::from_fn(|i| low[i] + r.to(high[i] - low[i]));
+        let mut at = body.at(feet);
+        // Most chains start at rest on what is under the place.
+        if r.to(4) != 0 {
+            let mut bounds = at;
+            bounds.low[1] -= 6 * METRE;
+            let mut cells = Cells::new(LIMIT);
+            cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a fall of a few cells");
+            at = at.moved(Axis::Y, cells.sweep(&at, Axis::Y, -6 * METRE).moved);
+        }
+        for _ in 0..24 {
+            let axis = [Axis::X, Axis::Y, Axis::Y, Axis::Z][usize::try_from(r.to(4)).expect("a few")];
+            let far = match r.to(8) {
+                0 => 1 + r.to(THROW),
+                1 => 1 + r.to(64),
+                2 => 1,
+                3 => 1 + r.to(METRE / 4),
+                _ if axis == Axis::Y => METRE / 16,
+                _ => METRE / 10,
+            };
+            let by = if r.to(if axis == Axis::Y { 4 } else { 2 }) == 0 { far } else { -far };
+            let a = axis as usize;
+            // Mostly what the sweep takes; else a walker's reach about the feet, or less than the sweep asks for.
+            let mut bounds = at;
+            match r.to(8) {
+                0 => {
+                    let cell =
+                        [at.low[0] + body.radius, at.low[1], at.low[2] + body.radius].map(|c| c.div_euclid(CELL));
+                    bounds.low = [cell[0] - 1, cell[1] - 2, cell[2] - 1].map(|c| c * CELL);
+                    bounds.high = [cell[0] + 2, cell[1] + 3, cell[2] + 2].map(|c| c * CELL);
+                }
+                1 => {}
+                _ => {
+                    bounds.low[a] += by.min(0);
+                    bounds.high[a] += by.max(0);
+                }
+            }
+            let mut cells = Cells::new(LIMIT);
+            cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a box of a few cells");
+            let found = cells.sweep(&at, axis, by);
+            let (answer, tied) = plain::sweep(ground, &bounds, &at, axis, by);
+            let said = || format!("{at:?} {axis:?} by {by}, gathered {bounds:?}");
+            assert_eq!(found, answer, "{}", said());
+            let next = at.moved(axis, found.moved);
+            for probe in [next, next.moved(axis, by.signum()), at] {
+                assert_eq!(cells.overlaps(&probe), plain::overlaps(ground, &bounds, &probe), "{probe:?}: {}", said());
+            }
+            t.sweeps += 1;
+            t.met += u32::from(found.met.is_some());
+            t.tied += u32::from(tied);
+            t.unread += u32::from(found.met == Some(Face::Unread));
+            let (min, max) = (at.low[a] + by.min(0), at.high[a] + by.max(0));
+            t.across_a_border += u32::from(min.div_euclid(CHUNK_UNITS) != (max - 1).div_euclid(CHUNK_UNITS));
+            if (0..3).all(|i| next.low[i] >= low[i] && next.high[i] <= high[i]) {
+                at = next;
+            }
+        }
+    }
+}
+
+#[test]
+fn the_sweep_and_the_overlap_answer_as_the_plain_ones() {
+    let seed = seed(23);
+    let mut r = Rng(seed);
+    let mut tried = Compared::default();
+    let chains = 24 * scale();
+    let foam_space = ([VOXEL; 3], [(4 * CHUNK - 1) * VOXEL; 3]);
+    let grounds: Vec<(Store, [i32; 3], [i32; 3])> = [ROUGH, CALM]
+        .iter()
+        .flat_map(|patch| {
+            let (low, high) = inside(patch);
+            [false, true].map(|strewn| (patch.store(strewn), low, high))
+        })
+        .chain([foam(seed), warren(seed), holed(seed)].map(|ground| (ground, foam_space.0, foam_space.1)))
+        .collect();
+    for body in boxes() {
+        for (ground, low, high) in &grounds {
+            compare(ground, body, *low, *high, chains, &mut r, &mut tried);
+        }
+    }
+    println!("seed {seed}: {tried:?}");
+    let share = tried.sweeps / 100;
+    assert!(tried.met > share * 10 && tried.across_a_border > share * 3, "{tried:?}");
+    assert!(tried.tied > share / 5 && tried.unread > share, "{tried:?}");
 }
 
 #[test]
