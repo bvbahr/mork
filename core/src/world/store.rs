@@ -229,9 +229,14 @@ impl ChunkStore {
         self.edited(pos).map(|chunk| ChunkState { version: chunk.version, hash: chunk.hash })
     }
 
+    /// The voxel at `at` where its chunk has been edited; `None` where the chunk is the terrain seed's own.
+    pub fn edited_voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        self.edited(at.chunk()).map(|chunk| chunk.blocks[at.index()])
+    }
+
     /// The voxel at `at` as the world has it now, edits included.
     pub fn voxel(&self, at: VoxelPos) -> Voxel {
-        self.edited(at.chunk()).map_or_else(|| self.seeded(at), |chunk| chunk.blocks[at.index()])
+        self.edited_voxel(at).unwrap_or_else(|| self.seeded(at))
     }
 
     /// The voxel at `at` as the terrain seed makes it.

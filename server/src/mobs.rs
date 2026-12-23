@@ -219,6 +219,17 @@ pub(crate) struct Target {
     pub(crate) ticks_unseen: u64,
 }
 
+/// How the reduced tier is to take a falling mob's next tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fall {
+    /// Within a turn's allowance.
+    Due,
+    /// Alone in a tick, with the tick's whole allowance, its last try having read past a turn's.
+    Alone,
+    /// Over held ground, once it is held, alone in a tick, its last try having read past a tick's allowance.
+    Held,
+}
+
 /// Why a mob was not stepped on a tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NotStepped {
@@ -264,12 +275,14 @@ pub(crate) struct Mob {
     pub(crate) target: Option<Target>,
     pub(crate) wander: Option<WanderState>,
     pub(crate) idle: MobIdle,
+    /// How it falls while it is the reduced tier's; `None` while it is not falling there.
+    pub(crate) fall: Option<Fall>,
 }
 
 impl Mob {
     pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32, wander: Option<WanderState>) -> Self {
         let give_up_ticks = duration_ticks(give_up_s, tick_hz);
-        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default() }
+        Self { sight, give_up_ticks, target: None, wander, idle: MobIdle::default(), fall: None }
     }
 }
 

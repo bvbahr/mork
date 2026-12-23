@@ -22,7 +22,8 @@ use mork_core::content::{
     MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
-    ActorState, MorkModeAdmission, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds, stepping_mode,
+    ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds,
+    stepping_mode,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -60,7 +61,7 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark, Target,
+    Fall, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark, Target,
     Verdicts, WanderParams, WanderState, WanderStream, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
@@ -518,6 +519,7 @@ pub(crate) struct Sim {
     step_seconds: f32,
     /// The tick's stages, timed where something keeps them.
     laps: Laps,
+    reduced: Reduced,
 }
 
 /// How many inputs a player's queue holds: what a client can owe at once, when a link that held its inputs lets
@@ -561,6 +563,7 @@ impl Sim {
             habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
         });
         Self {
+            reduced: Reduced::new(&store),
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
@@ -624,6 +627,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
+            + Reduced::bytes()
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -845,11 +849,16 @@ impl Sim {
             return;
         }
         self.gather_pack();
+        let mut falling = false;
         for actor_idx in 0..self.actors.capacity() {
             let id = u16::try_from(actor_idx).expect("actor id fits");
             if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
                 self.step_mob(mob, shared, tick);
+                falling |= self.mobs.get(mob).is_some_and(|mob| mob.fall.is_some());
             }
+        }
+        if falling {
+            self.fall_mobs(shared);
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
@@ -887,34 +896,46 @@ impl Sim {
         }
     }
 
-    /// Whether the mob at `position` is stepped this tick, counted where it is not. It is wanted where
-    /// every chunk its step can read is within the sim's reach of a player, which follows position alone,
-    /// and ready where they are held too; until then it stands, is told and perceives nothing, so that
-    /// nothing moves on ground that is not held.
-    fn ready(&mut self, handle: ActorHandle, kind: u8, position: &MorkPosition, shared: &Shared) -> bool {
+    /// Why the full tier does not step the mob at `position`, if it does not. It is wanted where every chunk
+    /// its step can read is within the sim's reach of a player, which follows position alone, and ready where
+    /// they are held too; until then it is told and perceives nothing, so that its full step never reads ground
+    /// that is not held.
+    fn not_stepped(&self, kind: u8, position: &MorkPosition) -> Option<NotStepped> {
         let read = self.step_boxes[usize::from(kind)].expect("a mob is only spawned of a kind the content has");
         let (low, high) = read.chunks(position);
-        let not_stepped = if !self.residency.wants(low, high) {
+        if !self.residency.wants(low, high) {
             Some(NotStepped::Unwanted)
         } else if !self.residency.holds(low, high) {
             Some(NotStepped::Waiting)
         } else {
             None
-        };
-        let idle = &mut self.mobs.get_mut(handle).expect("mob exists").idle;
-        idle.count(not_stepped);
-        match not_stepped {
+        }
+    }
+
+    /// Whether the full tier steps the mob this tick. One it does not step stands, and is counted by why, unless
+    /// it is in the air or has been since its box was last ready: then it is the reduced tier's until it lands.
+    fn steps(&mut self, handle: ActorHandle, kind: u8, state: &ActorState, shared: &Shared) -> bool {
+        let not_stepped = self.not_stepped(kind, &state.position);
+        let mob = self.mobs.get_mut(handle).expect("mob exists");
+        // A climber holds its ladder with no input, and a flier hangs: only a walker off the ground falls.
+        if not_stepped.is_some() && state.mode == MorkMovementMode::Walk && !state.grounded {
+            mob.fall.get_or_insert(Fall::Due);
+        }
+        let falling = mob.fall.is_some();
+        let counted = not_stepped.filter(|_| !falling);
+        mob.idle.count(counted);
+        match counted {
             Some(NotStepped::Unwanted) => shared.stats.mob_unwanted(),
-            Some(NotStepped::Waiting) => shared.stats.mob_waited(idle.waiting_ticks),
+            Some(NotStepped::Waiting) => shared.stats.mob_waited(mob.idle.waiting_ticks),
             None => {}
         }
-        not_stepped.is_none()
+        not_stepped.is_none() && !falling
     }
 
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
         let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
         let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
-        if !self.ready(handle, kind, &state.position, shared) {
+        if !self.steps(handle, kind, &state, shared) {
             return;
         }
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
@@ -2190,6 +2211,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     }
     sent
 }
+
+mod reduced;
+use reduced::Reduced;
 
 #[cfg(test)]
 mod doorway;
