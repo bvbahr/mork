@@ -57,8 +57,8 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 The owner answered the sheet `look-facets` (2026-12-23, no option picked): "This style I like far more than the previous! i think we can accommodate all variants by way of relaying different ambient effects, like temperature, level of hostility, and other such things". So warm, halfway and cold are states of one ambience, and the faceted style stands (D-CY5FH4CY3BX7P2ZV, amended).
 
 Round three, asked for the same day: "looks real good! I'd like to see a couple of examples of equipment and such / 1) worn stuff on the doll: backpacks, clothes and the like / 2) tools and weapons: a couple of different tools, melee weapons and firearms / 3) a couple of variants of buildings: utility type buildings and military/government type and rural/domiciles / 4) a 1980s range rover look/feel vehicle".
-1. Four groups of models on task/look-study, each a module in `client/look/` (`gear`, `arms`, `buildings`, `vehicle`), on a flat clearing (`MORK_LOOK_GENTLE=yard`). Building walls stand on the half-metre grid, so that blocks could make them; roofs and fittings are models.
-2. Frames from the real client, in more than one ambience, on a sheet the reviewer reads first.
+1. With the owner since 2026-12-23: the sheet `look-things` on the shelf asks, group by group, whether to build on what is shown: clothes and packs, 17 tools and weapons, seven buildings, and a 1980s 4x4 in three states. The models are modules in `client/look/` on task/look-study (`gear`, `arms`, `buildings`, `vehicle`, stood together by `yard`), drawn by the real client on a flat clearing.
+2. On its answers: a decision on what the models are built from and how a building's blocks get the finish shown, which the study faked by drawing each building as one model.
 3. Then the ground as a question of its own. Facets are not the slopes slice/ramps has built, so the proposal says what becomes of that slice's steps 1 to 3 (model, stored modes, drawing), which surface the server and prediction read, the two agreeing bit for bit, how a dug hole meets facets, and what becomes of the steps the owner chose for distant ground. The slice's steps 4 and 5 wait for it.
 
 ## Evidence
@@ -88,4 +88,6 @@ Round three, asked for the same day: "looks real good! I'd like to see a couple 
 - [ ] learning: runs of quads that neither sky nor block light reaches take 0.9 ms of the faceted frame at `horizon` and 2.6 at `near` (`skip-dark`, a trial that is wrong where a dark cave is in view); what the plain client would gain was not measured
 - [ ] backlog: leave out unlit runs of quads that no open air joins to the eye, measured in the plain client first; the trial `skip-dark` on task/look-study says what it may save
 - [ ] backlog: facets are only drawn; where the owner chooses them, walking, aim and collision must follow the drawn ground, which is sim work
+- [ ] learning: the study's sun shadow is one height for each half-metre column, so what is placed there casts by filling its column near the ground, and must be left out of the map it is lit by itself, or an eave darkens its own wall
+- [ ] backlog: clothing as pieces that take their size from the body and from what it already wears, so any piece goes on anyone; the study's `gear.mjs` shows it, with no mix drawn
 - [ ] backlog: at base's `cave` viewpoint the client never meshes 560 to 2,200 of the view's 27,225 chunks, the plain look too, as the study's settling counted; not looked into
