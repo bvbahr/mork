@@ -1,6 +1,8 @@
 #include "actors_cull.h"
 
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* Added to a box's every side, for the rounding between this arithmetic and the vertex stage's. */
 constexpr float MARGIN_METRES = 0.05f;
@@ -106,4 +108,71 @@ uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], c
         seen++;
     }
     return seen;
+}
+
+/* The arrays follow one another with no padding, so the slots' and the kinds' shares of a block add up to it. */
+static_assert(alignof(ActorSphere) == alignof(float) && alignof(MorkBounds) == alignof(float)
+                  && alignof(MorkPlacement) == alignof(float) && alignof(ActorInstance) == alignof(float)
+                  && alignof(uint32_t) == alignof(float),
+              "a store's arrays pack with no padding");
+
+/* Places `count` of `array`'s elements at `at` in `block`, or only counts them when `block` is null. */
+#define LAY(array, count)                                                                                              \
+    do {                                                                                                               \
+        if (block != nullptr) {                                                                                        \
+            (array) = (void *)(block + at);                                                                            \
+        }                                                                                                              \
+        at += (size_t)(count) * sizeof *(array);                                                                       \
+    } while (0)
+
+/* Lays a store of `slots` and `kinds` in `block`, or measures it when `block` is null, and returns its bytes. */
+static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint32_t kinds, const uint32_t bones[])
+{
+    size_t at = 0;
+    for (uint32_t kind = 0; kind < kinds; kind++) {
+        LAY(store->spheres[kind], bones[kind]);
+    }
+    LAY(store->boxes, slots);
+    LAY(store->row_placements, slots);
+    LAY(store->row_instances, slots);
+    LAY(store->seen_placements, slots);
+    LAY(store->seen_instances, slots);
+    LAY(store->seen_bounds, slots);
+    LAY(store->seen_proven, slots);
+    return at;
+}
+
+#undef LAY
+
+size_t actors_store_slot_bytes(void)
+{
+    ActorsStore measured = {};
+    return lay(&measured, nullptr, 1, 0, nullptr);
+}
+
+size_t actors_store_kinds_bytes(uint32_t kinds, const uint32_t bones[])
+{
+    ActorsStore measured = {};
+    return lay(&measured, nullptr, 0, kinds, bones);
+}
+
+bool actors_store_make(ActorsStore *store, uint32_t slots, uint32_t kinds, const uint32_t bones[])
+{
+    ActorsStore made = { .slots = slots, .kinds = kinds };
+    made.bytes = lay(&made, nullptr, slots, kinds, bones);
+    /* A store of no slot and no bone still is one. */
+    made.block = calloc(1, made.bytes != 0 ? made.bytes : 1);
+    if (made.block == nullptr) {
+        return false;
+    }
+    memcpy(made.bones, bones, kinds * sizeof *bones);
+    lay(&made, made.block, slots, kinds, bones);
+    *store = made;
+    return true;
+}
+
+void actors_store_free(ActorsStore *store)
+{
+    free(store->block);
+    *store = (ActorsStore){};
 }

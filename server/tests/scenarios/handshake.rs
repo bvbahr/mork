@@ -255,6 +255,8 @@ fn a_client_whose_memory_holds_no_view_distance_declines_the_server(
         allowance_bytes,
         client_bytes_per_page: 0,
         client_bytes_per_chunk: 0,
+        client_bytes_per_actor: 0,
+        client_bytes_of_kinds: 0,
         gpu_mesh_pages: u32::MAX,
         least_horizontal_m: 0,
     };

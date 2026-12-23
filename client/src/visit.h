@@ -26,11 +26,23 @@ typedef bool (*VisitHold)(void *context, MorkContentIdentity identity, MorkDecli
    cannot. */
 typedef bool (*VisitStore)(void *context, const MorkSessionSpec *spec, uint64_t *bytes);
 
+/* States into `limits` what the client is yet to hold of its own for the actors of the next session, their bytes a
+   slot and for the kinds of the content held. False, after saying why, when it cannot. */
+typedef bool (*VisitActorBytes)(void *context, MorkSessionLimits *limits);
+
+/* Holds what the client draws the actors of the planned session with, whose table has `slots`, before it opens:
+   true once it does. False, after saying why, when it cannot. */
+typedef bool (*VisitActors)(void *context, uint32_t slots);
+
 /* What a client that draws asks of a session. */
 typedef struct {
-    /* Its plan's limits, apart from the memory the budget leaves a session, which the visit reads at the join. */
+    /* Its plan's limits, apart from the memory the budget leaves a session and what is left to hold of the actors,
+       which the visit reads at the join. */
     MorkSessionLimits limits;
     VisitStore store;
+    /* Both nullptr, or both not. */
+    VisitActorBytes actor_bytes;
+    VisitActors actors;
     void *context;
 } VisitDrawing;
 

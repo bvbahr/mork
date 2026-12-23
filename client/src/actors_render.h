@@ -53,21 +53,11 @@ typedef struct ActorsRenderer {
     /* The placements and the instances of the actors the view may see, written each frame. */
     sg_buffer placements;
     sg_buffer instances;
-    /* Each kind's spheres, a bone each, what its actors' boxes are made from. */
-    ActorSphere *spheres[MORK_MAX_ACTOR_KINDS];
-    /* Room for this many actors in each of the arrays below. */
+    /* The actors' arrays in the client's memory, held before the renderer is made (actors_render_hold) and until
+       its shutdown, for `capacity` actors, the rows of the palette. */
+    ActorsStore store;
     uint32_t capacity;
-    /* Each row's box, placement and instance as last uploaded, which each frame's cull reads. */
-    MorkBounds *boxes;
-    MorkPlacement *row_placements;
-    ActorInstance *row_instances;
-    /* The frame's visible actors, as they are written to the buffers. */
-    MorkPlacement *seen_placements;
-    ActorInstance *seen_instances;
-    /* Of those, the boxes the core judges the beams' walks to, what it says, and how many have any beam
-       proved. */
-    MorkBounds *seen_bounds;
-    uint32_t *seen_proven;
+    /* How many of the frame's visible actors have any beam proved. */
     uint32_t proven;
     /* Each kind's rows at each level as last uploaded: what there is to draw, until the next upload. */
     MorkKindRange drawn[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
@@ -76,9 +66,18 @@ typedef struct ActorsRenderer {
 } ActorsRenderer;
 
 
-/* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
-   floats each, lit and fogged as `view` says, and drawn as `check` says for the light check. False,
-   after saying why on stderr, when the core gives an error or the GPU refuses. */
+/* The kinds the held content has and each's bones, what the store is laid by. False, after saying why on stderr,
+   when the core gives an error or holds more kinds than the renderer draws. */
+bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static MORK_MAX_ACTOR_KINDS]);
+
+/* Holds the client's arrays for `slots` actors of the held content's kinds, unless they are held already. False,
+   after saying why on stderr, when the core gives an error or there is no memory. */
+bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots);
+
+/* Uploads every kind's mesh and makes room on the GPU for `capacity` actors of at most `row_floats` palette
+   floats each, lit and fogged as `view` says, and drawn as `check` says for the light check. The arrays held
+   (actors_render_hold) must be laid for `capacity` and the content's kinds. False, after saying why on stderr,
+   when they are not, the core gives an error or the GPU refuses. */
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
                         const MorkViewSettings *view, LightCheckShading check);
 void actors_render_shutdown(ActorsRenderer *renderer);

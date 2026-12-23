@@ -6,7 +6,8 @@
 #include "budget.h"
 #include "platform.h"
 
-/* The ledger: the client's budget and the blocks it set aside for the core and the UI host, frozen now. */
+/* The ledger: the client's budget, and the blocks it set aside for the core and the UI host and its own arrays of the
+   actors (actors_cull.h), frozen now. */
 static Budget budget;
 /* CPU scopes whose clock could not be read. */
 static uint64_t untimed_scopes;

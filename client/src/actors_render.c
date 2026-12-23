@@ -4,7 +4,6 @@
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "world_target.h"
@@ -281,10 +280,46 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
     });
 }
 
+bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static MORK_MAX_ACTOR_KINDS])
+{
+    if (mork_core_actor_kinds(core, kinds) != MorkResult_Ok || *kinds > MORK_MAX_ACTOR_KINDS) {
+        fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
+        return false;
+    }
+    for (uint32_t kind = 0; kind < *kinds; kind++) {
+        MorkActorMesh mesh = {};
+        if (mork_core_actor_mesh(core, kind, 0, &mesh) != MorkResult_Ok) {
+            fprintf(stderr, "actors: the core gave an error for kind %u's bones\n", (unsigned)kind);
+            return false;
+        }
+        bones[kind] = mesh.bones;
+    }
+    return true;
+}
+
+bool actors_render_hold(ActorsRenderer *renderer, MorkCore *core, uint32_t slots)
+{
+    if (renderer->store.block != nullptr) {
+        return true;
+    }
+    uint32_t kinds = 0;
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
+    if (!actors_render_kinds(core, &kinds, bones)) {
+        return false;
+    }
+    if (!actors_store_make(&renderer->store, slots, kinds, bones)) {
+        fprintf(stderr, "actors: no memory for %u actors\n", (unsigned)slots);
+        return false;
+    }
+    return true;
+}
+
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
                         const MorkViewSettings *view, LightCheckShading check)
 {
+    ActorsStore store = renderer->store;
     memset(renderer, 0, sizeof *renderer);
+    renderer->store = store;
     /* The palette is one image with a row for each slot of the table. */
     int tallest = sg_query_limits().max_image_size_2d;
     if (tallest <= 0 || capacity > (uint32_t)tallest) {
@@ -299,8 +334,14 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .curve = light_curve(view, 0.0f),
     };
     uint32_t kinds = 0;
-    if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {
-        fprintf(stderr, "actors: the core holds no actor kinds the renderer can draw\n");
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
+    if (!actors_render_kinds(core, &kinds, bones)) {
+        return false;
+    }
+    if (store.block == nullptr || store.slots != capacity || store.kinds != kinds
+        || memcmp(store.bones, bones, kinds * sizeof *bones) != 0) {
+        fprintf(stderr, "actors: the arrays held are not for a table of %u slots and these kinds\n",
+                (unsigned)capacity);
         return false;
     }
     uint32_t levels = 0;
@@ -351,13 +392,8 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
             fprintf(stderr, "actors: kind %u has more bones than a palette row holds\n", (unsigned)kind);
             return false;
         }
-        renderer->spheres[kind] = calloc(renderer->bones[kind], sizeof *renderer->spheres[kind]);
-        if (renderer->spheres[kind] == nullptr) {
-            fprintf(stderr, "actors: no memory for kind %u's bones\n", (unsigned)kind);
-            return false;
-        }
         actors_cull_bone_spheres(meshes, renderer->vertex_counts[kind], levels, renderer->bones[kind],
-                                 renderer->spheres[kind]);
+                                 renderer->store.spheres[kind]);
     }
     renderer->palette = sg_make_image(&(sg_image_desc){
         .usage.write_transient = true,
@@ -383,18 +419,6 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         return false;
     }
     renderer->capacity = capacity;
-    renderer->boxes = calloc(capacity, sizeof *renderer->boxes);
-    renderer->row_placements = calloc(capacity, sizeof *renderer->row_placements);
-    renderer->row_instances = calloc(capacity, sizeof *renderer->row_instances);
-    renderer->seen_placements = calloc(capacity, sizeof *renderer->seen_placements);
-    renderer->seen_instances = calloc(capacity, sizeof *renderer->seen_instances);
-    renderer->seen_bounds = calloc(capacity, sizeof *renderer->seen_bounds);
-    renderer->seen_proven = calloc(capacity, sizeof *renderer->seen_proven);
-    if (renderer->seen_bounds == nullptr || renderer->seen_proven == nullptr || renderer->boxes == nullptr || renderer->row_placements == nullptr || renderer->row_instances == nullptr
-        || renderer->seen_placements == nullptr || renderer->seen_instances == nullptr) {
-        fprintf(stderr, "actors: no memory for %u actors\n", (unsigned)capacity);
-        return false;
-    }
     renderer->instances = sg_make_buffer(&(sg_buffer_desc){
         .usage.write_transient = true,
         .size = (size_t)capacity * sizeof(ActorInstance),
@@ -415,16 +439,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
 void actors_render_shutdown(ActorsRenderer *renderer)
 {
     /* sg_shutdown releases every resource; nothing outlives it. */
-    for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
-        free(renderer->spheres[kind]);
-    }
-    free(renderer->boxes);
-    free(renderer->row_placements);
-    free(renderer->row_instances);
-    free(renderer->seen_placements);
-    free(renderer->seen_instances);
-    free(renderer->seen_bounds);
-    free(renderer->seen_proven);
+    actors_store_free(&renderer->store);
     memset(renderer, 0, sizeof *renderer);
 }
 
@@ -452,15 +467,15 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
         for (uint32_t level = 0; level < renderer->level_count; level++) {
             const MorkKindRange *range = &renderer->drawn[kind][level];
             for (uint32_t row = range->first_row; row < range->first_row + range->rows; row++) {
-                renderer->row_placements[row] = view->placements[row];
-                renderer->row_instances[row] = (ActorInstance){
+                renderer->store.row_placements[row] = view->placements[row];
+                renderer->store.row_instances[row] = (ActorInstance){
                     .sky = (float)view->lights[row].sky,
                     .block = (float)view->lights[row].block,
                     .row = row,
                     .above = view->placements[row].offset[1] + PROVEN_ABOVE_METRES,
                 };
-                renderer->boxes[row] =
-                    actors_cull_box(renderer->spheres[kind], renderer->bones[kind],
+                renderer->store.boxes[row] =
+                    actors_cull_box(renderer->store.spheres[kind], renderer->bones[kind],
                                     &view->palette[(size_t)row * view->row_floats], &view->placements[row]);
             }
         }
@@ -475,9 +490,9 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
             const MorkKindRange *range = &renderer->drawn[kind][level];
-            uint32_t seen = actors_cull_compact(&frustum, renderer->boxes, renderer->row_placements,
-                                                renderer->row_instances, range->first_row, range->rows,
-                                                renderer->seen_placements, renderer->seen_instances, at);
+            uint32_t seen = actors_cull_compact(&frustum, renderer->store.boxes, renderer->store.row_placements,
+                                                renderer->store.row_instances, range->first_row, range->rows,
+                                                renderer->store.seen_placements, renderer->store.seen_instances, at);
             renderer->submitted[kind][level] = (MorkKindRange){ .first_row = at, .rows = seen };
             at += seen;
         }
@@ -489,26 +504,26 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
     /* What each seen actor lies within above the height its walks are skipped from, which the core judges
        against the boxes this frame's beams are drawn with. */
     for (uint32_t i = 0; i < at; i++) {
-        MorkBounds bounds = renderer->boxes[renderer->seen_instances[i].row];
-        bounds.low[1] = fmaxf(bounds.low[1], renderer->seen_instances[i].above);
-        renderer->seen_bounds[i] = bounds;
+        MorkBounds bounds = renderer->store.boxes[renderer->store.seen_instances[i].row];
+        bounds.low[1] = fmaxf(bounds.low[1], renderer->store.seen_instances[i].above);
+        renderer->store.seen_bounds[i] = bounds;
     }
     MorkResult judged =
-        mork_core_beams_clear(core, &camera->eye, renderer->seen_bounds, at, renderer->seen_proven);
+        mork_core_beams_clear(core, &camera->eye, renderer->store.seen_bounds, at, renderer->store.seen_proven);
     if (judged != MorkResult_Ok) {
         fprintf(stderr, "actors: the core gave an error for the beams' clear walks (result %u)\n", (unsigned)judged);
         return false;
     }
     for (uint32_t i = 0; i < at; i++) {
-        renderer->seen_instances[i].proven = renderer->seen_proven[i];
-        renderer->proven += renderer->seen_proven[i] != 0;
+        renderer->store.seen_instances[i].proven = renderer->store.seen_proven[i];
+        renderer->proven += renderer->store.seen_proven[i] != 0;
     }
     sg_write_buffer_transient(&(sg_write_buffer_desc){
-        .src.data = { renderer->seen_placements, (size_t)at * sizeof *renderer->seen_placements },
+        .src.data = { renderer->store.seen_placements, (size_t)at * sizeof *renderer->store.seen_placements },
         .dst.buffer = renderer->placements,
     });
     sg_write_buffer_transient(&(sg_write_buffer_desc){
-        .src.data = { renderer->seen_instances, (size_t)at * sizeof *renderer->seen_instances },
+        .src.data = { renderer->store.seen_instances, (size_t)at * sizeof *renderer->store.seen_instances },
         .dst.buffer = renderer->instances,
     });
     return true;

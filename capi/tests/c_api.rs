@@ -719,6 +719,8 @@ const LIMITS: MorkSessionLimits = MorkSessionLimits {
     allowance_bytes: u64::MAX,
     client_bytes_per_page: 0,
     client_bytes_per_chunk: 0,
+    client_bytes_per_actor: 0,
+    client_bytes_of_kinds: 0,
     gpu_mesh_pages: u32::MAX,
     least_horizontal_m: 0,
 };
@@ -742,6 +744,7 @@ fn session_plan(
         },
         footprint: unwritten,
         actors_bytes: SENTINEL,
+        actor_slots: 0,
         view: MorkViewDistanceMetres::default(),
         view_chunks: MorkViewDistance::cube(0),
         bound: MorkViewBound::Nothing,

@@ -1,6 +1,7 @@
 #ifndef MORK_CLIENT_ACTORS_CULL_H
 #define MORK_CLIENT_ACTORS_CULL_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "camera.h"
@@ -46,5 +47,44 @@ MorkBounds actors_cull_box(const ActorSphere spheres[], uint32_t bones, const fl
 uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], const MorkPlacement row_placements[],
                              const ActorInstance row_instances[], uint32_t first, uint32_t rows,
                              MorkPlacement placements[], ActorInstance instances[], uint32_t at);
+
+/* What the renderer keeps of the actors in the client's own memory: each kind's spheres, and for each slot of the
+   session's table the arrays the upload and the cull fill. One block, whose layout is the one statement of its size:
+   what a plan of a session counts (actors_store_slot_bytes, actors_store_kinds_bytes) and what actors_store_make
+   allocates. The GPU's copies are not in it. */
+typedef struct ActorsStore {
+    /* Null while nothing is held. */
+    void *block;
+    size_t bytes;
+    /* What the block was laid for: the table's slots, and each kind's bones. */
+    uint32_t slots;
+    uint32_t kinds;
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
+    /* Each kind's spheres, a bone each, what its actors' boxes are made from. */
+    ActorSphere *spheres[MORK_MAX_ACTOR_KINDS];
+    /* Each row's box, placement and instance as last uploaded, which each frame's cull reads. */
+    MorkBounds *boxes;
+    MorkPlacement *row_placements;
+    ActorInstance *row_instances;
+    /* The frame's visible actors, as they are written to the buffers. */
+    MorkPlacement *seen_placements;
+    ActorInstance *seen_instances;
+    /* Of those, the boxes the core judges the beams' walks to, and what it says. */
+    MorkBounds *seen_bounds;
+    uint32_t *seen_proven;
+} ActorsStore;
+
+/* What each slot of the table adds to a store. */
+size_t actors_store_slot_bytes(void);
+
+/* What the spheres of `kinds` kinds, of `bones[kind]` bones each, add to a store. */
+size_t actors_store_kinds_bytes(uint32_t kinds, const uint32_t bones[]);
+
+/* Makes a store, zeroed, for a table of `slots` and `kinds` kinds, at most MORK_MAX_ACTOR_KINDS, in place of
+   nothing: `store` must hold nothing. False, holding nothing, when there is no memory for it. */
+bool actors_store_make(ActorsStore *store, uint32_t slots, uint32_t kinds, const uint32_t bones[]);
+
+/* Lets go what is held, if anything. */
+void actors_store_free(ActorsStore *store);
 
 #endif

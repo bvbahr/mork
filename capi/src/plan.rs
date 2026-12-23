@@ -10,6 +10,7 @@ use mork_core::session::{BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::shared::DeclineDetails;
 use mork_core::view_choice::ViewChoice;
 
+use crate::actors::Drawn;
 use crate::settings::{MORK_COARSE_LEVELS, MORK_MAX_COARSE_OPTIONS, MORK_MAX_FOG_OPTIONS, MORK_MAX_VIEW_OFFERS};
 use crate::state::{MorkFootprint, MorkResult};
 
@@ -22,6 +23,11 @@ pub struct MorkSessionLimits {
     /// What the client holds of its own for each mesh page and each resident chunk of a session.
     pub client_bytes_per_page: u32,
     pub client_bytes_per_chunk: u32,
+    /// What the client is yet to hold of its own for each slot of the actors' table, and for the loaded kinds as a
+    /// whole: counted of a session that draws actors. Both 0 once it holds them, as what the allowance leaves is short
+    /// of them already.
+    pub client_bytes_per_actor: u32,
+    pub client_bytes_of_kinds: u64,
     /// The most mesh pages one GPU buffer holds.
     pub gpu_mesh_pages: u32,
     /// The shortest view distance on the ground the client can use: `MIN_RENDERED_VIEW_METRES` for a window, 0 for a
@@ -62,6 +68,9 @@ pub struct MorkSessionPlan {
     /// What the session block must be like, and the bytes of it that the actors take.
     pub footprint: MorkFootprint,
     pub actors_bytes: usize,
+    /// The slots of the actors' table, what the client holds of its own for them is sized by; 0 for a session that
+    /// draws none.
+    pub actor_slots: u32,
     /// The view distance the session starts with, at the player's coarse option, in metres and in chunks.
     pub view: MorkViewDistanceMetres,
     pub view_chunks: MorkViewDistance,
@@ -86,6 +95,7 @@ pub fn plan(
     choice: &ViewChoice,
     tuning: &MorkSessionTuning,
     server: ExtentContent,
+    announced_actors: u32,
     limits: &MorkSessionLimits,
     footprint: impl Fn(&MorkSessionSpec) -> Result<usize, MorkResult>,
 ) -> Result<MorkSessionPlan, Unplanned> {
@@ -130,8 +140,16 @@ pub fn plan(
             continue;
         }
         let bytes = footprint(&spec).map_err(Unplanned::Call)?;
-        let own = u64::from(spec.mesh_pages) * u64::from(limits.client_bytes_per_page)
-            + u64::from(spec.resident_chunks) * u64::from(limits.client_bytes_per_chunk);
+        let drawn = Drawn::of(&spec, announced_actors).map_err(Unplanned::Call)?;
+        let actor_slots = drawn.map_or(0, Drawn::slots);
+        let actors_own = drawn.map_or(0, |drawn| {
+            limits
+                .client_bytes_of_kinds
+                .saturating_add(u64::from(drawn.slots()) * u64::from(limits.client_bytes_per_actor))
+        });
+        let own = (u64::from(spec.mesh_pages) * u64::from(limits.client_bytes_per_page)
+            + u64::from(spec.resident_chunks) * u64::from(limits.client_bytes_per_chunk))
+        .saturating_add(actors_own);
         let needed = own.saturating_add(bytes as u64);
         if needed > limits.allowance_bytes {
             kept_out = Some((
@@ -156,6 +174,7 @@ pub fn plan(
             spec,
             footprint: MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT },
             actors_bytes: bytes - without_actors,
+            actor_slots,
             view,
             view_chunks: view.in_chunks(),
             bound,
@@ -223,13 +242,14 @@ pub fn verdicts(
     choice: &ViewChoice,
     tuning: &MorkSessionTuning,
     server: ExtentContent,
+    announced_actors: u32,
     limits: &MorkSessionLimits,
     footprint: impl Fn(&MorkSessionSpec) -> Result<usize, MorkResult>,
 ) -> Verdicts {
     let mut verdicts = unplanned(offers);
     for (verdict, distance) in verdicts.iter_mut().zip(offers.distances()) {
         let asked = ViewChoice { distance, ..*choice };
-        *verdict = match plan(offers, &asked, tuning, server, limits, &footprint) {
+        *verdict = match plan(offers, &asked, tuning, server, announced_actors, limits, &footprint) {
             Ok(plan) => (MorkExtent { horizontal_m: plan.view.horizontal, vertical_m: plan.view.vertical }, plan.bound),
             Err(Unplanned::NothingFits(bound, _)) => (MorkExtent::default(), bound),
             // A session past what can be sized is past the memory.
@@ -317,6 +337,8 @@ mod tests {
         allowance_bytes: u64::MAX,
         client_bytes_per_page: 0,
         client_bytes_per_chunk: 0,
+        client_bytes_per_actor: 0,
+        client_bytes_of_kinds: 0,
         gpu_mesh_pages: u32::MAX,
         least_horizontal_m: 8,
     };
@@ -330,7 +352,7 @@ mod tests {
     #[expect(clippy::result_large_err, reason = "`plan`'s own result")]
     fn planned(server: ExtentContent, limits: MorkSessionLimits) -> Result<MorkSessionPlan, Unplanned> {
         let (offers, choice) = views(view(128, 96));
-        plan(&offers, &choice, &tuning(), server, &limits, footprint)
+        plan(&offers, &choice, &tuning(), server, u32::MAX, &limits, footprint)
     }
 
     /// The session block's spec of `seen`, at the finest option.
@@ -376,13 +398,43 @@ mod tests {
     fn the_memory_allowance_takes_the_next_offer_down_counting_the_clients_own_bytes() {
         let spec = sized(view(128, 96));
         let block = footprint(&spec).expect("sized") as u64;
-        let own = MorkSessionLimits { client_bytes_per_page: 3, client_bytes_per_chunk: 5, ..AMPLE };
-        let needed = block + u64::from(spec.mesh_pages) * 3 + u64::from(spec.resident_chunks) * 5;
-        for (limits, all) in [(AMPLE, block), (own, needed)] {
+        let terrain = MorkSessionLimits { client_bytes_per_page: 3, client_bytes_per_chunk: 5, ..AMPLE };
+        let own = block + u64::from(spec.mesh_pages) * 3 + u64::from(spec.resident_chunks) * 5;
+        // The crowd of 2 and the server's 3 actors, and the kinds once.
+        let actors = MorkSessionLimits { client_bytes_per_actor: 7, client_bytes_of_kinds: 1000, ..terrain };
+        for (limits, all) in [(AMPLE, block), (terrain, own), (actors, own + 1000 + 5 * 7)] {
             let with = |allowance_bytes| planned(ALL, MorkSessionLimits { allowance_bytes, ..limits }).expect("fits");
             assert_eq!(taken(&with(all)), (view(128, 96), MorkViewBound::Nothing), "{limits:?}");
             assert_eq!(taken(&with(all - 1)), (view(64, 48), MorkViewBound::Memory), "{limits:?}");
+            assert_eq!(with(all).actor_slots, 5);
         }
+        // A rejoin: the client holds the actors' bytes, so it asks for none and the budget leaves as much less, which
+        // bounds the session at the same byte.
+        let held = 1000 + 5 * 7;
+        let budget = own + held;
+        let rejoin = |allowance_bytes| planned(ALL, MorkSessionLimits { allowance_bytes, ..terrain }).expect("fits");
+        assert_eq!(taken(&rejoin(budget - held)), (view(128, 96), MorkViewBound::Nothing));
+        assert_eq!(taken(&rejoin(budget - 1 - held)), (view(64, 48), MorkViewBound::Memory));
+    }
+
+    #[test]
+    fn the_actors_are_counted_by_the_slots_the_server_announces_and_by_none_of_a_session_drawing_none() {
+        let limits = MorkSessionLimits { client_bytes_per_actor: 7, client_bytes_of_kinds: 1000, ..AMPLE };
+        let spec = sized(view(128, 96));
+        let (offers, choice) = views(view(128, 96));
+        #[expect(clippy::result_large_err, reason = "`plan`'s own result")]
+        let needed = |tuning: MorkSessionTuning, announced, allowance_bytes| {
+            let limits = MorkSessionLimits { allowance_bytes, ..limits };
+            plan(&offers, &choice, &tuning, ALL, announced, &limits, footprint)
+                .map(|plan| (taken(&plan).0, plan.actor_slots))
+        };
+        let block = footprint(&spec).expect("sized") as u64;
+        // One actor announced: the crowd's 2 and 1.
+        assert_eq!(needed(tuning(), 1, block + 1000 + 3 * 7), Ok((view(128, 96), 3)));
+        assert_eq!(needed(tuning(), 1, block + 1000 + 3 * 7 - 1), Ok((view(64, 48), 3)));
+        let none = MorkSessionTuning { actors: 0, remote_actors: 0, ..tuning() };
+        let block = footprint(&none.session(&ViewDistanceContent::at(view(128, 96), COARSE[2]))).expect("sized");
+        assert_eq!(needed(none, 1, block as u64), Ok((view(128, 96), 0)));
     }
 
     #[test]
@@ -403,8 +455,10 @@ mod tests {
     #[test]
     fn when_nothing_fits_the_detail_names_what_bound_it_and_the_server() {
         let shortest = sized(view(64, 48));
-        let memory = nothing_fits(&planned(ALL, MorkSessionLimits { allowance_bytes: 1000, ..AMPLE }));
-        let needed = footprint(&shortest).expect("sized");
+        let short =
+            MorkSessionLimits { allowance_bytes: 1000, client_bytes_per_actor: 7, client_bytes_of_kinds: 300, ..AMPLE };
+        let memory = nothing_fits(&planned(ALL, short));
+        let needed = footprint(&shortest).expect("sized") + 300 + 5 * 7;
         let said = |takes: String, past| {
             format!("the view distance: 64 m by 48 m takes {takes}, {past}; the server sees 184 m by 96 m")
         };
@@ -443,7 +497,7 @@ mod tests {
     #[test]
     fn a_spec_that_cannot_be_sized_is_the_calls_failure() {
         let (offers, choice) = views(ALL);
-        let failed = plan(&offers, &choice, &tuning(), ALL, &AMPLE, |_| Err(MorkResult::OtherContent));
+        let failed = plan(&offers, &choice, &tuning(), ALL, u32::MAX, &AMPLE, |_| Err(MorkResult::OtherContent));
         assert_eq!(failed, Err(Unplanned::Call(MorkResult::OtherContent)));
     }
 }

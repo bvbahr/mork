@@ -71,6 +71,17 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const
    server's content. */
 void actors_scene_rekind(ActorsScene *scene, const MorkContent *content);
 
+/* What a plan of the next session is to count of the actors' arrays in the client's memory, into `limits`: nothing
+   once the renderer is made, as they are held for every later session and the memory the budget leaves is short of
+   them already. Arrays held that no renderer draws with are let go first, to be counted afresh. False, after saying
+   why on stderr, when the core gives an error. */
+bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits);
+
+/* Holds the actors' arrays for a session whose table has `slots`, before it opens, and reports them frozen
+   (report.h), once: later sessions use what is held. False, after saying why on stderr, when the core gives an
+   error or there is no memory. */
+bool actors_scene_hold(ActorsScene *scene, uint32_t slots);
+
 /* The session whose table the crowd stands in is ending: the next update stands it in the next session's. */
 void actors_scene_new_session(ActorsScene *scene);
 

@@ -316,10 +316,10 @@ pub(crate) struct Drawn {
 }
 
 impl Drawn {
-    /// What `spec` draws of a server announcing `announcement.actors` slots: none when it draws no actor of either
+    /// What `spec` draws of a server announcing `announced` slots: none when it draws no actor of either
     /// population; a `BadArgument` when its two bounds together pass `MAX_DRAWN_ACTORS`, however many the server
     /// announces.
-    fn of(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Result<Option<Self>, MorkResult> {
+    pub(crate) fn of(spec: &MorkSessionSpec, announced: u32) -> Result<Option<Self>, MorkResult> {
         if spec.actors == 0 && spec.remote_actors == 0 {
             return Ok(None);
         }
@@ -327,11 +327,11 @@ impl Drawn {
             .checked_add(spec.remote_actors)
             .filter(|declared| *declared <= mork_core::content::MAX_DRAWN_ACTORS)
             .ok_or(MorkResult::BadArgument)?;
-        Ok(Some(Self { crowd: spec.actors, remotes: spec.remote_actors.min(announcement.actors) }))
+        Ok(Some(Self { crowd: spec.actors, remotes: spec.remote_actors.min(announced) }))
     }
 
     /// The table's slots: the crowd's rows and the server's actors'.
-    fn slots(self) -> u32 {
+    pub(crate) fn slots(self) -> u32 {
         self.crowd + self.remotes
     }
 }
@@ -434,7 +434,7 @@ impl Actors {
             return Err(MorkResult::OtherContent);
         }
         let world = session::footprint(spec).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
-        let Some(drawn) = Drawn::of(spec, announcement)? else {
+        let Some(drawn) = Drawn::of(spec, announcement.actors)? else {
             return Ok((world, world));
         };
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
@@ -489,7 +489,7 @@ impl Actors {
         announcement: &MorkAnnouncement,
         tick_hz: u32,
     ) {
-        let Ok(Some(drawn)) = Drawn::of(spec, announcement) else {
+        let Ok(Some(drawn)) = Drawn::of(spec, announcement.actors) else {
             return;
         };
         let held = self.content.as_ref();

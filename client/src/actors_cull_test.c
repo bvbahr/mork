@@ -211,6 +211,49 @@ static void the_rows_kept_carry_their_own_data(const Frustum *frustum)
           "a range with none in view keeps a row");
 }
 
+/* The bytes a plan counts for a store are the ones it allocates, which its arrays fill, each in the block and past the
+   one before. */
+static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
+{
+    static const uint32_t BONES[] = { 3, 0, 17 };
+    constexpr uint32_t KINDS = sizeof BONES / sizeof *BONES;
+    static const uint32_t SLOTS[] = { 0, 1, 640 };
+    for (size_t s = 0; s < sizeof SLOTS / sizeof *SLOTS; s++) {
+        uint32_t slots = SLOTS[s];
+        ActorsStore store = {};
+        if (!check(actors_store_make(&store, slots, KINDS, BONES), "a store for %u slots is made", (unsigned)slots)) {
+            continue;
+        }
+        size_t planned = actors_store_kinds_bytes(KINDS, BONES) + slots * actors_store_slot_bytes();
+        check(store.bytes == planned, "a store of %u slots allocates %zu bytes, and a plan counts %zu",
+              (unsigned)slots, store.bytes, planned);
+        const struct {
+            const void *array;
+            size_t bytes;
+        } arrays[] = {
+            { store.spheres[0], BONES[0] * sizeof(ActorSphere) },
+            { store.spheres[1], BONES[1] * sizeof(ActorSphere) },
+            { store.spheres[2], BONES[2] * sizeof(ActorSphere) },
+            { store.boxes, slots * sizeof(MorkBounds) },
+            { store.row_placements, slots * sizeof(MorkPlacement) },
+            { store.row_instances, slots * sizeof(ActorInstance) },
+            { store.seen_placements, slots * sizeof(MorkPlacement) },
+            { store.seen_instances, slots * sizeof(ActorInstance) },
+            { store.seen_bounds, slots * sizeof(MorkBounds) },
+            { store.seen_proven, slots * sizeof(uint32_t) },
+        };
+        const unsigned char *next = store.block;
+        for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {
+            check(arrays[i].array == next, "array %zu of %u slots does not follow the one before", i, (unsigned)slots);
+            next += arrays[i].bytes;
+        }
+        check(next == (const unsigned char *)store.block + store.bytes, "the arrays of %u slots do not fill the block",
+              (unsigned)slots);
+        actors_store_free(&store);
+        check(store.block == nullptr && store.bytes == 0, "a freed store holds nothing");
+    }
+}
+
 void actors_cull_checks(void)
 {
     Frustum frustum;
@@ -222,4 +265,5 @@ void actors_cull_checks(void)
     a_collapsed_bone_is_only_its_point();
     every_vertex_drawn_lies_in_its_box();
     the_rows_kept_carry_their_own_data(&frustum);
+    a_store_takes_the_bytes_a_plan_counts_for_it();
 }
