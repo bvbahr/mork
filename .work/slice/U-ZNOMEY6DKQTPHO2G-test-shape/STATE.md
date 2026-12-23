@@ -29,6 +29,7 @@ In:
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
 Remaining plan:
+- Record the daily timer's first measured scenarios run (mork-scenarios.timer, first run 2026-12-16 03:00 CET) against the performance anchor 20261214T205359Z-scenarios in Evidence, then settle the remaining Harvest lines and close the slice.
 - Step 6: the manual comparison predates the pin. The timer's first run must show the comparison against the standing anchor.
 - The walk's stalls are seen, not failed: `walk.steps_stalled` is only reported and compared in the store until the Harvest item's fixes land.
 
@@ -72,7 +73,6 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Record the daily timer's first measured scenarios run (mork-scenarios.timer, first run 2026-12-16 03:00 CET) against the performance anchor 20261214T205359Z-scenarios in Evidence, then settle the remaining Harvest lines and close the slice.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

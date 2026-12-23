@@ -39,6 +39,7 @@ Review 79's finding 2 (medium), against D-PSG42SGCEEZ762OS and D-VJ4AJBXXRDPTBKN
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- de199686: the actors' renderer's arrays are one block, counted by the plan and frozen once (3,648 bytes at 16 slots and 104 bones; about 510 KB at 4,096 slots). The coder put in five faults and saw each fail a test. Check, analysis and the suite pass on b0917b25. Review: nothing of medium or above in the change; its low finding (the rejoin check passes with zero bytes) and two faults main has too go to task/actors-rejoin.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
