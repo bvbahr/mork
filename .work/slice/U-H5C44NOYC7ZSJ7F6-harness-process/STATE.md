@@ -10,7 +10,7 @@ success_criteria:
   - client-test.sh, window-smoke.sh, window-play.sh, window-ui.sh, frames.sh, the scripts that sourced it to run (frame, frame-unsynced, frame-players, crowd, dig, doll-grounded, glow, sky, darkened, coarse-look, pitch, walkers, action, ui-screen), first-person.sh and play.sh are deleted, each in the merge that moved it; every moved run keeps its bundle-run.sh name and arguments and runs as a harness subcommand from a checkout and from a bundle, and play runs through the harness from mise run run
   - one supervisor type in tools/harness owns each process group it starts and ends and reaps it on drop, on a panic and on a caught HUP, INT or TERM, proven by an integration test that signals the harness mid-run and finds nothing of the run left and no verdict written; one wait for a log line with a deadline stops as soon as its process ends and says what the log held when it fails, proven by a unit test of each
   - 'client-test''s session scenarios run on test content or an overlay of it, base only where a scenario checks the base world with the reason beside it, and no moved run carries a literal guard: each guard is derived from content plus one named margin (PLAN.md Q4)'
-  - every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 151 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence
+  - every step merges with CI green (linux, windows, windows-run); after the last, a counted suite-measure on the measuring host is within 158 s with its step lines in Evidence, and check and analysis on CI are each within 60 s, their totals before and after in Evidence
   - measure-test.sh's frame-judgement cases are harness unit tests, mapped one by one in Evidence, and a test reads a real client log through the harness's one reader of the client's report lines
   - a judged `mise run deploy <unit> scenarios` on the reference machine runs every part of it through the bundle's release harness, ui-screen included
   - the harness's cold and warm dev build and its release build are within D-SW75FPCZYXXXX77O's ceiling, measured on the measuring host (PLAN.md Q5), against a baseline taken at the slice's first step
@@ -51,8 +51,8 @@ Out:
 - A harness on Windows.
 
 ## Context & constraints
-- The suite is held to 151 s on the measuring host and measured 114 s at 2e45def9. CI holds the undrawn steps to
-  105 s. Check and analysis are held to 60 s each.
+- The suite is held to 158 s on the measuring host, on performance (D-4DCUEZRCVRYPM5K4), and measured 136 s at 423e2718.
+  CI holds no time budget for it. Check and analysis are held to 60 s each.
 - Every step merges on its own with the suite green, and deletes the shell it replaces in the same merge.
 - The harness depends on nothing in the workspace, takes external crates only from Cargo.lock with the workspace's
   features, and keeps its build ceiling (D-SW75FPCZYXXXX77O).
