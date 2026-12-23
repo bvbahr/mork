@@ -30,7 +30,7 @@ typedef enum TuneKind {
     X(bare,          NUMBER,  0.42,     0.40)                                                                          \
     /* The surfaces. */                                                                                                \
     X(patch_at,      NUMBER,  21,       21)                                                                            \
-    X(turf,          LINEAR,  0x5e5c3e, 0x4e5546)                                                                      \
+    X(turf,          LINEAR,  0x5e5c3e, 0x4c5147)                                                                      \
     X(turf_dry,      LINEAR,  0x7a6f55, 0x656657)                                                                      \
     X(earth,         LINEAR,  0x40382f, 0x393632)                                                                      \
     X(earth_pale,    LINEAR,  0x5f564b, 0x524e48)                                                                      \
@@ -60,10 +60,10 @@ typedef enum TuneKind {
     X(tuft_tall,     NUMBER,  0.36,     0.34)                                                                          \
     X(tuft_wide,     NUMBER,  0.075,    0.07)                                                                          \
     X(tuft_foot,     LINEAR,  0x4f4a2b, 0x3c4338)                                                                      \
-    X(tuft_tip,      LINEAR,  0x6e683f, 0x5c634a)                                                                      \
+    X(tuft_tip,      LINEAR,  0x696343, 0x5c634a)                                                                      \
     X(rubble,        NUMBER,  0.30,     0.30)                                                                          \
     X(stone,         NUMBER,  0.26,     0.26)                                                                          \
-    X(tuft_dry,      LINEAR,  0x857650, 0x737259)                                                                      \
+    X(tuft_dry,      LINEAR,  0x7b6f50, 0x737259)                                                                      \
     /* The sun: its height and its bearing in degrees, its light, and the sky's from above and below. */               \
     X(sun_high,      NUMBER,  27,       46)                                                                            \
     X(sun_bearing,   NUMBER,  162,      150)                                                                           \
@@ -115,7 +115,7 @@ typedef enum TuneKind {
     X(rim,           NUMBER,  0.55,     0.55)                                                                          \
     /* The tone. */                                                                                                    \
     X(bloom,         NUMBER,  0.32,     0.22)                                                                          \
-    X(saturation,    NUMBER,  0.76,     0.78)                                                                          \
+    X(saturation,    NUMBER,  0.76,     0.72)                                                                          \
     X(contrast,      NUMBER,  0.45,     0.46)                                                                          \
     X(tint,          ENCODED, 0xfff8ec, 0xf4faff)                                                                      \
     X(tint_much,     NUMBER,  1.02,     1.02)                                                                          \

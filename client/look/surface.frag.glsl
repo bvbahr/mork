@@ -87,7 +87,14 @@ vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint 
     albedo = look_built(base, layer, p, axis, out_of);
   }
   float open = 1.0 - (1.0 - light.z / 3.0) * (natural ? T_ao_ground : T_ao_built);
-  float sunlit = look_sunlit(v_rest + (natural ? vec3(0.0) : out_of * 0.3)) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
+  /* A facet of the ground lies in the sun or out of it as its middle does, so that shadows are cut along
+     the facets' edges. */
+  vec3 shaded = v_rest + out_of * 0.3;
+  if (natural) {
+    vec2 aside = (v_centre.xz - look_eye.xz) * 0.5 - v_rest.xz;
+    shaded = v_rest + vec3(aside.x, clamp(-dot(n.xz, aside) / max(n.y, 0.25), -1.5, 1.5), aside.y);
+  }
+  float sunlit = look_sunlit(shaded) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
   float fake = look_more.w > 0.0 ? look_torch_level(seen) : 0.0;
   float most = max(carried, fake);
   float by_body = most > 0.0 ? look_past_bodies(seen, look_torch.xyz - seen, false, 1) : 1.0;
