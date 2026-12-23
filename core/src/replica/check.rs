@@ -22,7 +22,7 @@ use crate::world::chunk;
 use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
-    ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
+    ActorBox, CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
     carried_corner, grid_index, perceived, perceived_with,
 };
 use crate::world::{ChunkPos, VoxelPos};
@@ -176,8 +176,9 @@ pub struct LightCheck<'a> {
     order: &'a mut [Order],
     volume: LightVolume<Arena<'a>>,
     actor_box: ActorBox<Arena<'a>>,
-    /// The carried lights' grids, flooded afresh, and their lowest corners, the first `carriers` of
-    /// them a frame's.
+    /// The carried lights' levels, voxel by voxel as the flood gives them and not as the client is
+    /// given them, flooded afresh, and their grids' lowest corners, the first `carriers` of them a
+    /// frame's.
     grids: &'a mut [u8],
     corners: &'a mut [VoxelPos],
     carriers: usize,
@@ -215,7 +216,7 @@ impl<'a> LightCheck<'a> {
         self.corners[..self.carriers].iter().enumerate().fold(0, |most, (at, corner)| {
             let [x, y, z] = [v.x - corner.x, v.y - corner.y, v.z - corner.z];
             if [x, y, z].iter().all(|&d| (0..side).contains(&d)) {
-                let grid = &self.grids[at * CARRIED_LIGHT_BYTES..];
+                let grid = &self.grids[at * CARRIED_GRID_VOXELS..];
                 most.max(grid[grid_index(x as usize, y as usize, z as usize)])
             } else {
                 most
@@ -238,7 +239,7 @@ impl<'a> Oracle<'a> {
         Ok(Self {
             volume: LightVolume::made_in(arena)?,
             actor_box: ActorBox::made_in(arena)?,
-            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
+            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_GRID_VOXELS, 0)?,
             corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
             box_words: arena.slice(BEAM_BOX_WORDS, 0)?,
         })
@@ -395,8 +396,8 @@ impl Replica {
                 let Some(bytes) = self.api.held_chunk(source) else { return false };
                 check.actor_box.lay(n, |index| chunk::voxel(bytes, index).block(), table);
             }
-            let at = check.carriers * CARRIED_LIGHT_BYTES;
-            check.actor_box.carried(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
+            let at = check.carriers * CARRIED_GRID_VOXELS;
+            check.actor_box.carried_voxels(job.eye, job.level, &mut check.grids[at..at + CARRIED_GRID_VOXELS]);
             check.corners[check.carriers] = carried_corner(job.eye);
             check.carriers += 1;
         }

@@ -7,7 +7,8 @@ static_assert(MORK_CARRIED_LIGHT_BYTES % 4 == 0, "a slot is a whole number of th
 static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
 static_assert(MORK_COARSE_LEVELS == 2, "CARRIED_GLSL's POOLED_SIDES and POOLED_AT hold a copy for each coarse step");
 static_assert(MORK_POOLED_EDGE_1 == 2 && MORK_POOLED_EDGE_2 == 4,
-              "a step's cells are 1 << step voxels, as terrain's `>> coarse` takes them");
+              "a step's cells are 1 << step voxels, as terrain's `>> coarse` takes them, and the first's are the "
+              "packed grid's blocks");
 static_assert(MORK_CHUNK_EDGE_VOXELS % MORK_POOLED_EDGE_2 == 0,
               "cells start at every chunk's corner, so shifting voxels counted from the camera's chunk floors as the "
               "world's do");
@@ -78,7 +79,7 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
             });
             memcpy(lights->corners[slot], slots.slots[slot].corner, sizeof lights->corners[slot]);
             memcpy(lights->colours[slot], slots.slots[slot].colour, sizeof lights->colours[slot]);
-            carried_reach(slots.slots[slot].bytes, lights->reach[slot]);
+            carried_reach(slots.slots[slot].bytes, slots.slots[slot].corner, lights->reach[slot]);
         }
     }
     lights->live = slots.live;
@@ -94,25 +95,31 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
     return true;
 }
 
-void carried_reach(const uint8_t *bytes, int32_t reach[7])
+void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[7])
 {
     constexpr int32_t SIDE = MORK_CARRIED_GRID_SIDE;
     constexpr int32_t CENTRE = MORK_CARRIED_GRID_SIDE / 2;
+    constexpr int32_t BLOCKS = MORK_POOLED_SIDE_1;
     int32_t low[3] = { SIDE, SIDE, SIDE }, high[3] = {}, radius = -1;
-    for (int32_t y = 0; y < SIDE; y++) {
-        for (int32_t z = 0; z < SIDE; z++) {
-            for (int32_t x = 0; x < SIDE; x++) {
-                if (bytes[x + SIDE * (z + SIDE * y)] == 0) {
-                    continue;
+    for (int32_t y = 0; y < BLOCKS; y++) {
+        for (int32_t z = 0; z < BLOCKS; z++) {
+            for (int32_t x = 0; x < BLOCKS; x++) {
+                const uint8_t *block = bytes + (size_t)4 * (size_t)(x + BLOCKS * (z + BLOCKS * y));
+                for (int32_t in = 0; in < 8; in++) {
+                    if ((block[in >> 1] >> 4 * (in & 1) & 15) == 0) {
+                        continue;
+                    }
+                    /* Blocks start at the world's even voxels, so the first is a voxel before an odd corner. */
+                    int32_t at[3] = { 2 * x + (in & 1) - (corner[0] & 1), 2 * y + (in >> 2) - (corner[1] & 1),
+                                      2 * z + (in >> 1 & 1) - (corner[2] & 1) };
+                    int32_t along = 0;
+                    for (int axis = 0; axis < 3; axis++) {
+                        low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
+                        high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];
+                        along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];
+                    }
+                    radius = along > radius ? along : radius;
                 }
-                int32_t at[3] = { x, y, z };
-                int32_t along = 0;
-                for (int axis = 0; axis < 3; axis++) {
-                    low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
-                    high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];
-                    along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];
-                }
-                radius = along > radius ? along : radius;
             }
         }
     }

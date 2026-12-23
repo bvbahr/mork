@@ -256,7 +256,8 @@ static const char *const TERRAIN_VS_MAIN =
    lights its corners, and blends the four corners across the square (task/night-tune DESIGN): every
    corner holds the voxel in front, so the face is never below the sim there, and the light is
    continuous from square to square, fading out across the voxel past the last one lit. That costs
-   nine reads of a light's grid. A coarse face takes the brighter of the cells pooled at its step
+   four reads of a light's grid, as the nine voxels the four corners take lie in four of its packed
+   blocks. A coarse face takes the brighter of the cells pooled at its step
    that it and the voxels in front of it lie in, which hold every voxel its mesh lit it from. A
    point on the edge between two squares of a face, as where a floor meets a wall, takes the voxels
    in front of both: on a face of every voxel through the corners the squares share, on a coarse one
@@ -370,6 +371,13 @@ static const char *const TERRAIN_FS_CARRIED =
     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
     "  du[ua] = 1;\n"
     "  dv[va] = 1;\n"
+    /* The nine voxels go from `lowest`, three along each side of the square. Three in a row meet two
+       blocks, the middle one in the second when the row starts odd; the first and the third are at one
+       place in theirs. */
+    "  ivec3 lowest = square - du - dv;\n"
+    "  bool odd_u = (lowest[ua] & 1) == 1, odd_v = (lowest[va] & 1) == 1;\n"
+    "  int s00 = carried_shift(lowest), s10 = carried_shift(lowest + du);\n"
+    "  int s01 = carried_shift(lowest + dv), s11 = carried_shift(lowest + du + dv);\n"
     /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
        together, and the middle of that voxel within two voxels of the point. */
     "  float margin = float(3 * edge) + 2.5;\n"
@@ -388,13 +396,16 @@ static const char *const TERRAIN_FS_CARRIED =
     "    ivec3 corner = carried_at[i].xyz;\n"
     "    float level;\n"
     "    if (coarse == 0) {\n"
-    "      ivec3 b = square - corner - du - dv;\n"
-    "      float m[9];\n"
-    "      for (int k = 0; k < 9; k++) {\n"
-    "        m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);\n"
-    "      }\n"
-    "      float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));\n"
-    "      float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));\n"
+    "      ivec3 at = (lowest >> 1) - (corner >> 1);\n"
+    "      uint w00 = carried_block(i, at), w10 = carried_block(i, at + du);\n"
+    "      uint w01 = carried_block(i, at + dv), w11 = carried_block(i, at + du + dv);\n"
+    "      float m0 = carried_level(w00, s00), m1 = carried_level(odd_u ? w10 : w00, s10);\n"
+    "      float m2 = carried_level(w10, s00), m3 = carried_level(odd_v ? w01 : w00, s01);\n"
+    "      float m4 = carried_level(odd_v ? (odd_u ? w11 : w01) : (odd_u ? w10 : w00), s11);\n"
+    "      float m5 = carried_level(odd_v ? w11 : w10, s01), m6 = carried_level(w01, s00);\n"
+    "      float m7 = carried_level(odd_u ? w11 : w01, s10), m8 = carried_level(w11, s00);\n"
+    "      float c00 = max(max(m0, m1), max(m3, m4)), c10 = max(max(m1, m2), max(m4, m5));\n"
+    "      float c01 = max(max(m3, m4), max(m6, m7)), c11 = max(max(m4, m5), max(m7, m8));\n"
     "      level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);\n"
     "    } else {\n"
     /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
