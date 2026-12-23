@@ -25,9 +25,10 @@ Out: the sections of edits, which carry the folded check only, and the wire.
 - It merges as a review fix, 82:1, and is not counted.
 
 ## Next
-A coder on task/generated-hash (shelf briefs/generated-hash-coder.md), then a review.
+Reviewed (4b3a8c97), and waits its turn to merge, as review fix 82:1, not counted.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 33987a23: the generated chunk is compared with all 64 bits, also when edits overtook the answer and after a wait for room, 8 bytes a held chunk. Three tests whose hash differs only in what the fold loses fail with the fold put back. check, analysis and the suite pass (2112). Its review found nothing (shelf briefs/generated-hash-review-result.md).
 
 ## Harvest
