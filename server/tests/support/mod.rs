@@ -6,6 +6,7 @@
 #![allow(unsafe_code, dead_code)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::ffi::CString;
 use std::fmt;
@@ -209,6 +210,8 @@ pub struct ScriptedClient {
     /// content stage is made with them too.
     assets: Option<PathBuf>,
     last_input_tick: u64,
+    /// Inputs given to the core to send, of every kind.
+    inputs_sent: u64,
     /// The inputs sent that the server has not yet said it applied, with when each was sent.
     unapplied: VecDeque<(u32, Stopwatch)>,
     /// How long each input took from being sent to the server saying it applied it, as seen at
@@ -317,6 +320,7 @@ impl ScriptedClient {
             content_block: None,
             assets: None,
             last_input_tick: 0,
+            inputs_sent: 0,
             unapplied: VecDeque::new(),
             applied_after: Vec::new(),
         }
@@ -382,6 +386,11 @@ impl ScriptedClient {
         }
         assert_eq!(self.core().join(), MorkResult::Ok, "the held content is the announced");
         None
+    }
+
+    /// Who the server knows this client's connection as.
+    pub fn identity(&self) -> Fingerprint {
+        self.player.key().fingerprint()
     }
 
     /// The player this client plays as, for another client of the same player.
@@ -536,13 +545,16 @@ impl ScriptedClient {
 
     /// `walk`, unless an input for the next tick has been sent already; whether it sent one.
     pub fn walk_once_a_tick(&mut self, input: MoveInput) -> bool {
+        self.walk_next_tick(input).is_some()
+    }
+
+    /// `walk_once_a_tick`, giving the sequence number of the input sent.
+    fn walk_next_tick(&mut self, input: MoveInput) -> Option<u32> {
         let tick = self.view().clock_tick + 1;
-        let due = tick > self.last_input_tick;
-        if due {
+        (tick > self.last_input_tick).then(|| {
             self.last_input_tick = tick;
-            self.send_input(tick, input);
-        }
-        due
+            self.send_input(tick, input)
+        })
     }
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
@@ -591,12 +603,18 @@ impl ScriptedClient {
             match self.core().send_input(tick, input, hand, build, mode) {
                 Ok(seq) => {
                     self.unapplied.push_back((seq, Stopwatch::start()));
+                    self.inputs_sent += 1;
                     return seq;
                 }
                 Err(MorkResult::QueueFull) => self.core().pump(),
                 Err(other) => panic!("the core gave an error for an input: {other:?}"),
             }
         }
+    }
+
+    /// How many inputs the player has sent.
+    pub fn inputs_sent(&self) -> u64 {
+        self.inputs_sent
     }
 
     /// What the server last said of the player's own actor.
@@ -982,6 +1000,20 @@ impl ScriptedClient {
         self.walk_once_a_tick(MoveInput::default());
     }
 
+    /// `stand`, giving the sequence number of the input, for who waits to hear it applied; `None`
+    /// if this tick's was said already.
+    pub fn stand_numbered(&mut self) -> Option<u32> {
+        self.walk_next_tick(MoveInput::default())
+    }
+
+    /// `stand`, once the server has told the client of its player, as the C client sends its input
+    /// each tick from then on, while its view distance is still opening too.
+    pub fn stand_if_placed(&mut self) {
+        if self.view().player.tick > 0 {
+            self.stand();
+        }
+    }
+
     pub fn connect(&mut self, address: SocketAddr) {
         assert_eq!(self.core().connect(address), MorkResult::Ok);
     }
@@ -1355,6 +1387,146 @@ pub fn tick_budget() -> Duration {
 /// A player's steady downstream budget, in kbit/s (D-CBCY4M2MH23FPM7A).
 pub fn steady_budget() -> u64 {
     budget("world.steady", "limit_kbit")
+}
+
+/// A player's steady upstream budget, in kbit/s (D-CBCY4M2MH23FPM7A).
+pub fn uplink_budget() -> u64 {
+    budget("world.uplink", "limit_kbit")
+}
+
+/// What says a player of `inputs`, each player's over `ticks`, sent under one input in two ticks, if
+/// one did. A player sends one input a tick; the scripted ones read about 1.0, and down to 0.77 over
+/// a lossy link, so half is far under what loss takes, and over a client whose input clock runs slow.
+/// It is a floor on what was measured being a player, which only a measured run holds: how often a
+/// scripted player gets to send follows the host too (D-XZPKTZAKR3B25SHE).
+pub fn under_cadence(inputs: &[u64], ticks: u64) -> Option<String> {
+    let under = inputs.iter().any(|&inputs| 2 * inputs < ticks);
+    under.then(|| format!("a player sent under an input in two ticks over the window ({inputs:?} over {ticks} ticks)"))
+}
+
+/// What the server received of one player between two readings, and what that player sent over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Received {
+    pub bytes: u64,
+    pub inputs: u64,
+    /// The connection's own age between the two readings.
+    pub over: Duration,
+}
+
+/// What each connection of `after` had received since `before`, with the inputs its own player sent,
+/// in `after`'s order. `sent` is each player's inputs, in the caller's order: the seats' order is the
+/// server's, by which join it answered first, so the two are paired by who holds the connection
+/// (`ServerStats::players`), and every player must have one.
+pub fn received_by_player(before: &ServerStats, after: &ServerStats, sent: &[(Fingerprint, u64)]) -> Vec<Received> {
+    assert_eq!(after.players.len(), sent.len(), "a connection for each player, and no more");
+    after
+        .players
+        .iter()
+        .zip(&after.connections)
+        .map(|(player, after)| {
+            let &(_, inputs) = sent.iter().find(|(of, _)| of == player).expect("the connection is a player's");
+            let at = before.players.iter().position(|of| of == player).expect("the player was seated throughout");
+            let before = before.connections[at];
+            Received {
+                bytes: after.received_bytes.saturating_sub(before.received_bytes),
+                inputs,
+                // wall: measure
+                over: after.age.saturating_sub(before.age),
+            }
+        })
+        .collect()
+}
+
+/// A rate as the exact fraction of bytes over nanoseconds. Two are compared as fractions, and one is
+/// rounded only for its figure: rounding on the way to either misjudges rates that lie close.
+#[derive(Clone, Copy, Debug)]
+struct Rate {
+    bytes: u128,
+    nanos: u128,
+}
+
+impl Rate {
+    fn of(bytes: u64, over: Duration) -> Self {
+        Self { bytes: u128::from(bytes), nanos: over.as_nanos().max(1) }
+    }
+
+    /// The player's uplink as it would be at most at one input a tick: what is received of a player
+    /// grows no faster than its inputs, so a rate within a budget as raised is within it at the full
+    /// cadence. It is raised by the player's own inputs, over its own connection's span.
+    fn raised(player: &Received, ticks: u64) -> Self {
+        let read = Self::of(player.bytes, player.over);
+        Self {
+            bytes: read.bytes * u128::from(ticks.max(player.inputs)),
+            nanos: read.nanos * u128::from(player.inputs.max(1)),
+        }
+    }
+
+    fn compare(&self, other: &Self) -> Ordering {
+        (self.bytes * other.nanos).cmp(&(other.bytes * self.nanos))
+    }
+
+    /// In whole kilobits a second, rounded up: a rate over a budget never passes for the fraction it
+    /// lost, and one within a whole budget never breaks it.
+    fn kbit_rounded_up(&self) -> u64 {
+        // Bits per millisecond are kilobits per second.
+        u64::try_from((self.bytes * 8 * 1_000_000).div_ceil(self.nanos)).unwrap_or(u64::MAX)
+    }
+}
+
+/// `bytes` carried over `over`, in whole kilobits a second, rounded up (`Rate`).
+pub fn kbit_rounded_up(bytes: u64, over: Duration) -> u64 {
+    Rate::of(bytes, over).kbit_rounded_up()
+}
+
+/// The player whose uplink raised to one input a tick is the highest: its place in `received`, and
+/// that rate in kbit/s. The one rule both judges of the uplink read by.
+pub fn busiest_uplink(received: &[Received], ticks: u64) -> (usize, u64) {
+    let (place, rate) = received
+        .iter()
+        .map(|player| Rate::raised(player, ticks))
+        .enumerate()
+        .max_by(|(_, one), (_, other)| one.compare(other))
+        .expect("a player");
+    (place, rate.kbit_rounded_up())
+}
+
+/// Reports, as `<name>.up`, the busiest player's uplink between two readings of the server's stats,
+/// `before` and `after`, raised to one input a tick (`busiest_uplink`), and says which connection it
+/// was. `sent` is what each player sent between them (`received_by_player`). A measured run's
+/// `checks` hold each player to the cadence (`under_cadence`).
+pub fn report_uplink(
+    name: &str,
+    before: &ServerStats,
+    after: &ServerStats,
+    sent: &[(Fingerprint, u64)],
+    checks: &mut world::Checks,
+) {
+    let ticks = after.ticks - before.ticks;
+    let received = received_by_player(before, after, sent);
+    let (place, raised) = busiest_uplink(&received, ticks);
+    let busiest = received[place];
+    let inputs: Vec<u64> = received.iter().map(|player| player.inputs).collect();
+    let each: Vec<u64> = received.iter().map(|player| Rate::raised(player, ticks).kbit_rounded_up()).collect();
+    println!(
+        "{name}: the busiest uplink at an input a tick is connection {} of {}, in seat order: {raised} kbit/s ({} \
+         read, {} B over {:?}, {} inputs over {ticks} ticks); raised from each {each:?} kbit/s; inputs sent by each \
+         {inputs:?}",
+        place + 1,
+        received.len(),
+        kbit_rounded_up(busiest.bytes, busiest.over),
+        busiest.bytes,
+        busiest.over,
+        busiest.inputs,
+    );
+    report(&format!("{name}.up"), raised, "kbit/s");
+    let fewest = inputs.iter().copied().min().expect("a player");
+    #[allow(clippy::cast_precision_loss)] // a few thousand
+    let cadence = fewest as f64 / ticks.max(1) as f64;
+    report(&format!("{name}.up.inputs_per_tick.fewest"), cadence, "inputs");
+    if let Some(under) = under_cadence(&inputs, ticks) {
+        println!("{name}: {under}");
+        checks.check_measured(name, false, || under);
+    }
 }
 
 /// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on. Its wall

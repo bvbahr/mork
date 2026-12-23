@@ -34,16 +34,19 @@ pub struct Scenario {
     pub tick_p99: u64,
     /// What the busiest player was sent over the window, in kbit/s.
     pub steady_kbit: u64,
+    /// What the server received from the busiest player over it, in kbit/s.
+    pub uplink_kbit: u64,
     pub missed_ticks: u64,
     pub load_overruns: u64,
 }
 
 impl Scenario {
     /// Each figure by the name the scenario's verdict gives it, and whether it is a p99 (`is_p99`).
-    pub fn figures(&self) -> [(&'static str, u64, bool); 4] {
+    pub fn figures(&self) -> [(&'static str, u64, bool); 5] {
         [
             ("tick.p99", self.tick_p99, true),
             ("steady", self.steady_kbit, false),
+            ("uplink", self.uplink_kbit, false),
             ("missed_ticks", self.missed_ticks, false),
             ("load_overruns", self.load_overruns, false),
         ]
@@ -128,7 +131,8 @@ fn duration_us(said: &str) -> Option<u64> {
 }
 
 /// The players scenario's figures in its `players:` line, its tick read already, and its last joiner's
-/// join: `... held <duration> after its join began ...; ... steady <n> kbit/s ...; <n> ticks missed, <n>
+/// join: `... held <duration> after its join began ...; ... steady <n> kbit/s ...; uplink <n> kbit/s
+/// ...; <n> ticks missed, <n>
 /// loads waited for; ...`.
 fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -143,6 +147,7 @@ fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
         Scenario {
             tick_p99: tick.p99[1],
             steady_kbit: after("steady")?,
+            uplink_kbit: after("uplink")?,
             missed_ticks: before("ticks")?,
             load_overruns: before("loads")?,
         },
@@ -587,7 +592,8 @@ pub mod tests {
              30 m from the centre; the last joiner's view distance held {joined} after its join began (meshing tail \
              2.00s); window 10s of 300 ticks: tick busy [thread cpu] p50 100..110 p95 200..210 p99 \
              300..{tick_p99_high} max 400 mean 120 us, 300 counted, [wall] p50 1..2 p95 1..2 p99 1..2 max 3 mean 1 \
-             us, 300 counted; lateness p50 1..2; steady {steady_kbit} kbit/s to the busiest; {missed} ticks missed, 2 \
+             us, 300 counted; lateness p50 1..2; steady {steady_kbit} kbit/s to the busiest; uplink 20 kbit/s from the \
+             busiest; {missed} ticks missed, 2 \
              loads waited for; inputs late 0, refused 0; the process's CPU 900 ms, of which the sim thread's ticks 30 \
              ms and the rest the scripted clients' and the server's other threads"
         )
@@ -621,7 +627,7 @@ pub mod tests {
         assert_eq!(logs.tick.map(|tick| tick.p99), Some([300, 320]));
         assert_eq!(
             logs.scenario,
-            Some(Scenario { tick_p99: 320, steady_kbit: 900, missed_ticks: 0, load_overruns: 2 }),
+            Some(Scenario { tick_p99: 320, steady_kbit: 900, uplink_kbit: 20, missed_ticks: 0, load_overruns: 2 }),
             "the figures the scenario judges"
         );
         assert_eq!(logs.join_us, Some(1_250_000), "the last joiner's");
@@ -636,7 +642,8 @@ pub mod tests {
         the fewest in it, the farthest 0 m from the centre; the last joiner's view distance held 3.20s after its join \
         began (meshing tail 2.08s); window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, \
         600 counted, [wall] p50 61..61 p95 75..75 p99 83..83 max 104 mean 59 us, 600 counted; lateness p50 164..165 \
-        p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; 0 ticks missed, \
+        p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; uplink 21 kbit/s \
+        from the busiest; 0 ticks missed, \
         0 loads waited for; inputs late 0, refused 0; the process's CPU 1480 ms, of which the sim thread's ticks 30 ms \
         and the rest the scripted clients' and the server's other threads";
 
@@ -652,7 +659,7 @@ pub mod tests {
         let logs = Logs::read(&log).unwrap();
         assert_eq!(
             logs.scenario,
-            Some(Scenario { tick_p99: 73, steady_kbit: 79, missed_ticks: 0, load_overruns: 0 }),
+            Some(Scenario { tick_p99: 73, steady_kbit: 79, uplink_kbit: 21, missed_ticks: 0, load_overruns: 0 }),
             "the figures the scenario judges"
         );
         assert_eq!(logs.join_us, Some(3_200_000));
@@ -792,7 +799,13 @@ pub mod tests {
         let grounds = judged("trial: holds\n").unwrap().1.figures;
         assert_eq!(
             grounds.into_iter().collect::<Vec<_>>(),
-            [("load_overruns".into(), 2), ("missed_ticks".into(), 0), ("steady".into(), 900), ("tick.p99".into(), 320)],
+            [
+                ("load_overruns".into(), 2),
+                ("missed_ticks".into(), 0),
+                ("steady".into(), 900),
+                ("tick.p99".into(), 320),
+                ("uplink".into(), 20)
+            ],
             "the figures the scenario judged on, carried as its grounds"
         );
         assert_eq!(

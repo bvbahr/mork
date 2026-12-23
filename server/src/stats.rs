@@ -17,6 +17,7 @@ use mork_core::build::{Build, Denied};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::Decline;
 use mork_core::{clock, thread_cpu};
 
@@ -278,6 +279,8 @@ pub struct ServerStats {
     pub uptime: Duration,
     /// The connections that have a seat now, one reading each.
     pub connections: Vec<Traffic>,
+    /// The player of each of `connections`, in the same order.
+    pub players: Vec<Fingerprint>,
     pub ended: EndedTraffic,
 }
 
@@ -867,7 +870,8 @@ impl Counters {
             .sum()
     }
 
-    pub(crate) fn snapshot(&self, link: MorkLinkStats, connections: Vec<Traffic>) -> ServerStats {
+    pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
+        let (players, connections) = seated.into_iter().unzip();
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
         ServerStats {
             ticks: self.ticks.load(Relaxed),
@@ -945,6 +949,7 @@ impl Counters {
             link,
             uptime: self.started.elapsed(),
             connections,
+            players,
             ended: EndedTraffic {
                 connections: self.ended_connections.load(Relaxed),
                 sent_bytes: self.ended_sent_bytes.load(Relaxed),

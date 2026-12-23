@@ -1020,12 +1020,18 @@ mod roof {
             });
 
             // The roof stands: its columns' digests are all the server says of it now.
-            let (steady_before, span) = (server.stats().connections, Stopwatch::start());
+            // The client's player stands, sending its input each tick as a player at rest does, so
+            // that what the server receives from it is what it receives from a player.
+            let (steady_before, span, sent_before) = (server.stats(), Stopwatch::start(), client.inputs_sent());
             for _ in 0..STEADY_FRAMES {
+                client.stand();
                 client.view();
                 std::thread::sleep(FRAME); // wall: pace
             }
-            let steady = support::busiest(&steady_before, &server.stats().connections, span.wall());
+            let (steady_after, over) = (server.stats(), span.wall());
+            let steady = support::busiest(&steady_before.connections, &steady_after.connections, over);
+            let sent = [(client.identity(), client.inputs_sent() - sent_before)];
+            support::report_uplink(name, &steady_before, &steady_after, &sent, checks);
 
             // Taking the roof away lights the surface as it was.
             lay_roof(server, AIR);
@@ -1202,12 +1208,14 @@ mod scenario {
         // Room for the largest horde beside the players, from the first phase on, so that no
         // phase differs from the others in the table it runs in.
         let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
-        let mut checks = Checks::default();
+        let mut checks = Checks::of_measured_run();
         let mut crowd = Crowd::start(&server, world::CROWD - 1);
         let mut viewer = Viewer::start();
         measured(&server, "join", || crowd.join(&mut checks));
         measured(&server, "open", || crowd.open());
-        let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk));
+        // Each of the crowd's connections has so far only joined and opened its view.
+        world::report_join_rates("open.join.rate", &server.stats().connections);
+        let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk, &mut checks));
         let built = measured(&server, "build", || crowd.build(world::MEASURED.build, &mut checks));
         let mut network_growth = None;
         let walked = measured(&server, "walk", || network_growth = crowd.walk(world::MEASURED.walk, &mut checks));
@@ -1227,6 +1235,9 @@ mod scenario {
             crowd.join_among(&mut viewer.client, viewer.view).report_viewer();
         });
         viewer.joined();
+        // wall: measure
+        let youngest = server.stats().connections.into_iter().min_by_key(|connection| connection.age);
+        world::report_join_rates("viewer.join.rate", &[youngest.expect("the viewer's connection")]);
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
         measured(&server, "viewer.edit_drawn", || viewer.edit_drawn(&server, &mut checks));
         // The hunt comes last, with a crowd of its own: eight fresh players near the spawn, as the
@@ -1239,7 +1250,7 @@ mod scenario {
         hunters.seat();
         hunters.gather();
         hunters.empty_hands();
-        let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8"));
+        let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8", &mut checks));
         let hunted = measured(&server, "hunt", || hunters.hunt(world::MEASURED.hunt, &mut checks));
         let mut counted = vec![("stand8".to_owned(), stood8), ("hunt".to_owned(), hunted)];
         // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
@@ -1266,7 +1277,7 @@ mod scenario {
         full.seat();
         full.gather();
         full.empty_hands();
-        let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8"));
+        let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8", &mut checks));
         counted.push(("full8".to_owned(), stood_full));
         // R128, the replication workload of the horde: 120 mobs and the eight at the full view, once
         // spread through the interest, while the crowd still stands where it gathered, and then
@@ -1971,6 +1982,10 @@ fn players_limit() {
     // checked on every step of the window.
     let interest_m = support::server_content().world.interest.horizontal_m;
     let (gathered, farthest_opened) = circle.step(&mut seated, &mut viewer);
+    let inputs_sent = |seated: &[ScriptedClient], viewer: &ScriptedClient| -> Vec<_> {
+        seated.iter().chain([viewer]).map(|player| (player.identity(), player.inputs_sent())).collect()
+    };
+    let sent_before = inputs_sent(&seated, &viewer);
     let (before, cpu_before) = (server.stats(), players_trial::process_cpu());
     let window = Instant::now(); // wall: measure
     let (mut fewest, mut farthest) = (gathered, farthest_opened);
@@ -1987,6 +2002,8 @@ fn players_limit() {
     );
 
     let ticks = after.ticks - before.ticks;
+    let sent: Vec<_> =
+        inputs_sent(&seated, &viewer).iter().zip(sent_before).map(|(&(of, now), (_, then))| (of, now - then)).collect();
     // wall: measure
     let (busy_cpu, busy_wall) = (after.busy_cpu.since(&before.busy_cpu), after.busy_wall.since(&before.busy_wall));
     // A snapshot reads the tick count and then the histograms, so a tick between the two reads, at
@@ -1997,6 +2014,8 @@ fn players_limit() {
     );
     assert_eq!(after.connections.len(), all, "a player left during the window");
     let steady = players_trial::steady_kbit(&before.connections, &after.connections);
+    let received = support::received_by_player(&before, &after, &sent);
+    let uplink = players_trial::uplink(&received, &after.players, viewer.identity(), ticks);
     // wall: measure
     let (missed, overruns) = (after.missed_ticks - before.missed_ticks, after.load_overruns - before.load_overruns);
     let cpu = match (cpu_before, cpu_after) {
@@ -2007,18 +2026,26 @@ fn players_limit() {
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
          the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance held \
          {joined} after its join began (meshing tail {tail}); window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
-         busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
+         busiest; uplink {} kbit/s from the busiest at an input a tick, {} ({} read, {} inputs); {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
         mork_core::thread_cpu::CLOCK,
         mork_core::clock::WALL,
         // wall: measure
         after.lateness.since(&before.lateness),
+        uplink.kbit,
+        uplink.who,
+        uplink.read,
+        uplink.inputs,
         after.inputs_late - before.inputs_late,
         after.inputs_refused - before.inputs_refused,
         busy_cpu.total().as_millis(),
     );
-    println!("trial: {}", players_trial::verdict(busy_cpu.percentile(0.99), steady, missed, overruns));
+    // The trial is a measured run, so it fails on a player under the cadence the suite only reports.
+    let inputs: Vec<u64> = received.iter().map(|player| player.inputs).collect();
+    let under = support::under_cadence(&inputs, ticks);
+    assert!(under.is_none(), "{under:?}");
+    println!("trial: {}", players_trial::verdict(busy_cpu.percentile(0.99), steady, uplink.kbit, missed, overruns));
 }
 
 /// What the players trial's rung is made of besides its steps.
@@ -2027,6 +2054,9 @@ mod players_trial {
     use mork_core::actors::position::MorkPosition;
     use mork_core::content::MAX_PLAYERS;
     use mork_core::net::server::Traffic;
+    use mork_core::net::trust::Fingerprint;
+    use mork_server::stats::ServerStats;
+    use support::Received;
 
     /// The circle's radius, well inside the server's interest, so every walker sees every other.
     const RADIUS_M: f32 = 24.0;
@@ -2144,29 +2174,67 @@ mod players_trial {
         MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false, ..MoveInput::neutral() }
     }
 
+    /// Bytes over a span, in kilobits a second.
+    fn kbit(bytes: u64, over: Duration) -> u64 {
+        // wall: measure
+        let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX);
+        // Bits per millisecond are kilobits per second.
+        (bytes * 8).checked_div(millis).unwrap_or(0)
+    }
+
     /// The rate the busiest player was sent at between two readings of the connections, in kilobits a
     /// second, over the time between them by each connection's own age: the figure the verdict
     /// compares, as the trial measures a rate and the suite does not.
     pub fn steady_kbit(before: &[Traffic], after: &[Traffic]) -> u64 {
         let rate = |(before, after): (&Traffic, &Traffic)| {
             // wall: measure
-            let millis = u64::try_from(after.age.saturating_sub(before.age).as_millis()).unwrap_or(u64::MAX);
-            // Bits per millisecond are kilobits per second.
-            (after.sent_bytes.saturating_sub(before.sent_bytes) * 8).checked_div(millis).unwrap_or(0)
+            kbit(after.sent_bytes.saturating_sub(before.sent_bytes), after.age.saturating_sub(before.age))
         };
         before.iter().zip(after).map(rate).max().unwrap_or(0)
     }
 
-    /// The rung's verdict on the window's tick p99, its steady rate to the busiest player, and its
-    /// wall-time counters: what broke and by how much, else host-bound, else holds.
-    pub fn verdict(tick_p99: Duration, steady_kbit: u64, missed_ticks: u64, load_overruns: u64) -> String {
+    /// The uplink the verdict compares, and whose it is.
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Uplink {
+        /// In kilobits a second, raised to one input a tick.
+        pub kbit: u64,
+        pub who: &'static str,
+        /// As read, in kilobits a second.
+        pub read: u64,
+        /// The inputs it sent over the window.
+        pub inputs: u64,
+    }
+
+    /// The busiest player's uplink by the rule the measured run has (`busiest_uplink`), over the
+    /// window's `ticks`. `received` and `players` are the server's connections in one order.
+    pub fn uplink(received: &[Received], players: &[Fingerprint], viewer: Fingerprint, ticks: u64) -> Uplink {
+        let (place, kbit) = support::busiest_uplink(received, ticks);
+        let busiest = received[place];
+        let who = if players[place] == viewer { "the viewer" } else { "a walker" };
+        let read = support::kbit_rounded_up(busiest.bytes, busiest.over);
+        Uplink { kbit, who, read, inputs: busiest.inputs }
+    }
+
+    /// The rung's verdict on the window's tick p99, its steady rates to and from the busiest player,
+    /// and its wall-time counters: what broke and by how much, else host-bound, else holds.
+    pub fn verdict(
+        tick_p99: Duration,
+        steady_kbit: u64,
+        uplink_kbit: u64,
+        missed_ticks: u64,
+        load_overruns: u64,
+    ) -> String {
         let (limit, steady_limit) = (support::tick_budget(), support::steady_budget());
+        let uplink_limit = support::uplink_budget();
         let mut broke = Vec::new();
         if tick_p99 > limit {
             broke.push(format!("tick.p99 {tick_p99:?} over {limit:?}"));
         }
         if steady_kbit > steady_limit {
             broke.push(format!("steady {steady_kbit} kbit/s over {steady_limit}"));
+        }
+        if uplink_kbit > uplink_limit {
+            broke.push(format!("uplink {uplink_kbit} kbit/s over {uplink_limit}"));
         }
         if !broke.is_empty() {
             format!("breaks {}", broke.join(", "))
@@ -2193,10 +2261,102 @@ mod players_trial {
     #[test]
     fn a_rung_breaks_on_its_budgets_and_is_host_bound_on_wall_time_alone() {
         let over = support::tick_budget() + Duration::from_millis(1);
-        assert_eq!(verdict(Duration::ZERO, 0, 0, 0), "holds");
-        assert!(verdict(over, 0, 3, 0).starts_with("breaks tick.p99"));
-        assert!(verdict(Duration::ZERO, support::steady_budget() + 1, 0, 0).starts_with("breaks steady"));
-        assert_eq!(verdict(Duration::ZERO, 0, 2, 1), "host-bound missed_ticks 2, load_overruns 1");
+        assert_eq!(verdict(Duration::ZERO, 0, 0, 0, 0), "holds");
+        assert!(verdict(over, 0, 0, 3, 0).starts_with("breaks tick.p99"));
+        assert!(verdict(Duration::ZERO, support::steady_budget() + 1, 0, 0, 0).starts_with("breaks steady"));
+        assert!(verdict(Duration::ZERO, 0, support::uplink_budget() + 1, 0, 0).starts_with("breaks uplink"));
+        assert_eq!(verdict(Duration::ZERO, 0, 0, 2, 1), "host-bound missed_ticks 2, load_overruns 1");
+    }
+
+    /// `bytes` and `inputs` over `seconds`, as one connection's.
+    fn player(bytes: u64, inputs: u64, seconds: u64) -> Received {
+        Received { bytes, inputs, over: Duration::from_secs(seconds) }
+    }
+
+    #[test]
+    fn a_rate_over_its_budget_never_passes_for_the_fraction_it_lost() {
+        // 64.5 kbit/s over 20 s, from a player at a whole cadence over 600 ticks.
+        let (_, over) = support::busiest_uplink(&[player(161_250, 600, 20)], 600);
+        assert_eq!(over, 65);
+        assert!(verdict(Duration::ZERO, 0, over, 0, 0).starts_with("breaks uplink"));
+        let (_, at) = support::busiest_uplink(&[player(160_000, 600, 20)], 600);
+        assert_eq!((at, verdict(Duration::ZERO, 0, at, 0, 0).as_str()), (64, "holds"));
+        let (_, past) = support::busiest_uplink(&[player(40_000, 200, 1)], 100);
+        assert_eq!(past, 320, "a player past the cadence is not lowered");
+    }
+
+    #[test]
+    fn a_rate_is_rounded_once_and_only_for_its_figure() {
+        // Raised, 63.99995 kbit/s: whole bytes on the way would make it 65.
+        let over = Duration::from_micros(20_000_100);
+        let under = Received { bytes: 159_734, inputs: 599, over };
+        assert_eq!(support::busiest_uplink(&[under], 600), (0, 64));
+        // 27.9 and 27.1 kbit/s are both 28 as figures, and the first is the busiest, in either order.
+        let (more, less) = (player(69_750, 600, 20), player(67_750, 600, 20));
+        assert_eq!(support::busiest_uplink(&[more, less], 600), (0, 28));
+        assert_eq!(support::busiest_uplink(&[less, more], 600), (1, 28));
+    }
+
+    #[test]
+    fn each_players_uplink_is_raised_by_its_own_inputs_over_its_own_span() {
+        // Twice the bytes at twice the cadence come to the same.
+        let (_, raised) = support::busiest_uplink(&[player(40_000, 100, 1), player(20_000, 50, 1)], 100);
+        assert_eq!(raised, 320);
+        // The one read highest is not the one raised highest.
+        let two = [player(40_000, 100, 1), player(30_000, 50, 1)];
+        assert_eq!(support::busiest_uplink(&two, 100), (1, 480));
+        // The one with the most bytes, over the longer span, is not the one with the highest rate.
+        let spans = [player(170_000, 600, 20), player(180_000, 600, 40)];
+        assert_eq!(support::busiest_uplink(&spans, 600), (0, 68));
+        // A player that sent no input is raised as one that sent one.
+        assert_eq!(support::busiest_uplink(&[player(100, 0, 1)], 600), (0, 480));
+    }
+
+    #[test]
+    fn the_busiest_uplink_is_named_as_the_viewers_or_a_walkers() {
+        let of = |seed| Fingerprint([seed; 32]);
+        let players = [of(1), of(2)];
+        let received = [player(160_000, 600, 20), player(70_000, 300, 20)];
+        let walker = uplink(&received, &players, of(2), 600);
+        assert_eq!(walker, Uplink { kbit: 64, who: "a walker", read: 64, inputs: 600 });
+        let received = [player(100_000, 600, 20), player(80_000, 300, 20)];
+        let viewer = uplink(&received, &players, of(2), 600);
+        assert_eq!(viewer, Uplink { kbit: 64, who: "the viewer", read: 32, inputs: 300 });
+    }
+
+    #[test]
+    fn only_a_measured_runs_checks_hold_a_player_to_the_cadence() {
+        let of = Fingerprint([1; 32]);
+        let before = ServerStats { connections: vec![Traffic::default()], players: vec![of], ..Default::default() };
+        let after = ServerStats { ticks: 600, ..before.clone() };
+        let failed = |mut checks: Checks, inputs| {
+            support::report_uplink("cadence", &before, &after, &[(of, inputs)], &mut checks);
+            checks.failed().len()
+        };
+        assert_eq!(failed(Checks::default(), 0), 0);
+        assert_eq!(failed(Checks::of_measured_run(), 299), 1);
+        assert_eq!(failed(Checks::of_measured_run(), 300), 0);
+    }
+
+    #[test]
+    fn a_connections_bytes_are_paired_with_its_own_players_inputs() {
+        let (first, second) = (Fingerprint([1; 32]), Fingerprint([2; 32]));
+        let stats = |seats: [(Fingerprint, u64); 2]| ServerStats {
+            players: seats.iter().map(|&(player, _)| player).collect(),
+            connections: seats
+                .iter()
+                .map(|&(_, received_bytes)| Traffic { received_bytes, ..Traffic::default() })
+                .collect(),
+            ..ServerStats::default()
+        };
+        // The second player joined first and has the first seat.
+        let received = support::received_by_player(
+            &stats([(second, 100), (first, 1000)]),
+            &stats([(second, 400), (first, 1900)]),
+            &[(first, 90), (second, 30)],
+        );
+        let got: Vec<(u64, u64)> = received.iter().map(|player| (player.bytes, player.inputs)).collect();
+        assert_eq!(got, [(300, 30), (900, 90)]);
     }
 }
 

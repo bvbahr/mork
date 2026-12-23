@@ -398,13 +398,13 @@ pub fn markdown(report: &Value) -> String {
     let mut text = format!("# Trial {}\n\n", cell(&report["trial"]));
     text.push_str(
         "| value | run | outcome | verdicts | fps | frame p50/p95/p99 ms | main CPU p99 ms | GPU p50/p95/p99 ms | \
-         own share p99 ms | tick p99 ms | resident MiB | GPU MiB | join ms | others % | steady kbit/s | queue refused \
-         |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         own share p99 ms | tick p99 ms | resident MiB | GPU MiB | join ms | others % | steady kbit/s | uplink kbit/s | queue refused \
+         |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for rung in report["rungs"].as_array().into_iter().flatten() {
         writeln!(
             text,
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             cell(&rung["value"]),
             cell(&rung["run"]),
             outcome_cell(rung),
@@ -420,6 +420,7 @@ pub fn markdown(report: &Value) -> String {
             ms_cell(&rung["join_us"]),
             rung["others_percent"].as_f64().map_or_else(|| "-".into(), |share| format!("{share:.1}")),
             cell(&rung["scenario"]["steady"]),
+            cell(&rung["scenario"]["uplink"]),
             cell(&rung["queue"]["refused"]),
         )
         .expect("a String takes any text");
@@ -500,6 +501,12 @@ fn columns(trial: &str) -> Vec<Column> {
             Column {
                 head: "steady kbit/s",
                 figure: |rung| rung["scenario"]["steady"].as_u64(),
+                said: count,
+                gpu: false,
+            },
+            Column {
+                head: "uplink kbit/s",
+                figure: |rung| rung["scenario"]["uplink"].as_u64(),
                 said: count,
                 gpu: false,
             },
@@ -773,12 +780,12 @@ pub mod tests {
         let compared = compare(&[report, players_report("owner", 11_000)]).unwrap();
         assert!(
             compared.contains(
-                "| players | 1: outcomes | 1: tick p99 ms | 1: steady kbit/s | 1: missed ticks | 1: join ms |"
+                "| players | 1: outcomes | 1: tick p99 ms | 1: steady kbit/s | 1: uplink kbit/s | 1: missed ticks | 1: join ms |"
             ),
             "{compared}"
         );
         let row = compared.lines().find(|line| line.starts_with("| 12 |")).unwrap();
-        assert_eq!(row, "| 12 | ran | 9.0 | 900 | 0 | 1250.0 | ran | 11.0 | 900 | 0 | 1250.0 |");
+        assert_eq!(row, "| 12 | ran | 9.0 | 900 | 20 | 0 | 1250.0 | ran | 11.0 | 900 | 20 | 0 | 1250.0 |");
     }
 
     #[test]

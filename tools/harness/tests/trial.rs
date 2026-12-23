@@ -38,7 +38,7 @@ cat > "$MORK_RUN_DIR/world.log" <<EOF
 
 running 1 test
 test players_limit ...
-players: $players seated, $players of $players at their places when the window opened and $players at the fewest in it, the farthest 0 m from the centre; the last joiner's view distance held 3.20s after its join began (meshing tail 2.08s); window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, 600 counted, [wall] p50 61..61 p95 75..75 p99 83..83 max 104 mean 59 us, 600 counted; lateness p50 164..165 p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; 0 ticks missed, 0 loads waited for; inputs late 0, refused 0; the process's CPU 1480 ms, of which the sim thread's ticks 30 ms and the rest the scripted clients' and the server's other threads
+players: $players seated, $players of $players at their places when the window opened and $players at the fewest in it, the farthest 0 m from the centre; the last joiner's view distance held 3.20s after its join began (meshing tail 2.08s); window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, 600 counted, [wall] p50 61..61 p95 75..75 p99 83..83 max 104 mean 59 us, 600 counted; lateness p50 164..165 p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; uplink 21 kbit/s from the busiest; 0 ticks missed, 0 loads waited for; inputs late 0, refused 0; the process's CPU 1480 ms, of which the sim thread's ticks 30 ms and the rest the scripted clients' and the server's other threads
 $verdict
 ok
 

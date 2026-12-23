@@ -322,8 +322,9 @@ impl Lane {
     /// Network side: makes the connection of the seat's client known to the stats, and the client
     /// the seat's holder.
     pub(crate) fn attach(&self, ticker: Ticker, player: Fingerprint) {
-        *self.ticker() = Some(ticker);
+        // The holder first: a connection the stats can read has its holder (`traffic`).
         *self.holder() = Some(player);
+        *self.ticker() = Some(ticker);
     }
 
     /// Network side: the client is gone and its connection let go of, the last thing its task
@@ -378,9 +379,13 @@ impl Lane {
         }
     }
 
-    /// What the seat's client's connection has carried, while it has the seat.
-    pub(crate) fn traffic(&self) -> Option<Traffic> {
-        self.ticker().as_ref().map(Ticker::traffic)
+    /// The seat's client and what its connection has carried, while it has the seat.
+    pub(crate) fn traffic(&self) -> Option<(Fingerprint, Traffic)> {
+        // Held while the holder is read, so that a client leaving cannot clear it in between.
+        let ticker = self.ticker();
+        let traffic = ticker.as_ref()?.traffic();
+        let holder = self.holder().expect("attached with its holder, and let go of the ticker first");
+        Some((holder, traffic))
     }
 
     /// An answer slot the sim may fill.
