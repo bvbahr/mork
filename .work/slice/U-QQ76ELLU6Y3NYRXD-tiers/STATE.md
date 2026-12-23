@@ -34,7 +34,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 ## Next
 - 4b stops by its rule after the experiment; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). Recommended: after step 8, then the same experiment again.
 - The count (task/tiers-edge) does not merge as it is: its review left 5 open. On after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
-- Next to build: 8a and 8b, which need no answer; 7 (the first gates), after U-XPX2QVLH4PW5QHTI, builds that start over; then 8c. With the owner: over-the-edge-2 for 4b, far-zombies for 8c and 8d. 5b is measured and its verdict is in review.
+- Next to build: 8a and 8b, which need no answer; 7 (the first gates), after U-XPX2QVLH4PW5QHTI, builds that start over; then 8c. With the owner: over-the-edge-2 for 4b, far-zombies for 8c and 8d. 5b is measured, not worth building, and with the owner (sheet regions).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
@@ -147,6 +147,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Review of the count (task/tiers-edge 8484d212, shelf briefs/tiers-edge-review-result.md): OPEN 5, 2 high, 1 medium, 2 low. The totals on top stand; their split by cause does not yet: a route is called older by the goal wanted before the tick's senses, and a player last seen in the air past the lip counts as seen on the top, so the 17.8 and 18.3 % are too high by an unknown amount. The experiment's verdict rests on ticks not hunted and uses none of the split.
 
 **Step 8, the reduced tier's design** (proto/tiers-reduced, f259a970, never merged): astra's review found twelve gaps, six of them high; its verification of the one fix round found eight, four high. The lead narrowed the design in place of a new round, taking out the worst case derived at load, the box of a turn's own reads and the promises about edges, and put the walk last. Reviews of the code judge those points, each named as a test in PLAN.md. The prototype's figures, all from gpc21: 6.9 spins at p99 of 7 allowed, at most 471 reads a tick of 500, 71 ticks the longest wait.
+
+**Step 5b, regions priced** (proto/tiers-regions, ce0b53b4, never merged; the shelf's briefs/tiers-regions-result.md): by the rule set before the runs, not worth building. Ticks without a heading: +2.3 ± 9.7 on cold ground and -0.8 ± 6.5 on routed, over 48 worlds each, where a fall of 15 was asked. Units going to builds that find nobody fall from 18 to 9 % and from 17 to 8 %, and labels and asking cost as much as that saves. Memory 8.5 MB a class at 1,000 places, 12.6 at worst. Both findings carried from flow are answered for this consumer: 35,285 refusals checked against whole fields, none wrong; every unit paid, though not timed. astra's review: the verdict stands, and it rules out this priced consumer and not every cheaper one. Its low finding: the stand-in burst counts attempts, not edits applied. The owner has the question (sheet regions), as criterion 3 names regions.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
