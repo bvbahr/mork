@@ -141,6 +141,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 **Step 4, a look every fourth tick** (task/tiers-looks, 61a20025 on main): reviewed by astra and verified, the named suite 3 of 3 with main merged in, CI 51091509909 green on the squash's own tree.
 - The owner (sheet cliffs-and-words, 2026-12-22): merge-following = merge, so step 3b merges over its missed limit; cliff-behaviour = over-the-edge: a hunting zombie goes over the edge after its player, and takes a way round where that is short. It needs a design and its own measurements.
 - Step 5's fix round (970bd41f, gpc21, the 32 gate seeds): served share cold 0.9498 ±0.0229, routed 0.9924 ±0.0031, each held to 0.9 less two errors. On 16 fixtures no hunt measure is worse than main's (no heading: cold −189 ±48, routed −410 ±60). A changed voxel marks exactly the columns that read it. check, analysis and the suite (2065) pass; tick time on the reference machine not yet measured.
+- Verification of step 5's fix round: four of five closed. The fifth stood for a body whose box ends within a rounding of a voxel's side (radius 0.75099993 m; no shipped body): re-scoped to a margin of half the skin in the reach, with a test seen to fail without it. Builds that start over while chunks come and go are main's behaviour as well: B-NM43KH3SHO6H33ZS.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
