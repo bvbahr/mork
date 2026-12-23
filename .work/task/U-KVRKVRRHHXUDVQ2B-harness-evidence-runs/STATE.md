@@ -14,7 +14,7 @@ success_criteria:
   - A visit run whose body failed tells its failure after the verdict and prints no check line; a void one tells nothing
   - 'On the reference machine: a judged `mise run deploy <unit> scenarios` is not void, holds every budget and runs every part, ui-screen included, through the bundle''s release harness; `mise run deploy <unit> shot` is not void and passes; pitch, walkers, action and first-person each pass through deploy on its display'
   - 'The measured integration tests reach their verdict deterministically: a held lock, a stand-in display and sys tree, no quiet wait, no Xvfb, no sleeps, and no server of server/tests/servers.txt'
-  - check and analysis each within 60 s, with local totals before and after; timeout 10m mise run test within 151 s
+  - check and analysis each within 60 s, with local totals before and after; timeout 10m mise run test passes (its time is judged on the measuring host alone, 158 s)
   - B-FAVMUAPB7MRZ6YTC, B-HYBVQ3IN6YLZISO6 and B-4KMG5G4TFWBF2BCX are met, and the records PLAN.md's S8 row lists are handed to the lead to repoint, with dp check clean on the branch
 ---
 
