@@ -228,8 +228,9 @@ const LEAST_HEIGHT_METRES: f32 = 0.1;
 
 impl MorkHabitus {
     /// Fails with the reason when the actors cannot be held to the chunks around them at `tick_hz`:
-    /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it, and
-    /// gravity must change a jump's speed in a tick, or the jump never falls back.
+    /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it,
+    /// gravity must change a jump's speed in a tick, or the jump never falls back, and a fall's first tick
+    /// must move an actor anywhere in its chunk, or an actor in the air may never come down.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         let fastest = self
             .walk_speed
@@ -250,6 +251,18 @@ impl MorkHabitus {
             return Err(format!(
                 "gravity {} is lost against jump_speed {} in a tick at {tick_hz} Hz: a jump that never falls back",
                 self.gravity, self.jump_speed
+            ));
+        }
+        // A fall moves least in its first tick. Offsets are told apart most coarsely toward a chunk's far side,
+        // where an f32 is this far from the next, and where one that leaves its chunk downward is rounded as it
+        // is carried into the chunk below. A move of half that is a tie, which rounds to even and so leaves half
+        // of those offsets where they were.
+        let dt = step_seconds(tick_hz);
+        let apart = held - held.next_down();
+        if (self.gravity * dt).min(self.terminal_speed) * dt <= apart / 2.0 {
+            return Err(format!(
+                "a fall under gravity {} and terminal_speed {} is too slow to move at {tick_hz} Hz",
+                self.gravity, self.terminal_speed
             ));
         }
         Ok(())

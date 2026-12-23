@@ -228,6 +228,14 @@ pub struct ServerStats {
     pub mob_wait_longest_ticks: u64,
     /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
     pub mobs_hunting: u64,
+    /// Voxels the reduced tier read, counted against its allowance, and the most it read in a tick.
+    pub reduced_reads: u64,
+    pub reduced_reads_most: u64,
+    /// Voxels it read of held chunks for falls past a tick's allowance, which no allowance counts.
+    pub reduced_held_reads: u64,
+    /// Ticks of a fall the reduced tier took, counted over the mobs, and ticks a falling mob stayed where it was.
+    pub mob_falls: u64,
+    pub mob_fall_waits: u64,
     /// Completed ticks with at least one mob in the table, and successful target light evaluations,
     /// read from one atomic word.
     pub hunt: HuntWord,
@@ -323,6 +331,11 @@ impl ServerStats {
             f,
             "mobs: hunting {} waiting {} not wanted {} mob-ticks, longest wait {} ticks",
             self.mobs_hunting, self.mobs_waiting, self.mobs_unwanted, self.mob_wait_longest_ticks,
+        )?;
+        writeln!(
+            f,
+            "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
+            self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
         )?;
         writeln!(
             f,
@@ -428,6 +441,11 @@ pub(crate) struct Counters {
     mobs_unwanted: AtomicU64,
     mob_wait_longest_ticks: AtomicU64,
     mobs_hunting: AtomicU64,
+    reduced_reads: AtomicU64,
+    reduced_reads_most: AtomicU64,
+    reduced_held_reads: AtomicU64,
+    mob_falls: AtomicU64,
+    mob_fall_waits: AtomicU64,
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
@@ -508,6 +526,11 @@ impl Default for Counters {
             mobs_unwanted: AtomicU64::default(),
             mob_wait_longest_ticks: AtomicU64::default(),
             mobs_hunting: AtomicU64::default(),
+            reduced_reads: AtomicU64::default(),
+            reduced_reads_most: AtomicU64::default(),
+            reduced_held_reads: AtomicU64::default(),
+            mob_falls: AtomicU64::default(),
+            mob_fall_waits: AtomicU64::default(),
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
@@ -649,6 +672,16 @@ impl Counters {
 
     pub(crate) fn mob_unwanted(&self) {
         self.mobs_unwanted.fetch_add(1, Relaxed);
+    }
+
+    /// The reduced tier's round of a tick: the voxels it read within its allowance and over held ground, the falls
+    /// it took and the mobs that waited.
+    pub(crate) fn reduced_served(&self, reads: u64, held_reads: u64, falls: u64, waits: u64) {
+        self.reduced_held_reads.fetch_add(held_reads, Relaxed);
+        self.reduced_reads.fetch_add(reads, Relaxed);
+        self.reduced_reads_most.fetch_max(reads, Relaxed);
+        self.mob_falls.fetch_add(falls, Relaxed);
+        self.mob_fall_waits.fetch_add(waits, Relaxed);
     }
 
     pub(crate) fn mob_hunting(&self) {
@@ -898,6 +931,11 @@ impl Counters {
             mobs_unwanted: self.mobs_unwanted.load(Relaxed),
             mob_wait_longest_ticks: self.mob_wait_longest_ticks.load(Relaxed),
             mobs_hunting: self.mobs_hunting.load(Relaxed),
+            reduced_reads: self.reduced_reads.load(Relaxed),
+            reduced_reads_most: self.reduced_reads_most.load(Relaxed),
+            reduced_held_reads: self.reduced_held_reads.load(Relaxed),
+            mob_falls: self.mob_falls.load(Relaxed),
+            mob_fall_waits: self.mob_fall_waits.load(Relaxed),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),

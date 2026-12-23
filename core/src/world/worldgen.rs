@@ -164,16 +164,24 @@ fn lerp(a: u32, b: u32, t: u32, shift: u32) -> u32 {
     a * ((1 << shift) - t) + b * t
 }
 
-/// 2D value noise in 0..=255 with smoothstepped bilinear interpolation.
-fn noise2(seed: u64, salt: u64, x: i32, z: i32, shift: u32) -> u32 {
+/// The lattice values at the corners of the 2D cell `cell`, indexed `dx | dz << 1`.
+fn corners2(seed: u64, salt: u64, cell: [i32; 2]) -> [u32; 4] {
+    std::array::from_fn(|i| lattice(seed, salt, cell[0] + (i & 1) as i32, 0, cell[1] + (i >> 1) as i32))
+}
+
+/// Smoothstepped bilinear interpolation of a cell's corners at column (`x`, `z`).
+fn blend2(c: [u32; 4], x: i32, z: i32, shift: u32) -> u32 {
     let mask = (1 << shift) - 1;
-    let (cx, cz) = (x >> shift, z >> shift);
     let (fx, fz) = (smooth((x & mask) as u32, shift), smooth((z & mask) as u32, shift));
-    let l = |dx, dz| lattice(seed, salt, cx + dx, 0, cz + dz);
-    let a = lerp(l(0, 0), l(1, 0), fx, shift);
-    let b = lerp(l(0, 1), l(1, 1), fx, shift);
+    let a = lerp(c[0], c[1], fx, shift);
+    let b = lerp(c[2], c[3], fx, shift);
     // Two scalings by 1 << shift; u64 keeps the 256-voxel octave exact.
     ((u64::from(a) * u64::from((1u32 << shift) - fz) + u64::from(b) * u64::from(fz)) >> (2 * shift)) as u32
+}
+
+/// 2D value noise in 0..=255 with smoothstepped bilinear interpolation.
+fn noise2(seed: u64, salt: u64, x: i32, z: i32, shift: u32) -> u32 {
+    blend2(corners2(seed, salt, [x >> shift, z >> shift]), x, z, shift)
 }
 
 /// Trilinear interpolation of a cell's eight corners, indexed `dx | dy << 1 | dz << 2`.
@@ -188,15 +196,22 @@ fn trilerp(c: [u32; 8], fx: u32, fy: u32, fz: u32, shift: u32) -> u32 {
     ((y0 * (s - u64::from(fz)) + y1 * u64::from(fz)) >> (3 * shift)) as u32
 }
 
-fn noise3(seed: u64, salt: u64, v: VoxelPos, shift: u32) -> u32 {
-    let mask = (1 << shift) - 1;
-    let (cx, cy, cz) = (v.x >> shift, v.y >> shift, v.z >> shift);
-    let mut c = [0u32; 8];
-    for (i, corner) in c.iter_mut().enumerate() {
+/// The lattice values at the corners of the 3D cell `cell`, indexed as `trilerp` takes them.
+fn corners3(seed: u64, salt: u64, cell: [i32; 3]) -> [u32; 8] {
+    std::array::from_fn(|i| {
         let (dx, dy, dz) = ((i & 1) as i32, (i >> 1 & 1) as i32, (i >> 2) as i32);
-        *corner = lattice(seed, salt, cx + dx, cy + dy, cz + dz);
-    }
+        lattice(seed, salt, cell[0] + dx, cell[1] + dy, cell[2] + dz)
+    })
+}
+
+/// A cell's corners interpolated at `v`.
+fn blend3(c: [u32; 8], v: VoxelPos, shift: u32) -> u32 {
+    let mask = (1 << shift) - 1;
     trilerp(c, (v.x & mask) as u32, (v.y & mask) as u32, (v.z & mask) as u32, shift)
+}
+
+fn noise3(seed: u64, salt: u64, v: VoxelPos, shift: u32) -> u32 {
+    blend3(corners3(seed, salt, [v.x >> shift, v.y >> shift, v.z >> shift]), v, shift)
 }
 
 /// One noise field's lattice over a chunk, so the chunk path hashes each lattice point once. Its values lie in a
@@ -258,10 +273,15 @@ impl<'a> Lattice<'a> {
 /// Ground height in voxels: broad rolling land, hills, bumps, and mountains where a slow field
 /// passes a threshold.
 pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
-    let broad = noise2(seed, SALT_BROAD, x, z, 7) as i32 - 128;
-    let hills = noise2(seed, SALT_HILLS, x, z, 5) as i32 - 128;
-    let bumps = noise2(seed, SALT_BUMPS, x, z, 3) as i32 - 128;
-    let mountain = (noise2(seed, SALT_MOUNTAIN, x, z, 8) as i32 - 150).max(0);
+    surface_of(|salt, shift| noise2(seed, salt, x, z, shift))
+}
+
+/// The ground height a column's octaves of noise make, each asked of `noise` by its salt and cell size.
+fn surface_of(mut noise: impl FnMut(u64, u32) -> u32) -> i32 {
+    let broad = noise(SALT_BROAD, 7) as i32 - 128;
+    let hills = noise(SALT_HILLS, 5) as i32 - 128;
+    let bumps = noise(SALT_BUMPS, 3) as i32 - 128;
+    let mountain = (noise(SALT_MOUNTAIN, 8) as i32 - 150).max(0);
     broad * 3 / 4 + hills / 4 + bumps / 16 + mountain * 3
 }
 
@@ -445,6 +465,9 @@ fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building
     let ground = surface + worldgen.shape.overhang;
     building.map_or(ground, |b| b.top.max(ground))
 }
+
+mod reader;
+pub use reader::PointReader;
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
 /// owns one, made before the core freezes, so generating allocates nothing.

@@ -362,6 +362,7 @@ pub(crate) mod tests_support {
 mod tests {
     use super::tests_support::test_habitus;
     use super::*;
+    use crate::actors::position::MorkPosition;
     use crate::identity::MorkContentIdentity;
 
     #[test]
@@ -371,10 +372,32 @@ mod tests {
         assert!(habitus.validate_against_tick(1).is_err(), "a tick a second long carries an actor past its chunks");
         let weightless = MorkHabitus { gravity: 1e-7, ..habitus };
         assert!(weightless.validate_against_tick(30).is_err_and(|why| why.contains("never falls back")));
-        assert!(
-            MorkHabitus { jump_speed: 0.0, ..weightless }.validate_against_tick(30).is_ok(),
-            "no jump to fall back"
-        );
+        let drifting = |gravity, terminal_speed| {
+            MorkHabitus { jump_speed: 0.0, gravity, terminal_speed, ..habitus }.validate_against_tick(30)
+        };
+        assert!(drifting(1e-3, habitus.terminal_speed).is_ok(), "no jump to fall back, and a fall that moves");
+        for (gravity, terminal_speed) in [(1e-4, habitus.terminal_speed), (habitus.gravity, 1e-6)] {
+            assert!(
+                drifting(gravity, terminal_speed).is_err_and(|why| why.contains("too slow to move")),
+                "gravity {gravity} and terminal speed {terminal_speed} leave an actor hanging"
+            );
+        }
+        // At 32 ticks a second this terminal speed moves 2^-22 m in one, half of what parts two offsets from 4 m
+        // to 8 m: a tie, which an offset of an even significand, as 6 m, does not move by.
+        let tie = (-17.0_f32).exp2();
+        let creeping =
+            |terminal_speed| MorkHabitus { jump_speed: 0.0, terminal_speed, ..habitus }.validate_against_tick(32);
+        assert!(creeping(tie).is_err_and(|why| why.contains("too slow to move")), "a tie");
+        assert!(creeping(tie.next_up()).is_ok());
+        let edge = |offset: f32| MorkPosition { chunk: [0; 3], offset: [0.0, offset, 0.0] };
+        for (terminal_speed, moves) in [(tie, false), (tie.next_up(), true)] {
+            let by = -terminal_speed / 32.0;
+            // Inside its chunk, and from its floor, carried into the chunk below.
+            for offset in [6.0_f32, 0.0] {
+                let after = edge(offset + by).moved([0.0; 3]).expect("in the world");
+                assert_eq!(after != edge(offset), moves, "from {offset} m at {terminal_speed} m/s");
+            }
+        }
         let towering = MorkHabitus { height: 3.0, ..habitus };
         assert!(towering.validate().is_ok());
         assert!(MorkHabitus { step_height: 2.0, ..habitus }.validate().is_err(), "a step is below the knees");
