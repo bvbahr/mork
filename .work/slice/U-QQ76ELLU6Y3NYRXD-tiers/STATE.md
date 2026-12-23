@@ -32,7 +32,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-agent2's session has ended and its branches are on the remotes; mork-looks-1 leads from here. In this order:
+agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
 1. task/tiers-walk (c794378c), 8c with 8d: far mobs walk, and no edge stops one. Main is merged in and the spread horde's fault mended, seen in five runs of the spread phase and one whole world scenario on gpc21. Left: check, analysis and the suite on that tip, L512 on the reference machine at 1 ms or less for the stage, the owner's look at a far crowd, the merge.
 2. task/spacing (60313036), then task/block-in-near-mob (d04d9432), both reviewed and both waiting on 1.
 3. task/tiers-gates (032fd51e), step 7, whose P256 takes 5311 of 8000 us on the reference machine. It holds task/edit-yield, so it waits on edit-burst's two limits, which are with the owner. Its verification left two points: a client whose datagrams a full outbox dropped counted as told, mended since (032fd51e), and a caller at the desk that outlives the sim, which is main's too and in the backlog.
