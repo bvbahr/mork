@@ -163,14 +163,17 @@ The recommendation is to keep the ruling of 2026-12-15, so slice/ramps is not re
 Two things would reopen it. If coarse ground comes nearer to save time, it comes out of the haze: at 48 m that hides under a third. The frames are then taken again. And stills cannot show a hill changing shape as one walks towards it; that is judged in play once ramps are drawn.
 
 ## The ground
-A draft, 2026-12-23, read once by the reviewer and by mork-lead-2, whose findings are worked in. It is not the owner's yet, and its trial is not built. The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
+A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, whose findings are worked in. It is not the owner's yet, and its trial is not built. The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
 
 ### Proposed: the ground is a field, and its blocks are samples of it
 - **The field.** Worldgen gets one signed number, how deep in the ground a place lies, whole and from the seed, with overhangs and caves in it: today it answers blocks by a chain of tests, so this is a new formula. It is asked at the nodes of a 2 m lattice (4 voxels) alone, and all of its parts are joined at the node, before anything is interpolated. Between nodes it is linear in each of the six tetrahedra of a lattice cell, all split the same way so that neighbours' faces match. So the ground in each tetrahedron ends in one flat plane. That is the facet, on the lattice the study draws; the study's push becomes noise at the nodes.
 - **The blocks.** A generated voxel is solid where the field at its middle is above zero. On the line between the middles of a solid voxel and an open one beside it, the surface crosses within 0.25 m of the face between them. That holds on that line alone: a steep plane parts farther from the face at its edges.
 - **A voxel's shape is its own word's.** Unmarked, it is what the field fills of its cube, whether its block is ground or air. Marked `off`, it is a whole cube, or nothing. No reader looks at a neighbour's voxel to know a shape, so nothing reaches across a chunk's border. The mark is stored already: digging and placing write it (D-WAOXUGTAMGD2HA2M).
-- **An edit writes all that it changes.** Digging a ground voxel marks it, and with it each open voxel around it whose sliver of ground rested on it. Digging a sliver that rests on nothing marks its own voxel, so all ground that is seen can be dug. Placing a block marks the ground voxel under it, which becomes a whole cube, so no daylight shows below. The server and a prediction write the same set or none of it, and an edit whose voxels are not all held is refused, as today.
-- **Nothing new is sent.** Both sides generate from the seed (D-276Z5EFVMZJ73CIW), so both have the nodes: 125 for a chunk of 16³ voxels.
+- **A sliver has one owner.** A sliver is ground in an unmarked voxel whose middle is open. Its owner is the first of the voxels below, at -x, +x, -z, +z and above it whose middle the field fills. The field alone says so, never what was dug since, so it is the same for everybody, for ever. A sliver with none of the six is its own.
+- **Digging** marks the voxel dug and every unmarked sliver it owns: at most seven voxels. A sliver that touches the dug voxel but belongs to another stays. Aiming at a sliver digs its owner, or the sliver itself where the owner is gone or it has none, so all ground that is seen can be dug.
+- **What is left hanging stays**, as blocks do today: nothing in mork falls. A fin of ground whose foot is dug away is one more such piece.
+- **Placing** puts the block on the side of the ground voxel that its plane faces most, and makes whole cubes of two voxels of natural ground: the one aimed at and the one under the new block. Aimed at a sliver, the block takes the sliver's own voxel, in its place, and the owner becomes the whole cube. Only voxels whose middle the field fills are made whole, so none has to be given a material, and a block with no solid voxel beside it is refused, as today. So nothing shows daylight where it was set down, be it on a floor or against a wall. Its other sides may stand up to a voxel's part from the ground beside them. The edit is refused where any of the cubes would hold a body, and that includes the placer's own feet on a slope, which may prove a nuisance.
+- **No node of the field is sent.** Both sides generate from the seed (D-276Z5EFVMZJ73CIW), so both have the nodes: 125 for a chunk of 16³ voxels. An edit that writes several voxels, though, is new to the wire and to prediction, which follow one address and one chunk's version for each build. See what is not worked out.
 - **Worldgen's buildings** are cubes, so their blocks and the air inside them come marked.
 
 ### One surface under every reader
@@ -192,9 +195,9 @@ Two of the slice's criteria would be false and are the owner's to change: which 
 A new generator starts worlds anew, which D-EMEOATUI2UBTABFN asks for in any case, with trees and rocks; done together, it happens once.
 
 ### How steep, and what stops a body
-One block of rise is walked today and two are a wall (D-4DJW22T654YXHX4K). Facets have every angle between, so one number replaces the rule: how steep ground may be walked. It decides what shelters a player from a horde that walks straight (D-4CAVBY52XNUR55NB), so it is a question of play, and the owner's. The relief decides how often it matters:
+One block of rise is walked today and two are a wall (D-4DJW22T654YXHX4K). That stays for what is cut and placed, whose sides are upright however low they are. Facets have every angle between, so natural ground needs a number beside it: how steep it may be walked. It decides what shelters a player from a horde that walks straight (D-4CAVBY52XNUR55NB), so it is a question of play, and the owner's. The relief decides how often it matters:
 
-| Relief, by its heights alone, with the push | Median steepness | Over 45° | Over 55° | Bend within 1 m, median and p90 |
+| Relief, by its heights alone, with the push; samples of six places, so a guide | Median steepness | Over 45° | Over 55° | Bend within 1 m, median and p90 |
 |---|---|---|---|---|
 | as shipped | 56° | 70 % | 52 % | 12°, 46° |
 | the study's calm one | 43° | 46 % | 21 % | 14°, 45° |
@@ -213,7 +216,8 @@ The same field on lattices of 4 m and 8 m draws far hills in larger facets. The 
 On gpc21, in `/scratch/agent2/mork/look-study/ground` (`field.py`, `slivers.py`, `steep.py`), with the generator's noise copied:
 - The mesher never merges faces, so the counts compare for ground nobody touched: 166 polygons for each chunk column on the calm relief and 191 on the shipped one, where blocks show 565 and 660 faces; with caves 502 and 1,186. Cuts, borders between materials and the page's words for each are not in it.
 - Ground in voxels sampled open comes to 11 to 19 voxels' worth a chunk. On calm ground without caves 99 % of it rests on the voxel below; with overhangs or caves a quarter to a third rests on one beside. On a diagonal one alone: 0.4 % at most. Ground with no solid voxel around it at all: at most one piece in a hundred chunks. It exists, so the rule above covers it.
-- Caves hold together (the largest is 0.77 of all air, 0.66 today) but lose a tenth of their air and leave 550 closed pockets where there were 213. A 1 m lattice takes four to five times the polygons and closes as many.
+- Caves: with them a tenth less of the volume is open. All that is open, the sky's air with it, falls into 550 pieces where the blocks give 213, counted in a cube of 64 m whose edge cuts pieces too. The largest is 0.77 of it, 0.66 with the blocks. So thin tunnels break up, and how many caves are closed by it is not known. A 1 m lattice takes four to five times the polygons and leaves 519 pieces.
+- The scripts copy the generator's noise but round otherwise than its integers do, so none of this is today's world to the voxel.
 
 ### Other ways
 | | For | Against |
@@ -223,7 +227,7 @@ On gpc21, in `/scratch/agent2/mork/look-study/ground` (`field.py`, `slivers.py`,
 | **Digging bends the field** | round, natural craters | a dig moves ground up to 2 m around, under others too; half-metre building does not meet it; the marks and the wire change |
 
 ### What the trial has to show
-Drawn by the real client, from a generator changed as above on the study's branch: a hillside with somebody standing on it, a pit, steps cut into a slope, a tunnel, a wall and a floor built on a slope and seen from below too, a cave mouth, a flat top just above and just below a voxel's middle with a block on each. Cut faces two ways, square and rough-hewn (each corner moved up to 0.1 m, for the eye only). The same hill with ramps, from the same places. Then somebody walking over it, and over a crest and into the pit, by the height under the feet and a steepness limit. That walk is for the eye: it proves nothing of a body's box, which is the first task afterwards if the owner says yes. A mob that walks the hill in both tiers belongs to that task.
+Drawn by the real client, from a generator changed as above on a branch of the study, with the diggings and buildings written into the world by the rules above, as no edit is sent: a hillside with somebody standing on it, a pit, steps cut into a slope, a tunnel, a wall and a floor built on a slope and seen from below too, a block set against an upright face, a cave mouth, a flat top just above and just below a voxel's middle with a block on each, a sliver whose neighbour is dug but not its owner, and a fin left hanging. Cut faces two ways, square and rough-hewn (each corner moved up to 0.1 m, for the eye only). The same hill with ramps, from the same places. Then somebody walking over it, over a crest, up a cut of one block and against one of two, by the height under the feet and a steepness limit, and the hill coloured by what each of several limits lets one walk. That walk is for the eye: it proves nothing of a body's box, which is the first task afterwards if the owner says yes. A mob that walks the hill in both tiers belongs to that task.
 
 ### Not worked out
 - A body's box against planes, above all in low tunnels, at cliff edges and under roofs of rock.
@@ -231,6 +235,7 @@ Drawn by the real client, from a generator changed as above on the study's branc
 - An edited chunk is stored whole, so that no generator is needed to read it (D-XKHGXTMKAA3T5NQO); its unmarked voxels would need the field again. A save already refuses another generator, but a hash of the voxels no longer tells two fields apart.
 - A chunk whose voxels are all sampled open may hold slivers, so what skips empty chunks has to ask the field.
 - Navigation's graph is of voxels. The horde does not use it now, but a later kind may.
+- An edit of several voxels, above all across a chunk's border: that all of it lands or none, its acknowledgement, its rollback, and one chunk's news arriving before the other's.
 - What a chunk's rebuild costs after a dig.
 
 ## Models
