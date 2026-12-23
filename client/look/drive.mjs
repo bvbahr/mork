@@ -87,6 +87,9 @@ const SHOWS = {
   'gentle-facets': gentle('facets'),
   'gentle-mixed': gentle('mixed'),
   'gentle-mixed-ramps': gentle('mixed-ramps'),
+  // The other two fields to choose from, by the camera of the first three.
+  'gentle-half': gentle('half'),
+  'gentle-calm': gentle('calm'),
   // The steepest climb that `mixed` allows, and the hardest blow on today's facets.
   climb: still('climb', 'mixed', '90,7,1.2'),
   worst: still('worst', 'facets', '90,7,1.2'),
