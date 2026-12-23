@@ -1091,7 +1091,7 @@ mod tests {
 
     #[test]
     fn the_day_is_skipped_only_when_every_cursor_is_covered_and_nothing_is_owed() {
-        let both = ["world", "frame-unsynced", "frame-players", "frame-eyes", "ui-screen"];
+        let both = Part::ALL.map(Part::name);
         let (docs, code) = (&[".work/x/STATE.md", "AGENTS.md"][..], &["AGENTS.md", "core/src/lib.rs"][..]);
         let covered = vec![main_run("1", PASSED, "a", &both, "2026-12-10", true)];
         assert!(matches!(owed_by(&covered, "2026-12-11", "b", docs), Owed::Nothing(_)));

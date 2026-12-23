@@ -185,12 +185,16 @@ void actors_scene_report(const ActorsScene *scene)
         }
         printf("actors: window submitted %" PRIu64 " to %" PRIu64 "\n", scene->window_submitted.fewest,
                scene->window_submitted.most);
+        printf("actors: window left out %" PRIu64 " to %" PRIu64 "\n", scene->window_left_out.fewest,
+               scene->window_left_out.most);
         printf("actors: window proven %" PRIu64 " to %" PRIu64 "\n", scene->window_proven.fewest,
                scene->window_proven.most);
         printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
                scene->window_posed.most);
         printf("actors: window beamed %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed.fewest,
                scene->window_beamed.most);
+        printf("actors: window beamed-left-out %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed_left_out.fewest,
+               scene->window_beamed_left_out.most);
     }
 }
 
@@ -236,7 +240,10 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
         return true;
     }
     uint32_t beamed = 0;
-    if (core_failed(mork_core_near_crowd_beamed(scene->core, eye, &beamed), "the beamed actors")) {
+    uint32_t beamed_left_out = 0;
+    if (core_failed(mork_core_near_crowd_beamed(scene->core, eye, scene->renderer.store.row_submitted,
+                                                scene->renderer.capacity, &beamed, &beamed_left_out),
+                    "the beamed actors")) {
         return false;
     }
     ActorsLoad load = actors_render_load(&scene->renderer);
@@ -246,9 +253,11 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
         spread_over(&scene->window_levels[level], load.by_level[level], first);
     }
     spread_over(&scene->window_submitted, load.submitted, first);
+    spread_over(&scene->window_left_out, load.left_out, first);
     spread_over(&scene->window_proven, load.proven, first);
     spread_over(&scene->window_posed, scene->posed, first);
     spread_over(&scene->window_beamed, beamed, first);
+    spread_over(&scene->window_beamed_left_out, beamed_left_out, first);
     scene->window_frames++;
     return true;
 }

@@ -211,6 +211,45 @@ static void the_rows_kept_carry_their_own_data(const Frustum *frustum)
           "a range with none in view keeps a row");
 }
 
+/* Rows standing all round the camera: of those not submitted, only the ones whose feet are on the picture count as
+   left out, and a right cull leaves none out. */
+static void the_rows_left_out_are_those_on_the_picture_not_submitted(const Camera *camera, const Frustum *frustum)
+{
+    /* Ahead, ahead and low, behind, far to one side, and past the far plane. */
+    const float feet[][3] = { { 0, 0, 10 }, { 3, -2, 8 }, { 0, 0, -10 }, { 40, 0, 5 }, { 0, 0, 200 } };
+    constexpr uint32_t ROWS = sizeof feet / sizeof *feet;
+    float view_projection[16];
+    camera_view_projection(camera, ASPECT, view_projection);
+    MorkPlacement placements[ROWS];
+    MorkBounds boxes[ROWS];
+    ActorInstance instances[ROWS];
+    for (uint32_t row = 0; row < ROWS; row++) {
+        placements[row] = (MorkPlacement){ .offset = { feet[row][0], feet[row][1], feet[row][2] } };
+        boxes[row] = (MorkBounds){ { feet[row][0] - 0.5f, feet[row][1], feet[row][2] - 0.5f },
+                                   { feet[row][0] + 0.5f, feet[row][1] + 2, feet[row][2] + 0.5f } };
+        instances[row] = (ActorInstance){ .row = row };
+    }
+    uint32_t submitted[ROWS] = {};
+    check(actors_cull_left_out(view_projection, placements, submitted, 0, ROWS) == 2,
+          "with nothing submitted, the two with their feet on the picture are left out");
+    check(actors_cull_left_out(view_projection, placements, submitted, 1, 1) == 1 &&
+              actors_cull_left_out(view_projection, placements, submitted, 2, 3) == 0,
+          "rows outside the range given are counted");
+    MorkPlacement seen_placements[ROWS];
+    ActorInstance seen_instances[ROWS];
+    uint32_t seen =
+        actors_cull_compact(frustum, boxes, placements, instances, 0, ROWS, seen_placements, seen_instances, 0);
+    actors_cull_mark_submitted(submitted, seen_instances, (MorkKindRange){ .first_row = 0, .rows = seen });
+    check(seen == 2 && actors_cull_left_out(view_projection, placements, submitted, 0, ROWS) == 0,
+          "a right cull leaves a row on the picture out, of %u submitted", (unsigned)seen);
+    /* The draw's ranges, the second one short: the row it does not draw was still seen. */
+    memset(submitted, 0, sizeof submitted);
+    actors_cull_mark_submitted(submitted, seen_instances, (MorkKindRange){ .first_row = 0, .rows = 1 });
+    actors_cull_mark_submitted(submitted, seen_instances, (MorkKindRange){ .first_row = 1, .rows = 0 });
+    check(actors_cull_left_out(view_projection, placements, submitted, 0, ROWS) == 1,
+          "a range one short of what was seen leaves none out");
+}
+
 /* The bytes a plan counts for a store are the ones it allocates, which its arrays fill, each in the block and past the
    one before. */
 static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
@@ -237,6 +276,7 @@ static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
             { store.boxes, slots * sizeof(MorkBounds) },
             { store.row_placements, slots * sizeof(MorkPlacement) },
             { store.row_instances, slots * sizeof(ActorInstance) },
+            { store.row_submitted, slots * sizeof(uint32_t) },
             { store.seen_placements, slots * sizeof(MorkPlacement) },
             { store.seen_instances, slots * sizeof(ActorInstance) },
             { store.seen_bounds, slots * sizeof(MorkBounds) },
@@ -256,8 +296,9 @@ static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
 
 void actors_cull_checks(void)
 {
+    const Camera camera = { .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.1f, .far = 100.0f };
     Frustum frustum;
-    camera_frustum(&(Camera){ .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.1f, .far = 100.0f }, ASPECT, &frustum);
+    camera_frustum(&camera, ASPECT, &frustum);
     spheres_hold_every_level_s_vertices();
     a_body_in_front_is_seen_and_one_behind_is_not(&frustum);
     a_body_across_each_plane_is_seen(&frustum);
@@ -265,5 +306,6 @@ void actors_cull_checks(void)
     a_collapsed_bone_is_only_its_point();
     every_vertex_drawn_lies_in_its_box();
     the_rows_kept_carry_their_own_data(&frustum);
+    the_rows_left_out_are_those_on_the_picture_not_submitted(&camera, &frustum);
     a_store_takes_the_bytes_a_plan_counts_for_it();
 }

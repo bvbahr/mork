@@ -2522,8 +2522,9 @@ mod tests {
                 let refusals_b = refusals_b.clone();
                 tokio::spawn(async move {
                     while let Some(pending) = listener_b.accept().await {
-                        pending.refuse();
+                        // Counted first: the client may hear the refusal before this task runs on.
                         refusals_b.fetch_add(1, Ordering::AcqRel);
+                        pending.refuse();
                     }
                 })
             };

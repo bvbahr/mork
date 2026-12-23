@@ -42,8 +42,12 @@ typedef struct ActorsScene {
     /* The actors submitted to the GPU, those the view may see, and of them those that skip a beam's walk. */
     ActorsSpread window_submitted;
     ActorsSpread window_proven;
-    /* The crowd's actors at the nearest level that a beam lit in each of those frames. */
+    /* The actors whose feet were on the picture and were not submitted. */
+    ActorsSpread window_left_out;
+    /* The crowd's actors at the nearest level that a beam lit in each of those frames, and of those the ones not
+       submitted. */
     ActorsSpread window_beamed;
+    ActorsSpread window_beamed_left_out;
     /* The rows the frame's pump posed afresh, as of its upload: none when the frame made no pump. */
     uint32_t posed;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
@@ -100,7 +104,8 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect);
 
 /* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, in all
-   and at each level, those submitted to the GPU, those of them a beam is proved clear to, those the pump posed
+   and at each level, those submitted to the GPU, those on the picture that were not, those of the submitted a beam is
+   proved clear to, those the pump posed
    afresh, and those of the crowd at the nearest level that a beam lights as seen from `eye`, so that the report says the fewest and the most over the window and not only the last frame's.
    False, after saying why on stderr, when the core gives an error. */
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
@@ -117,8 +122,8 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    the renderer is made; then, when a measured window counted any,
    `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
    each level drawn in any of them, `actors: window submitted <fewest> to <most>`,
-   `actors: window proven <fewest> to <most>`, `actors: window posed <fewest> to <most>` and
-   `actors: window beamed <fewest> to <most>`. */
+   `actors: window left out <fewest> to <most>`, `actors: window proven <fewest> to <most>`, `actors: window posed <fewest> to <most>` and
+   `actors: window beamed <fewest> to <most>` and `actors: window beamed-left-out <fewest> to <most>`. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

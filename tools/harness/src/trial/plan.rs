@@ -71,10 +71,25 @@ pub enum Part {
     FrameEyes,
     /// The UI held on a screen (`ui-screen` in `run/visit_run.rs`).
     UiScreen,
+    /// The horde near the player, by day, by night and by night in the bench's own beam (`crowd-d256-near`,
+    /// `crowd-d256-night-near` and `crowd-d256-night-near-lit` in `run/frame_run.rs`), each failing also on what its
+    /// run's gates find (`frame_gates`).
+    CrowdNear,
+    CrowdNightNear,
+    CrowdNightNearLit,
 }
 
 impl Part {
-    pub const ALL: [Self; 5] = [Self::World, Self::FrameUnsynced, Self::FramePlayers, Self::FrameEyes, Self::UiScreen];
+    pub const ALL: [Self; 8] = [
+        Self::World,
+        Self::FrameUnsynced,
+        Self::FramePlayers,
+        Self::FrameEyes,
+        Self::UiScreen,
+        Self::CrowdNear,
+        Self::CrowdNightNear,
+        Self::CrowdNightNearLit,
+    ];
 
     /// Its name, which its run's stamp and logs are named by.
     pub fn name(self) -> &'static str {
@@ -84,6 +99,9 @@ impl Part {
             Self::FramePlayers => "frame-players",
             Self::FrameEyes => "frame-eyes",
             Self::UiScreen => "ui-screen",
+            Self::CrowdNear => "crowd-d256-near",
+            Self::CrowdNightNear => "crowd-d256-night-near",
+            Self::CrowdNightNearLit => "crowd-d256-night-near-lit",
         }
     }
 
@@ -499,6 +517,28 @@ mod tests {
         }
     }
 
+    /// The owner holds the measured runs' near horde to its limits: a run gated on its framing that the scenarios
+    /// left out, or judged by fewer of the frame's budgets, would let it past them.
+    #[test]
+    fn every_run_gated_on_its_framing_is_a_scenarios_part_judged_by_the_frame_budgets() {
+        use crate::run::frame_run::RunGates;
+        use crate::runs::{How, TABLE};
+
+        let plan = checkout_plan();
+        let framed: Vec<&str> = TABLE
+            .iter()
+            .filter(|run| matches!(run.how, How::Frames(def) if matches!(def.gates, RunGates::Framed | RunGates::Lit)))
+            .map(|run| run.name)
+            .collect();
+        assert_eq!(framed, ["crowd-d256-near", "crowd-d256-night-near", "crowd-d256-night-near-lit"]);
+        for name in framed {
+            let part = Part::parse(name).unwrap_or_else(|_| panic!("{name} is no part of the scenarios"));
+            for kpi in ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"] {
+                assert!(plan.scenario(part).iter().any(|judged| judged == kpi), "{name} is not judged by {kpi}");
+            }
+        }
+    }
+
     #[test]
     fn only_the_exact_beams_round_has_its_own_gpu_limits() {
         let plan = checkout_plan();
@@ -623,7 +663,9 @@ mod tests {
             ))
         };
         let tick = r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99"]}"#;
-        let drawn = r#""frame-players": ["gpu.p99"], "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"]"#;
+        let drawn = r#""frame-players": ["gpu.p99"], "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"],
+            "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
+            "crowd-d256-night-near-lit": ["gpu.p99"]"#;
         let parts = |world: &str| format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], {drawn}}}"#);
         let plan = scenarios(tick, &parts(r#"["world.tick", "join"]"#)).unwrap();
         assert_eq!(plan.scenario(Part::World), ["world.tick", "join"]);

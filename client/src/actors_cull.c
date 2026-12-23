@@ -110,6 +110,36 @@ uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], c
     return seen;
 }
 
+/* Whether the picture `view_projection` draws shows the point `at`: each of its clip coordinates lies within its w. */
+static bool on_picture(const float view_projection[16], const float at[3])
+{
+    float clip[4];
+    for (int row = 0; row < 4; row++) {
+        clip[row] = view_projection[12 + row];
+        for (int column = 0; column < 3; column++) {
+            clip[row] += view_projection[column * 4 + row] * at[column];
+        }
+    }
+    return fabsf(clip[0]) <= clip[3] && fabsf(clip[1]) <= clip[3] && fabsf(clip[2]) <= clip[3];
+}
+
+void actors_cull_mark_submitted(uint32_t row_submitted[], const ActorInstance seen_instances[], MorkKindRange range)
+{
+    for (uint32_t i = range.first_row; i < range.first_row + range.rows; i++) {
+        row_submitted[seen_instances[i].row] = 1;
+    }
+}
+
+uint32_t actors_cull_left_out(const float view_projection[16], const MorkPlacement row_placements[],
+                              const uint32_t row_submitted[], uint32_t first, uint32_t rows)
+{
+    uint32_t left_out = 0;
+    for (uint32_t row = first; row < first + rows; row++) {
+        left_out += row_submitted[row] == 0 && on_picture(view_projection, row_placements[row].offset);
+    }
+    return left_out;
+}
+
 /* The arrays follow one another with no padding, so the slots' and the kinds' shares of a block add up to it. */
 static_assert(alignof(ActorSphere) == alignof(float) && alignof(MorkBounds) == alignof(float)
                   && alignof(MorkPlacement) == alignof(float) && alignof(ActorInstance) == alignof(float)
@@ -135,6 +165,7 @@ static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint
     LAY(store->boxes, slots);
     LAY(store->row_placements, slots);
     LAY(store->row_instances, slots);
+    LAY(store->row_submitted, slots);
     LAY(store->seen_placements, slots);
     LAY(store->seen_instances, slots);
     LAY(store->seen_bounds, slots);

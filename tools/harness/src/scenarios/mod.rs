@@ -391,7 +391,9 @@ pub mod tests {
                 "scenarios": {"world": ["world.tick", "world.missed_ticks", "world.steady", "join"],
                               "frame-unsynced": ["gpu.p99", "gpu-memory", "join", "first-frame"],
                               "frame-players": ["gpu.p99"],
-                              "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"]}}"#,
+                              "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"],
+                              "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
+                              "crowd-d256-night-near-lit": ["gpu.p99"]}}"#,
         )
         .unwrap()
     }

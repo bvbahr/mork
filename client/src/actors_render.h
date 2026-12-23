@@ -66,6 +66,8 @@ typedef struct ActorsRenderer {
     uint32_t row_floats;
     /* How many of the frame's visible actors have any beam proved. */
     uint32_t proven;
+    /* The rows with their feet on the picture that the last cull did not submit (actors_cull_left_out). */
+    uint32_t left_out;
     /* Each kind's rows at each level as last uploaded: what there is to draw, until the next upload. */
     MorkKindRange drawn[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
     /* Where each kind's visible actors at each level lie in the buffers, as last culled. */
@@ -124,6 +126,8 @@ typedef struct ActorsLoad {
     uint64_t submitted;
     /* The submitted actors that skip a beam's walk. */
     uint64_t proven;
+    /* The actors whose feet are on the picture and are not submitted. */
+    uint64_t left_out;
     uint64_t vertices;
     uint64_t triangles;
     uint64_t draws;

@@ -1632,29 +1632,48 @@ pub unsafe extern "C" fn mork_core_beams(core: *mut MorkCore, out: *mut MorkBeam
 }
 
 /// How many of the crowd the last pump drew at the nearest level of detail relative to `camera` a beam lights, by
-/// the box it is drawn with, stored in `out`: what a bench shows its beam fell on. Bounded synchronous work, a walk
-/// for each such actor inside a beam, which allocates nothing. `MorkResult_BadState` while no session's world is
+/// the box it is drawn with, stored in `out`: what a bench shows its beam fell on. Of those, how many the client's
+/// renderer left out of what it submitted, stored in `out_left_out`: `submitted` holds a word for each of the
+/// table's first `rows` rows, 0 for one left out, and a row past them counts as left out. Bounded synchronous work, a
+/// walk for each such actor inside a beam, which allocates nothing. `MorkResult_BadState` while no session's world is
 /// held.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `out` null or valid for a write.
-#[must_use = "an error means `out` was not written"]
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `submitted` null or valid for
+/// `rows` reads; `out` and `out_left_out` null or valid for a write.
+#[must_use = "an error means `out` and `out_left_out` were not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_near_crowd_beamed(
     core: *mut MorkCore,
     camera: *const MorkPosition,
+    submitted: *const u32,
+    rows: u32,
     out: *mut u32,
+    out_left_out: *mut u32,
 ) -> MorkResult {
-    if out.is_null() {
+    if out.is_null() || out_left_out.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle, `camera` null or valid and `out` valid for a write.
+    // SAFETY: the caller guarantees the handle, `camera` null or valid, `submitted` null or valid for `rows` reads,
+    // and `out` and `out_left_out` valid for a write.
     unsafe {
         enter(core, |api| {
             let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
                 return MorkResult::BadArgument;
             };
-            deliver(out, api.near_crowd_beamed(camera))
+            let submitted = match rows {
+                0 => &[][..],
+                _ if submitted.is_null() => return MorkResult::BadArgument,
+                _ => std::slice::from_raw_parts(submitted, rows as usize),
+            };
+            match api.near_crowd_beamed(camera, submitted) {
+                Ok((beamed, left_out)) => {
+                    out.write(beamed);
+                    out_left_out.write(left_out);
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
         })
     }
 }

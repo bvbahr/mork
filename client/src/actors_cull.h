@@ -48,6 +48,17 @@ uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], c
                              const ActorInstance row_instances[], uint32_t first, uint32_t rows,
                              MorkPlacement placements[], ActorInstance instances[], uint32_t at);
 
+/* Sets `row_submitted` to 1 for the row of each instance in `range` of `seen_instances`, a range as the draw reads
+   it, so that what the draw leaves out stays 0. */
+void actors_cull_mark_submitted(uint32_t row_submitted[], const ActorInstance seen_instances[], MorkKindRange range);
+
+/* Of the rows `first` to `first + rows`, how many stand with their feet on the picture that `view_projection` draws
+   (column-major, as GL takes it, of points relative to the eye) and have 0 in `row_submitted`. A body holds its feet,
+   so a right cull submits each of them. It reads the matrix the actors are drawn with and where their feet are, and
+   neither the planes nor the boxes the cull judges by. */
+uint32_t actors_cull_left_out(const float view_projection[16], const MorkPlacement row_placements[],
+                              const uint32_t row_submitted[], uint32_t first, uint32_t rows);
+
 /* What the renderer keeps of the actors in the client's own memory: each kind's spheres, and for each slot of the
    session's table the arrays the upload and the cull fill. One block, whose layout is the one statement of its size:
    what a plan of a session counts (actors_store_slot_bytes, actors_store_kinds_bytes) and what actors_store_make
@@ -66,6 +77,8 @@ typedef struct ActorsStore {
     MorkBounds *boxes;
     MorkPlacement *row_placements;
     ActorInstance *row_instances;
+    /* For each row, whether the last cull submitted it. */
+    uint32_t *row_submitted;
     /* The frame's visible actors, as they are written to the buffers. */
     MorkPlacement *seen_placements;
     ActorInstance *seen_instances;

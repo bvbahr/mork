@@ -68,24 +68,43 @@ pub fn builds_asked(report: &ClientReport, out: &mut dyn Write) -> Result<(), St
     writeln!(out, "builds: {asked} asked of the server").map_err(|error| error.to_string())
 }
 
+/// That in no frame of its measured window the client left an actor on the picture out of what it submitted: the
+/// gates that count the actors before the renderer culls would pass a cheaper frame for it.
+fn none_left_out(report: &ClientReport, prefix: &str, whose: &str) -> Result<(), String> {
+    let (_, most, _) =
+        spread(report, prefix)?.ok_or_else(|| format!("the client reported no `{}` line", prefix.trim_end()))?;
+    if most > 0 {
+        return Err(format!("the client submitted {most} {whose} too few in a frame: they stand on the picture"));
+    }
+    Ok(())
+}
+
+/// The fewest and the most actors the client drew in a frame, from its count over the whole measured window: a count
+/// over part of it could pass over the frames that fall short.
+fn window_drawn(report: &ClientReport) -> Result<(u64, u64), String> {
+    let Some(WindowReport::Opened(window)) = &report.window else {
+        return Err("the client reported no measured window".to_owned());
+    };
+    let (fewest, most, over) =
+        spread(report, "actors: window drawn ")?.ok_or("the client reported no `actors: window drawn` line")?;
+    let ["over", frames, "frames"] = over[..] else { return Err(unreadable(&over.join(" "))) };
+    let frames: u64 = frames.parse().map_err(|_| unreadable(frames))?;
+    if frames != window.frames {
+        return Err(format!(
+            "the client counted its actors over {frames} frames of a measured window of {}",
+            window.frames
+        ));
+    }
+    Ok((fewest, most))
+}
+
 /// What a run of a server's crowd must show: that the client drew all `expected` actors the server told in every frame
 /// of its measured window (the fewest and the most both, `actors: window drawn <fewest> to <most> over <n> frames`) and
 /// in its last upload (`actors: <n> drawn, ...`), where a told actor missed or one too many for part of the window
-/// would pass a frame budget unseen.
+/// would pass a frame budget unseen; and that in none it left an actor on the picture out of what it submitted. How
+/// many of a told crowd the picture holds, no framing says.
 pub fn drawn(report: &ClientReport, expected: u64) -> Result<(), String> {
-    let unreadable = |line: &str| format!("the client's actors line is unreadable: {line}");
-    let line = report
-        .actors
-        .iter()
-        .find(|line| line.starts_with("actors: window drawn "))
-        .ok_or("the client reported no `actors: window drawn` line")?;
-    let (fewest, most) = line
-        .strip_prefix("actors: window drawn ")
-        .and_then(|rest| rest.split_once(" to "))
-        .and_then(|(fewest, rest)| {
-            Some((fewest.parse::<u64>().ok()?, rest.split_once(" over ")?.0.parse::<u64>().ok()?))
-        })
-        .ok_or_else(|| unreadable(line))?;
+    let (fewest, most) = window_drawn(report)?;
     if fewest != expected || most != expected {
         return Err(format!(
             "the client drew {fewest} to {most} actors over its measured window, not the {expected} the server told"
@@ -101,11 +120,10 @@ pub fn drawn(report: &ClientReport, expected: u64) -> Result<(), String> {
         .and_then(|rest| rest.split_once(" drawn, "))
         .and_then(|(count, _)| count.parse::<u64>().ok())
         .ok_or_else(|| unreadable(line))?;
-    if last == expected {
-        Ok(())
-    } else {
-        Err(format!("the client drew {last} actors in its last upload, not the {expected} the server told"))
+    if last != expected {
+        return Err(format!("the client drew {last} actors in its last upload, not the {expected} the server told"));
     }
+    none_left_out(report, "actors: window left out ", "actors")
 }
 
 /// What `world.crowd_bands` frames a run's crowd to, read off its content: how many of the crowd are drawn at each
@@ -119,6 +137,8 @@ pub struct Framing {
     every: u64,
     /// The players' dolls the run stands beside the crowd.
     dolls: u64,
+    /// The crowd's actors that the run's picture holds in every frame: each farther band's share in front of the eye.
+    in_view: u64,
 }
 
 impl Framing {
@@ -155,7 +175,8 @@ impl Framing {
                 distances.len() + 1
             ));
         }
-        let mut framing = Self { levels: vec![0; starts.len() + 1], near: 0, far: 0, every, dolls };
+        let front = number(&world["crowd_bands"]["front_percent"], "world.crowd_bands.front_percent")?;
+        let mut framing = Self { levels: vec![0; starts.len() + 1], near: 0, far: 0, every, dolls, in_view: 0 };
         let (mut shares, mut before) = (0, 0);
         for (from, share) in std::iter::once(0).chain(distances).zip(percent) {
             shares += number(share, "world.crowd_bands.percent[]")?;
@@ -163,6 +184,11 @@ impl Framing {
             let count = upto - before;
             before = upto;
             framing.levels[starts.iter().filter(|&&start| start <= from).count()] += count;
+            // The nearest band starts at the eye, where a walker's circle can carry it out of view; the core
+            // stands the share in front of each farther one far enough off that none leaves it.
+            if from > 0 {
+                framing.in_view += count * front / 100;
+            }
             if every > 1 && from >= far_from {
                 framing.far += count;
             } else {
@@ -196,7 +222,8 @@ fn spread<'a>(report: &'a ClientReport, prefix: &str) -> Result<Option<Spread<'a
 const LIT_PART: u64 = 4;
 
 /// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
-/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box.
+/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
+/// that of those lit it submitted every one on the picture.
 pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     let (fewest, most, _) =
         spread(report, "actors: window beamed ")?.ok_or("the client reported no `actors: window beamed` line")?;
@@ -208,27 +235,19 @@ pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
              band's {near}"
         ));
     }
-    Ok(())
+    none_left_out(report, "actors: window beamed-left-out ", "lit actors")
 }
 
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
 /// and that in each it drew the framed crowd and the run's dolls, the framing's count at each level, and posed the
 /// framing's share afresh, the near every frame and the far once in `every`. The dolls stand where the server has
 /// them and so may add to any level and to those posed.
+///
+/// Those counts are taken before the renderer culls. Of what it submits, the client must have left none on the
+/// picture out, and must have submitted at least the framing's share in front of the eye past the nearest band, so
+/// that a camera that shows no horde does not pass. The crowd behind the eye is rightly culled.
 pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
-    let Some(WindowReport::Opened(window)) = &report.window else {
-        return Err("the client reported no measured window".to_owned());
-    };
-    let (fewest, most, over) =
-        spread(report, "actors: window drawn ")?.ok_or("the client reported no `actors: window drawn` line")?;
-    let ["over", frames, "frames"] = over[..] else { return Err(unreadable(&over.join(" "))) };
-    let frames: u64 = frames.parse().map_err(|_| unreadable(frames))?;
-    if frames != window.frames {
-        return Err(format!(
-            "the client counted its actors over {frames} frames of a measured window of {}",
-            window.frames
-        ));
-    }
+    let (fewest, most) = window_drawn(report)?;
     let Framing { near, far, every, dolls, .. } = *framing;
     let whole = near + far + dolls;
     if fewest != whole || most != whole {
@@ -256,6 +275,16 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
         return Err(format!(
             "the client posed {fewest} to {most} actors a frame, not within {least} to {at_most}: the framing stands \
              {near} posed every frame and {far} once in {every}"
+        ));
+    }
+    none_left_out(report, "actors: window left out ", "actors")?;
+    let (fewest, most, _) =
+        spread(report, "actors: window submitted ")?.ok_or("the client reported no `actors: window submitted` line")?;
+    let in_view = framing.in_view;
+    if fewest < in_view {
+        return Err(format!(
+            "the client submitted {fewest} to {most} actors a frame, fewer than the {in_view} the framing stands in \
+             front of the eye past the nearest band"
         ));
     }
     Ok(())
@@ -339,12 +368,22 @@ mod tests {
     fn the_drawn_gate_wants_every_told_actor_drawn_in_every_frame_of_the_window_and_the_last_upload() {
         let report = |lines: &[&str]| ClientReport {
             actors: lines.iter().map(|&line| line.to_owned()).collect(),
+            window: Some(WindowReport::Opened(Window { frames: 3316, ..Window::default() })),
             ..ClientReport::default()
         };
         let last = "actors: 128 drawn, 306588 vertices, 114240 triangles, 2 draws, 6400 bones";
         let few = "actors: 127 drawn, 0 vertices, 0 triangles, 0 draws, 0 bones";
-        let all = report(&[last, "actors: kind 2 drawn 126", "actors: window drawn 128 to 128 over 3316 frames"]);
+        let window = "actors: window drawn 128 to 128 over 3316 frames";
+        let all = report(&[last, "actors: kind 2 drawn 126", window, "actors: window left out 0 to 0"]);
         assert_eq!(drawn(&all, 128), Ok(()));
+        assert_eq!(
+            drawn(&report(&[last, window, "actors: window left out 0 to 1"]), 128),
+            Err("the client submitted 1 actors too few in a frame: they stand on the picture".to_owned())
+        );
+        assert_eq!(
+            drawn(&report(&[last, window]), 128),
+            Err("the client reported no `actors: window left out` line".to_owned())
+        );
         assert_eq!(
             drawn(&all, 129),
             Err("the client drew 128 to 128 actors over its measured window, not the 129 the server told".to_owned())
@@ -359,14 +398,19 @@ mod tests {
             Err("the client drew 128 to 129 actors over its measured window, not the 128 the server told".to_owned())
         );
         assert_eq!(
-            drawn(&report(&[few, "actors: window drawn 128 to 128 over 9 frames"]), 128),
+            drawn(&report(&[few, window]), 128),
             Err("the client drew 127 actors in its last upload, not the 128 the server told".to_owned())
         );
         assert_eq!(drawn(&report(&[last]), 128), Err("the client reported no `actors: window drawn` line".to_owned()));
+        let short = "actors: window drawn 128 to 128 over 3315 frames";
         assert_eq!(
-            drawn(&report(&["actors: window drawn 128 to 128 over 9 frames"]), 128),
-            Err("the client reported no `actors: <n> drawn` line".to_owned())
+            drawn(&report(&[last, short, "actors: window left out 0 to 0"]), 128),
+            Err("the client counted its actors over 3315 frames of a measured window of 3316".to_owned()),
+            "a count one frame short"
         );
+        let unwindowed = ClientReport { window: None, ..all };
+        assert_eq!(drawn(&unwindowed, 128), Err("the client reported no measured window".to_owned()));
+        assert_eq!(drawn(&report(&[window]), 128), Err("the client reported no `actors: <n> drawn` line".to_owned()));
         assert_eq!(
             drawn(&report(&["actors: window drawn many to 128 over 9 frames"]), 128),
             Err("the client's actors line is unreadable: actors: window drawn many to 128 over 9 frames".to_owned())
@@ -380,19 +424,22 @@ mod tests {
                 "actors": actors,
                 "actor_lod": [{ "from_m": 20 }, { "from_m": 35 }],
                 "actor_pose": { "far_from_m": 35, "every": 2 },
-                "crowd_bands": { "percent": [50, 30, 20] },
+                "crowd_bands": { "percent": [50, 30, 20], "front_percent": 80 },
             }})
         };
         // By day the crowd holds a doll and the run stands one; by night the run stands two.
         let framing = Framing::read(&client(255), 1).expect("framed");
-        assert_eq!(framing, Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 1 });
+        // In view past the nearest band: four fifths of 77 and of 51.
+        let expected = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 1, in_view: 101 };
+        assert_eq!(framing, expected);
         let report = |counted: u64, drawn: u64, levels: [(u64, u64); 3], posed: (u64, u64)| {
             let mut actors = vec![format!("actors: window drawn {drawn} to {drawn} over {counted} frames")];
             for (level, (fewest, most)) in levels.into_iter().enumerate().filter(|(_, (_, most))| *most > 0) {
                 actors.push(format!("actors: window level {level} drawn {fewest} to {most}"));
             }
-            // The view leaves out those it cannot see, which the gate does not ask after.
+            // The view leaves out those behind the eye, rightly.
             actors.push("actors: window submitted 200 to 202".to_owned());
+            actors.push("actors: window left out 0 to 0".to_owned());
             actors.push(format!("actors: window posed {} to {}", posed.0, posed.1));
             let window = WindowReport::Opened(Window { frames: 1200, ..Window::default() });
             ClientReport { actors, window: Some(window), ..ClientReport::default() }
@@ -436,6 +483,36 @@ mod tests {
             );
         }
         assert!(framed(&ClientReport::default(), &framing).unwrap_err().contains("no measured window"));
+        // What the renderer submits: the picture's own count, and the floor of the framing.
+        let cut = |line: &str, to: &str| {
+            let mut report = report(1200, 256, near, (229, 231));
+            let at = report.actors.iter().position(|held| held.starts_with(line)).expect("the line");
+            if to.is_empty() {
+                report.actors.remove(at);
+            } else {
+                to.clone_into(&mut report.actors[at]);
+            }
+            framed(&report, &framing)
+        };
+        let submitted = "actors: window submitted ";
+        assert_eq!(cut(submitted, "actors: window submitted 101 to 202"), Ok(()), "exactly the floor");
+        assert_eq!(
+            cut(submitted, "actors: window submitted 100 to 202"),
+            Err("the client submitted 100 to 202 actors a frame, fewer than the 101 the framing stands in front of \
+                 the eye past the nearest band"
+                .to_owned()),
+            "one frame one short of the floor"
+        );
+        assert_eq!(
+            cut("actors: window left out ", "actors: window left out 0 to 1"),
+            Err("the client submitted 1 actors too few in a frame: they stand on the picture".to_owned()),
+            "one short of the picture, over the floor"
+        );
+        assert_eq!(cut(submitted, ""), Err("the client reported no `actors: window submitted` line".to_owned()));
+        assert_eq!(
+            cut("actors: window left out ", ""),
+            Err("the client reported no `actors: window left out` line".to_owned())
+        );
         let grid = serde_json::json!({ "world": { "actors": 255, "crowd_bands": { "percent": [] } } });
         assert_eq!(
             Framing::read(&grid, 1),
@@ -445,9 +522,30 @@ mod tests {
 
     #[test]
     fn the_lit_gate_wants_a_quarter_of_the_nearest_band_beamed_in_every_frame() {
-        let framing = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 2 };
-        let report = |line: &str| ClientReport { actors: vec![line.to_owned()], ..ClientReport::default() };
+        let framing = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 2, in_view: 100 };
+        let lines = |lines: &[&str]| ClientReport {
+            actors: lines.iter().map(|&line| line.to_owned()).collect(),
+            ..ClientReport::default()
+        };
+        let report = |beamed: &str| lines(&[beamed, "actors: window beamed-left-out 0 to 0"]);
         assert_eq!(lit(&report("actors: window beamed 32 to 60"), &framing), Ok(()));
+        // Only the lit count short: the others are as a right run has them.
+        assert_eq!(
+            lit(
+                &lines(&[
+                    "actors: window submitted 200 to 202",
+                    "actors: window left out 0 to 0",
+                    "actors: window beamed 32 to 60",
+                    "actors: window beamed-left-out 0 to 1",
+                ]),
+                &framing
+            ),
+            Err("the client submitted 1 lit actors too few in a frame: they stand on the picture".to_owned())
+        );
+        assert_eq!(
+            lit(&lines(&["actors: window beamed 32 to 60"]), &framing),
+            Err("the client reported no `actors: window beamed-left-out` line".to_owned())
+        );
         assert_eq!(
             lit(&report("actors: window beamed 0 to 60"), &framing),
             Err("a beam lit 0 to 60 of the crowd drawn nearest in a frame, not at least 32 of the nearest band's 127"

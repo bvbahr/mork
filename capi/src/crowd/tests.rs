@@ -5,7 +5,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use super::*;
-use crate::actors::Actors;
+use crate::actors::{Actors, near_lit};
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::{ActorInput, FigureInput};
 use mork_core::actors::manifest::Manifest;
@@ -491,5 +491,30 @@ fn a_framed_crowd_is_drawn_and_posed_in_its_bands_shares() {
                 assert!(strayed <= radius.abs() + step + 1e-2, "pump {pump}: {strayed} m off a circle of {radius} m");
             }
         }
+    });
+}
+
+#[test]
+fn a_lit_actor_the_renderer_left_out_is_counted_apart() {
+    const COUNT: u32 = 16;
+    let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client content");
+    let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
+    with_drawn_table(COUNT, 1, &lods, Some(pose), |rigs, table, crowd, mob| {
+        crowd.stand(table, rigs, COUNT, Some(mob), &CORNER, None).expect("room");
+        crowd.script(table, 0.1).expect("a script");
+        table.pump(rigs, 0.1, CORNER, None).expect("a pump");
+        let near: Vec<usize> = {
+            let range = table.ranges()[mob as usize * rigs.levels()];
+            (range.first_row..range.first_row + range.rows).map(|row| row as usize).collect()
+        };
+        assert!(near.len() > 1, "the crowd stands about the eye: {near:?}");
+        let count = u32::try_from(near.len()).expect("a few");
+        let lit = |_: &MorkPosition| true;
+        let mut submitted = vec![1; COUNT as usize];
+        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted), (count, 0));
+        assert_eq!(near_lit(table, crowd, &CORNER, |_| false, &submitted), (0, 0));
+        submitted[near[1]] = 0;
+        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted), (count, 1), "one short");
+        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted[..near[0]]).1, count, "rows past the end");
     });
 }

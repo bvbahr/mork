@@ -1773,10 +1773,11 @@ impl CoreApi {
         Ok(MorkBeams::of(replica))
     }
 
-    /// How many of the crowd drawn nearest a published beam lights (`Actors::near_crowd_lit`).
-    pub fn near_crowd_beamed(&self, camera: &MorkPosition) -> Result<u32, MorkResult> {
+    /// How many of the crowd drawn nearest a published beam lights, and how many of those `submitted` has not
+    /// (`Actors::near_crowd_lit`).
+    pub fn near_crowd_beamed(&self, camera: &MorkPosition, submitted: &[u32]) -> Result<(u32, u32), MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
-        Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at)))
+        Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at), submitted))
     }
 
     /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no

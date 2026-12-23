@@ -4,7 +4,9 @@
 # lossy link (world.sh's `scenario::world`), then, for all, the drawn parts, a whole visit's frames
 # without the wait on the refresh (`harness run frame-unsynced`), the frames of the eight players the server is
 # sized for, all eight in view, then from the eyes of one of them with only its own body in view
-# (`harness run frame-players` and `frame-eyes`), and the UI's screen (`harness run ui-screen`). The unsynced
+# (`harness run frame-players` and `frame-eyes`), the UI's screen (`harness run ui-screen`), and the horde of
+# 256 near the player by day, by night and by night in the player's beam (`harness run crowd-d256-near`,
+# `crowd-d256-night-near` and `crowd-d256-night-near-lit`, each gated on what it drew). The unsynced
 # frame part, which judges the first frame on the client's own span, the GPU's wake left out
 # (D-CBCY4M2MH23FPM7A). It follows the world, which draws nothing, so its client meets the GPU cold,
 # as a player does, and the whole span from launch and sokol's span, which it reports beside the
@@ -22,7 +24,7 @@ shopt -s inherit_errexit
 . "$here/scripts/budget.sh"
 
 case "${1:-}" in
-    all) run=scenarios parts="world frame-unsynced frame-players frame-eyes ui-screen" ;;
+    all) run=scenarios parts="world frame-unsynced frame-players frame-eyes ui-screen crowd-d256-near crowd-d256-night-near crowd-d256-night-near-lit" ;;
     world) run=scenario-world parts=world ;;
     *) echo "usage: scenarios.sh <all|world>" >&2; exit 2 ;;
 esac
@@ -34,7 +36,7 @@ for part in $parts; do
     status=0
     case $part in
         world) "$here/scripts/world.sh" --ignored --exact scenario::world || status=$? ;;
-        frame-unsynced | frame-players | frame-eyes | ui-screen) harness run "$part" || status=$? ;;
+        frame-unsynced | frame-players | frame-eyes | ui-screen | crowd-*) harness run "$part" || status=$? ;;
     esac
     echo "scenarios: $part took $(($(date +%s) - began)) s, exit $status"
     [ "$status" -eq 0 ] || exit "$status"

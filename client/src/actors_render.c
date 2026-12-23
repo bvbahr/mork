@@ -580,6 +580,23 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
             at += seen;
         }
     }
+    memset(renderer->store.row_submitted, 0, (size_t)renderer->capacity * sizeof *renderer->store.row_submitted);
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            actors_cull_mark_submitted(renderer->store.row_submitted, renderer->store.seen_instances,
+                                       renderer->submitted[kind][level]);
+        }
+    }
+    float view_projection[16];
+    camera_view_projection(camera, aspect, view_projection);
+    renderer->left_out = 0;
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            const MorkKindRange *range = &renderer->drawn[kind][level];
+            renderer->left_out += actors_cull_left_out(view_projection, renderer->store.row_placements,
+                                                       renderer->store.row_submitted, range->first_row, range->rows);
+        }
+    }
     renderer->proven = 0;
     if (at == 0) {
         return true;
@@ -649,7 +666,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
 
 ActorsLoad actors_render_load(const ActorsRenderer *renderer)
 {
-    ActorsLoad load = { .proven = renderer->proven };
+    ActorsLoad load = { .proven = renderer->proven, .left_out = renderer->left_out };
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
             uint64_t rows = renderer->drawn[kind][level].rows;

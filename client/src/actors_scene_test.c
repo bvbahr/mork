@@ -449,11 +449,15 @@ MorkResult mork_core_crowd_stand_counts(struct MorkCore *handle, const uint32_t 
     return MorkResult_Ok;
 }
 
-MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPosition *camera, uint32_t *out)
+MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPosition *camera, const uint32_t *submitted,
+                                       uint32_t rows, uint32_t *out, uint32_t *out_left_out)
 {
     (void)handle;
     (void)camera;
+    (void)submitted;
+    (void)rows;
     *out = 0;
+    *out_left_out = 0;
     return MorkResult_Ok;
 }
 
