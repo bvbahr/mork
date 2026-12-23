@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-QK36SQWLGL4C4XC2
 owner:
   - BR
@@ -36,7 +36,7 @@ Two tests stop short of it. `a_marked_edge_beside_an_absent_neighbour_stays_down
 
 
 ## Next
-Wait for its turn to merge: main in, CI, the merge.
+Dropped, not merged: the slopes it tests are switched off and come out with slice/faceted-ground (D-BBQJOQ6UQIO44Q34). The branch task/absent-edge-quads (4f4321f9) stays until the owner says otherwise.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,5 +49,5 @@ Wait for its turn to merge: main in, CI, the merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: a corner beside a chunk no job holds never rises, so what closes a mesh at that border is mostly the ground's side faces
-- [ ] backlog: the coarse levels are not judged beside an absent chunk
+- [x] learning: a corner beside a chunk no job holds never rises, so what closes a mesh at that border is mostly the ground's side faces (dropped: it goes with the slopes)
+- [x] backlog: the coarse levels are not judged beside an absent chunk (dropped: it goes with the slopes)
