@@ -47,6 +47,7 @@ Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's m
 - The first counted run (1ea2b031) was void before its start: the measuring host's governor is powersave (intel_pstate, all 8 CPUs), as the change is meant to say. Only root can set it there.
 - Three counted runs of 91db3d58 on deb15, governor performance, 2026-12-23: 137 s, 135 s, 134 s (others at most 0.3 % in the first two; logs /scratch/agent2/mork/suite-measure/run1..3.log, and each exited 0). The limit is asked on the sheet drive-calls/2026-12-23-suite-limit.
 - Step 2 is built on task/governor-everywhere (1fab78c8): the reference machine's runs count on performance alone too, on the wait, at the start and on the exit, and a scenarios run confirms another only on the same setup. check, analysis and the suite pass (2167). Its review left 1 medium and 1 low on confirmations; both fixed and verified closed. rob1 was on powersave when last read, so its measured runs are void from the merge until it is set.
+- One more counted run on performance: main at 423e2718, deb15, others 0.0 %, 136 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
