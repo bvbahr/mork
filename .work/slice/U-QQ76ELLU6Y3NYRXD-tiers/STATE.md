@@ -156,6 +156,10 @@ Relief is much of the long spells and little of the rest: the first cold heading
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
+- [ ] learning: a cache of read voxels narrower than the widest box counts voxels twice, and can refuse a fall that is within the allowance (step 8a)
+- [ ] backlog: a mob on a ladder that is dug out, or one that flies, never comes down with nobody near (step 8a)
+- [ ] backlog: a large crowd falls in slow motion, some 41 served a tick and 12 times slower at 512 (step 8a)
+- [ ] decision: what bears a climber and a flier when the full tier takes a mob back (step 8b)
 - [ ] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
