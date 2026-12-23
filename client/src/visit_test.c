@@ -1,7 +1,9 @@
 /* A visit over a core that only records what it is told (unit_test.h). A rejoin whose disconnect the core's full
    queue refuses is asked again, and one that ends short of its new session, by its time running out, a decline or
-   a session that cannot be begun, holds no session, seat or block and can be tried again. A visit for play loads
-   for as long as chunks arrive and gives up once none does; a scripted one's wait is bounded whatever arrives. */
+   a session that cannot be begun, holds no session, seat or block and can be tried again. A visit that meets a
+   replacement, whenever it does, is told as replaced and cannot be tried again; one the server closes on while it
+   joins fails at once. A visit for play loads for as long as chunks arrive and gives up once none does; a scripted
+   one's wait is bounded whatever arrives. */
 
 #include <stdio.h>
 #include <string.h>
@@ -9,6 +11,7 @@
 #include "platform.h"
 #include "report.h"
 #include "test_check.h"
+#include "ui_view_model.h"
 #include "unit_test.h"
 #include "visit.h"
 
@@ -335,6 +338,113 @@ static void session_begun(void)
     visit_release(&visit);
 }
 
+/* A first join at the server's answer, its plan made and no session yet. */
+static void joining(Visit *visit)
+{
+    listening(visit);
+    visit->joined = false;
+    visit_release(visit);
+    core.view.session = MorkSessionState_Absent;
+    visit->stage = VISIT_JOIN;
+    visit->plan = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 } };
+}
+
+/* The screen a done visit is shown, and its offer to try again, which the client asks before it retries. */
+static void check_replaced(const Visit *visit, const char *when)
+{
+    bool retry = visit_can_retry(visit);
+    UiStage shown = visit->stage == VISIT_DONE ? ui_stage_of_ended_visit(visit, retry, false) : UI_STAGE_CONNECTING;
+    check(shown == UI_STAGE_REPLACED, "replaced %s is shown as %s", when, UI_STAGE_NAMES[shown]);
+    check(!retry, "replaced %s offers a retry", when);
+}
+
+/* The core can apply the welcome and the replacement before one step, so the first view after the welcome may
+   already say replaced; it is told so even when the same long frame ran the limit out. */
+static void replaced_at_the_join(void)
+{
+    for (int out_of_time = 0; out_of_time <= 1; out_of_time++) {
+        Visit visit;
+        joining(&visit);
+        core.view.state = MorkConnState_Replaced;
+        if (out_of_time != 0) {
+            visit.deadline_ms = 0;
+        }
+        visit_step(&visit);
+        check_replaced(&visit, out_of_time != 0 ? "at a join out of time" : "at the join");
+        visit_release(&visit);
+    }
+}
+
+static void replaced_at_a_rejoin(void)
+{
+    Visit visit;
+    rejoin_to_join(&visit);
+    core.view.state = MorkConnState_Replaced;
+    visit_step(&visit);
+    check_replaced(&visit, "while a rejoin joins");
+    visit_release(&visit);
+
+    listening(&visit);
+    visit_rejoin(&visit);
+    core.view.session = MorkSessionState_Absent;
+    core.view.state = MorkConnState_Replaced;
+    visit_step(&visit);
+    check_replaced(&visit, "while a rejoin leaves");
+    visit_release(&visit);
+}
+
+static void replaced_after_the_session_opens(void)
+{
+    Visit visit;
+    joining(&visit);
+    core.view.state = MorkConnState_Connected;
+    visit_step(&visit);
+    check(visit.stage == VISIT_LISTEN, "the visit joins");
+    core.view.state = MorkConnState_Replaced;
+    visit_step(&visit);
+    check_replaced(&visit, "a step after the session opens");
+    visit_release(&visit);
+}
+
+/* A join that timed out may be welcomed and replaced afterwards: its retry is told so and takes nothing back. */
+static void replaced_after_a_join_timed_out(void)
+{
+    Visit visit;
+    joining(&visit);
+    core.view.state = MorkConnState_Connecting;
+    visit.deadline_ms = 0;
+    visit_step(&visit);
+    if (!check(visit_can_retry(&visit), "a join out of time can be tried again")) {
+        return;
+    }
+    core.view.state = MorkConnState_Replaced;
+    visit_retry(&visit);
+    visit_step(&visit);
+    check(core.view.state == MorkConnState_Replaced, "a retry connects again over a replacement");
+    check_replaced(&visit, "before a retry");
+    visit_release(&visit);
+}
+
+static void closed_while_joining(void)
+{
+    Visit visit;
+    joining(&visit);
+    core.view.state = MorkConnState_Closed;
+    visit_step(&visit);
+    check(visit.stage == VISIT_DONE && !visit.ok && visit_can_retry(&visit)
+              && ui_stage_of_ended_visit(&visit, true, false) == UI_STAGE_FAILED,
+          "a join the server closes on fails at once and can be tried again");
+    visit_release(&visit);
+
+    /* A close is what a leave waits for. */
+    listening(&visit);
+    visit.stage = VISIT_LEAVE;
+    left();
+    visit_step(&visit);
+    check(visit.stage == VISIT_DONE && visit.ok, "a leave ends as the server closes");
+    visit_release(&visit);
+}
+
 /* The wait of a joined visit for its view: the limit and the time of its one tick at the rate the test's server
    says. */
 static constexpr uint32_t TICK_HZ = 20;
@@ -351,14 +461,9 @@ static void go_by(Visit *visit, uint64_t ms)
 /* A visit that has just joined, after most of the limit went on the join, its session open and no chunk held. */
 static void loading(Visit *visit, bool for_play)
 {
-    listening(visit);
+    joining(visit);
     visit->for_play = for_play;
-    visit->joined = false;
-    visit_release(visit);
-    core.view.session = MorkSessionState_Absent;
     core.view.server_tick_hz = TICK_HZ;
-    visit->stage = VISIT_JOIN;
-    visit->plan = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 } };
     go_by(visit, WHOLE_WAIT_MS * 2 / 3);
     visit_step(visit);
     check(visit->stage == VISIT_LISTEN && visit->ok, "the visit joins");
@@ -507,6 +612,11 @@ void visit_checks(void)
     declined();
     session_not_begun();
     session_begun();
+    replaced_at_the_join();
+    replaced_at_a_rejoin();
+    replaced_after_the_session_opens();
+    replaced_after_a_join_timed_out();
+    closed_while_joining();
     play_loads_while_chunks_arrive();
     play_gives_up_on_a_silent_server();
     a_rejoin_counts_its_own_chunks();

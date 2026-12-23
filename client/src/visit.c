@@ -87,7 +87,9 @@ bool visit_done(const Visit *visit)
 bool visit_can_retry(const Visit *visit)
 {
     /* A rejoin that failed may still wait for the core to give its old block back. */
-    return visit_done(visit) && !visit->ok && !visit->joined && visit->session_block == nullptr;
+    /* A replaced player can only quit (owner): joining again would take the character back. */
+    return visit_done(visit) && !visit->ok && !visit->joined && visit->session_block == nullptr
+        && visit->cause != VISIT_CAUSE_REPLACED;
 }
 
 /* Begins the visit again as begin does, but from where it looks, as a player who was in the world is placed
@@ -488,15 +490,6 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "the connection failed");
         return;
     }
-    if (view->state == MorkConnState_Closed) {
-        fail(visit, "the server ended the session early");
-        return;
-    }
-    if (view->state == MorkConnState_Replaced) {
-        visit->cause = VISIT_CAUSE_REPLACED;
-        fail(visit, "the player joined this server again from another client, which plays on");
-        return;
-    }
     if (view->world.wants_refused > 0) {
         fail(visit, "the server refused a chunk");
         return;
@@ -580,6 +573,29 @@ static void rejoin_step(Visit *visit, const MorkView *view)
     }
 }
 
+/* Fails the visit, and returns true, when the server has ended the connection in a way this stage does not wait
+   for. The core may apply the welcome and the end before one step, so no stage can count on having seen the one
+   before: a replacement is told as its cause wherever a visit under way meets it, and a close ends a join or a
+   listen, as it is what a leave waits for. */
+static bool ended_by_server(Visit *visit, const MorkView *view)
+{
+    if (visit->stage == VISIT_DONE) {
+        return false;
+    }
+    if (view->state == MorkConnState_Replaced) {
+        visit->cause = VISIT_CAUSE_REPLACED;
+        fail(visit, visit->stage == VISIT_LEAVE
+                        ? "the player joined this server again from another client while this one left"
+                        : "the player joined this server again from another client, which plays on");
+        return true;
+    }
+    if (view->state == MorkConnState_Closed && (visit->stage == VISIT_JOIN || visit->stage == VISIT_LISTEN)) {
+        fail(visit, "the server ended the session early");
+        return true;
+    }
+    return false;
+}
+
 static void step(Visit *visit)
 {
     const MorkView *view = mork_core_view(visit->core);
@@ -600,6 +616,10 @@ static void step(Visit *visit)
             restart_limit_and_ticks(visit, view);
         }
         visit->chunks_taken_in = view->world.chunks_taken_in;
+    }
+    /* Before the limit, as a long frame may bring the end and run it out at once. */
+    if (ended_by_server(visit, view)) {
+        return;
     }
     /* The time limit is for the waits on the server and on the player's files: the player answers
        in their own time, and a visit that has heard its ticks waits on nothing while it stays. */
@@ -685,16 +705,13 @@ static void step(Visit *visit)
         listen_step(visit, view);
         break;
     case VISIT_LEAVE:
-        if (visit->rejoining && view->state != MorkConnState_Replaced) {
+        if (visit->rejoining) {
             rejoin_step(visit, view);
         } else if (view->state == MorkConnState_Closed && view->session == MorkSessionState_Absent) {
             visit_release(visit);
             finish(visit, view);
         } else if (view->state == MorkConnState_Failed) {
             fail(visit, "the connection failed while leaving");
-        } else if (view->state == MorkConnState_Replaced) {
-            visit->cause = VISIT_CAUSE_REPLACED;
-            fail(visit, "the player joined this server again from another client while this one left");
         }
         break;
     case VISIT_FORGET:

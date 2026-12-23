@@ -231,9 +231,10 @@ built="$built, $(other_digest_client_binary "$variant")"
 for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
 
 # The renderer and its test name sokol's types, whose calls the test stands in for.
-for name in $unit_tested_sources $unit_sources; do compile "$here/client/src/$name.c" "$name" -isystem "$sokol"; done
+# visit_test reads the screen an ended visit is shown; ui_view_model is also ui_sources', which the window links.
+for name in $unit_tested_sources $unit_sources ui_view_model; do compile "$here/client/src/$name.c" "$name" -isystem "$sokol"; done
 # shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) $ldflags
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources ui_view_model) $ldflags
 built="$built, $dir/unit-test$exe_suffix"
 
 # shellcheck disable=SC2086
