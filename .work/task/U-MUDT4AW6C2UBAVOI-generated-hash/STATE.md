@@ -13,27 +13,21 @@ success_criteria:
 # task/generated-hash
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A client never takes ground it made itself for the server's when the two differ.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the job that generates a chunk nobody has edited, and the hash it is held against (`core/src/replica.rs#generate`, `core/src/workers.rs#build_chunk`).
+Out: the sections of edits, which carry the folded check only, and the wire.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- Found by overarching review 82 (shelf review-overarching-2026-12-23e.md, finding 1). The answer for an untouched chunk carries the whole 64-bit hash. Since edit-burst (43e67f58) the replica folds it to 32 bits before the job compares it.
+- It holds up D-276Z5EFVMZJ73CIW, worldgen bit-exact across platforms, a cornerstone.
+- It merges as a review fix, 82:1, and is not counted.
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+A coder on task/generated-hash (shelf briefs/generated-hash-coder.md), then a review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
