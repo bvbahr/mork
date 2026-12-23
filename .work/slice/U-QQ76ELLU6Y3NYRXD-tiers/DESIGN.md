@@ -167,7 +167,7 @@ Designed in step 8 from a prototype (proto/tiers-reduced, never merged). Its two
 
 **One owner a tick.** Full on the ground goes to reduced as soon as its box is no longer wanted and held, with no way. Full in the air goes to falling, with its velocity. Falling goes to reduced only by landing, also when its box is ready again. Reduced goes to full on its turn, if its box is wanted and held and its body overlaps nothing and rests on something; what is left of its way is dropped. One that fails takes the turn and is asked again at the next.
 
-**A mob with a target** goes straight at the place it last knew and stands where that is stopped. Its unseen ticks count and its target is looked up each tick, so it never walks on after a player who has left. While its ground is not yet held it perceives nothing, as today (D-7ZSMOGYIDFXYGOEJ). Which mobs go over an edge, and what becomes of one with a block in its body, are the owner's (over-edges and block-in-body on the sheet).
+**A mob with a target** goes straight at the place it last knew and stands where that is stopped. Its unseen ticks count and its target is looked up each tick, so it never walks on after a player who has left. While its ground is not yet held it perceives nothing, as today (D-7ZSMOGYIDFXYGOEJ). No edge stops a mob, hunting or wandering, and one with a block in its body is stuck until dug out (the owner, 2026-12-23, far-zombies). So a way that comes to a drop deeper than a step height leads the mob off the edge, and it falls by the rule above; the way ends there and a new one is cleared where it lands.
 
 **The price is open.** On gpc21, 504 mobs with falls, turns, checks and edits at once took 6.9 of the reference machine's 7 spins to 1 ms at p99 in the worst ground, on the fourth run, and not every failure was in it. All chasing at once, a mob waited up to 71 ticks. Only `scenario-world`'s L512 on the reference machine judges it. If its stage is over 1 ms there, the 500 reads are lowered first; if no count holds both 1 ms and a walk, it goes to the owner.
 
@@ -176,6 +176,8 @@ Designed in step 8 from a prototype (proto/tiers-reduced, never merged). Its two
 **Turned down:** a step each tick with no way ahead. It would need no kept places, and paid 8.0 to 13.3 spins for wandering alone.
 
 ### 8. Over the edge
+**Dropped:** the owner ruled on 2026-12-23 that the horde's zombie finds no routes at all (D-4CAVBY52XNUR55NB), so drops are not built into them. What follows is what was proposed before that.
+
 The owner's word (2026-12-22, cliffs-and-words, cliff-behaviour = over-the-edge): a hunting zombie goes over the edge after its player, and takes a way round where that is short. The numbers below are proposals until the owner answers the over-the-edge sheet.
 
 **Today** a mob without a heading, or standing in its route's goal, steers straight and off cliffs. Four things can keep one on top: a long way round; a route to an older place; a place last seen on the top; something in the straight line. Which one leads is not known, so it is counted first.
