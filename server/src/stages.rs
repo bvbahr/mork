@@ -27,6 +27,8 @@ pub enum Stage {
     Sensing,
     /// Players' and mobs' steps, with the pack's push and the headings.
     Stepping,
+    /// The reduced tier: the edits' pass over its ways, its round of turns, falls and checks, and its mobs' walk.
+    Reduced,
     /// Holding the ground around players.
     Ground,
     /// Telling the clients.
@@ -34,9 +36,17 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const COUNT: usize = 7;
-    pub const ALL: [Self; Self::COUNT] =
-        [Self::Light, Self::Goals, Self::Builds, Self::Sensing, Self::Stepping, Self::Ground, Self::Telling];
+    pub const COUNT: usize = 8;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Light,
+        Self::Goals,
+        Self::Builds,
+        Self::Sensing,
+        Self::Stepping,
+        Self::Reduced,
+        Self::Ground,
+        Self::Telling,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -45,6 +55,7 @@ impl Stage {
             Self::Builds => "builds",
             Self::Sensing => "sensing",
             Self::Stepping => "stepping",
+            Self::Reduced => "reduced",
             Self::Ground => "ground",
             Self::Telling => "telling",
         }

@@ -7,6 +7,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
 use mork_core::world::cone::Beam;
+use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::light::ActorBox;
 use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -149,6 +150,64 @@ impl WanderState {
         self.phase = WanderPhase::Paused { ticks_left };
     }
 
+    /// Starts a leg from `pos`, to a goal drawn about home. Where none is past the arrival tolerance there is no
+    /// leg, and a pause begins, of which this tick is one.
+    fn choose_leg(&mut self, pos: &MorkPosition, tick_hz: u32) -> Option<MorkPosition> {
+        let mut goal = self.home;
+        for _ in 0..WANDER_GOAL_ATTEMPTS {
+            let angle = self.stream.unit_f32() * std::f32::consts::TAU;
+            let dist = self.stream.unit_f32().sqrt() * self.params.goal_radius_m;
+            let (sin, cos) = angle.sin_cos();
+            let candidate = self.home.moved([sin * dist, 0.0, cos * dist]).unwrap_or(self.home);
+            let [dx, _, dz] = pos.to(&candidate);
+            goal = candidate;
+            if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
+                break;
+            }
+        }
+        let [dx, _, dz] = pos.to(&goal);
+        let leg_dist = dx.hypot(dz);
+        if leg_dist <= WANDER_ARRIVAL_M {
+            let pause = self.next_pause_ticks();
+            self.phase = WanderPhase::Paused { ticks_left: pause.saturating_sub(1) };
+            return None;
+        }
+        let leg_seconds =
+            (leg_dist / self.params.pace_m_per_s) * WANDER_LEG_TIMEOUT_FACTOR + WANDER_LEG_TIMEOUT_SLACK_S;
+        let ticks_left = duration_ticks(leg_seconds, tick_hz);
+        self.phase = WanderPhase::Walking { goal, ticks_left, best_dist_m: leg_dist, stalled_ticks: 0 };
+        Some(goal)
+    }
+
+    /// The goal of the leg the mob is on, a pause that is over giving way to a new leg.
+    pub(crate) fn leg(&mut self, pos: &MorkPosition, tick_hz: u32) -> Option<MorkPosition> {
+        match self.phase {
+            WanderPhase::Paused { ticks_left: 0 } => self.choose_leg(pos, tick_hz),
+            WanderPhase::Paused { .. } => None,
+            WanderPhase::Walking { goal, .. } => Some(goal),
+        }
+    }
+
+    /// Ends the leg, whole or stopped, on a tick the mob has walked: a whole pause follows it.
+    pub(crate) fn end_leg(&mut self) {
+        let ticks_left = self.next_pause_ticks();
+        self.phase = WanderPhase::Paused { ticks_left };
+    }
+
+    /// Counts a tick of a mob nothing steps, which takes its pause or its leg's time on as a step would; whether the
+    /// leg's time was up, which ends it.
+    pub(crate) fn count_tick(&mut self) -> bool {
+        match &mut self.phase {
+            WanderPhase::Paused { ticks_left } => *ticks_left = ticks_left.saturating_sub(1),
+            WanderPhase::Walking { ticks_left: 0, .. } => {
+                self.end_leg();
+                return true;
+            }
+            WanderPhase::Walking { ticks_left, .. } => *ticks_left -= 1,
+        }
+        false
+    }
+
     /// Advances the idle wander state for one tick and returns the mob's `MoveInput`.
     pub(crate) fn step_intent(&mut self, pos: &MorkPosition, current_yaw: u16, tick_hz: u32) -> MoveInput {
         match self.phase {
@@ -156,32 +215,12 @@ impl WanderState {
                 self.phase = WanderPhase::Paused { ticks_left: ticks_left - 1 };
                 MoveInput { yaw: current_yaw, ..MoveInput::default() }
             }
-            WanderPhase::Paused { .. } => {
-                let mut goal = self.home;
-                for _ in 0..WANDER_GOAL_ATTEMPTS {
-                    let angle = self.stream.unit_f32() * std::f32::consts::TAU;
-                    let dist = self.stream.unit_f32().sqrt() * self.params.goal_radius_m;
-                    let (sin, cos) = angle.sin_cos();
-                    let candidate = self.home.moved([sin * dist, 0.0, cos * dist]).unwrap_or(self.home);
-                    let [dx, _, dz] = pos.to(&candidate);
-                    goal = candidate;
-                    if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
-                        break;
-                    }
+            WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz) {
+                Some(goal) => {
+                    steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
                 }
-                let [dx, _, dz] = pos.to(&goal);
-                let leg_dist = dx.hypot(dz);
-                if leg_dist <= WANDER_ARRIVAL_M {
-                    let pause = self.next_pause_ticks();
-                    self.phase = WanderPhase::Paused { ticks_left: pause.saturating_sub(1) };
-                    return MoveInput { yaw: current_yaw, ..MoveInput::default() };
-                }
-                let leg_seconds =
-                    (leg_dist / self.params.pace_m_per_s) * WANDER_LEG_TIMEOUT_FACTOR + WANDER_LEG_TIMEOUT_SLACK_S;
-                let ticks_left = duration_ticks(leg_seconds, tick_hz);
-                self.phase = WanderPhase::Walking { goal, ticks_left, best_dist_m: leg_dist, stalled_ticks: 0 };
-                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
-            }
+                None => MoveInput { yaw: current_yaw, ..MoveInput::default() },
+            },
             WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } => {
                 let [dx, _, dz] = pos.to(&goal);
                 if dx * dx + dz * dz <= WANDER_ARRIVAL_M * WANDER_ARRIVAL_M
@@ -230,14 +269,108 @@ pub(crate) enum Allowance {
     Held,
 }
 
+/// The ticks to come a reduced turn clears a way for, and the most from one turn of a mob to its next.
+pub(crate) const WAY_TICKS: usize = 15;
+
+/// What follows the last place of a way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WayEnd {
+    /// The mob stands there until its next turn.
+    #[default]
+    Stands,
+    /// Its wander's leg is over, arrived or stopped.
+    Leg,
+    /// The last place is past an edge: the mob that takes it falls.
+    Drop,
+}
+
+/// What the reduced tier keeps of a mob between its turns, apart from `Mob`, which a full step copies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Way {
+    /// The places cleared, one for each tick to come.
+    places: [MorkPosition; WAY_TICKS],
+    len: u8,
+    taken: u8,
+    pub(crate) end: WayEnd,
+    /// Whether the place the mob stands at is known to be a standing one: it passed a check, or is one a turn
+    /// cleared, and nothing has been edited about it since.
+    pub(crate) checked: bool,
+    /// Whether a falling mob's body has had an edit about it since it last looked whether it is in a block.
+    pub(crate) look: bool,
+    /// The box of voxels about the place the last turn found the mob at and the places it cleared: an edit in it
+    /// touches the mob. Empty, low above high, before a first turn.
+    low: [i32; 3],
+    high: [i32; 3],
+}
+
+impl Way {
+    /// No way, no box, and a place that no one has checked.
+    pub(crate) const NONE: Self = Self {
+        places: [MorkPosition { chunk: [0; 3], offset: [0.0; 3] }; WAY_TICKS],
+        len: 0,
+        taken: 0,
+        end: WayEnd::Stands,
+        checked: false,
+        look: false,
+        low: [i32::MAX; 3],
+        high: [i32::MIN; 3],
+    };
+
+    /// Drops the places not taken.
+    pub(crate) fn drop_places(&mut self) {
+        (self.len, self.taken, self.end) = (0, 0, WayEnd::Stands);
+    }
+
+    /// Adds the place of the tick after the last; whether there was room for it.
+    pub(crate) fn push(&mut self, place: MorkPosition) -> bool {
+        let Some(slot) = self.places.get_mut(usize::from(self.len)) else { return false };
+        *slot = place;
+        self.len += 1;
+        true
+    }
+
+    /// The place of this tick, and whether it is the way's last.
+    pub(crate) fn take(&mut self) -> Option<(MorkPosition, bool)> {
+        if self.taken == self.len {
+            return None;
+        }
+        let place = self.places[usize::from(self.taken)];
+        self.taken += 1;
+        Some((place, self.taken == self.len))
+    }
+
+    /// The places cleared and not yet taken.
+    pub(crate) fn ahead(&self) -> &[MorkPosition] {
+        &self.places[usize::from(self.taken)..usize::from(self.len)]
+    }
+
+    /// Makes the box about `stands` and the places not taken: the body of `radius` and `height` at each, with the
+    /// voxel under it, grown by `margin` on every side.
+    pub(crate) fn bound(&mut self, stands: MorkPosition, radius: f32, height: f32, margin: f32) {
+        let (mut low, mut high) = ([i32::MAX; 3], [i32::MIN; 3]);
+        let side = radius + margin;
+        for place in std::iter::once(&stands).chain(self.ahead()) {
+            let corner = |delta| place.moved(delta).unwrap_or(*place).voxel();
+            let (from, to) = (corner([-side, -VOXEL_METRES - margin, -side]), corner([side, height + margin, side]));
+            low = std::array::from_fn(|axis| low[axis].min(from[axis]));
+            high = std::array::from_fn(|axis| high[axis].max(to[axis]));
+        }
+        (self.low, self.high) = (low, high);
+    }
+
+    /// Whether the voxel at `at` is in the box.
+    pub(crate) fn bounds(&self, at: [i32; 3]) -> bool {
+        (0..3).all(|axis| (self.low[axis]..=self.high[axis]).contains(&at[axis]))
+    }
+}
+
 /// Which tier has a mob's tick: one at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tier {
     /// The full tier steps it.
     Full,
-    /// The reduced tier's and standing, until its place passes a check. `ask_at` is the first of the ticks the sim
-    /// runs on which it is asked: the one to come for as long as its box is not ready, so that one not past is a
-    /// check that is due.
+    /// The reduced tier's, standing or on a way, until a turn of it passes a check over held ground. `ask_at` is
+    /// the first of the ticks the sim runs on which it is due a turn.
     Standing { ask_at: u64, allowance: Allowance },
     /// The reduced tier's and falling, until it lands.
     Falling(Allowance),
@@ -296,6 +429,8 @@ pub(crate) struct Mob {
     pub(crate) wander: Option<WanderState>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
+    /// Whether what its step reads was all wanted and held on the last tick.
+    pub(crate) ready: bool,
 }
 
 impl Mob {
@@ -309,7 +444,7 @@ impl Mob {
     ) -> Self {
         let hunt = hunt.map(|hunt| HuntState { give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz), target: None });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, hunt, wander, idle: MobIdle::default(), tier }
+        Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -364,17 +499,20 @@ pub(crate) struct Mobs {
     /// Each slot's mob with the generation of the actor it is the brain of, so that a handle kept
     /// past its mob reaches the slot's next one no more than the actor table lets it.
     slots: Box<[Option<(u32, Mob)>]>,
+    /// Each slot's way, which a mob new to the slot begins without.
+    ways: Box<[Way]>,
     count: usize,
     room: usize,
 }
 
 impl Mobs {
     pub(crate) fn new(actors: usize, room: usize) -> Self {
-        Self { slots: vec![None; actors].into_boxed_slice(), count: 0, room }
+        let ways = vec![Way::NONE; actors].into_boxed_slice();
+        Self { slots: vec![None; actors].into_boxed_slice(), ways, count: 0, room }
     }
 
     pub(crate) const fn bytes(actors: usize) -> usize {
-        actors * size_of::<Option<(u32, Mob)>>()
+        actors * (size_of::<Option<(u32, Mob)>>() + size_of::<Way>())
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -391,6 +529,7 @@ impl Mobs {
         assert!(self.count < self.room, "mob room exceeded");
         assert!(slot.is_none(), "actor slot {} already holds a mob", actor.id);
         *slot = Some((actor.generation, mob));
+        self.ways[usize::from(actor.id)] = Way::NONE;
         self.count += 1;
     }
 
@@ -421,6 +560,12 @@ impl Mobs {
     pub(crate) fn get_mut(&mut self, actor: ActorHandle) -> Option<&mut Mob> {
         let (generation, mob) = self.slots.get_mut(usize::from(actor.id))?.as_mut()?;
         (*generation == actor.generation).then_some(mob)
+    }
+
+    /// The mob `actor` is the brain of and its way.
+    pub(crate) fn with_way(&mut self, actor: ActorHandle) -> Option<(&mut Mob, &mut Way)> {
+        let (generation, mob) = self.slots.get_mut(usize::from(actor.id))?.as_mut()?;
+        (*generation == actor.generation).then_some((mob, &mut self.ways[usize::from(actor.id)]))
     }
 }
 

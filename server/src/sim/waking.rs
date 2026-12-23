@@ -62,7 +62,10 @@ fn within_reach(arena: &Arena, player: ActorHandle, chunk: ChunkPos) -> bool {
 fn tick(arena: &mut Arena, players: &[ActorHandle], mob: ActorHandle) -> Option<NotStepped> {
     // Set rising, so that a step moves it: no counter moving does not show that it was stepped. Told it stands,
     // so that it is not one that falls while its box is not ready.
+    // On the floor again, which a step of it left.
+    let floor = arena.standing_at(0.0, 0.0).position.offset[1];
     let rising = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+    rising.position.offset[1] = floor;
     (rising.velocity, rising.grounded) = ([0.0, 1.0, 0.0], true);
     let chunks = box_of(arena, mob);
     let state = arena.sim.actors.get(mob).expect("mob").state;

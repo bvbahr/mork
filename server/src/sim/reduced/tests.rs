@@ -20,7 +20,7 @@ pub(super) const HUNTER: &str = "mork.test:hunter";
 pub(super) const LANDS_WITHIN: u32 = 600;
 
 /// The world as the store has it: the oracle for what a fall goes over.
-struct World<'a>(&'a ChunkStore, &'a MorkBlockTable);
+pub(super) struct World<'a>(pub(super) &'a ChunkStore, pub(super) &'a MorkBlockTable);
 
 impl World<'_> {
     fn voxel(&self, at: [i32; 3]) -> Option<Voxel> {
@@ -66,7 +66,7 @@ pub(super) fn fallen(arena: &Arena, mob: ActorHandle, from: &ActorState) -> Acto
 }
 
 /// Every state of a fall from `from` to its landing.
-fn fall_from(arena: &Arena, mob: ActorHandle, from: &ActorState) -> Vec<ActorState> {
+pub(super) fn fall_from(arena: &Arena, mob: ActorHandle, from: &ActorState) -> Vec<ActorState> {
     let mut states = vec![fallen(arena, mob, from)];
     while !states.last().expect("one").grounded {
         assert!(states.len() < LANDS_WITHIN as usize, "a fall that does not land");
@@ -174,7 +174,8 @@ fn a_mob_that_jumps_across_as_the_last_player_leaves_lands_where_a_full_step_lan
     assert_eq!(fall_of(&arena, mob), None, "landed");
     let landed = state(&arena, mob);
     arena.step_tick();
-    assert_eq!(state(&arena, mob), landed, "one that has landed stands");
+    let stands = state(&arena, mob);
+    assert_eq!((stands.position, stands.velocity), (landed.position, [0.0; 3]), "one that has landed stands");
 }
 
 #[test]
@@ -310,7 +311,7 @@ pub(super) const WIDE: &str = "mork.test:steerer";
 
 /// An arena of `tick_hz` ticks a second where `WIDE` is four metres wide and falls at `terminal_speed`, so that a
 /// fast fall reads more than a turn's voxels, as a kind the load takes.
-fn with_a_wide_kind(tick_hz: u32, terminal_speed: f32) -> Arena {
+pub(super) fn with_a_wide_kind(tick_hz: u32, terminal_speed: f32) -> Arena {
     let arena = Arena::open_with(|options| {
         options.content.tick_hz = tick_hz;
         customize_kinds(

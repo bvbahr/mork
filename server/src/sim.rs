@@ -62,7 +62,7 @@ use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
     Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark,
-    Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, looked_at, steer_towards,
+    Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -569,7 +569,7 @@ impl Sim {
             habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
         });
         Self {
-            reduced: Reduced::new(&store),
+            reduced: Reduced::new(&store, tick_edits(content)),
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
@@ -633,7 +633,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
-            + Reduced::bytes()
+            + Reduced::bytes(tick_edits(content))
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -771,6 +771,8 @@ impl Sim {
             self.step_player(order(turn), shared, tick);
         }
         self.laps.lap(Stage::Stepping);
+        self.tier_mobs(shared);
+        self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);
         self.note_route_ages(tick);
         self.step_mobs(shared, tick);
@@ -801,7 +803,7 @@ impl Sim {
         self.laps.skip();
         navigation.find_goals(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
-            let target = mobs.get(handle)?.target()?;
+            let target = mobs.get(handle).filter(|mob| mob.tier == Tier::Full)?.target()?;
             let at = actor.state.position;
             Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
         });
@@ -855,32 +857,58 @@ impl Sim {
             return;
         }
         self.gather_pack();
-        // Whose each mob's tick is comes first, and then the reduced tier's round, so that one it passes is stepped
-        // on this tick.
-        let mut due = false;
+        self.walk_reduced_mobs(shared);
+        // Of either tier: a mob that has sight and is not stepped this tick still counts it.
         let mut looking = false;
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
-            if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
-                due |= self.assign_tier(mob, shared);
-                looking |= self.mobs.get(mob).is_some_and(|mob| mob.sight.is_some());
-            }
-        }
-        if due {
-            self.serve_reduced(shared);
-        }
-        for id in 0..self.actors.capacity() {
-            let id = u16::try_from(id).expect("actor id fits");
-            if let Some((mob, _)) = self.actors.occupant(id)
-                && self.mobs.get(mob).is_some_and(|mob| mob.tier == Tier::Full)
+            if let Some((handle, _)) = self.actors.occupant(id)
+                && let Some(mob) = self.mobs.get(handle)
             {
-                self.step_mob(mob, shared, tick);
+                looking |= mob.sight.is_some();
+                if mob.tier == Tier::Full {
+                    self.step_mob(handle, shared, tick);
+                }
             }
         }
         if looking {
             self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
             let word = HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights };
             shared.stats.publish_hunt(word);
+        }
+    }
+
+    /// The tick of each mob of the reduced tier: the place it takes, and its pause and target counted on.
+    fn walk_reduced_mobs(&mut self, shared: &Shared) {
+        self.laps.lap(Stage::Stepping);
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            if let Some((mob, _)) = self.actors.occupant(id)
+                && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
+            {
+                self.walk_reduced(mob);
+            }
+        }
+        shared.stats.reduced_walked(self.reduced.take_walked_mm());
+        self.laps.lap(Stage::Reduced);
+    }
+
+    /// Says whose each mob's tick is, and then has the reduced tier's round, so that one it passes is stepped on
+    /// this tick, and so that routing and the pack leave out the ones it keeps.
+    fn tier_mobs(&mut self, shared: &Shared) {
+        self.touch_reduced(shared);
+        self.laps.lap(Stage::Reduced);
+        let mut due = false;
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
+                due |= self.assign_tier(mob, shared);
+            }
+        }
+        self.laps.lap(Stage::Stepping);
+        if due {
+            self.serve_reduced(shared);
+            self.laps.lap(Stage::Reduced);
         }
     }
 
@@ -902,15 +930,15 @@ impl Sim {
         }
     }
 
-    /// Gathers the pack of this tick: the navigating mobs that hold a target, where they stand as mob stepping
-    /// begins, so that what pushes a mob does not depend on the order the mobs step in.
+    /// Gathers the pack of this tick: the navigating mobs of the full tier that hold a target, where they stand as
+    /// mob stepping begins, so that what pushes a mob does not depend on the order the mobs step in.
     fn gather_pack(&mut self) {
         let Some(navigation) = self.navigation.as_mut() else { return };
         navigation.gather_pack();
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
             let Some((handle, actor)) = self.actors.occupant(id) else { continue };
-            if self.mobs.get(handle).is_some_and(|mob| mob.target().is_some()) {
+            if self.mobs.get(handle).is_some_and(|mob| mob.tier == Tier::Full && mob.target().is_some()) {
                 navigation.join_pack(actor.kind, id, &actor.state.position);
             }
         }
@@ -933,22 +961,38 @@ impl Sim {
     }
 
     /// Says whose the mob's tick is, and whether the reduced tier's round has it to serve. The full tier gives up
-    /// one whose box is not ready: it stands, and is counted by why, unless it is in the air, when it is the reduced
-    /// tier's until it lands.
+    /// one whose box is not ready, which is counted by why: it is the reduced tier's from here on, due at once and
+    /// with no way, falling if it is in the air.
     fn assign_tier(&mut self, handle: ActorHandle, shared: &Shared) -> bool {
         let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return false };
         let not_stepped = self.not_stepped(kind, &state.position);
         let ran = self.ran;
-        let mob = self.mobs.get_mut(handle).expect("mob exists");
-        if not_stepped.is_some() {
+        let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
+        let ready = not_stepped.is_none();
+        let was_ready = std::mem::replace(&mut mob.ready, ready);
+        if !ready {
             // A climber holds its ladder with no input, and a flier hangs: only a walker off the ground falls.
             let falls = state.mode == MorkMovementMode::Walk && !state.grounded;
-            mob.tier = match mob.tier {
-                Tier::Falling(allowance) => Tier::Falling(allowance),
-                _ if falls => Tier::Falling(Allowance::Turn),
-                Tier::Standing { allowance, .. } => Tier::Standing { ask_at: ran + 1, allowance },
-                Tier::Full => Tier::Standing { ask_at: ran + 1, allowance: Allowance::Turn },
-            };
+            match mob.tier {
+                Tier::Falling(_) => {}
+                _ if falls => {
+                    mob.tier = Tier::Falling(Allowance::Turn);
+                    *way = Way::NONE;
+                }
+                Tier::Full => {
+                    mob.tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
+                    *way = Way::NONE;
+                    // It stands until its turn gives it a way.
+                    let velocity = &mut self.actors.get_mut(handle).expect("it was there").state.velocity;
+                    (velocity[0], velocity[2]) = (0.0, 0.0);
+                }
+                Tier::Standing { .. } => {}
+            }
+        } else if !was_ready && let Tier::Standing { ref mut ask_at, allowance } = mob.tier {
+            // Its ground has just come to be held: a turn, and its check, are due.
+            if *ask_at > ran || allowance == Allowance::Held {
+                *ask_at = ran;
+            }
         }
         let counted = not_stepped.filter(|_| !matches!(mob.tier, Tier::Falling(_)));
         mob.idle.count(counted);
@@ -1400,6 +1444,7 @@ impl Sim {
         let edit = self.store.edit(at, block, mode, unedited);
         if let (Ok(Some(event)), Some(before)) = (edit, before) {
             shared.stats.edit_applied();
+            self.reduced.note(at);
             self.residency.edited(event.pos, usize::from(event.index), event.voxel);
             if let Some(navigation) = self.navigation.as_mut() {
                 navigation.edited(&self.residency, [at.x, at.y, at.z]);
@@ -2331,11 +2376,19 @@ mod tests {
     /// of a walk, the stats of it, and how many loads fell due within the walk, with the chunks built
     /// as `building` says: the inputs are the same in every walk. The input made at a tick is stamped
     /// `stamp(tick, lead)`, `lead` being the content's.
-    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<[ActorState; 3]>, ServerStats, u64) {
-        let options = test_options(|content| {
+    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<[ActorState; 5]>, ServerStats, u64) {
+        let mut options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to stall the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
+        });
+        customize_hunter(&mut options, |hunter| {
+            hunter.wander = Some(mork_core::content::WanderContent {
+                pace_m_per_s: 1.5,
+                pause_min_s: 0.5,
+                pause_max_s: 1.0,
+                radius_m: 4.0,
+            });
         });
         let load_ticks = u64::from(options.content.world.load_ticks);
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
@@ -2355,6 +2408,18 @@ mod tests {
             sim.mobs.get_mut(spawned.handle).expect("a mob").hunt.as_mut().expect("it hunts").target = Some(target);
             spawned.handle
         });
+        // Far past every player's ground: one on a long leg, which an edit comes across, and one that falls.
+        let [wanderer, faller] = [0, 40].map(|z| {
+            let spawned = sim.spawn_mob(&shared, hunter, players.spawn_x + 600, players.spawn_z + z, 0.0);
+            spawned.expect("room to stand")
+        });
+        let goal = wanderer.position.moved([6.0, 0.0, 0.0]).expect("in the world");
+        let wander = sim.mobs.get_mut(wanderer.handle).expect("a mob").wander.as_mut().expect("it wanders");
+        wander.phase =
+            crate::mobs::WanderPhase::Walking { goal, ticks_left: 1000, best_dist_m: f32::MAX, stalled_ticks: 0 };
+        let height = &mut sim.actors.get_mut(faller.handle).expect("a mob").state;
+        (height.position, height.grounded) = (height.position.moved([0.0, 20.0, 0.0]).expect("in the world"), false);
+        let [x, y, z] = wanderer.position.voxel();
         let mut states = Vec::new();
         let mut due_loads = 0;
         shared.loads.with_builder(building, test_worldgen(), seed, &shared.options.blocks, |on_load| {
@@ -2371,9 +2436,16 @@ mod tests {
                     build: None,
                     mode: None,
                 }));
+                if tick == 30 {
+                    for (up, across) in (0..4).flat_map(|up| (-2..=2).map(move |across| (up, across))) {
+                        let at = VoxelPos::new(x + 5, y + up, z + across);
+                        let _ = sim.edit(at, block("stone"), &shared);
+                    }
+                }
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
-                states.push([actor, hunters[0], hunters[1]].map(|of| sim.actors.get(of).expect("stays").state));
+                let walkers = [actor, hunters[0], hunters[1], wanderer.handle, faller.handle];
+                states.push(walkers.map(|of| sim.actors.get(of).expect("stays").state));
                 while let Some(job) = shared.jobs.take() {
                     let Job::Load { slot } = job else {
                         unreachable!("the walk wants no chunk of a client");
@@ -2405,6 +2477,9 @@ mod tests {
         let crossed =
             |hunter: usize| early.iter().any(|tick| tick[hunter].position.chunk != early[0][hunter].position.chunk);
         assert!(crossed(1) || crossed(2), "and one crosses from a chunk to another");
+        let last = early.last().expect("ticks");
+        assert_ne!(last[3].position, early[0][3].position, "the far one walks");
+        assert!(last[4].position.to(&early[0][4].position)[1] > 5.0, "and one far has fallen");
         assert_eq!(
             (late_stats.mobs_waiting, late_stats.mobs_unwanted),
             (early_stats.mobs_waiting, early_stats.mobs_unwanted)
@@ -3914,7 +3989,9 @@ mod tests {
         let _p0 = arena.add_player(0, 0.0, 0.0);
         arena.settle();
         let mob = arena.add_hunter(200.0, 0.0); // far outside sim_reach
-        let initial_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        let [x, y, z] = arena.sim.actors.get(mob).expect("mob").state.position.voxel();
+        // Ground under it: one that nothing bears falls, and a faller is counted by neither.
+        let _ = arena.sim.edit(VoxelPos::new(x, y - 1, z), block("stone"), &arena.shared);
         let before = arena.stats();
         for _ in 0..5 {
             arena.step_tick();
@@ -3923,7 +4000,6 @@ mod tests {
         assert_eq!(after.mobs_unwanted - before.mobs_unwanted, 5);
         assert_eq!(after.mobs_waiting - before.mobs_waiting, 0, "not one of those that wait for their ground");
         assert_eq!(after.steps_stalled - before.steps_stalled, 0, "counted apart from players' stalls");
-        assert_eq!(arena.sim.actors.get(mob).expect("mob").state.position, initial_pos);
         let diff = after.hunt.since(before.hunt);
         assert_eq!((diff.hunt_ticks, diff.perception_lights), (5, 0));
     }

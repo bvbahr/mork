@@ -1,0 +1,229 @@
+//! A reduced mob's walk. A turn clears the places of the ticks to come, a tick's piece at a time: across by the
+//! shared walk on x and then z, ledges included, then down by a step height at most. A piece is taken whole or not at
+//! all, and a piece that climbs along x leaves z to the next, so that no tick climbs two ledges. Between turns the
+//! mob takes a place a tick and reads nothing; its pause, its leg's time and the time its target has been unseen
+//! count the ticks that pass. No edge stops a mob: a piece with no ground within a step ends the way, and the mob
+//! that takes it is past the edge and falls.
+
+use mork_core::actors::position::MorkPosition;
+use mork_core::content::{MorkHabitus, WANDER_ARRIVAL_M};
+use mork_core::movement::{ActorState, Collider, Ladders, SKIN, Solids, overlaps_solid, rests_on};
+
+use super::{ASK_AGAIN_TICKS, Ground};
+use crate::actors::ActorHandle;
+use crate::mobs::{Allowance, LAST_SEEN_ARRIVAL_M, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, yaw_from_radians};
+use crate::sim::Sim;
+
+/// Where a mob is walking to and how fast.
+struct Heading {
+    goal: MorkPosition,
+    /// Metres a tick.
+    pace: f32,
+    /// How near the goal the mob stops.
+    arrives: f32,
+    /// The most ticks its leg has left.
+    ticks: usize,
+    /// Whether it is a wander's leg, which ends where the mob arrives or is stopped.
+    leg: bool,
+}
+
+/// What became of one piece of a way.
+enum Piece {
+    /// The mob stands at this place after its tick.
+    Taken(MorkPosition),
+    /// Nothing bears the mob within a step of this place, which its tick takes it to: it goes over.
+    Over(MorkPosition),
+    /// Something is in the way, or a climb has no room: the way ends before the piece.
+    Stopped,
+    /// The turn's reads ran out: the way ends before the piece, and nothing is known of it.
+    Unread,
+}
+
+/// One tick's walk from `from`, of `across` metres along x and z.
+fn piece<S: Solids + Ladders>(habitus: &MorkHabitus, from: &MorkPosition, across: [f32; 2], ground: &S) -> Piece {
+    let collider = Collider::of(habitus, from.chunk, ground);
+    let step = Some(habitus.step_height);
+    let mut offset = from.offset;
+    if collider.walk(&mut offset, 0, across[0], step) {
+        return Piece::Stopped;
+    }
+    // A ledge climbed along x leaves z to the next piece.
+    if offset[1] <= from.offset[1] && collider.walk(&mut offset, 2, across[1], step) {
+        return Piece::Stopped;
+    }
+    // At least the skins a box standing on a face is above it, so that a kind that climbs nothing finds flat ground.
+    let walked = offset;
+    let borne = collider.fall(&mut offset, -habitus.step_height.max(3.0 * SKIN));
+    if !borne {
+        offset = walked;
+    }
+    let Some(to) = (MorkPosition { chunk: from.chunk, offset }).moved([0.0; 3]) else {
+        return Piece::Stopped;
+    };
+    // Its offset is rounded anew in another chunk, so it is looked at once more there.
+    if to.chunk != from.chunk && (overlaps_solid(habitus, &to, ground) || borne && !rests_on(habitus, &to, ground)) {
+        return Piece::Stopped;
+    }
+    if borne { Piece::Taken(to) } else { Piece::Over(to) }
+}
+
+/// Where `mob` is to walk from `at`: straight at where its target was last seen, and without one on a wander's
+/// leg, begun if its pause is over.
+fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tick_hz: u32) -> Option<Heading> {
+    if let Some(target) = mob.target() {
+        let pace = habitus.walk_speed * dt;
+        let arrives = LAST_SEEN_ARRIVAL_M;
+        return Some(Heading { goal: target.last_seen, pace, arrives, ticks: WAY_TICKS, leg: false });
+    }
+    let wander = mob.wander.as_mut()?;
+    let goal = wander.leg(at, tick_hz)?;
+    let WanderPhase::Walking { ticks_left, .. } = wander.phase else { return None };
+    // The tick its time is up on is walked too.
+    let ticks = usize::try_from(ticks_left.saturating_add(1)).unwrap_or(usize::MAX);
+    Some(Heading { goal, pace: wander.params.pace_m_per_s * dt, arrives: WANDER_ARRIVAL_M, ticks, leg: true })
+}
+
+/// Clears `mob`'s way from where `state` has it, turning it to face where it heads; the ticks to its next turn.
+pub(super) fn clear(
+    mob: &mut Mob,
+    way: &mut Way,
+    habitus: &MorkHabitus,
+    state: &mut ActorState,
+    dt: f32,
+    tick_hz: u32,
+    ground: &Ground<'_>,
+) -> u64 {
+    let Some(heading) = heading(mob, habitus, &state.position, dt, tick_hz) else {
+        // A pause ends with a turn, so that it lasts the ticks it says.
+        return match mob.wander.map(|wander| wander.phase) {
+            Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
+            _ => ASK_AGAIN_TICKS,
+        };
+    };
+    let mut at = state.position;
+    let [dx, _, dz] = at.to(&heading.goal);
+    if dx * dx + dz * dz > 0.0 {
+        state.yaw = yaw_from_radians(dx.atan2(dz));
+    }
+    for _ in 0..heading.ticks.min(WAY_TICKS) {
+        let [dx, _, dz] = at.to(&heading.goal);
+        let distance = dx.hypot(dz);
+        if distance <= heading.arrives {
+            break;
+        }
+        // No farther than the goal.
+        let share = (heading.pace / distance).min(1.0);
+        let next = piece(habitus, &at, [dx * share, dz * share], ground);
+        // What was made of a voxel that was not read is not kept.
+        let next = if ground.refused() { Piece::Unread } else { next };
+        match next {
+            Piece::Taken(to) => {
+                way.push(to);
+                at = to;
+            }
+            Piece::Over(to) => {
+                way.push(to);
+                way.end = WayEnd::Drop;
+                at = to;
+                break;
+            }
+            Piece::Stopped => {
+                if heading.leg {
+                    way.end = WayEnd::Leg;
+                }
+                break;
+            }
+            Piece::Unread => return ASK_AGAIN_TICKS,
+        }
+    }
+    let [dx, _, dz] = at.to(&heading.goal);
+    // A leg that goes over an edge is kept, and walked on from where the mob lands.
+    if heading.leg && way.end != WayEnd::Drop && dx.hypot(dz) <= heading.arrives {
+        way.end = WayEnd::Leg;
+    }
+    // A leg that ends where it began pauses from this tick.
+    if way.ahead().is_empty() && way.end == WayEnd::Leg {
+        way.end = WayEnd::Stands;
+        if let Some(wander) = mob.wander.as_mut() {
+            wander.end_leg();
+            let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
+            return ticks_left.clamp(1, ASK_AGAIN_TICKS);
+        }
+    }
+    ASK_AGAIN_TICKS
+}
+
+impl Sim {
+    /// One tick of a mob of the reduced tier, which reads nothing: its pause, its leg's time and its target are
+    /// counted on, and one that stands takes the next place of its way, or stands where it has none.
+    pub(crate) fn walk_reduced(&mut self, handle: ActorHandle) {
+        let dt = self.step_seconds;
+        let ran = self.ran;
+        let Some(&actor) = self.actors.get(handle) else { return };
+        let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
+        let mut state = actor.state;
+        let mut over = false;
+        // One that is due and was not served stands until it is.
+        let due = matches!(mob.tier, Tier::Standing { ask_at, .. } if ask_at <= ran);
+        // A target gone, or unseen for as long as the mob holds one, ends the way towards it this tick.
+        if let Some(hunt) = mob.hunt.as_mut()
+            && let Some(ref mut target) = hunt.target
+        {
+            target.ticks_unseen += 1;
+            if self.actors.get(target.handle).is_none() || target.ticks_unseen >= hunt.give_up_ticks {
+                hunt.target = None;
+                way.drop_places();
+                if let Some(ref mut wander) = mob.wander {
+                    wander.reset_at(state.position);
+                    let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
+                    if let Tier::Standing { ref mut ask_at, .. } = mob.tier {
+                        *ask_at = (*ask_at).min(ran + 1 + ticks_left);
+                    }
+                }
+            }
+        }
+        let chasing = mob.target().is_some();
+        if let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
+            && wander.count_tick()
+        {
+            way.drop_places();
+            let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
+            if let Tier::Standing { ref mut ask_at, .. } = mob.tier {
+                *ask_at = (*ask_at).min(ran + 1 + ticks_left);
+            }
+        }
+        if let Tier::Standing { ref mut ask_at, .. } = mob.tier {
+            if let Some((to, last)) = (!due).then(|| way.take()).flatten() {
+                let [dx, dy, dz] = state.position.to(&to);
+                if dx != 0.0 || dz != 0.0 {
+                    state.yaw = yaw_from_radians(dx.atan2(dz));
+                }
+                // Told at the pace it walks: a climb or a drop within its step is no speed to carry on with.
+                (state.position, state.velocity, state.grounded) = (to, [dx / dt, 0.0, dz / dt], true);
+                self.reduced.walked_m += f64::from((dx * dx + dy * dy + dz * dz).sqrt());
+                over = last && way.end == WayEnd::Drop;
+                if last
+                    && way.end == WayEnd::Leg
+                    && let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
+                {
+                    wander.end_leg();
+                    let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
+                    // The pause counts from the next tick, and a turn ends it.
+                    *ask_at = (*ask_at).min(ran + 1 + ticks_left);
+                }
+            } else if due || way.checked {
+                (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
+            }
+        }
+        // Past the edge it falls, at the pace it walked over it.
+        if over {
+            state.grounded = false;
+            mob.tier = Tier::Falling(Allowance::Turn);
+            *way = Way::NONE;
+        }
+        if let Some(actor) = self.actors.get_mut(handle) {
+            actor.state = state;
+            actor.chasing = chasing;
+        }
+    }
+}

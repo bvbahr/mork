@@ -22,7 +22,7 @@ fn visited(mut arena: Arena) -> (Arena, ActorHandle) {
 }
 
 /// Fills the box of voxels from `low` to `high`, each counted from the arena's centre column and its floor.
-fn fill(arena: &mut Arena, low: [i32; 3], high: [i32; 3], id: MorkBlockId) {
+pub(super) fn fill(arena: &mut Arena, low: [i32; 3], high: [i32; 3], id: MorkBlockId) {
     let ((x, z), y) = (arena.centre, arena.floor_y);
     for dx in low[0]..=high[0] {
         for dy in low[1]..=high[1] {
@@ -33,7 +33,7 @@ fn fill(arena: &mut Arena, low: [i32; 3], high: [i32; 3], id: MorkBlockId) {
     }
 }
 
-fn voxels(count: i32) -> f32 {
+pub(super) fn voxels(count: i32) -> f32 {
     f32::from(i16::try_from(count).expect("a few voxels")) * VOXEL_METRES
 }
 
@@ -266,7 +266,7 @@ fn falls_and_checks_share_a_round_and_neither_starves_the_other() {
 }
 
 #[test]
-fn no_mob_is_checked_before_every_chunk_of_its_box_is_held() {
+fn no_mob_is_promoted_before_every_chunk_of_its_box_is_held() {
     let mut arena = Arena::open();
     let _player = arena.add_player(0, -7.0, -7.0);
     let mob = arena.add_mob(HUNTER, 0.0, 0.0);
@@ -282,7 +282,7 @@ fn no_mob_is_checked_before_every_chunk_of_its_box_is_held() {
         assert_eq!(arena.sim.not_stepped(kind, &before.position), Some(NotStepped::Waiting));
         partly_held += u32::from(arena.sim.residency.chunk(low).is_some() || arena.sim.residency.chunk(high).is_some());
         unready += 1;
-        assert_eq!((counted(&arena), arena.stats().reduced_reads), ((0, 0), 0), "no check on tick {unready}");
+        assert_eq!(counted(&arena), (0, 0), "no check against held ground on tick {unready}");
         assert_eq!(state(&arena, mob), before);
         assert!(unready < 128, "its ground never came");
     }
@@ -323,19 +323,20 @@ fn a_mob_the_full_tier_gave_up_is_checked_again_before_it_is_taken_back() {
     arena.sim.actors.get_mut(player).expect("player").state = arena.standing_at(400.0, 0.0);
     arena.settle();
     assert!(matches!(tier_of(&arena, mob), Tier::Standing { .. }), "given up as it stands");
+    // An edit under it is checked where it stands, with nobody near.
     fill(&mut arena, [-2, -1, -2], [2, 0, 2], AIR);
-    let stands = state(&arena, mob);
+    fill(&mut arena, [-2, -3, -2], [2, -3, 2], block("stone"));
     arena.step_tick();
-    assert_eq!(state(&arena, mob), stands, "a standing mob nobody is near goes on standing");
+    assert_eq!(tier_of(&arena, mob), Tier::Falling(Allowance::Turn), "nothing bears it");
+    let falls = state(&arena, mob);
     arena.sim.actors.get_mut(player).expect("player").state = near;
     let mut ticks = 0;
-    while matches!(tier_of(&arena, mob), Tier::Standing { .. }) {
-        assert_eq!(state(&arena, mob), stands);
+    while tier_of(&arena, mob) != Tier::Full {
         arena.step_tick();
         ticks += 1;
         assert!(ticks < 128);
     }
-    assert_eq!(tier_of(&arena, mob), Tier::Falling(Allowance::Turn));
+    assert!(state(&arena, mob).position.voxel()[1] < falls.position.voxel()[1], "it fell before it was taken back");
 }
 
 /// The ticks a mob that was just taken back is stepped on for, long enough to fall a long way.

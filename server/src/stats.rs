@@ -233,6 +233,9 @@ pub struct ServerStats {
     pub reduced_reads_most: u64,
     /// Voxels it read of held chunks for falls past a tick's allowance, which no allowance counts.
     pub reduced_held_reads: u64,
+    /// Turns the reduced tier served, and the millimetres its mobs walked.
+    pub reduced_turns: u64,
+    pub reduced_walked_mm: u64,
     /// Ticks of a fall the reduced tier took, counted over the mobs, and ticks a falling mob stayed where it was.
     pub mob_falls: u64,
     pub mob_fall_waits: u64,
@@ -241,6 +244,9 @@ pub struct ServerStats {
     pub mob_promotions_held_back: u64,
     /// The longest a mob has waited for a check it was due, in ticks.
     pub mob_check_wait_longest_ticks: u64,
+    /// Each tick's longest such wait, a tick as a microsecond: the `max` of what came between two readings is that
+    /// span's longest, exact below 64 ticks.
+    pub mob_check_waits: Distribution,
     /// Completed ticks with at least one mob that has sight in the table, and successful target light
     /// evaluations, read from one atomic word. A mob without sight takes no look, so it moves neither.
     pub hunt: HuntWord,
@@ -342,6 +348,7 @@ impl ServerStats {
             "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
             self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
         )?;
+        writeln!(f, "reduced: {} turns, {} mm walked", self.reduced_turns, self.reduced_walked_mm)?;
         writeln!(
             f,
             "promotions: {} moved, {} held back, longest wait {} ticks",
@@ -454,11 +461,14 @@ pub(crate) struct Counters {
     reduced_reads: AtomicU64,
     reduced_reads_most: AtomicU64,
     reduced_held_reads: AtomicU64,
+    reduced_turns: AtomicU64,
+    reduced_walked_mm: AtomicU64,
     mob_falls: AtomicU64,
     mob_fall_waits: AtomicU64,
     mob_promotions: AtomicU64,
     mob_promotions_held_back: AtomicU64,
     mob_check_wait_longest_ticks: AtomicU64,
+    mob_check_waits: Histogram,
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
@@ -542,11 +552,14 @@ impl Default for Counters {
             reduced_reads: AtomicU64::default(),
             reduced_reads_most: AtomicU64::default(),
             reduced_held_reads: AtomicU64::default(),
+            reduced_turns: AtomicU64::default(),
+            reduced_walked_mm: AtomicU64::default(),
             mob_falls: AtomicU64::default(),
             mob_fall_waits: AtomicU64::default(),
             mob_promotions: AtomicU64::default(),
             mob_promotions_held_back: AtomicU64::default(),
             mob_check_wait_longest_ticks: AtomicU64::default(),
+            mob_check_waits: Histogram::default(),
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
@@ -706,6 +719,15 @@ impl Counters {
         self.mob_promotions.fetch_add(moved, Relaxed);
         self.mob_promotions_held_back.fetch_add(held_back, Relaxed);
         self.mob_check_wait_longest_ticks.fetch_max(longest_wait, Relaxed);
+        self.mob_check_waits.record(Duration::from_micros(longest_wait));
+    }
+
+    pub(crate) fn reduced_turns(&self, turns: u64) {
+        self.reduced_turns.fetch_add(turns, Relaxed);
+    }
+
+    pub(crate) fn reduced_walked(&self, mm: u64) {
+        self.reduced_walked_mm.fetch_add(mm, Relaxed);
     }
 
     pub(crate) fn mob_hunting(&self) {
@@ -958,11 +980,14 @@ impl Counters {
             reduced_reads: self.reduced_reads.load(Relaxed),
             reduced_reads_most: self.reduced_reads_most.load(Relaxed),
             reduced_held_reads: self.reduced_held_reads.load(Relaxed),
+            reduced_turns: self.reduced_turns.load(Relaxed),
+            reduced_walked_mm: self.reduced_walked_mm.load(Relaxed),
             mob_falls: self.mob_falls.load(Relaxed),
             mob_fall_waits: self.mob_fall_waits.load(Relaxed),
             mob_promotions: self.mob_promotions.load(Relaxed),
             mob_promotions_held_back: self.mob_promotions_held_back.load(Relaxed),
             mob_check_wait_longest_ticks: self.mob_check_wait_longest_ticks.load(Relaxed),
+            mob_check_waits: self.mob_check_waits.snapshot(),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),

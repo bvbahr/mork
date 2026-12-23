@@ -355,6 +355,13 @@ fn a_steerer_walks_to_the_last_seen_place_stands_and_forgets_after_give_up() {
 fn out_of_sight(change: impl FnOnce(&mut crate::ServerOptions)) -> (Arena, ActorHandle) {
     let mut arena = Arena::open_with(change);
     let player = arena.add_player(0, 15.0, 0.0);
+    // Ground under the player, who stands past the floor's edge: a pursuer is routed only while it is stepped, and
+    // a player who falls takes the sim's reach down with them.
+    let (cx, cz) = arena.centre;
+    for [dx, dz] in (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| [dx, dz])) {
+        let under = VoxelPos::new(cx + 30 + dx, arena.floor_y, cz + dz);
+        let _ = arena.sim.edit(under, block("stone"), &arena.shared);
+    }
     arena.settle();
     (arena, player)
 }
@@ -637,6 +644,9 @@ fn an_edit_above_a_built_cell_on_the_layer_under_a_chunk_boundary_rebuilds_its_c
         }
     }
     let mob = arena.add_mob(NAVIGATOR, -4.0, 0.0);
+    // The platform is laid where the mob stands, so that its field is searched whole, for a follower off the graph.
+    // The mob is made the full tier's: one with a block in its body is the reduced tier's, which is not routed.
+    arena.sim.mobs.get_mut(mob).expect("mob").tier = crate::mobs::Tier::Full;
     remember(&mut arena, mob, player, [-12, 6]);
     step_until(&mut arena, 200, "a route is given", |arena| route_of(arena, mob).is_some());
     arena.step_tick();
