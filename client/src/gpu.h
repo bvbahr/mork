@@ -44,6 +44,10 @@ typedef enum {
     GPU_SPAN_UPLOAD,
     GPU_SPAN_ACTORS,
     GPU_SPAN_TERRAIN,
+    /* The look study's own (look.h), which its window prints apart from the core's timings. */
+    GPU_SPAN_TUFTS,
+    GPU_SPAN_SKY,
+    GPU_SPAN_POST,
     GPU_SPANS
 } GpuSpan;
 

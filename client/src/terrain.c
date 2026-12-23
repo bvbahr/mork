@@ -88,6 +88,7 @@ static const char *const TERRAIN_VS =
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
     "  uint run = drawn[quad / RUN_QUADS];\n"
+    "  uint vertex = uint(gl_VertexID);\n"
     "  uint page = run / PAGE_RUNS;\n"
     "  uint slot = run % PAGE_RUNS * RUN_QUADS + quad % RUN_QUADS;\n"
     "  ivec4 header = headers[page];\n"
@@ -106,7 +107,7 @@ static const char *const TERRAIN_VS =
     "  uint light = quads[at + 2u];\n"
     "  uint face = shape >> 15 & 7u;\n"
     "  uint axis = face >> 1;\n"
-    "  uint k = CORNERS[gl_VertexID];\n"
+    "  uint k = CORNERS[vertex];\n"
     /* The corners go round counter-clockwise seen from the positive side of the axis; a negative
        face is seen from the other side, so its triangles go round the other way. */
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
@@ -131,7 +132,7 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     "  v_face = face;\n"
     "#ifdef FACETS\n"
-    "  look_facet_vertex(header.xyz, shape, look, face, corner, k, page * PAGE_QUADS + slot);\n"
+    "  look_facet_vertex(header.xyz, look, face, k, vertex, page * PAGE_QUADS + slot);\n"
     "#elif defined(LOOK)\n"
     "  v_normal = vec3(0.0);\n"
     "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
@@ -339,6 +340,10 @@ static const char *const TERRAIN_FS =
     "    discard;\n"
     "  }\n"
     "#endif\n"
+    "#ifdef BARE_PIXELS\n"
+    "  frag = vec4(v_light / 15.0, 1.0);\n"
+    "  return;\n"
+    "#endif\n"
     "  int coarse = coarse_of(v_block);\n"
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
@@ -354,8 +359,12 @@ static const char *const TERRAIN_FS =
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
     "#ifdef FACETS\n"
     "  const vec3 fire = vec3(1.0);\n"
+    "#ifdef NATURAL\n"
+    "  frag = vec4(look_ground_drawn(curve, fog, v_seen, v_light, carried), 1.0);\n"
+    "#else\n"
     "  vec4 kind = colours[min(v_block & 0xffffu, KINDS - 1u)];\n"
     "  frag = vec4(look_terrain(curve, fog, v_seen, kind.rgb, kind.a, v_face, v_light, carried), 1.0);\n"
+    "#endif\n"
     "  return;\n"
     "#else\n"
     "#ifdef LOOK\n"
@@ -407,13 +416,18 @@ typedef struct TerrainPlacement {
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
 constexpr size_t TERRAIN_SOURCE_CAPACITY = 131072;
 
+/* Which pages, or under the look study's `facets` which runs, a pipeline draws. */
+typedef enum TerrainPages { OTHER_PAGES, LADDER_PAGES, NATURAL_PAGES } TerrainPages;
+
 /* `source` after the version line, which says what SPAN is, and, for the ladders' pipeline, LADDERS' definition, written into
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
-static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
+static const char *versioned(char *out, size_t capacity, const char *source, TerrainPages pages)
 {
-    int written = snprintf(out, capacity, "%s%s%s%s%s", look_glsl_version(), look_on() ? "#define LOOK\n" : "",
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", look_glsl_version(), look_on() ? "#define LOOK\n" : "",
                            look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
-                           ladders ? "#define LADDERS\n" : "", source);
+                           look_has(LOOK_BARE_PIXELS) ? "#define BARE_PIXELS\n" : "",
+                           pages == LADDER_PAGES ? "#define LADDERS\n" : "",
+                           pages == NATURAL_PAGES ? "#define NATURAL\n" : "", source);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
@@ -433,9 +447,8 @@ static const char *with_look(char *out, size_t capacity, const char *source, con
     return written < 0 || (size_t)written >= capacity ? nullptr : out;
 }
 
-/* The pipeline of the pages of ladders' faces when `ladders` is set, else of every other page, and
-   in `discards` whether its fragment stage, as assembled, can discard. */
-static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDiscards *discards)
+/* The pipeline of `pages`, and in `discards` whether its fragment stage, as assembled, can discard. */
+static sg_pipeline make_pipeline(LightCheckShading check, TerrainPages pages, ShaderDiscards *discards)
 {
     *discards = SHADER_DISCARDS_UNKNOWN;
     static char vertex[TERRAIN_SOURCE_CAPACITY];
@@ -443,8 +456,8 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     static char head[TERRAIN_SOURCE_CAPACITY];
     static char fragment[TERRAIN_SOURCE_CAPACITY];
     static char after[TERRAIN_SOURCE_CAPACITY];
-    const char *vertex_source = versioned(vertex, sizeof vertex, TERRAIN_VS, ladders);
-    const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, ladders);
+    const char *vertex_source = versioned(vertex, sizeof vertex, TERRAIN_VS, pages);
+    const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pages);
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
     const char *source =
@@ -507,7 +520,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
                 .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
             },
         },
-        .label = ladders ? "terrain ladders shader" : "terrain shader",
+        .label = pages == LADDER_PAGES ? "terrain ladders shader" : "terrain shader",
     };
     if (look_on()) {
         description.uniform_blocks[5] = (sg_shader_uniform_block){
@@ -552,7 +565,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
            the slits that opens. */
         .cull_mode = look_has(LOOK_FACETS) && !look_has(LOOK_ONE_SIDED) ? SG_CULLMODE_NONE : SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
-        .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
+        .label = pages == LADDER_PAGES ? "terrain ladders pipeline" : "terrain pipeline",
     });
 }
 
@@ -601,14 +614,17 @@ void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, c
 
 bool terrain_remake(TerrainRenderer *renderer)
 {
-    sg_pipeline *const pipelines[2] = { &renderer->pipeline, &renderer->ladder_pipeline };
+    sg_pipeline *const pipelines[3] = { [OTHER_PAGES] = &renderer->pipeline, [LADDER_PAGES] = &renderer->ladder_pipeline,
+                                        [NATURAL_PAGES] = &renderer->natural_pipeline };
     bool made = true;
-    for (int ladders = 0; ladders < 2; ladders++) {
-        sg_destroy_shader(sg_query_pipeline_desc(*pipelines[ladders]).shader);
-        sg_destroy_pipeline(*pipelines[ladders]);
+    for (int pages = 0; pages < (look_has(LOOK_FACETS) ? 3 : 2); pages++) {
+        if (pipelines[pages]->id != SG_INVALID_ID) {
+            sg_destroy_shader(sg_query_pipeline_desc(*pipelines[pages]).shader);
+            sg_destroy_pipeline(*pipelines[pages]);
+        }
         ShaderDiscards discards;
-        *pipelines[ladders] = make_pipeline((LightCheckShading){ .darken = 1 }, ladders == 1, &discards);
-        made = made && sg_query_pipeline_state(*pipelines[ladders]) == SG_RESOURCESTATE_VALID;
+        *pipelines[pages] = make_pipeline((LightCheckShading){ .darken = 1 }, (TerrainPages)pages, &discards);
+        made = made && sg_query_pipeline_state(*pipelines[pages]) == SG_RESOURCESTATE_VALID;
     }
     return made;
 }
@@ -656,9 +672,21 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
     renderer->ladder_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->ladder_drawn });
     ShaderDiscards discards, ladders_discard;
-    renderer->pipeline = make_pipeline(check, false, &discards);
-    renderer->ladder_pipeline = make_pipeline(check, true, &ladders_discard);
-    const sg_buffer buffers[TERRAIN_GPU_BUFFERS] = {
+    renderer->pipeline = make_pipeline(check, OTHER_PAGES, &discards);
+    renderer->ladder_pipeline = make_pipeline(check, LADDER_PAGES, &ladders_discard);
+    if (look_ways() != nullptr) {
+        ShaderDiscards natural_discards;
+        renderer->natural_drawn = make_storage(drawn_bytes, "terrain drawn natural runs");
+        renderer->natural_drawn_staging = make_staging(drawn_bytes, "terrain drawn natural runs staging");
+        renderer->natural_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->natural_drawn });
+        renderer->natural_pipeline = make_pipeline(check, NATURAL_PAGES, &natural_discards);
+        if (sg_query_pipeline_state(renderer->natural_pipeline) != SG_RESOURCESTATE_VALID
+            || natural_discards != SHADER_DISCARDS_NEVER) {
+            fprintf(stderr, "terrain: the GPU refused the natural ground's pipeline, or it may discard\n");
+            return false;
+        }
+    }
+    const sg_buffer buffers[] = {
         renderer->quads,         renderer->headers,         renderer->drawn,         renderer->ladder_drawn,
         renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging, renderer->ladder_drawn_staging,
     };
@@ -787,6 +815,8 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
     upload_runs(renderer->drawn_staging, renderer->drawn, renderer->cull.drawn_runs, renderer->cull.drawn_count);
     upload_runs(renderer->ladder_drawn_staging, renderer->ladder_drawn, renderer->cull.ladder_runs,
                 renderer->cull.ladder_count);
+    upload_runs(renderer->natural_drawn_staging, renderer->natural_drawn, renderer->cull.natural_runs,
+                renderer->cull.natural_count);
 }
 
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect)
@@ -810,6 +840,7 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         sg_view drawn;
         uint32_t runs;
     } passes[] = {
+        { renderer->natural_pipeline, renderer->natural_drawn_view, renderer->cull.natural_count },
         { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count },
         { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count },
     };

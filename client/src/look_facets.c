@@ -29,8 +29,9 @@ typedef struct Facet {
     float centre[3], normal[3];
     float area;
     float of[4];
-    /* How level the ground lies there before the push. */
+    /* How level the ground lies there before the push, and its middle then. */
     float level;
+    float rest[3];
     /* The same and the height, averaged over the land around. */
     float land, height;
     uint8_t made;
@@ -67,7 +68,8 @@ static float unit(uint32_t h)
     return (float)(h & 0xffff) / 65535.0f;
 }
 
-/* The tetrahedron `f` lies in, as common.glsl's `look_tetra`. */
+/* The tetrahedron of its lattice cell that `f`, the place in the cell, lies in: the two steps on the way from
+   the cell's low corner to its high one, and which of the six it is. */
 static int tetra(const float f[3], int first[3], int second[3])
 {
     static const int FIRST[6] = { 0, 0, 2, 1, 1, 2 }, NEXT[6] = { 1, 2, 0, 0, 2, 1 };
@@ -88,7 +90,8 @@ static void add_throw(const int c[3], float share, float out[3])
     out[2] += share * ((float)(h >> 20 & 1023) / 511.5f - 1) * side;
 }
 
-/* `p` with the push there, as common.glsl's `look_push`. */
+/* `p` with the push there: linear in each tetrahedron, so every facet of the ground stays flat, and of the
+   place alone, so faces that share a corner stay joined. */
 static void pushed(const float p[3], float out[3])
 {
     int b[3], first[3], second[3], at[3];
@@ -308,7 +311,8 @@ static void take_planes(bool as_pushed)
 {
     for (uint32_t f = 0; f < ground.facet_count; f++) {
         Facet *facet = &ground.facets[f];
-        *facet = (Facet){ .key = facet->key, .level = facet->normal[1] };
+        *facet = (Facet){ .key = facet->key, .level = facet->normal[1],
+                          .rest = { facet->centre[0], facet->centre[1], facet->centre[2] } };
     }
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
@@ -554,12 +558,17 @@ static void settle_facets(void)
     }
 }
 
+/* A corner's move from the mesh to where it is drawn: 10 bits an axis, signed, in 128ths of its cell. */
 static uint32_t packed(const Corner *corner)
 {
     uint32_t word = corner->built ? 1u << 30 : 0;
-    float scale = 128.0f / (float)(1 << corner->level);
+    float scale = 128.0f / (float)(1 << corner->level), drawn[3];
+    memcpy(drawn, corner->p, sizeof drawn);
+    if (!corner->built) {
+        pushed(corner->p, drawn);
+    }
     for (int i = 0; i < 3; i++) {
-        long moved = lroundf((corner->p[i] - (float)corner->at[i]) * scale);
+        long moved = lroundf((drawn[i] - (float)corner->at[i]) * scale);
         moved = moved < -511 ? -511 : moved > 511 ? 511 : moved;
         word |= ((uint32_t)moved & 1023) << (10 * i);
     }
@@ -580,6 +589,48 @@ static uint32_t packed_normal(const float n[3])
         a = folded;
     }
     return (uint32_t)lroundf((a + 1) * 127) | (uint32_t)lroundf((b + 1) * 127) << 8;
+}
+
+/* Which of its coat's three tones a facet takes where the noise is `pick`. */
+static uint32_t tone_of(int made, float pick)
+{
+    float full = made == FACET_TURF ? ground.tune[TUNE_dry_from][0] : made == FACET_EARTH ? 0.55f : 0.60f;
+    float half = made == FACET_TURF ? full - 0.14f : made == FACET_EARTH ? 0.42f : 0.45f;
+    return pick > full ? 2 : pick > half ? 1 : 0;
+}
+
+/* A facet as the vertex stage reads it, for a quad of the chunk whose low corner is `base`: in the first word
+   its normal (16 bits), its middle's x and z from 8 voxels before the chunk (5 bits each), what it is made of
+   (2 bits) and its tone near by and far off (2 bits each); in the second its own shifts of value and hue (8
+   bits each) and the ground's height at that middle before the push, in 32nds from 32 voxels below the chunk
+   (12 bits). */
+static void packed_facet(const Facet *facet, const int32_t base[3], uint32_t out[2])
+{
+    int b[3], first[3], second[3], middle[3];
+    /* The place in the lattice cell of a point in each of its six tetrahedra. */
+    static const float WITHIN[6][3] = { { .8f, .5f, .2f }, { .8f, .2f, .5f }, { .5f, .2f, .8f },
+                                        { .5f, .8f, .2f }, { .2f, .8f, .5f }, { .2f, .5f, .8f } };
+    int which = tetra(WITHIN[facet->key >> 54 & 7], first, second);
+    for (int i = 0; i < 3; i++) {
+        b[i] = (int)(facet->key >> (18 * i) & ((1u << 18) - 1)) - (1 << 17);
+        middle[i] = 4 * b[i] + first[i] + second[i] + 1;
+    }
+    /* The noise and the hashes go round the ground map's side. */
+    float x = (float)(4 * (b[0] & 127) + middle[0] - 4 * b[0]), z = (float)(4 * (b[2] & 127) + middle[2] - 4 * b[2]);
+    float y = (float)middle[1];
+    uint32_t h = hashed(facets_hash_at(4 * b[0], 4 * b[1], 4 * b[2]) + (uint32_t)which * 7919u);
+    /* Rock lies in broader beds than turf. */
+    float broad = facet->made == FACET_ROCK ? facets_drift(x / 46 + y / 26, z / 46 + y / 26)
+                                            : facets_drift(x / 26 + y / 40, z / 26 + y / 40);
+    float own = unit(hashed(h + 11));
+    float fall = -(((float)middle[0] - facet->rest[0]) * facet->normal[0] + ((float)middle[2] - facet->rest[2]) * facet->normal[2])
+               / fmaxf(facet->normal[1], 0.25f);
+    float height = facet->rest[1] + fminf(fmaxf(fall, -3), 3) - (float)base[1] + 32;
+    out[0] = packed_normal(facet->normal) | (uint32_t)((middle[0] - base[0] + 8) & 31) << 16
+           | (uint32_t)((middle[2] - base[2] + 8) & 31) << 21 | (uint32_t)facet->made << 26
+           | tone_of(facet->made, broad + 0.22f * (own - broad)) << 28 | tone_of(facet->made, broad + 0.08f * (own - broad)) << 30;
+    out[1] = (uint32_t)lroundf(unit(h) * 255) | (uint32_t)lroundf(unit(hashed(h + 5)) * 255) << 8
+           | (uint32_t)lroundf(fminf(fmaxf(height, 0), 127) * 32) << 16;
 }
 
 /* Counts a facet along `n` to the way nearest it, for the run of quads it is drawn in. */
@@ -604,6 +655,7 @@ static void face_way(FacetWays *ways, uint32_t run, const float n[3])
 static void begin_ways(FacetWays *ways, uint32_t runs)
 {
     memset(ways->runs, 0, runs * sizeof *ways->runs);
+    memset(ways->natural, true, runs * sizeof *ways->natural);
     for (int w = 0; w < FACET_WAYS; w++) {
         float y = 1 - (2 * (float)w + 1) / FACET_WAYS, turn = 2.3999632f * (float)w, wide = sqrtf(1 - y * y);
         ways->way[w][0] = wide * cosf(turn);
@@ -643,17 +695,21 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
                 words[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
             }
         }
-        words[4] = 0;
+        memset(&words[4], 0, 4 * sizeof *words);
         if (face->made == FACET_BUILT) {
+            ways->natural[run] = false;
             float n[3] = {};
             n[face->face >> 1] = face->face & 1 ? 1 : -1;
             face_way(ways, run, n);
             continue;
         }
+        const int32_t *chunk = &terrain->page_headers[(size_t)(face->quad / MORK_PAGE_QUADS) * 4];
+        const int32_t base[3] = { chunk[0] * MORK_CHUNK_EDGE_VOXELS, chunk[1] * MORK_CHUNK_EDGE_VOXELS,
+                                  chunk[2] * MORK_CHUNK_EDGE_VOXELS };
         for (int t = 0; t < 2; t++) {
-            const float *n = ground.facets[face->facets[t]].normal;
-            words[4] |= packed_normal(n) << (16 * t);
-            face_way(ways, run, n);
+            const Facet *facet = &ground.facets[face->facets[t]];
+            packed_facet(facet, base, &words[4 + 2 * t]);
+            face_way(ways, run, facet->normal);
         }
     }
     return true;

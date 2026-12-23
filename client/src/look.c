@@ -80,7 +80,7 @@ static const char *const NAMES[LOOK_PARTS] = {
     [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",   [LOOK_MUTED] = "muted",
     [LOOK_FACETS] = "facets", [LOOK_TUFTS] = "tufts", [LOOK_WARM_WORN] = "warm-worn", [LOOK_COLD_BLEAK] = "cold-bleak",
     [LOOK_TORCH_FACING] = "torch-facing", [LOOK_MSAA] = "msaa", [LOOK_SMOOTH_EDGES] = "smooth-edges",
-    [LOOK_ONE_SIDED] = "one-sided",
+    [LOOK_ONE_SIDED] = "one-sided", [LOOK_BARE_PIXELS] = "bare-pixels",
 };
 
 static struct {
@@ -628,7 +628,8 @@ static void take_parts(const char *name)
         }
         for (int part = 0; part < LOOK_PARTS; part++) {
             if (strlen(NAMES[part]) == length && memcmp(name, NAMES[part], length) == 0) {
-                look.parts[part] = known = look.on = true;
+                look.parts[part] = known = true;
+                look.on = look.on || part < LOOK_BARE_PIXELS;
             }
         }
         if (!known) {
@@ -651,7 +652,7 @@ bool look_on(void)
 
 bool look_has(LookPart part)
 {
-    return look_on() && look.parts[part];
+    return (look_on() || part >= LOOK_BARE_PIXELS) && look.parts[part];
 }
 
 int look_samples(void)
@@ -919,12 +920,14 @@ static const char *joined(char *out, size_t capacity, const char *const *parts, 
 
 /* The vertex stages' and the fragment stages' shared source under `facets`. */
 #define FACETS_VS LOOK_VS_GLSL, look_tune_glsl(), look_glsl(COMMON_GLSL)
+/* The uniforms are the pixel stage's own, by one name in one program. */
+#define FACETS_AIR_VS "#define IN_VERTEX\nuniform vec4 fog;\nuniform vec4 curve;\n", SKY_GLSL, look_glsl(AIR_FRAG)
 #define FACETS_FS LOOK_COMMON(LOOK_GROUND_FS), look_tune_glsl(), look_glsl(COMMON_GLSL), look_glsl(AIR_FRAG)
 
 const char *look_terrain_vs(void)
 {
     static char source[SOURCE_BYTES];
-    return look_has(LOOK_FACETS) ? SOURCE(source, FACETS_VS, look_glsl(FACETS_VERT)) : LOOK_VS_GLSL;
+    return look_has(LOOK_FACETS) ? SOURCE(source, FACETS_VS, FACETS_AIR_VS, look_glsl(FACETS_VERT)) : LOOK_VS_GLSL;
 }
 
 const char *look_terrain_fs(void)
@@ -1275,7 +1278,8 @@ bool look_init(int width, int height, uint32_t pages)
         look.moved = calloc(1, look.moved_bytes);
         size_t runs = (size_t)pages * (MORK_PAGE_QUADS / MORK_RUN_QUADS);
         look.ways.runs = malloc(runs * sizeof *look.ways.runs);
-        if (look.moved == nullptr || look.ways.runs == nullptr) {
+        look.ways.natural = calloc(runs, sizeof *look.ways.natural);
+        if (look.moved == nullptr || look.ways.runs == nullptr || look.ways.natural == nullptr) {
             return false;
         }
         memset(look.ways.runs, 0xff, runs * sizeof *look.ways.runs);
@@ -1327,6 +1331,7 @@ void look_shutdown(void)
     free(look.stands);
     free(look.moved);
     free(look.ways.runs);
+    free(look.ways.natural);
     free(look.clumps);
     facets_shutdown();
 }
@@ -1821,6 +1826,7 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     constexpr size_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
     for (uint32_t i = 0; look.ways.runs != nullptr && i < terrain->dirty_count; i++) {
         memset(&look.ways.runs[terrain->dirty[i] * PAGE_RUNS], 0xff, PAGE_RUNS * sizeof *look.ways.runs);
+        memset(&look.ways.natural[terrain->dirty[i] * PAGE_RUNS], false, PAGE_RUNS * sizeof *look.ways.natural);
     }
     /* The faceted ground costs far more than a frame: it is built once the view is whole and its pages
        rest, and now and then while they do not. */
@@ -1988,6 +1994,7 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
                      const LightCurve *curve)
 {
     bool facets = look_has(LOOK_FACETS);
+    gpu_span_begin(GPU_SPAN_TUFTS);
     if (look_has(facets ? LOOK_TUFTS : LOOK_GRASS)) {
         Draw draw = {};
         camera_view_projection(camera, aspect, draw.view_proj);
@@ -2012,6 +2019,8 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
             sg_draw(0, GRASS_VERTICES, GRASS_CELLS * GRASS_CELLS * GRASS_TUFTS);
         }
     }
+    gpu_span_end(GPU_SPAN_TUFTS);
+    gpu_span_begin(GPU_SPAN_SKY);
     if (look_has(LOOK_SKY)) {
         const float *f = camera->forward;
         float length = sqrtf(f[0] * f[0] + f[2] * f[2]);
@@ -2035,6 +2044,7 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
         sg_apply_uniforms(2, &SG_RANGE(look.uniforms));
         sg_draw(0, 3, 1);
     }
+    gpu_span_end(GPU_SPAN_SKY);
 }
 
 static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view glow, const float step_by[4], bool toned)
@@ -2075,6 +2085,7 @@ static void tone_world(const WorldTarget *target)
 
 void look_post(const WorldTarget *target)
 {
+    gpu_span_begin(GPU_SPAN_POST);
     bool toned = look_has(LOOK_BLOOM) || look_has(LOOK_TONE);
     if (toned) {
         tone_world(target);
@@ -2082,6 +2093,55 @@ void look_post(const WorldTarget *target)
     if (look_has(LOOK_SMOOTH_EDGES)) {
         post_pass(look.edges, look.smoothed_attachment, toned ? look.shown_texture : target->colour_texture, (sg_view){},
                   (float[4]){ 1.0f / (float)target->width, 1.0f / (float)target->height, 0, 0 }, false);
+    }
+    gpu_span_end(GPU_SPAN_POST);
+}
+
+/* --- What it costs. --- */
+
+constexpr int FIRST_SPAN = GPU_SPAN_TUFTS;
+constexpr int OWN_SPANS = GPU_SPANS - FIRST_SPAN;
+constexpr int MOST_TIMES = 8192;
+static struct {
+    float us[OWN_SPANS][MOST_TIMES];
+    int count[OWN_SPANS];
+} times_of;
+
+void look_take_times(const GpuTimes *times)
+{
+    for (int span = 0; look_on() && span < OWN_SPANS; span++) {
+        if (times->timed[FIRST_SPAN + span] && times_of.count[span] < MOST_TIMES) {
+            times_of.us[span][times_of.count[span]++] = (float)times->ns[FIRST_SPAN + span] / 1000;
+        }
+    }
+}
+
+void look_forget_times(void)
+{
+    memset(times_of.count, 0, sizeof times_of.count);
+}
+
+static int compare_times(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return (x > y) - (x < y);
+}
+
+void look_report_times(void)
+{
+    static const char *const SPANS[] = { "tufts", "sky", "post" };
+    for (int span = 0; span < OWN_SPANS; span++) {
+        int count = times_of.count[span];
+        if (count == 0) {
+            continue;
+        }
+        float *us = times_of.us[span], sum = 0;
+        qsort(us, (size_t)count, sizeof *us, compare_times);
+        for (int i = 0; i < count; i++) {
+            sum += us[i];
+        }
+        printf("look: gpu-%s mean %.0f p99 %.0f us, %d counted\n", SPANS[span], (double)(sum / (float)count),
+               (double)us[(count - 1) * 99 / 100], count);
     }
 }
 

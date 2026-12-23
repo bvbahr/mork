@@ -58,6 +58,9 @@ typedef struct TerrainCull {
     uint32_t drawn_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
+    /* Under `ways`, the runs of natural ground alone, apart from the rest. */
+    uint32_t *natural_runs;
+    uint32_t natural_count;
     /* Which ways each run's faces are drawn, where the look study's facets draw them off their own planes
        and out of their chunks, or null: runs are then left out by these ways in place of the voxels'
        facings, and boxes are taken wider. */
@@ -87,7 +90,7 @@ void terrain_sector_box(const MorkPosition *eye, const int32_t sector[3], float 
    hold a face that may point at it, nearest ring of chunks first. */
 void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect);
 
-/* The runs last culled, both lists: what terrain's draws cost the GPU follows them. */
+/* The runs last culled, every list: what terrain's draws cost the GPU follows them. */
 uint32_t terrain_cull_runs(const TerrainCull *cull);
 
 #endif

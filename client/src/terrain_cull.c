@@ -19,9 +19,10 @@ bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
     cull->seen_order = malloc((size_t)page_count * sizeof *cull->seen_order);
     cull->drawn_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->drawn_runs);
     cull->ladder_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->ladder_runs);
+    cull->natural_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->natural_runs);
     if (cull->page_headers == nullptr || cull->next_live == nullptr || cull->sectors == nullptr
         || cull->seen_pages == nullptr || cull->seen_order == nullptr || cull->drawn_runs == nullptr
-        || cull->ladder_runs == nullptr) {
+        || cull->ladder_runs == nullptr || cull->natural_runs == nullptr) {
         fprintf(stderr, "terrain: no memory for the cull's copy of %u pages in %u sectors\n", (unsigned)page_count,
                 (unsigned)chunks);
         return false;
@@ -38,6 +39,7 @@ void terrain_cull_shutdown(TerrainCull *cull)
     free(cull->seen_order);
     free(cull->drawn_runs);
     free(cull->ladder_runs);
+    free(cull->natural_runs);
     memset(cull, 0, sizeof *cull);
 }
 
@@ -161,6 +163,7 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
     }
     cull->drawn_count = 0;
     cull->ladder_count = 0;
+    cull->natural_count = 0;
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
@@ -174,7 +177,9 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
             uint32_t at_eye = cull->ways == nullptr ? of & facing
                             : of == 0               ? 0
                                                     : cull->ways->runs[page * TERRAIN_PAGE_RUNS + run] & facing;
-            if (at_eye != 0) {
+            if (at_eye != 0 && !ladders && cull->ways != nullptr && cull->ways->natural[page * TERRAIN_PAGE_RUNS + run]) {
+                cull->natural_runs[cull->natural_count++] = page * TERRAIN_PAGE_RUNS + run;
+            } else if (at_eye != 0) {
                 runs[(*count)++] = page * TERRAIN_PAGE_RUNS + run;
             }
         }
@@ -259,5 +264,5 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 
 uint32_t terrain_cull_runs(const TerrainCull *cull)
 {
-    return cull->drawn_count + cull->ladder_count;
+    return cull->drawn_count + cull->ladder_count + cull->natural_count;
 }

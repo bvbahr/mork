@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "gpu.h"
 #include "look_facets.h"
 #include "look_tune.h"
 #include "mork_core.h"
@@ -60,6 +61,9 @@ typedef enum LookPart {
     LOOK_SMOOTH_EDGES,
     /* For measuring: `facets` with the ground's back faces culled, as a mesh with no folds would have them. */
     LOOK_ONE_SIDED,
+    /* For measuring, and no part of the look, so that the plain client takes it too: the terrain's pixels in a
+       flat colour, with nothing worked out. */
+    LOOK_BARE_PIXELS,
     LOOK_PARTS,
 } LookPart;
 
@@ -160,6 +164,12 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
 void look_post(const WorldTarget *target);
 sg_image look_shown(const WorldTarget *target);
 sg_view look_shown_texture(const WorldTarget *target);
+
+/* What the study's own spans of the frame cost the GPU: takes a frame's times, forgets them all, and prints
+   them as the run ends. */
+void look_take_times(const GpuTimes *times);
+void look_forget_times(void);
+void look_report_times(void);
 
 /* The lab, for trying looks with no rebuild and no new visit: with MORK_LOOK_LAB=<dir> the client keeps its
    visit and draws only what <dir>/ask asks, lines of `parts`, `tune`, `figures`, `wait <ms>`, `quit` and

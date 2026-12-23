@@ -1,31 +1,27 @@
 /* The terrain's surfaces under `facets`: a facet of the ground is one flat colour, and so is a built block
    but for what is worn into it, each with hard borders. */
-SPAN in vec3 v_rest;
-SPAN in vec3 v_cell;
-flat in uvec2 v_facet;
-flat in vec3 v_centre;
-flat in vec3 v_plane;
-/* A facet's own shift of value and hue. */
-vec3 look_varied(vec3 c, uint h, float value, float hue) {
-  float a = look_unit(h) * 2.0 - 1.0, b = look_unit(look_hashed(h + 5u)) * 2.0 - 1.0;
-  return c * (1.0 + a * value) * (1.0 + vec3(b, 0.0, -b) * hue);
+flat in uvec4 v_ground;
+SPAN in vec4 v_air;
+/* The natural ground's drawn colour. `light` is v_light. Where the open sky alone lights it, as over nearly
+   all of it, the facet's colour in the sun or out of it was worked out with its vertices, and so was the
+   haze. */
+vec3 look_ground_drawn(vec4 curve, vec4 fog, vec3 seen, vec3 light, float carried) {
+  float fake = look_more.w > 0.0 ? look_torch_level(seen) : 0.0;
+  float most = max(carried, fake);
+  float past = look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
+  if (light.x > 14.9 && light.y <= 0.0 && most <= 0.0) {
+    return mix(look_unpacked(v_ground.z), look_unpacked(v_ground.w), past) * v_air.a + v_air.rgb;
+  }
+  vec3 albedo = look_unpacked(v_ground.x);
+  float by_body = most > 0.0 ? look_past_bodies(seen, look_torch.xyz - seen, false, 1) : 1.0;
+  vec3 lit = look_light(curve, look_unfolded(v_ground.y), seen, float(v_ground.y >> 16) / 255.0 * past, light.x, light.y, most, by_body);
+  float level = max(max(sky_lit(light.x), light.y), most);
+  return look_fade(curve, fog, look_encoded(albedo * albedo * lit * look_open(light.z)), level, light.x, seen);
 }
-/* The facets' own shifts and each coat's tones calm with distance (`away`, in metres), and farther off the
-   coats draw together too, so that far hills read by their planes of light and shade. */
-vec3 look_natural(uint made, uint h, vec3 centre, float away) {
-  float far = smoothstep(14.0, 55.0, away);
-  /* Rock lies in broader beds than turf. */
-  float broad = made == 2u ? look_drift(centre.xz / 46.0 + centre.y / 26.0) : look_drift(centre.xz / 26.0 + centre.y / 40.0);
-  float own = look_unit(look_hashed(h + 11u));
-  float pick = mix(broad, own, 0.22 - 0.14 * far);
-  float tone = made == 0u ? (pick > T_dry_from ? 1.0 : pick > T_dry_from - 0.14 ? 0.45 : 0.0)
-             : made == 1u ? (pick > 0.55 ? 1.0 : pick > 0.42 ? 0.5 : 0.0)
-             : (pick > 0.60 ? 1.0 : pick > 0.45 ? 0.5 : 0.0);
-  tone = mix(tone, 0.5, 0.85 * far);
-  vec3 c = made == 0u ? mix(T_turf, T_turf_dry, tone) : made == 1u ? mix(T_earth, T_earth_pale, tone)
-         : made == 2u ? mix(T_rock, T_rock_dark, tone) : T_dust;
-  c = mix(c, (T_turf + T_turf_dry + T_earth_pale + T_rock) * 0.25, T_far_calm * smoothstep(16.0, 75.0, away));
-  return look_varied(c, h, T_facet_value * (1.0 - 0.85 * far), T_facet_hue * (1.0 - far));
+#ifndef NATURAL
+/* A block's own shift of value and hue. */
+vec3 look_varied(vec3 c, uint h, float value, float hue) {
+  return look_shifted(c, vec2(look_unit(h), look_unit(look_hashed(h + 5u))) * 2.0 - 1.0, value, hue);
 }
 /* A built block's colour at `p`, in voxels, on a face of `axis` and outward side `out_of`, `away` metres
    off: what is worn into single blocks calms with distance, where it would only be spots. */
@@ -91,28 +87,17 @@ vec3 look_built(vec3 base, float layer, vec3 p, uint axis, vec3 out_of, float aw
 }
 /* The terrain's drawn colour. `light` is v_light. */
 vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint face, vec3 light, float carried) {
+  if (layer < 2.5) { return look_ground_drawn(curve, fog, seen, light, carried); }
   uint axis = face >> 1;
-  vec3 out_of = vec3(0.0);
-  out_of[axis] = (face & 1u) == 1u ? 1.0 : -1.0;
-  bool natural = layer < 2.5;
-  vec3 n = natural ? v_plane : out_of;
-  vec3 albedo;
-  if (natural) {
-    albedo = look_natural(v_facet.y, v_facet.x, v_centre, length(seen));
-  } else {
-    vec3 p = v_cell;
-    p[axis] = floor(p[axis] + 0.5);
-    albedo = look_built(base, layer, p, axis, out_of, length(seen));
-  }
-  float open = 1.0 - (1.0 - light.z / 3.0) * (natural ? T_ao_ground : T_ao_built);
-  /* A facet of the ground lies in the sun or out of it as its middle does, so that shadows are cut along
-     the facets' edges. */
-  vec3 shaded = v_rest + out_of * 0.3;
-  if (natural) {
-    vec2 aside = (v_centre.xz - look_eye.xz) * 0.5 - v_rest.xz;
-    shaded = v_rest + vec3(aside.x, clamp(-dot(n.xz, aside) / max(n.y, 0.25), -1.5, 1.5), aside.y);
-  }
-  float sunlit = look_sunlit(shaded) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
+  vec3 n = vec3(0.0);
+  n[axis] = (face & 1u) == 1u ? 1.0 : -1.0;
+  /* A built block's corners never move, so its pattern is laid by the place itself. */
+  vec3 p = seen * 2.0 + look_eye.xyz;
+  p.xz -= 512.0 * floor(p.xz / 512.0);
+  p[axis] = floor(p[axis] + 0.5);
+  vec3 albedo = look_built(base, layer, p, axis, n, length(seen));
+  float open = 1.0 - (1.0 - light.z / 3.0) * T_ao_built;
+  float sunlit = look_sunlit(seen + n * 0.3) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
   float fake = look_more.w > 0.0 ? look_torch_level(seen) : 0.0;
   float most = max(carried, fake);
   float by_body = most > 0.0 ? look_past_bodies(seen, look_torch.xyz - seen, false, 1) : 1.0;
@@ -120,3 +105,4 @@ vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint 
   float level = max(max(sky_lit(light.x), light.y), most);
   return look_fade(curve, fog, look_encoded(albedo * lit * open), level, light.x, seen);
 }
+#endif

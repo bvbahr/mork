@@ -40,7 +40,7 @@ typedef struct TerrainLight {
 
 /* The GPU buffers the mirror holds: quads, headers, drawn runs and drawn ladder runs, each with its
    staging buffer. */
-constexpr int TERRAIN_GPU_BUFFERS = 8;
+constexpr int TERRAIN_GPU_BUFFERS = 10;
 
 typedef struct TerrainRenderer {
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
@@ -53,6 +53,11 @@ typedef struct TerrainRenderer {
     sg_buffer headers_staging;
     sg_buffer drawn_staging;
     sg_buffer ladder_drawn_staging;
+    /* The runs of natural ground alone, which the look study's facets draw with a pipeline of their own. */
+    sg_buffer natural_drawn;
+    sg_buffer natural_drawn_staging;
+    sg_view natural_drawn_view;
+    sg_pipeline natural_pipeline;
     sg_view quads_view;
     sg_view headers_view;
     sg_view drawn_view;

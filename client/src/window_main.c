@@ -782,11 +782,12 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
         [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
     };
-    for (int span = 0; span < GPU_SPANS; span++) {
+    for (int span = 0; span <= GPU_SPAN_TERRAIN; span++) {
         if (gpu->timed[span]) {
             report_timing(core, TIMINGS[span], gpu->ns[span]);
         }
     }
+    look_take_times(gpu);
 }
 
 /* The world as viewpoint `viewpoint` shows it, saved as that viewpoint's shot. */
@@ -1267,6 +1268,7 @@ static bool look_settle_begin(MorkCore *core)
             fprintf(stderr, "the core gave an error when asked to clear its timings\n");
         }
         gpu_timer_restart();
+        look_forget_times();
         memset(&app.exposure, 0, sizeof app.exposure);
         app.settle_frame = app.frames;
     }
@@ -1537,6 +1539,7 @@ static void cleanup(void)
         report_timings(app.host.core);
         uint64_t timed_frames = app.frames >= app.settle_frame ? app.frames - app.settle_frame : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
+        look_report_times();
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {

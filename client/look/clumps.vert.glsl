@@ -46,7 +46,6 @@ void main() {
   vec3 low = vec3(cell.x, uintBitsToFloat(rest.x), cell.y);
   vec3 a = low + look_moved_by(moved.x, 1.0), c = low + vec3(1.0, 0.0, 1.0) + look_moved_by(moved.z, 1.0);
   vec3 b = third ? low + vec3(1.0, 0.0, 0.0) + look_moved_by(moved.w, 1.0) : low + vec3(0.0, 0.0, 1.0) + look_moved_by(moved.y, 1.0);
-  a += look_push(a); b += look_push(b); c += look_push(c);
   float wc = third ? in_cell.y : in_cell.x, wb = third ? in_cell.x - in_cell.y : in_cell.y - in_cell.x;
   vec3 foot = a * (1.0 - wb - wc) + b * wb + c * wc;
   vec3 ground = normalize(cross(b - a, c - a));

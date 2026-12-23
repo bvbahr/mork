@@ -19,16 +19,24 @@ vec3 look_haze_colour(vec3 seen) {
   vec3 dir = seen / max(length(seen), 0.001);
   return look_sky(normalize(vec3(dir.x, max(dir.y, 0.0), dir.z) + 1e-4));
 }
-/* SKY_GLSL's `fade`, with a haze that starts near. A place no sky light reaches fades to the dark, but from
-   the open even a cave's mouth lies behind air that the sky lights. */
-vec3 look_fade(vec4 curve, vec4 fog, vec3 drawn, float level, float sky_light_level, vec3 seen) {
+/* The sky light in the air before `seen`: a place no sky light reaches fades to the dark, but from the open
+   even a cave's mouth lies behind air that the sky lights. */
+float look_air_lit(float sky_light_level, float metres) {
+  return mix(sky_light_level, 15.0, look_eye.w * smoothstep(20.0, 60.0, metres));
+}
+/* The haze's colour before `seen`, and in `a` how much of it there is: SKY_GLSL's `fade`, with a haze that
+   starts near. */
+vec4 look_air(vec4 curve, vec4 fog, float sky_light_level, vec3 seen) {
   float metres = length(seen);
   float fogged = clamp((metres - fog.x) / (fog.y - fog.x), 0.0, 1.0);
-  float air = mix(sky_light_level, 15.0, look_eye.w * smoothstep(20.0, 60.0, metres));
+  float air = look_air_lit(sky_light_level, metres);
   float skyward = clamp(1.0 - (1.0 - fogged) / fog.z, 0.0, 1.0) * min(air, 1.0);
   float hazed = 1.0 - (1.0 - fogged) * exp(-pow(max(metres - T_haze_from, 0.0) / T_haze_far, T_haze_power));
-  vec3 haze = look_haze_colour(seen) * mix(pow(brightness(curve, air), 1.0 / GAMMA), 1.0, skyward);
-  return max(level, air) > 0.0 ? mix(drawn, haze, hazed) : vec3(0.0);
+  return vec4(look_haze_colour(seen) * mix(pow(brightness(curve, air), 1.0 / GAMMA), 1.0, skyward), hazed);
+}
+vec3 look_fade(vec4 curve, vec4 fog, vec3 drawn, float level, float sky_light_level, vec3 seen) {
+  vec4 air = look_air(curve, fog, sky_light_level, seen);
+  return max(level, look_air_lit(sky_light_level, length(seen))) > 0.0 ? mix(drawn, air.rgb, air.a) : vec3(0.0);
 }
 /* How much of the sun reaches `rest`, from the eye in metres. */
 float look_sunlit(vec3 rest) {
@@ -92,8 +100,10 @@ float look_torch_level(vec3 seen) {
   return look_more.w > 0.0 ? 15.0 * clamp(1.0 - far / T_cave_reach, 0.0, 1.0) : max(look_torch.w - 2.0 * far, 0.0);
 }
 vec3 look_encoded(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / GAMMA)); }
+#ifndef IN_VERTEX
 /* What the drawn triangle faces, turned to the eye. */
 vec3 look_flat_normal(vec3 seen) {
   vec3 n = normalize(cross(dFdx(seen), dFdy(seen)));
   return dot(n, seen) > 0.0 ? -n : n;
 }
+#endif
